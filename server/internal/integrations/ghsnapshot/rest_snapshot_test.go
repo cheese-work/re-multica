@@ -7,8 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // Only the REST endpoints covered by the App's existing permissions are served.
@@ -453,5 +457,59 @@ func TestFetchPRSnapshotRESTSupersededSuites(t *testing.T) {
 				t.Fatalf("workflow runs calls = %d, want fetch %v", workflowCalls, tc.wantFetch)
 			}
 		})
+	}
+}
+
+// A merged PR whose pull_request webhook was missed: the stored row still says
+// open, while the PR read every snapshot refresh already makes reports it
+// closed and merged. One refresh must heal the stored state and merge time,
+// without any request beyond the snapshot's own.
+func TestRESTSnapshotRefreshHealsMissedMergeWebhook(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := context.Background()
+	repo := "heal-" + randHex(t)
+	pr := seedPRAt(t, pool, q, 1, repo, 105, "sha1")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
+	})
+	mergedAt := time.Date(2026, 12, 18, 8, 30, 0, 0, time.UTC)
+	var requests atomic.Int32
+	srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch r.URL.Path {
+		case "/repos/o/" + repo + "/pulls/105":
+			_, _ = fmt.Fprintf(w, `{"head":{"sha":"sha1"},"mergeable":null,"mergeable_state":"unknown","state":"closed","draft":false,"merged":true,"merged_at":%q,"closed_at":%q,"updated_at":%q}`,
+				mergedAt.Format(time.RFC3339), mergedAt.Format(time.RFC3339), mergedAt.Add(time.Second).Format(time.RFC3339))
+		case "/repos/o/" + repo + "/commits/sha1/check-runs":
+			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1,"head_sha":"sha1","name":"ci","status":"completed","conclusion":"success"}]}`))
+		case "/repos/o/" + repo + "/commits/sha1/status":
+			_, _ = w.Write([]byte(`{"total_count":0,"statuses":[]}`))
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	defer srv.Close()
+	m := NewManager(newTestClient(t, srv.URL), q, pool, func(context.Context, pgtype.UUID) {})
+	m.jitter = func() time.Duration { return 0 }
+
+	m.process(ctx, address{InstallationID: 1, Owner: "o", Repo: repo, Number: 105})
+
+	got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "merged" || !got.MergedAt.Valid || !got.MergedAt.Time.Equal(mergedAt) ||
+		!got.ClosedAt.Valid || !got.ClosedAt.Time.Equal(mergedAt) {
+		t.Fatalf("after refresh state=%q merged_at=%v closed_at=%v, want merged at %v", got.State, got.MergedAt, got.ClosedAt, mergedAt)
+	}
+	if got.ChecksRollupState.String != "SUCCESS" {
+		t.Fatalf("checks rollup = %q, want SUCCESS", got.ChecksRollupState.String)
+	}
+	// PR, check runs, statuses, PR again: nothing beyond the snapshot.
+	if n := requests.Load(); n != 4 {
+		t.Fatalf("API requests = %d, want 4", n)
 	}
 }
