@@ -87,7 +87,7 @@ type restPullRequest struct {
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
 	State          string `json:"state"`
-	Draft          bool   `json:"draft"`
+	Draft          *bool  `json:"draft"`
 	Merged         *bool  `json:"merged"`
 	MergedAt       string `json:"merged_at"`
 	ClosedAt       string `json:"closed_at"`
@@ -105,10 +105,11 @@ func (pr *restPullRequest) lifecycle() *PRLifecycle {
 	l := &PRLifecycle{State: "open", UpdatedAt: updated}
 	switch pr.State {
 	case "open":
-		if *pr.Merged {
+		// Without an explicit draft flag, draft and ready look the same.
+		if *pr.Merged || pr.Draft == nil {
 			return nil
 		}
-		if pr.Draft {
+		if *pr.Draft {
 			l.State = "draft"
 		}
 		return l

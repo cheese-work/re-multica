@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -89,5 +91,46 @@ func TestPRAutoComplete_StaleGitHubEventDoesNotRecompleteReopenedIssue(t *testin
 	fireTimedPRWebhook(t, inst, issue.Identifier, "closed", "2026-09-22T02:00:00Z")
 	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
 		t.Fatalf("old deliveries re-completed reopened issue: got %s", got)
+	}
+}
+
+// A merge the snapshot refresh healed (its webhook was missed) completes the
+// linked issue through the pipeline's onMerged callback. The merge webhook
+// arriving late then sees the stored merge, so it does not complete the issue
+// again after a person reopened it.
+func TestPRAutoComplete_SnapshotHealedMergeCompletesIssueOnce(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	const inst int64 = 8758004
+	issue := prAutoCompleteTestIssue(t, "snapshot healed merge", inst)
+	fireTimedPRWebhook(t, inst, issue.Identifier, "open", "2026-09-24T01:00:00Z")
+	if n := linkedPRCountForTest(t, issue.ID); n != 1 {
+		t.Fatalf("want 1 linked PR, got %d", n)
+	}
+	pr, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID), RepoOwner: "acme", RepoName: "widget", PrNumber: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := pgtype.Timestamptz{Time: time.Date(2026, 9, 24, 2, 0, 0, 0, time.UTC), Valid: true}
+	n, err := testHandler.Queries.ReconcileGitHubPRLifecycle(ctx, db.ReconcileGitHubPRLifecycleParams{
+		State: "merged", MergedAt: merged, ClosedAt: merged, PrUpdatedAt: merged, PrID: pr.ID, HeadSha: pr.HeadSha,
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("heal: rows=%d err=%v", n, err)
+	}
+	testHandler.completeIssuesForSnapshotMerge(ctx, pr.ID)
+	if got := issueStatusForTest(t, issue.ID); got != "done" {
+		t.Fatalf("healed merge: got %s, want done", got)
+	}
+	if _, err := testHandler.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: parseUUID(issue.ID), WorkspaceID: parseUUID(testWorkspaceID), Status: "in_progress"}); err != nil {
+		t.Fatal(err)
+	}
+	fireTimedPRWebhook(t, inst, issue.Identifier, "closed", "2026-09-24T02:00:00Z")
+	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+		t.Fatalf("late merge webhook re-completed the reopened issue: got %s", got)
 	}
 }
