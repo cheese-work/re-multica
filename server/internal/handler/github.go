@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/garden"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -1456,7 +1457,7 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	case "installation":
 		h.handleInstallationEvent(ctx, body)
 	case "pull_request":
-		h.handlePullRequestEvent(ctx, body)
+		h.handlePullRequestDelivery(ctx, r.Header.Get("X-GitHub-Delivery"), body)
 	case "check_suite", "check_run", "status", "workflow_run":
 		// CI events are pure triggers under Plan C (MUL-5265): their payload is
 		// never read for display. Each just asks the API pipeline to re-fetch
@@ -1632,6 +1633,10 @@ type ghPullRequestPayload struct {
 }
 
 func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
+	h.handlePullRequestDelivery(ctx, "", body)
+}
+
+func (h *Handler) handlePullRequestDelivery(ctx context.Context, deliveryID string, body []byte) {
 	var p ghPullRequestPayload
 	if err := json.Unmarshal(body, &p); err != nil {
 		slog.Warn("github: bad pull_request payload", "err", err)
@@ -1665,8 +1670,12 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	// writes, and treat that verdict as authoritative for the whole delivery.
 	// See prLinkPolicy.
 	linkPolicy := h.resolvePRLinkPolicy(ctx, insts, &p)
+	anyActive := false
 	for _, inst := range insts {
-		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
+		anyActive = h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy) || anyActive
+	}
+	if anyActive && h.GardenGuard.Enabled() {
+		h.reportGardenGuard(ctx, deliveryID, &p)
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
 	// authoritative CI + mergeability snapshot for that head, gated on the PR
@@ -1677,6 +1686,18 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	h.PRRefresh.EnqueueIfConsumed(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	if p.Action == "closed" && p.PullRequest.Merged {
 		h.PRRefresh.RefreshConflictWatchers(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
+	}
+}
+
+func (h *Handler) reportGardenGuard(ctx context.Context, deliveryID string, p *ghPullRequestPayload) {
+	writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if outcome, err := h.GardenGuard.HandlePullRequest(writeCtx, garden.PullRequestEvent{
+		DeliveryID: deliveryID, Action: p.Action, InstallationID: p.Installation.ID,
+		RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PRNumber: p.PullRequest.Number,
+		Title: p.PullRequest.Title, HeadSHA: p.PullRequest.Head.SHA, AuthorLogin: p.PullRequest.User.Login, UpdatedAt: parseGHTime(p.PullRequest.UpdatedAt).Time,
+	}); err != nil {
+		slog.Warn("github: garden guard check run failed", "outcome", outcome, "installation_id", p.Installation.ID, "repo", p.Repository.Owner.Login+"/"+p.Repository.Name, "pr_number", p.PullRequest.Number, "err", err)
 	}
 }
 
@@ -1928,7 +1949,7 @@ func firstNonEmpty(values ...string) string {
 //
 // linkPolicy is the delivery-wide verdict on which identifiers this workspace
 // may link; this function only ever narrows it.
-func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, linkPolicy prLinkPolicy) {
+func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, linkPolicy prLinkPolicy) bool {
 	state := derivePRState(p.PullRequest.State, p.PullRequest.Draft, p.PullRequest.Merged)
 	mergeable, clearMergeable := derivePRMergeableState(p.Action, p.PullRequest.MergeableState, baseRefChanged(p.Changes))
 	// The stored state before this event, so a merge is acted on once — when it
@@ -1970,11 +1991,11 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		// A stale redelivery: the stored row is newer, and the newer event
 		// already linked and published. Acting on this one would roll links
 		// and merge detection back.
-		return
+		return false
 	}
 	if err != nil {
 		slog.Warn("github: upsert pr failed", "err", err)
-		return
+		return false
 	}
 
 	workspaceID := uuidToString(wsID)
@@ -1985,7 +2006,8 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	// GitHub features restores history without backfill), but links and status
 	// changes are side-effects gated by the master `github_enabled` switch.
 	ws, err := h.Queries.GetWorkspace(ctx, wsID)
-	if err == nil && githubFeaturesEnabled(ws) && !linkPolicy.indeterminate {
+	ghEnabled := err == nil && githubFeaturesEnabled(ws)
+	if ghEnabled && !linkPolicy.indeterminate {
 		touched := map[pgtype.UUID]struct{}{}
 		idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
 		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
@@ -2029,6 +2051,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		"pull_request":     resp,
 		"linked_issue_ids": linkedIssueIDs,
 	})
+	return ghEnabled
 }
 
 // prAutoLinkInput is what reconcileAutoLinks needs from one provider.
