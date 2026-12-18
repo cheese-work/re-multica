@@ -92,8 +92,8 @@ merging or deployment.
 ### S6 · Highlight mentions of the current user and `@all`
 
 - **Gap:** Every member mention renders with the same `mention` style, so a reader cannot pick out their own mentions.
-- **Reproduce:** Render a comment that mentions the signed-in user and another member. Both chips look the same on web and mobile.
-- **Retire when:** Upstream gives the current user's mentions a distinct style.
+- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member, on web and on mobile. All three chips look the same on both.
+- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions, on web and on mobile.
 - **Rollback:** Revert. The change touches styles and tokens only. It needs an approved design before implementation.
 
 ### S7 · Mirror linked PR reviews and comments as the linked member
@@ -133,36 +133,38 @@ a rate-limit floor. Each needs its own approval and a row when it is approved.
 
 Each group's public share is computed separately and must stay below 33%.
 `Ratio` is public planned divided by classified, rounded to one decimal. `pass`
-means below 33%, `revisit` means at or above 33%, and `gap` means the
-denominator is not established yet.
+means below 33%, `revisit` means at or above 33%, and `gap` means no table in
+this file gives every unit its own verdict. A count must come from unique
+units with individual verdicts, so the check derives the feature-row counts
+from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
 | Feature rows | Ledger row or classified unit | 1 | 8 | 23 | 34.8% | revisit |
 | PRs | Merged PR to this fork | 1 | 8 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 2 | 5 | 48 | 10.4% | pass |
-| Clusters | Feature area | 1 | 3 | 9 | 33.3% | revisit |
+| Tree entries | Top-level repository entry touched | 2 | 5 | gap | gap | gap |
+| Clusters | Feature area | 1 | 3 | gap | gap | gap |
 
-How each denominator is counted:
-
-- **Feature rows:** 8 ledger rows plus the 15 units classified above. Each family of
-  handlers counts once and is not split per handler. The previous fork's ledger has
-  272 rows (8/275 = 2.9%), but none of them has a per-row verdict, so they are not
-  used. Without S0 the ratio would be 7/22 = 31.8%.
+- **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
+  once. A handler family counts as one unit. S0 is counted. Rows in the previous
+  fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
-  per-PR verdicts, so no honest denominator exists yet.
-- **Tree entries:** the previous fork's delta touches 47 top-level entries. Adding
-  `FORK-FEATURES.md` makes 48. The planned public rows touch `FORK-FEATURES.md`,
-  `scripts`, `server`, `packages` and `apps`.
-- **Clusters:** the previous fork's ledger has 8 feature areas. The fork ledger
-  itself makes 9. Public rows fall in 3: collaboration (S6), workflow and GitHub
+  individual verdicts.
+- **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
+  touches 47 top-level entries, and none of them has a verdict. The planned public
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
+- **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
+  areas from the previous fork's ledger plus the fork ledger itself, and none of
+  them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7) and the fork ledger (S0).
-  Without S0 the ratio is 2/8 = 25.0%.
 
 ## Evidence reuse
 
-A PR can reuse upstream performance and access-control evidence only when its diff
-touches no runtime path: `server/`, `apps/`, `packages/` or migrations. It must show
-this with `git diff --stat <merge-base>..HEAD`. Every other PR measures again on
-the 10- and 1,000-issue fixtures and repeats the allow, deny and cross-workspace
-checks. S0 adds this file and `scripts/check-fork-features*.mjs` only.
+A PR can reuse performance and access-control evidence only when it changes no
+runtime path (`server/`, `apps/`, `packages/` or migrations), as shown by
+`git diff --stat <merge-base>..HEAD`, and only by citing a published measurement
+for its base. Otherwise, it measures on the 10- and 1,000-issue fixtures and
+repeats the allow, deny and cross-workspace checks. When neither is available,
+the evidence is reported as partial. S0 adds this file and
+`scripts/check-fork-features*.mjs` only. No base measurement exists to cite yet,
+so its performance and access-control evidence is partial.

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Validates FORK-FEATURES.md: every fork change has a status, an Architecture C
-// verdict, the four retirement fields, and public-share ratios that match their
-// own counts. Usage: node scripts/check-fork-features.mjs [path]
+// verdict, the four retirement fields, and public-share ratios derived from
+// unique units with individual verdicts. Groups without such a table must
+// report gap. Usage: node scripts/check-fork-features.mjs [path]
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -50,8 +51,12 @@ export function checkLedger(text) {
   }
 
   const carried = tableAfter(text, "Classified, not carried");
+  const units = new Set();
   for (const [unit, verdict] of carried?.rows ?? []) {
     if (!unit || !isVerdict(verdict) || verdict === "public") errors.push(`Classified unit "${unit}" needs a non-public verdict`);
+    const key = unit?.toLowerCase().replace(/\s+/g, " ");
+    if (units.has(key)) errors.push(`Classified unit "${unit}" is listed more than once`);
+    units.add(key);
   }
 
   const arch = tableAfter(text, "Architecture C check");
@@ -68,6 +73,10 @@ export function checkLedger(text) {
       if (ratio !== "gap" || result !== "gap") errors.push(`${group}: a gap denominator needs gap ratio and result`);
       continue;
     }
+    if (group !== "Feature rows") {
+      errors.push(`${group}: no table gives each unit a verdict, so classified, ratio and result must be gap`);
+      continue;
+    }
     if (!/^\d+$/.test(classified) || Number(classified) < Number(planned)) {
       errors.push(`${group}: classified must be an integer no smaller than public planned`);
       continue;
@@ -78,10 +87,11 @@ export function checkLedger(text) {
     const verdict = pct < LIMIT ? "pass" : "revisit";
     if (result !== verdict) errors.push(`${group}: result is ${result}, counts give ${verdict}`);
   }
-  if (group(arch, "Feature rows")) {
+  if (group(arch, "Feature rows")?.[4] === "gap") errors.push("Feature rows: counts come from the tables, so they cannot be gap");
+  else if (group(arch, "Feature rows")) {
     const publicRows = ledger.rows.filter((r) => r[3] === "public").length;
     const delivered = ledger.rows.filter((r) => r[3] === "public" && r[2] === "delivered").length;
-    const total = ledger.rows.length + (carried?.rows.length ?? 0);
+    const total = ids.size + units.size;
     const [, , d, p, c] = group(arch, "Feature rows");
     if (Number(p) !== publicRows || Number(d) !== delivered || Number(c) !== total) {
       errors.push(`Feature rows must be ${delivered} delivered / ${publicRows} planned / ${total} classified, from the tables`);
