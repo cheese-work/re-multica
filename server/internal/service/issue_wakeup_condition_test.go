@@ -879,7 +879,7 @@ func TestWakeupConditionPullRequestMergedAfterSnapshotHeal(t *testing.T) {
 	ctx := context.Background()
 	gh := f.Insert(t, "github_pull_request", testutil.Cols{
 		"workspace_id": f.WorkspaceID, "installation_id": 1,
-		"repo_owner": "fixture", "repo_name": "wakeup-heal", "pr_number": 1,
+		"repo_owner": "fixture", "repo_name": "wakeup-heal", "pr_number": 1, "head_sha": "abc123",
 		"title": "PR", "state": "open", "html_url": "https://example.test/pr/1",
 		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
 	})
@@ -897,7 +897,7 @@ func TestWakeupConditionPullRequestMergedAfterSnapshotHeal(t *testing.T) {
 	}
 	merged := pgtype.Timestamptz{Time: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Valid: true}
 	n, err := f.q.ReconcileGitHubPRLifecycle(ctx, db.ReconcileGitHubPRLifecycleParams{
-		State: "merged", MergedAt: merged, ClosedAt: merged, PrUpdatedAt: merged, PrID: prID,
+		State: "merged", MergedAt: merged, ClosedAt: merged, PrUpdatedAt: merged, PrID: prID, HeadSha: "abc123",
 	})
 	if err != nil || n != 1 {
 		t.Fatalf("heal: rows=%d err=%v", n, err)

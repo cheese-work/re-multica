@@ -377,7 +377,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	anyOpenApplied := false
 	anyOpenUnapplied := false
 	for _, row := range rows {
-		outcome, err := m.applySnapshot(ctx, row.ID, snap)
+		outcome, closed, err := m.applySnapshot(ctx, row.ID, snap)
 		if err != nil {
 			m.record(RefreshFailed)
 			slog.Warn("ghsnapshot: apply snapshot failed", "err", err.Error())
@@ -391,7 +391,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 			continue
 		}
 		anyApplied = true
-		if row.State == "open" || row.State == "draft" {
+		if (row.State == "open" || row.State == "draft") && !closed {
 			anyOpenApplied = true
 		}
 		// Every broadcast makes each open client re-read the PR list, so a
@@ -408,9 +408,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	// REST API can transiently return the previous head SHA, so without a chase
 	// the PR would wait for the next sweep. If the row was deleted or closed,
 	// the next fetch observes empty/closed rows and stops immediately.
-	// A PR GitHub reports closed or merged has no mergeability left to settle.
-	closed := snap.Lifecycle != nil && (snap.Lifecycle.State == "closed" || snap.Lifecycle.State == "merged")
-	if !closed && ((anyApplied && anyOpenApplied && !snap.Decided()) || (!anyApplied && anyOpenUnapplied && !m.hasTrailing(addr))) {
+	if (anyApplied && anyOpenApplied && !snap.Decided()) || (!anyApplied && anyOpenUnapplied && !m.hasTrailing(addr)) {
 		m.scheduleChase(addr)
 	} else {
 		m.mu.Lock()
@@ -555,26 +553,27 @@ func (o applyOutcome) result() string {
 // the per-check rows — all in one transaction. Nothing is written when the
 // row's head has advanced past the snapshot's head (acceptance criterion 1).
 // When the row already holds exactly this snapshot, only snapshot_fetched_at
-// advances and the per-check rows are left alone.
-func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRSnapshot) (applyOutcome, error) {
+// advances and the per-check rows are left alone. The bool reports whether a
+// written row is closed or merged afterwards, so it has nothing left to chase.
+func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRSnapshot) (applyOutcome, bool, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	defer tx.Rollback(ctx)
 	q := m.queries.WithTx(tx)
 
 	stored, err := q.GetGitHubPRSnapshotForUpdate(ctx, prID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return applyDiscarded, nil
+		return applyDiscarded, false, nil
 	}
 	if err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	if stored.HeadSha != snap.HeadSHA {
 		// Head advanced — discard the entire response, including the per-check
 		// rows. Nothing is written.
-		return applyDiscarded, nil
+		return applyDiscarded, false, nil
 	}
 
 	// The PR read is newer than the stored state: a pull_request webhook was
@@ -592,10 +591,15 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 			HeadSha:     snap.HeadSHA,
 		})
 		if err != nil {
-			return applyDiscarded, err
+			return applyDiscarded, false, err
 		}
 		lifecycleChanged = n > 0
 	}
+	state := stored.State
+	if lifecycleChanged {
+		state = snap.Lifecycle.State
+	}
+	closed := state == "closed" || state == "merged"
 
 	now := m.now()
 	mergeable := textOrNull(snap.Mergeable)
@@ -611,7 +615,7 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		stored.ChecksRollupState == rollup {
 		runs, err := q.ListGitHubPRCheckRunsForCompare(ctx, prID)
 		if err != nil {
-			return applyDiscarded, err
+			return applyDiscarded, false, err
 		}
 		if sameCheckRuns(runs, snap) {
 			n, err := q.TouchGitHubPRSnapshot(ctx, db.TouchGitHubPRSnapshotParams{
@@ -620,18 +624,18 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 				HeadSha:   snap.HeadSHA,
 			})
 			if err != nil {
-				return applyDiscarded, err
+				return applyDiscarded, false, err
 			}
 			if n == 0 {
-				return applyDiscarded, nil
+				return applyDiscarded, false, nil
 			}
 			if err := tx.Commit(ctx); err != nil {
-				return applyDiscarded, err
+				return applyDiscarded, false, err
 			}
 			if now.Sub(stored.SnapshotFetchedAt.Time) > StaleThreshold {
-				return applyUnchangedWasStale, nil
+				return applyUnchangedWasStale, closed, nil
 			}
-			return applyUnchanged, nil
+			return applyUnchanged, closed, nil
 		}
 	}
 
@@ -644,13 +648,13 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		PrID:                prID,
 	})
 	if err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	if n == 0 {
-		return applyDiscarded, nil
+		return applyDiscarded, false, nil
 	}
 	if err := q.DeleteGitHubPRCheckRuns(ctx, prID); err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	for i, c := range snap.Contexts {
 		if err := q.InsertGitHubPRCheckRun(ctx, db.InsertGitHubPRCheckRunParams{
@@ -663,16 +667,16 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 			DetailsUrl:      textOrNull(c.DetailsURL),
 			IsStatusContext: c.IsStatusContext,
 		}); err != nil {
-			return applyDiscarded, err
+			return applyDiscarded, false, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	if lifecycleChanged && snap.Lifecycle.State == "merged" && m.onMerged != nil {
 		m.onMerged(ctx, prID)
 	}
-	return applyChanged, nil
+	return applyChanged, closed, nil
 }
 
 // sameCheckRuns reports whether the stored per-check rows hold exactly the

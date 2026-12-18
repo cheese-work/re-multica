@@ -758,7 +758,7 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	m := &Manager{queries: q, pool: pool, now: func() time.Time { return now }}
 
 	// 1. A response for head "A" while the row is at "B" → discarded, nothing written.
-	outcome, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "A", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
+	outcome, _, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "A", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,7 +771,7 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	}
 
 	// 2. Matching head "B" → applied; snapshot columns + per-check rows written.
-	outcome, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{
+	outcome, _, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{
 		HeadSHA: "B", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "FAILURE",
 		Contexts: []CheckContext{
 			{Name: "backend", Status: "completed", Conclusion: "failure"},
@@ -798,7 +798,7 @@ func TestApplySnapshotHeadSHAGuard(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET head_sha='C' WHERE id=$1`, pr.ID); err != nil {
 		t.Fatal(err)
 	}
-	outcome, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "B", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
+	outcome, _, err = m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: "B", Mergeable: "CONFLICTING", MergeStateStatus: "DIRTY"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -923,7 +923,7 @@ func TestApplySnapshotReplacesRuns(t *testing.T) {
 
 	three := &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "PENDING",
 		Contexts: []CheckContext{{Name: "a", Status: "in_progress"}, {Name: "b", Status: "in_progress"}, {Name: "c", Status: "in_progress"}}}
-	if _, err := m.applySnapshot(ctx, pr.ID, three); err != nil {
+	if _, _, err := m.applySnapshot(ctx, pr.ID, three); err != nil {
 		t.Fatal(err)
 	}
 	if n := checkRunCount(t, pool, pr.ID); n != 3 {
@@ -931,7 +931,7 @@ func TestApplySnapshotReplacesRuns(t *testing.T) {
 	}
 	one := &PRSnapshot{HeadSHA: "H", Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", HasChecks: true, RollupState: "SUCCESS",
 		Contexts: []CheckContext{{Name: "a", Status: "completed", Conclusion: "success"}}}
-	if _, err := m.applySnapshot(ctx, pr.ID, one); err != nil {
+	if _, _, err := m.applySnapshot(ctx, pr.ID, one); err != nil {
 		t.Fatal(err)
 	}
 	if n := checkRunCount(t, pool, pr.ID); n != 1 {

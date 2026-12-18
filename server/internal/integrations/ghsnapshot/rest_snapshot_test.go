@@ -596,7 +596,7 @@ func TestApplySnapshotReconcilesLifecycleBehindWebhookGuards(t *testing.T) {
 	}
 	apply := func(step, head string, l *PRLifecycle, want applyOutcome, wantState string) db.GithubPullRequest {
 		t.Helper()
-		outcome, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: head, Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", Lifecycle: l})
+		outcome, _, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: head, Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", Lifecycle: l})
 		if err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}
