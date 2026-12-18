@@ -1666,11 +1666,15 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	// writes, and treat that verdict as authoritative for the whole delivery.
 	// See prLinkPolicy.
 	linkPolicy := h.resolvePRLinkPolicy(ctx, insts, &p)
-	anyActive := false
+	eligible := false
 	for _, inst := range insts {
-		anyActive = h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy) || anyActive
+		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
+		if !eligible && h.GardenGuard.Enabled() {
+			ws, err := h.Queries.GetWorkspace(ctx, inst.WorkspaceID)
+			eligible = err == nil && githubFeaturesEnabled(ws)
+		}
 	}
-	if anyActive && h.GardenGuard.Enabled() {
+	if eligible {
 		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		ev := garden.PullRequestEvent{Action: p.Action, InstallationID: p.Installation.ID, RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PRNumber: p.PullRequest.Number, Title: p.PullRequest.Title, HeadSHA: p.PullRequest.Head.SHA, AuthorLogin: p.PullRequest.User.Login}
@@ -1938,7 +1942,7 @@ func firstNonEmpty(values ...string) string {
 //
 // linkPolicy is the delivery-wide verdict on which identifiers this workspace
 // may link; this function only ever narrows it.
-func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, linkPolicy prLinkPolicy) bool {
+func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype.UUID, installationID int64, p *ghPullRequestPayload, linkPolicy prLinkPolicy) {
 	state := derivePRState(p.PullRequest.State, p.PullRequest.Draft, p.PullRequest.Merged)
 	mergeable, clearMergeable := derivePRMergeableState(p.Action, p.PullRequest.MergeableState, baseRefChanged(p.Changes))
 	// The stored state before this event, so a merge is acted on once — when it
@@ -1980,11 +1984,11 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		// A stale redelivery: the stored row is newer, and the newer event
 		// already linked and published. Acting on this one would roll links
 		// and merge detection back.
-		return false
+		return
 	}
 	if err != nil {
 		slog.Warn("github: upsert pr failed", "err", err)
-		return false
+		return
 	}
 
 	workspaceID := uuidToString(wsID)
@@ -1995,8 +1999,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	// GitHub features restores history without backfill), but links and status
 	// changes are side-effects gated by the master `github_enabled` switch.
 	ws, err := h.Queries.GetWorkspace(ctx, wsID)
-	ghEnabled := err == nil && githubFeaturesEnabled(ws)
-	if ghEnabled && !linkPolicy.indeterminate {
+	if err == nil && githubFeaturesEnabled(ws) && !linkPolicy.indeterminate {
 		touched := map[pgtype.UUID]struct{}{}
 		idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
 		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
@@ -2040,7 +2043,6 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		"pull_request":     resp,
 		"linked_issue_ids": linkedIssueIDs,
 	})
-	return ghEnabled
 }
 
 // prAutoLinkInput is what reconcileAutoLinks needs from one provider.

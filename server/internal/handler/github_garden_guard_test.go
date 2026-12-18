@@ -13,6 +13,9 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/multica-ai/multica/server/internal/garden"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
@@ -160,11 +163,11 @@ func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 	const secret = "whsec_garden_lifecycle"
 	_, installationID := setupPRTestIssue(t, ctx, secret)
 
-	// Create a second isolated workspace with github_enabled=false and its own installation.
-	instDisabled := installationID + 500
-	testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = 'garden-guard-disabled-ws'`)
+	// Create a second isolated workspace with github_enabled=false and its own unique installation.
+	suffix := uuid.NewString()[:8]
+	instDisabled := int64(44556677) + int64(time.Now().UnixNano()%1000000)
 	wsDisabled, err := testHandler.Queries.CreateWorkspace(ctx, db.CreateWorkspaceParams{
-		Name: "garden-guard-disabled-ws", Slug: "garden-guard-disabled-ws", IssuePrefix: "GGD",
+		Name: "garden-guard-disabled-" + suffix, Slug: "garden-guard-disabled-" + suffix, IssuePrefix: "GGD",
 	})
 	if err != nil {
 		t.Fatalf("CreateWorkspace disabled: %v", err)
@@ -173,13 +176,13 @@ func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 		t.Fatalf("disable github on wsDisabled: %v", err)
 	}
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
-		WorkspaceID: wsDisabled.ID, InstallationID: instDisabled, AccountLogin: "disabled-acct", AccountType: "User",
+		WorkspaceID: wsDisabled.ID, InstallationID: instDisabled, AccountLogin: "disabled-acct-" + suffix, AccountType: "User",
 	}); err != nil {
 		t.Fatalf("CreateGitHubInstallation disabled: %v", err)
 	}
 	t.Cleanup(func() {
 		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, wsDisabled.ID)
-		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, instDisabled)
+		testPool.Exec(ctx, `DELETE FROM github_installation WHERE workspace_id = $1`, wsDisabled.ID)
 		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsDisabled.ID)
 	})
 
@@ -260,18 +263,39 @@ func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 		t.Fatalf("edited: count=%d last=%+v", client.count(), client.last())
 	}
 
-	// 6. Equal-timestamp tie: newer invalid edit at 15:03:00Z -> PATCH failure;
-	// delayed valid opened at same 15:03:00Z MUST NOT overwrite failure (no false green).
+	// 6. Reordered labeled (newer 15:03:01Z) before invalidating edited (15:03:00Z):
+	// labeled advances mirror timestamp without writing; older edited MUST NOT roll
+	// back the mirror yet MUST recheck live PR and PATCH check 1 to failure.
 	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
 		Title: "wip: missing markers", HeadSHA: "sha1", State: "open",
 	})
+	send("del-label", "labeled", installationID, "wip: missing markers", "sha1", "2026-12-18T15:03:01Z")
+	if client.count() != 2 {
+		t.Fatalf("labeled should not write check runs, got count=%d", client.count())
+	}
 	send("del-tie-bad", "edited", installationID, "wip: missing markers", "sha1", "2026-12-18T15:03:00Z")
 	if client.count() != 3 || client.last().method != "PATCH" || client.last().checkRunID != sha1CheckID || client.last().req.Conclusion != "failure" {
-		t.Fatalf("tie bad edit: count=%d last=%+v", client.count(), client.last())
+		t.Fatalf("reordered edited after labeled: count=%d last=%+v", client.count(), client.last())
 	}
+	prAfterReordered, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID), RepoOwner: "acme", RepoName: "widget", PrNumber: 107,
+	})
+	wantMirrorTS := time.Date(2026, 12, 18, 15, 3, 1, 0, time.UTC)
+	if err != nil || !prAfterReordered.PrUpdatedAt.Time.UTC().Equal(wantMirrorTS) {
+		t.Fatalf("mirror timestamp rolled back: got=%v want=%v err=%v", prAfterReordered.PrUpdatedAt.Time.UTC(), wantMirrorTS, err)
+	}
+	// Delayed valid opened at same timestamp MUST NOT overwrite failure (no false green).
 	send("del-tie-stale-good", "opened", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha1", "2026-12-18T15:03:00Z")
 	if client.count() != 3 {
 		t.Fatalf("equal-timestamp stale valid event wrote %d check runs, want 3", client.count())
+	}
+	// Later title correction on sha1 reuses the same check run ID (PATCH -> success).
+	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand tree (APP-58) [squash]", HeadSHA: "sha1", State: "open",
+	})
+	send("del-recover-edit", "edited", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha1", "2026-12-18T15:03:02Z")
+	if client.count() != 4 || client.last().method != "PATCH" || client.last().checkRunID != sha1CheckID || client.last().req.Conclusion != "success" {
+		t.Fatalf("recovery edit: count=%d last=%+v", client.count(), client.last())
 	}
 
 	// 7. New head synchronize -> POST separate check run ID on sha2.
@@ -279,7 +303,7 @@ func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 		Title: "feat(layers): expand tree (APP-58) [squash]", HeadSHA: "sha2", State: "open",
 	})
 	send("del-sync-sha2", "synchronize", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha2", "2026-12-18T15:04:00Z")
-	if client.count() != 4 || client.last().method != "POST" || client.last().checkRunID == sha1CheckID || client.last().req.HeadSHA != "sha2" {
+	if client.count() != 5 || client.last().method != "POST" || client.last().checkRunID == sha1CheckID || client.last().req.HeadSHA != "sha2" {
 		t.Fatalf("new head sync: count=%d last=%+v", client.count(), client.last())
 	}
 

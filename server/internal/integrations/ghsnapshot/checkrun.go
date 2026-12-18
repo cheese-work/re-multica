@@ -45,7 +45,7 @@ func (c *Client) GetPullRequestHead(ctx context.Context, installationID int64, o
 		Title, State string
 		Head         struct{ SHA string }
 	}
-	if json.Unmarshal(raw, &pr) != nil || strings.TrimSpace(pr.Head.SHA) == "" {
+	if json.Unmarshal(raw, &pr) != nil || strings.TrimSpace(pr.Head.SHA) == "" || strings.TrimSpace(pr.State) == "" {
 		return PullRequestHead{}, errors.New("github pull request: malformed response")
 	}
 	return PullRequestHead{pr.Title, pr.Head.SHA, pr.State}, nil
@@ -64,7 +64,7 @@ func (c *Client) UpsertCheckRun(ctx context.Context, installationID int64, owner
 	var res struct {
 		Runs []CheckRunRequest `json:"check_runs"`
 	}
-	if json.Unmarshal(raw, &res) != nil {
+	if json.Unmarshal(raw, &res) != nil || res.Runs == nil {
 		return false, errors.New("github check run: malformed list response")
 	}
 	existingID, same := int64(0), false

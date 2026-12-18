@@ -41,8 +41,12 @@ func TestUpsertCheckRun_PostSkipPatchNewHeadAndDenied(t *testing.T) {
 			}
 			parts := strings.Split(r.URL.Path, "/")
 			sha := parts[len(parts)-2]
+			runs := storedBySHA[sha]
+			if runs == nil {
+				runs = []CheckRunRequest{}
+			}
 			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(map[string]any{"check_runs": storedBySHA[sha]})
+			_ = json.NewEncoder(w).Encode(map[string]any{"check_runs": runs})
 			return
 		}
 		if denyStatus > 0 {
@@ -195,7 +199,12 @@ func TestGetPullRequestHead_AndUpsertSafety(t *testing.T) {
 		if strings.Contains(r.URL.Path, "/pulls/") {
 			if m == "malformed_pr" {
 				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"title":"ok","head":{"sha":""}}`))
+				_, _ = w.Write([]byte(`{"title":"ok","state":"open","head":{"sha":""}}`))
+				return
+			}
+			if m == "missing_pr_state" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"title":"ok","state":"","head":{"sha":"deadbeef"}}`))
 				return
 			}
 			w.WriteHeader(http.StatusOK)
@@ -203,9 +212,18 @@ func TestGetPullRequestHead_AndUpsertSafety(t *testing.T) {
 			return
 		}
 		if r.Method == http.MethodGet {
-			if m == "malformed_list" {
+			switch m {
+			case "malformed_list":
 				w.WriteHeader(http.StatusOK)
 				_, _ = w.Write([]byte(`not-json`))
+				return
+			case "empty_object_list":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+				return
+			case "null_list":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"check_runs":null}`))
 				return
 			}
 			w.WriteHeader(http.StatusOK)
@@ -239,11 +257,13 @@ func TestGetPullRequestHead_AndUpsertSafety(t *testing.T) {
 	if err != nil || head.HeadSHA != "deadbeef" || head.Title != "feat: live (APP-1) [squash]" || head.State != "open" {
 		t.Fatalf("GetPullRequestHead = %+v err=%v", head, err)
 	}
-	mu.Lock()
-	mode = "malformed_pr"
-	mu.Unlock()
-	if _, err := c.GetPullRequestHead(context.Background(), 42, "org-a", "repo-a", 7); err == nil {
-		t.Fatal("malformed PR response unexpectedly succeeded")
+	for _, badMode := range []string{"malformed_pr", "missing_pr_state"} {
+		mu.Lock()
+		mode = badMode
+		mu.Unlock()
+		if _, err := c.GetPullRequestHead(context.Background(), 42, "org-a", "repo-a", 7); err == nil {
+			t.Fatalf("%s PR response unexpectedly succeeded", badMode)
+		}
 	}
 	if _, err := c.GetPullRequestHead(context.Background(), 0, "org-a", "repo-a", 7); err == nil {
 		t.Fatal("invalid installation unexpectedly succeeded")
@@ -295,8 +315,8 @@ func TestGetPullRequestHead_AndUpsertSafety(t *testing.T) {
 		t.Fatalf("rate limit error = %v, want *RateLimitError", err)
 	}
 
-	// Malformed list, malformed 201, and 502 fail closed (no false green).
-	for _, m := range []string{"malformed_list", "malformed", "servererr"} {
+	// Malformed list, absent/null check_runs list, malformed 201, and 502 fail closed (no false green).
+	for _, m := range []string{"malformed_list", "empty_object_list", "null_list", "malformed", "servererr"} {
 		mu.Lock()
 		mode = m
 		mu.Unlock()

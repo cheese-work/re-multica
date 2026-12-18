@@ -308,6 +308,20 @@ func TestGuard_EqualTimestampTieStaleScopeDeniedAndRollback(t *testing.T) {
 		t.Fatalf("stale old head: out=%q err=%v writes=%d", out, err, c.writeCount())
 	}
 
+	// Missing live PR state or head SHA fails closed without writing (no false green).
+	for _, incomplete := range []ghsnapshot.PullRequestHead{
+		{Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha2", State: ""},
+		{Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "", State: "open"},
+	} {
+		c.setPR(50, "acme", "core", 9, incomplete)
+		if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
+			Action: "edited", InstallationID: 50, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+			Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha2", AuthorLogin: "alice",
+		}); err == nil || out != OutcomeError || c.writeCount() != 2 {
+			t.Fatalf("incomplete live PR %+v: out=%q err=%v writes=%d", incomplete, out, err, c.writeCount())
+		}
+	}
+
 	// Closed live PR skips write.
 	c.setPR(50, "acme", "core", 9, ghsnapshot.PullRequestHead{Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha2", State: "closed"})
 	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{

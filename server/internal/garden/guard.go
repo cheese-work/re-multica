@@ -85,10 +85,13 @@ func (g *Guard) HandlePullRequest(ctx context.Context, ev PullRequestEvent) (Out
 	stripe.Lock()
 	defer stripe.Unlock()
 	live, err := g.client.GetPullRequestHead(ctx, ev.InstallationID, owner, repo, ev.PRNumber)
-	if err != nil {
+	liveSHA, liveTitle, liveState := strings.TrimSpace(live.HeadSHA), strings.TrimSpace(live.Title), strings.TrimSpace(live.State)
+	switch {
+	case err != nil:
 		return OutcomeError, err
-	}
-	if strings.TrimSpace(live.HeadSHA) != sha || strings.TrimSpace(live.Title) != title || (live.State != "" && !strings.EqualFold(live.State, "open")) {
+	case liveSHA == "" || liveState == "":
+		return OutcomeError, errors.New("garden guard: incomplete pull request state")
+	case liveSHA != sha || liveTitle != title || !strings.EqualFold(liveState, "open"):
 		return OutcomeSkippedStale, nil
 	}
 	eval := EvaluateTitle(title)
