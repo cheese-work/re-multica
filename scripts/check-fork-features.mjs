@@ -11,6 +11,8 @@ const FIELDS = ["Gap", "Reproduce", "Retire when", "Rollback"];
 const GROUPS = ["Feature rows", "PRs", "Tree entries", "Clusters"];
 const LIMIT = 33;
 
+// One feature is one unit: the same name may not appear twice in or across tables.
+const unitKey = (name) => name.toLowerCase().replace(/[`*_]/g, "").replace(/[^a-z0-9@]+/g, " ").trim();
 const isVerdict = (v) => ["public", "private-config", "drop"].includes(v) || /^plugin-[a-z0-9-]+$/.test(v);
 
 function tableAfter(text, heading) {
@@ -30,11 +32,18 @@ export function checkLedger(text) {
   }
   if (ledger.rows.length === 0) errors.push("Ledger has no rows");
   const ids = new Set();
+  const names = new Map();
+  const claim = (name, owner) => {
+    const key = unitKey(name);
+    if (names.has(key)) errors.push(`${owner}: "${name}" is already counted as ${names.get(key)}`);
+    else names.set(key, owner);
+  };
   for (const [id, change, status, verdict, pr] of ledger.rows) {
     if (!/^S\d+[a-z]?(-\d+)?$/.test(id ?? "")) errors.push(`Bad row ID: ${id}`);
     if (ids.has(id)) errors.push(`${id}: duplicate row`);
     ids.add(id);
     if (!change) errors.push(`${id}: empty change`);
+    else claim(change, id);
     if (!STATUSES.has(status)) errors.push(`${id}: status must be planned, delivered or retired`);
     if (!isVerdict(verdict)) errors.push(`${id}: verdict must be public, private-config, plugin-<name> or drop`);
     if (status === "planned" && pr !== "—") errors.push(`${id}: a planned row cannot cite a PR`);
@@ -50,13 +59,14 @@ export function checkLedger(text) {
     }
   }
 
+  for (const [, id] of text.matchAll(/^### (\S+) · /gm)) {
+    if (!ids.has(id)) errors.push(`${id}: section has no ledger row`);
+  }
+
   const carried = tableAfter(text, "Classified, not carried");
-  const units = new Set();
   for (const [unit, verdict] of carried?.rows ?? []) {
     if (!unit || !isVerdict(verdict) || verdict === "public") errors.push(`Classified unit "${unit}" needs a non-public verdict`);
-    const key = unit?.toLowerCase().replace(/\s+/g, " ");
-    if (units.has(key)) errors.push(`Classified unit "${unit}" is listed more than once`);
-    units.add(key);
+    if (unit) claim(unit, "a classified unit");
   }
 
   const arch = tableAfter(text, "Architecture C check");
@@ -91,7 +101,7 @@ export function checkLedger(text) {
   else if (group(arch, "Feature rows")) {
     const publicRows = ledger.rows.filter((r) => r[3] === "public").length;
     const delivered = ledger.rows.filter((r) => r[3] === "public" && r[2] === "delivered").length;
-    const total = ids.size + units.size;
+    const total = names.size;
     const [, , d, p, c] = group(arch, "Feature rows");
     if (Number(p) !== publicRows || Number(d) !== delivered || Number(c) !== total) {
       errors.push(`Feature rows must be ${delivered} delivered / ${publicRows} planned / ${total} classified, from the tables`);

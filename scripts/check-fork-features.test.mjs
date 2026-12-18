@@ -74,8 +74,31 @@ test("duplicate units cannot turn a revisit into a pass", () => {
     units: ["| Unit A | drop |", "| Unit B | plugin-x |", "| Unit C | drop |", "| Unit D | drop |", "| Unit D | drop |", "| unit  d | drop |"],
     features: "| Feature rows | u | 1 | 2 | 8 | 25.0% | pass |",
   }));
-  assert.ok(errors.includes('Classified unit "Unit D" is listed more than once'), errors.join("\n"));
+  assert.ok(errors.includes('a classified unit: "Unit D" is already counted as a classified unit'), errors.join("\n"));
   assert.ok(errors.includes("Feature rows must be 1 delivered / 2 planned / 6 classified, from the tables"), errors.join("\n"));
+});
+
+test("one feature cannot count as both planned and dropped, or under two ledger IDs", () => {
+  const fourUnits = ["| Unit A | drop |", "| Unit B | plugin-x |", "| Unit C | drop |", "| Unit D | drop |"];
+  const dropped = checkLedger(fixture({
+    units: [...fourUnits, "| `Fix` | drop |", "| Unit E | drop |"],
+    features: "| Feature rows | u | 1 | 2 | 8 | 25.0% | pass |",
+  }));
+  assert.ok(dropped.includes('a classified unit: "`Fix`" is already counted as S1'), dropped.join("\n"));
+  assert.ok(dropped.includes("Feature rows must be 1 delivered / 2 planned / 7 classified, from the tables"), dropped.join("\n"));
+  const renamed = checkLedger(fixture({
+    s1: "| S1 | Fix | planned | public | — |\n| S9 | fix. | planned | drop | — |",
+    sections: row("S0") + "\n" + row("S1") + "\n" + row("S9"),
+    features: "| Feature rows | u | 1 | 2 | 7 | 28.6% | pass |",
+  }));
+  assert.ok(renamed.includes('S9: "fix." is already counted as S1'), renamed.join("\n"));
+  const distinct = fixture({ units: [...fourUnits, "| Unit E | drop |"], features: "| Feature rows | u | 1 | 2 | 7 | 28.6% | pass |" });
+  assert.deepEqual(checkLedger(distinct), []);
+});
+
+test("a section without its ledger row fails", () => {
+  const errors = checkLedger(fixture({ s1: "", features: "| Feature rows | u | 1 | 1 | 5 | 20.0% | pass |" }));
+  assert.ok(errors.includes("S1: section has no ledger row"), errors.join("\n"));
 });
 
 test("a misreported feature-row ratio or result fails", () => {
