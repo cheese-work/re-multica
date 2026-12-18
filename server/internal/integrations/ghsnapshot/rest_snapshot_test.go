@@ -3,6 +3,7 @@ package ghsnapshot
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -494,8 +496,16 @@ func TestRESTSnapshotRefreshHealsMissedMergeWebhook(t *testing.T) {
 	defer srv.Close()
 	m := NewManager(newTestClient(t, srv.URL), q, pool, func(context.Context, pgtype.UUID) {})
 	m.jitter = func() time.Duration { return 0 }
+	var merged atomic.Int32
+	m.SetOnMerged(func(_ context.Context, id pgtype.UUID) {
+		if id != pr.ID {
+			t.Errorf("merge callback for %v, want %v", id, pr.ID)
+		}
+		merged.Add(1)
+	})
+	addr := address{InstallationID: 1, Owner: "o", Repo: repo, Number: 105}
 
-	m.process(ctx, address{InstallationID: 1, Owner: "o", Repo: repo, Number: 105})
+	m.process(ctx, addr)
 
 	got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
 	if err != nil {
@@ -512,4 +522,141 @@ func TestRESTSnapshotRefreshHealsMissedMergeWebhook(t *testing.T) {
 	if n := requests.Load(); n != 4 {
 		t.Fatalf("API requests = %d, want 4", n)
 	}
+	// The merge is acted on once (issue auto-complete), and a merged PR's
+	// unknown mergeability is not chased.
+	if merged.Load() != 1 || len(m.attempts) != 0 {
+		t.Fatalf("merge callbacks = %d, chase attempts = %v; want 1 and none", merged.Load(), m.attempts)
+	}
+	m.process(ctx, addr)
+	if merged.Load() != 1 || len(m.attempts) != 0 {
+		t.Fatalf("second refresh: merge callbacks = %d, chase attempts = %v; want 1 and none", merged.Load(), m.attempts)
+	}
+}
+
+func TestRESTPullRequestLifecycle(t *testing.T) {
+	const ts = "2026-12-18T08:30:00Z"
+	at, _ := time.Parse(time.RFC3339, ts)
+	for _, tc := range []struct{ name, body, want string }{
+		{name: "merged", body: `{"state":"closed","draft":false,"merged":true,"merged_at":"TS","closed_at":"TS","updated_at":"TS"}`, want: "merged"},
+		{name: "closed unmerged", body: `{"state":"closed","merged":false,"merged_at":null,"closed_at":"TS","updated_at":"TS"}`, want: "closed"},
+		{name: "draft", body: `{"state":"open","draft":true,"merged":false,"updated_at":"TS"}`, want: "draft"},
+		{name: "ready for review", body: `{"state":"open","draft":false,"merged":false,"updated_at":"TS"}`, want: "open"},
+		{name: "no updated_at", body: `{"state":"open","merged":false}`},
+		{name: "no merged flag", body: `{"state":"closed","closed_at":"TS","updated_at":"TS"}`},
+		{name: "merged without merged_at", body: `{"state":"closed","merged":true,"closed_at":"TS","updated_at":"TS"}`},
+		{name: "closed without closed_at", body: `{"state":"closed","merged":false,"updated_at":"TS"}`},
+		{name: "open but merged", body: `{"state":"open","merged":true,"merged_at":"TS","updated_at":"TS"}`},
+		{name: "unknown state", body: `{"state":"","merged":false,"updated_at":"TS"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pr restPullRequest
+			if err := json.Unmarshal([]byte(strings.ReplaceAll(tc.body, "TS", ts)), &pr); err != nil {
+				t.Fatal(err)
+			}
+			l := pr.lifecycle()
+			if tc.want == "" {
+				if l != nil {
+					t.Fatalf("lifecycle = %+v, want nil", l)
+				}
+				return
+			}
+			if l == nil || l.State != tc.want || !l.UpdatedAt.Equal(at) {
+				t.Fatalf("lifecycle = %+v, want %s updated at %v", l, tc.want, at)
+			}
+			if l.MergedAt.IsZero() != (tc.want != "merged") || l.ClosedAt.IsZero() != (tc.want != "merged" && tc.want != "closed") {
+				t.Fatalf("lifecycle timestamps = %+v", l)
+			}
+		})
+	}
+}
+
+// The snapshot heals a missed lifecycle webhook only with a strictly newer PR
+// read for the row's current head, so it never rolls a stored webhook back and
+// an older delayed webhook cannot undo the heal.
+func TestApplySnapshotReconcilesLifecycleBehindWebhookGuards(t *testing.T) {
+	pool := testDBPool(t)
+	q := db.New(pool)
+	ctx := context.Background()
+	pr := seedPRAt(t, pool, q, 7_878_000_001, "life-"+randHex(t), 1, "A")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
+	})
+	var merged []pgtype.UUID
+	m := NewManager(enabledClient(t), q, pool, nil)
+	m.SetOnMerged(func(_ context.Context, id pgtype.UUID) { merged = append(merged, id) })
+	at := func(d time.Duration) time.Time { return pr.PrUpdatedAt.Time.Add(d) }
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply := func(step, head string, l *PRLifecycle, want applyOutcome, wantState string) db.GithubPullRequest {
+		t.Helper()
+		outcome, err := m.applySnapshot(ctx, pr.ID, &PRSnapshot{HeadSHA: head, Mergeable: "MERGEABLE", MergeStateStatus: "CLEAN", Lifecycle: l})
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome != want || got.State != wantState {
+			t.Fatalf("%s: outcome=%v state=%q, want %v %q", step, outcome, got.State, want, wantState)
+		}
+		return got
+	}
+
+	apply("partial payload", "A", nil, applyChanged, "open")
+
+	exec(`UPDATE github_pull_request SET state='draft' WHERE id=$1`, pr.ID)
+	apply("ready for review", "A", &PRLifecycle{State: "open", UpdatedAt: at(time.Minute)}, applyChanged, "open")
+
+	exec(`UPDATE github_pull_request SET pr_updated_at=$2 WHERE id=$1`, pr.ID, at(10*time.Minute))
+	apply("older read", "A", &PRLifecycle{State: "closed", ClosedAt: at(2 * time.Minute), UpdatedAt: at(2 * time.Minute)}, applyUnchanged, "open")
+	apply("same-time read", "A", &PRLifecycle{State: "closed", ClosedAt: at(10 * time.Minute), UpdatedAt: at(10 * time.Minute)}, applyUnchanged, "open")
+
+	got := apply("closed unmerged", "A", &PRLifecycle{State: "closed", ClosedAt: at(11 * time.Minute), UpdatedAt: at(11 * time.Minute)}, applyChanged, "closed")
+	if !got.ClosedAt.Time.Equal(at(11*time.Minute)) || got.MergedAt.Valid || !got.PrUpdatedAt.Time.Equal(at(11*time.Minute)) {
+		t.Fatalf("closed unmerged: closed_at=%v merged_at=%v pr_updated_at=%v", got.ClosedAt, got.MergedAt, got.PrUpdatedAt)
+	}
+
+	// Reopened with a push the webhook mirrored: a read of the old head is
+	// discarded whole, lifecycle included.
+	exec(`UPDATE github_pull_request SET state='open', head_sha='B', closed_at=NULL WHERE id=$1`, pr.ID)
+	mergedLife := &PRLifecycle{State: "merged", MergedAt: at(13 * time.Minute), ClosedAt: at(13 * time.Minute), UpdatedAt: at(13 * time.Minute)}
+	apply("stale head", "A", mergedLife, applyDiscarded, "open")
+	if len(merged) != 0 {
+		t.Fatalf("merge callbacks before merge = %d", len(merged))
+	}
+
+	got = apply("merged", "B", mergedLife, applyChanged, "merged")
+	if !got.MergedAt.Time.Equal(at(13*time.Minute)) || len(merged) != 1 || merged[0] != pr.ID {
+		t.Fatalf("merged: merged_at=%v callbacks=%v", got.MergedAt, merged)
+	}
+	apply("merged again", "B", mergedLife, applyUnchanged, "merged")
+	if len(merged) != 1 {
+		t.Fatalf("merge callbacks after repeat refresh = %d, want 1", len(merged))
+	}
+
+	// A webhook sent before the merge but delivered after the heal changes
+	// nothing.
+	_, err := q.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID:    pr.WorkspaceID,
+		InstallationID: pr.InstallationID,
+		RepoOwner:      pr.RepoOwner,
+		RepoName:       pr.RepoName,
+		PrNumber:       pr.PrNumber,
+		Title:          "t",
+		State:          "open",
+		HtmlUrl:        "http://x",
+		HeadSha:        "B",
+		PrCreatedAt:    pr.PrCreatedAt,
+		PrUpdatedAt:    tsFromTime(at(12 * time.Minute)),
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("older webhook after heal: err=%v, want no row", err)
+	}
+	apply("after older webhook", "B", mergedLife, applyUnchanged, "merged")
 }

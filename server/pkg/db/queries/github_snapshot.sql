@@ -62,7 +62,8 @@ SELECT (
 -- one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
 -- and the write see the same row.
 SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
-       api_mergeable, api_merge_state_status, checks_rollup_state
+       api_mergeable, api_merge_state_status, checks_rollup_state,
+       state, pr_updated_at
 FROM github_pull_request
 WHERE id = $1
 FOR NO KEY UPDATE;
@@ -94,6 +95,23 @@ SET api_mergeable          = sqlc.narg('api_mergeable'),
     snapshot_fetched_at    = sqlc.arg('fetched_at'),
     updated_at             = now()
 WHERE id = sqlc.arg('pr_id') AND head_sha = sqlc.arg('head_sha');
+
+-- name: ReconcileGitHubPRLifecycle :execrows
+-- Heals a missed pull_request webhook: the snapshot's PR read reports
+-- a lifecycle (open / draft / closed / merged) newer than the stored one.
+-- Guarded like UpsertGitHubPullRequest: only a strictly newer pr_updated_at is
+-- written, so a stale read never rolls a webhook-written state back, and the
+-- bumped pr_updated_at makes an older delayed delivery a no-op. The head guard
+-- keeps the lifecycle tied to the head this snapshot was fetched for.
+UPDATE github_pull_request
+SET state         = sqlc.arg('state'),
+    merged_at     = sqlc.narg('merged_at'),
+    closed_at     = sqlc.narg('closed_at'),
+    pr_updated_at = sqlc.arg('pr_updated_at'),
+    updated_at    = now()
+WHERE id = sqlc.arg('pr_id')
+  AND head_sha = sqlc.arg('head_sha')
+  AND pr_updated_at < sqlc.arg('pr_updated_at');
 
 -- name: DeleteGitHubPRCheckRuns :exec
 -- First half of the atomic per-check replace. Runs inside the same transaction

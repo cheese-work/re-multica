@@ -94,6 +94,7 @@ type Manager struct {
 	readSelector *dbreader.Selector
 	pool         TxBeginner
 	onApplied    func(ctx context.Context, prID pgtype.UUID)
+	onMerged     func(ctx context.Context, prID pgtype.UUID)
 	recorder     Recorder
 
 	concurrency    int
@@ -181,6 +182,14 @@ func (m *Manager) SetReadSelector(selector *dbreader.Selector) {
 // SetRecorder reports refresh results to r. It must be called before Start.
 func (m *Manager) SetRecorder(r Recorder) {
 	m.recorder = r
+}
+
+// SetOnMerged registers the callback for a PR row a refresh moved to merged:
+// the merge webhook was missed or has not been processed yet. The webhook acts
+// on a merge only when it changes the stored state, so this callback is where
+// that merge is acted on instead. It must be called before Start.
+func (m *Manager) SetOnMerged(f func(ctx context.Context, prID pgtype.UUID)) {
+	m.onMerged = f
 }
 
 func (m *Manager) record(result string) {
@@ -399,7 +408,9 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	// REST API can transiently return the previous head SHA, so without a chase
 	// the PR would wait for the next sweep. If the row was deleted or closed,
 	// the next fetch observes empty/closed rows and stops immediately.
-	if (anyApplied && anyOpenApplied && !snap.Decided()) || (!anyApplied && anyOpenUnapplied && !m.hasTrailing(addr)) {
+	// A PR GitHub reports closed or merged has no mergeability left to settle.
+	closed := snap.Lifecycle != nil && (snap.Lifecycle.State == "closed" || snap.Lifecycle.State == "merged")
+	if !closed && ((anyApplied && anyOpenApplied && !snap.Decided()) || (!anyApplied && anyOpenUnapplied && !m.hasTrailing(addr))) {
 		m.scheduleChase(addr)
 	} else {
 		m.mu.Lock()
@@ -566,6 +577,26 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		return applyDiscarded, nil
 	}
 
+	// The PR read is newer than the stored state: a pull_request webhook was
+	// missed (draft -> ready, close, merge, reopen). Same guard as the webhook
+	// upsert, so a newer webhook already stored always wins.
+	lifecycleChanged := false
+	if l := snap.Lifecycle; l != nil && l.State != stored.State &&
+		(!stored.PrUpdatedAt.Valid || l.UpdatedAt.After(stored.PrUpdatedAt.Time)) {
+		n, err := q.ReconcileGitHubPRLifecycle(ctx, db.ReconcileGitHubPRLifecycleParams{
+			State:       l.State,
+			MergedAt:    tsOrNull(l.MergedAt),
+			ClosedAt:    tsOrNull(l.ClosedAt),
+			PrUpdatedAt: tsFromTime(l.UpdatedAt),
+			PrID:        prID,
+			HeadSha:     snap.HeadSHA,
+		})
+		if err != nil {
+			return applyDiscarded, err
+		}
+		lifecycleChanged = n > 0
+	}
+
 	now := m.now()
 	mergeable := textOrNull(snap.Mergeable)
 	mergeState := textOrNull(snap.MergeStateStatus)
@@ -574,7 +605,7 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		rollup = textOrNull(snap.RollupState)
 	}
 
-	if stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
+	if !lifecycleChanged && stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
 		stored.ApiMergeable == mergeable &&
 		stored.ApiMergeStateStatus == mergeState &&
 		stored.ChecksRollupState == rollup {
@@ -637,6 +668,9 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return applyDiscarded, err
+	}
+	if lifecycleChanged && snap.Lifecycle.State == "merged" && m.onMerged != nil {
+		m.onMerged(ctx, prID)
 	}
 	return applyChanged, nil
 }
@@ -909,6 +943,13 @@ func textOrNull(s string) pgtype.Text {
 
 func tsFromTime(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}
+}
+
+func tsOrNull(t time.Time) pgtype.Timestamptz {
+	if t.IsZero() {
+		return pgtype.Timestamptz{}
+	}
+	return tsFromTime(t)
 }
 
 // sleepCtx sleeps for d or until ctx is cancelled; returns false if cancelled.
