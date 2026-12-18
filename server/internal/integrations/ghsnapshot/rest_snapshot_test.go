@@ -541,6 +541,8 @@ func TestRESTPullRequestLifecycle(t *testing.T) {
 		{name: "closed unmerged", body: `{"state":"closed","merged":false,"merged_at":null,"closed_at":"TS","updated_at":"TS"}`, want: "closed"},
 		{name: "draft", body: `{"state":"open","draft":true,"merged":false,"updated_at":"TS"}`, want: "draft"},
 		{name: "ready for review", body: `{"state":"open","draft":false,"merged":false,"updated_at":"TS"}`, want: "open"},
+		{name: "open without draft", body: `{"state":"open","merged":false,"updated_at":"TS"}`},
+		{name: "open with null draft", body: `{"state":"open","draft":null,"merged":false,"updated_at":"TS"}`},
 		{name: "no updated_at", body: `{"state":"open","merged":false}`},
 		{name: "no merged flag", body: `{"state":"closed","closed_at":"TS","updated_at":"TS"}`},
 		{name: "merged without merged_at", body: `{"state":"closed","merged":true,"closed_at":"TS","updated_at":"TS"}`},
@@ -659,4 +661,63 @@ func TestApplySnapshotReconcilesLifecycleBehindWebhookGuards(t *testing.T) {
 		t.Fatalf("older webhook after heal: err=%v, want no row", err)
 	}
 	apply("after older webhook", "B", mergedLife, applyUnchanged, "merged")
+}
+
+// An open PR read that omits draft, or reports it null, cannot tell draft from
+// ready: a stored draft must stay draft with its pr_updated_at untouched. Only
+// an explicit draft=false marks it ready.
+func TestRESTSnapshotRefreshKeepsDraftOnIncompleteResponse(t *testing.T) {
+	for _, tc := range []struct{ name, draft, want string }{
+		{name: "draft missing", draft: ``, want: "draft"},
+		{name: "draft null", draft: `,"draft":null`, want: "draft"},
+		{name: "draft false", draft: `,"draft":false`, want: "open"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := testDBPool(t)
+			q := db.New(pool)
+			ctx := context.Background()
+			repo := "draft-" + randHex(t)
+			pr := seedPRAt(t, pool, q, 1, repo, 7, "sha1")
+			t.Cleanup(func() {
+				_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request_check_run WHERE pr_id=$1`, pr.ID)
+				_, _ = pool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id=$1`, pr.ID)
+			})
+			if _, err := pool.Exec(ctx, `UPDATE github_pull_request SET state='draft' WHERE id=$1`, pr.ID); err != nil {
+				t.Fatal(err)
+			}
+			updated := pr.PrUpdatedAt.Time.Add(time.Hour)
+			srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/o/" + repo + "/pulls/7":
+					_, _ = fmt.Fprintf(w, `{"head":{"sha":"sha1"},"mergeable":true,"mergeable_state":"clean","state":"open"%s,"merged":false,"updated_at":%q}`,
+						tc.draft, updated.UTC().Format(time.RFC3339))
+				case "/repos/o/" + repo + "/commits/sha1/check-runs":
+					_, _ = w.Write([]byte(`{"total_count":0,"check_runs":[]}`))
+				case "/repos/o/" + repo + "/commits/sha1/status":
+					_, _ = w.Write([]byte(`{"total_count":0,"statuses":[]}`))
+				default:
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			defer srv.Close()
+			m := NewManager(newTestClient(t, srv.URL), q, pool, nil)
+			m.jitter = func() time.Duration { return 0 }
+
+			m.process(ctx, address{InstallationID: 1, Owner: "o", Repo: repo, Number: 7})
+
+			got, err := q.GetGitHubPullRequestByID(ctx, pr.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantUpdated := pr.PrUpdatedAt.Time
+			if tc.want == "open" {
+				wantUpdated = updated
+			}
+			if got.State != tc.want || !got.PrUpdatedAt.Time.Equal(wantUpdated) || !got.SnapshotFetchedAt.Valid {
+				t.Fatalf("state=%q pr_updated_at=%v fetched=%v, want %q at %v with a stored snapshot",
+					got.State, got.PrUpdatedAt.Time, got.SnapshotFetchedAt.Valid, tc.want, wantUpdated)
+			}
+		})
+	}
 }
