@@ -496,8 +496,7 @@ type Handler struct {
 	// trigger is a no-op) when GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY are unset,
 	// so the feature degrades cleanly on deployments without a private key.
 	// Wired in cmd/server/router.go after New.
-	PRRefresh *ghsnapshot.Manager
-	// GardenGuard reports multica/garden-guard Check Runs on PR webhooks.
+	PRRefresh   *ghsnapshot.Manager
 	GardenGuard *garden.Guard
 	cfg         Config
 }

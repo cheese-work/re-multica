@@ -7,89 +7,145 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 )
 
-type recordedCheckRun struct {
+type recordedWrite struct {
+	method         string
+	checkRunID     int64
 	installationID int64
 	owner          string
 	repo           string
 	req            ghsnapshot.CheckRunRequest
 }
 
-type fakeWriter struct {
+type fakeClient struct {
 	mu      sync.Mutex
 	enabled bool
 	err     error
-	calls   []recordedCheckRun
+	prErr   error
+	nextID  int64
+	prs     map[string]ghsnapshot.PullRequestHead
+	runs    map[string]ghsnapshot.CheckRunRequest
+	writes  []recordedWrite
 }
 
-func (f *fakeWriter) Enabled() bool {
+func newFakeClient() *fakeClient {
+	return &fakeClient{
+		enabled: true,
+		prs:     map[string]ghsnapshot.PullRequestHead{},
+		runs:    map[string]ghsnapshot.CheckRunRequest{},
+	}
+}
+
+func (f *fakeClient) Enabled() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.enabled
 }
 
-func (f *fakeWriter) CreateCheckRun(_ context.Context, installationID int64, owner, repo string, req ghsnapshot.CheckRunRequest) error {
+func (f *fakeClient) setPR(instID int64, owner, repo string, number int32, head ghsnapshot.PullRequestHead) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, recordedCheckRun{installationID: installationID, owner: owner, repo: repo, req: req})
-	return f.err
+	f.prs[fmt.Sprintf("%d:%s/%s#%d", instID, owner, repo, number)] = head
 }
 
-func (f *fakeWriter) callCount() int {
+func (f *fakeClient) GetPullRequestHead(_ context.Context, installationID int64, owner, repo string, number int32) (ghsnapshot.PullRequestHead, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.calls)
+	if f.prErr != nil {
+		return ghsnapshot.PullRequestHead{}, f.prErr
+	}
+	head, ok := f.prs[fmt.Sprintf("%d:%s/%s#%d", installationID, owner, repo, number)]
+	if !ok {
+		return ghsnapshot.PullRequestHead{}, errors.New("pr not found")
+	}
+	return head, nil
 }
 
-func (f *fakeWriter) lastCall() recordedCheckRun {
+func (f *fakeClient) UpsertCheckRun(_ context.Context, installationID int64, owner, repo string, req ghsnapshot.CheckRunRequest) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.calls[len(f.calls)-1]
+	if f.err != nil {
+		return false, f.err
+	}
+	if req.Status == "" {
+		req.Status = "completed"
+	}
+	key := fmt.Sprintf("%d:%s/%s@%s:%s:%s", installationID, owner, repo, req.HeadSHA, req.Name, req.ExternalID)
+	existing, exists := f.runs[key]
+	if exists && existing.Status == req.Status && existing.Conclusion == req.Conclusion &&
+		existing.ExternalID == req.ExternalID &&
+		(req.Output == nil || (existing.Output != nil && *existing.Output == *req.Output)) {
+		return false, nil
+	}
+	method := "POST"
+	if exists {
+		method = "PATCH"
+		req.ID = existing.ID
+	} else {
+		f.nextID++
+		req.ID = f.nextID
+	}
+	f.runs[key] = req
+	f.writes = append(f.writes, recordedWrite{
+		method: method, checkRunID: req.ID, installationID: installationID, owner: owner, repo: repo, req: req,
+	})
+	return true, nil
+}
+
+func (f *fakeClient) writeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.writes)
+}
+
+func (f *fakeClient) lastWrite() recordedWrite {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.writes[len(f.writes)-1]
 }
 
 // TestGuard_MissingMergeMarkerThenCorrected reproduces the PR #107 failure mode:
-// a PR title with an issue key but missing [squash]/[merge] fails the check run,
-// and editing the title on the same head flips the same check to success.
+// missing [squash]/[merge] fails the check run (POST), and correcting the title
+// on the same head reuses the same check run ID (PATCH) to pass.
 func TestGuard_MissingMergeMarkerThenCorrected(t *testing.T) {
-	w := &fakeWriter{enabled: true}
-	g := New(w)
-	base := time.Date(2026, 12, 18, 15, 0, 0, 0, time.UTC)
+	c := newFakeClient()
+	g := New(c)
+	const sha = "4f648a44d5538444a36f054fe24940dcd1253444"
 
+	c.setPR(77, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand nested compose layers (APP-58)", HeadSHA: sha, State: "open",
+	})
 	outcome, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
-		DeliveryID: "del-107-open", Action: "opened", InstallationID: 77,
-		RepoOwner: "acme", RepoName: "widget", PRNumber: 107,
-		Title:       "feat(layers): expand nested compose layers (APP-58)",
-		HeadSHA:     "4f648a44d5538444a36f054fe24940dcd1253444",
-		UpdatedAt:   base,
-		AuthorLogin: "dev-agent[bot]",
+		Action: "opened", InstallationID: 77, RepoOwner: "acme", RepoName: "widget", PRNumber: 107,
+		Title: "feat(layers): expand nested compose layers (APP-58)", HeadSHA: sha, AuthorLogin: "dev-agent[bot]",
 	})
 	if err != nil || outcome != OutcomeWritten {
 		t.Fatalf("opened: outcome=%q err=%v", outcome, err)
 	}
-	if w.callCount() != 1 || w.lastCall().req.Name != CheckName || w.lastCall().req.Conclusion != "failure" {
-		t.Fatalf("opened calls = %+v, want 1 failure on %s", w.calls, CheckName)
+	first := c.lastWrite()
+	if c.writeCount() != 1 || first.method != "POST" || first.req.Name != CheckName || first.req.Conclusion != "failure" {
+		t.Fatalf("opened write = %+v, want 1 POST failure on %s", first, CheckName)
 	}
-	if !strings.Contains(w.lastCall().req.Output.Summary, "missing_merge_marker") {
-		t.Fatalf("summary = %q, want missing_merge_marker", w.lastCall().req.Output.Summary)
+	if !strings.Contains(first.req.Output.Summary, "missing_merge_marker") {
+		t.Fatalf("summary = %q, want missing_merge_marker", first.req.Output.Summary)
 	}
 
+	c.setPR(77, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand nested compose layers (APP-58) [squash]", HeadSHA: sha, State: "open",
+	})
 	outcome, err = g.HandlePullRequest(context.Background(), PullRequestEvent{
-		DeliveryID: "del-107-edit", Action: "edited", InstallationID: 77,
-		RepoOwner: "acme", RepoName: "widget", PRNumber: 107,
-		Title:       "feat(layers): expand nested compose layers (APP-58) [squash]",
-		HeadSHA:     "4f648a44d5538444a36f054fe24940dcd1253444",
-		UpdatedAt:   base.Add(time.Minute),
-		AuthorLogin: "dev-agent[bot]",
+		Action: "edited", InstallationID: 77, RepoOwner: "acme", RepoName: "widget", PRNumber: 107,
+		Title: "feat(layers): expand nested compose layers (APP-58) [squash]", HeadSHA: sha, AuthorLogin: "dev-agent[bot]",
 	})
 	if err != nil || outcome != OutcomeWritten {
 		t.Fatalf("edited: outcome=%q err=%v", outcome, err)
 	}
-	if w.callCount() != 2 || w.lastCall().req.Conclusion != "success" {
-		t.Fatalf("edited calls = %+v, want 2nd call success", w.calls)
+	second := c.lastWrite()
+	if c.writeCount() != 2 || second.method != "PATCH" || second.checkRunID != first.checkRunID || second.req.Conclusion != "success" {
+		t.Fatalf("edited write = %+v, want PATCH reusing checkRunID=%d with success", second, first.checkRunID)
 	}
 }
 
@@ -128,148 +184,177 @@ func TestEvaluateTitle_RulesAndNoFalseGreen(t *testing.T) {
 	}
 }
 
-func TestGuard_ActionsAgentsHumansAndTransitions(t *testing.T) {
-	w := &fakeWriter{enabled: true}
-	g := New(w)
-	t0 := time.Date(2026, 12, 18, 16, 0, 0, 0, time.UTC)
+// TestGuard_ActionsAgentsHumansRestartAndNewHead verifies restart-safe dedupe
+// (1 write total on redelivery), PATCH reuse on same head, and separate POST
+// on a new head across human and agent PRs.
+func TestGuard_ActionsAgentsHumansRestartAndNewHead(t *testing.T) {
+	c := newFakeClient()
+	g := New(c)
 
 	// Non-handled actions do not write.
 	for _, action := range []string{"closed", "labeled", "assigned", "ready_for_review"} {
 		outcome, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
-			DeliveryID: "skip-" + action, Action: action, InstallationID: 10,
-			RepoOwner: "acme", RepoName: "app", PRNumber: 1, Title: "no markers", HeadSHA: "sha1", UpdatedAt: t0, AuthorLogin: "alice",
+			Action: action, InstallationID: 10, RepoOwner: "acme", RepoName: "app", PRNumber: 1,
+			Title: "no markers", HeadSHA: "sha1", AuthorLogin: "alice",
 		})
 		if err != nil || outcome != OutcomeSkippedAction {
 			t.Fatalf("action %q: outcome=%q err=%v", action, outcome, err)
 		}
 	}
-	if w.callCount() != 0 {
-		t.Fatalf("skipped actions triggered %d writes", w.callCount())
+	if c.writeCount() != 0 {
+		t.Fatalf("skipped actions triggered %d writes", c.writeCount())
 	}
 
-	// Enforced identically for human (opened -> fail) and same-head edit (-> pass).
+	// Human opened -> POST check run #1 (failure).
+	c.setPR(10, "acme", "app", 1, ghsnapshot.PullRequestHead{Title: "feat: human pr [squash]", HeadSHA: "sha1", State: "open"})
 	ev := PullRequestEvent{
-		DeliveryID: "d1", Action: "opened", InstallationID: 10,
-		RepoOwner: "acme", RepoName: "app", PRNumber: 1,
-		Title: "feat: human pr [squash]", HeadSHA: "sha1", UpdatedAt: t0, AuthorLogin: "alice",
+		Action: "opened", InstallationID: 10, RepoOwner: "acme", RepoName: "app", PRNumber: 1,
+		Title: "feat: human pr [squash]", HeadSHA: "sha1", AuthorLogin: "alice",
 	}
-	if out, err := g.HandlePullRequest(context.Background(), ev); err != nil || out != OutcomeWritten || w.lastCall().req.Conclusion != "failure" {
-		t.Fatalf("human opened: out=%q err=%v call=%+v", out, err, w.lastCall())
+	if out, err := g.HandlePullRequest(context.Background(), ev); err != nil || out != OutcomeWritten || c.lastWrite().method != "POST" {
+		t.Fatalf("human opened: out=%q err=%v write=%+v", out, err, c.lastWrite())
+	}
+	sha1CheckID := c.lastWrite().checkRunID
+
+	// Duplicate delivery in same process -> 0 extra writes.
+	if out, err := g.HandlePullRequest(context.Background(), ev); err != nil || out != OutcomeSkippedDuplicate || c.writeCount() != 1 {
+		t.Fatalf("in-process duplicate: out=%q err=%v writes=%d", out, err, c.writeCount())
 	}
 
-	// Duplicate delivery ID is skipped.
-	if out, err := g.HandlePullRequest(context.Background(), ev); err != nil || out != OutcomeSkippedDuplicate || w.callCount() != 1 {
-		t.Fatalf("duplicate delivery: out=%q err=%v calls=%d", out, err, w.callCount())
+	// Simulate process restart with brand-new Guard instance -> redelivery still writes 0 times (1 write total).
+	g = New(c)
+	if out, err := g.HandlePullRequest(context.Background(), ev); err != nil || out != OutcomeSkippedDuplicate || c.writeCount() != 1 {
+		t.Fatalf("post-restart duplicate: out=%q err=%v writes=%d", out, err, c.writeCount())
 	}
 
-	// Different delivery ID with identical head+title+timestamp is deduplicated.
-	evDup := ev
-	evDup.DeliveryID = "d1-retry"
-	if out, err := g.HandlePullRequest(context.Background(), evDup); err != nil || out != OutcomeSkippedDuplicate || w.callCount() != 1 {
-		t.Fatalf("duplicate state: out=%q err=%v calls=%d", out, err, w.callCount())
-	}
-
-	// Same-head edit even in the same second updates the check run.
+	// Same-head edit -> PATCH reusing sha1CheckID to success.
+	c.setPR(10, "acme", "app", 1, ghsnapshot.PullRequestHead{Title: "feat: human pr (KEY-11) [squash]", HeadSHA: "sha1", State: "open"})
 	evEdit := ev
-	evEdit.DeliveryID = "d2"
 	evEdit.Action = "edited"
 	evEdit.Title = "feat: human pr (KEY-11) [squash]"
-	if out, err := g.HandlePullRequest(context.Background(), evEdit); err != nil || out != OutcomeWritten || w.lastCall().req.Conclusion != "success" {
+	if out, err := g.HandlePullRequest(context.Background(), evEdit); err != nil || out != OutcomeWritten {
 		t.Fatalf("same-head edit: out=%q err=%v", out, err)
 	}
-
-	// New head (synchronize) with same title writes a check run for the new SHA.
-	evSync := evEdit
-	evSync.DeliveryID = "d3"
-	evSync.Action = "synchronize"
-	evSync.HeadSHA = "sha2"
-	evSync.UpdatedAt = t0.Add(time.Second)
-	evSync.AuthorLogin = "bot-worker[bot]"
-	if out, err := g.HandlePullRequest(context.Background(), evSync); err != nil || out != OutcomeWritten || w.lastCall().req.HeadSHA != "sha2" {
-		t.Fatalf("synchronize new head: out=%q err=%v call=%+v", out, err, w.lastCall())
+	if w := c.lastWrite(); w.method != "PATCH" || w.checkRunID != sha1CheckID || w.req.Conclusion != "success" || c.writeCount() != 2 {
+		t.Fatalf("same-head edit write = %+v (writes=%d), want PATCH id=%d success", w, c.writeCount(), sha1CheckID)
 	}
 
-	// Reopened at a later timestamp writes a check run.
+	// New head (synchronize by agent) -> POST separate check run ID.
+	c.setPR(10, "acme", "app", 1, ghsnapshot.PullRequestHead{Title: evEdit.Title, HeadSHA: "sha2", State: "open"})
+	evSync := evEdit
+	evSync.Action = "synchronize"
+	evSync.HeadSHA = "sha2"
+	evSync.AuthorLogin = "bot-worker[bot]"
+	if out, err := g.HandlePullRequest(context.Background(), evSync); err != nil || out != OutcomeWritten {
+		t.Fatalf("synchronize new head: out=%q err=%v", out, err)
+	}
+	sha2Write := c.lastWrite()
+	if sha2Write.method != "POST" || sha2Write.checkRunID == sha1CheckID || sha2Write.req.HeadSHA != "sha2" || c.writeCount() != 3 {
+		t.Fatalf("synchronize write = %+v, want separate POST on sha2 (sha1 id=%d)", sha2Write, sha1CheckID)
+	}
+
+	// Reopened after title became invalid while closed -> PATCHes sha2 check run to failure.
+	c.setPR(10, "acme", "app", 1, ghsnapshot.PullRequestHead{Title: "wip: dropped markers", HeadSHA: "sha2", State: "open"})
 	evReopen := evSync
-	evReopen.DeliveryID = "d4"
 	evReopen.Action = "reopened"
-	evReopen.UpdatedAt = t0.Add(2 * time.Second)
-	if out, err := g.HandlePullRequest(context.Background(), evReopen); err != nil || out != OutcomeWritten || w.callCount() != 4 {
-		t.Fatalf("reopened: out=%q err=%v calls=%d", out, err, w.callCount())
+	evReopen.Title = "wip: dropped markers"
+	if out, err := g.HandlePullRequest(context.Background(), evReopen); err != nil || out != OutcomeWritten {
+		t.Fatalf("reopened: out=%q err=%v", out, err)
+	}
+	if w := c.lastWrite(); w.method != "PATCH" || w.checkRunID != sha2Write.checkRunID || w.req.Conclusion != "failure" {
+		t.Fatalf("reopened write = %+v, want PATCH id=%d failure", w, sha2Write.checkRunID)
 	}
 }
 
-func TestGuard_StaleEventsInstallationScopeDeniedAndRollback(t *testing.T) {
-	w := &fakeWriter{enabled: true}
-	g := New(w)
-	t2 := time.Date(2026, 12, 18, 17, 5, 0, 0, time.UTC)
-	t1 := t2.Add(-time.Minute)
+// TestGuard_EqualTimestampTieStaleScopeDeniedAndRollback proves equal-timestamp
+// out-of-order deliveries never produce a false pass, while genuine same-second
+// corrections still PATCH to pass.
+func TestGuard_EqualTimestampTieStaleScopeDeniedAndRollback(t *testing.T) {
+	c := newFakeClient()
+	g := New(c)
 
-	// Newer failing event recorded first.
+	// Equal-timestamp tie: PR live state is invalid on sha2 after a quick edit at t2.
+	c.setPR(50, "acme", "core", 9, ghsnapshot.PullRequestHead{Title: "wip: missing markers", HeadSHA: "sha2", State: "open"})
 	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
-		DeliveryID: "d-new", Action: "edited", InstallationID: 50,
-		RepoOwner: "acme", RepoName: "core", PRNumber: 9,
-		Title: "wip: missing markers", HeadSHA: "sha2", UpdatedAt: t2, AuthorLogin: "alice",
-	}); err != nil || out != OutcomeWritten || w.lastCall().req.Conclusion != "failure" {
-		t.Fatalf("newer fail: out=%q err=%v", out, err)
+		Action: "edited", InstallationID: 50, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+		Title: "wip: missing markers", HeadSHA: "sha2", AuthorLogin: "alice",
+	}); err != nil || out != OutcomeWritten || c.lastWrite().req.Conclusion != "failure" {
+		t.Fatalf("newer invalid edit: out=%q err=%v", out, err)
+	}
+	checkID := c.lastWrite().checkRunID
+
+	// Delayed valid opened event on SAME sha2 (same timestamp t2) MUST NOT overwrite failure.
+	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
+		Action: "opened", InstallationID: 50, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+		Title: "feat: old valid (APP-9) [squash]", HeadSHA: "sha2", AuthorLogin: "alice",
+	}); err != nil || out != OutcomeSkippedStale || c.writeCount() != 1 {
+		t.Fatalf("equal-timestamp stale opened: out=%q err=%v writes=%d", out, err, c.writeCount())
 	}
 
-	// Stale older passing event MUST NOT overwrite newer failure (no false green).
+	// Genuine same-second correction: live PR now has corrected title -> PATCHes same check run to success.
+	c.setPR(50, "acme", "core", 9, ghsnapshot.PullRequestHead{Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha2", State: "open"})
 	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
-		DeliveryID: "d-old", Action: "opened", InstallationID: 50,
-		RepoOwner: "acme", RepoName: "core", PRNumber: 9,
-		Title: "feat: old valid (APP-9) [squash]", HeadSHA: "sha1", UpdatedAt: t1, AuthorLogin: "alice",
-	}); err != nil || out != OutcomeSkippedStale || w.callCount() != 1 {
-		t.Fatalf("stale event: out=%q err=%v calls=%d", out, err, w.callCount())
+		Action: "edited", InstallationID: 50, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+		Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha2", AuthorLogin: "alice",
+	}); err != nil || out != OutcomeWritten || c.lastWrite().method != "PATCH" || c.lastWrite().checkRunID != checkID || c.lastWrite().req.Conclusion != "success" {
+		t.Fatalf("genuine same-second fix: out=%q err=%v write=%+v", out, err, c.lastWrite())
 	}
 
-	// Event missing updated_at after a timestamped event is treated as stale.
+	// Stale old head (sha1 delivered after sha2) is skipped.
 	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
-		DeliveryID: "d-zero", Action: "edited", InstallationID: 50,
-		RepoOwner: "acme", RepoName: "core", PRNumber: 9,
-		Title: "feat: valid (APP-9) [squash]", HeadSHA: "sha2", AuthorLogin: "alice",
-	}); err != nil || out != OutcomeSkippedStale || w.callCount() != 1 {
-		t.Fatalf("zero updated_at: out=%q err=%v calls=%d", out, err, w.callCount())
+		Action: "synchronize", InstallationID: 50, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+		Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha1", AuthorLogin: "alice",
+	}); err != nil || out != OutcomeSkippedStale || c.writeCount() != 2 {
+		t.Fatalf("stale old head: out=%q err=%v writes=%d", out, err, c.writeCount())
+	}
+
+	// Closed live PR skips write.
+	c.setPR(50, "acme", "core", 9, ghsnapshot.PullRequestHead{Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha2", State: "closed"})
+	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
+		Action: "reopened", InstallationID: 50, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+		Title: "feat: fixed same-second (APP-9) [squash]", HeadSHA: "sha2", AuthorLogin: "alice",
+	}); err != nil || out != OutcomeSkippedStale || c.writeCount() != 2 {
+		t.Fatalf("closed live PR: out=%q err=%v writes=%d", out, err, c.writeCount())
 	}
 
 	// Different installation ID is isolated and runs independently.
+	c.setPR(51, "acme", "core", 9, ghsnapshot.PullRequestHead{Title: "feat: valid (APP-9) [merge]", HeadSHA: "sha1", State: "open"})
 	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
-		DeliveryID: "d-inst-51", Action: "opened", InstallationID: 51,
-		RepoOwner: "acme", RepoName: "core", PRNumber: 9,
-		Title: "feat: valid (APP-9) [merge]", HeadSHA: "sha1", UpdatedAt: t1, AuthorLogin: "bob",
-	}); err != nil || out != OutcomeWritten || w.callCount() != 2 || w.lastCall().installationID != 51 {
-		t.Fatalf("other installation: out=%q err=%v calls=%d", out, err, w.callCount())
+		Action: "opened", InstallationID: 51, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+		Title: "feat: valid (APP-9) [merge]", HeadSHA: "sha1", AuthorLogin: "bob",
+	}); err != nil || out != OutcomeWritten || c.writeCount() != 3 || c.lastWrite().installationID != 51 {
+		t.Fatalf("other installation: out=%q err=%v writes=%d", out, err, c.writeCount())
 	}
 
 	// Incomplete scope fails closed.
 	if out, err := g.HandlePullRequest(context.Background(), PullRequestEvent{
-		DeliveryID: "d-bad-scope", Action: "opened", InstallationID: 0,
-		RepoOwner: "acme", RepoName: "core", PRNumber: 9, Title: "feat (APP-9) [squash]", HeadSHA: "sha1",
+		Action: "opened", InstallationID: 0, RepoOwner: "acme", RepoName: "core", PRNumber: 9,
+		Title: "feat (APP-9) [squash]", HeadSHA: "sha1",
 	}); err == nil || out != OutcomeError {
 		t.Fatalf("bad scope: out=%q err=%v", out, err)
 	}
 
-	// Denied write returns OutcomeDenied and does NOT cache delivery so retry succeeds once granted.
-	w.err = fmt.Errorf("%w: status 403", ghsnapshot.ErrCheckRunWriteDenied)
+	// Denied write returns OutcomeDenied and recovers once permission is granted.
+	c.setPR(60, "acme", "new-repo", 12, ghsnapshot.PullRequestHead{Title: "feat: check (APP-12) [squash]", HeadSHA: "sha12", State: "open"})
+	c.err = fmt.Errorf("%w: status 403", ghsnapshot.ErrCheckRunWriteDenied)
 	deniedEv := PullRequestEvent{
-		DeliveryID: "d-denied", Action: "opened", InstallationID: 60,
-		RepoOwner: "acme", RepoName: "new-repo", PRNumber: 12,
-		Title: "feat: check (APP-12) [squash]", HeadSHA: "sha12", UpdatedAt: t2, AuthorLogin: "alice",
+		Action: "opened", InstallationID: 60, RepoOwner: "acme", RepoName: "new-repo", PRNumber: 12,
+		Title: "feat: check (APP-12) [squash]", HeadSHA: "sha12", AuthorLogin: "alice",
 	}
 	if out, err := g.HandlePullRequest(context.Background(), deniedEv); !errors.Is(err, ghsnapshot.ErrCheckRunWriteDenied) || out != OutcomeDenied {
 		t.Fatalf("denied write: out=%q err=%v", out, err)
 	}
-	w.err = nil
+	c.err = nil
 	if out, err := g.HandlePullRequest(context.Background(), deniedEv); err != nil || out != OutcomeWritten {
 		t.Fatalf("retry after grant: out=%q err=%v", out, err)
 	}
 
-	// Clean second workspace (nil writer) and env rollback kill-switch disable cleanly.
+	// Clean second workspace (nil client) and env rollback kill-switch disable cleanly.
 	if disabled := NewFromEnv(nil); disabled.Enabled() {
-		t.Fatal("nil writer should disable guard")
+		t.Fatal("nil client should disable guard")
 	}
 	t.Setenv("MULTICA_GARDEN_GUARD_ENABLED", "false")
-	envOff := NewFromEnv(w)
+	envOff := NewFromEnv(c)
 	if envOff.Enabled() {
 		t.Fatal("MULTICA_GARDEN_GUARD_ENABLED=false should disable guard")
 	}
@@ -279,26 +364,27 @@ func TestGuard_StaleEventsInstallationScopeDeniedAndRollback(t *testing.T) {
 }
 
 func TestGuard_ConcurrentSamePRRaceSafe(t *testing.T) {
-	w := &fakeWriter{enabled: true}
-	g := New(w)
-	base := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	c := newFakeClient()
+	c.setPR(88, "acme", "race", 3, ghsnapshot.PullRequestHead{Title: "feat: final (APP-3) [squash]", HeadSHA: "sha-race", State: "open"})
+	g := New(c)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 12; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			title := "feat: final (APP-3) [squash]"
+			if i%2 == 1 {
+				title = fmt.Sprintf("feat: stale %d (APP-3) [squash]", i)
+			}
 			_, _ = g.HandlePullRequest(context.Background(), PullRequestEvent{
-				DeliveryID: fmt.Sprintf("conc-%d", i), Action: "edited", InstallationID: 88,
-				RepoOwner: "acme", RepoName: "race", PRNumber: 3,
-				Title:     fmt.Sprintf("feat: update %d (APP-3) [squash]", i),
-				HeadSHA:   "sha-race",
-				UpdatedAt: base.Add(time.Duration(i) * time.Second),
+				Action: "edited", InstallationID: 88, RepoOwner: "acme", RepoName: "race", PRNumber: 3,
+				Title: title, HeadSHA: "sha-race",
 			})
 		}(i)
 	}
 	wg.Wait()
-	if w.callCount() == 0 {
-		t.Fatal("expected at least one check run written under concurrency")
+	if c.writeCount() != 1 {
+		t.Fatalf("concurrent duplicate/stale events wrote %d times, want exactly 1", c.writeCount())
 	}
 }

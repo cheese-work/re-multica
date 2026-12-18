@@ -1457,7 +1457,7 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	case "installation":
 		h.handleInstallationEvent(ctx, body)
 	case "pull_request":
-		h.handlePullRequestDelivery(ctx, r.Header.Get("X-GitHub-Delivery"), body)
+		h.handlePullRequestEvent(ctx, body)
 	case "check_suite", "check_run", "status", "workflow_run":
 		// CI events are pure triggers under Plan C (MUL-5265): their payload is
 		// never read for display. Each just asks the API pipeline to re-fetch
@@ -1633,10 +1633,6 @@ type ghPullRequestPayload struct {
 }
 
 func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
-	h.handlePullRequestDelivery(ctx, "", body)
-}
-
-func (h *Handler) handlePullRequestDelivery(ctx context.Context, deliveryID string, body []byte) {
 	var p ghPullRequestPayload
 	if err := json.Unmarshal(body, &p); err != nil {
 		slog.Warn("github: bad pull_request payload", "err", err)
@@ -1675,7 +1671,12 @@ func (h *Handler) handlePullRequestDelivery(ctx context.Context, deliveryID stri
 		anyActive = h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy) || anyActive
 	}
 	if anyActive && h.GardenGuard.Enabled() {
-		h.reportGardenGuard(ctx, deliveryID, &p)
+		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ev := garden.PullRequestEvent{Action: p.Action, InstallationID: p.Installation.ID, RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PRNumber: p.PullRequest.Number, Title: p.PullRequest.Title, HeadSHA: p.PullRequest.Head.SHA, AuthorLogin: p.PullRequest.User.Login}
+		if outcome, err := h.GardenGuard.HandlePullRequest(writeCtx, ev); err != nil {
+			slog.Warn("github: garden guard check run failed", "outcome", outcome, "installation_id", p.Installation.ID, "repo", p.Repository.Owner.Login+"/"+p.Repository.Name, "pr_number", p.PullRequest.Number, "err", err)
+		}
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
 	// authoritative CI + mergeability snapshot for that head, gated on the PR
@@ -1686,18 +1687,6 @@ func (h *Handler) handlePullRequestDelivery(ctx context.Context, deliveryID stri
 	h.PRRefresh.EnqueueIfConsumed(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
 	if p.Action == "closed" && p.PullRequest.Merged {
 		h.PRRefresh.RefreshConflictWatchers(ctx, p.Installation.ID, p.Repository.Owner.Login, p.Repository.Name, p.PullRequest.Number)
-	}
-}
-
-func (h *Handler) reportGardenGuard(ctx context.Context, deliveryID string, p *ghPullRequestPayload) {
-	writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if outcome, err := h.GardenGuard.HandlePullRequest(writeCtx, garden.PullRequestEvent{
-		DeliveryID: deliveryID, Action: p.Action, InstallationID: p.Installation.ID,
-		RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PRNumber: p.PullRequest.Number,
-		Title: p.PullRequest.Title, HeadSHA: p.PullRequest.Head.SHA, AuthorLogin: p.PullRequest.User.Login, UpdatedAt: parseGHTime(p.PullRequest.UpdatedAt).Time,
-	}); err != nil {
-		slog.Warn("github: garden guard check run failed", "outcome", outcome, "installation_id", p.Installation.ID, "repo", p.Repository.Owner.Login+"/"+p.Repository.Name, "pr_number", p.PullRequest.Number, "err", err)
 	}
 }
 

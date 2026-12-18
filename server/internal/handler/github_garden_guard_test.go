@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,40 +20,100 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-type stubGardenWriter struct {
+type stubWrite struct {
+	method         string
+	checkRunID     int64
+	installationID int64
+	req            ghsnapshot.CheckRunRequest
+}
+
+type stubGardenClient struct {
 	mu      sync.Mutex
 	enabled bool
 	err     error
-	calls   []ghsnapshot.CheckRunRequest
+	nextID  int64
+	prs     map[string]ghsnapshot.PullRequestHead
+	runs    map[string]ghsnapshot.CheckRunRequest
+	writes  []stubWrite
 }
 
-func (s *stubGardenWriter) Enabled() bool { return s.enabled }
+func newStubGardenClient() *stubGardenClient {
+	return &stubGardenClient{
+		enabled: true,
+		prs:     map[string]ghsnapshot.PullRequestHead{},
+		runs:    map[string]ghsnapshot.CheckRunRequest{},
+	}
+}
 
-func (s *stubGardenWriter) CreateCheckRun(_ context.Context, _ int64, _, _ string, req ghsnapshot.CheckRunRequest) error {
+func (s *stubGardenClient) Enabled() bool { return s.enabled }
+
+func (s *stubGardenClient) setPR(instID int64, owner, repo string, number int32, head ghsnapshot.PullRequestHead) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, req)
-	return s.err
+	s.prs[fmt.Sprintf("%d:%s/%s#%d", instID, owner, repo, number)] = head
 }
 
-func (s *stubGardenWriter) count() int {
+func (s *stubGardenClient) GetPullRequestHead(_ context.Context, installationID int64, owner, repo string, number int32) (ghsnapshot.PullRequestHead, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.calls)
+	head, ok := s.prs[fmt.Sprintf("%d:%s/%s#%d", installationID, owner, repo, number)]
+	if !ok {
+		return ghsnapshot.PullRequestHead{}, errors.New("pr not found")
+	}
+	return head, nil
 }
 
-func (s *stubGardenWriter) last() ghsnapshot.CheckRunRequest {
+func (s *stubGardenClient) UpsertCheckRun(_ context.Context, installationID int64, owner, repo string, req ghsnapshot.CheckRunRequest) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.calls[len(s.calls)-1]
+	if s.err != nil {
+		return false, s.err
+	}
+	if req.Status == "" {
+		req.Status = "completed"
+	}
+	key := fmt.Sprintf("%d:%s/%s@%s:%s:%s", installationID, owner, repo, req.HeadSHA, req.Name, req.ExternalID)
+	existing, exists := s.runs[key]
+	if exists && existing.Status == req.Status && existing.Conclusion == req.Conclusion &&
+		existing.ExternalID == req.ExternalID &&
+		(req.Output == nil || (existing.Output != nil && *existing.Output == *req.Output)) {
+		return false, nil
+	}
+	method := "POST"
+	if exists {
+		method = "PATCH"
+		req.ID = existing.ID
+	} else {
+		s.nextID++
+		req.ID = s.nextID
+	}
+	s.runs[key] = req
+	s.writes = append(s.writes, stubWrite{method: method, checkRunID: req.ID, installationID: installationID, req: req})
+	return true, nil
 }
 
-// TestHandleGitHubWebhook_GardenGuardAuthAndDeniedWrite runs without a database
-// to prove webhook HMAC allow/deny and non-fatal denied check-run handling.
+func (s *stubGardenClient) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.writes)
+}
+
+func (s *stubGardenClient) last() stubWrite {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writes[len(s.writes)-1]
+}
+
+// TestHandleGitHubWebhook_GardenGuardAuthAndDeniedWrite verifies webhook HMAC
+// allow/deny and non-fatal denied check-run behavior.
 func TestHandleGitHubWebhook_GardenGuardAuthAndDeniedWrite(t *testing.T) {
 	t.Setenv("GITHUB_WEBHOOK_SECRET", "whsec_test_garden")
-	writer := &stubGardenWriter{enabled: true, err: fmt.Errorf("%w: status 403", ghsnapshot.ErrCheckRunWriteDenied)}
-	h := &Handler{GardenGuard: garden.New(writer)}
+	client := newStubGardenClient()
+	client.err = fmt.Errorf("%w: status 403", ghsnapshot.ErrCheckRunWriteDenied)
+	client.setPR(77, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand tree (APP-58)", HeadSHA: "sha107", State: "open",
+	})
+	h := &Handler{GardenGuard: garden.New(client)}
 
 	// Invalid HMAC signature must be denied with 401 and zero check-run writes.
 	badReq := httptest.NewRequest(http.MethodPost, "/api/webhooks/github", bytes.NewReader([]byte(`{"action":"opened"}`)))
@@ -60,8 +121,8 @@ func TestHandleGitHubWebhook_GardenGuardAuthAndDeniedWrite(t *testing.T) {
 	badReq.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
 	rec := httptest.NewRecorder()
 	h.HandleGitHubWebhook(rec, badReq)
-	if rec.Code != http.StatusUnauthorized || writer.count() != 0 {
-		t.Fatalf("invalid sig: code=%d calls=%d, want 401 and 0", rec.Code, writer.count())
+	if rec.Code != http.StatusUnauthorized || client.count() != 0 {
+		t.Fatalf("invalid sig: code=%d writes=%d, want 401 and 0", rec.Code, client.count())
 	}
 
 	// Valid HMAC signature on ping is allowed (200) without triggering guard.
@@ -73,30 +134,24 @@ func TestHandleGitHubWebhook_GardenGuardAuthAndDeniedWrite(t *testing.T) {
 	pingReq.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	rec = httptest.NewRecorder()
 	h.HandleGitHubWebhook(rec, pingReq)
-	if rec.Code != http.StatusOK || writer.count() != 0 {
-		t.Fatalf("ping: code=%d calls=%d, want 200 and 0", rec.Code, writer.count())
+	if rec.Code != http.StatusOK || client.count() != 0 {
+		t.Fatalf("ping: code=%d writes=%d, want 200 and 0", rec.Code, client.count())
 	}
 
-	// Denied check-run write is logged and never panics.
-	var payload ghPullRequestPayload
-	payload.Action = "opened"
-	payload.Installation.ID = 77
-	payload.Repository.Owner.Login = "acme"
-	payload.Repository.Name = "widget"
-	payload.PullRequest.Number = 107
-	payload.PullRequest.Title = "feat(layers): expand tree (APP-58)"
-	payload.PullRequest.Head.SHA = "sha107"
-	payload.PullRequest.UpdatedAt = "2026-12-18T15:00:00Z"
-	h.reportGardenGuard(context.Background(), "del-denied", &payload)
-	if writer.count() != 1 || writer.last().Conclusion != "failure" {
-		t.Fatalf("denied report: calls=%d", writer.count())
+	// Denied check-run write returns OutcomeDenied cleanly without panicking.
+	out, err := h.GardenGuard.HandlePullRequest(context.Background(), garden.PullRequestEvent{
+		Action: "opened", InstallationID: 77, RepoOwner: "acme", RepoName: "widget", PRNumber: 107,
+		Title: "feat(layers): expand tree (APP-58)", HeadSHA: "sha107",
+	})
+	if out != garden.OutcomeDenied || !errors.Is(err, ghsnapshot.ErrCheckRunWriteDenied) {
+		t.Fatalf("denied guard: out=%q err=%v", out, err)
 	}
 }
 
-// TestWebhook_PullRequest_GardenGuardLifecycle verifies end-to-end webhook
-// wiring against PostgreSQL: installation scope, workspace github_enabled gate,
-// PR #107 fail→pass on title edit, duplicate delivery, stale redelivery, and
-// preserved webhook behavior when Check Run write is denied.
+// TestWebhook_PullRequest_GardenGuardLifecycle verifies end-to-end PostgreSQL-backed
+// webhook wiring: unbound installation, disabled/isolated workspace gating, PR #107
+// fail→pass PATCH reuse, restart redelivery dedupe, equal-timestamp stale protection,
+// separate POST on new head, and preserved mirroring on denied 403 write.
 func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("handler test fixture not initialized (no DB?)")
@@ -105,9 +160,32 @@ func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 	const secret = "whsec_garden_lifecycle"
 	_, installationID := setupPRTestIssue(t, ctx, secret)
 
-	writer := &stubGardenWriter{enabled: true}
+	// Create a second isolated workspace with github_enabled=false and its own installation.
+	instDisabled := installationID + 500
+	testPool.Exec(ctx, `DELETE FROM workspace WHERE slug = 'garden-guard-disabled-ws'`)
+	wsDisabled, err := testHandler.Queries.CreateWorkspace(ctx, db.CreateWorkspaceParams{
+		Name: "garden-guard-disabled-ws", Slug: "garden-guard-disabled-ws", IssuePrefix: "GGD",
+	})
+	if err != nil {
+		t.Fatalf("CreateWorkspace disabled: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || '{"github_enabled": false}'::jsonb WHERE id = $1`, wsDisabled.ID); err != nil {
+		t.Fatalf("disable github on wsDisabled: %v", err)
+	}
+	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
+		WorkspaceID: wsDisabled.ID, InstallationID: instDisabled, AccountLogin: "disabled-acct", AccountType: "User",
+	}); err != nil {
+		t.Fatalf("CreateGitHubInstallation disabled: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM github_pull_request WHERE workspace_id = $1`, wsDisabled.ID)
+		testPool.Exec(ctx, `DELETE FROM github_installation WHERE installation_id = $1`, instDisabled)
+		testPool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, wsDisabled.ID)
+	})
+
+	client := newStubGardenClient()
 	prevGuard := testHandler.GardenGuard
-	testHandler.GardenGuard = garden.New(writer)
+	testHandler.GardenGuard = garden.New(client)
 	t.Cleanup(func() { testHandler.GardenGuard = prevGuard })
 
 	send := func(deliveryID, action string, instID int64, title, sha, updatedAt string) {
@@ -136,43 +214,85 @@ func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 		testutil.Call(t, testHandler.HandleGitHubWebhook, req).Want(http.StatusAccepted)
 	}
 
-	// Unbound installation is ignored (0 writes).
+	// 1. Unbound installation is ignored (0 writes).
 	send("del-unbound", "opened", installationID+9999, "feat: unbound (APP-58)", "sha0", "2026-12-18T15:00:00Z")
-	if writer.count() != 0 {
-		t.Fatalf("unbound installation wrote %d check runs, want 0", writer.count())
+	if client.count() != 0 {
+		t.Fatalf("unbound installation wrote %d check runs, want 0", client.count())
 	}
 
-	// PR #107 opened without [squash]/[merge] fails check.
+	// 2. Disabled second workspace mirrors PR row cleanly but triggers 0 check-run writes.
+	client.setPR(instDisabled, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): disabled ws (APP-58)", HeadSHA: "sha-dis", State: "open",
+	})
+	send("del-disabled-ws", "opened", instDisabled, "feat(layers): disabled ws (APP-58)", "sha-dis", "2026-12-18T15:00:30Z")
+	if client.count() != 0 {
+		t.Fatalf("disabled workspace wrote %d check runs, want 0", client.count())
+	}
+	if prDis, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: wsDisabled.ID, RepoOwner: "acme", RepoName: "widget", PrNumber: 107,
+	}); err != nil || prDis.HeadSha != "sha-dis" {
+		t.Fatalf("disabled workspace PR mirror missing: pr=%+v err=%v", prDis, err)
+	}
+
+	// 3. Enabled workspace: PR #107 opened without [squash]/[merge] -> POST check run #1 (failure).
+	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand tree (APP-58)", HeadSHA: "sha1", State: "open",
+	})
 	send("del-open", "opened", installationID, "feat(layers): expand tree (APP-58)", "sha1", "2026-12-18T15:01:00Z")
-	if writer.count() != 1 || writer.last().Conclusion != "failure" {
-		t.Fatalf("opened: count=%d last=%+v", writer.count(), writer.last())
+	if client.count() != 1 || client.last().method != "POST" || client.last().req.Conclusion != "failure" {
+		t.Fatalf("opened: count=%d last=%+v", client.count(), client.last())
+	}
+	sha1CheckID := client.last().checkRunID
+
+	// 4. Process restart + duplicate delivery -> 0 extra writes (1 write total).
+	testHandler.GardenGuard = garden.New(client)
+	send("del-open-retry", "opened", installationID, "feat(layers): expand tree (APP-58)", "sha1", "2026-12-18T15:01:00Z")
+	if client.count() != 1 {
+		t.Fatalf("post-restart duplicate wrote %d check runs, want 1", client.count())
 	}
 
-	// Duplicate delivery ID writes nothing.
-	send("del-open", "opened", installationID, "feat(layers): expand tree (APP-58)", "sha1", "2026-12-18T15:01:00Z")
-	if writer.count() != 1 {
-		t.Fatalf("duplicate delivery wrote %d check runs, want 1", writer.count())
-	}
-
-	// Same-head title edit adding [squash] flips check to success.
+	// 5. Same-head edit adding [squash] -> PATCH reusing sha1CheckID to success.
+	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand tree (APP-58) [squash]", HeadSHA: "sha1", State: "open",
+	})
 	send("del-edit", "edited", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha1", "2026-12-18T15:02:00Z")
-	if writer.count() != 2 || writer.last().Conclusion != "success" {
-		t.Fatalf("edited: count=%d last=%+v", writer.count(), writer.last())
+	if client.count() != 2 || client.last().method != "PATCH" || client.last().checkRunID != sha1CheckID || client.last().req.Conclusion != "success" {
+		t.Fatalf("edited: count=%d last=%+v", client.count(), client.last())
 	}
 
-	// Stale older redelivery is ignored by both DB upsert and guard.
-	send("del-stale", "opened", installationID, "feat(layers): expand tree (APP-58)", "sha0", "2026-12-18T15:00:30Z")
-	if writer.count() != 2 {
-		t.Fatalf("stale redelivery wrote %d check runs, want 2", writer.count())
+	// 6. Equal-timestamp tie: newer invalid edit at 15:03:00Z -> PATCH failure;
+	// delayed valid opened at same 15:03:00Z MUST NOT overwrite failure (no false green).
+	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "wip: missing markers", HeadSHA: "sha1", State: "open",
+	})
+	send("del-tie-bad", "edited", installationID, "wip: missing markers", "sha1", "2026-12-18T15:03:00Z")
+	if client.count() != 3 || client.last().method != "PATCH" || client.last().checkRunID != sha1CheckID || client.last().req.Conclusion != "failure" {
+		t.Fatalf("tie bad edit: count=%d last=%+v", client.count(), client.last())
+	}
+	send("del-tie-stale-good", "opened", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha1", "2026-12-18T15:03:00Z")
+	if client.count() != 3 {
+		t.Fatalf("equal-timestamp stale valid event wrote %d check runs, want 3", client.count())
 	}
 
-	// Denied write on new head still returns 202 and updates the mirrored PR row.
-	writer.err = fmt.Errorf("%w: status 403", ghsnapshot.ErrCheckRunWriteDenied)
-	send("del-sync-denied", "synchronize", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha2", "2026-12-18T15:03:00Z")
+	// 7. New head synchronize -> POST separate check run ID on sha2.
+	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand tree (APP-58) [squash]", HeadSHA: "sha2", State: "open",
+	})
+	send("del-sync-sha2", "synchronize", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha2", "2026-12-18T15:04:00Z")
+	if client.count() != 4 || client.last().method != "POST" || client.last().checkRunID == sha1CheckID || client.last().req.HeadSHA != "sha2" {
+		t.Fatalf("new head sync: count=%d last=%+v", client.count(), client.last())
+	}
+
+	// 8. Denied 403 write on new head sha3 still returns 202 and updates the mirrored PR row.
+	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "feat(layers): expand tree (APP-58) [squash]", HeadSHA: "sha3", State: "open",
+	})
+	client.err = fmt.Errorf("%w: status 403", ghsnapshot.ErrCheckRunWriteDenied)
+	send("del-sync-denied", "synchronize", installationID, "feat(layers): expand tree (APP-58) [squash]", "sha3", "2026-12-18T15:05:00Z")
 	pr, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
 		WorkspaceID: parseUUID(testWorkspaceID), RepoOwner: "acme", RepoName: "widget", PrNumber: 107,
 	})
-	if err != nil || pr.HeadSha != "sha2" {
+	if err != nil || pr.HeadSha != "sha3" {
 		t.Fatalf("denied write broke PR mirroring: pr=%+v err=%v", pr, err)
 	}
 }

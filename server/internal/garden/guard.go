@@ -8,25 +8,21 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 )
 
-var (
-	mergeMarkerRe = regexp.MustCompile(`(?i)\[(squash|merge)\]`)
-	issueKeyRe    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9]{0,9}-[1-9][0-9]{0,8}\b`)
-)
+var issueKeyRe = regexp.MustCompile(`(?i)\b[a-z][a-z0-9]{0,9}-[1-9][0-9]{0,8}\b`)
 
-type CheckRunWriter interface {
+type CheckRunClient interface {
 	Enabled() bool
-	CreateCheckRun(ctx context.Context, installationID int64, owner, repo string, req ghsnapshot.CheckRunRequest) error
+	GetPullRequestHead(ctx context.Context, installationID int64, owner, repo string, number int32) (ghsnapshot.PullRequestHead, error)
+	UpsertCheckRun(ctx context.Context, installationID int64, owner, repo string, req ghsnapshot.CheckRunRequest) (bool, error)
 }
 type PullRequestEvent struct {
-	DeliveryID, Action, RepoOwner, RepoName, Title, HeadSHA, AuthorLogin string
-	InstallationID                                                       int64
-	PRNumber                                                             int32
-	UpdatedAt                                                            time.Time
+	Action, RepoOwner, RepoName, Title, HeadSHA, AuthorLogin string
+	InstallationID                                           int64
+	PRNumber                                                 int32
 }
 type Evaluation struct {
 	Passed                     bool
@@ -46,52 +42,35 @@ const (
 	OutcomeError            = Outcome("error")
 )
 
-type prProgress struct {
-	updatedAt      time.Time
-	headSHA, title string
-}
 type Guard struct {
-	writer         CheckRunWriter
-	enabled        bool
-	stripes        [64]sync.Mutex
-	mu             sync.Mutex
-	seenDeliveries map[string]struct{}
-	prStates       map[string]prProgress
+	client  CheckRunClient
+	enabled bool
+	stripes [64]sync.Mutex
 }
 
-func New(writer CheckRunWriter) *Guard {
-	return &Guard{writer: writer, enabled: writer != nil && writer.Enabled()}
-}
-func NewFromEnv(writer CheckRunWriter) *Guard {
+func New(c CheckRunClient) *Guard { return &Guard{client: c, enabled: c != nil && c.Enabled()} }
+func NewFromEnv(c CheckRunClient) *Guard {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("MULTICA_GARDEN_GUARD_ENABLED")))
-	return &Guard{writer: writer, enabled: writer != nil && writer.Enabled() && v != "false" && v != "0"}
+	return &Guard{client: c, enabled: c != nil && c.Enabled() && v != "false" && v != "0"}
 }
-func (g *Guard) Enabled() bool { return g != nil && g.enabled && g.writer != nil && g.writer.Enabled() }
-
-// EvaluateTitle validates [squash]/[merge] and a generic PREFIX-NUMBER issue key.
+func (g *Guard) Enabled() bool { return g != nil && g.enabled && g.client != nil && g.client.Enabled() }
 func EvaluateTitle(rawTitle string) Evaluation {
 	title := strings.TrimSpace(rawTitle)
+	hasSquash, hasMerge := strings.Contains(strings.ToLower(title), "[squash]"), strings.Contains(strings.ToLower(title), "[merge]")
 	var violations []string
-	var hasSquash, hasMerge bool
-	for _, m := range mergeMarkerRe.FindAllStringSubmatch(title, -1) {
-		hasSquash = hasSquash || strings.EqualFold(m[1], "squash")
-		hasMerge = hasMerge || strings.EqualFold(m[1], "merge")
-	}
-	switch {
-	case !hasSquash && !hasMerge:
+	if !hasSquash && !hasMerge {
 		violations = append(violations, "- missing_merge_marker: Add [squash] or [merge] to the PR title.")
-	case hasSquash && hasMerge:
+	} else if hasSquash && hasMerge {
 		violations = append(violations, "- conflicting_merge_marker: PR title contains both [squash] and [merge]; keep only one.")
 	}
 	if !issueKeyRe.MatchString(title) {
 		violations = append(violations, "- missing_issue_key: Include an issue key (e.g. KEY-123) in the PR title.")
 	}
-	if len(violations) == 0 && title != "" {
+	if len(violations) == 0 {
 		return Evaluation{true, "success", "PR title check passed", "PR title contains a valid merge marker and issue key.", nil}
 	}
 	return Evaluation{false, "failure", "PR title check failed", strings.Join(violations, "\n"), violations}
 }
-
 func (g *Guard) HandlePullRequest(ctx context.Context, ev PullRequestEvent) (Outcome, error) {
 	owner, repo, sha, title := strings.TrimSpace(ev.RepoOwner), strings.TrimSpace(ev.RepoName), strings.TrimSpace(ev.HeadSHA), strings.TrimSpace(ev.Title)
 	switch {
@@ -102,43 +81,25 @@ func (g *Guard) HandlePullRequest(ctx context.Context, ev PullRequestEvent) (Out
 	case ev.InstallationID <= 0 || ev.PRNumber <= 0 || owner == "" || repo == "" || sha == "":
 		return OutcomeError, errors.New("garden guard: incomplete pull request scope")
 	}
-	prRef := fmt.Sprintf("%s/%s#%d", strings.ToLower(owner), strings.ToLower(repo), ev.PRNumber)
-	key := fmt.Sprintf("%d:%s", ev.InstallationID, prRef)
 	stripe := &g.stripes[uint64(ev.InstallationID*31+int64(ev.PRNumber))%64]
 	stripe.Lock()
 	defer stripe.Unlock()
-	g.mu.Lock()
-	_, dupDelivery := g.seenDeliveries[ev.DeliveryID]
-	prev, hasPrev := g.prStates[key]
-	g.mu.Unlock()
-	switch {
-	case ev.DeliveryID != "" && dupDelivery:
-		return OutcomeSkippedDuplicate, nil
-	case hasPrev && !prev.updatedAt.IsZero() && (ev.UpdatedAt.IsZero() || ev.UpdatedAt.Before(prev.updatedAt)):
-		return OutcomeSkippedStale, nil
-	case hasPrev && prev.headSHA == sha && prev.title == title && (ev.UpdatedAt.IsZero() || !ev.UpdatedAt.After(prev.updatedAt)):
-		return OutcomeSkippedDuplicate, nil
-	}
-	eval := EvaluateTitle(title)
-	if err := g.writer.CreateCheckRun(ctx, ev.InstallationID, owner, repo, ghsnapshot.CheckRunRequest{
-		Name: CheckName, HeadSHA: sha, Status: "completed", Conclusion: eval.Conclusion,
-		ExternalID: "multica-garden-guard:" + prRef, Output: &ghsnapshot.CheckRunOutput{Title: eval.Title, Summary: eval.Summary},
-	}); errors.Is(err, ghsnapshot.ErrCheckRunWriteDenied) {
-		return OutcomeDenied, err
-	} else if err != nil {
+	live, err := g.client.GetPullRequestHead(ctx, ev.InstallationID, owner, repo, ev.PRNumber)
+	if err != nil {
 		return OutcomeError, err
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if ev.DeliveryID != "" {
-		if g.seenDeliveries == nil || len(g.seenDeliveries) >= 2048 {
-			g.seenDeliveries = map[string]struct{}{}
-		}
-		g.seenDeliveries[ev.DeliveryID] = struct{}{}
+	if strings.TrimSpace(live.HeadSHA) != sha || strings.TrimSpace(live.Title) != title || (live.State != "" && !strings.EqualFold(live.State, "open")) {
+		return OutcomeSkippedStale, nil
 	}
-	if g.prStates == nil || len(g.prStates) >= 4096 {
-		g.prStates = map[string]prProgress{}
+	eval := EvaluateTitle(title)
+	written, err := g.client.UpsertCheckRun(ctx, ev.InstallationID, owner, repo, ghsnapshot.CheckRunRequest{Name: CheckName, HeadSHA: sha, Status: "completed", Conclusion: eval.Conclusion, ExternalID: fmt.Sprintf("multica-garden-guard:%s/%s#%d", strings.ToLower(owner), strings.ToLower(repo), ev.PRNumber), Output: &ghsnapshot.CheckRunOutput{Title: eval.Title, Summary: eval.Summary}})
+	switch {
+	case errors.Is(err, ghsnapshot.ErrCheckRunWriteDenied):
+		return OutcomeDenied, err
+	case err != nil:
+		return OutcomeError, err
+	case !written:
+		return OutcomeSkippedDuplicate, nil
 	}
-	g.prStates[key] = prProgress{ev.UpdatedAt, sha, title}
 	return OutcomeWritten, nil
 }
