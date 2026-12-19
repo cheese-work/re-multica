@@ -74,7 +74,7 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
-import { GitHubFeedbackAuthor, GitHubFeedbackLine, githubFeedbackOf } from "./comment-github-feedback";
+import { GitHubFeedbackLine, githubFeedbackOf } from "./comment-github-feedback";
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
@@ -1738,7 +1738,7 @@ function CommentCardImpl({
                   <span className="shrink-0 cursor-pointer text-body font-medium">
                     {externalAuthor ? `@${github.login}` : entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
                   </span>
-                  {github && <GitHubFeedbackAuthor feedback={github} external={externalAuthor} />}
+                  {github && <span className="min-w-0 truncate text-label text-muted-foreground">{externalAuthor ? t(($) => $.comment.github_source.external) : `@${github.login}`}</span>}
                   <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
                   {isPendingEntry ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">

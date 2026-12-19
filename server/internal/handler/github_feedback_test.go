@@ -285,3 +285,45 @@ func TestGitHubFeedback_SecondWorkspaceShowsExternal(t *testing.T) {
 		t.Errorf("workspace B label = %q", b[0].Label)
 	}
 }
+
+// A delivery that arrives late still lands at GitHub's time, and a timestamp
+// in the future never sorts after later activity.
+func TestGitHubFeedback_LateOlderEventKeepsGitHubOrder(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	secret := "gh-feedback-secret"
+	issue, installationID := setupPRTestIssue(t, ctx, secret)
+	base := feedbackFixtureID(t)
+	repo := fmt.Sprintf("order-%d", base)
+	linkFeedbackPR(t, parseUUID(testWorkspaceID), installationID, repo, 5, issue.ID)
+	user := ghUser(base+1, "river-7", "User")
+
+	approved := reviewPayload(installationID, repo, 5, base+10, "approved", "Retried twice.", user)
+	approved["review"].(map[string]any)["submitted_at"] = "2026-01-02T10:23:00Z"
+	late := commentPayload("pull_request_review_comment", "created", installationID, repo, 5, base+11, "Saved searches?", user, true)
+	late["comment"].(map[string]any)["created_at"] = "2026-01-02T10:15:00Z"
+	future := commentPayload("issue_comment", "created", installationID, repo, 5, base+12, "Same query.", user, true)
+	future["comment"].(map[string]any)["created_at"] = "2099-01-01T00:00:00Z"
+	fireFeedbackWebhook(t, secret, "pull_request_review", approved)
+	fireFeedbackWebhook(t, secret, "pull_request_review_comment", late)
+	fireFeedbackWebhook(t, secret, "issue_comment", future)
+
+	got := mirroredFeedbackForTest(t, issue.ID)
+	if len(got) != 3 {
+		t.Fatalf("mirrored %d comments, want 3", len(got))
+	}
+	for i, prefix := range []string{"review_comment ", "approved ", "pr_comment "} {
+		if !strings.HasPrefix(got[i].Label, prefix) {
+			t.Errorf("comment %d = %q, want kind %q", i, got[i].Label, prefix)
+		}
+	}
+	var first time.Time
+	var future2099 bool
+	testPool.QueryRow(ctx, `SELECT min(created_at), bool_or(created_at > now() OR updated_at <> created_at) FROM comment
+		WHERE issue_id = $1 AND actor_source = 'github'`, issue.ID).Scan(&first, &future2099)
+	if !first.Equal(time.Date(2026, 1, 2, 10, 15, 0, 0, time.UTC)) || future2099 {
+		t.Errorf("first created_at = %s, future or edited-looking rows = %v", first, future2099)
+	}
+}

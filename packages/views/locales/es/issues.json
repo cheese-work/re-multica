@@ -923,8 +923,7 @@
       "changes_requested": "Cambios solicitados",
       "review_comment": "Comentario de revisión",
       "pr_comment": "Comentario del PR",
-      "external": "Externo",
-      "source": "GitHub · {{repo}} #{{number}}"
+      "external": "Externo"
     }
   },
   "reply": {

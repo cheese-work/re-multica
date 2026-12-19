@@ -916,8 +916,7 @@
       "changes_requested": "请求修改",
       "review_comment": "评审评论",
       "pr_comment": "PR 评论",
-      "external": "外部",
-      "source": "GitHub · {{repo}} #{{number}}"
+      "external": "外部"
     }
   },
   "reply": {

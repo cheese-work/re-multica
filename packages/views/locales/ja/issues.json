@@ -916,8 +916,7 @@
       "changes_requested": "変更をリクエスト",
       "review_comment": "レビューコメント",
       "pr_comment": "PR コメント",
-      "external": "外部",
-      "source": "GitHub · {{repo}} #{{number}}"
+      "external": "外部"
     }
   },
   "reply": {

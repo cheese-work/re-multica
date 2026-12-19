@@ -999,8 +999,7 @@
       "changes_requested": "Запрошены изменения",
       "review_comment": "Комментарий к ревью",
       "pr_comment": "Комментарий к PR",
-      "external": "Внешний",
-      "source": "GitHub · {{repo}} #{{number}}"
+      "external": "Внешний"
     }
   },
   "reply": {

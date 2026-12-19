@@ -944,8 +944,7 @@
       "changes_requested": "Changes requested",
       "review_comment": "Review comment",
       "pr_comment": "PR comment",
-      "external": "External",
-      "source": "GitHub · {{repo}} #{{number}}"
+      "external": "External"
     }
   },
   "reply": {
