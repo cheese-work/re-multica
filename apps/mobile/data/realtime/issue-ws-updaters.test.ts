@@ -344,3 +344,32 @@ describe("commentToTimelineEntry", () => {
     expect(entry.deleted_at).toBe("2026-09-11T08:00:00Z");
   });
 });
+
+// A linked PR review arrives live as comment:created. Dropping the server
+// stamp would render it as a plain System comment until the next refetch.
+describe("commentToTimelineEntry GitHub feedback", () => {
+  it("keeps the server-stamped write origin", () => {
+    const label = "approved nia-c https://github.com/acme/web/pull/218#pullrequestreview-10";
+    const entry = commentToTimelineEntry({
+      id: "comment-2",
+      issue_id: "issue-1",
+      author_type: "system",
+      author_id: "00000000-0000-0000-0000-000000000000",
+      content: "",
+      type: "comment",
+      parent_id: null,
+      reactions: [],
+      attachments: [],
+      created_at: "2026-12-19T10:23:00Z",
+      updated_at: "2026-12-19T10:23:00Z",
+      resolved_at: null,
+      resolved_by_type: null,
+      resolved_by_id: null,
+      actor_source: "github",
+      actor_source_label: label,
+    });
+
+    expect(entry.actor_source).toBe("github");
+    expect(entry.actor_source_label).toBe(label);
+  });
+});
