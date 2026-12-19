@@ -25,7 +25,16 @@
  *             settled-but-malformed fence still renders as source.
  */
 
-import { createContext, isValidElement, memo, useContext, useMemo, useRef, type ReactElement } from "react";
+import {
+  createContext,
+  isValidElement,
+  memo,
+  useContext,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
 import ReactMarkdown, {
   type Components,
   type ExtraProps,
@@ -41,6 +50,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import { cn } from "@multica/ui/lib/utils";
 import { useWorkspaceSlug } from "@multica/core/paths";
+import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore } from "@multica/core/config";
 import type { Attachment } from "@multica/core/types";
 // Subpath imports, not the @multica/ui/markdown barrel: the barrel also
@@ -118,6 +128,26 @@ function useClosedFence(offset: number | undefined): ClosedFence | undefined {
 }
 
 // Mention / link renderers
+
+// The auth store may be unregistered (signed-out surfaces, isolated renders):
+// read it through optional access so a missing session means "no viewer".
+function subscribeToViewer(onChange: () => void) {
+  return useAuthStore.subscribe?.(onChange) ?? (() => {});
+}
+
+function getViewerId() {
+  return useAuthStore.getState?.().user?.id ?? null;
+}
+
+/**
+ * Member and `@all` mention. The viewer's own member mention and `@all` (a
+ * mention of everyone signed in) get the `mention-self` chip.
+ */
+function RecipientMention({ memberId, children }: { memberId?: string; children?: ReactNode }) {
+  const viewerId = useSyncExternalStore(subscribeToViewer, getViewerId, () => null);
+  const isSelf = viewerId !== null && (memberId === undefined || memberId === viewerId);
+  return <span className={isSelf ? "mention mention-self" : "mention"}>{children}</span>;
+}
 
 /**
  * Issue mention chip. Navigation — plain click, modifier click, and the
@@ -269,7 +299,13 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
     if (match?.[1] === "doc" && match[2]) {
       return <DocMentionLink docId={match[2]} label={childrenToLabel(children)} />;
     }
-    // Member / agent / all mentions
+    if (match?.[1] === "member" && match[2]) {
+      return <RecipientMention memberId={match[2]}>{children}</RecipientMention>;
+    }
+    if (match?.[1] === "all") {
+      return <RecipientMention>{children}</RecipientMention>;
+    }
+    // Agent / squad mentions
     return <span className="mention">{children}</span>;
   }
 
