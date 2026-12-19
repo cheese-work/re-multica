@@ -9,20 +9,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-func postGitHubWebhook(t *testing.T, secret, event string, payload map[string]any) {
+func postGitHubWebhook(t *testing.T, url, secret, event string, payload map[string]any) {
 	t.Helper()
 	raw, _ := json.Marshal(payload)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(raw)
-	req, _ := http.NewRequest("POST", testServer.URL+"/api/webhooks/github", bytes.NewReader(raw))
+	req, _ := http.NewRequest("POST", url+"/api/webhooks/github", bytes.NewReader(raw))
 	req.Header.Set("X-GitHub-Event", event)
 	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	resp, err := http.DefaultClient.Do(req)
@@ -35,13 +38,18 @@ func postGitHubWebhook(t *testing.T, secret, event string, payload map[string]an
 	}
 }
 
-// A mirrored GitHub review runs through the real webhook route and the real
-// listeners: its mention markup notifies nobody, a linked member's review
+// A mirrored GitHub review runs through the real webhook route and the
+// subscriber and notification listeners main.go registers: its mention markup notifies nobody, a linked member's review
 // still reaches subscribers as an ordinary comment, and an External comment
 // creates no inbox rows at all.
 func TestGitHubFeedback_NotifiesSubscribersButNeverMentions(t *testing.T) {
 	ctx := context.Background()
 	queries := db.New(testPool)
+	hub := realtime.NewHub()
+	go hub.Run()
+	router, _ := NewRouterWithOptions(testPool, hub, newNotificationBus(t, queries), analytics.NoopClient{}, nil, RouterOptions{})
+	server := httptest.NewServer(router)
+	defer server.Close()
 	secret := "gh-feedback-notify-secret"
 	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
 	base := 72000000 + time.Now().UnixNano()%1000000
@@ -95,14 +103,14 @@ func TestGitHubFeedback_NotifiesSubscribersButNeverMentions(t *testing.T) {
 
 	repoJSON := map[string]any{"name": repo, "owner": map[string]any{"login": "acme"}}
 	link := "(mention://member/" + target + ")"
-	postGitHubWebhook(t, secret, "pull_request_review", map[string]any{
+	postGitHubWebhook(t, server.URL, secret, "pull_request_review", map[string]any{
 		"action": "submitted", "pull_request": map[string]any{"number": 5}, "repository": repoJSON,
 		"installation": map[string]any{"id": base},
 		"review": map[string]any{"id": base + 10, "state": "changes_requested",
 			"body": "Ping [[@x]" + link + "]" + link + " and [[[@all](mention://all/all)](mention://all/all)](mention://all/all)\x00 now.",
 			"user": map[string]any{"id": base + 1, "login": "nia-c", "type": "User"}},
 	})
-	postGitHubWebhook(t, secret, "issue_comment", map[string]any{
+	postGitHubWebhook(t, server.URL, secret, "issue_comment", map[string]any{
 		"action": "created", "repository": repoJSON, "installation": map[string]any{"id": base},
 		"issue":   map[string]any{"number": 5, "pull_request": map[string]any{"url": "https://api.github.com/x"}},
 		"comment": map[string]any{"id": base + 11, "body": "[@T]" + link + " see this", "user": map[string]any{"id": base + 2, "login": "river-7", "type": "User"}},
