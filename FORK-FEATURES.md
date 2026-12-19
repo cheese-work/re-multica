@@ -84,8 +84,8 @@ merging or deployment.
 
 ### S5a · Refuse a done-category status while a closing PR is open
 
-- **Gap:** An issue can move to a done-category status while a linked PR is still open. Every link is a delivery PR upstream and `close_intent` is no longer written, so the guard covers every open or draft linked PR. Plugins cannot refuse an issue update synchronously.
-- **Reproduce:** Link an open PR to an issue. Set the issue to a done-category status. The request succeeds.
+- **Gap:** An issue can move to a done-category status while an open linked PR closes it ("Closes KEY-1"). Upstream stopped writing `close_intent`, so the fork records it again from each PR event, for the close guard only. Plugins cannot refuse an issue update synchronously.
+- **Reproduce:** Open a PR whose body says "Closes" and the issue key. Set the issue to a done-category status. The request succeeds.
 - **Retire when:** Upstream refuses the same transition.
 - **Rollback:** Revert. Waiver records already written to the issue activity log stay readable.
 

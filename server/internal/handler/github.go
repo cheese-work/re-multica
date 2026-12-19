@@ -1991,10 +1991,14 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
 			linkedIssueIDs, touched = h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
 				idents:    idents,
+				closing:   extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body),
 				permits:   func(id string) bool { return linkPolicy.permits(id, workspaceID) },
 				ambiguous: func(id string) bool { return linkPolicy.ambiguous[id] },
 				link: func(issueID pgtype.UUID) (int64, error) {
 					return h.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
+				},
+				syncIntent: func(ids []pgtype.UUID) error {
+					return h.Queries.SyncGitHubPullRequestCloseIntent(ctx, db.SyncGitHubPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
 				},
 				unlink: func(issueID pgtype.UUID) (int64, error) {
 					return h.Queries.UnlinkIssueFromPullRequest(ctx, db.UnlinkIssueFromPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
@@ -2036,9 +2040,13 @@ type prAutoLinkInput struct {
 	idents    []string                         // identifiers the PR claims (see prClaimedIdentifiers)
 	permits   func(identifier string) bool     // cross-workspace verdict (always true for VCS)
 	ambiguous func(identifier string) bool     // resolved in several workspaces
+	closing   []string                         // identifiers after a closing keyword
 	link      func(pgtype.UUID) (int64, error) // automatic link; 1 when new
 	unlink    func(pgtype.UUID) (int64, error) // drop a link; 1 when removed
 	listAuto  func() ([]pgtype.UUID, error)    // issues currently auto-linked to the PR
+	// syncIntent sets close_intent on the PR's links: true for these issues,
+	// false for the rest. Read only by the close guard.
+	syncIntent func([]pgtype.UUID) error
 }
 
 // reconcileAutoLinks makes the PR's automatic links match its claims. It
@@ -2058,6 +2066,7 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 	touched := map[pgtype.UUID]struct{}{}
 	linked := make([]string, 0)
 	claimed := map[pgtype.UUID]struct{}{}
+	closing := []pgtype.UUID{}
 	ambiguousIssues := map[pgtype.UUID]struct{}{}
 	prefix := issuePrefixForWorkspace(ws)
 	for _, id := range in.idents {
@@ -2080,6 +2089,9 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 			continue
 		}
 		claimed[issue.ID] = struct{}{}
+		if slices.Contains(in.closing, id) {
+			closing = append(closing, issue.ID)
+		}
 		rows, err := in.link(issue.ID)
 		if err != nil {
 			slog.Warn("pr link: link failed", "err", err)
@@ -2089,6 +2101,10 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 		if rows > 0 {
 			touched[issue.ID] = struct{}{}
 		}
+	}
+
+	if err := in.syncIntent(closing); err != nil {
+		slog.Warn("pr link: close intent sync failed", "err", err)
 	}
 
 	terminal := state == "merged" || state == "closed"
