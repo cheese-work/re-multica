@@ -46,7 +46,7 @@ merging or deployment.
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
-| S8 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
+| S10 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -104,7 +104,7 @@ merging or deployment.
 - **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
 - **Rollback:** Revert. Comments that were already mirrored stay as normal comments. It needs an approved design before implementation.
 
-### S8 · MCP `get_issue` returns each file once and the latest comments
+### S10 · MCP `get_issue` returns each file once and the latest comments
 
 - **Gap:** `get_issue` returns the issue's attachment list and root comment summaries side by side, and both carry the full record of every comment file, so each file is sent twice. Its default read lists only root summaries and ignores `comment_limit`, so recent replies in an older thread are not shown.
 - **Reproduce:** Serve `get_issue` an issue whose comments carry six files. Each file appears as two full records, and a reply newer than every root is missing from the default result.
@@ -165,7 +165,7 @@ from the two tables above and requires `gap` for every other group.
   areas from the previous fork's ledger, the fork ledger itself and MCP reads, and
   none of them has a verdict. Public rows fall in collaboration (S6), workflow and
   GitHub coordination (S1, S4a-1, S4a-2, S4b, S5a, S7), the fork ledger (S0) and
-  MCP reads (S8).
+  MCP reads (S10).
 
 ## Evidence reuse
 
