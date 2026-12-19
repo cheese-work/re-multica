@@ -344,18 +344,26 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 		}
 	}
 
-	if threads, ok := payload["comment_threads"].([]map[string]any); ok && len(threads) > 0 {
-		b.WriteString("\n## Comment Threads\n\n")
-		for _, c := range threads {
-			content := strings.TrimSpace(stringVal(c["content"]))
-			if content == "" {
-				continue
-			}
-			id := stringVal(c["id"])
-			fmt.Fprintf(&b, "- [%s] %s\n", id, content)
+	// get_issue returns each comment body once; entries shown in an earlier
+	// section carry no content and are skipped here.
+	writeCommentSection(&b, "Latest Comments", payload["latest_comments"])
+	writeCommentSection(&b, "Comment Threads", payload["comment_threads"])
+	return b.String(), nil
+}
+
+// writeCommentSection writes one "- [id] content" line per comment with a
+// body, and omits the heading when none has one.
+func writeCommentSection(b *strings.Builder, heading string, raw any) {
+	comments, _ := raw.([]map[string]any)
+	var lines strings.Builder
+	for _, c := range comments {
+		if content := strings.TrimSpace(stringVal(c["content"])); content != "" {
+			fmt.Fprintf(&lines, "- [%s] %s\n", stringVal(c["id"]), content)
 		}
 	}
-	return b.String(), nil
+	if lines.Len() > 0 {
+		fmt.Fprintf(b, "\n## %s\n\n%s", heading, lines.String())
+	}
 }
 
 func (s *Service) readDocResourceMarkdown(ctx context.Context, cc *callContext, ws workspaceSummary, docID string) (string, error) {

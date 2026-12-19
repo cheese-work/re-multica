@@ -26,18 +26,22 @@ var threadStatKeys = []string{
 // latestComments returns the newest limit comments across roots and replies,
 // chronological, each tagged with the root id to pass as thread_id. A comment's
 // thread has last_activity_at >= its created_at, so only the limit most
-// recently active threads (plus ties at the boundary, capped) can hold one.
-// Reply-free roots come straight from the summaries; others are read with a
-// bounded tail. A failed thread read falls back to its root summary and
-// reports partial instead of failing the whole issue read.
+// recently active threads, plus threads tied with the limit-th on that
+// timestamp, can hold one. Reply-free roots come straight from the summaries;
+// others are read with a bounded tail, at most 2*limit reads. A failed or
+// capped thread read falls back to its root summary and reports partial
+// instead of failing the whole issue read.
 func (s *Service) latestComments(ctx context.Context, cc *callContext, ws workspaceSummary, issueID string, roots []map[string]any, limit int) (out []map[string]any, partial bool) {
 	ranked := append([]map[string]any(nil), roots...)
 	sort.SliceStable(ranked, func(i, j int) bool {
 		return newerThan(ranked[i], ranked[j], "last_activity_at")
 	})
 	var candidates []map[string]any
+	reads := 0
 	for i, root := range ranked {
-		if i >= limit && (i >= 2*limit || newerThan(ranked[limit-1], root, "last_activity_at")) {
+		// Equal timestamps continue past the boundary: the id tie-break of
+		// the ranking says nothing about the ids of the comments inside.
+		if i >= limit && parseTime(ranked[limit-1]["last_activity_at"]).After(parseTime(root["last_activity_at"])) {
 			break
 		}
 		rootID := stringVal(root["id"])
@@ -45,6 +49,12 @@ func (s *Service) latestComments(ctx context.Context, cc *callContext, ws worksp
 			candidates = append(candidates, root)
 			continue
 		}
+		if reads == 2*limit {
+			partial = true
+			candidates = append(candidates, root)
+			continue
+		}
+		reads++
 		params := url.Values{}
 		params.Set("compact", "true")
 		params.Set("summary", "true")

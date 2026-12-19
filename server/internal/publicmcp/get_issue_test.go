@@ -401,3 +401,44 @@ func TestGetIssueFallsBackWhenAThreadReadFails(t *testing.T) {
 		t.Fatalf("latest_comments_partial set on a complete read")
 	}
 }
+
+func TestGetIssueLatestCommentsReadsThreadsTiedAtTheBoundary(t *testing.T) {
+	f := &issueFixture{byComment: map[string][]map[string]any{}}
+	f.comments = []map[string]any{
+		cmt("r-1", "", "2026-12-18T08:00:00Z", "old root"),
+		cmt("t-a", "", "2026-12-18T09:00:00Z", "a"),
+		cmt("t-b", "", "2026-12-18T09:00:00Z", "b"),
+		cmt("t-c", "", "2026-12-18T09:00:00Z", "c"),
+		cmt("z-9", "r-1", "2026-12-18T09:00:00Z", "tied reply in the old root"),
+	}
+	payload, _, _ := callGetIssue(t, f, nil)
+	if got := fmt.Sprint(ids(payload["latest_comments"])); got != "[t-b t-c z-9]" {
+		t.Fatalf("latest_comments = %s, want [t-b t-c z-9] (z-9 is tied and has the largest id)", got)
+	}
+	if _, set := payload["latest_comments_partial"]; set {
+		t.Fatalf("latest_comments_partial set on a complete read")
+	}
+}
+
+func TestGetIssueLatestCommentsCapsTiedThreadReads(t *testing.T) {
+	f := &issueFixture{byComment: map[string][]map[string]any{}}
+	for i := 1; i <= 8; i++ {
+		root := fmt.Sprintf("r-%d", i)
+		f.comments = append(f.comments,
+			cmt(root, "", "2026-12-18T08:00:00Z", root),
+			cmt("x-"+root, root, "2026-12-18T09:00:00Z", "reply"))
+	}
+	payload, calls, _ := callGetIssue(t, f, nil)
+	threadReads := 0
+	for _, c := range calls {
+		if q, _ := url.ParseQuery(c.Query); q.Get("thread") != "" {
+			threadReads++
+		}
+	}
+	if threadReads != 6 {
+		t.Errorf("thread reads = %d, want the 2x limit cap of 6", threadReads)
+	}
+	if payload["latest_comments_partial"] != true {
+		t.Errorf("latest_comments_partial = %v, want true when tied threads are left unread", payload["latest_comments_partial"])
+	}
+}
