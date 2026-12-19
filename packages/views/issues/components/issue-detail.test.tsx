@@ -4376,6 +4376,95 @@ describe("IssueDetail (shared)", () => {
       expect(waivers).toHaveLength(1);
     });
 
+    // Round 1 review (RC-99): fail closed on a failed reload, one action at a
+    // time, stale completions ignored, the menu shares the guard, 403 sticks.
+    it("keeps the waiver locked when Check activity cannot reload", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      await chooseDone();
+      const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      fireEvent.click(within(panel).getByRole("button", { name: "Review waiver" }));
+      fireEvent.change(within(panel).getByLabelText("Reason for closing"), { target: { value: "Shipped in web #225" } });
+      mockApiObj.updateIssue.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      fireEvent.click(within(panel).getByRole("button", { name: "Waive and close" }));
+      const check = await within(panel).findByRole("button", { name: "Check activity" });
+
+      mockApiObj.getIssue.mockRejectedValue(new TypeError("Failed to fetch"));
+      fireEvent.click(check);
+      await waitFor(() => expect(within(panel).getByRole("button", { name: "Check activity" })).toBeEnabled());
+      expect(within(panel).getByText(/Couldn’t confirm the waiver/)).toBeInTheDocument();
+      expect(within(panel).getByRole("button", { name: "Waive and close" })).toBeDisabled();
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not retry when the reload fails", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      await chooseDone();
+      const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      await waitFor(() => expect(mockApiObj.getIssue.mock.calls.length).toBeGreaterThan(1));
+      mockApiObj.getIssue.mockRejectedValue(new TypeError("Failed to fetch"));
+      fireEvent.click(within(panel).getByRole("button", { name: "Retry after merge" }));
+      await waitFor(() => expect(within(panel).getByRole("button", { name: "Retry after merge" })).toBeEnabled());
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends one retry for a double click and none after Keep open", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      await chooseDone();
+      const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      await waitFor(() => expect(mockApiObj.getIssue.mock.calls.length).toBeGreaterThan(1));
+
+      // Both clicks land while the reload is still running.
+      let reload!: (issue: Issue) => void;
+      mockApiObj.getIssue.mockImplementationOnce(() => new Promise<Issue>((resolve) => { reload = resolve; }));
+      mockApiObj.updateIssue.mockRejectedValue(refusal([218]));
+      const retry = within(panel).getByRole("button", { name: "Retry after merge" });
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+      await act(async () => { reload(mockIssue); await new Promise((r) => setTimeout(r, 0)); });
+      await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(within(panel).queryByText("acme/api#91")).toBeNull());
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+
+      // Keep open while the reload is still running: the retry never sends.
+      let release!: (issue: Issue) => void;
+      mockApiObj.getIssue.mockImplementationOnce(() => new Promise<Issue>((resolve) => { release = resolve; }));
+      fireEvent.click(within(panel).getByRole("button", { name: "Retry after merge" }));
+      fireEvent.click(within(panel).getByRole("button", { name: "Keep open" }));
+      await act(async () => { release(mockIssue); await new Promise((r) => setTimeout(r, 50)); });
+      expect(screen.queryByRole("region", { name: "Open pull requests block closing" })).toBeNull();
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+    });
+
+    it("guards Done from the More actions menu too", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      renderIssueDetail();
+      await screen.findByDisplayValue("Add JWT auth to the backend");
+      fireEvent.click(await screen.findByRole("button", { name: enCommon.more_actions }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: /Status/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Done" }));
+      const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      expect(within(panel).getByText("acme/web#218")).toBeInTheDocument();
+    });
+
+    it("keeps the waiver hidden after a 403, even when retrying", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      await chooseDone();
+      const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      fireEvent.click(within(panel).getByRole("button", { name: "Review waiver" }));
+      fireEvent.change(within(panel).getByLabelText("Reason for closing"), { target: { value: "Shipped" } });
+      mockApiObj.updateIssue.mockRejectedValueOnce(new ApiError("forbidden", 403, "Forbidden", {}));
+      fireEvent.click(within(panel).getByRole("button", { name: "Waive and close" }));
+      await within(panel).findByText(/Only a workspace owner or admin can waive/);
+
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      fireEvent.click(within(panel).getByRole("button", { name: "Retry after merge" }));
+      await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(3));
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(within(panel).queryByRole("button", { name: "Review waiver" })).toBeNull();
+    });
+
     it("starts a second workspace with its own role and PRs, and no earlier reason", async () => {
       mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
       await chooseDone();

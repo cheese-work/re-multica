@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useId, useState, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, errorCode } from "@multica/core/api/errors";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -19,18 +20,15 @@ type Refusal = { status: string; prs: ClosingPullRequest[]; mode: "refused" | "w
 
 /** The open closing PRs a 422 `open_pull_requests` refusal lists, in server order (fork S5a). */
 function refusedPullRequests(err: unknown): ClosingPullRequest[] | null {
-  if (errorCode(err) !== "open_pull_requests") return null;
-  const raw = ((err as ApiError).body as { pull_requests?: unknown }).pull_requests;
-  return (Array.isArray(raw) ? raw : []).flatMap((pr: Partial<ClosingPullRequest>) =>
-    typeof pr?.id === "string" ? [{ id: pr.id, repo: String(pr.repo ?? ""), number: Number(pr.number ?? 0), title: String(pr.title ?? ""), url: String(pr.url ?? "") }] : [],
-  );
+  const raw = errorCode(err) === "open_pull_requests" ? ((err as ApiError).body as { pull_requests?: unknown }).pull_requests : null;
+  return raw === null ? null : (Array.isArray(raw) ? raw : []).flatMap((pr: Partial<ClosingPullRequest>) =>
+    typeof pr?.id === "string" ? [{ id: pr.id, repo: String(pr.repo ?? ""), number: Number(pr.number ?? 0), title: String(pr.title ?? ""), url: String(pr.url ?? "") }] : []);
 }
 
 /** Keeps a refused Done inline with the server's PR list and the owner/admin
  *  waiver. Refusals, 403s and uncertain writes never move the status. */
 export function useCloseGuard(issue: Issue | null, canWaive: boolean, updateField: Update): { updateField: Update; panel: ReactNode } {
   const { t } = useT("issues");
-  const { t: tCommon } = useT("common");
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   const statusLabel = useStatusLabel(wsId);
@@ -39,50 +37,50 @@ export function useCloseGuard(issue: Issue | null, canWaive: boolean, updateFiel
   const [reason, setReason] = useState("");
   const [reasonMissing, setReasonMissing] = useState(false);
   const [pending, setPending] = useState(false);
-
-  const update = useCallback<Update>((updates, options) => {
-    const status = updates.status;
-    if (status === undefined) return updateField(updates, options);
+  // A newer write, Keep open or Cancel retires the generation in flight; `busy` blocks double clicks.
+  const gen = useRef(0);
+  const busy = useRef(false);
+  const claim = useCallback((lock: boolean) => {
+    const mine = ++gen.current, live = () => gen.current === mine;
+    busy.current = lock;
+    setPending(lock);
+    return { live, done: () => void (live() && ((busy.current = false), setPending(false))) };
+  }, []);
+  // Status writes and waivers; a 403 hides the waiver for good, an unknown waiver failure needs Check activity.
+  const send = useCallback((updates: Partial<UpdateIssueRequest>, op: ReturnType<typeof claim>, options?: IssueSurfaceMutationOptions) => {
+    const status = updates.status!, waiver = !!updates.close_waiver;
     updateField(updates, {
       ...options,
-      quietError: (err) => refusedPullRequests(err) !== null || !!options?.quietError?.(err),
-      onSuccess: (saved) => (setRefusal(null), options?.onSuccess?.(saved)),
+      quietError: (err) => waiver || refusedPullRequests(err) !== null || !!options?.quietError?.(err),
+      onSuccess: (saved) => (op.live() && (setRefusal(null), setReason("")), options?.onSuccess?.(saved)),
       onError: (err) => {
-        const prs = refusedPullRequests(err);
-        if (prs) setRefusal({ status, prs, mode: "refused" });
+        const prs = refusedPullRequests(err), code = err instanceof ApiError ? err.status : 0;
+        if (op.live() && waiver && code === 400) setReasonMissing(true);
+        else if (op.live() && (prs || waiver)) setRefusal((r) => ({ status, prs: prs ?? r?.prs ?? [],
+          mode: code === 403 || r?.mode === "forbidden" ? "forbidden" : waiver ? "waiver" : "refused",
+          notice: !waiver || code === 403 ? undefined : prs ? "list_changed" : "unconfirmed" }));
         options?.onError?.(err);
       },
+      onSettled: () => (op.done(), options?.onSettled?.()),
     });
   }, [updateField]);
-
+  const update = useCallback<Update>((updates, options) => (updates.status === undefined ? updateField(updates, options) : send(updates, claim(false), options)), [updateField, send, claim]);
   if (!issue || !refusal) return { updateField: update, panel: null };
 
   const waive = () => {
     const trimmed = reason.trim();
     setReasonMissing(!trimmed);
-    if (!trimmed) return;
-    setPending(true);
-    updateField(
-      { status: refusal.status, close_waiver: { reason: trimmed, pull_request_ids: refusal.prs.map((pr) => pr.id) } },
-      {
-        quietError: () => true,
-        onSuccess: () => (setRefusal(null), setReason("")),
-        onError: (err) => {
-          const prs = refusedPullRequests(err);
-          if (prs) setRefusal({ ...refusal, prs, notice: "list_changed" });
-          else if (err instanceof ApiError && err.status === 403) setRefusal({ ...refusal, mode: "forbidden", notice: undefined });
-          else if (err instanceof ApiError && err.status === 400) setReasonMissing(true);
-          else setRefusal({ ...refusal, notice: "unconfirmed" });
-        },
-        onSettled: () => setPending(false),
-      },
-    );
+    if (trimmed && !busy.current) send({ status: refusal.status, close_waiver: { reason: trimmed, pull_request_ids: refusal.prs.map((pr) => pr.id) } }, claim(true));
   };
-  // Reload before a retry or after an unconfirmed waiver; a write that already landed closes the panel instead.
-  const refresh = async (then: () => void) => {
-    await Promise.all([issueKeys.detail(wsId, issue.id), issueKeys.timeline(issue.id)].map((queryKey) => qc.invalidateQueries({ queryKey })));
-    if (qc.getQueryData<Issue>(issueKeys.detail(wsId, issue.id))?.status === refusal.status) setRefusal(null);
-    else then();
+  // Reload first; without a fresh read (error, offline) stop, and a write that already landed closes the panel.
+  const refresh = async (then: (op: ReturnType<typeof claim>) => void) => {
+    if (busy.current) return;
+    const op = claim(true), since = Date.now(), detail = issueKeys.detail(wsId, issue.id);
+    await Promise.all([detail, issueKeys.timeline(issue.id)].map((queryKey) => qc.refetchQueries({ queryKey })));
+    if (!op.live()) return;
+    if ((qc.getQueryState(detail)?.dataUpdatedAt ?? 0) < since) return (op.done(), void toast.error(t(($) => $.detail.update_failed)));
+    if (qc.getQueryData<Issue>(detail)?.status === refusal.status) return (op.done(), setRefusal(null));
+    then(op);
   };
   const notice = refusal.mode === "forbidden" ? t(($) => $.close_guard.forbidden) : refusal.notice && t(($) => $.close_guard[refusal.notice!]);
 
@@ -106,22 +104,20 @@ export function useCloseGuard(issue: Issue | null, canWaive: boolean, updateFiel
       {refusal.mode === "waiver" ? (
         <div className="mt-3">
           <label htmlFor={`${id}-reason`} className="block font-medium">{t(($) => $.close_guard.reason)}</label>
-          <Textarea id={`${id}-reason`} className="mt-1" value={reason} maxLength={2000} aria-invalid={reasonMissing} aria-describedby={`${id}-hint`} onChange={(e) => setReason(e.target.value)} />
-          <p id={`${id}-hint`} className="mt-1 text-caption text-muted-foreground">
-            {reasonMissing ? <span className="block text-destructive">{t(($) => $.close_guard.reason_required)}</span> : null}
-            {t(($) => $.close_guard.reason_hint)}
-          </p>
+          <Textarea id={`${id}-reason`} className="mt-1" value={reason} maxLength={2000} aria-invalid={reasonMissing} aria-describedby={`${id}-error ${id}-hint`} onChange={(e) => setReason(e.target.value)} />
+          {reasonMissing && <p id={`${id}-error`} className="mt-1 text-caption text-destructive">{t(($) => $.close_guard.reason_required)}</p>}
+          <p id={`${id}-hint`} className="mt-1 text-caption text-muted-foreground">{t(($) => $.close_guard.reason_hint)}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="lg" variant="outline" onClick={() => setRefusal({ ...refusal, mode: "refused", notice: undefined })}>{tCommon(($) => $.cancel)}</Button>
+            <Button size="lg" variant="outline" onClick={() => (claim(false), setRefusal({ ...refusal, mode: "refused", notice: undefined }))}>{t(($) => $.batch.cancel)}</Button>
             <Button size="lg" disabled={pending || refusal.notice === "unconfirmed"} onClick={waive}>{t(($) => $.close_guard.waive)}</Button>
-            {refusal.notice === "unconfirmed" && <Button size="lg" variant="outline" onClick={() => void refresh(() => setRefusal({ ...refusal, notice: undefined }))}>{t(($) => $.close_guard.check_activity)}</Button>}
+            {refusal.notice === "unconfirmed" && <Button size="lg" variant="outline" disabled={pending} onClick={() => void refresh((op) => (op.done(), setRefusal({ ...refusal, notice: undefined })))}>{t(($) => $.close_guard.check_activity)}</Button>}
           </div>
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="lg" onClick={() => void refresh(() => update({ status: refusal.status }))}>{t(($) => $.close_guard.retry)}</Button>
-          <Button size="lg" variant="outline" onClick={() => setRefusal(null)}>{t(($) => $.close_guard.keep_open)}</Button>
-          {canWaive && refusal.mode === "refused" && <Button size="lg" variant="ghost" onClick={() => setRefusal({ ...refusal, mode: "waiver" })}>{t(($) => $.close_guard.review_waiver)}</Button>}
+          <Button size="lg" disabled={pending} onClick={() => void refresh((op) => send({ status: refusal.status }, op))}>{t(($) => $.close_guard.retry)}</Button>
+          <Button size="lg" variant="outline" onClick={() => (claim(false), setRefusal(null))}>{t(($) => $.close_guard.keep_open)}</Button>
+          {canWaive && refusal.mode === "refused" && <Button size="lg" variant="ghost" disabled={pending} onClick={() => setRefusal({ ...refusal, mode: "waiver" })}>{t(($) => $.close_guard.review_waiver)}</Button>}
         </div>
       )}
     </section>

@@ -3976,6 +3976,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             {!guest ? (
               <IssueDetailActionsDropdown
                 issue={issue}
+                updateField={handleUpdateField}
                 locateInSidebar={!isPeek}
                 align="end"
                 // When a parent passes `onDelete`, we detect deletion via effect
