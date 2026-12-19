@@ -1,0 +1,170 @@
+# Fork features
+
+This file records every change this fork carries on top of upstream
+[multica-ai/multica](https://github.com/multica-ai/multica). Each row explains
+why upstream falls short, how to reproduce the gap, when the patch can be removed
+and how to undo it. The file describes the fork. It does not authorize work,
+merging or deployment.
+
+`node scripts/check-fork-features.mjs` validates this file and runs in
+`pnpm test:scripts`.
+
+## Rules
+
+- **One row per fork change**, added in the PR that makes the change.
+- **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
+  `delivered` means merged to `main`, with the PR number. `retired` means
+  upstream shipped the behavior and the patch was removed, with the removing PR.
+  A planned row claims nothing about the code.
+- **Verdict** (Architecture C): `public` (generic code in this fork),
+  `private-config` (workspace data or configuration, never in this repository),
+  `plugin-<name>` (a native plugin) or `drop`. Only `public` counts toward the
+  public share.
+- **Generic only.** No organization, person, agent, host or tracker names in
+  rows. Rule values such as title tokens, issue-key patterns and line budgets
+  come from workspace configuration. Private context stays on the tracking issue.
+- **Retire on proof.** When upstream ships an equivalent, replay the row's
+  reproduction without the patch. If it passes, remove the code and mark the
+  row `retired`.
+
+## Baseline
+
+- Fork `main` pin: `ab7c17f1781ad91faddabe39c5b945dfaa29179a`. It is an ancestor of
+  upstream `main`, so the fork had no delta before this file.
+- Upstream `main` checked on 2026-12-19: `7665d8f7f348baca3495e14f6d40e10b46651f52`,
+  99 commits ahead of the pin. Every gap below was re-checked at both commits.
+
+## Ledger
+
+| ID | Change | Status | Verdict | PR |
+| --- | --- | --- | --- | --- |
+| S0 | Fork ledger and its consistency check | delivered | public | #2 |
+| S1 | Reconcile PR lifecycle from the existing REST snapshot | planned | public | — |
+| S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
+| S4a-2 | Merge-base production-line budget check | planned | public | — |
+| S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
+| S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
+| S6 | Highlight mentions of the current user and `@all` | planned | public | — |
+| S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
+
+### S0 · Fork ledger and its consistency check
+
+- **Gap:** Upstream is not a fork, so it has no record of fork deltas or retirement tests.
+- **Reproduce:** At the pin, `test -f FORK-FEATURES.md` fails and no script checks a ledger.
+- **Retire when:** Never while any row is `planned` or `delivered`. Remove it only when the fork has no delta.
+- **Rollback:** Revert the PR. It changes no runtime path, so the app is unaffected. `pnpm test:scripts` passes without the file.
+
+### S1 · Reconcile PR lifecycle from the existing REST snapshot
+
+- **Gap:** The snapshot refresh already fetches `GET /repos/{owner}/{repo}/pulls/{number}`, but `restPullRequest` in `server/internal/integrations/ghsnapshot/snapshot.go` decodes only the head SHA and mergeability. Only the `pull_request` webhook updates `state`, `draft` and `merged_at`. If that webhook is missed, the stored PR stays stale, and wakeups waiting for `merged` never fire.
+- **Reproduce:** Store a linked PR as open. Serve a REST payload with `state: closed` and `merged: true`. Run one snapshot refresh. The stored state is still open.
+- **Retire when:** The same fixture reconciles to merged on upstream without the patch.
+- **Rollback:** Revert the PR. Remove only the query changes, with no schema migration. Then check that a `pull_request` webhook still updates state.
+
+### S4a-1 · GitHub App check-run writer with a PR title rule
+
+- **Gap:** The server only reads check runs, and has no check-run write. The webhook handler ignores every event except installation, `pull_request` and CI refresh triggers. Native plugins receive issue events and schedules, but no PR events. So the only way to enforce a title rule is a workflow file in every repository.
+- **Reproduce:** On a connected repository, open a PR whose title breaks the workspace rule. No check run appears.
+- **Retire when:** Upstream posts check runs, or a native plugin can receive PR webhooks and post a check.
+- **Rollback:** First remove the check from any ruleset that requires it, so open PRs are not blocked. Then revert. The App's `checks:write` permission is an owner decision that is recorded on the tracking issue.
+
+### S4a-2 · Merge-base production-line budget check
+
+- **Gap:** No upstream check measures production lines against the PR merge base, with stacked PRs measured against their parent branch.
+- **Reproduce:** Open a PR whose production lines exceed the configured budget, then force-push a rebase. Neither push gets a signal.
+- **Retire when:** Upstream ships an equivalent check, or the plugin route from S4a-1 can carry it.
+- **Rollback:** First turn the rule off in workspace configuration, then revert. S4a-1 keeps working.
+
+### S4b · Workspace-scoped review verification for the current PR head
+
+- **Gap:** No API proves that an independent review exists for a PR's current head. CI therefore cannot verify a reviewer without trusted access to the workspace.
+- **Reproduce:** Ask the server to verify the review for a PR head. No endpoint exists, so the request returns 404.
+- **Retire when:** Upstream ships a review-provenance API or check.
+- **Rollback:** Revert. The endpoint returns 404 again and the check stops posting. Remove ruleset requirements first.
+
+### S5a · Refuse a done-category status while a closing PR is open
+
+- **Gap:** An issue can move to a done-category status while a linked PR with closing intent is still open. Plugins cannot refuse an issue update synchronously.
+- **Reproduce:** Link an open PR with `close_intent=true` to an issue. Set the issue to a done-category status. The request succeeds.
+- **Retire when:** Upstream refuses the same transition.
+- **Rollback:** Revert. Waiver records already written to the issue activity log stay readable. The user-facing surface needs an approved design before implementation.
+
+### S6 · Highlight mentions of the current user and `@all`
+
+- **Gap:** Every member mention renders with the same `mention` style, so a reader cannot pick out their own mentions.
+- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member, on web and on mobile. All three chips look the same on both.
+- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions, on web and on mobile.
+- **Rollback:** Revert. The change touches styles and tokens only. It needs an approved design before implementation.
+
+### S7 · Mirror linked PR reviews and comments as the linked member
+
+- **Gap:** GitHub `pull_request_review`, `pull_request_review_comment` and `issue_comment` webhooks are acknowledged and then dropped. Reviews on a linked PR never reach the issue. Upstream already stores each user's GitHub identity.
+- **Reproduce:** Approve a linked PR on GitHub. The issue timeline does not change.
+- **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
+- **Rollback:** Revert. Comments that were already mirrored stay as normal comments. It needs an approved design before implementation.
+
+## Classified, not carried
+
+These units were classified alongside the ledger and stay out of this fork.
+
+| Unit | Verdict |
+| --- | --- |
+| CI flake triage and rerun | plugin-ci-rerun |
+| Write-ahead merge-owed fence beside PR reconciliation | drop |
+| Large in-tree guard package (replaced by S4a-1, S4a-2 and S4b) | drop |
+| Forked daemon self-update scheduler (upstream self-update is used) | drop |
+| Pinned CI rerun broker | drop |
+| Ask and approval guard handlers | drop |
+| Automatic routing handlers | drop |
+| Passkey approval gate | drop |
+| Run budget handlers | drop |
+| Weekly run guard | drop |
+| Ping-pong breaker | drop |
+| Review-loop guard | drop |
+| Work-in-progress caps | drop |
+| Member-owned sweep | drop |
+| Agent decision engine | drop |
+
+Three more candidates have no verdict and are not counted: a server-hosted daemon
+release mirror, an automated fork changelog, and conditional GitHub requests with
+a rate-limit floor. Each needs its own approval and a row when it is approved.
+
+## Architecture C check
+
+Each group's public share is computed separately and must stay below 33%.
+`Ratio` is public planned divided by classified, rounded to one decimal. `pass`
+means below 33%, `revisit` means at or above 33%, and `gap` means no table in
+this file gives every unit its own verdict. A count must come from unique
+units with individual verdicts, so the check derives the feature-row counts
+from the two tables above and requires `gap` for every other group.
+
+| Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| Feature rows | Ledger row or classified unit | 1 | 8 | 23 | 34.8% | revisit |
+| PRs | Merged PR to this fork | 1 | 8 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 2 | 5 | gap | gap | gap |
+| Clusters | Feature area | 1 | 3 | gap | gap | gap |
+
+- **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
+  once. A handler family counts as one unit. S0 is counted. Rows in the previous
+  fork's ledger have no individual verdicts, so they are not counted.
+- **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
+  individual verdicts.
+- **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
+  touches 47 top-level entries, and none of them has a verdict. The planned public
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
+- **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
+  areas from the previous fork's ledger plus the fork ledger itself, and none of
+  them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
+  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7) and the fork ledger (S0).
+
+## Evidence reuse
+
+A PR can reuse performance and access-control evidence only when it changes no
+runtime path (`server/`, `apps/`, `packages/` or migrations), as shown by
+`git diff --stat <merge-base>..HEAD`, and only by citing a published measurement
+for its base. Otherwise, it measures on the 10- and 1,000-issue fixtures and
+repeats the allow, deny and cross-workspace checks. When neither is available,
+the evidence is reported as partial. S0 adds this file and
+`scripts/check-fork-features*.mjs` only. No base measurement exists to cite yet,
+so its performance and access-control evidence is partial.
