@@ -23,7 +23,7 @@
  * user keeps the "this thread is resolved" signal even while reading.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -58,6 +58,12 @@ import { THEME } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { continuousCorners } from "@/lib/radius";
 import { useT } from "@/lib/i18n";
+import {
+  commentAuthorName,
+  externalGitHubName,
+  githubFeedbackOf,
+  type GitHubFeedback,
+} from "@/lib/github-feedback";
 import { ReactionBar } from "./reaction-bar";
 import { useCommentLongPress } from "./comment-context-menu";
 import { useCommentSelectStore } from "@/data/comment-select-store";
@@ -244,23 +250,19 @@ function ResolvedThreadBar({
   const authorsLabel = useMemo(() => {
     const MAX_NAMED = 2;
     const seen = new Set<string>();
-    const ordered: { type: string | null; id: string | null; name?: string }[] =
-      [];
+    const lookupName = (type: string | null | undefined, id: string | null | undefined) =>
+      getName(type as "member" | "agent" | null | undefined, id);
+    const ordered: string[] = [];
     for (const e of [entry, ...replies]) {
       // A deleted comment names no author (mirrors web's useAuthorsLabel).
       if (isDeletedComment(e)) continue;
-      const key = `${e.actor_type}:${e.actor_id}`;
+      // External GitHub authors share the system actor; key them by login.
+      const key = externalGitHubName(e) ?? `${e.actor_type}:${e.actor_id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      ordered.push({ type: e.actor_type, id: e.actor_id, name: e.actor_name });
+      ordered.push(commentAuthorName(e, lookupName));
     }
-    const named = ordered
-      .slice(0, MAX_NAMED)
-      .map((a) =>
-        a.name ||
-        getName(a.type as "member" | "agent" | null | undefined, a.id),
-      )
-      .join(", ");
+    const named = ordered.slice(0, MAX_NAMED).join(", ");
     const remaining = ordered.length - MAX_NAMED;
     return remaining > 0 ? `${named} +${remaining}` : named;
   }, [entry, replies, getName]);
@@ -444,12 +446,13 @@ function CommentBody({
     issueAttachmentsOptions(wsId, issueId),
   );
 
-  const name =
-    entry.actor_name ||
-    getName(
-      entry.actor_type as "member" | "agent" | null | undefined,
-      entry.actor_id,
-    );
+  const name = commentAuthorName(entry, (type, id) =>
+    getName(type as "member" | "agent" | null | undefined, id),
+  );
+  // Comment mirrored from a linked PR (RC-128). The server already resolved
+  // identity for this workspace; an unlinked author is shown by login.
+  const github = githubFeedbackOf(entry);
+  const external = externalGitHubName(entry) !== null;
   const edited =
     entry.updated_at &&
     entry.created_at &&
@@ -535,19 +538,27 @@ function CommentBody({
     <View className="gap-2">
       <View className="flex-row items-center gap-2">
         <ActorAvatar
-          type={entry.actor_type as "member" | "agent"}
-          id={entry.actor_id}
-          name={entry.actor_name}
-          avatarUrl={entry.actor_avatar_url}
+          type={external ? "member" : (entry.actor_type as "member" | "agent")}
+          id={external ? null : entry.actor_id}
+          name={external ? github?.login : entry.actor_name}
+          avatarUrl={external ? null : entry.actor_avatar_url}
           size={24}
-          showPresence
+          showPresence={!external}
         />
-        <Text className="text-sm font-medium text-foreground">{name}</Text>
+        <Text className="shrink text-sm font-medium text-foreground" numberOfLines={1}>
+          {name}
+        </Text>
+        {github ? (
+          <Text className="shrink text-xs text-muted-foreground" numberOfLines={1}>
+            {external ? t("github_source.external") : `@${github.login}`}
+          </Text>
+        ) : null}
         <Text className="text-xs text-muted-foreground">
           · {timeAgo(entry.created_at)}
           {edited ? " · (edited)" : ""}
         </Text>
       </View>
+      {github ? <GitHubFeedbackLine feedback={github} /> : null}
       {entry.content ? (
         <Markdown
           content={entry.content}
@@ -581,6 +592,45 @@ function CommentBody({
     <Pressable onLongPress={longPress.onLongPress} delayLongPress={500}>
       {body}
     </Pressable>
+  );
+}
+
+const BADGE_CLASS: Record<GitHubFeedback["kind"], { pill: string; dot: string; text: string }> = {
+  approved: { pill: "bg-success/10", dot: "bg-success", text: "text-success" },
+  changes_requested: { pill: "bg-destructive/10", dot: "bg-destructive", text: "text-destructive" },
+  review_comment: { pill: "bg-warning/10", dot: "bg-warning", text: "text-warning" },
+  pr_comment: { pill: "bg-muted", dot: "bg-muted-foreground", text: "text-muted-foreground" },
+};
+
+/**
+ * Event kind badge plus a link to the item on GitHub. Mirrors web's
+ * GitHubFeedbackLine in packages/views/issues/components/comment-github-feedback.tsx.
+ * The label stays in text so the kind reads without color.
+ */
+function GitHubFeedbackLine({ feedback }: { feedback: GitHubFeedback }) {
+  const { t } = useT("issues");
+  const tone = BADGE_CLASS[feedback.kind];
+  const source = `GitHub · ${feedback.repo} #${feedback.number}`;
+  return (
+    <View className="flex-row flex-wrap items-center gap-2">
+      <View className={cn("flex-row items-center gap-1.5 rounded-sm px-1.5 py-0.5", tone.pill)}>
+        <View className={cn("size-1.5 rounded-full", tone.dot)} />
+        <Text className={cn("text-xs font-medium", tone.text)}>
+          {t(`github_source.${feedback.kind}`)}
+        </Text>
+      </View>
+      <Pressable
+        onPress={() => void Linking.openURL(feedback.url)}
+        hitSlop={12}
+        accessibilityRole="link"
+        accessibilityLabel={`${source}, ${t("github_source.open_a11y")}`}
+        className="shrink active:opacity-60"
+      >
+        <Text className="text-xs text-muted-foreground" numberOfLines={1}>
+          {source}
+        </Text>
+      </Pressable>
+    </View>
   );
 }
 

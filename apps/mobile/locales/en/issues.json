@@ -364,5 +364,13 @@
     "retry_upload": "Retry upload of {{name}}",
     "open_file": "Open {{name}}",
     "remove_file": "Remove {{name}}"
+  },
+  "github_source": {
+    "approved": "Approved",
+    "changes_requested": "Changes requested",
+    "review_comment": "Review comment",
+    "pr_comment": "PR comment",
+    "external": "External",
+    "open_a11y": "Open on GitHub"
   }
 }

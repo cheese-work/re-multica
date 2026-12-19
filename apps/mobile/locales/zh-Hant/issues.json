@@ -357,5 +357,13 @@
     "open_file": "開啟 {{name}}",
     "remove_file": "移除 {{name}}"
   },
-  "jump_new_other": "{{count}} 則新訊息"
+  "jump_new_other": "{{count}} 則新訊息",
+  "github_source": {
+    "approved": "已核准",
+    "changes_requested": "要求變更",
+    "review_comment": "審查留言",
+    "pr_comment": "PR 留言",
+    "external": "外部",
+    "open_a11y": "在 GitHub 上開啟"
+  }
 }

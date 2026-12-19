@@ -26,6 +26,7 @@ import {
 import { appConfigOptions } from "@/data/queries/billing";
 import { QUICK_EMOJIS } from "@/lib/quick-emojis";
 import { i18n, useT } from "@/lib/i18n";
+import { commentAuthorName } from "@/lib/github-feedback";
 
 const QUICK_ROW_SIZE = 5;
 
@@ -117,12 +118,9 @@ export function useCommentLongPress(
             // Set the reply target — the InlineCommentComposer subscribes
             // to this store, auto-expands, and threads the next submit
             // under entry.id via useCreateComment's `parentId`.
-            const actorName =
-              entry.actor_name ||
-              getName(
-                entry.actor_type as "member" | "agent" | null | undefined,
-                entry.actor_id,
-              );
+            const actorName = commentAuthorName(entry, (type, id) =>
+              getName(type as "member" | "agent" | null | undefined, id),
+            );
             useReplyTargetStore.getState().setTarget({
               commentId: entry.id,
               actorName: actorName || t("comments.fallback_actor"),

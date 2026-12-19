@@ -622,6 +622,9 @@ export function commentToTimelineEntry(comment: Comment): TimelineEntry {
     resolved_by_type: comment.resolved_by_type,
     resolved_by_id: comment.resolved_by_id,
     source_task_id: comment.source_task_id,
+    // Server-stamped write origin, e.g. a linked PR review (RC-128).
+    actor_source: comment.actor_source,
+    actor_source_label: comment.actor_source_label,
     revision: comment.revision,
     // A delete tombstones a comment that has replies and announces it as
     // comment:updated; dropping this would render it as an empty comment.
