@@ -1,0 +1,13 @@
+diff --git a/server/internal/handler/github.go b/server/internal/handler/github.go
+index 06ba76e4d..690054e6b 100644
+--- a/server/internal/handler/github.go
++++ b/server/internal/handler/github.go
+@@ -1365,6 +1365,8 @@ func (h *Handler) ListIssuePullRequestSummaries(w http.ResponseWriter, r *http.R
+ 	}
+ 	out := make([]IssuePullRequestSummaryResponse, 0, len(rows))
+ 	for _, row := range rows {
++		// Injected N+1 for the perf guard's regression proof: one read per row.
++		_, _ = h.Queries.GetGitHubPullRequestByID(r.Context(), row.ID)
+ 		out = append(out, IssuePullRequestSummaryResponse{
+ 			IssueID:   uuidToString(row.IssueID),
+ 			ID:        uuidToString(row.ID),
