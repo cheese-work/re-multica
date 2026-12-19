@@ -94,3 +94,18 @@ WHERE i.id = $1
       WHERE ipr.issue_id = i.id AND pr.state <> 'merged'
   )
 RETURNING i.*;
+
+-- name: ListOpenLinkedPullRequests :many
+-- Linked PRs still open or draft, across GitHub and self-hosted providers.
+-- Every link is a delivery PR (MUL-7726), so a done-category status is refused
+-- while any is listed. Ordered by number so the refusal reads stably.
+SELECT pr.id, 'github'::text AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
+FROM github_pull_request pr
+JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE ipr.issue_id = $1 AND pr.state IN ('open', 'draft')
+UNION ALL
+SELECT pr.id, pr.provider AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
+FROM vcs_pull_request pr
+JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE ipr.issue_id = $1 AND pr.state IN ('open', 'draft')
+ORDER BY pr_number;
