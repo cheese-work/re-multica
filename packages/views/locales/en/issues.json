@@ -736,6 +736,7 @@
     "duplicate_added": "marked {{identifier}} as a duplicate of this issue",
     "duplicate_removed": "unmarked {{identifier}} as a duplicate of this issue",
     "status_changed_pr": "changed status from {{from}} to {{to}} after every linked PR merged ({{prs}})",
+    "close_guard_waived": "waived the open PR check and changed status from {{from}} to {{to}} ({{prs}}): {{reason}}",
     "pr_auto_complete_disabled": "set this issue to keep its status when PRs merge",
     "pr_auto_complete_enabled": "set this issue to change status when PRs merge again",
     "wakeup_created": "added a wakeup: {{condition}} · wake {{agent}}",
@@ -1700,6 +1701,21 @@
       "every_hours": "Every {{hours}} hours",
       "every_seconds": "Every {{seconds}} seconds"
     }
+  },
+  "close_guard": {
+    "title": "Open pull requests block closing",
+    "summary": "Open pull requests that close this issue: {{count}}. It stays {{status}}. Merge them, then try again.",
+    "retry": "Retry after merge",
+    "keep_open": "Keep open",
+    "review_waiver": "Review waiver",
+    "reason": "Reason for closing",
+    "reason_hint": "Activity keeps your name, the reason and these pull requests permanently. They stay open on GitHub.",
+    "reason_required": "Enter a reason. Spaces alone do not count.",
+    "waive": "Waive and close",
+    "list_changed": "The list of PRs changed. Check the updated list before you confirm. Your reason is saved in this form.",
+    "forbidden": "Only a workspace owner or admin can waive this check. Choose another status, or retry after the merges.",
+    "unconfirmed": "Couldn’t confirm the waiver. Check Activity before trying again. You may already have closed the issue.",
+    "check_activity": "Check activity"
   },
   "duplicates": {
     "banner_prefix": "Duplicate of",

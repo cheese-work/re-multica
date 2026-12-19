@@ -717,6 +717,7 @@
     "duplicate_added": "把 {{identifier}} 标记为这个任务的重复",
     "duplicate_removed": "取消了 {{identifier}} 对这个任务的重复标记",
     "status_changed_pr": "所有关联 PR 均已合并（{{prs}}），状态从 {{from}} 改为 {{to}}",
+    "close_guard_waived": "豁免了未合并 PR 检查，状态从 {{from}} 改为 {{to}}（{{prs}}）：{{reason}}",
     "pr_auto_complete_disabled": "设置此任务合并后不改状态",
     "pr_auto_complete_enabled": "恢复了此任务合并后改状态",
     "wakeup_created": "添加了唤醒：{{condition}} · 唤醒 {{agent}}",
@@ -1636,6 +1637,21 @@
       "every_hours": "每 {{hours}} 小时",
       "every_seconds": "每 {{seconds}} 秒"
     }
+  },
+  "close_guard": {
+    "title": "有未合并的 PR，无法关闭",
+    "summary": "关闭此任务的未合并 PR：{{count}} 个。状态保持为 {{status}}。请先合并，再重试。",
+    "retry": "合并后重试",
+    "keep_open": "保持打开",
+    "review_waiver": "查看豁免",
+    "reason": "关闭原因",
+    "reason_hint": "动态会永久记录你的名字、原因和这些 PR。它们在 GitHub 上仍保持打开。",
+    "reason_required": "请填写原因。仅有空格无效。",
+    "waive": "豁免并关闭",
+    "list_changed": "PR 列表已变化。确认前请检查更新后的列表。你的原因已保留在表单中。",
+    "forbidden": "只有工作区所有者或管理员可以豁免此检查。请选择其他状态，或在合并后重试。",
+    "unconfirmed": "无法确认豁免结果。重试前请先查看动态，任务可能已经关闭。",
+    "check_activity": "查看动态"
   },
   "duplicates": {
     "banner_prefix": "重复于",

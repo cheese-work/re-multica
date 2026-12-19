@@ -89,6 +89,7 @@ import { errorCode } from "@multica/core/api";
 import { StatusIcon } from "./status-icon";
 import { PriorityIcon } from "./priority-icon";
 import { StatusPicker } from "./pickers/status-picker";
+import { useCloseGuard } from "./close-guard";
 import { PriorityPicker } from "./pickers/priority-picker";
 import { StagePicker, maxSiblingStage } from "./pickers/stage-picker";
 import { StartDatePicker } from "./pickers/start-date-picker";
@@ -3078,7 +3079,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Shared issue actions (mutations, pin, copy-link, modal dispatch, etc.).
   // Called before the `if (!issue)` early return so hook order stays stable.
   const actions = useIssueActions(issue);
-  const handleUpdateField = actions.updateField;
+  const myRole = members.find((m) => m.user_id === user?.id)?.role;
+  const closeGuard = useCloseGuard(issue, myRole === "owner" || myRole === "admin", actions.updateField);
+  const handleUpdateField = closeGuard.updateField;
   // The Inbox page owns archive and restore for the notification it has open.
   const archivedInboxItemId = useArchivedInboxItemId(id, !inbox);
   const pageMenu = useIssuePageMenu();
@@ -4171,6 +4174,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
               )}
             />
           ) : null}
+          {closeGuard.panel}
 
           {parentIssue && !issue.source_context && (
             <AppLink

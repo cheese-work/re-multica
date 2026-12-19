@@ -97,6 +97,9 @@ export interface UpdateIssueRequest {
    *  cancelled removes the mark. Write-only — read it back through
    *  `listIssueDuplicates`. Control field: strip from optimistic patches. */
   duplicate_of_issue_id?: string;
+  /** Owner/admin waiver of the open-PR close guard (fork S5a): the reason and
+   *  the PR ids the user saw. Control field: strip from optimistic patches. */
+  close_waiver?: { reason: string; pull_request_ids: string[] };
 }
 
 /** Label changes for a batch update; add and remove leave other labels alone, clear removes every label not being added. */

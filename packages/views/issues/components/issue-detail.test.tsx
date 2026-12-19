@@ -4231,7 +4231,7 @@ describe("IssueDetail (shared)", () => {
       const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
       expect(within(panel).getByText("acme/web#218")).toBeInTheDocument();
       expect(within(panel).getByText("acme/api#91")).toBeInTheDocument();
-      expect(within(panel).getByText(/2 open pull requests/)).toBeInTheDocument();
+      expect(within(panel).getByText(/Open pull requests that close this issue: 2\. It stays In Progress/)).toBeInTheDocument();
       expect(within(panel).getByRole("button", { name: "Retry after merge" })).toBeInTheDocument();
       expect(within(panel).getByRole("button", { name: "Keep open" })).toBeInTheDocument();
       expect(within(panel).getByRole("button", { name: "Review waiver" })).toBeInTheDocument();
@@ -4292,7 +4292,7 @@ describe("IssueDetail (shared)", () => {
       expect(await within(panel).findByText(/Only a workspace owner or admin can waive/)).toBeInTheDocument();
       expect(within(panel).queryByRole("button", { name: "Waive and close" })).toBeNull();
       expect(within(panel).queryByRole("button", { name: "Review waiver" })).toBeNull();
-      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(5);
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(4);
     });
   });
 
