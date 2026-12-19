@@ -46,6 +46,7 @@ merging or deployment.
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | delivered | public | #6 |
+| S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -103,6 +104,13 @@ merging or deployment.
 - **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
 - **Rollback:** Revert. No schema changes. Mirrored comments stay as ordinary comments, with their `github` source marker unused.
 
+### S9 · Data-growth guard for issue reads, board and thread rendering
+
+- **Gap:** No upstream test shows that a read path stays flat as a workspace grows. The Playwright performance scenarios need a running server and builds, and the one handler benchmark covers a single facet. An added per-row query, an unvirtualized or blank board, or a thread that mounts every reply passes every default test.
+- **Reproduce:** At the pin, apply any `scripts/perf/inject-*.patch` and run the Go and Vitest suites. Nothing fails. With the patch, `scripts/perf/regression-guard.sh --inject` reports all four regressions caught.
+- **Retire when:** Upstream ships a guard that fails on the same four injected patches, or the fork stops measuring on the 10- and 1,000-issue fixtures.
+- **Rollback:** Delete `scripts/perf`, `server/internal/handler/perf_regression_test.go` and the two `packages/views/issues/components/*.perf.test.tsx` files, then remove this row. No runtime path changes. The guards are opt-in and no required check runs them.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -140,12 +148,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 8 | 23 | 34.8% | revisit |
-| PRs | Merged PR to this fork | 3 | 8 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 9 | 24 | 37.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 9 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 4 | 5 | gap | gap | gap |
 | Clusters | Feature area | 2 | 3 | gap | gap | gap |
 
-- **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 9 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -156,7 +164,8 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
   areas from the previous fork's ledger plus the fork ledger itself, and none of
   them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
-  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7) and the fork ledger (S0).
+  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7) and the fork ledger and its
+  evidence tooling (S0, S9).
 
 ## Evidence reuse
 
@@ -165,6 +174,8 @@ runtime path (`server/`, `apps/`, `packages/` or migrations), as shown by
 `git diff --stat <merge-base>..HEAD`, and only by citing a published measurement
 for its base. Otherwise, it measures on the 10- and 1,000-issue fixtures and
 repeats the allow, deny and cross-workspace checks. When neither is available,
-the evidence is reported as partial. S0 adds this file and
+the evidence is reported as partial. `scripts/perf/regression-guard.sh` (S9)
+runs the read, board and thread checks on those fixtures, and
+`scripts/perf/compare-reports.mjs` compares a head report with its base. S0 adds this file and
 `scripts/check-fork-features*.mjs` only. No base measurement exists to cite yet,
 so its performance and access-control evidence is partial.
