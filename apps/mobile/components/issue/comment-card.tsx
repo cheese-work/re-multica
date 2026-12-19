@@ -553,7 +553,7 @@ function CommentBody({
             {external ? t("github_source.external") : `@${github.login}`}
           </Text>
         ) : null}
-        <Text className="text-xs text-muted-foreground">
+        <Text className="shrink-0 text-xs text-muted-foreground">
           · {timeAgo(entry.created_at)}
           {edited ? " · (edited)" : ""}
         </Text>
