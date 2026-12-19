@@ -37,6 +37,7 @@ function pr(overrides = {}) {
     baseRefName: "main",
     headRefName: "agent/devpool/abc",
     headRefOid: HEAD,
+    baseHeadOid: BASE,
     mergeStateStatus: "BEHIND",
     mergeable: "MERGEABLE",
     labels: [],
@@ -167,6 +168,8 @@ test("normalizing GitHub data drops evidence that is incomplete or not on the he
     baseRefName: "main",
     headRefName: "agent/devpool/abc",
     headRefOid: HEAD,
+    baseRefOid: OTHER,
+    baseRef: { target: { oid: BASE } },
     mergeStateStatus: "BEHIND",
     mergeable: "MERGEABLE",
     headRepositoryOwner: { login: "cheese-work" },
@@ -195,6 +198,8 @@ test("normalizing GitHub data drops evidence that is incomplete or not on the he
   assert.deepEqual(ok.labelActors, { "janitor:allow": "maintainer" });
   assert.deepEqual(ok.headStatuses, [tier("tier-1")]);
   assert.equal(ok.headOwner, "cheese-work");
+  // The PR's recorded base commit is not the base tip GitHub merges in.
+  assert.equal(ok.baseHeadOid, BASE);
 
   const moreLabels = normalizePull({ ...node, labels: { ...node.labels, pageInfo: { hasNextPage: true } } });
   assert.equal(moreLabels.labels, null);
@@ -238,6 +243,7 @@ test("a hold, a new head or lost evidence between scan and write means zero writ
     [pr({ headStatuses: null }), "skipped-recheck", "evidence-unknown"],
     [pr({ mergeStateStatus: "CLEAN" }), "skipped-recheck", "state-CLEAN"],
     [pr({ headRefOid: OTHER }), "skipped-stale-head", undefined],
+    [pr({ baseHeadOid: null }), "skipped-recheck", "base-unknown"],
     [null, "skipped-recheck", "gone"],
   ];
   for (const [fresh, outcome, reason] of cases) {
@@ -280,18 +286,21 @@ test("an accepted update whose head never moves does not dispatch CI on the old 
   assert.deepEqual(writes(api).map(([k]) => k), ["update"]);
 });
 
-test("a racing push that replaces the head is not treated as the update and gets no CI dispatch", async () => {
+test("a racing push or a merge of an unexpected base is not the update and gets no CI dispatch", async () => {
   const cases = [
     { parents: [OTHER], committer: "someone" },
     { parents: [OTHER, BASE], committer: "web-flow" },
     { parents: [HEAD, BASE], committer: "someone" },
+    { parents: [HEAD, OTHER], committer: "web-flow" },
+    { parents: [HEAD, BASE, OTHER], committer: "web-flow" },
   ];
   for (const commit of cases) {
     const api = fakeApi({ prs: [pr()], heads: [OTHER], commit });
     const result = await go(api);
-    assert.equal(result.outcome, "raced");
+    assert.equal(result.outcome, "raced", JSON.stringify(commit));
     assert.equal(result.after, OTHER);
-    assert.deepEqual(writes(api).map(([k]) => k), ["update"]);
+    assert.equal(result.expectedBase, BASE);
+    assert.deepEqual(writes(api).map(([k]) => k), ["update"], JSON.stringify(commit));
   }
 });
 

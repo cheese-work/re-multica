@@ -32,9 +32,8 @@ export function evaluate(pr, policy) {
 
   let reason = "opt-in";
   if (!optIn) {
-    // Statuses are bound to the head SHA, so evidence for an older head never
-    // counts. GitHub keeps the latest status per context, so a later untrusted
-    // status replaces trusted evidence.
+    // Statuses are bound to the head SHA, so older-head evidence never counts; GitHub
+    // keeps the latest status per context, so a later untrusted one replaces it.
     if (!Array.isArray(pr.headStatuses)) return no("evidence-unknown");
     const evidence = pr.headStatuses.find(
       (s) => s.context === policy.tierContext && s.state === "SUCCESS" && trusted(s.creator),
@@ -69,6 +68,8 @@ export async function run({ api, policy, dryRun, log = console.log, sleep = defa
   const recheck = evaluate(fresh, policy);
   if (!recheck.eligible) return { outcome: "skipped-recheck", number, before, reason: recheck.reason };
   if (fresh.headRefOid !== before) return { outcome: "skipped-stale-head", number, before };
+  const expectedBase = fresh.baseHeadOid;
+  if (!/^[0-9a-f]{40}$/.test(expectedBase ?? "")) return { outcome: "skipped-recheck", number, before, reason: "base-unknown" };
 
   const response = await api.updateBranch(number, before);
   if (response.status === 422) {
@@ -81,8 +82,8 @@ export async function run({ api, policy, dryRun, log = console.log, sleep = defa
     throw new Error(`update-branch #${number} refused: ${response.status} ${response.message ?? ""}`.trim());
   }
 
-  // The update is asynchronous. Wait for the head to move, then require the new
-  // head to be GitHub's merge of the old head rather than a racing push.
+  // Async update: wait for the head to move, then require GitHub's merge of the
+  // old head and the rechecked base, not a racing push or a base that moved.
   let after = null;
   for (let attempt = 0; attempt < POLLS && !after; attempt += 1) {
     const head = await api.headSha(number);
@@ -91,12 +92,12 @@ export async function run({ api, policy, dryRun, log = console.log, sleep = defa
   }
   if (!after) throw new Error(`update-branch #${number} accepted but the head did not move from ${before}`);
   const commit = await api.commit(after);
-  if (commit?.parents?.length !== 2 || commit.parents[0] !== before || commit.committer !== "web-flow") {
-    return { outcome: "raced", number, ref, before, after };
+  const [first, second] = commit?.parents ?? [];
+  if (commit?.parents.length !== 2 || first !== before || second !== expectedBase || commit.committer !== "web-flow") {
+    return { outcome: "raced", number, ref, before, after, expectedBase };
   }
 
-  // A GITHUB_TOKEN push starts no pull_request workflows, so CI is dispatched
-  // and the run it starts is checked against the merge commit.
+  // A GITHUB_TOKEN push starts no pull_request CI: dispatch it, check its head.
   const known = new Set((await api.listCiRuns(ref)).map((r) => r.id));
   await api.dispatchCi(ref);
   let ci = null;
@@ -110,8 +111,7 @@ export async function run({ api, policy, dryRun, log = console.log, sleep = defa
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Flattens one GraphQL pull request. Labels and head statuses become null
-// when GitHub's answer is incomplete or not about the current head.
+// Flattens a GraphQL PR; labels/statuses are null if incomplete or not on the head.
 export function normalizePull(node) {
   const labelPage = node.labels;
   const labels = labelPage && !labelPage.pageInfo?.hasNextPage ? labelPage.nodes.map((l) => l.name) : null;
@@ -137,6 +137,7 @@ export function normalizePull(node) {
     baseRefName: node.baseRefName,
     headRefName: node.headRefName,
     headRefOid: node.headRefOid,
+    baseHeadOid: node.baseRef?.target?.oid ?? null,
     mergeStateStatus: node.mergeStateStatus,
     mergeable: node.mergeable,
     labels,
@@ -145,7 +146,7 @@ export function normalizePull(node) {
   };
 }
 
-const PULL_FIELDS = `number isDraft isCrossRepository baseRefName headRefName headRefOid mergeStateStatus mergeable
+const PULL_FIELDS = `number isDraft isCrossRepository baseRefName baseRef { target { oid } } headRefName headRefOid mergeStateStatus mergeable
   headRepositoryOwner { login } author { __typename login }
   labels(first: 50) { pageInfo { hasNextPage } nodes { name } }
   timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename
