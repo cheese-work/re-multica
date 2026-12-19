@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, useImperativeHandle } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { AgentTask, Attachment, InboxItem, Issue, IssueStatusEntry, Label, TimelineEntry } from "@multica/core/types";
 import { issueKeys } from "@multica/core/issues/queries";
@@ -57,8 +57,9 @@ vi.mock("@multica/ui/hooks/use-mobile", () => ({
 // @multica/core/hooks.tsx). vi.mock("@multica/core/paths") only intercepts
 // the bare-specifier, not the internal relative import. Mock the hooks module
 // directly so the bridge hook returns the test UUID.
+const mockWorkspace = vi.hoisted(() => ({ id: "ws-1" }));
 vi.mock("@multica/core/hooks", () => ({
-  useWorkspaceId: () => "ws-1",
+  useWorkspaceId: () => mockWorkspace.id,
 }));
 
 // ---------------------------------------------------------------------------
@@ -4293,6 +4294,114 @@ describe("IssueDetail (shared)", () => {
       expect(within(panel).queryByRole("button", { name: "Waive and close" })).toBeNull();
       expect(within(panel).queryByRole("button", { name: "Review waiver" })).toBeNull();
       expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(4);
+    });
+
+    it("keeps the status on Keep open and Cancel, and refreshes before a retry", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      await chooseDone();
+      const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
+
+      // Cancel leaves the waiver form without writing anything.
+      fireEvent.click(within(panel).getByRole("button", { name: "Review waiver" }));
+      fireEvent.click(within(panel).getByRole("button", { name: "Cancel" }));
+      expect(within(panel).queryByLabelText("Reason for closing")).toBeNull();
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(1);
+
+      // Retry reloads the issue first, then asks the server again.
+      const readsBefore = mockApiObj.getIssue.mock.calls.length;
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218]));
+      fireEvent.click(within(panel).getByRole("button", { name: "Retry after merge" }));
+      await waitFor(() => expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2));
+      const retryWrite = mockApiObj.updateIssue.mock.invocationCallOrder[1]!;
+      expect(mockApiObj.getIssue.mock.invocationCallOrder.slice(readsBefore).some((order) => order < retryWrite)).toBe(true);
+      await waitFor(() => expect(within(panel).queryByText("acme/api#91")).toBeNull());
+      expect(within(panel).getByText("acme/web#218")).toBeInTheDocument();
+
+      // Keep open closes the refusal and leaves the issue In Progress.
+      fireEvent.click(within(panel).getByRole("button", { name: "Keep open" }));
+      expect(screen.queryByRole("region", { name: "Open pull requests block closing" })).toBeNull();
+      expect(screen.getAllByRole("button", { name: /In Progress/ }).length).toBeGreaterThan(0);
+      expect(mockApiObj.updateIssue).toHaveBeenCalledTimes(2);
+
+      // After the merge, Retry after merge closes the issue.
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218]));
+      fireEvent.click(screen.getAllByRole("button", { name: /In Progress/ })[0]!);
+      fireEvent.click(await waitFor(() => {
+        const row = Array.from(document.querySelectorAll<HTMLElement>("button[data-picker-item]")).find((el) => el.textContent?.trim() === "Done");
+        if (!row) throw new Error("no Done row");
+        return row;
+      }));
+      const again = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      mockApiObj.updateIssue.mockResolvedValueOnce({ ...mockIssue, status: "done", revision: 4 });
+      fireEvent.click(within(again).getByRole("button", { name: "Retry after merge" }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Open pull requests block closing" })).toBeNull());
+      expect(mockApiObj.updateIssue).toHaveBeenLastCalledWith("issue-1", { status: "done" });
+    });
+
+    it("recovers a waiver whose response was lost without sending a second one", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      await chooseDone();
+      const panel = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      fireEvent.click(within(panel).getByRole("button", { name: "Review waiver" }));
+      fireEvent.change(within(panel).getByLabelText("Reason for closing"), { target: { value: "Shipped in web #225" } });
+
+      // The server committed the waiver, but the response never arrived.
+      mockApiObj.updateIssue.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, status: "done", revision: 4 });
+      mockApiObj.listTimeline.mockResolvedValue([
+        ...mockTimeline,
+        {
+          type: "activity",
+          id: "act-waiver",
+          action: "close_guard_waived",
+          actor_type: "member",
+          actor_id: "user-1",
+          details: {
+            reason: "Shipped in web #225",
+            from: "in_progress",
+            to: "done",
+            pull_requests: [{ id: "pr-218", repo: "acme/web", number: 218 }, { id: "pr-91", repo: "acme/api", number: 91 }],
+          },
+          created_at: "2026-01-21T00:00:00Z",
+        },
+      ]);
+      fireEvent.click(within(panel).getByRole("button", { name: "Waive and close" }));
+      fireEvent.click(await within(panel).findByRole("button", { name: "Check activity" }));
+
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Open pull requests block closing" })).toBeNull());
+      expect(screen.getAllByRole("button", { name: /^Done/ }).length).toBeGreaterThan(0);
+      expect(await screen.findAllByText(/waived the open PR check/)).toHaveLength(1);
+      expect(screen.getByText(/acme\/web#218, acme\/api#91\): Shipped in web #225/)).toBeInTheDocument();
+      const waivers = mockApiObj.updateIssue.mock.calls.filter(([, body]) => body.close_waiver);
+      expect(waivers).toHaveLength(1);
+    });
+
+    it("starts a second workspace with its own role and PRs, and no earlier reason", async () => {
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([218, 91]));
+      await chooseDone();
+      const first = await screen.findByRole("region", { name: "Open pull requests block closing" });
+      fireEvent.click(within(first).getByRole("button", { name: "Review waiver" }));
+      fireEvent.change(within(first).getByLabelText("Reason for closing"), { target: { value: "Reason from workspace one" } });
+      cleanup();
+
+      // Workspace two: the same user is a plain member there, with other PRs.
+      mockWorkspace.id = "ws-2";
+      mockApiObj.listMembers.mockResolvedValue([
+        { user_id: "user-1", name: "Test User", email: "test@test.com", role: "member" },
+      ]);
+      mockApiObj.getIssue.mockResolvedValue({ ...mockIssue, workspace_id: "ws-2" });
+      mockApiObj.updateIssue.mockRejectedValueOnce(refusal([34]));
+      try {
+        await chooseDone();
+        const second = await screen.findByRole("region", { name: "Open pull requests block closing" });
+        expect(within(second).getByText("acme/web#34")).toBeInTheDocument();
+        expect(within(second).queryByText("acme/web#218")).toBeNull();
+        expect(within(second).queryByRole("button", { name: "Review waiver" })).toBeNull();
+        expect(within(second).queryByLabelText("Reason for closing")).toBeNull();
+        expect(screen.queryByDisplayValue("Reason from workspace one")).toBeNull();
+      } finally {
+        mockWorkspace.id = "ws-1";
+      }
     });
   });
 

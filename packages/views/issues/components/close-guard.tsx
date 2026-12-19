@@ -78,11 +78,11 @@ export function useCloseGuard(issue: Issue | null, canWaive: boolean, updateFiel
       },
     );
   };
-  // An unconfirmed waiver may have landed: reload before allowing another.
-  const checkActivity = async () => {
+  // Reload before a retry or after an unconfirmed waiver; a write that already landed closes the panel instead.
+  const refresh = async (then: () => void) => {
     await Promise.all([issueKeys.detail(wsId, issue.id), issueKeys.timeline(issue.id)].map((queryKey) => qc.invalidateQueries({ queryKey })));
-    const fresh = qc.getQueryData<Issue>(issueKeys.detail(wsId, issue.id));
-    setRefusal(fresh?.status === refusal.status ? null : { ...refusal, notice: undefined });
+    if (qc.getQueryData<Issue>(issueKeys.detail(wsId, issue.id))?.status === refusal.status) setRefusal(null);
+    else then();
   };
   const notice = refusal.mode === "forbidden" ? t(($) => $.close_guard.forbidden) : refusal.notice && t(($) => $.close_guard[refusal.notice!]);
 
@@ -114,12 +114,12 @@ export function useCloseGuard(issue: Issue | null, canWaive: boolean, updateFiel
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="lg" variant="outline" onClick={() => setRefusal({ ...refusal, mode: "refused", notice: undefined })}>{tCommon(($) => $.cancel)}</Button>
             <Button size="lg" disabled={pending || refusal.notice === "unconfirmed"} onClick={waive}>{t(($) => $.close_guard.waive)}</Button>
-            {refusal.notice === "unconfirmed" && <Button size="lg" variant="outline" onClick={() => void checkActivity()}>{t(($) => $.close_guard.check_activity)}</Button>}
+            {refusal.notice === "unconfirmed" && <Button size="lg" variant="outline" onClick={() => void refresh(() => setRefusal({ ...refusal, notice: undefined }))}>{t(($) => $.close_guard.check_activity)}</Button>}
           </div>
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="lg" onClick={() => update({ status: refusal.status })}>{t(($) => $.close_guard.retry)}</Button>
+          <Button size="lg" onClick={() => void refresh(() => update({ status: refusal.status }))}>{t(($) => $.close_guard.retry)}</Button>
           <Button size="lg" variant="outline" onClick={() => setRefusal(null)}>{t(($) => $.close_guard.keep_open)}</Button>
           {canWaive && refusal.mode === "refused" && <Button size="lg" variant="ghost" onClick={() => setRefusal({ ...refusal, mode: "waiver" })}>{t(($) => $.close_guard.review_waiver)}</Button>}
         </div>
