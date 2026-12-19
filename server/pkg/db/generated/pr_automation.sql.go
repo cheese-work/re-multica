@@ -141,6 +141,60 @@ func (q *Queries) ListIssueLinkedPullRequestStates(ctx context.Context, issueID 
 	return items, nil
 }
 
+const listOpenLinkedPullRequests = `-- name: ListOpenLinkedPullRequests :many
+SELECT pr.id, 'github'::text AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
+FROM github_pull_request pr
+JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE ipr.issue_id = $1 AND pr.state IN ('open', 'draft')
+UNION ALL
+SELECT pr.id, pr.provider AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
+FROM vcs_pull_request pr
+JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE ipr.issue_id = $1 AND pr.state IN ('open', 'draft')
+ORDER BY pr_number
+`
+
+type ListOpenLinkedPullRequestsRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Provider  string      `json:"provider"`
+	RepoOwner string      `json:"repo_owner"`
+	RepoName  string      `json:"repo_name"`
+	PrNumber  int32       `json:"pr_number"`
+	Title     string      `json:"title"`
+	HtmlUrl   string      `json:"html_url"`
+}
+
+// Linked PRs still open or draft, across GitHub and self-hosted providers.
+// Every link is a delivery PR (MUL-7726), so a done-category status is refused
+// while any is listed. Ordered by number so the refusal reads stably.
+func (q *Queries) ListOpenLinkedPullRequests(ctx context.Context, issueID pgtype.UUID) ([]ListOpenLinkedPullRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listOpenLinkedPullRequests, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenLinkedPullRequestsRow{}
+	for rows.Next() {
+		var i ListOpenLinkedPullRequestsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.PrNumber,
+			&i.Title,
+			&i.HtmlUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const moveIssueFromPullRequests = `-- name: MoveIssueFromPullRequests :one
 UPDATE issue AS i SET
     status = $3::text,
