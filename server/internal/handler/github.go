@@ -1462,6 +1462,8 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		// never read for display. Each just asks the API pipeline to re-fetch
 		// the authoritative snapshot for the PR(s) it concerns.
 		h.triggerPRRefreshFromCIEvent(ctx, body)
+	case "pull_request_review", "pull_request_review_comment", "issue_comment":
+		h.handleGitHubFeedbackEvent(ctx, event, body)
 	default:
 		// Acknowledge every event so GitHub doesn't mark the endpoint failing,
 		// but ignore types we don't model.

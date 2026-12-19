@@ -910,6 +910,13 @@
       "tooltip_title": "透過外部 MCP 寫入",
       "tooltip_client": "用戶端：{{client}}",
       "tooltip_view_log": "檢視對應 MCP 日誌"
+    },
+    "github_source": {
+      "approved": "已核准",
+      "changes_requested": "要求變更",
+      "review_comment": "審查留言",
+      "pr_comment": "PR 留言",
+      "external": "外部"
     }
   },
   "reply": {

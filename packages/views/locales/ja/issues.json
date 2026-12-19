@@ -910,6 +910,13 @@
       "tooltip_title": "外部 MCP 経由で投稿",
       "tooltip_client": "クライアント: {{client}}",
       "tooltip_view_log": "MCP ログを表示"
+    },
+    "github_source": {
+      "approved": "承認済み",
+      "changes_requested": "変更をリクエスト",
+      "review_comment": "レビューコメント",
+      "pr_comment": "PR コメント",
+      "external": "外部"
     }
   },
   "reply": {

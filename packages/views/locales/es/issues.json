@@ -917,6 +917,13 @@
       "tooltip_title": "Publicado mediante MCP externo",
       "tooltip_client": "Cliente: {{client}}",
       "tooltip_view_log": "Ver registro MCP"
+    },
+    "github_source": {
+      "approved": "Aprobado",
+      "changes_requested": "Cambios solicitados",
+      "review_comment": "Comentario de revisión",
+      "pr_comment": "Comentario del PR",
+      "external": "Externo"
     }
   },
   "reply": {
