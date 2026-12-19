@@ -1,0 +1,13 @@
+diff --git a/packages/views/issues/components/board-column.tsx b/packages/views/issues/components/board-column.tsx
+index f6f0684d7..e61b6c401 100644
+--- a/packages/views/issues/components/board-column.tsx
++++ b/packages/views/issues/components/board-column.tsx
+@@ -72,7 +72,7 @@ const BOARD_CARD_ESTIMATED_HEIGHT = 110;
+ // mount lazily. Known edge: a load-more append that crosses the threshold
+ // swaps the column to the virtualized path, which may adjust the scrollbar
+ // once — accepted, since it only happens mid-scroll at the column bottom.
+-const BOARD_VIRTUALIZE_THRESHOLD = 30;
++const BOARD_VIRTUALIZE_THRESHOLD = Number.POSITIVE_INFINITY; // Injected: mount every card.
+ 
+ // Passed to <Virtuoso components> when the column has no footer. Must be a
+ // STABLE object, never `undefined`: an explicit `undefined` prop overwrites
