@@ -1405,6 +1405,38 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 	})
 }
 
+// newPRRefresh builds the GitHub API snapshot pipeline with this handler's
+// callbacks: broadcast a changed PR, and act on a merge the webhook missed.
+func (h *Handler) newPRRefresh(client *ghsnapshot.Client) *ghsnapshot.Manager {
+	m := ghsnapshot.NewManager(client, h.Queries, h.TxStarter, h.broadcastPRSnapshotApplied)
+	m.SetOnMerged(h.completeIssuesForSnapshotMerge)
+	return m
+}
+
+// completeIssuesForSnapshotMerge is the ghsnapshot pipeline's onMerged
+// callback: a refresh found a PR merged before its pull_request webhook was
+// processed. The linked issues get the same auto-complete pass the webhook
+// runs on a merge; a late webhook then sees the stored merge and skips it.
+func (h *Handler) completeIssuesForSnapshotMerge(ctx context.Context, prID pgtype.UUID) {
+	pr, err := h.Queries.GetGitHubPullRequestByID(ctx, prID)
+	if err != nil {
+		return
+	}
+	ws, err := h.Queries.GetWorkspace(ctx, pr.WorkspaceID)
+	if err != nil || !githubFeaturesEnabled(ws) {
+		return
+	}
+	issueIDs, err := h.Queries.ListIssueIDsForPullRequest(ctx, prID)
+	if err != nil {
+		slog.Warn("github: list linked issues failed", "err", err)
+		return
+	}
+	resolver := issuestatus.NewResolver(pr.WorkspaceID)
+	for _, id := range issueIDs {
+		h.maybeAutoCompleteIssue(ctx, pr.WorkspaceID, id, resolver)
+	}
+}
+
 // ── Webhook ─────────────────────────────────────────────────────────────────
 
 // identifierRe extracts identifiers like "MUL-1510" from text. Case-insensitive

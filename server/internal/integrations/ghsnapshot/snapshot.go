@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // CheckContext is one normalized check for a PR head. Both check runs and commit
@@ -38,6 +39,19 @@ type PRSnapshot struct {
 	// as passed (acceptance criterion 5).
 	HasChecks bool
 	Contexts  []CheckContext
+	// Lifecycle is the PR state the same PR read reported. Nil when the
+	// payload lacked a field needed to derive it, so a partial response never
+	// rewrites the stored state.
+	Lifecycle *PRLifecycle
+}
+
+// PRLifecycle is the PR state as the webhook mirror stores it ("open",
+// "draft", "closed" or "merged"). A zero time is a missing timestamp.
+type PRLifecycle struct {
+	State     string
+	MergedAt  time.Time
+	ClosedAt  time.Time
+	UpdatedAt time.Time
 }
 
 // Decided reports whether the snapshot has settled: no check is still running
@@ -72,6 +86,47 @@ type restPullRequest struct {
 	} `json:"head"`
 	Mergeable      *bool  `json:"mergeable"`
 	MergeableState string `json:"mergeable_state"`
+	State          string `json:"state"`
+	Draft          *bool  `json:"draft"`
+	Merged         *bool  `json:"merged"`
+	MergedAt       string `json:"merged_at"`
+	ClosedAt       string `json:"closed_at"`
+	UpdatedAt      string `json:"updated_at"`
+}
+
+// lifecycle derives the stored PR state the same way the webhook mirror does
+// (merged, else closed, else draft, else open). It returns nil unless every
+// field that state depends on is present and consistent.
+func (pr *restPullRequest) lifecycle() *PRLifecycle {
+	updated, err := time.Parse(time.RFC3339, pr.UpdatedAt)
+	if err != nil || pr.Merged == nil {
+		return nil
+	}
+	l := &PRLifecycle{State: "open", UpdatedAt: updated}
+	switch pr.State {
+	case "open":
+		// Without an explicit draft flag, draft and ready look the same.
+		if *pr.Merged || pr.Draft == nil {
+			return nil
+		}
+		if *pr.Draft {
+			l.State = "draft"
+		}
+		return l
+	case "closed":
+		if l.ClosedAt, err = time.Parse(time.RFC3339, pr.ClosedAt); err != nil {
+			return nil
+		}
+		l.State = "closed"
+		if *pr.Merged {
+			if l.MergedAt, err = time.Parse(time.RFC3339, pr.MergedAt); err != nil {
+				return nil
+			}
+			l.State = "merged"
+		}
+		return l
+	}
+	return nil
 }
 
 type restCheckRun struct {
@@ -196,6 +251,7 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 	if snap.HasChecks {
 		snap.RollupState = rollupContexts(snap.Contexts)
 	}
+	snap.Lifecycle = latest.lifecycle()
 	return snap, nil
 }
 

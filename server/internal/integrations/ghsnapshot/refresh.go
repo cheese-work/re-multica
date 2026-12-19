@@ -94,6 +94,7 @@ type Manager struct {
 	readSelector *dbreader.Selector
 	pool         TxBeginner
 	onApplied    func(ctx context.Context, prID pgtype.UUID)
+	onMerged     func(ctx context.Context, prID pgtype.UUID)
 	recorder     Recorder
 
 	concurrency    int
@@ -181,6 +182,14 @@ func (m *Manager) SetReadSelector(selector *dbreader.Selector) {
 // SetRecorder reports refresh results to r. It must be called before Start.
 func (m *Manager) SetRecorder(r Recorder) {
 	m.recorder = r
+}
+
+// SetOnMerged registers the callback for a PR row a refresh moved to merged:
+// the merge webhook was missed or has not been processed yet. The webhook acts
+// on a merge only when it changes the stored state, so this callback is where
+// that merge is acted on instead. It must be called before Start.
+func (m *Manager) SetOnMerged(f func(ctx context.Context, prID pgtype.UUID)) {
+	m.onMerged = f
 }
 
 func (m *Manager) record(result string) {
@@ -368,7 +377,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 	anyOpenApplied := false
 	anyOpenUnapplied := false
 	for _, row := range rows {
-		outcome, err := m.applySnapshot(ctx, row.ID, snap)
+		outcome, closed, err := m.applySnapshot(ctx, row.ID, snap)
 		if err != nil {
 			m.record(RefreshFailed)
 			slog.Warn("ghsnapshot: apply snapshot failed", "err", err.Error())
@@ -382,7 +391,7 @@ func (m *Manager) process(ctx context.Context, addr address) {
 			continue
 		}
 		anyApplied = true
-		if row.State == "open" || row.State == "draft" {
+		if (row.State == "open" || row.State == "draft") && !closed {
 			anyOpenApplied = true
 		}
 		// Every broadcast makes each open client re-read the PR list, so a
@@ -544,27 +553,53 @@ func (o applyOutcome) result() string {
 // the per-check rows — all in one transaction. Nothing is written when the
 // row's head has advanced past the snapshot's head (acceptance criterion 1).
 // When the row already holds exactly this snapshot, only snapshot_fetched_at
-// advances and the per-check rows are left alone.
-func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRSnapshot) (applyOutcome, error) {
+// advances and the per-check rows are left alone. The bool reports whether a
+// written row is closed or merged afterwards, so it has nothing left to chase.
+func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRSnapshot) (applyOutcome, bool, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	defer tx.Rollback(ctx)
 	q := m.queries.WithTx(tx)
 
 	stored, err := q.GetGitHubPRSnapshotForUpdate(ctx, prID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return applyDiscarded, nil
+		return applyDiscarded, false, nil
 	}
 	if err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	if stored.HeadSha != snap.HeadSHA {
 		// Head advanced — discard the entire response, including the per-check
 		// rows. Nothing is written.
-		return applyDiscarded, nil
+		return applyDiscarded, false, nil
 	}
+
+	// The PR read is newer than the stored state: a pull_request webhook was
+	// missed (draft -> ready, close, merge, reopen). Same guard as the webhook
+	// upsert, so a newer webhook already stored always wins.
+	lifecycleChanged := false
+	if l := snap.Lifecycle; l != nil && l.State != stored.State &&
+		(!stored.PrUpdatedAt.Valid || l.UpdatedAt.After(stored.PrUpdatedAt.Time)) {
+		n, err := q.ReconcileGitHubPRLifecycle(ctx, db.ReconcileGitHubPRLifecycleParams{
+			State:       l.State,
+			MergedAt:    tsOrNull(l.MergedAt),
+			ClosedAt:    tsOrNull(l.ClosedAt),
+			PrUpdatedAt: tsFromTime(l.UpdatedAt),
+			PrID:        prID,
+			HeadSha:     snap.HeadSHA,
+		})
+		if err != nil {
+			return applyDiscarded, false, err
+		}
+		lifecycleChanged = n > 0
+	}
+	state := stored.State
+	if lifecycleChanged {
+		state = snap.Lifecycle.State
+	}
+	closed := state == "closed" || state == "merged"
 
 	now := m.now()
 	mergeable := textOrNull(snap.Mergeable)
@@ -574,13 +609,13 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		rollup = textOrNull(snap.RollupState)
 	}
 
-	if stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
+	if !lifecycleChanged && stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
 		stored.ApiMergeable == mergeable &&
 		stored.ApiMergeStateStatus == mergeState &&
 		stored.ChecksRollupState == rollup {
 		runs, err := q.ListGitHubPRCheckRunsForCompare(ctx, prID)
 		if err != nil {
-			return applyDiscarded, err
+			return applyDiscarded, false, err
 		}
 		if sameCheckRuns(runs, snap) {
 			n, err := q.TouchGitHubPRSnapshot(ctx, db.TouchGitHubPRSnapshotParams{
@@ -589,18 +624,18 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 				HeadSha:   snap.HeadSHA,
 			})
 			if err != nil {
-				return applyDiscarded, err
+				return applyDiscarded, false, err
 			}
 			if n == 0 {
-				return applyDiscarded, nil
+				return applyDiscarded, false, nil
 			}
 			if err := tx.Commit(ctx); err != nil {
-				return applyDiscarded, err
+				return applyDiscarded, false, err
 			}
 			if now.Sub(stored.SnapshotFetchedAt.Time) > StaleThreshold {
-				return applyUnchangedWasStale, nil
+				return applyUnchangedWasStale, closed, nil
 			}
-			return applyUnchanged, nil
+			return applyUnchanged, closed, nil
 		}
 	}
 
@@ -613,13 +648,13 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		PrID:                prID,
 	})
 	if err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	if n == 0 {
-		return applyDiscarded, nil
+		return applyDiscarded, false, nil
 	}
 	if err := q.DeleteGitHubPRCheckRuns(ctx, prID); err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
 	for i, c := range snap.Contexts {
 		if err := q.InsertGitHubPRCheckRun(ctx, db.InsertGitHubPRCheckRunParams{
@@ -632,13 +667,16 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 			DetailsUrl:      textOrNull(c.DetailsURL),
 			IsStatusContext: c.IsStatusContext,
 		}); err != nil {
-			return applyDiscarded, err
+			return applyDiscarded, false, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return applyDiscarded, err
+		return applyDiscarded, false, err
 	}
-	return applyChanged, nil
+	if lifecycleChanged && snap.Lifecycle.State == "merged" && m.onMerged != nil {
+		m.onMerged(ctx, prID)
+	}
+	return applyChanged, closed, nil
 }
 
 // sameCheckRuns reports whether the stored per-check rows hold exactly the
@@ -909,6 +947,13 @@ func textOrNull(s string) pgtype.Text {
 
 func tsFromTime(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}
+}
+
+func tsOrNull(t time.Time) pgtype.Timestamptz {
+	if t.IsZero() {
+		return pgtype.Timestamptz{}
+	}
+	return tsFromTime(t)
 }
 
 // sleepCtx sleeps for d or until ctx is cancelled; returns false if cancelled.
