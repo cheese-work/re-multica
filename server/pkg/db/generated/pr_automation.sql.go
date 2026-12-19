@@ -141,20 +141,20 @@ func (q *Queries) ListIssueLinkedPullRequestStates(ctx context.Context, issueID 
 	return items, nil
 }
 
-const listOpenLinkedPullRequests = `-- name: ListOpenLinkedPullRequests :many
+const listOpenClosingPullRequests = `-- name: ListOpenClosingPullRequests :many
 SELECT pr.id, 'github'::text AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
 FROM github_pull_request pr
 JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
-WHERE ipr.issue_id = $1 AND pr.state IN ('open', 'draft')
+WHERE ipr.issue_id = $1 AND ipr.close_intent AND pr.state = 'open'
 UNION ALL
 SELECT pr.id, pr.provider AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
 FROM vcs_pull_request pr
 JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
-WHERE ipr.issue_id = $1 AND pr.state IN ('open', 'draft')
+WHERE ipr.issue_id = $1 AND ipr.close_intent AND pr.state = 'open'
 ORDER BY pr_number
 `
 
-type ListOpenLinkedPullRequestsRow struct {
+type ListOpenClosingPullRequestsRow struct {
 	ID        pgtype.UUID `json:"id"`
 	Provider  string      `json:"provider"`
 	RepoOwner string      `json:"repo_owner"`
@@ -164,18 +164,19 @@ type ListOpenLinkedPullRequestsRow struct {
 	HtmlUrl   string      `json:"html_url"`
 }
 
-// Linked PRs still open or draft, across GitHub and self-hosted providers.
-// Every link is a delivery PR (MUL-7726), so a done-category status is refused
-// while any is listed. Ordered by number so the refusal reads stably.
-func (q *Queries) ListOpenLinkedPullRequests(ctx context.Context, issueID pgtype.UUID) ([]ListOpenLinkedPullRequestsRow, error) {
-	rows, err := q.db.Query(ctx, listOpenLinkedPullRequests, issueID)
+// Open linked PRs whose title or body closes the issue ("Closes MUL-1"),
+// across GitHub and self-hosted providers. A done-category status is refused
+// while any is listed. Drafts and links without a closing keyword are left
+// out. Ordered by number so the refusal reads stably.
+func (q *Queries) ListOpenClosingPullRequests(ctx context.Context, issueID pgtype.UUID) ([]ListOpenClosingPullRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listOpenClosingPullRequests, issueID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListOpenLinkedPullRequestsRow{}
+	items := []ListOpenClosingPullRequestsRow{}
 	for rows.Next() {
-		var i ListOpenLinkedPullRequestsRow
+		var i ListOpenClosingPullRequestsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Provider,
@@ -317,5 +318,43 @@ func (q *Queries) SetIssuePRAutoCompleteDisabled(ctx context.Context, arg SetIss
 		arg.UpdatedByType,
 		arg.UpdatedByID,
 	)
+	return err
+}
+
+const syncGitHubPullRequestCloseIntent = `-- name: SyncGitHubPullRequestCloseIntent :exec
+UPDATE issue_pull_request
+SET close_intent = issue_id = ANY($1::uuid[])
+WHERE pull_request_id = $2
+  AND close_intent IS DISTINCT FROM (issue_id = ANY($1::uuid[]))
+`
+
+type SyncGitHubPullRequestCloseIntentParams struct {
+	ClosingIssueIds []pgtype.UUID `json:"closing_issue_ids"`
+	PullRequestID   pgtype.UUID   `json:"pull_request_id"`
+}
+
+// Marks the links whose issue the PR's current title or body closes and clears
+// the rest, so an edit that drops the keyword clears it. Only the close guard
+// reads close_intent; the merge automation does not.
+func (q *Queries) SyncGitHubPullRequestCloseIntent(ctx context.Context, arg SyncGitHubPullRequestCloseIntentParams) error {
+	_, err := q.db.Exec(ctx, syncGitHubPullRequestCloseIntent, arg.ClosingIssueIds, arg.PullRequestID)
+	return err
+}
+
+const syncVCSPullRequestCloseIntent = `-- name: SyncVCSPullRequestCloseIntent :exec
+UPDATE issue_vcs_pull_request
+SET close_intent = issue_id = ANY($1::uuid[])
+WHERE pull_request_id = $2
+  AND close_intent IS DISTINCT FROM (issue_id = ANY($1::uuid[]))
+`
+
+type SyncVCSPullRequestCloseIntentParams struct {
+	ClosingIssueIds []pgtype.UUID `json:"closing_issue_ids"`
+	PullRequestID   pgtype.UUID   `json:"pull_request_id"`
+}
+
+// SyncGitHubPullRequestCloseIntent for self-hosted providers.
+func (q *Queries) SyncVCSPullRequestCloseIntent(ctx context.Context, arg SyncVCSPullRequestCloseIntentParams) error {
+	_, err := q.db.Exec(ctx, syncVCSPullRequestCloseIntent, arg.ClosingIssueIds, arg.PullRequestID)
 	return err
 }

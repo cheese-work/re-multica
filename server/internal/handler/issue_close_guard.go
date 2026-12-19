@@ -14,12 +14,13 @@ import (
 )
 
 // Close guard (fork S5a). A write that moves an issue into a done-category
-// status is refused with 422 while a linked PR is still open or draft, and the
-// issue keeps its status. Every linked PR is a delivery PR (MUL-7726), the same
-// set the merge automation waits for. Other targets, issues without PRs and
-// closed or merged PRs pass. A human workspace owner or admin may waive it with
-// a reason and the PR ids they saw; the waiver is recorded as one activity row
-// in the same transaction as the status write.
+// status is refused with 422 while an open linked PR closes the issue
+// ("Closes MUL-1" in its title or body), and the issue keeps its status. The
+// PR webhooks keep close_intent in step with the PR text (reconcileAutoLinks).
+// Other targets, drafts, links without a closing keyword, issues without PRs
+// and closed or merged PRs pass. A human workspace owner or admin may waive it
+// with a reason and the PR ids they saw; the waiver is recorded as one activity
+// row in the same transaction as the status write.
 
 const closeGuardCode = "open_pull_requests"
 
@@ -41,7 +42,7 @@ var errCloseWaiverForbidden = errors.New("only a workspace owner or admin can cl
 
 // openPullRequestsError lists the open PRs that refused a done-category write.
 type openPullRequestsError struct {
-	prs []db.ListOpenLinkedPullRequestsRow
+	prs []db.ListOpenClosingPullRequestsRow
 }
 
 func (e *openPullRequestsError) Error() string {
@@ -89,7 +90,7 @@ func checkCloseGuard(ctx context.Context, q *db.Queries, prev db.Issue, params d
 	if err != nil || category != issuestatus.CategoryDone {
 		return err
 	}
-	open, err := q.ListOpenLinkedPullRequests(ctx, prev.ID)
+	open, err := q.ListOpenClosingPullRequests(ctx, prev.ID)
 	if err != nil || len(open) == 0 {
 		return err
 	}
@@ -132,7 +133,7 @@ func checkCloseGuard(ctx context.Context, q *db.Queries, prev db.Issue, params d
 	return err
 }
 
-func closeGuardPRs(prs []db.ListOpenLinkedPullRequestsRow) []map[string]any {
+func closeGuardPRs(prs []db.ListOpenClosingPullRequestsRow) []map[string]any {
 	out := make([]map[string]any, 0, len(prs))
 	for _, pr := range prs {
 		out = append(out, map[string]any{
