@@ -2069,6 +2069,7 @@
       "approve_all": "Approve all",
       "reject": "Decline",
       "reject_reason": "Reason (optional, the agent sees it)",
+      "add_reason": "Add a reason",
       "connect": "Connect {{app}}",
       "connected_continue": "I've connected it",
       "status": {

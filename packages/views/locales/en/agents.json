@@ -1108,6 +1108,7 @@
     "title_adds_app": "{{agent}} wants to use {{app}}",
     "new_app": "New app for this agent",
     "adds_app_note": "Answering adds {{app}} to {{agent}} for future runs.",
+    "adds_app_removal": "Remove it any time from {{agent}}'s apps.",
     "add_to_agent": "Add {{app}} to {{agent}}"
   },
   "lifecycle": {

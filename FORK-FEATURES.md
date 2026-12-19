@@ -46,6 +46,7 @@ merging or deployment.
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
+| S8 | Decide app requests at their source comment or chat turn | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -103,6 +104,13 @@ merging or deployment.
 - **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
 - **Rollback:** Revert. Comments that were already mirrored stay as normal comments. It needs an approved design before implementation.
 
+### S8 · Decide app requests at their source comment or chat turn
+
+- **Gap:** Pending app requests render only above the issue or chat composer, away from the comment or agent turn that caused them, and declining takes two clicks. The decide query checks `status = 'pending'` but not `expires_at`, so a request past its deadline can still be approved until the expiry sweep runs. Plugins cannot place UI inside a comment thread or chat turn, and cannot refuse a decision synchronously, so the seam is in core: one query predicate, one batched source lookup and two placement components.
+- **Reproduce:** Create an app request from a run, set its `expires_at` one minute in the past without running the sweep, then approve it. The response is 200 and the app is attached. Separately, open the issue: the card renders above the composer, not on the comment that started the run.
+- **Retire when:** On upstream without the patch, the same expired request is refused and a request renders on the comment or chat turn that started its run.
+- **Rollback:** Revert. Cards render above the composer again and decline returns to two steps. Decisions, audit rows and server protections already recorded stay. The response fields are additive, and older clients ignore them.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -140,12 +148,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 2 | 8 | 23 | 34.8% | revisit |
-| PRs | Merged PR to this fork | 2 | 8 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 2 | 9 | 24 | 37.5% | revisit |
+| PRs | Merged PR to this fork | 2 | 9 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
-| Clusters | Feature area | 2 | 3 | gap | gap | gap |
+| Clusters | Feature area | 2 | 4 | gap | gap | gap |
 
-- **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 9 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -153,10 +161,11 @@ from the two tables above and requires `gap` for every other group.
 - **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
-- **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
+- **Clusters (unverified estimate):** 4/9 = 44.4%, above the limit. That is 8 feature
   areas from the previous fork's ledger plus the fork ledger itself, and none of
   them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
-  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7) and the fork ledger (S0).
+  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7), agent access approvals (S8) and
+  the fork ledger (S0).
 
 ## Evidence reuse
 

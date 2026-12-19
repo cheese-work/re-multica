@@ -39,7 +39,7 @@ beforeEach(() => {
     id: "req-1", kind: "connect", status: "pending", agent_id: "a1", issue_id: "i1", chat_session_id: null,
     approver_user_id: "me", account_scope: "personal", toolkit_slug: "googlecalendar", tool_slug: "",
     action_class: "read", summary: "I need your Google Calendar to find a free slot.", error: null, reason: null,
-    redacted: false, adds_app: true, expires_at: "2026-11-24T12:06:00Z", decided_by: null, decided_at: null,
+    redacted: false, adds_app: true, expires_at: "2999-11-24T12:06:00Z", decided_by: null, decided_at: null,
     created_at: "2026-11-17T12:00:00Z",
   };
   overview = { catalog_mode: "all", can_manage: false, team: [], personal: [], agent_apps: [] };
@@ -79,7 +79,7 @@ describe("App request card for a new app", () => {
     renderCard();
     expect(await screen.findByText("Ops Assistant wants to use Google Calendar")).toBeVisible();
     expect(screen.getByText("New app for this agent")).toBeVisible();
-    expect(screen.getByText("Answering adds Google Calendar to Ops Assistant for future runs.")).toBeVisible();
+    expect(screen.getByText("Answering adds Google Calendar to Ops Assistant for future runs. Remove it any time from Ops Assistant's apps.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Decline" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "I've connected it" })).not.toBeInTheDocument();
   });

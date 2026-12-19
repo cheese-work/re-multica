@@ -2081,6 +2081,7 @@
       "approve_all": "全部核准",
       "reject": "拒絕",
       "reject_reason": "原因（選填，AI 代理會看到）",
+      "add_reason": "新增原因",
       "connect": "連線 {{app}}",
       "connected_continue": "我已連線",
       "status": {

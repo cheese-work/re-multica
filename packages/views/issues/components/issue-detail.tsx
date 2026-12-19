@@ -7,7 +7,7 @@ import {
   issueStatusCategory,
 } from "@multica/core/issues";
 import { IssueFlowCard } from "../../workflows/issue-flow-card";
-import { IssueAppRequests } from "../../common/app-requests";
+import { IssueAppRequests, IssueThreadAppRequests } from "../../common/app-requests";
 import { useStatusLabel } from "../utils/status-label";
 import { latestSquadHandoffRound, type ActivityT } from "./activity-text";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -3713,6 +3713,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             earlierLogs: earlierLogs.get(reply.id),
             enteringRunIds: enteringRunIdsByThread.get(reply.id),
           } : undefined} />}
+        {reply && <IssueThreadAppRequests issueId={id} rootId={reply.id} highlightId={highlightAppRequestId} highlightToken={highlightRequestToken} />}
       </div>;
     }
     if (item.kind === "resolved-bar") {
@@ -3761,6 +3762,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             latestCommentId={threadContainsComment(item.id, cardReplies, latestCommentId) ? latestCommentId ?? undefined : undefined}
             deepLinkTargetId={threadContainsComment(item.id, cardReplies, highlightTargetId) ? highlightTargetId : undefined}
           />
+          <IssueThreadAppRequests issueId={id} rootId={item.id} highlightId={highlightAppRequestId} highlightToken={highlightRequestToken} />
         </ResolvedToggleReveal>
       );
     }

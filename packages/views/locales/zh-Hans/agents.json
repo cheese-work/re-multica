@@ -1077,6 +1077,7 @@
     "title_adds_app": "{{agent}} 想使用 {{app}}",
     "new_app": "此智能体的新应用",
     "adds_app_note": "回应后，{{agent}} 之后的运行都可以使用 {{app}}。",
+    "adds_app_removal": "可随时在 {{agent}} 的应用中移除。",
     "add_to_agent": "将 {{app}} 添加给 {{agent}}"
   },
   "lifecycle": {

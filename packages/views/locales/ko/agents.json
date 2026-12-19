@@ -1077,6 +1077,7 @@
     "title_adds_app": "{{agent}}이(가) {{app}} 사용을 요청합니다",
     "new_app": "이 에이전트의 새 앱",
     "adds_app_note": "응답하면 이후 실행부터 {{agent}}이(가) {{app}}을(를) 사용할 수 있습니다.",
+    "adds_app_removal": "{{agent}}의 앱에서 언제든지 제거할 수 있습니다.",
     "add_to_agent": "{{agent}}에 {{app}} 추가"
   },
   "lifecycle": {

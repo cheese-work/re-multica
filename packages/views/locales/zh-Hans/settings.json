@@ -2051,6 +2051,7 @@
       "approve_all": "全部批准",
       "reject": "拒绝",
       "reject_reason": "原因（可选，智能体会看到）",
+      "add_reason": "添加原因",
       "connect": "连接 {{app}}",
       "connected_continue": "我已连接",
       "status": {

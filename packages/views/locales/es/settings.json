@@ -2099,6 +2099,7 @@
       "approve_all": "Aprobar todas",
       "reject": "Rechazar",
       "reject_reason": "Motivo (opcional, el agente lo verá)",
+      "add_reason": "Añadir un motivo",
       "connect": "Conectar {{app}}",
       "connected_continue": "Ya la he conectado",
       "status": {

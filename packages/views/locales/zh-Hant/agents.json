@@ -1077,6 +1077,7 @@
     "title_adds_app": "{{agent}} 想使用 {{app}}",
     "new_app": "此 AI 代理的新應用",
     "adds_app_note": "回應後，{{agent}} 之後的執行都可以使用 {{app}}。",
+    "adds_app_removal": "可隨時在 {{agent}} 的應用程式中移除。",
     "add_to_agent": "將 {{app}} 新增至 {{agent}}"
   },
   "lifecycle": {

@@ -60,6 +60,7 @@ import type {
 } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
 import { buildTimeline } from "../../common/task-transcript";
+import { ChatTaskAppRequests } from "../../common/app-requests";
 import {
   readCommandInput,
   traceEventSummary,
@@ -704,6 +705,7 @@ const MessageBubble = memo(function MessageBubble({
         showStarterCards={message.id === starterCardsMessageId}
         sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
       />
+      {message.task_id && <ChatTaskAppRequests sessionId={message.chat_session_id} taskId={message.task_id} />}
       {createdWakeups && <ChatWakeupCards wakeups={createdWakeups} />}
     </>
   );

@@ -2081,6 +2081,7 @@
       "approve_all": "すべて承認",
       "reject": "却下",
       "reject_reason": "理由（任意、エージェントに表示されます）",
+      "add_reason": "理由を追加",
       "connect": "{{app}} を接続",
       "connected_continue": "接続しました",
       "status": {

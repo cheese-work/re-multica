@@ -2081,6 +2081,7 @@
       "approve_all": "모두 승인",
       "reject": "거절",
       "reject_reason": "이유 (선택, 에이전트에게 표시됨)",
+      "add_reason": "이유 추가",
       "connect": "{{app}} 연결",
       "connected_continue": "연결했습니다",
       "status": {

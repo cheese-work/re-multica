@@ -2135,6 +2135,7 @@
       "approve_all": "Одобрить все",
       "reject": "Отклонить",
       "reject_reason": "Причина (необязательно, агент её увидит)",
+      "add_reason": "Указать причину",
       "connect": "Подключить {{app}}",
       "connected_continue": "Уже подключено",
       "status": {

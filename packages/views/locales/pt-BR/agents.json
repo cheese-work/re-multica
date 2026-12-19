@@ -1108,6 +1108,7 @@
     "title_adds_app": "{{agent}} quer usar {{app}}",
     "new_app": "Novo app para este agente",
     "adds_app_note": "Responder adiciona {{app}} a {{agent}} para as próximas execuções.",
+    "adds_app_removal": "Você pode removê-lo a qualquer momento nos apps de {{agent}}.",
     "add_to_agent": "Adicionar {{app}} a {{agent}}"
   },
   "lifecycle": {

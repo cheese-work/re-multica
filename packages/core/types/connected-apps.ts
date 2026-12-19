@@ -252,6 +252,10 @@ export interface AppRequest {
   /** Whether the viewer may answer it: any admin for a team account request,
    * otherwise the approver. Older servers omit it. */
   can_decide?: boolean;
+  /** The requesting run, and the issue comment that started it. Clients
+   * render the card at that source; older servers omit both. */
+  task_id?: string | null;
+  source_comment_id?: string | null;
   expires_at: string;
   decided_by: string | null;
   decided_at: string | null;

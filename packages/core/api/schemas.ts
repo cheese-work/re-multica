@@ -5486,6 +5486,8 @@ export const AppRequestSchema = z.object({
   redacted: z.boolean().default(true).catch(true),
   adds_app: z.boolean().default(false).catch(false),
   can_decide: z.boolean().optional().catch(undefined),
+  task_id: appNullableString,
+  source_comment_id: appNullableString,
   expires_at: z.string(),
   decided_by: appNullableString,
   decided_at: appNullableString,

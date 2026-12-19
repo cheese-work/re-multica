@@ -1077,6 +1077,7 @@
     "title_adds_app": "{{agent}} が {{app}} を使おうとしています",
     "new_app": "このエージェントの新しいアプリ",
     "adds_app_note": "応答すると、今後の実行で {{agent}} が {{app}} を使えるようになります。",
+    "adds_app_removal": "{{agent}} のアプリからいつでも削除できます。",
     "add_to_agent": "{{app}} を {{agent}} に追加"
   },
   "lifecycle": {

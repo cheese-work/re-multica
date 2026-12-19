@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Building2, Loader2, Pencil, Plug, ShieldCheck } from "@multica/ui/icons";
 import { Badge } from "@multica/ui/components/ui/badge";
@@ -24,6 +24,8 @@ import {
   useDecideAppRequest,
   useDismissTeamAppRequests,
 } from "@multica/core/connected-apps";
+import { chatMessagesPageOptions } from "@multica/core/chat/queries";
+import { issueTimelineOptions } from "@multica/core/issues/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
 import type { AppRequest } from "@multica/core/types";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -79,9 +81,31 @@ function useConnectReturn() {
   }, [connected, failed]);
 }
 
-/** Pending app confirmations of an issue, shown above its composer. The Inbox
- * passes the request it opened so that card scrolls into view; bumping
- * `highlightToken` replays it. */
+/**
+ * The open thread each issue request renders on: the thread holding the
+ * comment that started its run (`source_comment_id`, set by the server from
+ * the run's trigger). Requests without one, or whose thread is resolved or not
+ * loaded, stay above the composer.
+ */
+function useIssueRequests(issueId: string) {
+  const wsId = useWorkspaceId();
+  const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
+  const { data } = useQuery({ ...issueAppRequestsOptions(wsId, issueId), enabled });
+  const { data: timeline } = useQuery({ ...issueTimelineOptions(issueId), enabled });
+  return useMemo(() => {
+    const comments = new Map((timeline ?? []).filter((e) => e.type === "comment").map((e) => [e.id, e]));
+    const threadOf = (id: string | null | undefined) => {
+      let entry = id ? comments.get(id) : undefined;
+      for (let hops = 0; entry?.parent_id && hops < 100; hops++) entry = comments.get(entry.parent_id);
+      return entry && !entry.parent_id && !entry.resolved_at ? entry.id : undefined;
+    };
+    return (data ?? []).map((request) => ({ request, thread: threadOf(request.source_comment_id) }));
+  }, [data, timeline]);
+}
+
+/** App confirmations of an issue that have no thread to render on, shown above
+ * its composer. The Inbox passes the request it opened so that card scrolls
+ * into view; bumping `highlightToken` replays it. */
 export function IssueAppRequests({
   issueId,
   highlightId,
@@ -91,20 +115,52 @@ export function IssueAppRequests({
   highlightId?: string;
   highlightToken?: number;
 }) {
-  const wsId = useWorkspaceId();
-  const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
-  const { data } = useQuery({ ...issueAppRequestsOptions(wsId, issueId), enabled });
+  const requests = useIssueRequests(issueId).filter((r) => !r.thread).map((r) => r.request);
   useConnectReturn();
-  return <AppRequestList requests={data ?? []} highlightId={highlightId} highlightToken={highlightToken} />;
+  return <AppRequestList requests={requests} highlightId={highlightId} highlightToken={highlightToken} />;
 }
 
-/** Pending app confirmations of a chat, shown above its input. */
-export function ChatAppRequests({ sessionId }: { sessionId: string | null | undefined }) {
+/** The requests started from one comment thread, decided ones included, shown
+ * under that thread. */
+export function IssueThreadAppRequests({
+  issueId,
+  rootId,
+  highlightId,
+  highlightToken,
+}: {
+  issueId: string;
+  rootId: string;
+  highlightId?: string;
+  highlightToken?: number;
+}) {
+  const requests = useIssueRequests(issueId).filter((r) => r.thread === rootId).map((r) => r.request);
+  return <AppRequestList requests={requests} showDecided highlightId={highlightId} highlightToken={highlightToken} />;
+}
+
+function useChatRequests(sessionId: string | null | undefined) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !!sessionId;
   const { data } = useQuery({ ...chatAppRequestsOptions(wsId, sessionId ?? ""), enabled });
+  return data ?? [];
+}
+
+/** App confirmations of a chat whose agent turn is not loaded, shown above its
+ * input. */
+export function ChatAppRequests({ sessionId }: { sessionId: string | null | undefined }) {
+  const requests = useChatRequests(sessionId);
+  const enabled = requests.length > 0;
+  const { data: pages } = useInfiniteQuery({ ...chatMessagesPageOptions(sessionId ?? ""), enabled: enabled && !!sessionId });
+  const turns = new Set(
+    pages?.pages.flatMap((p) => p.messages).flatMap((m) => (m.role === "assistant" && m.task_id ? [m.task_id] : [])),
+  );
   useConnectReturn();
-  return <AppRequestList requests={data ?? []} />;
+  return <AppRequestList requests={requests.filter((r) => !r.task_id || !turns.has(r.task_id))} />;
+}
+
+/** The requests one agent turn made, decided ones included, shown under it. */
+export function ChatTaskAppRequests({ sessionId, taskId }: { sessionId: string; taskId: string }) {
+  const requests = useChatRequests(sessionId).filter((r) => r.task_id === taskId);
+  return <AppRequestList requests={requests} showDecided />;
 }
 
 /** One request, looked up from its chat or the caller's pending list (Inbox). */
@@ -277,6 +333,7 @@ type SettingsT = ReturnType<typeof useT<"settings">>["t"];
 
 function approveErrorMessage(e: unknown, t: SettingsT): string {
   if (e instanceof ApiError) {
+    if (e.status === 410) return t(($) => $.connected_apps.request.status.expired);
     // 429 leaves the request pending; approving again later runs it.
     if (e.status === 429) return t(($) => $.connected_apps.request.rate_limited);
     if (e.status === 403) return t(($) => $.connected_apps.request.withdrawn);
@@ -326,6 +383,8 @@ function AppRequestCard({
   const agent = getActorName("agent", request.agent_id);
   const approver = getActorName("member", request.approver_user_id);
   const pending = request.status === "pending";
+  // Past its deadline the server refuses a decision even before the sweep.
+  const open = pending && Date.parse(request.expires_at) > Date.now();
   const isConnect = request.kind === "connect";
   const team = isTeamConnect(request);
   // Older servers omit can_decide; the approver answered everything then.
@@ -333,7 +392,7 @@ function AppRequestCard({
   const memberAsk = team && !request.agent_id;
   const addsApp = isConnect && request.adds_app === true;
   const catalog = useQuery({ ...appCatalogOptions(wsId), enabled: isConnect });
-  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: addsApp && pending && isApprover });
+  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: addsApp && open && isApprover });
   const entry = catalog.data?.apps.find((a) => a.slug === request.toolkit_slug);
   const app = entry?.name || request.toolkit_slug;
   const hasAccount = appAccountStatus(overview.data, "personal", request.toolkit_slug) === "connected";
@@ -368,7 +427,7 @@ function AppRequestCard({
       { id: request.id, decision: "reject", reason: reason.trim() || undefined },
       {
         onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_rejected)),
-        onError: () => toast.error(t(($) => $.connected_apps.request.toast_failed)),
+        onError: (e) => toast.error(approveErrorMessage(e, t)),
       },
     );
   const withdraw = () =>
@@ -425,9 +484,9 @@ function AppRequestCard({
             </Badge>
             {request.kind === "action" && <Badge variant="outline">{request.action_class}</Badge>}
             <span>
-              {pending
+              {open
                 ? `${team ? t(($) => $.connected_apps.request.waiting_for_admin) : t(($) => $.connected_apps.request.waiting_for, { name: approver })} · ${t(($) => $.connected_apps.request.expires, { when: new Date(request.expires_at).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) })}`
-                : statusLabel(request.status)}
+                : statusLabel(pending ? "expired" : request.status)}
             </span>
           </p>
           {request.summary && <p className="text-body">{request.summary}</p>}
@@ -452,7 +511,7 @@ function AppRequestCard({
         </div>
       </div>
 
-      {pending && team && (
+      {open && team && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
           <p className="mr-auto text-caption text-muted-foreground">
             {canDecide
@@ -476,7 +535,7 @@ function AppRequestCard({
           ) : null}
         </div>
       )}
-      {pending && !team && isApprover && (
+      {open && !team && isApprover && (
         <div className="mt-3 space-y-2">
           {rejecting && (
             <Input
@@ -489,7 +548,8 @@ function AppRequestCard({
           <div className="flex flex-wrap items-center justify-end gap-2">
             {addsApp && (
               <p className="mr-auto text-caption text-muted-foreground">
-                {ta(($) => $.app_requests.adds_app_note, { app, agent })}
+                {ta(($) => $.app_requests.adds_app_note, { app, agent })}{" "}
+                {ta(($) => $.app_requests.adds_app_removal, { agent })}
               </p>
             )}
             {request.kind === "action" && !editing && !rejecting && (
@@ -498,12 +558,12 @@ function AppRequestCard({
                 {t(($) => $.connected_apps.request.edit)}
               </Button>
             )}
-            <Button
-              size="xs"
-              variant={addsApp ? "ghost" : "outline"}
-              disabled={decide.isPending}
-              onClick={() => (rejecting ? reject() : setRejecting(true))}
-            >
+            {!rejecting && (
+              <Button size="xs" variant="ghost" onClick={() => setRejecting(true)}>
+                {t(($) => $.connected_apps.request.add_reason)}
+              </Button>
+            )}
+            <Button size="xs" variant={addsApp ? "ghost" : "outline"} disabled={decide.isPending} onClick={reject}>
               {t(($) => $.connected_apps.request.reject)}
             </Button>
             {addsApp ? (
