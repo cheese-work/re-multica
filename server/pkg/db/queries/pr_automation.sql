@@ -94,3 +94,35 @@ WHERE i.id = $1
       WHERE ipr.issue_id = i.id AND pr.state <> 'merged'
   )
 RETURNING i.*;
+
+-- name: ListOpenClosingPullRequests :many
+-- Open linked PRs whose title or body closes the issue ("Closes MUL-1"),
+-- across GitHub and self-hosted providers. A done-category status is refused
+-- while any is listed. Drafts and links without a closing keyword are left
+-- out. Ordered by number so the refusal reads stably.
+SELECT pr.id, 'github'::text AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
+FROM github_pull_request pr
+JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE ipr.issue_id = $1 AND ipr.close_intent AND pr.state = 'open'
+UNION ALL
+SELECT pr.id, pr.provider AS provider, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.html_url
+FROM vcs_pull_request pr
+JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
+WHERE ipr.issue_id = $1 AND ipr.close_intent AND pr.state = 'open'
+ORDER BY pr_number;
+
+-- name: SyncGitHubPullRequestCloseIntent :exec
+-- Marks the links whose issue the PR's current title or body closes and clears
+-- the rest, so an edit that drops the keyword clears it. Only the close guard
+-- reads close_intent; the merge automation does not.
+UPDATE issue_pull_request
+SET close_intent = issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[])
+WHERE pull_request_id = sqlc.arg('pull_request_id')
+  AND close_intent IS DISTINCT FROM (issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[]));
+
+-- name: SyncVCSPullRequestCloseIntent :exec
+-- SyncGitHubPullRequestCloseIntent for self-hosted providers.
+UPDATE issue_vcs_pull_request
+SET close_intent = issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[])
+WHERE pull_request_id = sqlc.arg('pull_request_id')
+  AND close_intent IS DISTINCT FROM (issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[]));

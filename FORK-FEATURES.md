@@ -84,10 +84,10 @@ merging or deployment.
 
 ### S5a · Refuse a done-category status while a closing PR is open
 
-- **Gap:** An issue can move to a done-category status while a linked PR with closing intent is still open. Plugins cannot refuse an issue update synchronously.
-- **Reproduce:** Link an open PR with `close_intent=true` to an issue. Set the issue to a done-category status. The request succeeds.
+- **Gap:** An issue can move to a done-category status while an open linked PR closes it ("Closes KEY-1"). Upstream stopped writing `close_intent`, so the fork records it again from each PR event, for the close guard only. Plugins cannot refuse an issue update synchronously.
+- **Reproduce:** Open a PR whose body says "Closes" and the issue key. Set the issue to a done-category status. The request succeeds.
 - **Retire when:** Upstream refuses the same transition.
-- **Rollback:** Revert. Waiver records already written to the issue activity log stay readable. The user-facing surface needs an approved design before implementation.
+- **Rollback:** Revert. Waiver records already written to the issue activity log stay readable.
 
 ### S6 · Highlight mentions of the current user and `@all`
 
