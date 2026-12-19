@@ -202,8 +202,11 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Board render benchmark", () =>
     const runs: BoardRun[] = [];
     for (const count of [10, 1000]) {
       const run: BoardRun = { items: count, mounted: 0, commits: 0, commitSamples: [], wallMs: [], renderMs: [] };
-      // The first render pays module and i18n warmup; it is not a sample.
-      await renderBoard(count);
+      // The first render pays module and i18n warmup; it is not a sample. It
+      // already fails a large view that mounts everything, before the slow
+      // samples run.
+      const first = await renderBoard(count);
+      if (count > 10) expect(first.mountedCards, `mounted cards at ${count}`).toBeLessThanOrEqual(STATUSES.length * 30);
       for (let i = 0; i < SAMPLES; i++) {
         const sample = await renderBoard(count);
         expect(sample.distinctCards).toBe(sample.mountedCards);

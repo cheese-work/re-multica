@@ -213,8 +213,11 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Thread render benchmark", () =
     const runs: ThreadRun[] = [];
     for (const count of [10, 1000]) {
       const run: ThreadRun = { items: count, mounted: 0, commits: 0, commitSamples: [], wallMs: [], renderMs: [] };
-      // The first render pays module and i18n warmup; it is not a sample.
-      await renderThread(count);
+      // The first render pays module and i18n warmup; it is not a sample. It
+      // already fails a large view that mounts everything, before the slow
+      // samples run.
+      const first = await renderThread(count);
+      if (count > 10) expect(first.mounted, `mounted replies at ${count}`).toBeLessThanOrEqual(30);
       for (let i = 0; i < SAMPLES; i++) {
         const sample = await renderThread(count);
         expect(sample.addressable, "every reply keeps its anchor").toBe(true);
