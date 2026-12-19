@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -127,7 +128,8 @@ func firePRWebhookAt(t *testing.T, inst int64, identifier, head, state string, m
 }
 
 // The merge webhook never arrives: one refresh of the snapshot pipeline that
-// handler.New wires up heals the PR row and completes the linked issue. The
+// handler.New wires up (newPRRefresh) heals the PR row and completes the
+// linked issue. The
 // same PR mirrored into a workspace with GitHub features off heals its row but
 // leaves that workspace's issue alone. After a person reopens the issue, the
 // late merge webhook sees the stored merge and does not complete it again.
@@ -210,14 +212,13 @@ func TestPRAutoComplete_SnapshotRefreshHealsMissedMergeWebhook(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	previous := http.DefaultTransport
-	http.DefaultTransport = fixture.Transport
-	t.Cleanup(func() { http.DefaultTransport = previous })
-	pemBytes, _ := generateTestRSAKeyPEM(t)
-	t.Setenv("GITHUB_APP_ID", "424242")
-	t.Setenv("GITHUB_APP_PRIVATE_KEY", string(pemBytes))
+	// The client is handed the fixture transport directly: swapping
+	// http.DefaultTransport would race with goroutines other tests leave
+	// running.
+	_, key := generateTestRSAKeyPEM(t)
 	h := New(testHandler.Queries, testPool, testHandler.Hub, testHandler.Bus, testHandler.EmailService,
 		nil, nil, analytics.NoopClient{}, Config{})
+	h.PRRefresh = h.newPRRefresh(ghsnapshot.NewClient("424242", key, "https://api.github.com", fixture))
 	if !h.PRRefresh.Enabled() {
 		t.Fatal("snapshot pipeline not enabled")
 	}

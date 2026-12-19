@@ -96,14 +96,20 @@ func NewClientFromEnv() (*Client, error) {
 		// Deliberately do not include the key material in the error.
 		return nil, fmt.Errorf("parse GITHUB_APP_PRIVATE_KEY: %w", err)
 	}
+	return NewClient(appID, key, defaultAPIBase, &http.Client{Timeout: 20 * time.Second}), nil
+}
+
+// NewClient builds a Client for the GitHub App appID, signing with key and
+// calling the REST API rooted at apiBase through httpClient.
+func NewClient(appID string, key *rsa.PrivateKey, apiBase string, httpClient *http.Client) *Client {
 	return &Client{
 		appID:      appID,
 		privateKey: key,
-		apiBase:    defaultAPIBase,
-		httpClient: &http.Client{Timeout: 20 * time.Second},
+		apiBase:    apiBase,
+		httpClient: httpClient,
 		now:        time.Now,
 		tokens:     map[int64]cachedToken{},
-	}, nil
+	}
 }
 
 // Enabled reports whether the App API is configured. A nil client is disabled.

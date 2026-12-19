@@ -1405,6 +1405,14 @@ func (h *Handler) broadcastPRSnapshotApplied(ctx context.Context, prID pgtype.UU
 	})
 }
 
+// newPRRefresh builds the GitHub API snapshot pipeline with this handler's
+// callbacks: broadcast a changed PR, and act on a merge the webhook missed.
+func (h *Handler) newPRRefresh(client *ghsnapshot.Client) *ghsnapshot.Manager {
+	m := ghsnapshot.NewManager(client, h.Queries, h.TxStarter, h.broadcastPRSnapshotApplied)
+	m.SetOnMerged(h.completeIssuesForSnapshotMerge)
+	return m
+}
+
 // completeIssuesForSnapshotMerge is the ghsnapshot pipeline's onMerged
 // callback: a refresh found a PR merged before its pull_request webhook was
 // processed. The linked issues get the same auto-complete pass the webhook
