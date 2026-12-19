@@ -51,7 +51,7 @@ type Guard struct {
 func New(c CheckRunClient) *Guard { return &Guard{client: c, enabled: c != nil && c.Enabled()} }
 func NewFromEnv(c CheckRunClient) *Guard {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("MULTICA_GARDEN_GUARD_ENABLED")))
-	return &Guard{client: c, enabled: c != nil && c.Enabled() && v != "false" && v != "0"}
+	return &Guard{client: c, enabled: c != nil && c.Enabled() && (v == "true" || v == "1")}
 }
 func (g *Guard) Enabled() bool { return g != nil && g.enabled && g.client != nil && g.client.Enabled() }
 func EvaluateTitle(rawTitle string) Evaluation {
