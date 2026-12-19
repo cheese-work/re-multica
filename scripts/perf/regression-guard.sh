@@ -58,10 +58,13 @@ if [ "$inject" = 1 ]; then
   cases=(
     "go:inject-pr-summaries-n-plus-one.patch:server/internal/handler/github.go"
     "board-view:inject-board-mount-all.patch:packages/views/issues/components/board-column.tsx"
+    "board-view:inject-board-blank.patch:packages/views/issues/components/board-column.tsx"
     "comment-thread:inject-thread-mount-all.patch:packages/views/issues/components/virtual-thread-row.tsx"
   )
   files=()
   for c in "${cases[@]}"; do files+=("${c##*:}"); done
+  # One file can carry several cases; list it once.
+  mapfile -t files < <(printf '%s\n' "${files[@]}" | sort -u)
   if ! git diff --quiet -- "${files[@]}"; then
     echo "refusing to inject: ${files[*]} have local edits" >&2
     exit 2

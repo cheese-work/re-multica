@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Compares two regression-guard report directories built from the same
-// fixtures. Statement counts and mounted rows are exact, so any increase fails.
-// So does an incomplete report: a missing file, read or size, a skipped guard
-// or a run without samples cannot show that nothing regressed. Timing and
+// fixtures. Statement counts are exact, so any increase fails. Mounted rows are
+// exact too, and a drop fails as well as growth: a board that lost its cards
+// is not faster. So does an incomplete or invalid report: a missing file, read,
+// size or count, a skipped guard, a run without samples, a blank board column,
+// repeated cards, or a thread that lost reply anchors or the scrolled reply. Timing and
 // allocation ratios are advisory: they are flagged above the thresholds but
 // never fail, because shared machines move absolute clocks.
 // Usage: node scripts/perf/compare-reports.mjs <baseline-dir> <candidate-dir>
@@ -18,6 +20,26 @@ export const SIZES = [10, 1000];
 const ratio = (a, b) => (a > 0 ? b / a : 1);
 const fmt = (r) => `${r.toFixed(2)}x`;
 const median = (xs) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
+const count = (n) => Number.isInteger(n) && n >= 0;
+
+/** Why a UI run's counts cannot be trusted; empty when they are valid. */
+function invalidView(view, run) {
+  if (!count(run.mounted)) return ["mounted is not a count"];
+  if (view === "board") {
+    const problems = [];
+    if (run.mounted === 0) problems.push("no cards mounted");
+    if (run.distinct !== run.mounted) problems.push(`${run.distinct} distinct seeded cards of ${run.mounted} mounted`);
+    if (!Array.isArray(run.columns) || run.columns.length === 0 || !run.columns.every((n) => count(n) && n > 0)) {
+      problems.push(`blank or missing column in ${JSON.stringify(run.columns)}`);
+    } else if (run.columns.reduce((a, b) => a + b, 0) !== run.mounted) problems.push("column counts do not add up");
+    return problems;
+  }
+  const problems = [];
+  if (run.anchors !== run.items) problems.push(`${run.anchors} of ${run.items} reply anchors`);
+  if (run.lastShown !== true) problems.push("the scrolled reply did not render with its mentions");
+  if (run.mounted > run.items) problems.push("more replies than seeded");
+  return problems;
+}
 
 /** Reasons a report cannot be compared; empty when it is complete. */
 export function incomplete(name, report) {
@@ -44,6 +66,7 @@ export function incomplete(name, report) {
       const run = ui.runs?.find((r) => r.items === size);
       if (!run) problems.push(`${name}: ${view}@${size} missing`);
       else if (run.wallMs?.length !== ui.samples || !(ui.samples > 0)) problems.push(`${name}: ${view}@${size} has no samples`);
+      else for (const p of invalidView(view, run)) problems.push(`${name}: ${view}@${size} ${p}`);
     }
   }
   return problems;
@@ -71,7 +94,7 @@ export function compareReports(base, cand) {
       const b = base[view].runs.find((r) => r.items === size);
       const c = cand[view].runs.find((r) => r.items === size);
       const wall = ratio(median(b.wallMs), median(c.wallMs));
-      if (c.mounted > b.mounted) failures.push(`${view}@${size}: mounted ${b.mounted} → ${c.mounted}`);
+      if (c.mounted !== b.mounted) failures.push(`${view}@${size}: mounted ${b.mounted} → ${c.mounted}`);
       rows.push([`${view}_render`, size, `mounted ${b.mounted} → ${c.mounted}`, fmt(wall), "", "", wall > ADVISORY.wall ? "wall advisory" : ""]);
     }
   }

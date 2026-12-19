@@ -165,7 +165,7 @@ async function renderThread(count: number) {
     ));
   });
   const wallMs = performance.now() - start;
-  const addressable = replies.every((r) => container.querySelector(`#comment-${r.id}`));
+  const anchors = replies.filter((r) => container.querySelector(`#comment-${r.id}`)).length;
   const mounted = renderedReplies(container);
   // A reply scrolled into view renders with its mentions.
   const last = `comment-reply-${count}`;
@@ -175,12 +175,17 @@ async function renderThread(count: number) {
   cleanup();
   qc.clear();
   resetRememberedThreadRowHeights();
-  return { addressable, mounted, lastShown, commits, renderMs, wallMs };
+  return { anchors, mounted, lastShown, commits, renderMs, wallMs };
 }
 
 interface ThreadRun {
   items: number;
+  /** Reply bodies rendered before any scroll; zero is expected when virtualized. */
   mounted: number;
+  /** Replies that keep their link anchor. */
+  anchors: number;
+  /** The last reply, scrolled into view, rendered with both mention chips. */
+  lastShown: boolean;
   commits: number;
   commitSamples: number[];
   wallMs: number[];
@@ -212,7 +217,7 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Thread render benchmark", () =
   it("renders a bounded set of replies, with their mentions, at 1,000 replies", async () => {
     const runs: ThreadRun[] = [];
     for (const count of [10, 1000]) {
-      const run: ThreadRun = { items: count, mounted: 0, commits: 0, commitSamples: [], wallMs: [], renderMs: [] };
+      const run: ThreadRun = { items: count, mounted: 0, anchors: 0, lastShown: false, commits: 0, commitSamples: [], wallMs: [], renderMs: [] };
       // The first render pays module and i18n warmup; it is not a sample. It
       // already fails a large view that mounts everything, before the slow
       // samples run.
@@ -220,8 +225,10 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Thread render benchmark", () =
       if (count > 10) expect(first.mounted, `mounted replies at ${count}`).toBeLessThanOrEqual(30);
       for (let i = 0; i < SAMPLES; i++) {
         const sample = await renderThread(count);
-        expect(sample.addressable, "every reply keeps its anchor").toBe(true);
+        expect(sample.anchors, "every reply keeps its anchor").toBe(count);
         expect(sample.lastShown).toBe(`Reply ${count} @Ada see PF-1`);
+        run.anchors = sample.anchors;
+        run.lastShown = true;
         if (i > 0) expect(sample.mounted, "mounted replies vary between identical renders").toBe(run.mounted);
         run.mounted = sample.mounted;
         run.commits = Math.max(run.commits, sample.commits);

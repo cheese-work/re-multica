@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKEND_READS, SIZES, UI_VIEWS, compareReports, loadReport } from "./compare-reports.mjs";
+import { BACKEND_READS, SIZES, compareReports, loadReport } from "./compare-reports.mjs";
 
 function report({ statements = 3, p95 = 1000, allocs = 100, mounted = 30, wall = 100 } = {}) {
   const runs = BACKEND_READS.flatMap((scenario) =>
@@ -18,17 +18,54 @@ function report({ statements = 3, p95 = 1000, allocs = 100, mounted = 30, wall =
       allocs_per_op: allocs,
     })),
   );
-  const ui = { samples: 1, runs: SIZES.map((items) => ({ items, mounted, wallMs: [wall] })) };
-  return { backend: { samples: 2, runs }, ...Object.fromEntries(UI_VIEWS.map((v) => [v, ui])) };
+  const board = {
+    samples: 1,
+    runs: SIZES.map((items) => ({ items, mounted, distinct: mounted, columns: [mounted - 2, 1, 1], wallMs: [wall] })),
+  };
+  const thread = {
+    samples: 1,
+    runs: SIZES.map((items) => ({ items, mounted: items > 10 ? 0 : items, anchors: items, lastShown: true, wallMs: [wall] })),
+  };
+  return { backend: { samples: 2, runs }, board, thread };
 }
 
 test("identical complete reports pass", () => {
   assert.deepEqual(compareReports(report(), report()).failures, []);
 });
 
-test("an extra statement or mounted row fails", () => {
+test("an extra statement or mounted card fails", () => {
   const { failures } = compareReports(report(), report({ statements: 4, mounted: 1000 }));
-  assert.equal(failures.length, BACKEND_READS.length * SIZES.length + UI_VIEWS.length * SIZES.length);
+  assert.equal(failures.length, BACKEND_READS.length * SIZES.length + SIZES.length);
+});
+
+test("a blank or unreadable large board fails", () => {
+  for (const mutate of [
+    (run) => { run.mounted = 0; run.distinct = 0; run.columns = [0, 0, 0]; },
+    (run) => { delete run.mounted; },
+    (run) => { run.mounted = 0; },
+    (run) => { run.distinct = run.mounted - 1; },
+    (run) => { run.columns = [30, 0, 0]; },
+  ]) {
+    const cand = report();
+    mutate(cand.board.runs[1]);
+    assert.match(compareReports(report(), cand).failures.join("\n"), /candidate: board@1000/);
+    assert.match(compareReports(cand, report()).failures.join("\n"), /baseline: board@1000/);
+  }
+});
+
+test("fewer mounted cards than the baseline fails", () => {
+  const cand = report();
+  Object.assign(cand.board.runs[1], { mounted: 3, distinct: 3, columns: [1, 1, 1] });
+  assert.match(compareReports(report(), cand).failures.join("\n"), /board@1000: mounted 30 → 3/);
+});
+
+test("a thread keeps zero initial bodies but must keep anchors and the scrolled reply", () => {
+  assert.deepEqual(compareReports(report(), report()).failures, []);
+  for (const mutate of [(run) => { run.anchors = 0; }, (run) => { run.lastShown = false; }, (run) => { delete run.mounted; }]) {
+    const cand = report();
+    mutate(cand.thread.runs[1]);
+    assert.match(compareReports(report(), cand).failures.join("\n"), /candidate: thread@1000/);
+  }
 });
 
 test("slower timing is advisory only", () => {

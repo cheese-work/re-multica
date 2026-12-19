@@ -106,9 +106,9 @@ merging or deployment.
 
 ### S9 · Data-growth guard for issue reads, board and thread rendering
 
-- **Gap:** No upstream test shows that a read path stays flat as a workspace grows. The Playwright performance scenarios need a running server and builds, and the one handler benchmark covers a single facet. An added per-row query, an unvirtualized board or a thread that mounts every reply passes every default test.
-- **Reproduce:** At the pin, apply any `scripts/perf/inject-*.patch` and run the Go and Vitest suites. Nothing fails. With the patch, `scripts/perf/regression-guard.sh --inject` reports all three regressions caught.
-- **Retire when:** Upstream ships a guard that fails on the same three injected patches, or the fork stops measuring on the 10- and 1,000-issue fixtures.
+- **Gap:** No upstream test shows that a read path stays flat as a workspace grows. The Playwright performance scenarios need a running server and builds, and the one handler benchmark covers a single facet. An added per-row query, an unvirtualized or blank board, or a thread that mounts every reply passes every default test.
+- **Reproduce:** At the pin, apply any `scripts/perf/inject-*.patch` and run the Go and Vitest suites. Nothing fails. With the patch, `scripts/perf/regression-guard.sh --inject` reports all four regressions caught.
+- **Retire when:** Upstream ships a guard that fails on the same four injected patches, or the fork stops measuring on the 10- and 1,000-issue fixtures.
 - **Rollback:** Delete `scripts/perf`, `server/internal/handler/perf_regression_test.go` and the two `packages/views/issues/components/*.perf.test.tsx` files, then remove this row. No runtime path changes. The guards are opt-in and no required check runs them.
 
 ## Classified, not carried

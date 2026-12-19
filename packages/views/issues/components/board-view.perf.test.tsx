@@ -132,6 +132,10 @@ class ObserverStub {
 interface BoardRun {
   items: number;
   mounted: number;
+  /** Mounted cards that are distinct seeded issues. */
+  distinct: number;
+  /** Mounted cards per column, in column order. */
+  columns: number[];
   /** Most commits seen in one sample; query timing moves it by one or two. */
   commits: number;
   commitSamples: number[];
@@ -177,14 +181,45 @@ async function renderBoard(count: number) {
   }
   const wallMs = performance.now() - start;
   const mountedCards = container.querySelectorAll("[data-board-card]").length;
-  const titles = new Set(
-    Array.from(container.querySelectorAll("[data-board-card]"), (card) =>
-      card.textContent?.match(/Perf issue \d+/)?.[0],
-    ),
-  );
+  // Each mounted card must be a different seeded issue, in a column of its own
+  // status, and no column may be blank.
+  const seen = new Set<number>();
+  const columns = Array.from(container.querySelectorAll('[data-mc="board-column"]'), (column) => {
+    const statuses = new Set<IssueStatus>();
+    const cards = column.querySelectorAll("[data-board-card]");
+    for (const card of cards) {
+      const n = Number(card.textContent?.match(/Perf issue (\d+)/)?.[1]);
+      if (n >= 1 && n <= count) {
+        seen.add(n);
+        statuses.add(STATUSES[n % 3]!);
+      }
+    }
+    return { cards: cards.length, statuses: statuses.size };
+  });
   cleanup();
   queryClient.clear();
-  return { mountedCards, distinctCards: titles.size, commits, renderMs, wallMs };
+  return {
+    mountedCards,
+    distinctCards: seen.size,
+    columns: columns.map((c) => c.cards),
+    oneStatusPerColumn: columns.every((c) => c.statuses === 1),
+    commits,
+    renderMs,
+    wallMs,
+  };
+}
+
+/**
+ * A faster board that shows fewer issues is not faster. Every status column
+ * shows cards of its own status, each card is a different seeded issue, and a
+ * large board stays within its virtualization window.
+ */
+function expectVisibleBoard(sample: Awaited<ReturnType<typeof renderBoard>>, count: number) {
+  expect(sample.columns, `cards per column at ${count}`).toHaveLength(STATUSES.length);
+  for (const cards of sample.columns) expect(cards, `blank column at ${count}`).toBeGreaterThan(0);
+  expect(sample.oneStatusPerColumn, `cards in the wrong column at ${count}`).toBe(true);
+  expect(sample.distinctCards, `distinct seeded cards at ${count}`).toBe(sample.mountedCards);
+  if (count > 10) expect(sample.mountedCards, `mounted cards at ${count}`).toBeLessThanOrEqual(STATUSES.length * 30);
 }
 
 describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Board render benchmark", () => {
@@ -201,19 +236,21 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Board render benchmark", () =>
   it("mounts and commits the same at 1,000 issues as at 10", async () => {
     const runs: BoardRun[] = [];
     for (const count of [10, 1000]) {
-      const run: BoardRun = { items: count, mounted: 0, commits: 0, commitSamples: [], wallMs: [], renderMs: [] };
+      const run: BoardRun = { items: count, mounted: 0, distinct: 0, columns: [], commits: 0, commitSamples: [], wallMs: [], renderMs: [] };
       // The first render pays module and i18n warmup; it is not a sample. It
       // already fails a large view that mounts everything, before the slow
       // samples run.
       const first = await renderBoard(count);
-      if (count > 10) expect(first.mountedCards, `mounted cards at ${count}`).toBeLessThanOrEqual(STATUSES.length * 30);
+      expectVisibleBoard(first, count);
       for (let i = 0; i < SAMPLES; i++) {
         const sample = await renderBoard(count);
-        expect(sample.distinctCards).toBe(sample.mountedCards);
+        expectVisibleBoard(sample, count);
         if (i > 0) {
           expect(sample.mountedCards, "mounted cards vary between identical renders").toBe(run.mounted);
         }
         run.mounted = sample.mountedCards;
+        run.distinct = sample.distinctCards;
+        run.columns = sample.columns;
         run.commits = Math.max(run.commits, sample.commits);
         run.commitSamples.push(sample.commits);
         run.wallMs.push(sample.wallMs);
