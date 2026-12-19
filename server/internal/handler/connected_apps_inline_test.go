@@ -119,10 +119,21 @@ func TestConnectedApps_RequestNamesItsSourceComment(t *testing.T) {
 		t.Fatalf("requests = %+v, want source comment %s and task %s", reqs, source, f.taskID)
 	}
 
+	// A request without a run (a member's own ask) carries neither field.
+	dbfx.Exec(t, `INSERT INTO app_action_request (workspace_id, kind, issue_id, approver_user_id, account_scope, toolkit_slug, expires_at)
+		VALUES ($1, 'connect', $2, $3, 'personal', 'notion', now() + interval '1 day')`, testWorkspaceID, f.issueID, testUserID)
+	for _, r := range f.listRequests(t, testUserID) {
+		if r.ToolkitSlug == "notion" && (r.TaskID != nil || r.SourceCommentID != nil) {
+			t.Fatalf("request without a run = %+v", r)
+		}
+	}
+
 	other := createTestIssue(t, "another issue", "todo", "medium")
 	t.Cleanup(func() { deleteTestIssue(t, other) })
 	dbfx.Exec(t, `UPDATE agent_task_queue SET trigger_comment_id=$1 WHERE id=$2`, f.comment(t, other), f.taskID)
-	if reqs := f.listRequests(t, testUserID); len(reqs) != 1 || reqs[0].SourceCommentID != nil {
-		t.Fatalf("foreign trigger comment leaked: %+v", reqs)
+	for _, r := range f.listRequests(t, testUserID) {
+		if r.SourceCommentID != nil {
+			t.Fatalf("foreign trigger comment leaked: %+v", r)
+		}
 	}
 }

@@ -27,7 +27,7 @@ import {
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { issueTimelineOptions } from "@multica/core/issues/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { AppRequest } from "@multica/core/types";
+import type { AppRequest, TimelineEntry } from "@multica/core/types";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useLocale, useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
@@ -92,15 +92,29 @@ function useIssueRequests(issueId: string) {
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
   const { data } = useQuery({ ...issueAppRequestsOptions(wsId, issueId), enabled });
   const { data: timeline } = useQuery({ ...issueTimelineOptions(issueId), enabled });
-  return useMemo(() => {
-    const comments = new Map((timeline ?? []).filter((e) => e.type === "comment").map((e) => [e.id, e]));
-    const threadOf = (id: string | null | undefined) => {
-      let entry = id ? comments.get(id) : undefined;
-      for (let hops = 0; entry?.parent_id && hops < 100; hops++) entry = comments.get(entry.parent_id);
-      return entry && !entry.parent_id && !entry.resolved_at ? entry.id : undefined;
-    };
-    return (data ?? []).map((request) => ({ request, thread: threadOf(request.source_comment_id) }));
-  }, [data, timeline]);
+  return useMemo(() => anchorIssueRequests(data ?? NO_REQUESTS, timeline ?? NO_ENTRIES), [data, timeline]);
+}
+
+const NO_REQUESTS: AppRequest[] = [];
+const NO_ENTRIES: TimelineEntry[] = [];
+// Every thread on the page reads the same anchoring, so it is computed once
+// per (requests, timeline) pair rather than once per mounted thread.
+const anchored = new WeakMap<AppRequest[], WeakMap<TimelineEntry[], { request: AppRequest; thread?: string }[]>>();
+
+function anchorIssueRequests(requests: AppRequest[], timeline: TimelineEntry[]) {
+  const byTimeline = anchored.get(requests) ?? new WeakMap();
+  anchored.set(requests, byTimeline);
+  const cached = byTimeline.get(timeline);
+  if (cached) return cached;
+  const comments = new Map(timeline.filter((e) => e.type === "comment").map((e) => [e.id, e]));
+  const threadOf = (id: string | null | undefined) => {
+    let entry = id ? comments.get(id) : undefined;
+    for (let hops = 0; entry?.parent_id && hops < 100; hops++) entry = comments.get(entry.parent_id);
+    return entry && !entry.parent_id && !entry.resolved_at ? entry.id : undefined;
+  };
+  const result = requests.map((request) => ({ request, thread: threadOf(request.source_comment_id) }));
+  byTimeline.set(timeline, result);
+  return result;
 }
 
 /** App confirmations of an issue that have no thread to render on, shown above

@@ -1449,26 +1449,32 @@ func (h *Handler) ListAppRequests(w http.ResponseWriter, r *http.Request) {
 // attachSourceComments sets, in one query, the issue comment each request's
 // run started from.
 func (h *Handler) attachSourceComments(ctx context.Context, workspaceID pgtype.UUID, out []AppRequestResponse) error {
-	ids := make([]pgtype.UUID, 0, len(out))
+	seen := map[string]bool{}
+	ids := []pgtype.UUID{}
 	for _, resp := range out {
-		if resp.IssueID != nil && resp.TaskID != nil {
-			ids = append(ids, parseUUID(resp.ID))
+		if resp.IssueID != nil && resp.TaskID != nil && !seen[*resp.TaskID] {
+			seen[*resp.TaskID] = true
+			ids = append(ids, parseUUID(*resp.TaskID))
 		}
 	}
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := h.Queries.ListAppRequestSourceComments(ctx, db.ListAppRequestSourceCommentsParams{WorkspaceID: workspaceID, RequestIds: ids})
+	rows, err := h.Queries.ListAppRequestSourceComments(ctx, db.ListAppRequestSourceCommentsParams{WorkspaceID: workspaceID, TaskIds: ids})
 	if err != nil {
 		return err
 	}
-	source := make(map[string]string, len(rows))
+	type source struct{ comment, issue string }
+	byTask := make(map[string]source, len(rows))
 	for _, row := range rows {
-		source[uuidToString(row.RequestID)] = uuidToString(row.CommentID)
+		byTask[uuidToString(row.TaskID)] = source{uuidToString(row.CommentID), uuidToString(row.IssueID)}
 	}
 	for i := range out {
-		if id, ok := source[out[i].ID]; ok {
-			out[i].SourceCommentID = &id
+		if out[i].TaskID == nil || out[i].IssueID == nil {
+			continue
+		}
+		if s, ok := byTask[*out[i].TaskID]; ok && s.issue == *out[i].IssueID {
+			out[i].SourceCommentID = &s.comment
 		}
 	}
 	return nil

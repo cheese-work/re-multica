@@ -438,9 +438,8 @@ WHERE agent_id = ANY(sqlc.arg('agent_ids')::uuid[])
 
 -- name: ListAppRequestSourceComments :many
 -- The issue comment that started each requesting run, so the request renders
--- on it. Only a comment of the request's own issue counts.
-SELECT r.id AS request_id, t.trigger_comment_id AS comment_id
-FROM app_action_request r
-JOIN agent_task_queue t ON t.id = r.task_id
-JOIN comment c ON c.id = t.trigger_comment_id AND c.issue_id = r.issue_id
-WHERE r.workspace_id = $1 AND r.id = ANY(sqlc.arg('request_ids')::uuid[]);
+-- on it. Callers keep only a comment of the request's own issue.
+SELECT t.id AS task_id, c.id AS comment_id, c.issue_id
+FROM agent_task_queue t
+JOIN comment c ON c.id = t.trigger_comment_id AND c.workspace_id = $1
+WHERE t.id = ANY(sqlc.arg('task_ids')::uuid[]);
