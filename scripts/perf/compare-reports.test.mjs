@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +27,15 @@ function report({ statements = 3, p95 = 1000, allocs = 100, mounted = 30, wall =
     samples: 1,
     runs: SIZES.map((items) => ({ items, mounted: items > 10 ? 0 : items, anchors: items, lastShown: true, wallMs: [wall] })),
   };
-  return { backend: { samples: 2, runs }, board, thread };
+  const fixture = (view) => ({
+    fixture: { view, sizes: SIZES },
+    fixture_digest: createHash("sha256").update(view).digest("hex"),
+  });
+  return {
+    backend: { samples: 2, runs, ...fixture("backend") },
+    board: { ...board, ...fixture("board") },
+    thread: { ...thread, ...fixture("thread") },
+  };
 }
 
 test("identical complete reports pass", () => {
@@ -94,4 +103,21 @@ test("empty, skipped or unsampled reports fail instead of passing", () => {
   const dir = mkdtempSync(join(tmpdir(), "perf-partial-"));
   writeFileSync(join(dir, "report.json"), JSON.stringify(report().backend));
   assert.match(compareReports(report(), loadReport(dir)).failures.join("\n"), /board-report.json missing/);
+});
+
+test("reports must carry equal fixture digests and fixtures", () => {
+  for (const view of ["backend", "board", "thread"]) {
+    const missing = report();
+    delete missing[view].fixture_digest;
+    assert.match(compareReports(report(), missing).failures.join("\n"), new RegExp(`candidate: .*fixture digest`));
+
+    const other = report();
+    other[view].fixture_digest = "f".repeat(64);
+    assert.match(compareReports(report(), other).failures.join("\n"), new RegExp(`${view}: fixture digest differs`));
+
+    // The reviewer's replay: change a fixture field without touching the digest.
+    const edited = report();
+    edited[view].fixture = { ...edited[view].fixture, hot_threads: 1 };
+    assert.match(compareReports(report(), edited).failures.join("\n"), new RegExp(`${view}: fixture differs`));
+  }
 });

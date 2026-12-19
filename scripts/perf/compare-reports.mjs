@@ -4,7 +4,9 @@
 // exact too, and a drop fails as well as growth: a board that lost its cards
 // is not faster. So does an incomplete or invalid report: a missing file, read,
 // size or count, a skipped guard, a run without samples, a blank board column,
-// repeated cards, or a thread that lost reply anchors or the scrolled reply. Timing and
+// repeated cards, or a thread that lost reply anchors or the scrolled reply.
+// Each report carries its fixture and a digest of the seeded data; reports
+// without them, or from different fixtures, are not comparable. Timing and
 // allocation ratios are advisory: they are flagged above the thresholds but
 // never fail, because shared machines move absolute clocks.
 // Usage: node scripts/perf/compare-reports.mjs <baseline-dir> <candidate-dir>
@@ -42,10 +44,23 @@ function invalidView(view, run) {
 }
 
 /** Reasons a report cannot be compared; empty when it is complete. */
-export function incomplete(name, report) {
+export const REPORTS = { backend: "report.json", board: "board-report.json", thread: "thread-report.json" };
+
+function fixtureProblems(name, report) {
   const problems = [];
+  for (const [view, file] of Object.entries(REPORTS)) {
+    const r = report?.[view];
+    if (!r) continue;
+    if (!/^[0-9a-f]{64}$/.test(r.fixture_digest ?? "")) problems.push(`${name}: ${file} has no fixture digest`);
+    if (!r.fixture || typeof r.fixture !== "object") problems.push(`${name}: ${file} has no fixture`);
+  }
+  return problems;
+}
+
+export function incomplete(name, report) {
+  const problems = fixtureProblems(name, report);
   const backend = report?.backend;
-  if (!backend) return [`${name}: report.json missing`];
+  if (!backend) return [...problems, `${name}: report.json missing`];
   if (!(backend.samples > 1)) problems.push(`${name}: report.json has no timing samples (set MULTICA_PERF_REPORT_DIR)`);
   for (const read of BACKEND_READS) {
     for (const size of SIZES) {
@@ -75,6 +90,11 @@ export function incomplete(name, report) {
 export function compareReports(base, cand) {
   const failures = [...incomplete("baseline", base), ...incomplete("candidate", cand)];
   const rows = [];
+  if (failures.length) return { rows, failures };
+  for (const view of Object.keys(REPORTS)) {
+    if (base[view].fixture_digest !== cand[view].fixture_digest) failures.push(`${view}: fixture digest differs`);
+    if (JSON.stringify(base[view].fixture) !== JSON.stringify(cand[view].fixture)) failures.push(`${view}: fixture differs`);
+  }
   if (failures.length) return { rows, failures };
   for (const read of BACKEND_READS) {
     for (const size of SIZES) {
@@ -113,7 +133,7 @@ export function toMarkdown({ rows, failures }) {
 
 export function loadReport(dir) {
   const read = (file) => (existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), "utf8")) : undefined);
-  return { backend: read("report.json"), board: read("board-report.json"), thread: read("thread-report.json") };
+  return Object.fromEntries(Object.entries(REPORTS).map(([view, file]) => [view, read(file)]));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

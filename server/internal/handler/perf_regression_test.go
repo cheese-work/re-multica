@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -96,6 +97,9 @@ type perfWorkspace struct {
 	issues      int
 	workspaceID string
 	hotIssueID  string
+	// digest fingerprints the seeded rows without their random ids, so two
+	// reports can prove they measured identical fixtures.
+	digest string
 }
 
 // Comments the hot issue carries: two ordinary threads of two comments plus
@@ -171,7 +175,25 @@ func seedPerfWorkspace(tb testing.TB, issueCount int) perfWorkspace {
 	for _, table := range []string{"issue", "comment", "github_pull_request", "issue_pull_request"} {
 		fx.Exec(tb, "ANALYZE "+table)
 	}
-	return perfWorkspace{issues: issueCount, workspaceID: workspaceID, hotIssueID: hotIssueID}
+	var digest string
+	if err := testPool.QueryRow(context.Background(), `SELECT md5(concat_ws('#',
+    (SELECT string_agg(concat_ws('|', number, title, status, priority, assignee_type, position,
+        extract(epoch FROM created_at)::bigint), ',' ORDER BY number)
+      FROM issue WHERE workspace_id = $1),
+    (SELECT string_agg(concat_ws('|', pr_number, title, state, html_url,
+        extract(epoch FROM pr_created_at)::bigint), ',' ORDER BY pr_number)
+      FROM github_pull_request WHERE workspace_id = $1),
+    (SELECT string_agg(concat_ws('|', i.number, pr.pr_number), ',' ORDER BY i.number, pr.pr_number)
+      FROM issue_pull_request ip JOIN issue i ON i.id = ip.issue_id
+      JOIN github_pull_request pr ON pr.id = ip.pull_request_id WHERE i.workspace_id = $1),
+    (SELECT string_agg(concat_ws('|', i.number, replace(replace(c.content, $2, '<user>'), $3, '<hot>'),
+        extract(epoch FROM c.created_at)::bigint, extract(epoch FROM p.created_at)::bigint),
+        ',' ORDER BY i.number, c.created_at, c.content)
+      FROM comment c JOIN issue i ON i.id = c.issue_id LEFT JOIN comment p ON p.id = c.parent_id
+      WHERE c.workspace_id = $1)))`, workspaceID, testUserID, hotIssueID).Scan(&digest); err != nil {
+		tb.Fatalf("digest perf fixture: %v", err)
+	}
+	return perfWorkspace{issues: issueCount, workspaceID: workspaceID, hotIssueID: hotIssueID, digest: digest}
 }
 
 // perfScenario is one read a user path makes. check validates the business
@@ -541,15 +563,27 @@ func TestPerfRegressionGuard(t *testing.T) {
 	t.Logf("setup %v, measure %v", setup.Round(time.Millisecond), measure.Round(time.Millisecond))
 
 	if reportDir != "" {
+		fixture := map[string]any{
+			"issues":           []int{small.issues, large.issues},
+			"hot_threads":      perfHotThreads,
+			"hot_replies":      perfHotRepliesPerRun,
+			"scenarios":        len(perfScenarios()),
+			"workspace_digest": []string{small.digest, large.digest},
+		}
+		canonical, err := json.Marshal(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
 		report := map[string]any{
-			"go":          runtime.Version(),
-			"cpus":        runtime.NumCPU(),
-			"samples":     samples,
-			"warmup":      perfWarmup,
-			"setup_ms":    setup.Milliseconds(),
-			"measure_ms":  measure.Milliseconds(),
-			"hot_threads": perfHotThreads,
-			"runs":        append(smallRuns, largeRuns...),
+			"go":             runtime.Version(),
+			"cpus":           runtime.NumCPU(),
+			"samples":        samples,
+			"warmup":         perfWarmup,
+			"setup_ms":       setup.Milliseconds(),
+			"measure_ms":     measure.Milliseconds(),
+			"fixture":        fixture,
+			"fixture_digest": fmt.Sprintf("%x", sha256.Sum256(canonical)),
+			"runs":           append(smallRuns, largeRuns...),
 		}
 		raw, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {

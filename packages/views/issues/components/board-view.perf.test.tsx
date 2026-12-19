@@ -7,6 +7,7 @@
  * every card, or commits once per issue, fails at 1,000 issues. Wall time and
  * Profiler durations go to MULTICA_PERF_REPORT_DIR/board-report.json.
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Profiler, type ProfilerOnRenderCallback } from "react";
@@ -143,8 +144,12 @@ interface BoardRun {
   renderMs: number[];
 }
 
+function seedIssues(count: number): Issue[] {
+  return Array.from({ length: count }, (_, i) => makeIssue(i + 1));
+}
+
 async function renderBoard(count: number) {
-  const issues = Array.from({ length: count }, (_, i) => makeIssue(i + 1));
+  const issues = seedIssues(count);
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -263,7 +268,16 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Board render benchmark", () =>
     const dir = process.env.MULTICA_PERF_REPORT_DIR;
     if (dir) {
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "board-report.json"), JSON.stringify({ samples: SAMPLES, runs }, null, 2));
+      // The digest covers every seeded issue, so two reports can prove they
+      // rendered identical boards.
+      const fixture = { items: runs.map((r) => r.items), statuses: STATUSES };
+      const fixtureDigest = createHash("sha256")
+        .update(JSON.stringify({ fixture, issues: runs.map((r) => seedIssues(r.items)) }))
+        .digest("hex");
+      writeFileSync(
+        join(dir, "board-report.json"),
+        JSON.stringify({ samples: SAMPLES, fixture, fixture_digest: fixtureDigest, runs }, null, 2),
+      );
     }
     console.info(
       `board: cards ${small.mounted} -> ${large.mounted}, commits ${small.commitSamples} -> ${large.commitSamples}`,

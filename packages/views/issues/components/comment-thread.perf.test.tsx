@@ -5,6 +5,7 @@
  * fails at 1,000 replies; mounted replies must show their mention chips. Wall
  * time and Profiler durations go to MULTICA_PERF_REPORT_DIR/thread-report.json.
  */
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Profiler, type ProfilerOnRenderCallback } from "react";
@@ -132,8 +133,14 @@ function renderedReplies(container: HTMLElement) {
   return bodies.length;
 }
 
+function seedReplies(count: number): TimelineEntry[] {
+  return Array.from({ length: count }, (_, i) => reply(i + 1));
+}
+
 async function renderThread(count: number) {
-  const replies = Array.from({ length: count }, (_, i) => reply(i + 1));
+  // Observers belong to one render; a previous sample's are gone with its tree.
+  observers = [];
+  const replies = seedReplies(count);
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let commits = 0;
   let renderMs = 0;
@@ -205,7 +212,9 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Thread render benchmark", () =
         this.entry.node = node;
       }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        observers = observers.filter((entry) => entry !== this.entry);
+      }
     });
   });
 
@@ -243,7 +252,16 @@ describe.skipIf(!process.env.MULTICA_PERF_GUARD)("Thread render benchmark", () =
     const dir = process.env.MULTICA_PERF_REPORT_DIR;
     if (dir) {
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "thread-report.json"), JSON.stringify({ samples: SAMPLES, runs }, null, 2));
+      // The digest covers the root and every seeded reply, so two reports can
+      // prove they rendered identical threads.
+      const fixture = { items: runs.map((r) => r.items) };
+      const fixtureDigest = createHash("sha256")
+        .update(JSON.stringify({ fixture, root: reply(0), replies: runs.map((r) => seedReplies(r.items)) }))
+        .digest("hex");
+      writeFileSync(
+        join(dir, "thread-report.json"),
+        JSON.stringify({ samples: SAMPLES, fixture, fixture_digest: fixtureDigest, runs }, null, 2),
+      );
     }
     console.info(
       `thread: replies ${small.mounted} -> ${large.mounted}, commits ${small.commitSamples} -> ${large.commitSamples}`,
