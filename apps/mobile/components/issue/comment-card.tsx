@@ -621,7 +621,9 @@ function GitHubFeedbackLine({ feedback }: { feedback: GitHubFeedback }) {
       </View>
       <Pressable
         onPress={() => void Linking.openURL(feedback.url)}
-        hitSlop={12}
+        // 16 px text line + 28 px = 44 px touch height. Small left slop keeps
+        // taps on the badge beside it from opening the link.
+        hitSlop={{ top: 14, bottom: 14, left: 4, right: 8 }}
         accessibilityRole="link"
         accessibilityLabel={`${source}, ${t("github_source.open_a11y")}`}
         className="shrink active:opacity-60"
