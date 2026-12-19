@@ -1,0 +1,130 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+func postGitHubWebhook(t *testing.T, secret, event string, payload map[string]any) {
+	t.Helper()
+	raw, _ := json.Marshal(payload)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(raw)
+	req, _ := http.NewRequest("POST", testServer.URL+"/api/webhooks/github", bytes.NewReader(raw))
+	req.Header.Set("X-GitHub-Event", event)
+	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("webhook: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("webhook status = %d, want 202", resp.StatusCode)
+	}
+}
+
+// A mirrored GitHub review runs through the real webhook route and the real
+// listeners: its mention markup notifies nobody, a linked member's review
+// still reaches subscribers as an ordinary comment, and an External comment
+// creates no inbox rows at all.
+func TestGitHubFeedback_NotifiesSubscribersButNeverMentions(t *testing.T) {
+	ctx := context.Background()
+	queries := db.New(testPool)
+	secret := "gh-feedback-notify-secret"
+	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
+	base := 72000000 + time.Now().UnixNano()%1000000
+	repo := fmt.Sprintf("notify-%d", base)
+
+	stamp := time.Now().UnixNano()
+	reviewerEmail := fmt.Sprintf("gh-notify-reviewer-%d@multica.ai", stamp)
+	targetEmail := fmt.Sprintf("gh-notify-target-%d@multica.ai", stamp)
+	otherEmail := fmt.Sprintf("gh-notify-other-%d@multica.ai", stamp)
+	reviewer := createNotificationMember(t, reviewerEmail)
+	target := createNotificationMember(t, targetEmail)
+	other := createNotificationMember(t, otherEmail)
+	for _, e := range []string{reviewerEmail, targetEmail, otherEmail} {
+		t.Cleanup(func() { cleanupTestUser(t, e) })
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE "user" SET github_user_id = $2 WHERE id = $1`, reviewer, base+1); err != nil {
+		t.Fatalf("verify reviewer github account: %v", err)
+	}
+
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	ws := util.MustParseUUID(testWorkspaceID)
+	if _, err := queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
+		WorkspaceID: ws, InstallationID: base, AccountLogin: "acme", AccountType: "Organization",
+	}); err != nil {
+		t.Fatalf("CreateGitHubInstallation: %v", err)
+	}
+	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	pr, err := queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID: ws, InstallationID: base, RepoOwner: "acme", RepoName: repo, PrNumber: 5,
+		Title: "Fix filters", State: "open", HtmlUrl: "https://github.com/acme/" + repo + "/pull/5",
+		PrCreatedAt: now, PrUpdatedAt: now, HeadSha: "abc123",
+	})
+	if err != nil {
+		t.Fatalf("UpsertGitHubPullRequest: %v", err)
+	}
+	if _, err := queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: util.MustParseUUID(issueID), PullRequestID: pr.ID}); err != nil {
+		t.Fatalf("LinkIssueToPullRequest: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		cleanupInboxForIssue(t, issueID)
+		testPool.Exec(bg, `DELETE FROM comment WHERE issue_id = $1`, issueID)
+		testPool.Exec(bg, `DELETE FROM issue_subscriber WHERE issue_id = $1`, issueID)
+		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, pr.ID)
+		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE id = $1`, pr.ID)
+		testPool.Exec(bg, `DELETE FROM github_installation WHERE installation_id = $1`, base)
+		cleanupTestIssue(t, issueID)
+	})
+	addTestSubscriber(t, issueID, "member", target, "commenter")
+	addTestSubscriber(t, issueID, "member", other, "commenter")
+
+	repoJSON := map[string]any{"name": repo, "owner": map[string]any{"login": "acme"}}
+	link := "(mention://member/" + target + ")"
+	postGitHubWebhook(t, secret, "pull_request_review", map[string]any{
+		"action": "submitted", "pull_request": map[string]any{"number": 5}, "repository": repoJSON,
+		"installation": map[string]any{"id": base},
+		"review": map[string]any{"id": base + 10, "state": "changes_requested",
+			"body": "Ping [[@x]" + link + "]" + link + " and [[[@all](mention://all/all)](mention://all/all)](mention://all/all)\x00 now.",
+			"user": map[string]any{"id": base + 1, "login": "nia-c", "type": "User"}},
+	})
+	postGitHubWebhook(t, secret, "issue_comment", map[string]any{
+		"action": "created", "repository": repoJSON, "installation": map[string]any{"id": base},
+		"issue":   map[string]any{"number": 5, "pull_request": map[string]any{"url": "https://api.github.com/x"}},
+		"comment": map[string]any{"id": base + 11, "body": "[@T]" + link + " see this", "user": map[string]any{"id": base + 2, "login": "river-7", "type": "User"}},
+	})
+
+	var mirrored int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM comment WHERE issue_id = $1 AND actor_source = 'github'`, issueID).Scan(&mirrored)
+	if mirrored != 2 {
+		t.Fatalf("mirrored %d comments, want 2", mirrored)
+	}
+	var mentions int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND type = 'mentioned'`, issueID).Scan(&mentions)
+	if mentions != 0 {
+		t.Errorf("mirrored feedback created %d mention notifications, want 0", mentions)
+	}
+	for name, id := range map[string]string{"would-be mention target": target, "other subscriber": other} {
+		items := inboxItemsForRecipient(t, queries, id)
+		if len(items) != 1 || items[0].Type != "new_comment" || util.UUIDToString(items[0].IssueID) != issueID {
+			t.Errorf("%s: want one new_comment for the member's review only, got %+v", name, items)
+		}
+	}
+	if items := inboxItemsForRecipient(t, queries, reviewer); len(items) != 0 {
+		t.Errorf("reviewer must not be notified of their own review, got %+v", items)
+	}
+}
