@@ -46,6 +46,7 @@ merging or deployment.
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
+| S8 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -103,6 +104,13 @@ merging or deployment.
 - **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
 - **Rollback:** Revert. Comments that were already mirrored stay as normal comments. It needs an approved design before implementation.
 
+### S8 · MCP `get_issue` returns each file once and the latest comments
+
+- **Gap:** `get_issue` returns the issue's attachment list and root comment summaries side by side, and both carry the full record of every comment file, so each file is sent twice. Its default read lists only root summaries and ignores `comment_limit`, so recent replies in an older thread are not shown.
+- **Reproduce:** Serve `get_issue` an issue whose comments carry six files. Each file appears as two full records, and a reply newer than every root is missing from the default result.
+- **Retire when:** On upstream without the patch, the same fixture returns each attachment once and the newest comments across roots and replies.
+- **Rollback:** Revert the PR. It changes only the MCP read projection, with no schema, API or CLI change. Then check that `get_issue` returns `comment_threads` with full attachment records again.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -140,12 +148,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 2 | 8 | 23 | 34.8% | revisit |
-| PRs | Merged PR to this fork | 2 | 8 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 2 | 9 | 24 | 37.5% | revisit |
+| PRs | Merged PR to this fork | 2 | 9 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
-| Clusters | Feature area | 2 | 3 | gap | gap | gap |
+| Clusters | Feature area | 2 | 4 | gap | gap | gap |
 
-- **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 9 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -153,10 +161,11 @@ from the two tables above and requires `gap` for every other group.
 - **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
-- **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
-  areas from the previous fork's ledger plus the fork ledger itself, and none of
-  them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
-  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7) and the fork ledger (S0).
+- **Clusters (unverified estimate):** 4/10 = 40.0%, above the limit. That is 8 feature
+  areas from the previous fork's ledger, the fork ledger itself and MCP reads, and
+  none of them has a verdict. Public rows fall in collaboration (S6), workflow and
+  GitHub coordination (S1, S4a-1, S4a-2, S4b, S5a, S7), the fork ledger (S0) and
+  MCP reads (S8).
 
 ## Evidence reuse
 

@@ -576,7 +576,11 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 	}
 	includeComments := boolArg(args, "include_comments", true)
 	threadID := strings.TrimSpace(stringArg(args, "thread_id"))
-	commentLimit := clampInt(intArg(args, "comment_limit", 20), 1, 50)
+	defaultLimit := defaultLatestComments
+	if threadID != "" {
+		defaultLimit = defaultThreadComments
+	}
+	commentLimit := clampInt(intArg(args, "comment_limit", defaultLimit), 1, maxCommentLimit)
 
 	issuePath := "/api/issues/" + url.PathEscape(issueRef)
 	if includeComments {
@@ -629,13 +633,22 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		return nil, err
 	}
 
-	out["pinned_comments"] = nonNilSlice(pinned)
+	// Each file and comment appears in full once, in reading order: issue,
+	// pins, latest comments, then the thread index or expanded thread.
+	dedup := newPayloadDedup()
+	dedup.issueAttachments(issue)
+	out["pinned_comments"] = dedup.comments("pinned_comments", nonNilSlice(pinned))
 	if threadID != "" {
 		out["thread_id"] = threadID
-		out["comments"] = nonNilSlice(comments)
-	} else {
-		out["comment_threads"] = nonNilSlice(comments)
+		out["comments"] = dedup.comments("comments", nonNilSlice(comments))
+		return out, nil
 	}
+	latest, partial := s.latestComments(ctx, cc, ws, issueID, comments, commentLimit)
+	if partial {
+		out["latest_comments_partial"] = true
+	}
+	out["latest_comments"] = dedup.comments("latest_comments", latest)
+	out["comment_threads"] = dedup.comments("comment_threads", nonNilSlice(comments))
 	return out, nil
 }
 

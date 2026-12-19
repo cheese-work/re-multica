@@ -159,7 +159,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetIssue,
-				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and bounded comment thread summaries or an expanded thread.",
+				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments, the latest comments across all threads and root thread summaries, or an expanded thread. Each attachment and comment is returned in full once; repeats carry attachment_refs or shown_in.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -168,7 +168,7 @@ func init() {
 						"issue":            strProp("Issue identifier (e.g. MUL-123) or UUID."),
 						"include_comments": boolProp("Include comment summaries or expanded thread (default true)."),
 						"thread_id":        strProp("Optional root comment UUID to expand that specific thread instead of root summaries."),
-						"comment_limit":    intProp("Max comments when expanding a thread (default 20, max 50)."),
+						"comment_limit":    intProp("Max latest comments (default 3), or max replies when expanding a thread (default 20); max 50."),
 					},
 					"required": []string{"issue"},
 				},
