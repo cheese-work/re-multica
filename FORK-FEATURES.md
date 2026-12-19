@@ -46,7 +46,7 @@ merging or deployment.
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
-| S8 | Preview same-runtime compute and optional server selections | planned | public | — |
+| S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -148,10 +148,10 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 2 | 9 | 24 | 37.5% | revisit |
-| PRs | Merged PR to this fork | 2 | 9 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 9 | 24 | 37.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 9 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
-| Clusters | Feature area | 2 | 4 | gap | gap | gap |
+| Clusters | Feature area | 3 | 4 | gap | gap | gap |
 
 - **Feature rows:** 9 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous

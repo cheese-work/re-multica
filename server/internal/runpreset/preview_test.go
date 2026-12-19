@@ -1,9 +1,40 @@
 package runpreset
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
+
+func TestServerJSON(t *testing.T) {
+	data, err := json.Marshal(Server{"a", Read})
+	if err != nil || string(data) != `{"id":"a","mode":"read"}` {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestMalformedPolicyIDs(t *testing.T) {
+	for _, bad := range []string{" ", " padded", "suffix\t"} {
+		for i := range 5 {
+			p, s := fixture(), selection()
+			switch i {
+			case 0:
+				p.Workspace, s.Workspace = bad, bad
+			case 1:
+				p.Agent, s.Agent = bad, bad
+			case 2:
+				p.Runtime, s.Runtime = bad, bad
+			case 3:
+				p.Revision, s.ExpectedPolicy = bad, bad
+			case 4:
+				p.Allowed[Eco], s.Revision = Compute{bad, "small", "low"}, bad
+			}
+			if _, err := Preview(p, s, []Server{{"a", Read}}); err != errSelection {
+				t.Errorf("accepted malformed field %d %q", i, bad)
+			}
+		}
+	}
+}
 
 func fixture() Policy {
 	return Policy{

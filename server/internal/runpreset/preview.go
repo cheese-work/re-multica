@@ -46,8 +46,8 @@ type Selection struct {
 }
 
 type Server struct {
-	ID   string
-	Mode Mode
+	ID   string `json:"id"`
+	Mode Mode   `json:"mode"`
 }
 
 // Change describes one trusted preset layer. A nil Exact inherits, whereas
@@ -70,18 +70,24 @@ var (
 	errServer    = errors.New("server operation outside preset policy")
 )
 
+func validID(id string) bool { return id != "" && strings.TrimSpace(id) == id }
+
+func (p Policy) permits(s Selection) bool {
+	if !validID(p.Workspace) || !validID(p.Agent) || !validID(p.Runtime) || !validID(p.Revision) ||
+		s.Workspace != p.Workspace || s.Agent != p.Agent || s.Runtime != p.Runtime ||
+		s.ExpectedPolicy != p.Revision || !validID(s.Revision) {
+		return false
+	}
+	c, ok := p.Allowed[s.Tier]
+	return ok && (s.Tier == Eco || s.Tier == Balanced || s.Tier == Deep) &&
+		c.Revision == s.Revision && validID(c.Model) && validID(c.Effort)
+}
+
 // Preview evaluates pinned layers in precedence order. The caller loads the
 // immutable revision and its layers together after checking selection rights.
 // The result is descriptive only. Claim must revalidate the current policy.
 func Preview(p Policy, s Selection, base []Server, layers ...Change) (Result, error) {
-	if p.Workspace == "" || p.Agent == "" || p.Runtime == "" || p.Revision == "" ||
-		s.Workspace != p.Workspace || s.Agent != p.Agent || s.Runtime != p.Runtime ||
-		s.ExpectedPolicy != p.Revision || strings.TrimSpace(s.Revision) == "" {
-		return Result{}, errSelection
-	}
-	c, ok := p.Allowed[s.Tier]
-	if !ok || (s.Tier != Eco && s.Tier != Balanced && s.Tier != Deep) ||
-		c.Revision != s.Revision || strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.Effort) == "" {
+	if !p.permits(s) {
 		return Result{}, errSelection
 	}
 	current := make(map[string]Mode, len(base))
@@ -98,7 +104,7 @@ func Preview(p Policy, s Selection, base []Server, layers ...Change) (Result, er
 		servers = append(servers, Server{id, mode})
 	}
 	sort.Slice(servers, func(i, j int) bool { return servers[i].ID < servers[j].ID })
-	return Result{Selection: s, Compute: c, Servers: servers}, nil
+	return Result{Selection: s, Compute: p.Allowed[s.Tier], Servers: servers}, nil
 }
 
 func (p Policy) apply(current map[string]Mode, layer Change) error {
@@ -112,7 +118,7 @@ func (p Policy) apply(current map[string]Mode, layer Change) error {
 	}
 	seen := make(map[string]bool)
 	for _, id := range layer.Remove {
-		if id == "" || strings.TrimSpace(id) != id || seen[id] {
+		if !validID(id) || seen[id] {
 			return errConflict
 		}
 		seen[id] = true
@@ -121,7 +127,7 @@ func (p Policy) apply(current map[string]Mode, layer Change) error {
 	}
 	for _, server := range add {
 		id := server.ID
-		if id == "" || strings.TrimSpace(id) != id || seen[id] {
+		if !validID(id) || seen[id] {
 			return errConflict
 		}
 		seen[id] = true
