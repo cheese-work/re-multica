@@ -46,6 +46,9 @@ export const THEME = {
     warning: "hsl(48 89% 47%)",
     info: "hsl(217 91% 60%)",
     priority: "hsl(25 95% 53%)",
+    // Viewer's own @mention and @all chip
+    mentionSelf: "hsl(48 100% 76.5%)",
+    mentionSelfForeground: "hsl(42.5 42.9% 11%)",
     codeSurface: "hsl(240 4% 92%)",
     // Surface elevation tiers — see global.css for the full scale.
     surface1: "hsl(0 0% 98%)",
@@ -85,6 +88,8 @@ export const THEME = {
     warning: "hsl(48 89% 47%)",
     info: "hsl(217 91% 60%)",
     priority: "hsl(25 95% 53%)",
+    mentionSelf: "hsl(42.7 81.4% 55.7%)",
+    mentionSelfForeground: "hsl(40 51.7% 5.7%)",
     // code-surface is the ONE exception that needs a real dark value —
     // see global.css for rationale. Keep this in sync with .dark:root.
     codeSurface: "hsl(240 4% 18%)",
