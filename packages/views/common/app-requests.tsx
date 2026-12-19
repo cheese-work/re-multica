@@ -81,12 +81,8 @@ function useConnectReturn() {
   }, [connected, failed]);
 }
 
-/**
- * The open thread each issue request renders on: the thread holding the
- * comment that started its run (`source_comment_id`, set by the server from
- * the run's trigger). Requests without one, or whose thread is resolved or not
- * loaded, stay above the composer.
- */
+/** Each issue request with the open thread holding `source_comment_id`, the
+ * comment that started its run. Without one it stays above the composer. */
 function useIssueRequests(issueId: string) {
   const wsId = useWorkspaceId();
   const enabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false);
@@ -136,19 +132,11 @@ export function IssueAppRequests({
 
 /** The requests started from one comment thread, decided ones included, shown
  * under that thread. */
-export function IssueThreadAppRequests({
-  issueId,
-  rootId,
-  highlightId,
-  highlightToken,
-}: {
-  issueId: string;
-  rootId: string;
-  highlightId?: string;
-  highlightToken?: number;
+export function IssueThreadAppRequests({ issueId, rootId, ...highlight }: {
+  issueId: string; rootId: string; highlightId?: string; highlightToken?: number;
 }) {
   const requests = useIssueRequests(issueId).filter((r) => r.thread === rootId).map((r) => r.request);
-  return <AppRequestList requests={requests} showDecided highlightId={highlightId} highlightToken={highlightToken} />;
+  return <AppRequestList requests={requests} showDecided {...highlight} />;
 }
 
 function useChatRequests(sessionId: string | null | undefined) {
@@ -158,8 +146,7 @@ function useChatRequests(sessionId: string | null | undefined) {
   return data ?? [];
 }
 
-/** App confirmations of a chat whose agent turn is not loaded, shown above its
- * input. */
+/** App confirmations of a chat with no loaded agent turn, above its input. */
 export function ChatAppRequests({ sessionId }: { sessionId: string | null | undefined }) {
   const requests = useChatRequests(sessionId);
   const enabled = requests.length > 0;
@@ -317,7 +304,7 @@ function AppRequestList({
     let limited = 0;
     for (const r of batch) {
       try {
-        await decide.mutateAsync({ id: r.id, decision: "approve" });
+        if ((await decide.mutateAsync({ id: r.id, decision: "approve" }))?.status === "failed") failed++;
       } catch (e) {
         if (e instanceof ApiError && e.status === 429) limited++;
         else failed++;
@@ -438,7 +425,10 @@ function AppRequestCard({
     decide.mutate(
       { id: request.id, decision: "approve", arguments: args },
       {
-        onSuccess: () => toast.success(t(($) => $.connected_apps.request.toast_approved)),
+        // A recorded approval whose effect failed comes back as status "failed".
+        onSuccess: (row) => row?.status === "failed"
+          ? toast.error(t(($) => $.connected_apps.request.status.failed))
+          : toast.success(t(($) => $.connected_apps.request.toast_approved)),
         onError: (e) => toast.error(approveErrorMessage(e, t)),
       },
     );

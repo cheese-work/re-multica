@@ -437,9 +437,8 @@ WHERE agent_id = ANY(sqlc.arg('agent_ids')::uuid[])
   AND status IN ('queued', 'dispatched', 'running');
 
 -- name: ListAppRequestSourceComments :many
--- The issue comment that started each requesting run, so the request renders
--- on it. Callers keep only a comment of the request's own issue.
-SELECT t.id AS task_id, c.id AS comment_id, c.issue_id
+-- The comment of its own issue that started each requesting run.
+SELECT t.id AS task_id, c.id AS comment_id
 FROM agent_task_queue t
-JOIN comment c ON c.id = t.trigger_comment_id AND c.workspace_id = $1
+JOIN comment c ON c.id = t.trigger_comment_id AND c.issue_id = t.issue_id AND c.workspace_id = $1
 WHERE t.id = ANY(sqlc.arg('task_ids')::uuid[]);

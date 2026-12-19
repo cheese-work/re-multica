@@ -1134,9 +1134,9 @@ func (q *Queries) ListAppRequestInboxHolders(ctx context.Context, arg ListAppReq
 }
 
 const listAppRequestSourceComments = `-- name: ListAppRequestSourceComments :many
-SELECT t.id AS task_id, c.id AS comment_id, c.issue_id
+SELECT t.id AS task_id, c.id AS comment_id
 FROM agent_task_queue t
-JOIN comment c ON c.id = t.trigger_comment_id AND c.workspace_id = $1
+JOIN comment c ON c.id = t.trigger_comment_id AND c.issue_id = t.issue_id AND c.workspace_id = $1
 WHERE t.id = ANY($2::uuid[])
 `
 
@@ -1148,11 +1148,9 @@ type ListAppRequestSourceCommentsParams struct {
 type ListAppRequestSourceCommentsRow struct {
 	TaskID    pgtype.UUID `json:"task_id"`
 	CommentID pgtype.UUID `json:"comment_id"`
-	IssueID   pgtype.UUID `json:"issue_id"`
 }
 
-// The issue comment that started each requesting run, so the request renders
-// on it. Callers keep only a comment of the request's own issue.
+// The comment of its own issue that started each requesting run.
 func (q *Queries) ListAppRequestSourceComments(ctx context.Context, arg ListAppRequestSourceCommentsParams) ([]ListAppRequestSourceCommentsRow, error) {
 	rows, err := q.db.Query(ctx, listAppRequestSourceComments, arg.WorkspaceID, arg.TaskIds)
 	if err != nil {
@@ -1162,7 +1160,7 @@ func (q *Queries) ListAppRequestSourceComments(ctx context.Context, arg ListAppR
 	items := []ListAppRequestSourceCommentsRow{}
 	for rows.Next() {
 		var i ListAppRequestSourceCommentsRow
-		if err := rows.Scan(&i.TaskID, &i.CommentID, &i.IssueID); err != nil {
+		if err := rows.Scan(&i.TaskID, &i.CommentID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

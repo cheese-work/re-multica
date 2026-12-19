@@ -171,10 +171,8 @@ type AppRequestResponse struct {
 	DecidedBy *string `json:"decided_by"`
 	DecidedAt *string `json:"decided_at"`
 	CreatedAt string  `json:"created_at"`
-
-	// TaskID is the requesting run and SourceCommentID the issue comment that
-	// started it. Clients place the card on that comment or on the chat message
-	// of the same task, and fall back to the composer when neither matches.
+	// The requesting run and the comment of its issue that started it; clients
+	// place the card there and otherwise fall back to the composer.
 	TaskID          *string `json:"task_id"`
 	SourceCommentID *string `json:"source_comment_id"`
 }
@@ -1449,11 +1447,9 @@ func (h *Handler) ListAppRequests(w http.ResponseWriter, r *http.Request) {
 // attachSourceComments sets, in one query, the issue comment each request's
 // run started from.
 func (h *Handler) attachSourceComments(ctx context.Context, workspaceID pgtype.UUID, out []AppRequestResponse) error {
-	seen := map[string]bool{}
 	ids := []pgtype.UUID{}
 	for _, resp := range out {
-		if resp.IssueID != nil && resp.TaskID != nil && !seen[*resp.TaskID] {
-			seen[*resp.TaskID] = true
+		if resp.IssueID != nil && resp.TaskID != nil {
 			ids = append(ids, parseUUID(*resp.TaskID))
 		}
 	}
@@ -1464,17 +1460,16 @@ func (h *Handler) attachSourceComments(ctx context.Context, workspaceID pgtype.U
 	if err != nil {
 		return err
 	}
-	type source struct{ comment, issue string }
-	byTask := make(map[string]source, len(rows))
+	byTask := make(map[string]string, len(rows))
 	for _, row := range rows {
-		byTask[uuidToString(row.TaskID)] = source{uuidToString(row.CommentID), uuidToString(row.IssueID)}
+		byTask[uuidToString(row.TaskID)] = uuidToString(row.CommentID)
 	}
-	for i := range out {
-		if out[i].TaskID == nil || out[i].IssueID == nil {
+	for i, resp := range out {
+		if resp.IssueID == nil || resp.TaskID == nil {
 			continue
 		}
-		if s, ok := byTask[*out[i].TaskID]; ok && s.issue == *out[i].IssueID {
-			out[i].SourceCommentID = &s.comment
+		if comment, ok := byTask[*resp.TaskID]; ok {
+			out[i].SourceCommentID = &comment
 		}
 	}
 	return nil
@@ -1530,6 +1525,22 @@ func writeDecisionError(w http.ResponseWriter, err error) {
 	}
 }
 
+// decisionSourceVisible re-checks at decision time that the actor still sees
+// where the request was raised: its issue, or their own chat.
+func (h *Handler) decisionSourceVisible(w http.ResponseWriter, r *http.Request, workspaceID, actorID, requestID pgtype.UUID) bool {
+	req, err := h.Queries.GetAppActionRequest(r.Context(), db.GetAppActionRequestParams{ID: requestID, WorkspaceID: workspaceID})
+	if err != nil {
+		return true
+	}
+	if req.ChatSessionID.Valid && req.ApproverUserID == actorID {
+		if session, err := h.Queries.GetChatSession(r.Context(), req.ChatSessionID); err != nil || session.CreatorID != actorID {
+			writeError(w, http.StatusNotFound, "request not found")
+			return false
+		}
+	}
+	return h.requireIssueIDVisible(w, r, uuidToString(workspaceID), req.IssueID, http.StatusNotFound, "request not found")
+}
+
 // ApproveAppRequest (POST /api/app-requests/{id}/approve). The approver may
 // send edited arguments; Multica runs the call and resumes the agent.
 func (h *Handler) ApproveAppRequest(w http.ResponseWriter, r *http.Request) {
@@ -1541,7 +1552,7 @@ func (h *Handler) ApproveAppRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "request id")
-	if !ok {
+	if !ok || !h.decisionSourceVisible(w, r, workspaceID, member.UserID, id) {
 		return
 	}
 	var req struct {
@@ -1571,7 +1582,7 @@ func (h *Handler) RejectAppRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "request id")
-	if !ok {
+	if !ok || !h.decisionSourceVisible(w, r, workspaceID, member.UserID, id) {
 		return
 	}
 	var req struct {

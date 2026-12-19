@@ -1,12 +1,17 @@
 package handler
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // askToAddApp has the fixture's run ask its approver to add an app the agent
@@ -136,4 +141,108 @@ func TestConnectedApps_RequestNamesItsSourceComment(t *testing.T) {
 			t.Fatalf("foreign trigger comment leaked: %+v", r)
 		}
 	}
+}
+
+// At decision time the server re-checks everything a one-click decision rests
+// on. Each refusal leaves the agent without the app and unresumed.
+func TestConnectedApps_DecisionRefusals(t *testing.T) {
+	noEffect := func(t *testing.T, f *appsFixture) {
+		t.Helper()
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_app WHERE agent_id=$1`, f.agentID); n != 0 {
+			t.Fatalf("refused decision attached %d apps", n)
+		}
+		if n := f.resumeCount(t); n != 0 {
+			t.Fatalf("refused decision resumed the agent %d times", n)
+		}
+	}
+
+	t.Run("source issue no longer visible", func(t *testing.T) {
+		f := newAppsFixture(t)
+		dbfx.Exec(t, `UPDATE agent SET owner_id=$1 WHERE id=$2`, f.member, f.agentID)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET originator_user_id=$1, accountable_user_id=$1 WHERE id=$2`, f.member, f.taskID)
+		account := fmt.Sprintf("ca_member_%d", testSeq.Add(1))
+		if _, err := testHandler.Queries.UpsertUserComposioConnection(context.Background(), db.UpsertUserComposioConnectionParams{
+			UserID: parseUUID(f.member), ToolkitSlug: "gmail", AuthConfigID: "ac_gmail", ConnectedAccountID: account, ComposioUserID: f.member,
+		}); err != nil {
+			t.Fatalf("seed member account: %v", err)
+		}
+		t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM user_composio_connection WHERE connected_account_id=$1`, account) })
+		id := f.askToAddApp(t, "gmail")
+		project := dbfx.Project(t, "private source", testutil.Cols{"visibility": "private"})
+		dbfx.Exec(t, `UPDATE issue SET project_id=$1 WHERE id=$2`, project, f.issueID)
+		for _, decision := range []string{"approve", "reject"} {
+			f.decide(t, f.member, id, decision).Want(http.StatusNotFound)
+		}
+		if got := f.requestStatus(t, id); got != "pending" {
+			t.Fatalf("status = %s, want pending", got)
+		}
+		noEffect(t, f)
+	})
+
+	t.Run("source chat is someone else's", func(t *testing.T) {
+		f := newAppsFixture(t)
+		id := f.askToAddApp(t, "gmail")
+		session := dbfx.ChatSession(t, f.agentID, testutil.Cols{"creator_id": f.member})
+		dbfx.Exec(t, `UPDATE app_action_request SET issue_id=NULL, chat_session_id=$1 WHERE id=$2`, session, id)
+		f.decide(t, testUserID, id, "approve").Want(http.StatusNotFound)
+		noEffect(t, f)
+	})
+
+	t.Run("wrong actor", func(t *testing.T) {
+		f := newAppsFixture(t)
+		id := f.askToAddApp(t, "gmail")
+		for _, decision := range []string{"approve", "reject"} {
+			f.decide(t, f.member, id, decision).Want(http.StatusForbidden)
+		}
+		noEffect(t, f)
+	})
+
+	t.Run("wrong workspace", func(t *testing.T) {
+		f := newAppsFixture(t)
+		id := f.askToAddApp(t, "gmail")
+		other := dbfx.Insert(t, "workspace", testutil.Cols{"name": "elsewhere", "slug": fmt.Sprintf("elsewhere-%d", testSeq.Add(1)), "issue_prefix": "ELS"})
+		t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM workspace WHERE id=$1`, other) })
+		if _, err := f.h.ConnectedApps.Approve(context.Background(), parseUUID(other), parseUUID(testUserID), parseUUID(id), nil); !errors.Is(err, connectedapps.ErrRequestNotFound) {
+			t.Fatalf("approve from another workspace: %v", err)
+		}
+		noEffect(t, f)
+	})
+
+	t.Run("target no longer allowed", func(t *testing.T) {
+		f := newAppsFixture(t)
+		id := f.askToAddApp(t, "gmail")
+		dbfx.Exec(t, `INSERT INTO workspace_app_setting (workspace_id, catalog_mode, allowed_toolkits) VALUES ($1, 'custom', '{notion}')
+			ON CONFLICT (workspace_id) DO UPDATE SET catalog_mode='custom', allowed_toolkits='{notion}'`, testWorkspaceID)
+		t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM workspace_app_setting WHERE workspace_id=$1`, testWorkspaceID) })
+		f.decide(t, testUserID, id, "approve").Want(http.StatusForbidden)
+		if got := f.requestStatus(t, id); got != "cancelled" {
+			t.Fatalf("status = %s, want cancelled", got)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_app WHERE agent_id=$1`, f.agentID); n != 0 {
+			t.Fatalf("withdrawn request attached %d apps", n)
+		}
+	})
+
+	t.Run("a declined request cannot become a grant", func(t *testing.T) {
+		f := newAppsFixture(t)
+		id := f.askToAddApp(t, "gmail")
+		f.decide(t, testUserID, id, "reject").Want(http.StatusOK)
+		f.decide(t, testUserID, id, "approve").Want(http.StatusConflict)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_app WHERE agent_id=$1`, f.agentID); n != 0 {
+			t.Fatalf("stale approval attached %d apps", n)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM app_action_request WHERE id=$1 AND status='rejected' AND decided_by=$2`, id, testUserID); n != 1 {
+			t.Fatalf("decision record count = %d, want 1", n)
+		}
+	})
+
+	t.Run("others see the request redacted and cannot decide", func(t *testing.T) {
+		f := newAppsFixture(t)
+		f.askToAddApp(t, "gmail")
+		for _, r := range f.listRequests(t, f.member) {
+			if !r.Redacted || r.CanDecide || r.Arguments != nil {
+				t.Fatalf("member sees %+v", r)
+			}
+		}
+	})
 }

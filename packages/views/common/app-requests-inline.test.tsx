@@ -199,4 +199,18 @@ describe("Deciding in place", () => {
     await user.click(await screen.findByRole("button", { name: "Decline" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Expired"));
   });
+
+  it("never reports success when applying the approval failed", async () => {
+    requests = [req({ source_comment_id: "root" })];
+    vi.mocked(api.approveAppRequest).mockImplementation(async () => {
+      requests = [req({ source_comment_id: "root", status: "failed", adds_app: false, error: "the app could not be added to the agent" })];
+      return requests[0]!;
+    });
+    const user = userEvent.setup();
+    renderWith(<IssueThreadAppRequests issueId="i1" rootId="root" />);
+    await user.click(await screen.findByRole("button", { name: "Add Google Calendar to Ops Assistant" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(await screen.findByText("Failed")).toBeVisible();
+  });
 });

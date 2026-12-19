@@ -141,8 +141,7 @@ interface ChatMessageListProps {
   annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
   /** The conversation's wakeups: dividers for wakeup turns, cards under the replies that made them. */
   wakeups?: ChatWakeup[];
-  /** Extra content under a persisted agent turn, such as the app requests its
-   * task made. Workspace surfaces fill it; the list itself stays agnostic. */
+  /** Workspace content under a persisted agent turn, e.g. its app requests. */
   renderTurnFooter?: (message: ChatMessage) => ReactNode;
 }
 
