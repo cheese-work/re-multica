@@ -468,7 +468,7 @@ SET status = $3,
     decided_by = $4,
     decided_at = now(),
     updated_at = now()
-WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
+WHERE id = $1 AND workspace_id = $2 AND status = 'pending' AND expires_at > now()
   AND (approver_user_id = $4 OR ($7::bool AND kind = 'connect' AND account_scope = 'team'))
 RETURNING id, workspace_id, kind, status, task_id, agent_id, issue_id, chat_session_id, approver_user_id, account_scope, toolkit_slug, tool_slug, action_class, arguments, summary, approved_arguments, result, error, reason, expires_at, reminded_at, decided_by, decided_at, created_at, updated_at
 `
@@ -484,7 +484,8 @@ type DecideAppActionRequestParams struct {
 }
 
 // Compare-and-set from pending: a second click, another device, or the expiry
-// sweep racing the decision finds no pending row and returns no rows.
+// sweep racing the decision finds no pending row and returns no rows. A request
+// past its deadline is not decidable even before the sweep marks it expired.
 func (q *Queries) DecideAppActionRequest(ctx context.Context, arg DecideAppActionRequestParams) (AppActionRequest, error) {
 	row := q.db.QueryRow(ctx, decideAppActionRequest,
 		arg.ID,
@@ -1125,6 +1126,46 @@ func (q *Queries) ListAppRequestInboxHolders(ctx context.Context, arg ListAppReq
 			return nil, err
 		}
 		items = append(items, recipient_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAppRequestSourceComments = `-- name: ListAppRequestSourceComments :many
+SELECT r.id AS request_id, t.trigger_comment_id AS comment_id
+FROM app_action_request r
+JOIN agent_task_queue t ON t.id = r.task_id
+JOIN comment c ON c.id = t.trigger_comment_id AND c.issue_id = r.issue_id
+WHERE r.workspace_id = $1 AND r.id = ANY($2::uuid[])
+`
+
+type ListAppRequestSourceCommentsParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	RequestIds  []pgtype.UUID `json:"request_ids"`
+}
+
+type ListAppRequestSourceCommentsRow struct {
+	RequestID pgtype.UUID `json:"request_id"`
+	CommentID pgtype.UUID `json:"comment_id"`
+}
+
+// The issue comment that started each requesting run, so the request renders
+// on it. Only a comment of the request's own issue counts.
+func (q *Queries) ListAppRequestSourceComments(ctx context.Context, arg ListAppRequestSourceCommentsParams) ([]ListAppRequestSourceCommentsRow, error) {
+	rows, err := q.db.Query(ctx, listAppRequestSourceComments, arg.WorkspaceID, arg.RequestIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAppRequestSourceCommentsRow{}
+	for rows.Next() {
+		var i ListAppRequestSourceCommentsRow
+		if err := rows.Scan(&i.RequestID, &i.CommentID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

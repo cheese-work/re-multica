@@ -171,6 +171,12 @@ type AppRequestResponse struct {
 	DecidedBy *string `json:"decided_by"`
 	DecidedAt *string `json:"decided_at"`
 	CreatedAt string  `json:"created_at"`
+
+	// TaskID is the requesting run and SourceCommentID the issue comment that
+	// started it. Clients place the card on that comment or on the chat message
+	// of the same task, and fall back to the composer when neither matches.
+	TaskID          *string `json:"task_id"`
+	SourceCommentID *string `json:"source_comment_id"`
 }
 
 func (h *Handler) appsReady(w http.ResponseWriter, r *http.Request) bool {
@@ -1318,7 +1324,7 @@ func syncAgentAppsFromAllowlist(ctx context.Context, q *db.Queries, agent db.Age
 func (h *Handler) requestResponse(req db.AppActionRequest, viewer pgtype.UUID, viewerIsAdmin bool) AppRequestResponse {
 	out := AppRequestResponse{
 		ID: uuidToString(req.ID), Kind: req.Kind, Status: req.Status, AgentID: uuidToString(req.AgentID),
-		IssueID: uuidToPtr(req.IssueID), ChatSessionID: uuidToPtr(req.ChatSessionID),
+		IssueID: uuidToPtr(req.IssueID), ChatSessionID: uuidToPtr(req.ChatSessionID), TaskID: uuidToPtr(req.TaskID),
 		ApproverUserID: uuidToString(req.ApproverUserID), AccountScope: req.AccountScope,
 		ToolkitSlug: req.ToolkitSlug, ToolSlug: req.ToolSlug, ActionClass: req.ActionClass, Summary: req.Summary,
 		Error: textToPtr(req.Error), Reason: textToPtr(req.Reason),
@@ -1433,7 +1439,39 @@ func (h *Handler) ListAppRequests(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, resp)
 	}
+	if err := h.attachSourceComments(ctx, workspaceID, out); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list requests")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"requests": out, "next_before": nextBefore})
+}
+
+// attachSourceComments sets, in one query, the issue comment each request's
+// run started from.
+func (h *Handler) attachSourceComments(ctx context.Context, workspaceID pgtype.UUID, out []AppRequestResponse) error {
+	ids := make([]pgtype.UUID, 0, len(out))
+	for _, resp := range out {
+		if resp.IssueID != nil && resp.TaskID != nil {
+			ids = append(ids, parseUUID(resp.ID))
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := h.Queries.ListAppRequestSourceComments(ctx, db.ListAppRequestSourceCommentsParams{WorkspaceID: workspaceID, RequestIds: ids})
+	if err != nil {
+		return err
+	}
+	source := make(map[string]string, len(rows))
+	for _, row := range rows {
+		source[uuidToString(row.RequestID)] = uuidToString(row.CommentID)
+	}
+	for i := range out {
+		if id, ok := source[out[i].ID]; ok {
+			out[i].SourceCommentID = &id
+		}
+	}
+	return nil
 }
 
 // pendingConnectAgentApps loads, once per agent, the apps of the agents behind
@@ -1471,6 +1509,8 @@ func writeDecisionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "only the person asked can decide")
 	case errors.Is(err, connectedapps.ErrNotPending):
 		writeError(w, http.StatusConflict, "request is no longer pending")
+	case errors.Is(err, connectedapps.ErrExpired):
+		writeError(w, http.StatusGone, "request expired")
 	case errors.Is(err, connectedapps.ErrAccountMissing):
 		writeError(w, http.StatusConflict, "connect the account first")
 	case errors.Is(err, connectedapps.ErrNoLongerAllowed):

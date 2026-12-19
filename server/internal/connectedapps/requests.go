@@ -402,6 +402,9 @@ func (s *Service) pendingForDecider(ctx context.Context, workspaceID, actorID, r
 	if req.Status != "pending" {
 		return db.AppActionRequest{}, false, ErrNotPending
 	}
+	if !req.ExpiresAt.Time.After(s.now()) {
+		return db.AppActionRequest{}, false, ErrExpired
+	}
 	return req, asAdmin, nil
 }
 

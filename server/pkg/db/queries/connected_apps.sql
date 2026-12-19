@@ -179,7 +179,8 @@ LIMIT 200;
 
 -- name: DecideAppActionRequest :one
 -- Compare-and-set from pending: a second click, another device, or the expiry
--- sweep racing the decision finds no pending row and returns no rows.
+-- sweep racing the decision finds no pending row and returns no rows. A request
+-- past its deadline is not decidable even before the sweep marks it expired.
 UPDATE app_action_request
 SET status = $3,
     approved_arguments = sqlc.narg('approved_arguments')::jsonb,
@@ -187,7 +188,7 @@ SET status = $3,
     decided_by = $4,
     decided_at = now(),
     updated_at = now()
-WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
+WHERE id = $1 AND workspace_id = $2 AND status = 'pending' AND expires_at > now()
   AND (approver_user_id = $4 OR (sqlc.arg('as_admin')::bool AND kind = 'connect' AND account_scope = 'team'))
 RETURNING *;
 
@@ -434,3 +435,12 @@ SELECT DISTINCT agent_id FROM agent_task_queue
 WHERE agent_id = ANY(sqlc.arg('agent_ids')::uuid[])
   AND originator_user_id = sqlc.arg('originator_user_id')
   AND status IN ('queued', 'dispatched', 'running');
+
+-- name: ListAppRequestSourceComments :many
+-- The issue comment that started each requesting run, so the request renders
+-- on it. Only a comment of the request's own issue counts.
+SELECT r.id AS request_id, t.trigger_comment_id AS comment_id
+FROM app_action_request r
+JOIN agent_task_queue t ON t.id = r.task_id
+JOIN comment c ON c.id = t.trigger_comment_id AND c.issue_id = r.issue_id
+WHERE r.workspace_id = $1 AND r.id = ANY(sqlc.arg('request_ids')::uuid[]);
