@@ -776,6 +776,34 @@ test("supplied null or malformed G4 snapshot fails closed instead of skipping G4
       assert.ok(parsed.g4.reasons.includes("g4_invalid_snapshot"));
     }
 
+    // Blank --snapshot "" or whitespace must exit non-zero (never skip G4)
+    for (const blankSnap of ["", "   "]) {
+      let blankCode = 0;
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            scriptPath,
+            "--bundle",
+            bundlePath,
+            "--snapshot",
+            blankSnap,
+            "--product-project",
+            "proj-prod",
+            "--non-product-project",
+            "proj-meta",
+            "--as-of",
+            "2026-12-19T18:00:00Z",
+            "--json",
+          ],
+          { encoding: "utf8", stdio: "pipe" },
+        );
+      } catch (err) {
+        blankCode = err.status;
+      }
+      assert.notEqual(blankCode, 0, `Expected non-zero exit for --snapshot ${JSON.stringify(blankSnap)}`);
+    }
+
     // Omitting --snapshot still runs intentional docs-only pass
     const docsOnly = JSON.parse(
       execFileSync(
@@ -859,6 +887,24 @@ test("G4 holds on missing-start run ending at or after captured_at and on future
   });
   assert.equal(resBeforeStart.verdict, "PASS");
   assert.equal(resBeforeStart.unmeasuredRuns, 0);
+
+  // Inverted/contradictory run starting 1 min after capture and ending at capture must HOLD
+  const snapInverted = makeSnapshot({
+    capturedAt: "2026-12-19T18:00:00Z",
+    issues,
+    runs: [
+      { id: "r1", issue_id: "iss-prod", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:01:00Z" },
+      { id: "r2", issue_id: "iss-meta", status: "completed", started_at: "2026-12-19T18:01:00Z", completed_at: "2026-12-19T18:00:00Z" },
+    ],
+  });
+  const resInverted = evaluateG4WorkMix(snapInverted, {
+    asOf: "2026-12-19T18:00:00Z",
+    productProjectIds: ["proj-prod"],
+    nonProductProjectIds: ["proj-meta"],
+  });
+  assert.equal(resInverted.verdict, "HOLD");
+  assert.equal(resInverted.unmeasuredRuns, 1);
+  assert.ok(resInverted.reasons.includes("g4_unmeasured_runs"));
 
   // Snapshot dated a day AFTER asOf must HOLD
   const snapFuture = makeSnapshot({

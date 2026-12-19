@@ -151,8 +151,8 @@ export function checkWeeklyFreeze(docs, opts = {}) {
 }
 
 const mayOverlap = (sMs, eMs, cMs, startMs, endMs) => {
-  if (cMs !== null && cMs >= endMs && (sMs === null || sMs >= endMs)) return false;
-  if (sMs !== null && eMs !== null && eMs < sMs) return Math.max(sMs, eMs) > startMs && Math.min(sMs, eMs) < endMs;
+  if (sMs !== null && eMs !== null && eMs < sMs) return true;
+  if (cMs !== null && cMs >= endMs && sMs === null && (eMs === null || eMs >= endMs)) return false;
   if (sMs === null && eMs !== null) return eMs > startMs;
   if (sMs !== null && eMs === null) return sMs < endMs;
   return true;
@@ -257,10 +257,11 @@ function parseCli(argv) {
     else if (a in VALUE_FLAGS || a in NUM_FLAGS || a in LIST_FLAGS) {
       if (i + 1 >= argv.length) throw new Error(`Missing value for ${a}`);
       const val = argv[++i];
+      if (val.trim() === "") throw new Error(`Empty value for ${a}`);
       if (a in VALUE_FLAGS) opts[VALUE_FLAGS[a]] = val;
       else if (a in NUM_FLAGS) {
         const [key, min, max] = NUM_FLAGS[a];
-        const n = val.trim() === "" ? Number.NaN : Number(val);
+        const n = Number(val);
         if (!isNum(n, min, max)) throw new Error(`Invalid numeric value for ${a}: "${val}"`);
         opts[key] = n;
       } else opts[LIST_FLAGS[a]].push(val);
