@@ -1,68 +1,86 @@
 #!/usr/bin/env node
 // Compares two regression-guard report directories built from the same
-// fixtures. Statement counts and mounted cards are exact, so any increase
-// fails. Timing and allocation ratios are advisory: they are flagged above the
-// thresholds but never fail, because shared machines move absolute clocks.
+// fixtures. Statement counts and mounted rows are exact, so any increase fails.
+// So does an incomplete report: a missing file, read or size, a skipped guard
+// or a run without samples cannot show that nothing regressed. Timing and
+// allocation ratios are advisory: they are flagged above the thresholds but
+// never fail, because shared machines move absolute clocks.
 // Usage: node scripts/perf/compare-reports.mjs <baseline-dir> <candidate-dir>
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const ADVISORY = { p95: 1.5, allocs: 1.2, boardWall: 1.5 };
+export const ADVISORY = { p95: 1.5, allocs: 1.2, wall: 1.5 };
+export const BACKEND_READS = ["board_list", "pull_request_summaries", "issue_detail", "issue_threads", "issue_timeline"];
+export const UI_VIEWS = ["board", "thread"];
+export const SIZES = [10, 1000];
 
 const ratio = (a, b) => (a > 0 ? b / a : 1);
 const fmt = (r) => `${r.toFixed(2)}x`;
+const median = (xs) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
 
-export function compareReports(base, cand) {
-  const rows = [];
-  const failures = [];
-  const key = (r) => `${r.scenario}@${r.issues}`;
-  const baseRuns = new Map(base.backend.runs.map((r) => [key(r), r]));
-  for (const c of cand.backend.runs) {
-    const b = baseRuns.get(key(c));
-    if (!b) {
-      rows.push([c.scenario, c.issues, `— → ${c.statements}`, "new", "", "", ""]);
+/** Reasons a report cannot be compared; empty when it is complete. */
+export function incomplete(name, report) {
+  const problems = [];
+  const backend = report?.backend;
+  if (!backend) return [`${name}: report.json missing`];
+  if (!(backend.samples > 1)) problems.push(`${name}: report.json has no timing samples (set MULTICA_PERF_REPORT_DIR)`);
+  for (const read of BACKEND_READS) {
+    for (const size of SIZES) {
+      const run = backend.runs?.find((r) => r.scenario === read && r.issues === size);
+      if (!run) problems.push(`${name}: ${read}@${size} missing`);
+      else if (run.samples_ns?.length !== backend.samples) problems.push(`${name}: ${read}@${size} has ${run.samples_ns?.length ?? 0} of ${backend.samples} samples`);
+      else if (!(run.statements > 0)) problems.push(`${name}: ${read}@${size} recorded no statements`);
+      else if (!run.statements_stable) problems.push(`${name}: ${read}@${size} statement count varied`);
+    }
+  }
+  for (const view of UI_VIEWS) {
+    const ui = report[view];
+    if (!ui) {
+      problems.push(`${name}: ${view}-report.json missing`);
       continue;
     }
-    const p95 = ratio(b.p95_ns, c.p95_ns);
-    const allocs = ratio(b.allocs_per_op, c.allocs_per_op);
-    const notes = [];
-    if (c.statements > b.statements) failures.push(`${key(c)}: statements ${b.statements} → ${c.statements}`);
-    if (p95 > ADVISORY.p95) notes.push("p95 advisory");
-    if (allocs > ADVISORY.allocs) notes.push("allocs advisory");
-    rows.push([
-      c.scenario,
-      c.issues,
-      `${b.statements} → ${c.statements}`,
-      fmt(ratio(b.p50_ns, c.p50_ns)),
-      fmt(p95),
-      fmt(allocs),
-      notes.join(", "),
-    ]);
+    for (const size of SIZES) {
+      const run = ui.runs?.find((r) => r.items === size);
+      if (!run) problems.push(`${name}: ${view}@${size} missing`);
+      else if (run.wallMs?.length !== ui.samples || !(ui.samples > 0)) problems.push(`${name}: ${view}@${size} has no samples`);
+    }
   }
-  const boardBase = new Map(base.board.runs.map((r) => [r.issues, r]));
-  for (const c of cand.board.runs) {
-    const b = boardBase.get(c.issues);
-    if (!b) continue;
-    const median = (xs) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
-    const wall = ratio(median(b.wallMs), median(c.wallMs));
-    if (c.mountedCards > b.mountedCards) failures.push(`board@${c.issues}: mounted cards ${b.mountedCards} → ${c.mountedCards}`);
-    rows.push([
-      "board_render",
-      c.issues,
-      `cards ${b.mountedCards} → ${c.mountedCards}`,
-      fmt(wall),
-      "",
-      "",
-      wall > ADVISORY.boardWall ? "wall advisory" : "",
-    ]);
+  return problems;
+}
+
+export function compareReports(base, cand) {
+  const failures = [...incomplete("baseline", base), ...incomplete("candidate", cand)];
+  const rows = [];
+  if (failures.length) return { rows, failures };
+  for (const read of BACKEND_READS) {
+    for (const size of SIZES) {
+      const b = base.backend.runs.find((r) => r.scenario === read && r.issues === size);
+      const c = cand.backend.runs.find((r) => r.scenario === read && r.issues === size);
+      const p95 = ratio(b.p95_ns, c.p95_ns);
+      const allocs = ratio(b.allocs_per_op, c.allocs_per_op);
+      const notes = [];
+      if (c.statements > b.statements) failures.push(`${read}@${size}: statements ${b.statements} → ${c.statements}`);
+      if (p95 > ADVISORY.p95) notes.push("p95 advisory");
+      if (allocs > ADVISORY.allocs) notes.push("allocs advisory");
+      rows.push([read, size, `${b.statements} → ${c.statements}`, fmt(ratio(b.p50_ns, c.p50_ns)), fmt(p95), fmt(allocs), notes.join(", ")]);
+    }
+  }
+  for (const view of UI_VIEWS) {
+    for (const size of SIZES) {
+      const b = base[view].runs.find((r) => r.items === size);
+      const c = cand[view].runs.find((r) => r.items === size);
+      const wall = ratio(median(b.wallMs), median(c.wallMs));
+      if (c.mounted > b.mounted) failures.push(`${view}@${size}: mounted ${b.mounted} → ${c.mounted}`);
+      rows.push([`${view}_render`, size, `mounted ${b.mounted} → ${c.mounted}`, fmt(wall), "", "", wall > ADVISORY.wall ? "wall advisory" : ""]);
+    }
   }
   return { rows, failures };
 }
 
 export function toMarkdown({ rows, failures }) {
   const lines = [
-    "| Read | Issues | Statements / cards | p50 | p95 | Allocs | Note |",
+    "| Read | Size | Statements / mounted | p50 | p95 | Allocs | Note |",
     "| --- | --- | --- | --- | --- | --- | --- |",
     ...rows.map((r) => `| ${r.join(" | ")} |`),
   ];
@@ -70,11 +88,9 @@ export function toMarkdown({ rows, failures }) {
   return lines.join("\n");
 }
 
-function load(dir) {
-  return {
-    backend: JSON.parse(readFileSync(join(dir, "report.json"), "utf8")),
-    board: JSON.parse(readFileSync(join(dir, "board-report.json"), "utf8")),
-  };
+export function loadReport(dir) {
+  const read = (file) => (existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), "utf8")) : undefined);
+  return { backend: read("report.json"), board: read("board-report.json"), thread: read("thread-report.json") };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -83,7 +99,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error("usage: compare-reports.mjs <baseline-dir> <candidate-dir>");
     process.exit(2);
   }
-  const result = compareReports(load(baseDir), load(candDir));
+  const result = compareReports(loadReport(baseDir), loadReport(candDir));
   console.log(toMarkdown(result));
   process.exit(result.failures.length ? 1 : 0);
 }

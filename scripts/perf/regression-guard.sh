@@ -7,10 +7,11 @@
 # Needs a disposable local PostgreSQL 17 (the URL must point at localhost) and
 # installed pnpm dependencies. It migrates the database, runs the backend guard
 # (statement counts per read must not grow with the workspace) and the board
-# render guard (mounted cards and commits must not grow with issues), and
-# writes report.json, board-report.json and timing.json to report-dir.
+# and thread render guards (mounted rows and commits must not grow with data),
+# and writes report.json, board-report.json, thread-report.json and
+# timing.json to report-dir.
 #
-# --inject applies scripts/perf/inject-*.patch, expects both guards to fail,
+# --inject applies each scripts/perf/inject-*.patch, expects its guard to fail,
 # and restores the files. It refuses to run when those files have local edits.
 set -euo pipefail
 
@@ -42,9 +43,9 @@ go_guard() {
   (cd server/internal/handler && MULTICA_PERF_GUARD=1 MULTICA_PERF_REPORT_DIR="$1" \
     "$work/handler.test" -test.run '^(TestPerfRegressionGuard|TestPerfGuardFailuresDetectsGrowth)$' -test.count=1 -test.v)
 }
-board_guard() {
+ui_guard() {
   (cd packages/views && MULTICA_PERF_GUARD=1 MULTICA_PERF_REPORT_DIR="$1" \
-    pnpm exec vitest run issues/components/board-view.perf.test.tsx)
+    pnpm exec vitest run issues/components/board-view.perf.test.tsx issues/components/comment-thread.perf.test.tsx)
 }
 
 start=$(now)
@@ -53,35 +54,50 @@ start=$(now)
 setup_done=$(now)
 
 if [ "$inject" = 1 ]; then
-  patches=(scripts/perf/inject-pr-summaries-n-plus-one.patch scripts/perf/inject-board-mount-all.patch)
-  files=(server/internal/handler/github.go packages/views/issues/components/board-column.tsx)
+  # guard:patch:file. Each patch is applied alone, so one miss cannot hide behind another.
+  cases=(
+    "go:inject-pr-summaries-n-plus-one.patch:server/internal/handler/github.go"
+    "board-view:inject-board-mount-all.patch:packages/views/issues/components/board-column.tsx"
+    "comment-thread:inject-thread-mount-all.patch:packages/views/issues/components/virtual-thread-row.tsx"
+  )
+  files=()
+  for c in "${cases[@]}"; do files+=("${c##*:}"); done
   if ! git diff --quiet -- "${files[@]}"; then
     echo "refusing to inject: ${files[*]} have local edits" >&2
     exit 2
   fi
   trap 'git checkout -- "${files[@]}"; rm -rf "$work"' EXIT
-  for p in "${patches[@]}"; do git apply "$p"; done
-  (cd server && go test -c -o "$work/handler.test" ./internal/handler)
   caught=0
-  go_guard "$work/inject" && echo "backend guard MISSED the injected N+1" >&2 || caught=$((caught + 1))
-  board_guard "$work/inject" && echo "board guard MISSED the injected mount-all" >&2 || caught=$((caught + 1))
-  echo "injected regressions caught: $caught/2"
-  [ "$caught" = 2 ]
+  for c in "${cases[@]}"; do
+    IFS=: read -r guard patch file <<<"$c"
+    git apply "scripts/perf/$patch"
+    if [ "$guard" = go ]; then
+      (cd server && go test -c -o "$work/handler.test" ./internal/handler)
+      go_guard "$work/inject" && missed=1 || missed=0
+    else
+      (cd packages/views && MULTICA_PERF_GUARD=1 pnpm exec vitest run "issues/components/$guard.perf.test.tsx") \
+        && missed=1 || missed=0
+    fi
+    git checkout -- "$file"
+    if [ "$missed" = 1 ]; then echo "MISSED: $patch" >&2; else caught=$((caught + 1)); echo "caught: $patch"; fi
+  done
+  echo "injected regressions caught: $caught/${#cases[@]}"
+  [ "$caught" = "${#cases[@]}" ]
   exit
 fi
 
 go_guard "$report"
 backend_done=$(now)
-board_guard "$report"
-board_done=$(now)
+ui_guard "$report"
+ui_done=$(now)
 
 cat >"$report/timing.json" <<EOF
 {
   "commit": "$(git rev-parse HEAD)",
   "setup_ms": $(ms "$start" "$setup_done"),
   "backend_ms": $(ms "$setup_done" "$backend_done"),
-  "board_ms": $(ms "$backend_done" "$board_done"),
-  "total_ms": $(ms "$start" "$board_done")
+  "ui_ms": $(ms "$backend_done" "$ui_done"),
+  "total_ms": $(ms "$start" "$ui_done")
 }
 EOF
 cat "$report/timing.json"
