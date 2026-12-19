@@ -35,6 +35,7 @@ type Compute struct {
 type Policy struct {
 	Workspace, Agent, Runtime, Revision string
 	Allowed                             map[Tier]Compute
+	Limits                              Limits
 	Servers                             map[string]Mode
 	Required                            []string
 }
@@ -46,8 +47,8 @@ type Selection struct {
 }
 
 type Server struct {
-	ID   string
-	Mode Mode
+	ID   string `json:"id"`
+	Mode Mode   `json:"mode"`
 }
 
 // Change describes one trusted preset layer. A nil Exact inherits, whereas
@@ -74,16 +75,10 @@ var (
 // immutable revision and its layers together after checking selection rights.
 // The result is descriptive only. Claim must revalidate the current policy.
 func Preview(p Policy, s Selection, base []Server, layers ...Change) (Result, error) {
-	if p.Workspace == "" || p.Agent == "" || p.Runtime == "" || p.Revision == "" ||
-		s.Workspace != p.Workspace || s.Agent != p.Agent || s.Runtime != p.Runtime ||
-		s.ExpectedPolicy != p.Revision || strings.TrimSpace(s.Revision) == "" {
+	if !p.permits(s) {
 		return Result{}, errSelection
 	}
-	c, ok := p.Allowed[s.Tier]
-	if !ok || (s.Tier != Eco && s.Tier != Balanced && s.Tier != Deep) ||
-		c.Revision != s.Revision || strings.TrimSpace(c.Model) == "" || strings.TrimSpace(c.Effort) == "" {
-		return Result{}, errSelection
-	}
+	c := p.Allowed[s.Tier]
 	current := make(map[string]Mode, len(base))
 	if err := p.apply(current, Change{Exact: base}); err != nil {
 		return Result{}, err
@@ -99,6 +94,18 @@ func Preview(p Policy, s Selection, base []Server, layers ...Change) (Result, er
 	}
 	sort.Slice(servers, func(i, j int) bool { return servers[i].ID < servers[j].ID })
 	return Result{Selection: s, Compute: c, Servers: servers}, nil
+}
+
+func (p Policy) permits(s Selection) bool {
+	c, ok := p.Allowed[s.Tier]
+	for _, id := range []string{p.Workspace, p.Agent, p.Runtime, p.Revision, c.Revision, c.Model, c.Effort} {
+		if id == "" || strings.TrimSpace(id) != id {
+			return false
+		}
+	}
+	return ok && (s.Tier == Eco || s.Tier == Balanced || s.Tier == Deep) &&
+		s.Workspace == p.Workspace && s.Agent == p.Agent && s.Runtime == p.Runtime &&
+		s.ExpectedPolicy == p.Revision && s.Revision == c.Revision
 }
 
 func (p Policy) apply(current map[string]Mode, layer Change) error {
