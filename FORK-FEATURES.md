@@ -45,7 +45,7 @@ merging or deployment.
 | S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
-| S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
+| S7 | Mirror linked PR reviews and comments as the linked member | delivered | public | #6 |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -99,9 +99,9 @@ merging or deployment.
 ### S7 · Mirror linked PR reviews and comments as the linked member
 
 - **Gap:** GitHub `pull_request_review`, `pull_request_review_comment` and `issue_comment` webhooks are acknowledged and then dropped. Reviews on a linked PR never reach the issue. Upstream already stores each user's GitHub identity.
-- **Reproduce:** Approve a linked PR on GitHub. The issue timeline does not change.
+- **Reproduce:** Approve a linked PR on GitHub. The issue timeline does not change. `server/internal/handler/github_feedback_test.go` replays the deliveries.
 - **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
-- **Rollback:** Revert. Comments that were already mirrored stay as normal comments. It needs an approved design before implementation.
+- **Rollback:** Revert. No schema changes. Mirrored comments stay as ordinary comments, with their `github` source marker unused.
 
 ## Classified, not carried
 
@@ -140,10 +140,10 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 1 | 8 | 23 | 34.8% | revisit |
-| PRs | Merged PR to this fork | 1 | 8 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 2 | 5 | gap | gap | gap |
-| Clusters | Feature area | 1 | 3 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 2 | 8 | 23 | 34.8% | revisit |
+| PRs | Merged PR to this fork | 2 | 8 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 4 | 5 | gap | gap | gap |
+| Clusters | Feature area | 2 | 3 | gap | gap | gap |
 
 - **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous

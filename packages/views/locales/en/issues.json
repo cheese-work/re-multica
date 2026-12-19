@@ -938,6 +938,14 @@
       "tooltip_title": "Posted via external MCP",
       "tooltip_client": "Client: {{client}}",
       "tooltip_view_log": "View MCP log"
+    },
+    "github_source": {
+      "approved": "Approved",
+      "changes_requested": "Changes requested",
+      "review_comment": "Review comment",
+      "pr_comment": "PR comment",
+      "external": "External",
+      "source": "GitHub · {{repo}} #{{number}}"
     }
   },
   "reply": {

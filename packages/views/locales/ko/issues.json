@@ -910,6 +910,14 @@
       "tooltip_title": "외부 MCP를 통해 작성됨",
       "tooltip_client": "클라이언트: {{client}}",
       "tooltip_view_log": "MCP 로그 보기"
+    },
+    "github_source": {
+      "approved": "승인됨",
+      "changes_requested": "변경 요청됨",
+      "review_comment": "리뷰 댓글",
+      "pr_comment": "PR 댓글",
+      "external": "외부",
+      "source": "GitHub · {{repo}} #{{number}}"
     }
   },
   "reply": {
