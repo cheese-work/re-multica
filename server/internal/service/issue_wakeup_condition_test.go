@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -867,6 +868,43 @@ func TestWakeupConditionPullRequestMergedCoversVCSProviders(t *testing.T) {
 	wakeTick(t, f, s, w.ID)
 	if wakeRuns(t, f, w.ID) != 1 {
 		t.Fatalf("merged VCS PR did not start exactly 1 run")
+	}
+}
+
+// A GitHub PR whose merge webhook was missed is healed to merged by the
+// snapshot refresh (ReconcileGitHubPRLifecycle); a merged rule then wakes on
+// the next tick, the same as after a webhook merge.
+func TestWakeupConditionPullRequestMergedAfterSnapshotHeal(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	ctx := context.Background()
+	gh := f.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": f.WorkspaceID, "installation_id": 1,
+		"repo_owner": "fixture", "repo_name": "wakeup-heal", "pr_number": 1, "head_sha": "abc123",
+		"title": "PR", "state": "open", "html_url": "https://example.test/pr/1",
+		"pr_created_at": "2026-01-01T00:00:00Z", "pr_updated_at": "2026-01-01T00:00:00Z",
+	})
+	f.Cleanup(t, "DELETE FROM issue_pull_request WHERE pull_request_id=$1", gh)
+	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, gh)
+	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Note the merge",
+		Condition: condition(t, map[string]any{"type": "pull_request", "event": "merged"})})
+	wakeTick(t, f, s, w.ID)
+	if n := wakeRuns(t, f, w.ID); n != 0 {
+		t.Fatalf("open PR started %d runs", n)
+	}
+	prID, err := util.ParseUUID(gh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := pgtype.Timestamptz{Time: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Valid: true}
+	n, err := f.q.ReconcileGitHubPRLifecycle(ctx, db.ReconcileGitHubPRLifecycleParams{
+		State: "merged", MergedAt: merged, ClosedAt: merged, PrUpdatedAt: merged, PrID: prID, HeadSha: "abc123",
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("heal: rows=%d err=%v", n, err)
+	}
+	wakeTick(t, f, s, w.ID)
+	if n := wakeRuns(t, f, w.ID); n != 1 {
+		t.Fatalf("healed merge started %d runs, want 1", n)
 	}
 }
 

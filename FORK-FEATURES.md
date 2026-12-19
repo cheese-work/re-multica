@@ -39,7 +39,7 @@ merging or deployment.
 | ID | Change | Status | Verdict | PR |
 | --- | --- | --- | --- | --- |
 | S0 | Fork ledger and its consistency check | delivered | public | #2 |
-| S1 | Reconcile PR lifecycle from the existing REST snapshot | planned | public | — |
+| S1 | Reconcile PR lifecycle from the existing REST snapshot | delivered | public | #3 |
 | S4a-1 | GitHub App check-run writer with a PR title rule | delivered | public | #4 |
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
 | S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
@@ -140,8 +140,8 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 2 | 8 | 23 | 34.8% | revisit |
-| PRs | Merged PR to this fork | 2 | 8 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 8 | 23 | 34.8% | revisit |
+| PRs | Merged PR to this fork | 3 | 8 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
 | Clusters | Feature area | 2 | 3 | gap | gap | gap |
 

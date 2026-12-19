@@ -623,7 +623,7 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		// Malformed key is operator-actionable; the pipeline stays disabled.
 		slog.Warn("github: PR snapshot pipeline disabled (invalid App private key)", "err", err)
 	}
-	h.PRRefresh = ghsnapshot.NewManager(ghClient, queries, txStarter, h.broadcastPRSnapshotApplied)
+	h.PRRefresh = h.newPRRefresh(ghClient)
 	h.GardenGuard = garden.NewFromEnv(ghClient)
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
 

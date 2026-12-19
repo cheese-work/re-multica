@@ -76,7 +76,8 @@ func (q *Queries) GetGitHubPRForRefresh(ctx context.Context, arg GetGitHubPRForR
 
 const getGitHubPRSnapshotForUpdate = `-- name: GetGitHubPRSnapshotForUpdate :one
 SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
-       api_mergeable, api_merge_state_status, checks_rollup_state
+       api_mergeable, api_merge_state_status, checks_rollup_state,
+       state, pr_updated_at
 FROM github_pull_request
 WHERE id = $1
 FOR NO KEY UPDATE
@@ -89,6 +90,8 @@ type GetGitHubPRSnapshotForUpdateRow struct {
 	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
 	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
 	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
+	State               string             `json:"state"`
+	PrUpdatedAt         pgtype.Timestamptz `json:"pr_updated_at"`
 }
 
 // Reads the stored snapshot inside the write transaction so an identical
@@ -105,6 +108,8 @@ func (q *Queries) GetGitHubPRSnapshotForUpdate(ctx context.Context, id pgtype.UU
 		&i.ApiMergeable,
 		&i.ApiMergeStateStatus,
 		&i.ChecksRollupState,
+		&i.State,
+		&i.PrUpdatedAt,
 	)
 	return i, err
 }
@@ -754,6 +759,48 @@ func (q *Queries) ListStaleUndecidedGitHubPRs(ctx context.Context, arg ListStale
 		return nil, err
 	}
 	return items, nil
+}
+
+const reconcileGitHubPRLifecycle = `-- name: ReconcileGitHubPRLifecycle :execrows
+UPDATE github_pull_request
+SET state         = $1,
+    merged_at     = $2,
+    closed_at     = $3,
+    pr_updated_at = $4,
+    updated_at    = now()
+WHERE id = $5
+  AND head_sha = $6
+  AND pr_updated_at < $4
+`
+
+type ReconcileGitHubPRLifecycleParams struct {
+	State       string             `json:"state"`
+	MergedAt    pgtype.Timestamptz `json:"merged_at"`
+	ClosedAt    pgtype.Timestamptz `json:"closed_at"`
+	PrUpdatedAt pgtype.Timestamptz `json:"pr_updated_at"`
+	PrID        pgtype.UUID        `json:"pr_id"`
+	HeadSha     string             `json:"head_sha"`
+}
+
+// Heals a missed pull_request webhook: the snapshot's PR read reports
+// a lifecycle (open / draft / closed / merged) newer than the stored one.
+// Guarded like UpsertGitHubPullRequest: only a strictly newer pr_updated_at is
+// written, so a stale read never rolls a webhook-written state back, and the
+// bumped pr_updated_at makes an older delayed delivery a no-op. The head guard
+// keeps the lifecycle tied to the head this snapshot was fetched for.
+func (q *Queries) ReconcileGitHubPRLifecycle(ctx context.Context, arg ReconcileGitHubPRLifecycleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reconcileGitHubPRLifecycle,
+		arg.State,
+		arg.MergedAt,
+		arg.ClosedAt,
+		arg.PrUpdatedAt,
+		arg.PrID,
+		arg.HeadSha,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const touchGitHubPRSnapshot = `-- name: TouchGitHubPRSnapshot :execrows
