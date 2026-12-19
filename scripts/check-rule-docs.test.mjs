@@ -590,3 +590,67 @@ test("live CLI mode invokes only read-only doc get and doc history and writes re
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("G4 holds when a completed run in the window lacks a run ID", () => {
+  const snap = makeSnapshot({
+    capturedAt: "2026-12-19T18:00:00Z",
+    issues: [{ id: "iss-prod", identifier: "P-1", project_id: "proj-prod" }],
+    runs: [
+      { id: "r1", issue_id: "iss-prod", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:01:00Z" },
+      // Missing run ID cannot be silently dropped into a 100% PASS
+      { issue_id: "", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:01:00Z" },
+    ],
+  });
+  const res = evaluateG4WorkMix(snap, {
+    asOf: "2026-12-19T18:00:00Z",
+    productProjectIds: ["proj-prod"],
+  });
+  assert.equal(res.verdict, "HOLD");
+  assert.ok(res.reasons.includes("g4_unmeasured_runs"));
+  assert.equal(res.unmeasuredRuns, 1);
+  assert.equal(res.unknownSeconds, 60);
+});
+
+test("duplicate rule guard catches short exact standing rules while allowing short boilerplate and references", () => {
+  const shortDup = [
+    makeDocEntry("readme", "- Never share credentials.\n- No action needed."),
+    makeDocEntry("craft", "- Never share credentials.\n- No action needed."),
+  ];
+  const res = checkDuplicateRules(shortDup);
+  assert.equal(res.violations.length, 1);
+  assert.equal(res.violations[0].code, "duplicate_standing_rule");
+  assert.equal(res.violations[0].kind, "exact");
+  assert.match(res.violations[0].first.text, /Never share credentials/);
+
+  const shortRefsOnly = [
+    makeDocEntry("readme", "- See [Craft](mention://doc/c).\n- No action needed.\n- Not applicable."),
+    makeDocEntry("craft", "- See [Craft](mention://doc/c).\n- No action needed.\n- Not applicable."),
+  ];
+  assert.deepEqual(checkDuplicateRules(shortRefsOnly).violations, []);
+});
+
+test("weekly freeze bounds batch window from the first edit rather than chaining consecutive gaps", () => {
+  const freezeStart = "2026-12-19T17:00:00Z";
+  const chained = [
+    makeDocEntry("readme", "doc a", {
+      version_count: 5,
+      updated_at: "2026-12-19T17:56:00Z",
+      fetched_at: "2026-12-19T18:00:00Z",
+      history: [
+        { doc_id: "doc-readme", number: 5, action: "edit", issue_id: "rc-162", created_at: "2026-12-19T17:56:00Z" },
+        { doc_id: "doc-readme", number: 4, action: "edit", issue_id: "rc-162", created_at: "2026-12-19T17:42:00Z" },
+        { doc_id: "doc-readme", number: 3, action: "edit", issue_id: "rc-162", created_at: "2026-12-19T17:28:00Z" },
+        { doc_id: "doc-readme", number: 2, action: "edit", issue_id: "rc-162", created_at: "2026-12-19T17:14:00Z" },
+        { doc_id: "doc-readme", number: 1, action: "edit", issue_id: "rc-162", created_at: "2026-12-19T17:00:00Z" },
+      ],
+    }),
+  ];
+  const res = checkWeeklyFreeze(chained, {
+    asOf: "2026-12-19T18:00:00Z",
+    freezeStart,
+    windowDays: 7,
+    batchWindowSeconds: 900,
+  });
+  assert.ok(res.batches.length >= 2);
+  assert.ok(res.violations.some((v) => v.code === "second_batch_in_window"));
+});

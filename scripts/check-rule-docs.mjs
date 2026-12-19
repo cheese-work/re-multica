@@ -12,8 +12,9 @@ const ACTIVE_STATUSES = new Set(["running", "in_progress", "claimed"]);
 const IDLE_STATUSES = new Set(["cancelled", "queued", "pending"]);
 const STOPWORDS = new Set(["a", "an", "and", "are", "as", "at", "be", "by", "each", "for", "from", "in", "is", "it", "its", "of", "on", "or", "per", "that", "the", "this", "to", "with"]);
 const POINTER_RE = /^(?:see|use|follow|refer to|check|details in|defined in|governed by|xem thêm|for [^,.]{1,50},\s*see)\b/i;
+const BOILERPLATE_RE = /^(?:no action needed|no further (?:action|setup) needed|not applicable|n\/a|tbd|none)\.?$/i;
 const STRICT_LIMIT_RE = /\b(?:must|never|cannot|forbid|cap|at most|at least)\b|<=|>=|%/i;
-const NORMATIVE_RE = /\b(?:must|never|cannot|forbid|require|requires|limit|limits|budget|keep|cap|allow|max|min|hold|protect|at most|at least)\b|<=|>=|%/i;
+const NORMATIVE_RE = /\b(?:must|never|cannot|forbid|require|requires|limit|limits|budget|keep|cap|allow|max|min|hold|protect|avoid|prove|do not|don't|no)\b|<=|>=|%/i;
 const ISSUE_OR_REV_RE = /\b(?:[A-Z]{2,10}-\d+|[rv]\d+)\b/g;
 
 export const countO200kTokens = (text) => encode(text, NO_SPECIAL).length;
@@ -53,14 +54,15 @@ function extractClauses(label, content) {
       if (!raw) continue;
       const norm = raw.normalize("NFKC").replace(/[*_`~]/g, "").replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/(\d),(\d{3})\b/g, "$1$2");
       const withoutRefs = norm.replace(ISSUE_OR_REV_RE, " ");
-      if (POINTER_RE.test(norm) && !/\b\d+(?:\.\d+)?%?\b/.test(withoutRefs) && !STRICT_LIMIT_RE.test(norm)) continue;
+      if (BOILERPLATE_RE.test(norm) || (POINTER_RE.test(norm) && !/\b\d+(?:\.\d+)?%?\b/.test(withoutRefs) && !STRICT_LIMIT_RE.test(norm))) continue;
       const tokens = (norm.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => !STOPWORDS.has(t));
-      if (tokens.length < 5) continue;
+      const hasNormative = NORMATIVE_RE.test(norm);
+      if (tokens.length < 5 && !(tokens.length >= 2 && hasNormative)) continue;
       clauses.push({
         doc: label, line: idx + 1, raw, key: tokens.join(" "), tokens, set: new Set(tokens),
         nums: new Set(withoutRefs.match(/\b\d+\b/g) ?? []),
         shingles: new Set(tokens.slice(0, -2).map((_, i) => `${tokens[i]} ${tokens[i + 1]} ${tokens[i + 2]}`)),
-        hasNormative: NORMATIVE_RE.test(norm),
+        hasNormative,
       });
     }
   }
@@ -141,15 +143,15 @@ export function checkWeeklyFreeze(docs, opts = {}) {
     const prev = batches.at(-1);
     const sameIssue = !prev || !prev.issueId || !rev.issue_id || prev.issueId === rev.issue_id;
     const item = { doc: rev.doc, number: rev.number, created_at: rev.created_at, issue_id: rev.issue_id };
-    if (prev && rev.ms - prev.lastMs <= batchWindowSeconds * 1000 && sameIssue) {
-      [prev.lastMs, prev.end] = [rev.ms, rev.created_at];
+    if (prev && rev.ms - prev.startMs <= batchWindowSeconds * 1000 && sameIssue) {
+      prev.end = rev.created_at;
       if (!prev.issueId && rev.issue_id) prev.issueId = rev.issue_id;
       prev.revisions.push(item);
-    } else batches.push({ start: rev.created_at, end: rev.created_at, lastMs: rev.ms, issueId: rev.issue_id, revisions: [item] });
+    } else batches.push({ start: rev.created_at, end: rev.created_at, startMs: rev.ms, issueId: rev.issue_id, revisions: [item] });
   }
   if (batches.length > maxBatches) violations.push({ code: "second_batch_in_window", actual: batches.length, limit: maxBatches, message: `${batches.length} edit batches across rule docs in rolling ${windowDays}d window (max ${maxBatches})` });
   return {
-    batches: batches.map(({ lastMs: _ignore, ...rest }) => rest),
+    batches: batches.map(({ startMs: _ignore, ...rest }) => rest),
     windowStart: new Date(freezeMs !== null ? Math.max(freezeMs, rollingStartMs) : rollingStartMs).toISOString(),
     windowEnd: new Date(asOfMs).toISOString(),
     violations,
@@ -175,12 +177,22 @@ export function evaluateG4WorkMix(snapshot, opts = {}) {
   let [productSeconds, metaSeconds, unknownSeconds, unmeasuredRuns, countedRuns] = [0, 0, 0, 0, 0];
 
   for (const r of snapshot.runs ?? []) {
-    if (!r?.id || seen.has(r.id)) continue;
-    seen.add(r.id);
-    const sMs = parseIsoMs(r.started_at);
-    let eMs = parseIsoMs(r.completed_at);
+    const hasId = typeof r?.id === "string" && r.id.trim().length > 0;
+    if (hasId && seen.has(r.id)) continue;
+    if (hasId) seen.add(r.id);
+    const sMs = parseIsoMs(r?.started_at);
+    let eMs = parseIsoMs(r?.completed_at);
+    if (sMs !== null && eMs === null && ACTIVE_STATUSES.has(r?.status)) eMs = Math.min(endMs, capturedMs);
+    if (!hasId) {
+      const overlap = sMs !== null && eMs !== null && eMs >= sMs ? Math.min(eMs, endMs) - Math.max(sMs, startMs) : null;
+      const refMs = eMs ?? sMs ?? parseIsoMs(r?.created_at);
+      if ((overlap !== null && overlap > 0) || (overlap === null && (refMs === null || (refMs >= startMs && refMs < endMs)))) {
+        unmeasuredRuns++;
+        if (overlap > 0) unknownSeconds += overlap / 1000;
+      }
+      continue;
+    }
     if (sMs === null && IDLE_STATUSES.has(r.status)) continue;
-    if (sMs !== null && eMs === null && ACTIVE_STATUSES.has(r.status)) eMs = Math.min(endMs, capturedMs);
     if (sMs === null || eMs === null || eMs < sMs) {
       const refMs = eMs ?? sMs ?? parseIsoMs(r.created_at);
       if (refMs === null || (refMs >= startMs && refMs < endMs)) unmeasuredRuns++;
