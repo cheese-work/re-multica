@@ -67,7 +67,7 @@ func parseGitHubFeedback(event string, p *ghFeedbackPayload) (kind string, pr in
 	default:
 		return "", 0, "", nil
 	}
-	if item.ID <= 0 || pr <= 0 || item.User.Login == "" || strings.ContainsAny(item.User.Login, " \t\r\n") || strings.EqualFold(item.User.Type, "Bot") {
+	if item.ID <= 0 || pr <= 0 || item.User.Login == "" || strings.ContainsAny(item.User.Login, " \t\r\n\x00") || strings.EqualFold(item.User.Type, "Bot") {
 		return "", 0, "", nil
 	}
 	return kind, pr, anchor + strconv.FormatInt(item.ID, 10), item
@@ -89,17 +89,18 @@ func (h *Handler) handleGitHubFeedbackEvent(ctx context.Context, event string, b
 		slog.Warn("github: lookup installation failed", "err", err)
 		return
 	}
-	// GitHub's time orders late deliveries. Mention links must not notify anyone.
-	at := parseGHTime(coalesce(item.SubmittedAt, item.CreatedAt))
-	content := fieldlimit.TruncateCommentContent(util.MentionRe.ReplaceAllString(item.Body, "@$1"))
+	at := parseGHTime(coalesce(item.SubmittedAt, item.CreatedAt)) // GitHub's time orders late deliveries
+	content := sanitizeNullBytes(item.Body)
+	for prev := ""; prev != content; { // neutralize mention links, nested ones one layer per pass
+		prev, content = content, util.MentionRe.ReplaceAllString(content, "@$1")
+	}
+	content = fieldlimit.TruncateCommentContent(content)
 	for _, inst := range insts {
 		ws, err := h.Queries.GetWorkspace(ctx, inst.WorkspaceID)
 		if err != nil || !githubFeaturesEnabled(ws) {
 			continue
 		}
-		pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
-			WorkspaceID: ws.ID, RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: number,
-		})
+		pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: ws.ID, RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: number})
 		if err != nil || pr.InstallationID != p.Installation.ID {
 			continue
 		}
@@ -107,12 +108,10 @@ func (h *Handler) handleGitHubFeedbackEvent(ctx context.Context, event string, b
 		if err != nil || len(issueIDs) == 0 {
 			continue
 		}
-		// A member only if exactly one member of THIS workspace verified the account.
-		authorType, authorID, matches := "system", pgtype.UUID{Valid: true}, int64(0)
-		var memberID pgtype.UUID
-		if err := h.DB.QueryRow(ctx, `SELECT count(*), (array_agg(u.id))[1] FROM member m JOIN "user" u ON u.id = m.user_id
-			WHERE m.workspace_id = $1 AND u.github_user_id = $2 AND u.deleted_at IS NULL`,
-			ws.ID, item.User.ID).Scan(&matches, &memberID); err == nil && matches == 1 && item.User.ID > 0 {
+		authorType, authorID := "system", pgtype.UUID{Valid: true}
+		var memberID pgtype.UUID // set only when exactly one member of THIS workspace verified the account
+		if err := h.DB.QueryRow(ctx, `SELECT CASE WHEN count(*) = 1 THEN (array_agg(u.id))[1] END FROM member m JOIN "user" u ON u.id = m.user_id
+			WHERE m.workspace_id = $1 AND u.github_user_id = $2 AND $2 > 0 AND u.deleted_at IS NULL`, ws.ID, item.User.ID).Scan(&memberID); err == nil && memberID.Valid {
 			authorType, authorID = "member", memberID
 		}
 		label := kind + " " + item.User.Login + " " + strings.TrimRight(pr.HtmlUrl, "/") + "#" + anchor
@@ -128,8 +127,7 @@ func (h *Handler) handleGitHubFeedbackEvent(ctx context.Context, event string, b
 	}
 }
 
-// createGitHubFeedbackComment writes once per issue and item, dated at GitHub's
-// time but never after now, and skips the trigger pipeline so no agent starts.
+// createGitHubFeedbackComment writes once per issue and item at GitHub's time (capped at now), skipping triggers.
 func (h *Handler) createGitHubFeedbackComment(ctx context.Context, anchor string, at pgtype.Timestamptz, params db.CreateCommentParams) error {
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: params.IssueID, WorkspaceID: params.WorkspaceID})
 	if err != nil {
@@ -153,12 +151,10 @@ func (h *Handler) createGitHubFeedbackComment(ctx context.Context, anchor string
 	if err != nil {
 		return err
 	}
-	c := created.Comment()
-	if at.Valid {
-		if err := tx.QueryRow(ctx, `UPDATE comment SET created_at = LEAST($2, created_at), updated_at = LEAST($2, created_at)
-			WHERE id = $1 RETURNING created_at, updated_at`, c.ID, at).Scan(&c.CreatedAt, &c.UpdatedAt); err != nil {
-			return err
-		}
+	c := created.Comment() // LEAST ignores a NULL time, so a missing GitHub time keeps now
+	if err := tx.QueryRow(ctx, `UPDATE comment SET created_at = LEAST($2, created_at), updated_at = LEAST($2, created_at)
+		WHERE id = $1 RETURNING created_at, updated_at`, c.ID, at).Scan(&c.CreatedAt, &c.UpdatedAt); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err

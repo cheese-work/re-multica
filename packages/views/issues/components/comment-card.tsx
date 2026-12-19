@@ -74,7 +74,7 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
-import { GitHubFeedbackLine, githubFeedbackOf } from "./comment-github-feedback";
+import { externalGitHubName, GitHubFeedbackLine, githubFeedbackOf } from "./comment-github-feedback";
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
@@ -1427,7 +1427,7 @@ function CommentCardImpl({
     issueId,
     draftKey: threadDraftKey,
     sources: [entry, ...replies].filter((e) => e.type === "comment" && !isDeletedComment(e))
-      .map((e) => ({ id: e.id, name: e.actor_name || getActorName(e.actor_type, e.actor_id), revision: e.revision })),
+      .map((e) => ({ id: e.id, name: externalGitHubName(e) ?? (e.actor_name || getActorName(e.actor_type, e.actor_id)), revision: e.revision })),
     enabled: !!currentUserId,
     onOpen: () => { if (replyFolded) onResolvedExpandChange?.(entry.id, true); },
     onRevealCollapsed: (commentId) => expandBody(commentId, { instant: true }),
@@ -1591,8 +1591,8 @@ function CommentCardImpl({
   const repliedToIds = new Set(allNestedReplies.map((reply) => reply.parent_id));
   const deleted = isDeletedComment(entry);
   const github = githubFeedbackOf(entry);
-  // A GitHub author with no verified member here is shown by login, never as a person.
-  const externalAuthor = github !== null && entry.actor_type === "system";
+  const externalName = externalGitHubName(entry); // shown by login, never as a person
+  const authorName = externalName ?? (entry.actor_name || getActorName(entry.actor_type, entry.actor_id));
   const contentPreview = (entry.content ?? "").replace(/\n/g, " ").slice(0, 80);
   const reactions = entry.reactions ?? [];
 
@@ -1726,19 +1726,19 @@ function CommentCardImpl({
               ) : (
                 <>
                   <ActorAvatar
-                    actorType={externalAuthor ? "member" : entry.actor_type}
+                    actorType={externalName ? "member" : entry.actor_type}
                     actorId={entry.actor_id}
-                    name={externalAuthor ? github.login : entry.actor_name}
-                    avatarUrl={externalAuthor ? null : entry.actor_avatar_url}
+                    name={externalName?.slice(1) ?? entry.actor_name}
+                    avatarUrl={externalName ? null : entry.actor_avatar_url}
                     profileRequiresDirectoryEntry
                     size="md"
-                    enableHoverCard={!externalAuthor}
+                    enableHoverCard={!externalName}
                     showStatusDot
                   />
                   <span className="shrink-0 cursor-pointer text-body font-medium">
-                    {externalAuthor ? `@${github.login}` : entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
+                    {authorName}
                   </span>
-                  {github && <span className="min-w-0 truncate text-label text-muted-foreground">{externalAuthor ? t(($) => $.comment.github_source.external) : `@${github.login}`}</span>}
+                  {github && <span className="min-w-0 truncate text-label text-muted-foreground">{externalName ? t(($) => $.comment.github_source.external) : `@${github.login}`}</span>}
                   <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
                   {isPendingEntry ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
@@ -1967,7 +1967,7 @@ function CommentCardImpl({
                   className="pl-8 max-md:pl-0"
                 >
                   <div tabIndex={currentUserId ? 0 : undefined} role="group"
-                    aria-label={t(($) => $.reply.annotations.source_label, { name: entry.actor_name || getActorName(entry.actor_type, entry.actor_id) })}
+                    aria-label={t(($) => $.reply.annotations.source_label, { name: authorName })}
                     data-comment-content={entry.id} data-find-unit={entry.id} className="text-body leading-relaxed text-foreground">
                     <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />
                   </div>

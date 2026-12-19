@@ -353,4 +353,10 @@ func TestGitHubFeedback_NestedMentionsAndNULFromMember(t *testing.T) {
 	if util.MentionRe.MatchString(got[0].Content) || strings.Contains(got[0].Content, "\x00") {
 		t.Errorf("content still carries a live mention or NUL: %q", got[0].Content)
 	}
+
+	// An approval with no text still shows up, as an empty body under its badge.
+	fireFeedbackWebhook(t, secret, "pull_request_review", reviewPayload(installationID, repo, 3, base+11, "approved", "", ghUser(base+1, "nia-c", "User")))
+	if got = mirroredFeedbackForTest(t, issue.ID); len(got) != 2 || got[1].Content != "" || !strings.HasPrefix(got[1].Label, "approved nia-c ") {
+		t.Errorf("empty approval: %+v", got)
+	}
 }

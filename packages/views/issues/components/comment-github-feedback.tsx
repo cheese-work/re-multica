@@ -21,7 +21,12 @@ export function githubFeedbackOf(entry: Pick<TimelineEntry, "actor_source" | "ac
   return { kind: kind as GitHubFeedback["kind"], login, url, repo: match[1] ?? "", number: match[2] ?? "" };
 }
 
-/** Kind badge and a link to the review or comment on GitHub. */
+/** "@login" for a mirrored author with no verified member in this workspace, else null. */
+export function externalGitHubName(entry: Pick<TimelineEntry, "actor_type" | "actor_source" | "actor_source_label">): string | null {
+  const login = entry.actor_type === "system" ? githubFeedbackOf(entry)?.login : undefined;
+  return login ? `@${login}` : null;
+}
+
 export function GitHubFeedbackLine({ feedback, className }: { feedback: GitHubFeedback; className?: string }) {
   const { t } = useT("issues");
   return (
