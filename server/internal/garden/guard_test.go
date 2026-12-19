@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -400,5 +401,40 @@ func TestGuard_ConcurrentSamePRRaceSafe(t *testing.T) {
 	wg.Wait()
 	if c.writeCount() != 1 {
 		t.Fatalf("concurrent duplicate/stale events wrote %d times, want exactly 1", c.writeCount())
+	}
+}
+
+// TestNewFromEnv_OptIn verifies the guard is off unless MULTICA_GARDEN_GUARD_ENABLED
+// is explicitly true, so a deployment never posts checks it did not ask for.
+func TestNewFromEnv_OptIn(t *testing.T) {
+	const key = "MULTICA_GARDEN_GUARD_ENABLED"
+	ev := func(title string) PullRequestEvent {
+		return PullRequestEvent{Action: "edited", InstallationID: 5, RepoOwner: "acme", RepoName: "widget", PRNumber: 7, Title: title, HeadSHA: "sha7"}
+	}
+	for _, v := range []string{"<unset>", "", "false", "0", "no", "off", "enabled", "yes please"} {
+		c := newFakeClient()
+		c.setPR(5, "acme", "widget", 7, ghsnapshot.PullRequestHead{Title: "wip", HeadSHA: "sha7", State: "open"})
+		t.Setenv(key, v)
+		if v == "<unset>" {
+			os.Unsetenv(key)
+		}
+		g := NewFromEnv(c)
+		if out, err := g.HandlePullRequest(context.Background(), ev("wip")); g.Enabled() || err != nil || out != OutcomeSkippedDisabled || c.writeCount() != 0 {
+			t.Fatalf("%s=%q: enabled=%v out=%q err=%v writes=%d, want disabled with 0 writes", key, v, g.Enabled(), out, err, c.writeCount())
+		}
+	}
+	for _, v := range []string{"true", "1", " TRUE "} {
+		c := newFakeClient()
+		t.Setenv(key, v)
+		g := NewFromEnv(c)
+		c.setPR(5, "acme", "widget", 7, ghsnapshot.PullRequestHead{Title: "wip", HeadSHA: "sha7", State: "open"})
+		if out, err := g.HandlePullRequest(context.Background(), ev("wip")); err != nil || out != OutcomeWritten || c.writes[0].req.Conclusion != "failure" {
+			t.Fatalf("%s=%q bad title: out=%q err=%v writes=%+v", key, v, out, err, c.writes)
+		}
+		c.setPR(5, "acme", "widget", 7, ghsnapshot.PullRequestHead{Title: "feat: fix (APP-7) [squash]", HeadSHA: "sha7", State: "open"})
+		if out, err := g.HandlePullRequest(context.Background(), ev("feat: fix (APP-7) [squash]")); err != nil || out != OutcomeWritten || c.writeCount() != 2 ||
+			c.writes[1].req.Conclusion != "success" || c.writes[1].checkRunID != c.writes[0].checkRunID {
+			t.Fatalf("%s=%q corrected title: out=%q err=%v writes=%+v", key, v, out, err, c.writes)
+		}
 	}
 }

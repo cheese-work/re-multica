@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -237,7 +238,27 @@ func TestWebhook_PullRequest_GardenGuardLifecycle(t *testing.T) {
 		t.Fatalf("disabled workspace PR mirror missing: pr=%+v err=%v", prDis, err)
 	}
 
-	// 3. Enabled workspace: PR #107 opened without [squash]/[merge] -> POST check run #1 (failure).
+	// 2b. Default deployment (MULTICA_GARDEN_GUARD_ENABLED unset) mirrors the PR
+	// in an eligible workspace but writes no check run: the guard is opt-in.
+	t.Setenv("MULTICA_GARDEN_GUARD_ENABLED", "")
+	os.Unsetenv("MULTICA_GARDEN_GUARD_ENABLED")
+	testHandler.GardenGuard = garden.NewFromEnv(client)
+	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
+		Title: "wip: default off", HeadSHA: "sha-off", State: "open",
+	})
+	send("del-default-off", "opened", installationID, "wip: default off", "sha-off", "2026-12-18T15:00:45Z")
+	if client.count() != 0 {
+		t.Fatalf("guard without opt-in wrote %d check runs, want 0", client.count())
+	}
+	if prOff, err := testHandler.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID), RepoOwner: "acme", RepoName: "widget", PrNumber: 107,
+	}); err != nil || prOff.HeadSha != "sha-off" {
+		t.Fatalf("default-off guard broke PR mirroring: pr=%+v err=%v", prOff, err)
+	}
+
+	// 3. Explicit opt-in. PR #107 opened without [squash]/[merge] -> POST check run #1 (failure).
+	t.Setenv("MULTICA_GARDEN_GUARD_ENABLED", "true")
+	testHandler.GardenGuard = garden.NewFromEnv(client)
 	client.setPR(installationID, "acme", "widget", 107, ghsnapshot.PullRequestHead{
 		Title: "feat(layers): expand tree (APP-58)", HeadSHA: "sha1", State: "open",
 	})
