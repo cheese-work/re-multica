@@ -70,8 +70,7 @@ var (
 	// have adds the app, and the approver may not edit the agent or the
 	// catalog no longer allows the app. The request is withdrawn.
 	ErrCannotAddApp = errors.New("connectedapps: the approver cannot add apps to this agent")
-	// ErrExpired: the request passed its deadline. The expiry sweep resumes
-	// the agent; nobody may decide it any more.
+	// ErrExpired: past its deadline; only the expiry sweep settles it.
 	ErrExpired = errors.New("connectedapps: request expired")
 )
 

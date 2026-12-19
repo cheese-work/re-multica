@@ -484,8 +484,7 @@ type DecideAppActionRequestParams struct {
 }
 
 // Compare-and-set from pending: a second click, another device, or the expiry
-// sweep racing the decision finds no pending row and returns no rows. A request
-// past its deadline is not decidable even before the sweep marks it expired.
+// sweep racing the decision finds no pending row and returns no rows.
 func (q *Queries) DecideAppActionRequest(ctx context.Context, arg DecideAppActionRequestParams) (AppActionRequest, error) {
 	row := q.db.QueryRow(ctx, decideAppActionRequest,
 		arg.ID,

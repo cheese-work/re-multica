@@ -246,3 +246,38 @@ func TestConnectedApps_DecisionRefusals(t *testing.T) {
 		}
 	})
 }
+
+// A connect-only request left pending after its app was removed from the
+// agent cannot add the app back, by a stale click or by the connect callback.
+func TestConnectedApps_StaleConnectCannotReaddApp(t *testing.T) {
+	for _, via := range []string{"click", "callback"} {
+		t.Run(via, func(t *testing.T) {
+			f := newAppsFixture(t)
+			dbfx.Exec(t, `INSERT INTO agent_app (workspace_id, agent_id, toolkit_slug, account_scope, level) VALUES ($1, $2, 'notion', 'personal', 'write')`, testWorkspaceID, f.agentID)
+			id := f.askToAddApp(t, "notion")
+			if id == "" {
+				t.Fatal("no connect request was created")
+			}
+			dbfx.Exec(t, `DELETE FROM agent_app WHERE agent_id=$1 AND toolkit_slug='notion'`, f.agentID)
+			account := fmt.Sprintf("ca_notion_%d", testSeq.Add(1))
+			if _, err := testHandler.Queries.UpsertUserComposioConnection(context.Background(), db.UpsertUserComposioConnectionParams{
+				UserID: parseUUID(testUserID), ToolkitSlug: "notion", AuthConfigID: "ac_notion", ConnectedAccountID: account, ComposioUserID: testUserID,
+			}); err != nil {
+				t.Fatalf("connect notion: %v", err)
+			}
+			t.Cleanup(func() { dbfx.Exec(t, `DELETE FROM user_composio_connection WHERE connected_account_id=$1`, account) })
+
+			if via == "click" {
+				f.decide(t, testUserID, id, "approve").Want(http.StatusForbidden)
+			} else {
+				f.h.ConnectedApps.ResolveConnectRequests(context.Background(), parseUUID(testWorkspaceID), parseUUID(testUserID), "notion")
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_app WHERE agent_id=$1 AND toolkit_slug='notion'`, f.agentID); n != 0 {
+				t.Fatalf("stale connect request re-added the app (%d rows)", n)
+			}
+			if got := f.requestStatus(t, id); got != "cancelled" {
+				t.Fatalf("status = %s, want cancelled", got)
+			}
+		})
+	}
+}

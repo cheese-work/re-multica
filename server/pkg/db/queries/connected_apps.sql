@@ -179,8 +179,7 @@ LIMIT 200;
 
 -- name: DecideAppActionRequest :one
 -- Compare-and-set from pending: a second click, another device, or the expiry
--- sweep racing the decision finds no pending row and returns no rows. A request
--- past its deadline is not decidable even before the sweep marks it expired.
+-- sweep racing the decision finds no pending row and returns no rows.
 UPDATE app_action_request
 SET status = $3,
     approved_arguments = sqlc.narg('approved_arguments')::jsonb,

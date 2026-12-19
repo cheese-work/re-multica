@@ -171,8 +171,7 @@ type AppRequestResponse struct {
 	DecidedBy *string `json:"decided_by"`
 	DecidedAt *string `json:"decided_at"`
 	CreatedAt string  `json:"created_at"`
-	// The requesting run and the comment of its issue that started it; clients
-	// place the card there and otherwise fall back to the composer.
+	// The requesting run and the comment of its own issue that started it.
 	TaskID          *string `json:"task_id"`
 	SourceCommentID *string `json:"source_comment_id"`
 }
@@ -1433,7 +1432,7 @@ func (h *Handler) ListAppRequests(w http.ResponseWriter, r *http.Request) {
 	for _, row := range pending {
 		resp := h.requestResponse(row, member.UserID, isAdmin)
 		if slugs, ok := agentSlugs[row.AgentID]; ok {
-			resp.AddsApp = !slugs[connectedapps.NormalizeSlug(row.ToolkitSlug)]
+			resp.AddsApp = !slugs[connectedapps.NormalizeSlug(row.ToolkitSlug)] && connectedapps.AsksToAddApp(row)
 		}
 		out = append(out, resp)
 	}

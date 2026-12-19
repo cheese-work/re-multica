@@ -89,6 +89,12 @@ func (s *Service) createRequest(ctx context.Context, rn *run, kind string, app d
 	return req, nil
 }
 
+// AsksToAddApp reports a request raised for an app the agent lacked; only it may add the app.
+func AsksToAddApp(req db.AppActionRequest) bool {
+	var args map[string]any
+	return json.Unmarshal(req.Arguments, &args) == nil && args["add_app"] == true
+}
+
 // isTeamConnect reports a request for the workspace's team account. Any
 // admin may answer it, not only its approver, who is the person waiting.
 func isTeamConnect(req db.AppActionRequest) bool {
@@ -192,7 +198,7 @@ func (s *Service) approve(ctx context.Context, workspaceID, actorID, requestID p
 	addsApp := false
 	if req.Kind == KindConnect {
 		if _, has := s.agentApp(ctx, req.AgentID, req.ToolkitSlug); req.TaskID.Valid && !has {
-			if req.AccountScope != ScopePersonal || !s.mayManage(ctx, req.WorkspaceID, req.AgentID, actorID) ||
+			if !AsksToAddApp(req) || req.AccountScope != ScopePersonal || !s.mayManage(ctx, req.WorkspaceID, req.AgentID, actorID) ||
 				!s.Catalog(ctx, workspaceID).Allows(req.ToolkitSlug) {
 				s.withdraw(ctx, req)
 				return db.AppActionRequest{}, ErrCannotAddApp

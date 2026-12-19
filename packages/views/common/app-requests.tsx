@@ -93,8 +93,7 @@ function useIssueRequests(issueId: string) {
 
 const NO_REQUESTS: AppRequest[] = [];
 const NO_ENTRIES: TimelineEntry[] = [];
-// Every thread on the page reads the same anchoring, so it is computed once
-// per (requests, timeline) pair rather than once per mounted thread.
+// Computed once per (requests, timeline) pair, not once per mounted thread.
 const anchored = new WeakMap<AppRequest[], WeakMap<TimelineEntry[], { request: AppRequest; thread?: string }[]>>();
 
 function anchorIssueRequests(requests: AppRequest[], timeline: TimelineEntry[]) {
@@ -391,7 +390,6 @@ function AppRequestCard({
   const agent = getActorName("agent", request.agent_id);
   const approver = getActorName("member", request.approver_user_id);
   const pending = request.status === "pending";
-  // Past its deadline the server refuses a decision even before the sweep.
   const open = pending && Date.parse(request.expires_at) > Date.now();
   const isConnect = request.kind === "connect";
   const team = isTeamConnect(request);

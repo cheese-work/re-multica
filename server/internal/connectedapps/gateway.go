@@ -672,7 +672,7 @@ func (s *Service) requestNewApp(ctx context.Context, rn *run, slug, summary stri
 			"Do not retry; say so in your reply and end your turn.", appLabel(slug)), true)
 	}
 	app := db.AgentApp{ToolkitSlug: slug, AccountScope: ScopePersonal}
-	req, err := s.createRequest(ctx, rn, KindConnect, app, "", "", map[string]any{}, summary)
+	req, err := s.createRequest(ctx, rn, KindConnect, app, "", "", map[string]any{"add_app": true}, summary)
 	if err != nil {
 		return textResult("could not send the request", true)
 	}
