@@ -40,7 +40,7 @@ merging or deployment.
 | --- | --- | --- | --- | --- |
 | S0 | Fork ledger and its consistency check | delivered | public | #2 |
 | S1 | Reconcile PR lifecycle from the existing REST snapshot | planned | public | — |
-| S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
+| S4a-1 | GitHub App check-run writer with a PR title rule | delivered | public | #4 |
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
 | S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
@@ -66,7 +66,7 @@ merging or deployment.
 - **Gap:** The server only reads check runs, and has no check-run write. The webhook handler ignores every event except installation, `pull_request` and CI refresh triggers. Native plugins receive issue events and schedules, but no PR events. So the only way to enforce a title rule is a workflow file in every repository.
 - **Reproduce:** On a connected repository, open a PR whose title breaks the workspace rule. No check run appears.
 - **Retire when:** Upstream posts check runs, or a native plugin can receive PR webhooks and post a check.
-- **Rollback:** First remove the check from any ruleset that requires it, so open PRs are not blocked. Then revert. The App's `checks:write` permission is an owner decision that is recorded on the tracking issue.
+- **Rollback:** The check is opt-in: it posts only when `MULTICA_GARDEN_GUARD_ENABLED` is `true` or `1`. First remove the check from any ruleset that requires it, so open PRs are not blocked. Then unset the variable, or revert. The App's `checks:write` permission is an owner decision that is recorded on the tracking issue.
 
 ### S4a-2 · Merge-base production-line budget check
 
@@ -140,10 +140,10 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 1 | 8 | 23 | 34.8% | revisit |
-| PRs | Merged PR to this fork | 1 | 8 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 2 | 5 | gap | gap | gap |
-| Clusters | Feature area | 1 | 3 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 2 | 8 | 23 | 34.8% | revisit |
+| PRs | Merged PR to this fork | 2 | 8 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
+| Clusters | Feature area | 2 | 3 | gap | gap | gap |
 
 - **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous

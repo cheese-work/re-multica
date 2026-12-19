@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/garden"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -1665,8 +1666,21 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	// writes, and treat that verdict as authoritative for the whole delivery.
 	// See prLinkPolicy.
 	linkPolicy := h.resolvePRLinkPolicy(ctx, insts, &p)
+	eligible := false
 	for _, inst := range insts {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
+		if !eligible && h.GardenGuard.Enabled() {
+			ws, err := h.Queries.GetWorkspace(ctx, inst.WorkspaceID)
+			eligible = err == nil && githubFeaturesEnabled(ws)
+		}
+	}
+	if eligible {
+		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		ev := garden.PullRequestEvent{Action: p.Action, InstallationID: p.Installation.ID, RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PRNumber: p.PullRequest.Number, Title: p.PullRequest.Title, HeadSHA: p.PullRequest.Head.SHA, AuthorLogin: p.PullRequest.User.Login}
+		if outcome, err := h.GardenGuard.HandlePullRequest(writeCtx, ev); err != nil {
+			slog.Warn("github: garden guard check run failed", "outcome", outcome, "installation_id", p.Installation.ID, "repo", p.Repository.Owner.Login+"/"+p.Repository.Name, "pr_number", p.PullRequest.Number, "err", err)
+		}
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
 	// authoritative CI + mergeability snapshot for that head, gated on the PR
