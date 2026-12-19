@@ -60,7 +60,7 @@ vi.mock("./use-chat-resize", () => ({
 }));
 vi.mock("./use-chat-context-items", () => ({ useChatContextItems: () => [] }));
 vi.mock("./chat-window-messages", () => ({ ChatWindowMessages: () => null }));
-vi.mock("../../common/app-requests", () => ({ ChatAppRequests: () => null }));
+vi.mock("../../common/app-requests", () => ({ ChatAppRequests: () => null, renderChatTurnAppRequests: () => null }));
 const chatInputProps = vi.hoisted(() => ({ last: null as { hidden?: boolean } | null }));
 vi.mock("./chat-input", () => ({
   ChatInput: (props: { hidden?: boolean }) => {

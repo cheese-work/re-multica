@@ -9,6 +9,7 @@ import type { ChatPendingTask, ChatQuickAction } from "@multica/core/types";
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { hideQueuedChatMessages } from "@multica/core/chat/pending";
 import { useRegenerateChatQuickActions } from "@multica/core/chat/mutations";
+import { renderChatTurnAppRequests } from "../../common/app-requests";
 import { ChatMessageList, ChatMessageSkeleton } from "./chat-message-list";
 import { useChatWakeups } from "./chat-wakeups";
 
@@ -113,6 +114,7 @@ export function ChatWindowMessages({
           quickActionsPendingMessageId={quickActionsPendingMessageId}
           annotations={annotations}
           wakeups={wakeups}
+          renderTurnFooter={renderChatTurnAppRequests}
         />
       ) : children}
     </motion.div>

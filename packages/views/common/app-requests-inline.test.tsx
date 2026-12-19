@@ -10,7 +10,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import type { AppRequest, ChatMessage, TimelineEntry } from "@multica/core/types";
 import { getTestResources } from "../test/i18n";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
-import { ChatAppRequests, ChatTaskAppRequests, IssueAppRequests, IssueThreadAppRequests } from "./app-requests";
+import { ChatAppRequests, IssueAppRequests, IssueThreadAppRequests, renderChatTurnAppRequests } from "./app-requests";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@multica/core/api", () => ({
@@ -140,7 +140,7 @@ describe("Chat requests at the agent turn", () => {
     requests = [req({ issue_id: null, chat_session_id: "s1", task_id: "t1" })];
     renderWith(
       <>
-        <div data-testid="turn"><ChatTaskAppRequests sessionId="s1" taskId="t1" /></div>
+        <div data-testid="turn">{renderChatTurnAppRequests(message("m2", "assistant", "t1"))}</div>
         <div data-testid="composer"><ChatAppRequests sessionId="s1" /></div>
       </>,
     );

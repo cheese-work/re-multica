@@ -11,9 +11,6 @@ import enChat from "../../locales/en/chat.json";
 import zhHansAgents from "../../locales/zh-Hans/agents.json";
 import zhHansChat from "../../locales/zh-Hans/chat.json";
 
-// Request cards read the workspace; this list is tested without one.
-vi.mock("../../common/app-requests", () => ({ ChatTaskAppRequests: () => null }));
-
 // The live timeline is a real list row rather than Virtuoso chrome (MUL-4922),
 // so it shares one identity with the persisted assistant row and keeps its
 // Mermaid/HTML blocks mounted across task completion. Real react-virtuoso

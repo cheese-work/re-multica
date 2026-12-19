@@ -133,9 +133,11 @@ vi.mock("./components/no-agent-banner", () => ({
 }));
 vi.mock("../common/app-requests", () => ({
   ChatAppRequests: () => null,
+  renderChatTurnAppRequests: () => null,
 }));
 vi.mock("../common/app-requests", () => ({
   ChatAppRequests: () => null,
+  renderChatTurnAppRequests: () => null,
 }));
 vi.mock("./components/archived-agent-banner", () => ({
   ArchivedAgentBanner: () => null,

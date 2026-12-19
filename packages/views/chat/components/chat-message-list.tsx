@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
@@ -60,7 +60,6 @@ import type {
 } from "@multica/core/types";
 import type { ChatTimelineItem } from "@multica/core/chat";
 import { buildTimeline } from "../../common/task-transcript";
-import { ChatTaskAppRequests } from "../../common/app-requests";
 import {
   readCommandInput,
   traceEventSummary,
@@ -142,6 +141,9 @@ interface ChatMessageListProps {
   annotations?: Pick<ChatAnnotations, "cardRef" | "captureProps" | "popup" | "revealSourceRef">;
   /** The conversation's wakeups: dividers for wakeup turns, cards under the replies that made them. */
   wakeups?: ChatWakeup[];
+  /** Extra content under a persisted agent turn, such as the app requests its
+   * task made. Workspace surfaces fill it; the list itself stays agnostic. */
+  renderTurnFooter?: (message: ChatMessage) => ReactNode;
 }
 
 // ─── Virtuoso chrome ─────────────────────────────────────────────────────
@@ -283,6 +285,7 @@ export function ChatMessageList({
   quickActionsPendingMessageId = null,
   annotations,
   wakeups,
+  renderTurnFooter,
 }: ChatMessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollContainerEl, setScrollContainerEl] = useState<HTMLDivElement | null>(null);
@@ -536,6 +539,7 @@ export function ChatMessageList({
                 ? wakeupById.get(item.message.wakeup_id)
                 : undefined}
               createdWakeups={item.taskId ? wakeupsBySourceTask.get(item.taskId) : undefined}
+              renderTurnFooter={renderTurnFooter}
             />
           </div>
         )}
@@ -618,6 +622,7 @@ const MessageBubble = memo(function MessageBubble({
   annotatable,
   wakeup,
   createdWakeups,
+  renderTurnFooter,
 }: {
   item: ChatRenderItem;
   isPending: boolean;
@@ -634,6 +639,7 @@ const MessageBubble = memo(function MessageBubble({
   wakeup?: ChatWakeup;
   /** Wakeups this row's turn created. */
   createdWakeups?: ChatWakeup[];
+  renderTurnFooter?: (message: ChatMessage) => ReactNode;
 }) {
   // The live row and the persisted assistant row both land here under one key,
   // and both render <AssistantMessage> — same component type, same position —
@@ -705,7 +711,7 @@ const MessageBubble = memo(function MessageBubble({
         showStarterCards={message.id === starterCardsMessageId}
         sourceId={annotatable && isAnnotatableChatMessage(message) ? message.id : undefined}
       />
-      {message.task_id && <ChatTaskAppRequests sessionId={message.chat_session_id} taskId={message.task_id} />}
+      {renderTurnFooter?.(message)}
       {createdWakeups && <ChatWakeupCards wakeups={createdWakeups} />}
     </>
   );

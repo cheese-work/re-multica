@@ -27,7 +27,7 @@ import {
 import { chatMessagesPageOptions } from "@multica/core/chat/queries";
 import { issueTimelineOptions } from "@multica/core/issues/queries";
 import { useActorName } from "@multica/core/workspace/hooks";
-import type { AppRequest, TimelineEntry } from "@multica/core/types";
+import type { AppRequest, ChatMessage, TimelineEntry } from "@multica/core/types";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useLocale, useT } from "../i18n";
 import { AppLink, useNavigation } from "../navigation";
@@ -172,9 +172,16 @@ export function ChatAppRequests({ sessionId }: { sessionId: string | null | unde
 }
 
 /** The requests one agent turn made, decided ones included, shown under it. */
-export function ChatTaskAppRequests({ sessionId, taskId }: { sessionId: string; taskId: string }) {
+function ChatTaskAppRequests({ sessionId, taskId }: { sessionId: string; taskId: string }) {
   const requests = useChatRequests(sessionId).filter((r) => r.task_id === taskId);
   return <AppRequestList requests={requests} showDecided />;
+}
+
+/** `ChatMessageList`'s turn footer for a workspace chat. */
+export function renderChatTurnAppRequests(message: ChatMessage) {
+  return message.role === "assistant" && message.task_id ? (
+    <ChatTaskAppRequests sessionId={message.chat_session_id} taskId={message.task_id} />
+  ) : null;
 }
 
 /** One request, looked up from its chat or the caller's pending list (Inbox). */
