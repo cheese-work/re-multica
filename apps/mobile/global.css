@@ -48,6 +48,9 @@
     --warning: 48 89% 47%;
     --info: 217 91% 60%;
     --priority: 25 95% 53%;
+    /* Viewer's own @mention and @all chip */
+    --mention-self: 48 100% 76.5%;
+    --mention-self-foreground: 42.5 42.9% 11%;
     --code-surface: 240 4% 92%;
 
     /* Surface elevation scale — a 5-tier ladder above page bg, calibrated
@@ -114,6 +117,8 @@
     --warning: 48 89% 47%;
     --info: 217 91% 60%;
     --priority: 25 95% 53%;
+    --mention-self: 42.7 81.4% 55.7%;
+    --mention-self-foreground: 40 51.7% 5.7%;
     /* code-surface is the ONE exception that needs a real dark value —
      * the light value (240 4% 92%) is near-white and would render code
      * blocks with a brighter background than the page in dark mode. */

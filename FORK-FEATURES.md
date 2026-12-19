@@ -44,7 +44,7 @@ merging or deployment.
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
 | S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
-| S6 | Highlight mentions of the current user and `@all` | planned | public | — |
+| S6 | Highlight mentions of the current user and `@all` | delivered | public | #8 |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
@@ -94,7 +94,7 @@ merging or deployment.
 - **Gap:** Every member mention renders with the same `mention` style, so a reader cannot pick out their own mentions.
 - **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member, on web and on mobile. All three chips look the same on both.
 - **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions, on web and on mobile.
-- **Rollback:** Revert. The change touches styles and tokens only. It needs an approved design before implementation.
+- **Rollback:** Revert. The change touches mention rendering, styles and tokens in `packages/views/rich-content`, `packages/ui/styles/tokens.css` and `apps/mobile` only, with no server, data or API change.
 
 ### S7 · Mirror linked PR reviews and comments as the linked member
 
@@ -140,10 +140,10 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 1 | 8 | 23 | 34.8% | revisit |
-| PRs | Merged PR to this fork | 1 | 8 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 2 | 5 | gap | gap | gap |
-| Clusters | Feature area | 1 | 3 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 2 | 8 | 23 | 34.8% | revisit |
+| PRs | Merged PR to this fork | 2 | 8 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 4 | 5 | gap | gap | gap |
+| Clusters | Feature area | 2 | 3 | gap | gap | gap |
 
 - **Feature rows:** 8 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous

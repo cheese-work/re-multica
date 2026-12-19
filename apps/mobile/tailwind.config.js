@@ -64,6 +64,10 @@ module.exports = {
         warning: "hsl(var(--warning))",
         info: "hsl(var(--info))",
         priority: "hsl(var(--priority))",
+        "mention-self": {
+          DEFAULT: "hsl(var(--mention-self))",
+          foreground: "hsl(var(--mention-self-foreground))",
+        },
         "code-surface": "hsl(var(--code-surface))",
         // Surface elevation scale — 5-tier ladder above page bg, sandwiching
         // shadcn's secondary/muted/accent slot. surface-1 sits subtly above
