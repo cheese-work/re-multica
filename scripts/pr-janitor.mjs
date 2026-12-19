@@ -1,16 +1,8 @@
-// Refreshes at most one open agent pull request per run by merging its base
-// into its head, but only when GitHub itself reports the PR as BEHIND and
-// MERGEABLE and a trusted actor has vouched for its risk: a Tier 0 or 1
-// commit status on the exact head, or the opt-in label. It never checks out or
-// runs pull request code, never merges a PR and never writes to the base
-// branch. Everything it cannot prove eligible is skipped with a named reason.
-//
-// Usage: node scripts/pr-janitor.mjs [--dry-run]
-// Env:   GITHUB_TOKEN, GITHUB_REPOSITORY, PR_JANITOR_AGENT_LOGINS (comma list),
-//        PR_JANITOR_TRUSTED_ACTORS (comma list; empty means nothing is eligible),
-//        PR_JANITOR_BASE (default main), PR_JANITOR_CI_WORKFLOW (default ci.yml),
-//        PR_JANITOR_TIER_CONTEXT (default pr-janitor/tier)
-
+// Merges the base into at most one open agent PR per run, only when GitHub
+// reports it BEHIND + MERGEABLE and a trusted actor vouched for its risk (a
+// Tier 0-1 status on the exact head, or the opt-in label). Never runs PR code,
+// merges a PR or writes to the base. Anything unproven is skipped with a reason.
+// Usage: node scripts/pr-janitor.mjs [--dry-run]. Configuration: see main().
 import { appendFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -18,7 +10,6 @@ import { fileURLToPath } from "node:url";
 const HOLD_LABELS = new Set(["hold", "human-hold", "do-not-merge", "janitor:skip"]);
 const TIER2_LABELS = new Set(["tier-2", "tier:2"]);
 const OPT_IN_LABEL = "janitor:allow";
-
 const POLLS = 10;
 const POLL_MS = 3000;
 
@@ -42,8 +33,8 @@ export function evaluate(pr, policy) {
   let reason = "opt-in";
   if (!optIn) {
     // Statuses are bound to the head SHA, so evidence for an older head never
-    // counts. GitHub returns the latest status per context, so a later status
-    // from an untrusted actor replaces trusted evidence.
+    // counts. GitHub keeps the latest status per context, so a later untrusted
+    // status replaces trusted evidence.
     if (!Array.isArray(pr.headStatuses)) return no("evidence-unknown");
     const evidence = pr.headStatuses.find(
       (s) => s.context === policy.tierContext && s.state === "SUCCESS" && trusted(s.creator),
@@ -55,28 +46,24 @@ export function evaluate(pr, policy) {
   }
 
   if (!/^[0-9a-f]{40}$/.test(pr.headRefOid ?? "")) return no("head-unknown");
-  // GitHub's own verdict only. Commit distance is deliberately not consulted:
-  // a PR that is behind but reported CLEAN is not refreshed.
+  // GitHub's own verdict only, never commit distance: behind but CLEAN is left alone.
   if (pr.mergeStateStatus !== "BEHIND") return no(`state-${pr.mergeStateStatus}`);
   if (pr.mergeable !== "MERGEABLE") return no(`mergeable-${pr.mergeable}`);
   return { eligible: true, reason };
 }
 
 export async function run({ api, policy, dryRun, log = console.log, sleep = defaultSleep }) {
-  const prs = await api.listOpenPulls();
   let candidate = null;
-  for (const pr of [...prs].sort((a, b) => a.number - b.number)) {
+  for (const pr of [...(await api.listOpenPulls())].sort((a, b) => a.number - b.number)) {
     const verdict = evaluate(pr, policy);
     log(`#${pr.number} ${pr.headRefOid?.slice(0, 7) || "-"} ${verdict.eligible ? "eligible" : "skip"}: ${verdict.reason}`);
     if (verdict.eligible && !candidate) candidate = pr;
   }
   if (!candidate) return { outcome: "no-candidate" };
-
   const { number, headRefName: ref, headRefOid: before } = candidate;
   if (dryRun) return { outcome: "dry-run", number, before };
 
-  // Re-read the PR right before writing: a hold, a new head or lost evidence
-  // since the scan means no write this run.
+  // Re-read right before writing: a new hold, head or lost evidence means no write.
   const fresh = await api.getPull(number);
   if (!fresh) return { outcome: "skipped-recheck", number, before, reason: "gone" };
   const recheck = evaluate(fresh, policy);
@@ -94,8 +81,8 @@ export async function run({ api, policy, dryRun, log = console.log, sleep = defa
     throw new Error(`update-branch #${number} refused: ${response.status} ${response.message ?? ""}`.trim());
   }
 
-  // The update is asynchronous. Wait for the head to move, then make sure the
-  // new head is GitHub's merge of the old head and not a racing push.
+  // The update is asynchronous. Wait for the head to move, then require the new
+  // head to be GitHub's merge of the old head rather than a racing push.
   let after = null;
   for (let attempt = 0; attempt < POLLS && !after; attempt += 1) {
     const head = await api.headSha(number);
@@ -108,9 +95,8 @@ export async function run({ api, policy, dryRun, log = console.log, sleep = defa
     return { outcome: "raced", number, ref, before, after };
   }
 
-  // A push made with the workflow's GITHUB_TOKEN does not start pull_request
-  // workflows, so CI for the new head is started explicitly and the run it
-  // starts is checked against the merge commit.
+  // A GITHUB_TOKEN push starts no pull_request workflows, so CI is dispatched
+  // and the run it starts is checked against the merge commit.
   const known = new Set((await api.listCiRuns(ref)).map((r) => r.id));
   await api.dispatchCi(ref);
   let ci = null;
@@ -122,9 +108,7 @@ export async function run({ api, policy, dryRun, log = console.log, sleep = defa
   return { outcome: ci.headSha === after ? "updated" : "updated-ci-raced", number, ref, before, after, ci };
 }
 
-function defaultSleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Flattens one GraphQL pull request. Labels and head statuses become null
 // when GitHub's answer is incomplete or not about the current head.
@@ -140,12 +124,8 @@ export function normalizePull(node) {
   const head = node.commits?.nodes?.[0]?.commit;
   const headStatuses =
     head && head.oid === node.headRefOid
-      ? (head.status?.contexts ?? []).map((s) => ({
-          context: s.context,
-          state: s.state,
-          description: s.description ?? "",
-          creator: s.creator?.login ?? null,
-        }))
+      ? (head.status?.contexts ?? []).map(({ context, state, description, creator }) => ({
+          context, state, description: description ?? "", creator: creator?.login ?? null }))
       : null;
   return {
     number: node.number,
@@ -165,63 +145,34 @@ export function normalizePull(node) {
   };
 }
 
-const PULL_FIELDS = `
-  number isDraft isCrossRepository baseRefName headRefName headRefOid
-  mergeStateStatus mergeable
-  headRepositoryOwner { login }
-  author { __typename login }
+const PULL_FIELDS = `number isDraft isCrossRepository baseRefName headRefName headRefOid mergeStateStatus mergeable
+  headRepositoryOwner { login } author { __typename login }
   labels(first: 50) { pageInfo { hasNextPage } nodes { name } }
-  timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) {
-    nodes {
-      __typename
-      ... on LabeledEvent { actor { login } label { name } }
-      ... on UnlabeledEvent { actor { login } label { name } }
-    }
-  }
-  commits(last: 1) {
-    nodes { commit { oid status { contexts { context state description creator { login } } } } }
-  }`;
-
-const LIST_QUERY = `query($owner: String!, $name: String!, $base: String!) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, baseRefName: $base, first: 50, orderBy: {field: CREATED_AT, direction: ASC}) {
-      pageInfo { hasNextPage }
-      nodes { ${PULL_FIELDS} }
-    }
-  }
-}`;
-
+  timelineItems(last: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT]) { nodes { __typename
+    ... on LabeledEvent { actor { login } label { name } } ... on UnlabeledEvent { actor { login } label { name } } } }
+  commits(last: 1) { nodes { commit { oid status { contexts { context state description creator { login } } } } } }`;
+const LIST_QUERY = `query($owner: String!, $name: String!, $base: String!) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, baseRefName: $base, first: 50, orderBy: {field: CREATED_AT, direction: ASC}) {
+    pageInfo { hasNextPage } nodes { ${PULL_FIELDS} } } } }`;
 const GET_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) { pullRequest(number: $number) { state ${PULL_FIELDS} } }
-}`;
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { state ${PULL_FIELDS} } } }`;
 
 export function githubApi({ token, owner, name, base, ciWorkflow, fetchImpl = fetch }) {
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-  };
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
   const rest = async (method, path, body) => {
-    const response = await fetchImpl(`https://api.github.com/repos/${owner}/${name}${path}`, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
+    const url = `https://api.github.com/repos/${owner}/${name}${path}`;
+    const response = await fetchImpl(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const text = await response.text();
-    let json = {};
     try {
-      json = text ? JSON.parse(text) : {};
+      return { status: response.status, json: text ? JSON.parse(text) : {} };
     } catch {
-      json = { message: text };
+      return { status: response.status, json: { message: text } };
     }
-    return { status: response.status, json };
   };
+  const fail = (what, { status, json }) => new Error(`${what} failed: ${status} ${json.message ?? ""}`.trim());
   const graphql = async (query, variables) => {
-    const response = await fetchImpl("https://api.github.com/graphql", {
-      method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ query, variables: { owner, name, ...variables } }),
-    });
+    const body = JSON.stringify({ query, variables: { owner, name, ...variables } });
+    const response = await fetchImpl("https://api.github.com/graphql", { method: "POST", headers, body });
     const json = await response.json();
     if (!response.ok || json.errors) throw new Error(`GitHub GraphQL failed: ${JSON.stringify(json.errors ?? json)}`);
     return json.data.repository;
@@ -247,50 +198,41 @@ export function githubApi({ token, owner, name, base, ciWorkflow, fetchImpl = fe
     },
     async commit(sha) {
       const { status, json } = await rest("GET", `/commits/${sha}`);
-      if (status !== 200) return null;
-      return { parents: (json.parents ?? []).map((p) => p.sha), committer: json.committer?.login ?? null };
+      return status === 200 ? { parents: (json.parents ?? []).map((p) => p.sha), committer: json.committer?.login ?? null } : null;
     },
     async listCiRuns(ref) {
-      const query = `?event=workflow_dispatch&branch=${encodeURIComponent(ref)}&per_page=10`;
-      const { status, json } = await rest("GET", `/actions/workflows/${ciWorkflow}/runs${query}`);
-      if (status !== 200) throw new Error(`CI run list for ${ref} failed: ${status} ${json.message ?? ""}`.trim());
-      return (json.workflow_runs ?? []).map((r) => ({ id: r.id, headSha: r.head_sha, url: r.html_url }));
+      const result = await rest("GET", `/actions/workflows/${ciWorkflow}/runs?event=workflow_dispatch&branch=${encodeURIComponent(ref)}&per_page=10`);
+      if (result.status !== 200) throw fail(`CI run list for ${ref}`, result);
+      return (result.json.workflow_runs ?? []).map((r) => ({ id: r.id, headSha: r.head_sha, url: r.html_url }));
     },
     async dispatchCi(ref) {
-      const { status, json } = await rest("POST", `/actions/workflows/${ciWorkflow}/dispatches`, { ref });
-      if (status !== 204) throw new Error(`CI dispatch for ${ref} failed: ${status} ${json.message ?? ""}`.trim());
+      const result = await rest("POST", `/actions/workflows/${ciWorkflow}/dispatches`, { ref });
+      if (result.status !== 204) throw fail(`CI dispatch for ${ref}`, result);
     },
   };
 }
 
-const list = (value) =>
-  String(value ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-
+// Env: GITHUB_TOKEN, GITHUB_REPOSITORY, PR_JANITOR_AGENT_LOGINS and
+// PR_JANITOR_TRUSTED_ACTORS (comma lists; no trusted actor means nothing is
+// eligible), PR_JANITOR_BASE, PR_JANITOR_CI_WORKFLOW, PR_JANITOR_TIER_CONTEXT.
 async function main() {
-  const [owner, name] = String(process.env.GITHUB_REPOSITORY ?? "").split("/");
-  const token = process.env.GITHUB_TOKEN;
-  if (!owner || !name || !token) throw new Error("GITHUB_REPOSITORY and GITHUB_TOKEN are required");
-  const agentLogins = list(process.env.PR_JANITOR_AGENT_LOGINS);
+  const env = process.env;
+  const list = (value) => String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  const [owner, name] = String(env.GITHUB_REPOSITORY ?? "").split("/");
+  if (!owner || !name || !env.GITHUB_TOKEN) throw new Error("GITHUB_REPOSITORY and GITHUB_TOKEN are required");
+  const agentLogins = list(env.PR_JANITOR_AGENT_LOGINS);
   if (agentLogins.length === 0) throw new Error("PR_JANITOR_AGENT_LOGINS is required");
-  const trustedActors = list(process.env.PR_JANITOR_TRUSTED_ACTORS);
+  const trustedActors = list(env.PR_JANITOR_TRUSTED_ACTORS);
   if (trustedActors.length === 0) console.log("warning: PR_JANITOR_TRUSTED_ACTORS is empty; no pull request is eligible");
-  const policy = {
-    owner,
-    baseBranch: process.env.PR_JANITOR_BASE || "main",
-    agentLogins,
-    headPrefix: "agent/",
-    trustedActors,
-    tierContext: process.env.PR_JANITOR_TIER_CONTEXT || "pr-janitor/tier",
-  };
-  const api = githubApi({ token, owner, name, base: policy.baseBranch, ciWorkflow: process.env.PR_JANITOR_CI_WORKFLOW || "ci.yml" });
+  const baseBranch = env.PR_JANITOR_BASE || "main";
+  const tierContext = env.PR_JANITOR_TIER_CONTEXT || "pr-janitor/tier";
+  const policy = { owner, baseBranch, agentLogins, headPrefix: "agent/", trustedActors, tierContext };
+  const ciWorkflow = env.PR_JANITOR_CI_WORKFLOW || "ci.yml";
+  const api = githubApi({ token: env.GITHUB_TOKEN, owner, name, base: baseBranch, ciWorkflow });
   const dryRun = process.argv.includes("--dry-run");
-  const result = await run({ api, policy, dryRun });
-  const line = `pr-janitor ${dryRun ? "(dry run) " : ""}${JSON.stringify(result)}`;
+  const line = `pr-janitor ${dryRun ? "(dry run) " : ""}${JSON.stringify(await run({ api, policy, dryRun }))}`;
   console.log(line);
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${line}\n`);
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
