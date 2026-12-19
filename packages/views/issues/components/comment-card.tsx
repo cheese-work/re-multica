@@ -74,6 +74,7 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
+import { GitHubFeedbackAuthor, GitHubFeedbackLine, githubFeedbackOf } from "./comment-github-feedback";
 
 const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
@@ -1589,6 +1590,9 @@ function CommentCardImpl({
   const replyCount = visibleReplies.length;
   const repliedToIds = new Set(allNestedReplies.map((reply) => reply.parent_id));
   const deleted = isDeletedComment(entry);
+  const github = githubFeedbackOf(entry);
+  // A GitHub author with no verified member here is shown by login, never as a person.
+  const externalAuthor = github !== null && entry.actor_type === "system";
   const contentPreview = (entry.content ?? "").replace(/\n/g, " ").slice(0, 80);
   const reactions = entry.reactions ?? [];
 
@@ -1722,18 +1726,19 @@ function CommentCardImpl({
               ) : (
                 <>
                   <ActorAvatar
-                    actorType={entry.actor_type}
+                    actorType={externalAuthor ? "member" : entry.actor_type}
                     actorId={entry.actor_id}
-                    name={entry.actor_name}
-                    avatarUrl={entry.actor_avatar_url}
+                    name={externalAuthor ? github.login : entry.actor_name}
+                    avatarUrl={externalAuthor ? null : entry.actor_avatar_url}
                     profileRequiresDirectoryEntry
                     size="md"
-                    enableHoverCard
+                    enableHoverCard={!externalAuthor}
                     showStatusDot
                   />
                   <span className="shrink-0 cursor-pointer text-body font-medium">
-                    {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
+                    {externalAuthor ? `@${github.login}` : entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
                   </span>
+                  {github && <GitHubFeedbackAuthor feedback={github} external={externalAuthor} />}
                   <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
                   {isPendingEntry ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
@@ -1868,6 +1873,7 @@ function CommentCardImpl({
             taken inside the body would name a comment that does not exist. */}
         {open && !deleted && (
           <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className="px-4 max-md:px-3 pb-3">
+            {github && <GitHubFeedbackLine feedback={github} className="pl-8 max-md:pl-0" />}
             {edit.editing ? (
               <div
                 {...edit.dropZoneProps}
