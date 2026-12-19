@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderWithI18n } from "../../test/i18n";
-import { GitHubFeedbackAuthor, GitHubFeedbackLine, githubFeedbackOf } from "./comment-github-feedback";
+import { GitHubFeedbackLine, githubFeedbackOf } from "./comment-github-feedback";
 
 const review = "https://github.com/acme/web/pull/218#pullrequestreview-10";
 
@@ -28,19 +28,16 @@ describe("githubFeedbackOf", () => {
   });
 });
 
-describe("GitHub feedback UI", () => {
-  it("shows the kind badge and links to the item on GitHub", () => {
-    const feedback = githubFeedbackOf({ actor_source: "github", actor_source_label: `approved sol-p ${review}` })!;
+describe("GitHubFeedbackLine", () => {
+  it.each([
+    ["approved", "Approved"],
+    ["changes_requested", "Changes requested"],
+    ["review_comment", "Review comment"],
+    ["pr_comment", "PR comment"],
+  ])("shows the %s badge and links to the item on GitHub", (kind, label) => {
+    const feedback = githubFeedbackOf({ actor_source: "github", actor_source_label: `${kind} sol-p ${review}` })!;
     renderWithI18n(<GitHubFeedbackLine feedback={feedback} />);
-    expect(screen.getByText("Approved")).toBeInTheDocument();
+    expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "GitHub · web #218" })).toHaveAttribute("href", review);
-  });
-
-  it("labels an unlinked author as External and a member by login", () => {
-    const feedback = githubFeedbackOf({ actor_source: "github", actor_source_label: `review_comment river-7 ${review}` })!;
-    const { rerender } = renderWithI18n(<GitHubFeedbackAuthor feedback={feedback} external />);
-    expect(screen.getByText("External")).toBeInTheDocument();
-    rerender(<GitHubFeedbackAuthor feedback={feedback} external={false} />);
-    expect(screen.getByText("@river-7")).toBeInTheDocument();
   });
 });

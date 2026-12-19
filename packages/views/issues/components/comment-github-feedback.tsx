@@ -11,39 +11,14 @@ const KIND_CLASS = {
   pr_comment: "bg-muted text-muted-foreground",
 } as const;
 
-export type GitHubFeedback = {
-  kind: keyof typeof KIND_CLASS;
-  login: string;
-  url: string;
-  repo: string;
-  number: string;
-};
+export type GitHubFeedback = { kind: keyof typeof KIND_CLASS; login: string; url: string; repo: string; number: string };
 
-const ITEM_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/([^/\s]+)\/pull\/(\d+)#\S+$/;
-
-/**
- * Reads a comment mirrored from a linked GitHub PR. The server stamps
- * actor_source "github" and the label "<kind> <login> <item URL>"; anything
- * else renders as an ordinary comment.
- */
-export function githubFeedbackOf(
-  entry: Pick<TimelineEntry, "actor_source" | "actor_source_label">,
-): GitHubFeedback | null {
-  if (entry.actor_source !== "github") return null;
-  const [kind, login, url, ...rest] = (entry.actor_source_label ?? "").split(" ");
-  const match = url ? ITEM_URL.exec(url) : null;
-  if (rest.length > 0 || !kind || !login || !url || !match || !Object.hasOwn(KIND_CLASS, kind)) return null;
+/** Reads the server label "<kind> <login> <item URL>" of a comment mirrored from a linked PR. */
+export function githubFeedbackOf(entry: Pick<TimelineEntry, "actor_source" | "actor_source_label">): GitHubFeedback | null {
+  const [kind = "", login = "", url = "", ...rest] = entry.actor_source === "github" ? (entry.actor_source_label ?? "").split(" ") : [];
+  const match = /^https:\/\/[^/\s]+\/[^/\s]+\/([^/\s]+)\/pull\/(\d+)#\S+$/.exec(url);
+  if (rest.length > 0 || !login || !match || !Object.hasOwn(KIND_CLASS, kind)) return null;
   return { kind: kind as GitHubFeedback["kind"], login, url, repo: match[1] ?? "", number: match[2] ?? "" };
-}
-
-/** The GitHub login beside a linked member's name, or "External" in place of a member. */
-export function GitHubFeedbackAuthor({ feedback, external }: { feedback: GitHubFeedback; external: boolean }) {
-  const { t } = useT("issues");
-  return (
-    <span className="min-w-0 truncate text-label text-muted-foreground">
-      {external ? t(($) => $.comment.github_source.external) : `@${feedback.login}`}
-    </span>
-  );
 }
 
 /** Kind badge and a link to the review or comment on GitHub. */
@@ -55,13 +30,8 @@ export function GitHubFeedbackLine({ feedback, className }: { feedback: GitHubFe
         <span aria-hidden className="size-1.5 rounded-full bg-current" />
         {t(($) => $.comment.github_source[feedback.kind])}
       </span>
-      <a
-        href={feedback.url}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="min-w-0 truncate text-label text-muted-foreground hover:text-foreground hover:underline"
-      >
-        {t(($) => $.comment.github_source.source, { repo: feedback.repo, number: feedback.number })}
+      <a href={feedback.url} target="_blank" rel="noreferrer noopener" className="min-w-0 truncate text-label text-muted-foreground hover:text-foreground hover:underline">
+        {`GitHub · ${feedback.repo} #${feedback.number}`}
       </a>
     </div>
   );
