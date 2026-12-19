@@ -1,0 +1,13 @@
+diff --git a/packages/views/issues/components/board-column.tsx b/packages/views/issues/components/board-column.tsx
+index f6f0684d7..e8a6d2c13 100644
+--- a/packages/views/issues/components/board-column.tsx
++++ b/packages/views/issues/components/board-column.tsx
+@@ -426,7 +426,7 @@ export const BoardColumn = memo(function BoardColumn({
+                   customScrollParent={scrollEl}
+                   data={resolvedIssues}
+                   computeItemKey={computeItemKey}
+-                  initialItemCount={Math.min(resolvedIssues.length, BOARD_SEED_COUNT)}
++                  initialItemCount={0} // Injected: a large column renders no cards.
+                   defaultItemHeight={BOARD_CARD_ESTIMATED_HEIGHT}
+                   increaseViewportBy={{ top: 300, bottom: 300 }}
+                   components={footerComponents}
