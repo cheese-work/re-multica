@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -325,5 +326,31 @@ func TestGitHubFeedback_LateOlderEventKeepsGitHubOrder(t *testing.T) {
 		WHERE issue_id = $1 AND actor_source = 'github'`, issue.ID).Scan(&first, &future2099)
 	if !first.Equal(time.Date(2026, 1, 2, 10, 15, 0, 0, time.UTC)) || future2099 {
 		t.Errorf("first created_at = %s, future or edited-looking rows = %v", first, future2099)
+	}
+}
+
+// Nested mention links must not survive one unwrap pass, and a NUL byte must
+// not drop a member's review.
+func TestGitHubFeedback_NestedMentionsAndNULFromMember(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	secret := "gh-feedback-secret"
+	issue, installationID := setupPRTestIssue(t, ctx, secret)
+	base := feedbackFixtureID(t)
+	repo := fmt.Sprintf("nested-%d", base)
+	linkFeedbackPR(t, parseUUID(testWorkspaceID), installationID, repo, 3, issue.ID)
+	member := feedbackUser(t, testWorkspaceID, base+1, "nia-c")
+	link := fmt.Sprintf("(mention://member/%s)", testUserID)
+	body := "Ping [[@x]" + link + "]" + link + " and [[[@all](mention://all/all)](mention://all/all)](mention://all/all)\x00 now."
+	fireFeedbackWebhook(t, secret, "pull_request_review", reviewPayload(installationID, repo, 3, base+10, "changes_requested", body, ghUser(base+1, "nia-c", "User")))
+
+	got := mirroredFeedbackForTest(t, issue.ID)
+	if len(got) != 1 || got[0].AuthorType != "member" || got[0].AuthorID != member {
+		t.Fatalf("want one member-authored comment, got %+v", got)
+	}
+	if util.MentionRe.MatchString(got[0].Content) || strings.Contains(got[0].Content, "\x00") {
+		t.Errorf("content still carries a live mention or NUL: %q", got[0].Content)
 	}
 }
