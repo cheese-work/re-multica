@@ -654,3 +654,222 @@ test("weekly freeze bounds batch window from the first edit rather than chaining
   assert.ok(res.batches.length >= 2);
   assert.ok(res.violations.some((v) => v.code === "second_batch_in_window"));
 });
+
+test("rejects malformed or out-of-range numeric CLI flags and config thresholds", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rule-docs-num-"));
+  try {
+    const bundlePath = join(dir, "bundle.json");
+    const snapPath = join(dir, "snap.json");
+    writeFileSync(
+      bundlePath,
+      JSON.stringify({
+        fetched_at: "2026-12-19T18:00:00Z",
+        docs: [makeDocEntry("readme", "Short clean line.")],
+      }),
+    );
+    writeFileSync(
+      snapPath,
+      JSON.stringify(
+        makeSnapshot({
+          capturedAt: "2026-12-19T18:00:00Z",
+          issues: [
+            { id: "i1", identifier: "P-1", project_id: "proj-prod" },
+            { id: "i2", identifier: "M-1", project_id: "proj-meta" },
+          ],
+          runs: [
+            { id: "r1", issue_id: "i1", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:00:50Z" },
+            { id: "r2", issue_id: "i2", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:00:50Z" },
+          ],
+        }),
+      ),
+    );
+
+    for (const badFlags of [
+      ["--g4-min-ratio", "80%"],
+      ["--g4-min-ratio", "1.5"],
+      ["--g4-min-ratio", ""],
+      ["--max-tokens", "NaN"],
+      ["--max-tokens", "0"],
+      ["--window-days", "-1"],
+    ]) {
+      let code = 0;
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            scriptPath,
+            "--bundle",
+            bundlePath,
+            "--snapshot",
+            snapPath,
+            "--product-project",
+            "proj-prod",
+            "--non-product-project",
+            "proj-meta",
+            "--as-of",
+            "2026-12-19T18:00:00Z",
+            ...badFlags,
+          ],
+          { encoding: "utf8", stdio: "pipe" },
+        );
+      } catch (err) {
+        code = err.status;
+      }
+      assert.notEqual(code, 0, `Expected non-zero exit for ${badFlags.join(" ")}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const snap = makeSnapshot({
+    capturedAt: "2026-12-19T18:00:00Z",
+    issues: [{ id: "i1", identifier: "P-1", project_id: "proj-prod" }],
+    runs: [{ id: "r1", issue_id: "i1", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:01:00Z" }],
+  });
+  const nanRatio = evaluateG4WorkMix(snap, { asOf: "2026-12-19T18:00:00Z", productProjectIds: ["proj-prod"], minProductRatio: Number.NaN });
+  assert.equal(nanRatio.verdict, "HOLD");
+  assert.ok(nanRatio.reasons.includes("g4_invalid_config"));
+
+  const overRatio = evaluateG4WorkMix(snap, { asOf: "2026-12-19T18:00:00Z", productProjectIds: ["proj-prod"], minProductRatio: 1.2 });
+  assert.equal(overRatio.verdict, "HOLD");
+  assert.ok(overRatio.reasons.includes("g4_invalid_config"));
+
+  const badBudget = checkDocBudgets([makeDocEntry("readme", "ok")], { maxTokens: Number.NaN });
+  assert.ok(badBudget.violations.some((v) => v.code === "invalid_config"));
+
+  const badFreeze = checkWeeklyFreeze([makeDocEntry("readme", "ok")], { asOf: "2026-12-19T18:00:00Z", windowDays: 0 });
+  assert.ok(badFreeze.violations.some((v) => v.code === "invalid_config"));
+});
+
+test("supplied null or malformed G4 snapshot fails closed instead of skipping G4", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rule-docs-null-snap-"));
+  try {
+    const bundlePath = join(dir, "bundle.json");
+    const nullSnapPath = join(dir, "null-snap.json");
+    const falseSnapPath = join(dir, "false-snap.json");
+    writeFileSync(
+      bundlePath,
+      JSON.stringify({
+        fetched_at: "2026-12-19T18:00:00Z",
+        docs: [makeDocEntry("readme", "Short clean line.")],
+      }),
+    );
+    writeFileSync(nullSnapPath, "null\n");
+    writeFileSync(falseSnapPath, "false\n");
+
+    for (const sp of [nullSnapPath, falseSnapPath]) {
+      let code = 0;
+      let stdout = "";
+      try {
+        stdout = execFileSync(
+          process.execPath,
+          [scriptPath, "--bundle", bundlePath, "--snapshot", sp, "--as-of", "2026-12-19T18:00:00Z", "--json"],
+          { encoding: "utf8" },
+        );
+      } catch (err) {
+        code = err.status;
+        stdout = err.stdout;
+      }
+      assert.equal(code, 2);
+      const parsed = JSON.parse(stdout);
+      assert.equal(parsed.g4.verdict, "HOLD");
+      assert.ok(parsed.g4.reasons.includes("g4_invalid_snapshot"));
+    }
+
+    // Omitting --snapshot still runs intentional docs-only pass
+    const docsOnly = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [scriptPath, "--bundle", bundlePath, "--as-of", "2026-12-19T18:00:00Z", "--json"],
+        { encoding: "utf8" },
+      ),
+    );
+    assert.equal(docsOnly.exitCode, 0);
+    assert.equal(docsOnly.g4, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const baseBundle = { fetched_at: "2026-12-19T18:00:00Z", docs: [makeDocEntry("readme", "Short clean line.")] };
+  const apiNull = evaluateGuard(baseBundle, { asOf: "2026-12-19T18:00:00Z", snapshot: null });
+  assert.equal(apiNull.exitCode, 2);
+  assert.equal(apiNull.g4.verdict, "HOLD");
+  assert.ok(apiNull.g4.reasons.includes("g4_invalid_snapshot"));
+
+  const bundleNull = evaluateGuard({ ...baseBundle, g4_snapshot: null }, { asOf: "2026-12-19T18:00:00Z" });
+  assert.equal(bundleNull.exitCode, 2);
+  assert.equal(bundleNull.g4.verdict, "HOLD");
+});
+
+test("G4 holds on missing-start run ending at or after captured_at and on future-dated snapshots", () => {
+  const issues = [
+    { id: "iss-prod", identifier: "P-1", project_id: "proj-prod" },
+    { id: "iss-meta", identifier: "M-1", project_id: "proj-meta" },
+  ];
+
+  // Missing started_at with completed_at === captured_at (endMs) must HOLD
+  const snapAtEnd = makeSnapshot({
+    capturedAt: "2026-12-19T18:00:00Z",
+    issues,
+    runs: [
+      { id: "r1", issue_id: "iss-prod", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:01:00Z" },
+      { id: "r2", issue_id: "iss-meta", status: "completed", started_at: null, completed_at: "2026-12-19T18:00:00Z" },
+    ],
+  });
+  const resAtEnd = evaluateG4WorkMix(snapAtEnd, {
+    asOf: "2026-12-19T18:00:00Z",
+    productProjectIds: ["proj-prod"],
+    nonProductProjectIds: ["proj-meta"],
+  });
+  assert.equal(resAtEnd.verdict, "HOLD");
+  assert.equal(resAtEnd.unmeasuredRuns, 1);
+  assert.ok(resAtEnd.reasons.includes("g4_unmeasured_runs"));
+
+  // Missing started_at with completed_at > endMs (unknown overlap) must HOLD
+  const snapAfterEnd = makeSnapshot({
+    capturedAt: "2026-12-19T18:00:00Z",
+    issues,
+    runs: [
+      { id: "r1", issue_id: "iss-prod", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:01:00Z" },
+      { id: "r2", issue_id: "iss-meta", status: "completed", started_at: null, completed_at: "2026-12-19T18:05:00Z" },
+    ],
+  });
+  const resAfterEnd = evaluateG4WorkMix(snapAfterEnd, {
+    asOf: "2026-12-19T18:00:00Z",
+    productProjectIds: ["proj-prod"],
+    nonProductProjectIds: ["proj-meta"],
+  });
+  assert.equal(resAfterEnd.verdict, "HOLD");
+  assert.equal(resAfterEnd.unmeasuredRuns, 1);
+  assert.ok(resAfterEnd.reasons.includes("g4_unmeasured_runs"));
+
+  // Missing started_at with completed_at <= startMs is provably outside window -> PASS
+  const snapBeforeStart = makeSnapshot({
+    capturedAt: "2026-12-19T18:00:00Z",
+    issues,
+    runs: [
+      { id: "r1", issue_id: "iss-prod", status: "completed", started_at: "2026-12-19T17:00:00Z", completed_at: "2026-12-19T17:01:00Z" },
+      { id: "r2", issue_id: "iss-meta", status: "completed", started_at: null, completed_at: "2026-12-12T18:00:00Z" },
+    ],
+  });
+  const resBeforeStart = evaluateG4WorkMix(snapBeforeStart, {
+    asOf: "2026-12-19T18:00:00Z",
+    productProjectIds: ["proj-prod"],
+    nonProductProjectIds: ["proj-meta"],
+  });
+  assert.equal(resBeforeStart.verdict, "PASS");
+  assert.equal(resBeforeStart.unmeasuredRuns, 0);
+
+  // Snapshot dated a day AFTER asOf must HOLD
+  const snapFuture = makeSnapshot({
+    capturedAt: "2026-12-20T18:00:00Z",
+    issues,
+    runs: [{ id: "r1", issue_id: "iss-prod", status: "completed", started_at: "2026-12-20T17:00:00Z", completed_at: "2026-12-20T17:01:00Z" }],
+  });
+  const resFuture = evaluateG4WorkMix(snapFuture, {
+    asOf: "2026-12-19T18:00:00Z",
+    productProjectIds: ["proj-prod"],
+  });
+  assert.equal(resFuture.verdict, "HOLD");
+  assert.ok(resFuture.reasons.includes("g4_future_snapshot"));
+});

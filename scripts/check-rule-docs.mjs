@@ -20,8 +20,10 @@ const ISSUE_OR_REV_RE = /\b(?:[A-Z]{2,10}-\d+|[rv]\d+)\b/g;
 export const countO200kTokens = (text) => encode(text, NO_SPECIAL).length;
 export const unicodeLength = (line) => [...line].length;
 const parseIsoMs = (v) => (typeof v === "string" && v.trim() && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null);
+const isNum = (v, min, max = Infinity) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 
 export function checkDocBudgets(docs, { maxTokens = 1200, maxLineChars = 180 } = {}) {
+  if (!isNum(maxTokens, 1) || !isNum(maxLineChars, 1)) return { metrics: [], violations: [{ code: "invalid_config", message: "Invalid maxTokens or maxLineChars" }] };
   if (!Array.isArray(docs) || docs.length === 0) return { metrics: [], violations: [{ code: "no_docs", message: "No rule documents provided" }] };
   const [metrics, violations] = [[], []];
   for (const entry of docs) {
@@ -58,12 +60,7 @@ function extractClauses(label, content) {
       const tokens = (norm.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((t) => !STOPWORDS.has(t));
       const hasNormative = NORMATIVE_RE.test(norm);
       if (tokens.length < 5 && !(tokens.length >= 2 && hasNormative)) continue;
-      clauses.push({
-        doc: label, line: idx + 1, raw, key: tokens.join(" "), tokens, set: new Set(tokens),
-        nums: new Set(withoutRefs.match(/\b\d+\b/g) ?? []),
-        shingles: new Set(tokens.slice(0, -2).map((_, i) => `${tokens[i]} ${tokens[i + 1]} ${tokens[i + 2]}`)),
-        hasNormative,
-      });
+      clauses.push({ doc: label, line: idx + 1, raw, key: tokens.join(" "), tokens, set: new Set(tokens), nums: new Set(withoutRefs.match(/\b\d+\b/g) ?? []), shingles: new Set(tokens.slice(0, -2).map((_, i) => `${tokens[i]} ${tokens[i + 1]} ${tokens[i + 2]}`)), hasNormative });
     }
   }
   return clauses;
@@ -100,6 +97,9 @@ export function checkDuplicateRules(docs) {
 
 export function checkWeeklyFreeze(docs, opts = {}) {
   const { asOf, freezeStart = null, windowDays = 7, maxBatches = 1, batchWindowSeconds = 900, maxDocAgeSeconds = 86400, bundleFetchedAt = null } = opts;
+  if (!isNum(windowDays, Number.MIN_VALUE) || !isNum(maxBatches, 0) || !isNum(batchWindowSeconds, 0) || !isNum(maxDocAgeSeconds, 0)) {
+    return { batches: [], windowStart: null, windowEnd: asOf ?? null, violations: [{ code: "invalid_config", message: "Invalid freeze window configuration" }] };
+  }
   const violations = [];
   const asOfMs = parseIsoMs(asOf);
   if (asOfMs === null) return { batches: [], windowStart: null, windowEnd: asOf ?? null, violations: [{ code: "invalid_timestamp", message: "Invalid or missing asOf timestamp" }] };
@@ -130,11 +130,8 @@ export function checkWeeklyFreeze(docs, opts = {}) {
       }
     }
     const [docUpdatedMs, verCount] = [parseIsoMs(entry.doc?.updated_at), entry.doc?.version_count];
-    if ((typeof verCount === "number" && maxNum < verCount) || (docUpdatedMs !== null && latestMs < docUpdatedMs - 1000)) {
-      violations.push({ code: "stale_history", doc: entry.label, message: `${entry.label}: history (v${maxNum}) lags behind doc (v${verCount})` });
-    } else if ((typeof verCount === "number" && maxNum > verCount) || (docUpdatedMs !== null && latestMs > docUpdatedMs + 1000)) {
-      violations.push({ code: "stale_doc", doc: entry.label, message: `${entry.label}: doc (v${verCount}) lags behind history (v${maxNum})` });
-    }
+    if ((typeof verCount === "number" && maxNum < verCount) || (docUpdatedMs !== null && latestMs < docUpdatedMs - 1000)) violations.push({ code: "stale_history", doc: entry.label, message: `${entry.label}: history (v${maxNum}) lags behind doc (v${verCount})` });
+    else if ((typeof verCount === "number" && maxNum > verCount) || (docUpdatedMs !== null && latestMs > docUpdatedMs + 1000)) violations.push({ code: "stale_doc", doc: entry.label, message: `${entry.label}: doc (v${verCount}) lags behind history (v${maxNum})` });
   }
 
   revisions.sort((a, b) => a.ms - b.ms || a.doc.localeCompare(b.doc));
@@ -150,24 +147,29 @@ export function checkWeeklyFreeze(docs, opts = {}) {
     } else batches.push({ start: rev.created_at, end: rev.created_at, startMs: rev.ms, issueId: rev.issue_id, revisions: [item] });
   }
   if (batches.length > maxBatches) violations.push({ code: "second_batch_in_window", actual: batches.length, limit: maxBatches, message: `${batches.length} edit batches across rule docs in rolling ${windowDays}d window (max ${maxBatches})` });
-  return {
-    batches: batches.map(({ startMs: _ignore, ...rest }) => rest),
-    windowStart: new Date(freezeMs !== null ? Math.max(freezeMs, rollingStartMs) : rollingStartMs).toISOString(),
-    windowEnd: new Date(asOfMs).toISOString(),
-    violations,
-  };
+  return { batches: batches.map(({ startMs: _ignore, ...rest }) => rest), windowStart: new Date(freezeMs !== null ? Math.max(freezeMs, rollingStartMs) : rollingStartMs).toISOString(), windowEnd: new Date(asOfMs).toISOString(), violations };
 }
+
+const mayOverlap = (sMs, eMs, cMs, startMs, endMs) => {
+  if (cMs !== null && cMs >= endMs && (sMs === null || sMs >= endMs)) return false;
+  if (sMs !== null && eMs !== null && eMs < sMs) return Math.max(sMs, eMs) > startMs && Math.min(sMs, eMs) < endMs;
+  if (sMs === null && eMs !== null) return eMs > startMs;
+  if (sMs !== null && eMs === null) return sMs < endMs;
+  return true;
+};
 
 export function evaluateG4WorkMix(snapshot, opts = {}) {
   const { asOf = null, windowStart = null, windowEnd = null, windowDays = 7, minProductRatio = 0.8, maxSnapshotAgeSeconds = 86400, productProjectIds = [], nonProductProjectIds = [], productIssueIds = [], productIdentifiers = [] } = opts;
   const blank = (reason) => ({ verdict: "HOLD", reasons: [reason], productSeconds: 0, metaSeconds: 0, unknownSeconds: 0, totalSeconds: 0, productRatio: null, unmeasuredRuns: 0 });
-  if (!snapshot || typeof snapshot !== "object" || snapshot.schema !== "rc146-snapshot/1") return blank("g4_invalid_snapshot");
+  if (!isNum(windowDays, Number.MIN_VALUE) || !isNum(maxSnapshotAgeSeconds, 0) || !isNum(minProductRatio, Number.MIN_VALUE, 1)) return blank("g4_invalid_config");
+  if (!snapshot || typeof snapshot !== "object" || snapshot.schema !== "rc146-snapshot/1" || !Array.isArray(snapshot.runs) || !Array.isArray(snapshot.issues)) return blank("g4_invalid_snapshot");
   const capturedMs = parseIsoMs(snapshot.captured_at);
   const asOfMs = asOf ? parseIsoMs(asOf) : capturedMs;
   const endMs = windowEnd ? parseIsoMs(windowEnd) : capturedMs;
   const startMs = windowStart ? parseIsoMs(windowStart) : (endMs !== null ? endMs - windowDays * DAY_MS : null);
   if (capturedMs === null || asOfMs === null || endMs === null || startMs === null || endMs <= startMs) return blank("g4_invalid_window");
   const reasons = [];
+  if (capturedMs > asOfMs) reasons.push("g4_future_snapshot");
   if (asOfMs - capturedMs > maxSnapshotAgeSeconds * 1000 || capturedMs < endMs) reasons.push("g4_stale_snapshot");
   if (!productProjectIds.length && !productIssueIds.length && !productIdentifiers.length) reasons.push("g4_unconfigured_projects");
 
@@ -176,28 +178,23 @@ export function evaluateG4WorkMix(snapshot, opts = {}) {
   const seen = new Set();
   let [productSeconds, metaSeconds, unknownSeconds, unmeasuredRuns, countedRuns] = [0, 0, 0, 0, 0];
 
-  for (const r of snapshot.runs ?? []) {
+  for (const r of snapshot.runs) {
     const hasId = typeof r?.id === "string" && r.id.trim().length > 0;
     if (hasId && seen.has(r.id)) continue;
     if (hasId) seen.add(r.id);
-    const sMs = parseIsoMs(r?.started_at);
+    const [sMs, cMs] = [parseIsoMs(r?.started_at), parseIsoMs(r?.created_at)];
     let eMs = parseIsoMs(r?.completed_at);
     if (sMs !== null && eMs === null && ACTIVE_STATUSES.has(r?.status)) eMs = Math.min(endMs, capturedMs);
     if (!hasId) {
       const overlap = sMs !== null && eMs !== null && eMs >= sMs ? Math.min(eMs, endMs) - Math.max(sMs, startMs) : null;
-      const refMs = eMs ?? sMs ?? parseIsoMs(r?.created_at);
-      if ((overlap !== null && overlap > 0) || (overlap === null && (refMs === null || (refMs >= startMs && refMs < endMs)))) {
+      if ((overlap !== null && overlap > 0) || (overlap === null && mayOverlap(sMs, eMs, cMs, startMs, endMs))) {
         unmeasuredRuns++;
         if (overlap > 0) unknownSeconds += overlap / 1000;
       }
       continue;
     }
     if (sMs === null && IDLE_STATUSES.has(r.status)) continue;
-    if (sMs === null || eMs === null || eMs < sMs) {
-      const refMs = eMs ?? sMs ?? parseIsoMs(r.created_at);
-      if (refMs === null || (refMs >= startMs && refMs < endMs)) unmeasuredRuns++;
-      continue;
-    }
+    if (sMs === null || eMs === null || eMs < sMs) { if (mayOverlap(sMs, eMs, cMs, startMs, endMs)) unmeasuredRuns++; continue; }
     const [cs, ce] = [Math.max(sMs, startMs), Math.min(eMs, endMs)];
     if (ce <= cs) continue;
     const sec = (ce - cs) / 1000;
@@ -216,13 +213,7 @@ export function evaluateG4WorkMix(snapshot, opts = {}) {
   if (totalSeconds === 0) reasons.push("g4_empty_window");
   if (unmeasuredRuns > 0) reasons.push("g4_unmeasured_runs");
   if (productRatio !== null && productRatio < minProductRatio) reasons.push("g4_below_threshold");
-  return {
-    verdict: reasons.length === 0 ? "PASS" : "HOLD", reasons, capturedAt: snapshot.captured_at,
-    windowStart: new Date(startMs).toISOString(), windowEnd: new Date(endMs).toISOString(),
-    countedRuns, unmeasuredRuns, productSeconds: Number(productSeconds.toFixed(3)),
-    metaSeconds: Number(metaSeconds.toFixed(3)), unknownSeconds: Number(unknownSeconds.toFixed(3)),
-    totalSeconds: Number(totalSeconds.toFixed(3)), productRatio: productRatio === null ? null : Number(productRatio.toFixed(6)), minProductRatio,
-  };
+  return { verdict: reasons.length === 0 ? "PASS" : "HOLD", reasons, capturedAt: snapshot.captured_at, windowStart: new Date(startMs).toISOString(), windowEnd: new Date(endMs).toISOString(), countedRuns, unmeasuredRuns, productSeconds: Number(productSeconds.toFixed(3)), metaSeconds: Number(metaSeconds.toFixed(3)), unknownSeconds: Number(unknownSeconds.toFixed(3)), totalSeconds: Number(totalSeconds.toFixed(3)), productRatio: productRatio === null ? null : Number(productRatio.toFixed(6)), minProductRatio };
 }
 
 export function evaluateGuard(bundle, options = {}) {
@@ -233,7 +224,9 @@ export function evaluateGuard(bundle, options = {}) {
   const freeze = checkWeeklyFreeze(docs, { ...options, asOf, bundleFetchedAt: bundle?.fetched_at ?? null });
   const violations = [...budgets.violations, ...duplicates.violations, ...freeze.violations];
   const docsOk = violations.length === 0;
-  const g4 = options.snapshot ? evaluateG4WorkMix(options.snapshot, { ...options, asOf }) : null;
+  const hasOptSnap = Object.hasOwn(options, "snapshot") && options.snapshot !== undefined;
+  const hasBundleSnap = Boolean(bundle && typeof bundle === "object" && Object.hasOwn(bundle, "g4_snapshot") && bundle.g4_snapshot !== undefined);
+  const g4 = hasOptSnap || hasBundleSnap ? evaluateG4WorkMix(hasOptSnap ? options.snapshot : bundle.g4_snapshot, { ...options, asOf }) : null;
   const exitCode = !docsOk ? 1 : (g4 && g4.verdict !== "PASS" ? 2 : 0);
   return { ok: exitCode === 0, docsOk, exitCode, asOf, docs: budgets.metrics, freeze, g4, violations };
 }
@@ -252,7 +245,7 @@ function fetchLiveBundle(docSpecs, multicaBin) {
 }
 
 const VALUE_FLAGS = { "--bundle": "bundlePath", "--write-bundle": "writeBundlePath", "--snapshot": "snapshotPath", "--config": "configPath", "--multica-bin": "multicaBin", "--as-of": "asOf", "--freeze-start": "freezeStart", "--g4-window-start": "windowStart", "--g4-window-end": "windowEnd" };
-const NUM_FLAGS = { "--max-tokens": "maxTokens", "--max-line-chars": "maxLineChars", "--window-days": "windowDays", "--batch-window-seconds": "batchWindowSeconds", "--max-doc-age-seconds": "maxDocAgeSeconds", "--max-snapshot-age-seconds": "maxSnapshotAgeSeconds", "--g4-min-ratio": "minProductRatio" };
+const NUM_FLAGS = { "--max-tokens": ["maxTokens", 1, Infinity], "--max-line-chars": ["maxLineChars", 1, Infinity], "--window-days": ["windowDays", Number.MIN_VALUE, Infinity], "--batch-window-seconds": ["batchWindowSeconds", 0, Infinity], "--max-doc-age-seconds": ["maxDocAgeSeconds", 0, Infinity], "--max-snapshot-age-seconds": ["maxSnapshotAgeSeconds", 0, Infinity], "--g4-min-ratio": ["minProductRatio", Number.MIN_VALUE, 1] };
 const LIST_FLAGS = { "--doc": "docSpecs", "--product-project": "productProjectIds", "--non-product-project": "nonProductProjectIds", "--product-issue": "productIdentifiers" };
 
 function parseCli(argv) {
@@ -265,8 +258,12 @@ function parseCli(argv) {
       if (i + 1 >= argv.length) throw new Error(`Missing value for ${a}`);
       const val = argv[++i];
       if (a in VALUE_FLAGS) opts[VALUE_FLAGS[a]] = val;
-      else if (a in NUM_FLAGS) opts[NUM_FLAGS[a]] = Number(val);
-      else opts[LIST_FLAGS[a]].push(val);
+      else if (a in NUM_FLAGS) {
+        const [key, min, max] = NUM_FLAGS[a];
+        const n = val.trim() === "" ? Number.NaN : Number(val);
+        if (!isNum(n, min, max)) throw new Error(`Invalid numeric value for ${a}: "${val}"`);
+        opts[key] = n;
+      } else opts[LIST_FLAGS[a]].push(val);
     } else throw new Error(`Unknown flag: ${a}`);
   }
   return opts;
@@ -275,13 +272,14 @@ function parseCli(argv) {
 function main() {
   const cli = parseCli(process.argv.slice(2));
   const cfg = cli.configPath ? JSON.parse(readFileSync(cli.configPath, "utf8")) : {};
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) throw new Error("Config JSON must be an object");
   const bundle = cli.live ? fetchLiveBundle(cli.docSpecs, cli.multicaBin ?? process.env.MULTICA_CLI_PATH ?? "multica") : (cli.bundlePath ? JSON.parse(readFileSync(cli.bundlePath, "utf8")) : null);
-  if (!bundle) throw new Error("Provide --bundle <path> or --live --doc <label>=<id>");
+  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) throw new Error("Provide a valid --bundle <path> object or --live --doc <label>=<id>");
   if (cli.writeBundlePath) writeFileSync(cli.writeBundlePath, `${JSON.stringify(bundle, null, 2)}\n`);
-  const snapshot = cli.snapshotPath ? JSON.parse(readFileSync(cli.snapshotPath, "utf8")) : (bundle.g4_snapshot ?? null);
   const merged = { ...cfg, ...cli };
   for (const key of ["productProjectIds", "nonProductProjectIds", "productIdentifiers"]) merged[key] = [...(cfg[key] ?? []), ...(cli[key] ?? [])];
-  const result = evaluateGuard(bundle, { ...merged, snapshot });
+  if (cli.snapshotPath) merged.snapshot = JSON.parse(readFileSync(cli.snapshotPath, "utf8"));
+  const result = evaluateGuard(bundle, merged);
   if (cli.json) console.log(JSON.stringify(result, null, 2));
   else {
     const docsStr = result.docs.map((d) => `${d.label}=${d.tokens}/${d.maxTokens}tok,maxL=${d.maxLineChars}/${d.lineLimit}`).join(" ");
