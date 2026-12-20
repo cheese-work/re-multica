@@ -721,6 +721,7 @@
     "duplicate_added": "{{identifier}} をこのタスクの重複としてマークしました",
     "duplicate_removed": "{{identifier}} の重複マークを解除しました",
     "status_changed_pr": "関連するすべての PR がマージされたため（{{prs}}）、ステータスを {{from}} から {{to}} に変更しました",
+    "close_guard_waived": "オープンな PR のチェックを免除し、ステータスを {{from}} から {{to}} に変更しました（{{prs}}）：{{reason}}",
     "pr_auto_complete_disabled": "このタスクを PR マージでステータスを変えないように設定しました",
     "pr_auto_complete_enabled": "このタスクの PR マージ後のステータス変更を再開しました",
     "wakeup_created": "起動を追加しました：{{condition}} · {{agent}} を起こす",
@@ -1660,6 +1661,21 @@
       "every_hours": "{{hours}} 時間ごと",
       "every_seconds": "{{seconds}} 秒ごと"
     }
+  },
+  "close_guard": {
+    "title": "オープンな PR があるため閉じられません",
+    "summary": "このタスクを閉じるオープンな PR：{{count}} 件。ステータスは {{status}} のままです。マージしてから再試行してください。",
+    "retry": "マージ後に再試行",
+    "keep_open": "開いたままにする",
+    "review_waiver": "免除を確認",
+    "reason": "閉じる理由",
+    "reason_hint": "アクティビティにあなたの名前、理由、これらの PR が永続的に記録されます。PR は GitHub 上でオープンのままです。",
+    "reason_required": "理由を入力してください。空白のみは無効です。",
+    "waive": "免除して閉じる",
+    "list_changed": "PR の一覧が変わりました。確認する前に更新された一覧を確認してください。理由はこのフォームに残っています。",
+    "forbidden": "このチェックを免除できるのはワークスペースのオーナーまたは管理者のみです。別のステータスを選ぶか、マージ後に再試行してください。",
+    "unconfirmed": "免除を確認できませんでした。再試行する前にアクティビティを確認してください。すでにタスクを閉じている可能性があります。",
+    "check_activity": "アクティビティを確認"
   },
   "duplicates": {
     "banner_prefix": "重複元:",

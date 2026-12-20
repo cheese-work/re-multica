@@ -740,6 +740,7 @@
     "duplicate_added": "a marqué {{identifier}} comme doublon de cette tâche",
     "duplicate_removed": "a retiré la marque de doublon de {{identifier}}",
     "status_changed_pr": "a changé le statut de {{from}} à {{to}} après la fusion de toutes les PR liées ({{prs}})",
+    "close_guard_waived": "a dérogé à la vérification des PR ouvertes et changé le statut de {{from}} à {{to}} ({{prs}}) : {{reason}}",
     "pr_auto_complete_disabled": "a configuré cette tâche pour garder son statut à la fusion des PR",
     "pr_auto_complete_enabled": "a de nouveau fait changer le statut de cette tâche à la fusion des PR",
     "wakeup_created": "a ajouté un réveil : {{condition}} · réveiller {{agent}}",
@@ -1724,6 +1725,21 @@
       "every_hours": "Toutes les {{hours}} heures",
       "every_seconds": "Toutes les {{seconds}} secondes"
     }
+  },
+  "close_guard": {
+    "title": "Des pull requests ouvertes empêchent la fermeture",
+    "summary": "Pull requests ouvertes qui ferment cette tâche : {{count}}. Elle reste {{status}}. Fusionnez-les, puis réessayez.",
+    "retry": "Réessayer après fusion",
+    "keep_open": "Garder ouverte",
+    "review_waiver": "Examiner la dérogation",
+    "reason": "Motif de fermeture",
+    "reason_hint": "L’activité conserve votre nom, le motif et ces pull requests de façon permanente. Elles restent ouvertes sur GitHub.",
+    "reason_required": "Saisissez un motif. Des espaces seuls ne comptent pas.",
+    "waive": "Déroger et fermer",
+    "list_changed": "La liste des PR a changé. Vérifiez la liste à jour avant de confirmer. Votre motif reste dans ce formulaire.",
+    "forbidden": "Seul un propriétaire ou un administrateur de l’espace de travail peut déroger à cette vérification. Choisissez un autre statut ou réessayez après les fusions.",
+    "unconfirmed": "Impossible de confirmer la dérogation. Vérifiez l’activité avant de réessayer. La tâche est peut-être déjà fermée.",
+    "check_activity": "Vérifier l’activité"
   },
   "duplicates": {
     "banner_prefix": "Doublon de",
