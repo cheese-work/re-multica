@@ -1588,8 +1588,10 @@ func seedClosingPR(t *testing.T, issueID string, number int32) string {
 }
 
 type remapRefusal struct {
-	Code   string `json:"code"`
-	Issues []struct {
+	Code           string `json:"code"`
+	Error          string `json:"error"`
+	HiddenBlockers bool   `json:"hidden_blockers"`
+	Issues         []struct {
 		IssueID      string `json:"issue_id"`
 		PullRequests []struct {
 			Number int32 `json:"number"`
@@ -1694,6 +1696,60 @@ func TestWorkflowEditIntoDoneRespectsCloseGuard(t *testing.T) {
 	edit(map[string]string{"in_review": "backlog"}).Want(http.StatusOK)
 	if status, _, _ := issueStatusAndAssignee(t, guarded); status != "backlog" {
 		t.Fatalf("non-done mapping: issue on %q, want backlog", status)
+	}
+}
+
+// A refused remap reports only what the caller may see. On a workflow shared
+// by a visible and a private project, the visible blocker is named and hidden
+// ones are only flagged; with only hidden blockers left the refusal is
+// generic. Either way nothing moves.
+func TestWorkflowEditCloseGuardHidesPrivateProjects(t *testing.T) {
+	seedTestCatalog(t)
+	wf := createTestWorkflow(t, "Close guard private "+workflowTestSuffix(), "in_review")
+	shownProject := createWorkflowTestProject(t, "Workflow close guard visible project")
+	setProjectWorkflow(t, shownProject, map[string]any{"workflow_id": wf.ID}).Want(http.StatusOK)
+	privateProject := dbfx.Project(t, "Workflow close guard private project", testutil.Cols{"visibility": "private"})
+	dbfx.Exec(t, `UPDATE project SET workflow_id = $1 WHERE id = $2`, wf.ID, privateProject)
+	shown := dbfx.Issue(t, "visible blocker", testutil.Cols{"project_id": shownProject, "status": "in_review"})
+	hidden := dbfx.Issue(t, "private blocker", testutil.Cols{"project_id": privateProject, "status": "in_review"})
+	shownPR, hiddenPR := seedClosingPR(t, shown, 21804), seedClosingPR(t, hidden, 21805)
+	edit := func() *testutil.Response {
+		return testutil.Call(t, testHandler.UpdateIssueWorkflow, withURLParam(workflowRequest("PATCH", "/api/issue-workflows/"+wf.ID,
+			map[string]any{"steps": statusSteps("backlog", "blocked"), "status_mapping": map[string]string{"in_review": "done"}}), "id", wf.ID))
+	}
+	refused := func(wantShown bool) {
+		t.Helper()
+		resp := edit().Want(http.StatusUnprocessableEntity)
+		body := resp.Body.String()
+		for _, secret := range []string{hidden, hiddenPR, "remap-guard/pull/21805", "private blocker", "2 issue"} {
+			if strings.Contains(body, secret) {
+				t.Fatalf("refusal leaks %q from the private project: %s", secret, body)
+			}
+		}
+		var refusal remapRefusal
+		resp.JSON(&refusal)
+		if refusal.Code != "open_pull_requests" || !refusal.HiddenBlockers || refusal.Error == "" {
+			t.Fatalf("refusal = %s, want a flagged hidden blocker", body)
+		}
+		if wantShown != (len(refusal.Issues) == 1 && refusal.Issues[0].IssueID == shown) || (!wantShown && len(refusal.Issues) != 0) {
+			t.Fatalf("refusal issues = %+v, want the visible blocker only: %v", refusal.Issues, wantShown)
+		}
+		for id, want := range map[string]string{shown: "in_review", hidden: "in_review"} {
+			if status, _, _ := issueStatusAndAssignee(t, id); status != want {
+				t.Fatalf("refused edit moved an issue to %q", status)
+			}
+		}
+	}
+
+	refused(true)
+	dbfx.Exec(t, `UPDATE github_pull_request SET state = 'merged' WHERE id = $1`, shownPR)
+	refused(false)
+	dbfx.Exec(t, `UPDATE github_pull_request SET state = 'merged' WHERE id = $1`, hiddenPR)
+	edit().Want(http.StatusOK)
+	for _, id := range []string{shown, hidden} {
+		if status, _, _ := issueStatusAndAssignee(t, id); status != "done" {
+			t.Fatalf("after both merges: issue on %q, want done", status)
+		}
 	}
 }
 

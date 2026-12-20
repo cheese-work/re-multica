@@ -7,13 +7,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const closeGuardSecret = "close-guard-secret"
@@ -22,6 +26,11 @@ const closeGuardSecret = "close-guard-secret"
 // merged or closed; base is the branch the PR targets. Each event is newer than
 // the last, so none is dropped as stale.
 func fireCloseGuardPR(t *testing.T, inst int64, number int32, title, body, state, base string) {
+	t.Helper()
+	fireCloseGuardPRVia(t, testHandler, inst, number, title, body, state, base)
+}
+
+func fireCloseGuardPRVia(t *testing.T, h *Handler, inst int64, number int32, title, body, state, base string) {
 	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	action, ghState, draft, merged := "edited", "open", state == "draft", state == "merged"
@@ -49,7 +58,7 @@ func fireCloseGuardPR(t *testing.T, inst int64, number int32, title, body, state
 	req := httptest.NewRequest("POST", "/api/webhooks/github", bytes.NewReader(raw))
 	req.Header.Set("X-GitHub-Event", "pull_request")
 	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	testutil.Call(t, testHandler.HandleGitHubWebhook, req).Want(http.StatusAccepted)
+	testutil.Call(t, h.HandleGitHubWebhook, req).Want(http.StatusAccepted)
 }
 
 // closeGuardIssue creates an in-progress issue with four open links: #1 closes
@@ -257,6 +266,49 @@ func TestCloseGuard_AutoLinkOffSharedInstallation(t *testing.T) {
 		t.Fatalf("want the 4 existing links only, got %d", n)
 	}
 	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
+}
+
+// failIssueNumberDBTX fails the issue-by-number read for one issue number: a
+// transient read error among reads that otherwise work.
+type failIssueNumberDBTX struct {
+	db.DBTX
+	number int32
+}
+
+func (f failIssueNumberDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "-- name: GetIssueByNumber :one") && len(args) == 2 && args[1] == f.number {
+		return errRow{err: errors.New("database unavailable")}
+	}
+	return f.DBTX.QueryRow(ctx, sql, args...)
+}
+
+// A PR closes two issues. When the lookup of one fails during an edit, neither
+// loses its closing intent or its link, with auto-linking on or off; a later
+// edit that really drops the keyword still clears it.
+func TestCloseGuard_LookupFailureKeepsIntent(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	for i, autoLink := range []bool{true, false} {
+		t.Run(fmt.Sprintf("auto-link %v", autoLink), func(t *testing.T) {
+			inst := int64(8797010 + i)
+			first := closeGuardIssue(t, "close guard lookup failure", inst)
+			second := prAutoCompleteTestIssue(t, "close guard lookup failure, second", 0)
+			fireCloseGuardPR(t, inst, 6, "Closes "+first.Identifier, "Closes "+second.Identifier, "open", "main")
+			wantCloseRefused(t, setStatusAs(t, testUserID, second.ID, "done"), 6)
+			setWorkspaceGitHubSettingForTest(t, "github_auto_link_prs_enabled", autoLink)
+
+			failing := *testHandler
+			failing.Queries = db.New(failIssueNumberDBTX{DBTX: testPool, number: second.Number})
+			fireCloseGuardPRVia(t, &failing, inst, 6, "Closes "+first.Identifier, "Closes "+second.Identifier, "open", "main")
+			wantCloseRefused(t, setStatusAs(t, testUserID, first.ID, "done"), 1, 2, 6)
+			wantCloseRefused(t, setStatusAs(t, testUserID, second.ID, "done"), 6)
+
+			fireCloseGuardPR(t, inst, 6, "Closes "+first.Identifier, "Related to "+second.Identifier, "open", "main")
+			wantCloseRefused(t, setStatusAs(t, testUserID, first.ID, "done"), 1, 2, 6)
+			wantStatus(t, setStatusAs(t, testUserID, second.ID, "done"), http.StatusOK)
+		})
+	}
 }
 
 // Self-hosted providers follow the same rule.
