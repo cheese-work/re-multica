@@ -23,6 +23,12 @@ const closeGuardSecret = "close-guard-secret"
 // the last, so none is dropped as stale.
 func fireCloseGuardPR(t *testing.T, inst int64, number int32, title, body, state, base string) {
 	t.Helper()
+	fireCloseGuardPRVia(t, testHandler, inst, number, title, body, state, base)
+}
+
+// fireCloseGuardPRVia is fireCloseGuardPR delivered to h.
+func fireCloseGuardPRVia(t *testing.T, h *Handler, inst int64, number int32, title, body, state, base string) {
+	t.Helper()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	action, ghState, draft, merged := "edited", "open", state == "draft", state == "merged"
 	var mergedAt, closedAt any
@@ -49,7 +55,7 @@ func fireCloseGuardPR(t *testing.T, inst int64, number int32, title, body, state
 	req := httptest.NewRequest("POST", "/api/webhooks/github", bytes.NewReader(raw))
 	req.Header.Set("X-GitHub-Event", "pull_request")
 	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	testutil.Call(t, testHandler.HandleGitHubWebhook, req).Want(http.StatusAccepted)
+	testutil.Call(t, h.HandleGitHubWebhook, req).Want(http.StatusAccepted)
 }
 
 // closeGuardIssue creates an in-progress issue with four open links: #1 closes
