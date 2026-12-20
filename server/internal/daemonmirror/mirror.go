@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,13 +34,18 @@ const ManifestFile = "manifest.json"
 // AssetPathPrefix is the route prefix assets are served under.
 const AssetPathPrefix = "/api/daemon/releases/assets/"
 
+// maxAssetBytes bounds the in-memory snapshot of one asset.
+const maxAssetBytes = 512 << 20
+
 // upstreamSource is refused as a mirror source: the mirror exists so that
 // daemons never update from the upstream release line.
 const upstreamSource = "multica-ai/multica"
 
 var (
 	// versionPattern requires a sortable build stamp: 0.17.0-YYYYMMDD-HHMM.
-	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+-\d{8}-\d{4}$`)
+	versionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)-(\d{8}-\d{4})$`)
+	// minStampedBase is the first base version released with build stamps.
+	minStampedBase = [3]int{0, 17, 0}
 	sourcePattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	sha256Pattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	namePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
@@ -79,12 +85,36 @@ func LoadManifest(dir, source string) (*Manifest, error) {
 	if err := dec.Decode(&m); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", ManifestFile, err)
 	}
-	return &m, m.validate()
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parse %s: content after the manifest object", ManifestFile)
+	}
+	return &m, m.validate(strings.TrimSpace(source))
 }
 
-func (m *Manifest) validate() error {
-	if !versionPattern.MatchString(m.Version) {
-		return fmt.Errorf("version %q is not a pinned build stamp", m.Version)
+func validVersion(v string) bool {
+	parts := versionPattern.FindStringSubmatch(v)
+	if parts == nil {
+		return false
+	}
+	if _, err := time.Parse("20060102-1504", parts[4]); err != nil {
+		return false
+	}
+	for i, min := range minStampedBase {
+		n, err := strconv.Atoi(parts[i+1])
+		if err != nil {
+			return false
+		}
+		if n != min {
+			return n > min
+		}
+	}
+	return true
+}
+
+func (m *Manifest) validate(source string) error {
+	if !validVersion(m.Version) {
+		return fmt.Errorf("version %q is not a valid pinned build stamp", m.Version)
 	}
 	if !sourcePattern.MatchString(m.Source) {
 		return fmt.Errorf("source %q is not owner/repo", m.Source)
@@ -92,10 +122,16 @@ func (m *Manifest) validate() error {
 	if strings.EqualFold(m.Source, upstreamSource) {
 		return fmt.Errorf("source %q is the upstream release line; refusing to mirror it", m.Source)
 	}
+	if source == "" {
+		return errors.New("no release source is configured; refusing every manifest")
+	}
+	if !strings.EqualFold(m.Source, source) {
+		return fmt.Errorf("source %q is not the configured release source %q", m.Source, source)
+	}
 	if len(m.Assets) == 0 {
 		return errors.New("manifest pins no assets")
 	}
-	seen := map[string]bool{}
+	seen, names := map[string]bool{}, map[string]bool{}
 	for _, a := range m.Assets {
 		target := a.OS + "/" + a.Arch
 		switch {
@@ -103,12 +139,14 @@ func (m *Manifest) validate() error {
 			return fmt.Errorf("unsupported target %q", target)
 		case seen[target]:
 			return fmt.Errorf("target %q is pinned twice", target)
+		case names[a.Name]:
+			return fmt.Errorf("asset name %q is pinned twice", a.Name)
 		case !namePattern.MatchString(a.Name):
 			return fmt.Errorf("asset name %q is not a plain file name", a.Name)
 		case !sha256Pattern.MatchString(a.SHA256):
 			return fmt.Errorf("asset %q needs a lowercase hex sha256", a.Name)
 		}
-		seen[target] = true
+		seen[target], names[a.Name] = true, true
 	}
 	return nil
 }
@@ -159,8 +197,10 @@ func (m *Mirror) ServeManifest(w http.ResponseWriter, r *http.Request) {
 	}{manifest.Version, manifest.Source, assets})
 }
 
-// ServeAsset answers GET /api/daemon/releases/assets/{name}. It hashes the
-// stored file and serves it only when the digest matches the manifest pin.
+// ServeAsset answers GET /api/daemon/releases/assets/{name}. It reads the
+// stored file once into memory, hashes that snapshot, and serves the same
+// bytes only when the digest matches the manifest pin, so a file replaced
+// while the response is being written cannot be served under the old digest.
 func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
 	manifest := m.load(w)
 	if manifest == nil {
@@ -184,23 +224,20 @@ func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	data, err := io.ReadAll(io.LimitReader(f, maxAssetBytes+1))
+	if err != nil || len(data) > maxAssetBytes {
 		writeError(w, http.StatusInternalServerError, "read pinned asset")
 		return
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != pinned.SHA256 {
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != pinned.SHA256 {
 		slog.Error("daemon release mirror sha256 mismatch", "asset", pinned.Name, "expected", pinned.SHA256, "actual", got)
 		writeError(w, http.StatusBadGateway, "stored asset does not match its pinned sha256; refusing to serve it")
 		return
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		writeError(w, http.StatusInternalServerError, "read pinned asset")
-		return
-	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Checksum-Sha256", pinned.SHA256)
-	http.ServeContent(w, r, pinned.Name, time.Time{}, f)
+	http.ServeContent(w, r, pinned.Name, time.Time{}, bytes.NewReader(data))
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

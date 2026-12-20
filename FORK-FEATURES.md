@@ -149,7 +149,7 @@ merging or deployment.
 - **Gap:** The daemon updater in `server/internal/cli/update.go` reads release metadata from a GitHub Releases API at a fixed upstream repository path. The server has no endpoint that pins one daemon build per target with its SHA-256 digest, so a daemon cannot update from the server it already trusts, and nothing refuses an upstream build.
 - **Reproduce:** Request `GET /api/daemon/releases/manifest` with a daemon token. Without the patch it returns 404. `TestManifestListsPinnedVersionTargetsURLAndSHA256` and `TestAssetIsServedOnlyWhenItsSHA256Matches` in `server/internal/daemonmirror` fail without the patch.
 - **Retire when:** Upstream serves pinned daemon builds with digests from its own server, or its updater accepts a configurable release source with the same SHA-256 refusal.
-- **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR`. No schema change.
+- **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR` and `MULTICA_DAEMON_RELEASE_SOURCE`. No schema change.
 
 ## Classified, not carried
 
