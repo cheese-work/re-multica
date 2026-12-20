@@ -1,27 +1,207 @@
 // Package daemonmirror serves pinned daemon release binaries and their
-// SHA-256 digests from server-hosted storage.
+// SHA-256 digests from server-hosted storage, so daemons can update from the
+// server they already trust instead of a public release host.
+//
+// The mirror directory holds manifest.json plus the asset files it names.
+// The manifest carries file names only, never download URLs, so the server
+// has no code path that fetches or redirects to another host. When the
+// mirror is unconfigured, invalid, or pinned to the upstream repository, the
+// endpoints answer 503 instead of falling back anywhere.
 package daemonmirror
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
 )
 
 // ManifestFile is the pin file read from the mirror directory.
 const ManifestFile = "manifest.json"
 
-type Manifest struct{}
+// AssetPathPrefix is the route prefix assets are served under.
+const AssetPathPrefix = "/api/daemon/releases/assets/"
 
-type Mirror struct{ dir string }
+// upstreamSource is refused as a mirror source: the mirror exists so that
+// daemons never update from the upstream release line.
+const upstreamSource = "multica-ai/multica"
 
-func New(dir string) *Mirror { return &Mirror{dir: dir} }
+var (
+	// versionPattern requires a sortable build stamp: 0.17.0-YYYYMMDD-HHMM.
+	versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+-\d{8}-\d{4}$`)
+	sourcePattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	sha256Pattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	namePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	targets        = map[string]bool{"linux/amd64": true, "linux/arm64": true, "darwin/arm64": true}
+)
 
-func LoadManifest(dir string) (*Manifest, error) { return nil, errors.New("not implemented") }
+var errNotConfigured = errors.New("daemon release mirror is not configured")
 
-func (m *Mirror) ServeManifest(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
+// Asset is one pinned binary archive for one target.
+type Asset struct {
+	OS     string `json:"os"`
+	Arch   string `json:"arch"`
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
 }
 
+// Manifest pins one daemon version and the digest of each target's asset.
+type Manifest struct {
+	Version string  `json:"version"`
+	Source  string  `json:"source"`
+	Assets  []Asset `json:"assets"`
+}
+
+// LoadManifest reads and validates dir/manifest.json. Unknown fields are
+// rejected, so a manifest cannot smuggle in a download URL.
+func LoadManifest(dir string) (*Manifest, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, errNotConfigured
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, ManifestFile))
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var m Manifest
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", ManifestFile, err)
+	}
+	return &m, m.validate()
+}
+
+func (m *Manifest) validate() error {
+	if !versionPattern.MatchString(m.Version) {
+		return fmt.Errorf("version %q is not a pinned build stamp", m.Version)
+	}
+	if !sourcePattern.MatchString(m.Source) {
+		return fmt.Errorf("source %q is not owner/repo", m.Source)
+	}
+	if strings.EqualFold(m.Source, upstreamSource) {
+		return fmt.Errorf("source %q is the upstream release line; refusing to mirror it", m.Source)
+	}
+	if len(m.Assets) == 0 {
+		return errors.New("manifest pins no assets")
+	}
+	seen := map[string]bool{}
+	for _, a := range m.Assets {
+		target := a.OS + "/" + a.Arch
+		switch {
+		case !targets[target]:
+			return fmt.Errorf("unsupported target %q", target)
+		case seen[target]:
+			return fmt.Errorf("target %q is pinned twice", target)
+		case !namePattern.MatchString(a.Name):
+			return fmt.Errorf("asset name %q is not a plain file name", a.Name)
+		case !sha256Pattern.MatchString(a.SHA256):
+			return fmt.Errorf("asset %q needs a lowercase hex sha256", a.Name)
+		}
+		seen[target] = true
+	}
+	return nil
+}
+
+// Mirror serves the manifest and assets from one directory.
+type Mirror struct{ dir string }
+
+// New returns a mirror rooted at dir. An empty dir leaves it unconfigured.
+func New(dir string) *Mirror { return &Mirror{dir: strings.TrimSpace(dir)} }
+
+// load returns the validated manifest, or writes a 503 and returns nil.
+func (m *Mirror) load(w http.ResponseWriter) *Manifest {
+	manifest, err := LoadManifest(m.dir)
+	if err != nil {
+		if !errors.Is(err, errNotConfigured) {
+			slog.Warn("daemon release mirror refused", "error", err)
+		}
+		writeError(w, http.StatusServiceUnavailable, "daemon release mirror is unavailable; no fallback source is used")
+		return nil
+	}
+	return manifest
+}
+
+type manifestAsset struct {
+	Asset
+	URL string `json:"url"`
+}
+
+// ServeManifest answers GET /api/daemon/releases/manifest.
+func (m *Mirror) ServeManifest(w http.ResponseWriter, r *http.Request) {
+	manifest := m.load(w)
+	if manifest == nil {
+		return
+	}
+	assets := make([]manifestAsset, 0, len(manifest.Assets))
+	for _, a := range manifest.Assets {
+		assets = append(assets, manifestAsset{Asset: a, URL: AssetPathPrefix + a.Name})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(struct {
+		Version string          `json:"version"`
+		Source  string          `json:"source"`
+		Assets  []manifestAsset `json:"assets"`
+	}{manifest.Version, manifest.Source, assets})
+}
+
+// ServeAsset answers GET /api/daemon/releases/assets/{name}. It hashes the
+// stored file and serves it only when the digest matches the manifest pin.
 func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
+	manifest := m.load(w)
+	if manifest == nil {
+		return
+	}
+	name := path.Base(r.URL.Path)
+	var pinned *Asset
+	for i := range manifest.Assets {
+		if manifest.Assets[i].Name == name {
+			pinned = &manifest.Assets[i]
+		}
+	}
+	if pinned == nil {
+		writeError(w, http.StatusNotFound, "asset is not pinned by the mirror manifest")
+		return
+	}
+	f, err := os.Open(filepath.Join(m.dir, pinned.Name))
+	if err != nil {
+		slog.Warn("daemon release mirror asset missing", "asset", pinned.Name, "error", err)
+		writeError(w, http.StatusNotFound, "pinned asset is missing from the mirror")
+		return
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		writeError(w, http.StatusInternalServerError, "read pinned asset")
+		return
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != pinned.SHA256 {
+		slog.Error("daemon release mirror sha256 mismatch", "asset", pinned.Name, "expected", pinned.SHA256, "actual", got)
+		writeError(w, http.StatusBadGateway, "stored asset does not match its pinned sha256; refusing to serve it")
+		return
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		writeError(w, http.StatusInternalServerError, "read pinned asset")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Checksum-Sha256", pinned.SHA256)
+	http.ServeContent(w, r, pinned.Name, time.Time{}, f)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
