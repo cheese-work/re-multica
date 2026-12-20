@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const mod = await import(process.env.CD_QUALIFY_MODULE ?? "./cd-qualify.mjs");
-const { gate, host, verify, probe, completed, ldflag } = mod;
+const { gate, host, verify, probe, completed, ldflag, stamp } = mod;
 const SCRIPT = fileURLToPath(new URL("./cd-qualify.mjs", import.meta.url));
 
 // Subprocess fixtures never inherit the runner's own GitHub, runner or qualification variables.
@@ -18,6 +18,7 @@ const SHA = "e".repeat(40);
 const PIN = "a".repeat(40);
 const D1 = `sha256:${"1".repeat(64)}`;
 const D2 = `sha256:${"2".repeat(64)}`;
+const VER = "0.17.0-20261220-2335";
 
 const push = (over = {}) => ({
   GITHUB_REPOSITORY: "acme/fork",
@@ -49,11 +50,12 @@ const tuple = (over = {}) => ({
   schema: 1,
   repository: "acme/fork",
   source_sha: SHA,
+  version: VER,
   images: {
-    backend: { image: "ghcr.io/acme/fork-backend", digest: D1, revision: SHA, embedded_commit: SHA },
-    web: { image: "ghcr.io/acme/fork-web", digest: D2, revision: SHA },
+    backend: { image: "ghcr.io/acme/fork-backend", digest: D1, revision: SHA, version: VER, embedded_commit: SHA, embedded_version: VER },
+    web: { image: "ghcr.io/acme/fork-web", digest: D2, revision: SHA, version: VER },
   },
-  cli: { name: "multica-linux-amd64", size: 1024, sha256: "f".repeat(64), build_commit: SHA, commit: SHA.slice(0, 7) },
+  cli: { name: "multica-linux-amd64", size: 1024, sha256: "f".repeat(64), build_commit: SHA, commit: SHA.slice(0, 7), version: VER },
   ...over,
 });
 
@@ -145,6 +147,12 @@ for (const [name, ev, msg] of [
   ["CLI without checksum", tuple({ cli: { ...tuple().cli, sha256: "" } }), /cli sha256/],
   ["empty CLI", tuple({ cli: { ...tuple().cli, size: 0 } }), /cli size/],
   ["unknown schema", tuple({ schema: 2 }), /schema must be 1/],
+  ["static fork version", tuple({ version: "v0.17.0-fork" }), /version v0.17.0-fork is not <release>-<YYYYMMDD-HHMM>/],
+  ["git describe version", tuple({ version: "v0.17.0-20-geeadfcbe39" }), /is not <release>-<YYYYMMDD-HHMM>/],
+  ["web image labelled with another version", img("web", { version: "0.17.0-20261220-2334" }), /web version label/],
+  ["backend image without a version label", img("backend", { version: "" }), /backend version label/],
+  ["server linked with another version", img("backend", { embedded_version: "v0.17.0-fork" }), /server main.version is not linked/],
+  ["CLI linked with another version", tuple({ cli: { ...tuple().cli, version: "dev" } }), /cli main.version is not linked/],
 ]) {
   test(`verify refuses a bad tuple: ${name}`, () => assert.throws(() => verify(ev), msg));
 }
@@ -156,7 +164,7 @@ for (const [name, expected, msg] of [
 }
 
 const info = (flags) => `/b: go1.27.4\n\tpath\tgithub.com/multica-ai/multica/server/cmd/multica\n\tbuild\t-ldflags="-s -w ${flags}"\n\tbuild\tCGO_ENABLED=0\n`;
-const cliFlags = `-X main.version=v1.0.0-1-gabc -X main.commit=${SHA.slice(0, 7)} -X main.buildCommit=${SHA} -X main.date=2026-12-20`;
+const cliFlags = `-X main.version=${VER} -X main.commit=${SHA.slice(0, 7)} -X main.buildCommit=${SHA} -X main.date=2026-12-20`;
 
 test("ldflag reads the linker flags the build used, not other text", () => {
   assert.equal(ldflag(info(cliFlags), "buildCommit"), SHA);
@@ -166,13 +174,14 @@ test("ldflag reads the linker flags the build used, not other text", () => {
   assert.equal(ldflag("not go version -m output", "commit"), "");
 });
 
-function evidenceFixture({ serverFlags = `-X main.commit=${SHA}`, serverBytes = `main.commit=${SHA}`, flags = cliFlags, cliBytes = `${SHA} ${SHA.slice(0, 7)}` } = {}) {
+function evidenceFixture({ serverFlags = `-X main.version=${VER} -X main.commit=${SHA}`, serverBytes = `main.commit=${SHA} ${VER}`, flags = cliFlags, cliBytes = `${SHA} ${SHA.slice(0, 7)} ${VER}`, version = VER } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-"));
   const file = (name, body) => (writeFileSync(join(dir, name), body), join(dir, name));
   return childEnv({
     GITHUB_REPOSITORY: "acme/fork",
     GITHUB_EVENT_NAME: "push",
     TARGET_SHA: SHA,
+    BUILD_VERSION: version,
     CLI_PATH: file("multica-linux-amd64", `\0binary ${cliBytes}\0`),
     CLI_BUILDINFO: file("cli.buildinfo", info(flags)),
     SERVER_PATH: file("server", `\0binary ${serverBytes}\0`),
@@ -181,9 +190,11 @@ function evidenceFixture({ serverFlags = `-X main.commit=${SHA}`, serverBytes = 
     BACKEND_IMAGE: "ghcr.io/acme/fork-backend",
     BACKEND_DIGEST: D1,
     BACKEND_REVISION: SHA,
+    BACKEND_VERSION: VER,
     WEB_IMAGE: "ghcr.io/acme/fork-web",
     WEB_DIGEST: D2,
     WEB_REVISION: SHA,
+    WEB_VERSION: VER,
   });
 }
 const run = (args, env) => spawnSync(process.execPath, [SCRIPT, ...args], { env, encoding: "utf8" });
@@ -197,6 +208,10 @@ test("evidence command records digests, linked commits and the CLI checksum", ()
   assert.equal(ev.images.backend.embedded_commit, SHA);
   assert.equal(ev.cli.build_commit, SHA);
   assert.equal(ev.cli.commit, SHA.slice(0, 7));
+  assert.equal(ev.version, VER);
+  assert.equal(ev.cli.version, VER);
+  assert.equal(ev.images.backend.embedded_version, VER);
+  assert.equal(ev.images.web.version, VER);
   assert.equal(run(["verify", env.EVIDENCE_PATH], env).status, 0);
 });
 
@@ -205,6 +220,9 @@ for (const [name, over, msg] of [
   ["server flags claim the SHA the binary lacks", { serverBytes: "main.commit=unknown" }, /server main.commit is not linked/],
   ["CLI linked with unknown buildCommit and a decoy SHA", { flags: `-X main.commit=${SHA.slice(0, 7)} -X main.buildCommit=unknown` }, /cli main.buildCommit is not linked/],
   ["CLI linked with unknown commit and a decoy SHA", { flags: `-X main.commit=unknown -X main.buildCommit=${SHA}` }, /cli main.commit is not linked/],
+  ["CLI linked with a git describe version", { flags: cliFlags.replace(VER, "v0.17.0-20-geeadfcbe39") }, /cli main.version is not linked/],
+  ["server flags claim the version the binary lacks", { serverBytes: `main.commit=${SHA}` }, /server main.version is not linked/],
+  ["a static fork version for every artifact", { version: "v0.17.0-fork" }, /version v0.17.0-fork is not/],
   ["CLI built from another commit", { flags: cliFlags.replaceAll(SHA, PIN).replace(SHA.slice(0, 7), PIN.slice(0, 7)) }, /cli main.buildCommit/],
 ]) {
   test(`evidence refuses decoy: ${name}`, () => {
@@ -224,6 +242,40 @@ test("verify with a CLI path refuses a CLI that changed after the receipt", () =
   assert.match(red.stderr, /CLI file does not match the receipt/);
   writeFileSync(env.CLI_PATH, "x".repeat(JSON.parse(readFileSync(env.EVIDENCE_PATH, "utf8")).cli.size));
   assert.match(run(["verify", env.EVIDENCE_PATH], env).stderr, /CLI file does not match the receipt/);
+});
+
+test("stamp names a fork build by its release tag and commit time in ICT", () => {
+  assert.equal(stamp("v0.17.0", "2026-12-20T23:35:59+07:00"), VER);
+  assert.equal(stamp("v0.17.0", "2026-12-20T16:35:00Z"), VER);
+  assert.equal(stamp("0.17.0", "2026-12-20T16:35:00Z"), VER);
+  assert.equal(stamp("v0.17.0", "2026-12-20T17:00:00Z"), "0.17.0-20261221-0000", "the day rolls over at ICT midnight");
+  assert.equal(stamp("v0.17.0", "2026-12-20T09:05:00-08:00"), "0.17.0-20261221-0005");
+});
+
+test("stamped versions sort by commit time", () => {
+  const times = ["2026-12-21T00:01:00+07:00", "2026-12-20T16:35:00Z", "2026-12-20T09:00:00-08:00", "2027-01-02T03:04:00Z", "2026-12-09T23:59:00+07:00"];
+  const byTime = [...times].sort((a, b) => Date.parse(a) - Date.parse(b)).map((t) => stamp("v0.17.0", t));
+  assert.deepEqual([...byTime].sort(), byTime);
+});
+
+for (const [name, tag, date, msg] of [
+  ["a static fork tag", "v0.17.0-fork", "2026-12-20T16:35:00Z", /release tag v0.17.0-fork is not vX.Y.Z/],
+  ["a release candidate tag", "v0.17.0-rc1", "2026-12-20T16:35:00Z", /release tag/],
+  ["no tag", "", "2026-12-20T16:35:00Z", /release tag/],
+  ["no commit date", "v0.17.0", "", /commit date .* is not an ISO 8601 time/],
+  ["a date without a time zone", "v0.17.0", "2026-12-20T23:35:00", /commit date/],
+  ["a date that is not a time", "v0.17.0", "yesterday", /commit date/],
+]) {
+  test(`stamp refuses ${name}`, () => assert.throws(() => stamp(tag, date), msg));
+}
+
+test("stamp command prints the version from TAG and COMMIT_DATE", () => {
+  const green = run(["stamp"], childEnv({ TAG: "v0.17.0", COMMIT_DATE: "2026-12-20T23:35:12+07:00" }));
+  assert.equal(green.status, 0, green.stderr);
+  assert.equal(green.stdout, `${VER}\n`);
+  const red = run(["stamp"], childEnv({ TAG: "v0.17.0-fork", COMMIT_DATE: "2026-12-20T23:35:12+07:00" }));
+  assert.equal(red.status, 1);
+  assert.equal(red.stdout, "");
 });
 
 const REF = `ghcr.io/acme/fork-web:sha-${SHA}`;
@@ -321,6 +373,16 @@ test("the workflow admits only protected main before scheduling on a build runne
     assert.ok(admit.split(" && ").includes(term), `job admission lacks ${term}`);
   }
   assert.ok(wf.indexOf("uses: actions/setup-node@") < wf.indexOf("cd-qualify.mjs gate"), "pinned Node setup must precede the gate");
+});
+
+test("the workflow stamps every artifact with one sortable fork version", { skip: workflowSkip }, () => {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  assert.match(wf, /version="\$\(TAG="\$tag" COMMIT_DATE="\$date" node tools\/scripts\/cd-qualify\.mjs stamp\)"/);
+  assert.doesNotMatch(wf, /--abbrev=10|-fork\b/, "no git describe or static fork version");
+  for (const use of ['"VERSION=${BUILD_VERSION}"', '"NEXT_PUBLIC_APP_VERSION=${BUILD_VERSION}"', '"org.opencontainers.image.version=${BUILD_VERSION}"']) {
+    assert.ok(wf.includes(use), `workflow lacks ${use}`);
+  }
+  assert.equal(wf.match(/"VERSION=\$\{BUILD_VERSION\}"/g).length, 2, "server and CLI builds both take BUILD_VERSION");
 });
 
 test("every action the workflow uses is pinned in actions.lock", { skip: workflowSkip }, () => {

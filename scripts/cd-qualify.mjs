@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Gates and records .github/workflows/cd-qualification.yml: `gate`, `host`, `completed`,
-// `probe <ref>`, `evidence` and `verify <file>` read the environment. Installation names
+// `probe <ref>`, `stamp`, `evidence` and `verify <file>` read the environment. Installation names
 // (repository, runner label and names, pin, actors) come from repository variables only.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const SHA = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const VERSION = /^\d+\.\d+\.\d+-\d{8}-\d{4}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Labels any self-hosted or hosted runner may carry; they cannot pin a host.
 const GENERIC_LABELS = new Set(["self-hosted", "linux", "x64", "arm64", "windows", "macos"]);
@@ -94,6 +95,20 @@ export async function completed(env, fetchImpl = fetch) {
   return done ? String(done.workflow_run?.id ?? done.id) : "";
 }
 
+// Fork version <release>-<YYYYMMDD-HHMM>: the nearest release tag plus the commit time in ICT
+// (fixed UTC+7). The commit time, not the build time, keeps a rebuilt or reused artifact of one
+// commit on one version, and versions sort by commit time. The full commit is recorded separately.
+export function stamp(tag, date) {
+  const release = /^v?(\d+\.\d+\.\d+)$/.exec(tag ?? "")?.[1];
+  const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(date ?? "") ? Date.parse(date) : NaN;
+  fail([
+    ...(release ? [] : [`release tag ${tag} is not vX.Y.Z`]),
+    ...(Number.isNaN(ms) ? [`commit date ${date} is not an ISO 8601 time with a zone`] : []),
+  ]);
+  const [day, time] = new Date(ms + 7 * 3600e3).toISOString().split("T");
+  return `${release}-${day.replaceAll("-", "")}-${time.slice(0, 5).replace(":", "")}`;
+}
+
 // Reads one -X main.<name>= value from `go version -m` output: the linker flags the build used.
 export function ldflag(buildinfo, name) {
   const flags = buildinfo.match(/^\tbuild\t-ldflags=(.*)$/m)?.[1] ?? "";
@@ -108,6 +123,7 @@ export function verify(ev, expected = {}, cli) {
   if (ev.schema !== 1) errors.push("schema must be 1");
   if (!SHA.test(ev.source_sha ?? "")) errors.push("source_sha is not a full commit SHA");
   if (expected.sha && ev.source_sha !== expected.sha) errors.push(`source_sha ${ev.source_sha} != ${expected.sha}`);
+  if (!VERSION.test(ev.version ?? "")) errors.push(`version ${ev.version} is not <release>-<YYYYMMDD-HHMM>`);
   if (expected.repository && ev.repository !== expected.repository) errors.push(`repository ${ev.repository} != ${expected.repository}`);
   const [owner, name] = (ev.repository ?? "").toLowerCase().split("/");
   for (const kind of ["backend", "web"]) {
@@ -115,31 +131,41 @@ export function verify(ev, expected = {}, cli) {
     if (img.image !== `ghcr.io/${owner}/${name}-${kind}`) errors.push(`${kind} image ${img.image} is not this repository's ${kind} package`);
     if (!DIGEST.test(img.digest ?? "")) errors.push(`${kind} digest ${img.digest} is not sha256`);
     if (img.revision !== ev.source_sha) errors.push(`${kind} revision label ${img.revision} != source_sha`);
+    if (img.version !== ev.version) errors.push(`${kind} version label ${img.version} != version`);
   }
   if (ev.images?.backend?.digest && ev.images.backend.digest === ev.images?.web?.digest) errors.push("backend and web share one digest");
   if (ev.images?.backend?.embedded_commit !== ev.source_sha) errors.push("server main.commit is not linked as the full source commit");
+  if (ev.images?.backend?.embedded_version !== ev.version) errors.push("server main.version is not linked as the version");
   const c = ev.cli ?? {};
   if (c.name !== "multica-linux-amd64") errors.push(`cli name ${c.name} is not multica-linux-amd64`);
   if (!Number.isInteger(c.size) || c.size <= 0) errors.push("cli size must be a positive integer");
   if (!/^[0-9a-f]{64}$/.test(c.sha256 ?? "")) errors.push("cli sha256 is not 64 hex characters");
   if (c.build_commit !== ev.source_sha) errors.push("cli main.buildCommit is not linked as the full source commit");
   if (c.commit !== ev.source_sha?.slice(0, 7)) errors.push("cli main.commit is not linked as the short source commit");
+  if (c.version !== ev.version) errors.push("cli main.version is not linked as the version");
   if (cli && (cli.length !== c.size || sha256(cli) !== c.sha256)) errors.push("CLI file does not match the receipt size and sha256");
   fail(errors);
 }
 
-// Builds the evidence from files the build job produced, then verifies it. A commit counts
-// as linked only when the build's linker flags set it and the binary carries that value.
+// Builds the evidence from files the build job produced, then verifies it. A commit or version
+// counts as linked only when the build's linker flags set it and the binary carries that value.
 function evidence(env) {
   const sha = env.TARGET_SHA;
   const cli = readFileSync(env.CLI_PATH);
+  const server = readFileSync(env.SERVER_PATH);
   const linked = (info, field, bytes, v = ldflag(readFileSync(info, "utf8"), field)) => (v && bytes.includes(Buffer.from(v)) ? v : "");
-  const image = (K) => ({ image: env[`${K}_IMAGE`], digest: env[`${K}_DIGEST`], revision: env[`${K}_REVISION`], reused: env[`${K}_REUSED`] === "true" });
+  const image = (K) => ({ image: env[`${K}_IMAGE`], digest: env[`${K}_DIGEST`], revision: env[`${K}_REVISION`], version: env[`${K}_VERSION`], reused: env[`${K}_REUSED`] === "true" });
   const ev = {
     schema: 1, repository: env.GITHUB_REPOSITORY, source_sha: sha, version: env.BUILD_VERSION,
     run: { event: env.GITHUB_EVENT_NAME, workflow_sha: env.GITHUB_SHA, id: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME },
-    images: { backend: { ...image("BACKEND"), embedded_commit: linked(env.SERVER_BUILDINFO, "commit", readFileSync(env.SERVER_PATH)) }, web: image("WEB") },
-    cli: { name: "multica-linux-amd64", size: cli.length, sha256: sha256(cli), build_commit: linked(env.CLI_BUILDINFO, "buildCommit", cli), commit: linked(env.CLI_BUILDINFO, "commit", cli) },
+    images: {
+      backend: { ...image("BACKEND"), embedded_commit: linked(env.SERVER_BUILDINFO, "commit", server), embedded_version: linked(env.SERVER_BUILDINFO, "version", server) },
+      web: image("WEB"),
+    },
+    cli: {
+      name: "multica-linux-amd64", size: cli.length, sha256: sha256(cli), build_commit: linked(env.CLI_BUILDINFO, "buildCommit", cli),
+      commit: linked(env.CLI_BUILDINFO, "commit", cli), version: linked(env.CLI_BUILDINFO, "version", cli),
+    },
   };
   verify(ev, { sha, repository: env.GITHUB_REPOSITORY }, cli);
   writeFileSync(env.EVIDENCE_PATH, `${JSON.stringify(ev, null, 2)}\n`);
@@ -155,12 +181,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     host: () => (host(env), "host ok"),
     completed: async (run = "") => ((run = await completed(env)) ? fail([`${env.TARGET_SHA} was already qualified by run ${run}; nothing rebuilt`]) : "not qualified yet"),
     probe: () => probe(arg) || "absent",
+    stamp: () => stamp(env.TAG, env.COMMIT_DATE),
     evidence: () => JSON.stringify(evidence(env), null, 2),
     verify: (cli = env.CLI_PATH && readFileSync(env.CLI_PATH)) =>
       (verify(JSON.parse(readFileSync(arg, "utf8")), { sha: env.TARGET_SHA, repository: env.GITHUB_REPOSITORY }, cli || undefined), "ok"),
   };
   try {
-    if (!commands[cmd]) throw new GateError("usage: cd-qualify.mjs gate|host|completed|probe <ref>|evidence|verify <file>");
+    if (!commands[cmd]) throw new GateError("usage: cd-qualify.mjs gate|host|completed|probe <ref>|stamp|evidence|verify <file>");
     console.log(await commands[cmd]());
   } catch (err) {
     if (!(err instanceof GateError)) throw err;
