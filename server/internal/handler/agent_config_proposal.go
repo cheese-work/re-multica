@@ -2,12 +2,15 @@ package handler
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -19,6 +22,9 @@ import (
 	"github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+// platformCredential matches Multica task, daemon, OAuth and personal tokens.
+var platformCredential = regexp.MustCompile(`\b(mat|mdt|moa|mor|mul)_[A-Za-z0-9_-]{8,}`)
 
 // proposedAgentConfig: a nil field keeps the current value; "" clears model,
 // thinking_level and service_tier, and [] clears custom_args.
@@ -36,8 +42,7 @@ type agentConfigProposalRequest struct {
 	RequestKey string `json:"request_key"`
 }
 
-// AgentConfigProposalResponse returns the stored change set: an omitted field
-// keeps its value, "" or [] clears it. Current values are not echoed.
+// AgentConfigProposalResponse echoes the stored change set, never current values.
 type AgentConfigProposalResponse struct {
 	ID         string          `json:"id"`
 	Status     string          `json:"status"`
@@ -47,8 +52,7 @@ type AgentConfigProposalResponse struct {
 	Changes    json.RawMessage `json:"changes"`
 }
 
-// CreateAgentConfigProposal records a running task's proposed agent settings
-// change. It never changes the agent or starts a run; a person decides later.
+// CreateAgentConfigProposal records a run's proposal; it changes no setting or run.
 func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Actor-Source") != "task_token" {
 		writeError(w, http.StatusForbidden, "only an agent run can propose agent changes")
@@ -58,12 +62,15 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	req, err := decodeAgentConfigProposal(r.Body)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	// The run acts for its originator, who must be able to see the target.
+	task, _, status, msg := h.agentConfigProposalSource(r, h.Queries, target.WorkspaceID)
+	if status == 0 && !h.canAccessPrivateAgent(r.Context(), target, "member", uuidToString(task.OriginatorUserID), uuidToString(target.WorkspaceID)) {
+		status, msg = http.StatusNotFound, "agent not found"
 	}
-	task, sourceKind, sourceID, status, msg := h.agentConfigProposalSource(r, target.WorkspaceID)
+	req, err := decodeAgentConfigProposal(r.Body)
+	if status == 0 && err != nil {
+		status, msg = http.StatusBadRequest, err.Error()
+	}
 	if status == 0 {
 		status, msg = h.validateAgentConfigProposal(r, target, req.proposedAgentConfig)
 	}
@@ -76,40 +83,58 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "failed to read agent settings")
 		return
 	}
-	before, _ := json.Marshal([]any{uuidToString(target.ID), uuidToString(target.OwnerID), timestampToString(target.UpdatedAt),
+	before, _ := json.Marshal([]any{uuidToString(target.ID), uuidToString(target.OwnerID), target.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
 		uuidToString(target.RuntimeID), target.Model.String, target.ThinkingLevel.String, target.ServiceTier.String, storedArgs})
 	changes, _ := json.Marshal(req.proposedAgentConfig)
 	input, _ := json.Marshal([]any{uuidToString(target.ID), json.RawMessage(changes), req.Reason})
 	digest := sha256Hex(string(input))
-	key := req.RequestKey
-	if key == "" {
-		key = "auto:" + digest
-	}
-	row, err := h.Queries.CreateAgentConfigProposal(r.Context(), db.CreateAgentConfigProposalParams{
-		WorkspaceID: target.WorkspaceID, TargetAgentID: target.ID, RequesterAgentID: task.AgentID, TaskID: task.ID,
-		SourceKind: sourceKind, SourceID: sourceID, RequestKey: key, InputDigest: digest,
-		Changes: changes, Reason: req.Reason, BeforeHash: sha256Hex(string(before)),
+	row, code, status, msg := h.saveAgentConfigProposal(r, db.CreateAgentConfigProposalParams{
+		WorkspaceID: target.WorkspaceID, TargetAgentID: target.ID, RequestKey: cmp.Or(req.RequestKey, "auto:"+digest),
+		InputDigest: digest, Changes: changes, Reason: req.Reason, BeforeHash: sha256Hex(string(before)),
 	})
-	code := http.StatusCreated
-	if errors.Is(err, pgx.ErrNoRows) {
-		code = http.StatusOK
-		row, err = h.Queries.GetAgentConfigProposalByRequestKey(r.Context(), db.GetAgentConfigProposalByRequestKeyParams{
-			WorkspaceID: target.WorkspaceID, TaskID: task.ID, RequestKey: key,
-		})
-		if err == nil && row.InputDigest != digest {
-			writeError(w, http.StatusConflict, "request_key was already used for a different proposal in this run")
-			return
-		}
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save proposal")
+	if status != 0 {
+		writeError(w, status, msg)
 		return
 	}
 	writeJSON(w, code, AgentConfigProposalResponse{ID: uuidToString(row.ID), Status: row.Status, TaskID: uuidToString(row.TaskID),
 		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes})
 }
 
-// decodeAgentConfigProposal accepts exact, unique, non-null field names only.
+// saveAgentConfigProposal rechecks the run under a workspace lock that deletion waits on.
+func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfigProposalParams) (db.AgentConfigProposal, int, int, string) {
+	var row db.AgentConfigProposal
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		return row, 0, http.StatusInternalServerError, "failed to save proposal"
+	}
+	defer tx.Rollback(r.Context())
+	q := h.Queries.WithTx(tx)
+	if _, err := q.LockWorkspaceForChatSessionCreate(r.Context(), p.WorkspaceID); err != nil {
+		return row, 0, http.StatusNotFound, "agent not found"
+	}
+	task, sourceID, status, msg := h.agentConfigProposalSource(r, q, p.WorkspaceID)
+	if status != 0 {
+		return row, 0, status, msg
+	}
+	p.RequesterAgentID, p.TaskID, p.SourceKind, p.SourceID = task.AgentID, task.ID, "comment", sourceID
+	code := http.StatusCreated
+	row, err = q.CreateAgentConfigProposal(r.Context(), p)
+	if errors.Is(err, pgx.ErrNoRows) {
+		code = http.StatusOK
+		row, err = q.GetAgentConfigProposalByRequestKey(r.Context(), db.GetAgentConfigProposalByRequestKeyParams{
+			WorkspaceID: p.WorkspaceID, TaskID: p.TaskID, RequestKey: p.RequestKey,
+		})
+		if err == nil && row.InputDigest != p.InputDigest {
+			return row, 0, http.StatusConflict, "request_key was already used for a different proposal in this run"
+		}
+	}
+	if err != nil || tx.Commit(r.Context()) != nil {
+		return row, 0, http.StatusInternalServerError, "failed to save proposal"
+	}
+	return row, code, 0, ""
+}
+
+// decodeAgentConfigProposal accepts one object of exact, unique, non-null, credential-free fields.
 func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, error) {
 	var req agentConfigProposalRequest
 	allowed := map[string]bool{"runtime_id": true, "model": true, "thinking_level": true, "service_tier": true, "custom_args": true, "reason": true, "request_key": true}
@@ -139,6 +164,9 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 	if _, err := dec.Token(); err != nil || json.Unmarshal(normalized, &req) != nil {
 		return req, errors.New("invalid request body")
 	}
+	if _, err := dec.Token(); err != io.EOF {
+		return req, errors.New("request body must hold exactly one JSON object")
+	}
 	c := req.proposedAgentConfig
 	req.Reason = strings.TrimSpace(req.Reason)
 	switch {
@@ -148,60 +176,47 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 		return req, errors.New("reason is required and must be 500 characters or fewer")
 	case len(req.RequestKey) > 128:
 		return req, errors.New("request_key must be 128 characters or fewer")
+	case c.CustomArgs != nil && len(*c.CustomArgs) > 0:
+		return req, errors.New("custom_args can only be cleared with []; no approved argument list exists to propose")
 	}
-	if _, masked := agentsecret.MaskArgs(strings.Fields(req.Reason)); masked {
-		return req, errors.New("reason must not contain credentials")
-	}
-	if c.CustomArgs != nil {
-		if _, masked := agentsecret.MaskArgs(*c.CustomArgs); masked || agentsecret.HasMaskedValue(*c.CustomArgs) {
-			return req, errors.New("custom_args must not carry credentials; reference them through the agent's environment instead")
+	for _, v := range []*string{&req.Reason, &req.RequestKey, c.RuntimeID, c.Model, c.ThinkingLevel, c.ServiceTier} {
+		if v == nil {
+			continue
+		}
+		if _, masked := agentsecret.MaskArgs(strings.Fields(*v)); masked || platformCredential.MatchString(*v) || strings.Contains(*v, agentsecret.ArgMask) {
+			return req, errors.New("proposals must not contain credentials")
 		}
 	}
 	return req, nil
 }
 
 // agentConfigProposalSource reads the active run and its source from server records.
-func (h *Handler) agentConfigProposalSource(r *http.Request, workspaceID pgtype.UUID) (db.AgentTaskQueue, string, pgtype.UUID, int, string) {
+func (h *Handler) agentConfigProposalSource(r *http.Request, q *db.Queries, workspaceID pgtype.UUID) (db.AgentTaskQueue, pgtype.UUID, int, string) {
 	ctx := r.Context()
-	none := pgtype.UUID{}
 	taskID, _ := util.ParseUUID(r.Header.Get("X-Task-ID")) // an invalid ID matches no task
-	task, err := h.Queries.GetAgentTask(ctx, taskID)
+	task, err := q.GetAgentTask(ctx, taskID)
 	if err != nil || uuidToString(task.AgentID) != r.Header.Get("X-Agent-ID") {
-		return task, "", none, http.StatusForbidden, "only an agent run can propose agent changes"
+		return task, pgtype.UUID{}, http.StatusForbidden, "only an agent run can propose agent changes"
 	}
 	if task.Status != "running" && task.Status != "dispatched" {
-		return task, "", none, http.StatusForbidden, "this run is no longer active"
+		return task, pgtype.UUID{}, http.StatusForbidden, "this run is no longer active"
 	}
-	if task.ChatSessionID.Valid {
-		if _, err := h.Queries.GetChatSessionInWorkspace(ctx, db.GetChatSessionInWorkspaceParams{ID: task.ChatSessionID, WorkspaceID: workspaceID}); err != nil {
-			return task, "", none, http.StatusNotFound, "agent not found"
-		}
-		inputTaskID := task.ChatInputTaskID
-		if !inputTaskID.Valid {
-			inputTaskID = task.ID
-		}
-		messages, err := h.Queries.ListChatInputMessages(ctx, inputTaskID)
-		if err == nil && len(messages) > 0 {
-			return task, "chat_message", messages[len(messages)-1].ID, 0, ""
-		}
-	} else if task.TriggerCommentID.Valid {
-		comment, err := h.Queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: task.TriggerCommentID, WorkspaceID: workspaceID})
+	if task.TriggerCommentID.Valid && !task.ChatSessionID.Valid {
+		comment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: task.TriggerCommentID, WorkspaceID: workspaceID})
 		if err != nil {
-			return task, "", none, http.StatusNotFound, "agent not found"
+			return task, pgtype.UUID{}, http.StatusNotFound, "agent not found"
 		}
 		if !comment.DeletedAt.Valid && comment.IssueID == task.IssueID {
-			return task, "comment", comment.ID, 0, ""
+			return task, comment.ID, 0, ""
 		}
 	}
-	return task, "", none, http.StatusConflict, "this run has no source comment or chat message to attach a proposal to"
+	return task, pgtype.UUID{}, http.StatusConflict, "this run has no source comment to attach a proposal to"
 }
 
-// validateAgentConfigProposal checks the configuration the agent would end up
-// with, so an incompatible carried-over value is refused now.
+// validateAgentConfigProposal checks the agent's resulting configuration, kept values included.
 func (h *Handler) validateAgentConfigProposal(r *http.Request, existing db.Agent, c proposedAgentConfig) (int, string) {
-	runtimeID, moved := existing.RuntimeID, c.RuntimeID != nil
-	var provider string
-	if moved {
+	provider := ""
+	if c.RuntimeID != nil {
 		id, err := util.ParseUUID(*c.RuntimeID)
 		if err != nil {
 			return http.StatusBadRequest, "invalid runtime_id"
@@ -213,8 +228,8 @@ func (h *Handler) validateAgentConfigProposal(r *http.Request, existing db.Agent
 		if runtime.Visibility == "private" && !service.RuntimeAllowsUser(runtime, existing.OwnerID) {
 			return http.StatusForbidden, "the agent owner does not have access to this runtime"
 		}
-		runtimeID, provider = runtime.ID, runtime.Provider
-	} else if p, ok := h.resolveAgentProvider(r, existing.WorkspaceID, runtimeID); ok {
+		provider = runtime.Provider
+	} else if p, ok := h.resolveAgentProvider(r, existing.WorkspaceID, existing.RuntimeID); ok {
 		provider = p
 	} else {
 		return http.StatusBadRequest, "cannot resolve agent runtime"
@@ -222,11 +237,8 @@ func (h *Handler) validateAgentConfigProposal(r *http.Request, existing db.Agent
 	if provider == "qoder_cloud" {
 		return http.StatusBadRequest, "proposals are not supported for this runtime"
 	}
-	if c.CustomArgs != nil || moved {
+	if c.CustomArgs == nil {
 		args, err := h.agentCustomArgs(existing)
-		if c.CustomArgs != nil {
-			args, err = *c.CustomArgs, nil
-		}
 		if err != nil {
 			return http.StatusInternalServerError, "failed to read existing custom_args"
 		}
@@ -234,26 +246,13 @@ func (h *Handler) validateAgentConfigProposal(r *http.Request, existing db.Agent
 			return http.StatusBadRequest, err.Error()
 		}
 	}
+	// Without catalog evidence for effort or tier, both must end up cleared.
 	model := proposedText(existing.Model, c.Model)
-	if (moved || c.Model != nil) && agent.ModelKnownIncompatibleWithProvider(provider, model) {
+	switch {
+	case agent.ModelKnownIncompatibleWithProvider(provider, model):
 		return http.StatusBadRequest, fmt.Sprintf("model %q does not fit runtime %q; propose a model for it or model \"\" to clear it", model, provider)
-	}
-	if thinking := proposedText(existing.ThinkingLevel, c.ThinkingLevel); thinking != "" && (moved || c.Model != nil || c.ThinkingLevel != nil) {
-		if !agent.IsKnownThinkingValue(provider, thinking) {
-			return http.StatusBadRequest, thinkingLevelRejection(provider, thinking)
-		}
-		switch h.acpThinkingDecision(r.Context(), provider, runtimeID, model, thinking) {
-		case acpEffortAbsent:
-			return http.StatusBadRequest, thinkingCapabilityRejection(provider)
-		case acpEffortUnknown:
-			return http.StatusBadRequest, thinkingCapabilityUnknownRejection(provider)
-		}
-		if strings.TrimSpace(model) == "" && agent.ThinkingLevelRejectedWithoutModel(provider) {
-			return http.StatusBadRequest, thinkingNeedsExplicitModelRejection(provider)
-		}
-	}
-	if tier := proposedText(existing.ServiceTier, c.ServiceTier); tier != "" && (moved || c.ServiceTier != nil) && !agent.IsKnownServiceTier(provider, tier) {
-		return http.StatusBadRequest, fmt.Sprintf("service_tier %q is not valid for runtime %q; propose service_tier \"\" to clear it", tier, provider)
+	case proposedText(existing.ThinkingLevel, c.ThinkingLevel) != "" || proposedText(existing.ServiceTier, c.ServiceTier) != "":
+		return http.StatusBadRequest, `propose thinking_level "" and service_tier ""; setting or keeping them is not supported yet`
 	}
 	return 0, ""
 }
