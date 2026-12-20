@@ -41,6 +41,8 @@ const (
 	stateFileName                 = "channel-state.json"
 )
 
+var maxProbeTimeout = DefaultProbeTimeout // round-1 code has no cap; declared so the new tests compile
+
 var (
 	ErrDisabled = errors.New("release channel: not enabled")
 	ErrFrozen   = errors.New("release channel: updates frozen")
@@ -80,23 +82,11 @@ type Policy struct {
 	HelperProtocol int       `json:"helper_protocol"`
 }
 
-// Envelope carries the exact payload bytes and their Ed25519 signature.
-type Envelope struct {
-	Payload   []byte `json:"payload"`
-	Signature []byte `json:"signature"`
-}
-
 // State persists across attempts and rollbacks. Quarantined holds binary digests.
 type State struct {
 	Generation    uint64   `json:"generation"`
 	PayloadSHA256 string   `json:"payload_sha256"`
 	Quarantined   []string `json:"quarantined,omitempty"`
-}
-
-// Staged describes a verified binary waiting in StateDir.
-type Staged struct {
-	Path, Version, BinarySHA256 string
-	Generation                  uint64
 }
 
 func failIf(bad bool, format string, args ...any) error {
@@ -108,57 +98,57 @@ func failIf(bad bool, format string, args ...any) error {
 
 // Stage verifies the policy, then downloads, verifies, stages and probes the
 // approved binary. Any failure leaves no staged file behind.
-func Stage(ctx context.Context, cfg Config) (*Staged, error) {
+func Stage(ctx context.Context, cfg Config) (string, *Policy, error) {
 	if !cfg.Enabled {
-		return nil, ErrDisabled
+		return "", nil, ErrDisabled
 	}
 	if cfg.Frozen {
-		return nil, ErrFrozen
+		return "", nil, ErrFrozen
 	}
 	if err := checkConfig(&cfg); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	client := &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect }}
 	raw, err := fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes)
 	if err != nil {
-		return nil, fmt.Errorf("fetch policy: %w", err)
+		return "", nil, fmt.Errorf("fetch policy: %w", err)
 	}
 	p, digest, err := verifyPolicy(cfg, raw)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	st, err := loadState(cfg.StateDir)
 	if err != nil {
-		return nil, fmt.Errorf("read channel state: %w", err)
+		return "", nil, fmt.Errorf("read channel state: %w", err)
 	}
 	if err := errors.Join(
 		failIf(p.Generation < st.Generation, "replayed generation %d, already saw %d", p.Generation, st.Generation),
 		failIf(p.Generation == st.Generation && digest != st.PayloadSHA256, "conflicting policy for generation %d", p.Generation),
 		failIf(slices.Contains(st.Quarantined, p.BinarySHA256), "binary %s is quarantined", p.BinarySHA256),
 	); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	st.Generation, st.PayloadSHA256 = p.Generation, digest
-	if err := writeFileAtomic(cfg.StateDir, stateFileName, mustJSON(st), 0o600); err != nil {
-		return nil, fmt.Errorf("save channel state: %w", err)
+	if err := writeFileAtomic(cfg.StateDir, stateFileName, marshalState(st), 0o600); err != nil {
+		return "", nil, fmt.Errorf("save channel state: %w", err)
 	}
 	archive, err := fetch(ctx, client, p.ArtifactURL, cfg.MaxArchiveBytes)
 	if err != nil {
-		return nil, fmt.Errorf("fetch artifact: %w", err)
+		return "", nil, fmt.Errorf("fetch artifact: %w", err)
 	}
 	bin, err := extractBinary(archive, p, cfg.MaxArchiveBytes)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	staged := filepath.Join(cfg.StateDir, "multica-"+strings.TrimPrefix(p.Version, "v")+".staged")
 	if err := writeFileAtomic(cfg.StateDir, filepath.Base(staged), bin, 0o700); err != nil {
-		return nil, fmt.Errorf("write staged binary: %w", err)
+		return "", nil, fmt.Errorf("write staged binary: %w", err)
 	}
 	if err := probe(ctx, cfg, staged, p); err != nil {
 		os.Remove(staged)
-		return nil, err
+		return "", nil, err
 	}
-	return &Staged{Path: staged, Version: p.Version, BinarySHA256: p.BinarySHA256, Generation: p.Generation}, nil
+	return staged, p, nil
 }
 
 // checkConfig fills defaults and requires a private state directory on the
@@ -183,7 +173,7 @@ func checkConfig(cfg *Config) error {
 // verifyPolicy checks the signature over the exact payload bytes before
 // parsing them, then every field. It returns the payload digest.
 func verifyPolicy(cfg Config, raw []byte) (*Policy, string, error) {
-	var env Envelope
+	var env struct{ Payload, Signature []byte }
 	var p Policy
 	if err := decodeStrict(raw, &env); err != nil || len(cfg.PublicKey) != ed25519.PublicKeySize ||
 		!ed25519.Verify(cfg.PublicKey, env.Payload, env.Signature) {
@@ -341,7 +331,7 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func mustJSON(v any) []byte {
+func marshalState(v any) []byte {
 	data, _ := json.Marshal(v)
 	return data
 }

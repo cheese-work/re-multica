@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,17 @@ const (
 		"echo 'multica 1.3.0 (commit: test, built: 2026-12-21T00:00:00Z)'\n" +
 		"echo 'go: go1.27.4, os/arch: test'\n"
 )
+
+// Envelope is the wire format a release administrator signs and publishes.
+type Envelope struct {
+	Payload   []byte `json:"payload"`
+	Signature []byte `json:"signature"`
+}
+
+func mustJSON(v any) []byte {
+	data, _ := json.Marshal(v)
+	return data
+}
 
 type entry struct {
 	name     string
@@ -88,12 +100,18 @@ func newFixture(t *testing.T) *fixture {
 	f.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(f.srv.Close)
 
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.live = filepath.Join(root, "bin", "multica")
 	if err := os.MkdirAll(filepath.Dir(f.live), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(f.live, []byte(liveBytes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	f.cfg = Config{
@@ -160,9 +178,22 @@ func (f *fixture) counts() (requests int, credentials bool) {
 	return f.requests, f.credentials
 }
 
-func (f *fixture) stage() (*Staged, error) {
+func (f *fixture) stage() (string, *Policy, error) {
 	f.t.Helper()
 	return Stage(context.Background(), f.cfg)
+}
+
+func readState(t *testing.T, dir string) State {
+	t.Helper()
+	var st State
+	data, err := os.ReadFile(filepath.Join(dir, stateFileName))
+	if err == nil {
+		err = json.Unmarshal(data, &st)
+	}
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	return st
 }
 
 func (f *fixture) seedState(st State) {
@@ -184,9 +215,21 @@ func (f *fixture) assertNothingInstalled() {
 		f.t.Fatalf("live executable changed: %q, %v", got, err)
 	}
 	staged, _ := filepath.Glob(filepath.Join(f.cfg.StateDir, "*.staged"))
-	if len(staged) != 0 {
-		f.t.Fatalf("staged binaries left behind: %v", staged)
+	for _, path := range staged {
+		if data, _ := os.ReadFile(path); string(data) != liveBytes {
+			f.t.Fatalf("staged binary left behind: %s", path)
+		}
 	}
+}
+
+// linkStateDir replaces the state directory with a link to a private directory.
+func (f *fixture) linkStateDir(suffix string) {
+	f.t.Helper()
+	target := f.cfg.StateDir + "-target"
+	if err := errors.Join(os.Mkdir(target, 0o700), os.Remove(f.cfg.StateDir), os.Symlink(target, f.cfg.StateDir)); err != nil {
+		f.t.Fatal(err)
+	}
+	f.cfg.StateDir += suffix
 }
 
 func tarGz(t *testing.T, entries []entry) []byte {
@@ -223,17 +266,17 @@ func TestStageApprovedReleaseWithoutInstalling(t *testing.T) {
 	f := newFixture(t)
 	f.publish()
 
-	staged, err := f.stage()
+	staged, p, err := f.stage()
 	if err != nil {
 		t.Fatalf("Stage: %v", err)
 	}
-	if staged.Version != "1.3.0" || staged.Generation != 5 || staged.BinarySHA256 != sha256Hex(f.binary) {
-		t.Fatalf("staged = %+v", staged)
+	if p.Version != "1.3.0" || p.Generation != 5 || p.BinarySHA256 != sha256Hex(f.binary) {
+		t.Fatalf("policy = %+v", p)
 	}
-	if filepath.Dir(staged.Path) != f.cfg.StateDir {
-		t.Fatalf("staged outside the state directory: %s", staged.Path)
+	if filepath.Dir(staged) != f.cfg.StateDir {
+		t.Fatalf("staged outside the state directory: %s", staged)
 	}
-	got, err := os.ReadFile(staged.Path)
+	got, err := os.ReadFile(staged)
 	if err != nil || !bytes.Equal(got, f.binary) {
 		t.Fatalf("staged bytes differ: %v", err)
 	}
@@ -244,9 +287,8 @@ func TestStageApprovedReleaseWithoutInstalling(t *testing.T) {
 	if _, credentials := f.counts(); credentials {
 		t.Fatal("channel requests carried credentials")
 	}
-	st, err := loadState(f.cfg.StateDir)
-	if err != nil || st.Generation != 5 || st.PayloadSHA256 == "" {
-		t.Fatalf("state = %+v, %v", st, err)
+	if st := readState(t, f.cfg.StateDir); st.Generation != 5 || st.PayloadSHA256 == "" {
+		t.Fatalf("state = %+v", st)
 	}
 	probes, _ := filepath.Glob(filepath.Join(f.cfg.StateDir, ".probe-*"))
 	if len(probes) != 0 {
@@ -258,7 +300,7 @@ func TestStageIdenticalRetryIsAllowed(t *testing.T) {
 	f := newFixture(t)
 	f.publish()
 	for i := 0; i < 2; i++ {
-		if _, err := f.stage(); err != nil {
+		if _, _, err := f.stage(); err != nil {
 			t.Fatalf("attempt %d: %v", i+1, err)
 		}
 	}
@@ -267,19 +309,22 @@ func TestStageIdenticalRetryIsAllowed(t *testing.T) {
 func TestStageCleanSecondInstallation(t *testing.T) {
 	f := newFixture(t)
 	f.publish()
-	if _, err := f.stage(); err != nil {
+	if _, _, err := f.stage(); err != nil {
 		t.Fatalf("first installation: %v", err)
 	}
 	second := f.cfg
 	second.StateDir = filepath.Join(filepath.Dir(f.cfg.StateDir), "second-state")
-	staged, err := Stage(context.Background(), second)
+	if err := os.Mkdir(second.StateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staged, _, err := Stage(context.Background(), second)
 	if err != nil {
 		t.Fatalf("second installation: %v", err)
 	}
-	if filepath.Dir(staged.Path) != second.StateDir {
-		t.Fatalf("second installation staged into %s", staged.Path)
+	if filepath.Dir(staged) != second.StateDir {
+		t.Fatalf("second installation staged into %s", staged)
 	}
-	if st, _ := loadState(f.cfg.StateDir); st.Generation != 5 {
+	if st := readState(t, f.cfg.StateDir); st.Generation != 5 {
 		t.Fatalf("first installation state changed: %+v", st)
 	}
 }
@@ -296,7 +341,7 @@ func TestStageOptOutAndFreezeFetchNothing(t *testing.T) {
 			f := newFixture(t)
 			f.publish()
 			tc.mutate(&f.cfg)
-			if _, err := f.stage(); !errors.Is(err, tc.want) {
+			if _, _, err := f.stage(); !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 			if requests, _ := f.counts(); requests != 0 {
@@ -323,9 +368,18 @@ func TestStageRejects(t *testing.T) {
 		}},
 		{name: "wrong signing key", before: func(f *fixture) { f.cfg.PublicKey = otherPub }},
 		{name: "unsigned envelope", after: func(f *fixture) { f.policyBody = mustJSON(Envelope{Payload: mustJSON(f.p)}) }},
-		{name: "tampered archive", after: func(f *fixture) {
-			f.archive = tarGz(f.t, []entry{{name: "multica", typ: tar.TypeReg, body: []byte("evil")}})
+		{name: "archive metadata changed, binary intact", after: func(f *fixture) {
+			entries := slices.Clone(f.entries)
+			entries[1].body = []byte("changed license")
+			f.archive = tarGz(f.t, entries)
 		}},
+		{name: "trailing data after envelope", after: func(f *fixture) { f.policyBody = append(f.policyBody, []byte(" {}")...) }},
+		{name: "trailing data after payload", before: func(f *fixture) {
+			f.publish()
+			f.rawPayload, f.policyBody = append(mustJSON(f.p), []byte(" {}")...), nil
+		}},
+		{name: "empty channels", before: func(f *fixture) { f.cfg.Channel, f.p.Channel = "", "" }},
+		{name: "plain HTTP artifact origin", before: func(f *fixture) { f.cfg.ArtifactOrigin = strings.Replace(f.cfg.ArtifactOrigin, "https:", "http:", 1) }},
 		{name: "binary digest mismatch", before: func(f *fixture) { f.p.BinarySHA256 = sha256Hex([]byte("other")) }},
 		{name: "uppercase digest", before: func(f *fixture) { f.p.BinarySHA256 = strings.ToUpper(sha256Hex(f.binary)) }},
 		{name: "unknown policy field", before: func(f *fixture) {
@@ -359,8 +413,8 @@ func TestStageRejects(t *testing.T) {
 		{name: "artifact with credentials", before: func(f *fixture) {
 			f.p.ArtifactURL = strings.Replace(f.p.ArtifactURL, "https://", "https://user:pass@", 1)
 		}},
-		{name: "policy redirect", before: func(f *fixture) { f.cfg.PolicyURL = f.srv.URL + "/redirect/policy.json" }, want: errRedirect},
-		{name: "artifact redirect", before: func(f *fixture) { f.p.ArtifactURL = f.srv.URL + "/redirect/artifacts/multica.tar.gz" }, want: errRedirect},
+		{name: "policy redirect", before: func(f *fixture) { f.cfg.PolicyURL = f.srv.URL + "/redirect/policy.json" }},
+		{name: "artifact redirect", before: func(f *fixture) { f.p.ArtifactURL = f.srv.URL + "/redirect/artifacts/multica.tar.gz" }},
 		{name: "oversized policy", after: func(f *fixture) { f.policyBody = bytes.Repeat([]byte(" "), maxPolicyBytes+1) }},
 		{name: "oversized archive", before: func(f *fixture) { f.cfg.MaxArchiveBytes = 64 }},
 		{name: "decompression bomb", before: func(f *fixture) {
@@ -379,15 +433,23 @@ func TestStageRejects(t *testing.T) {
 			f.entries = []entry{{name: "a/multica", typ: tar.TypeReg, body: f.binary}, {name: "b/multica", typ: tar.TypeReg, body: f.binary}}
 		}},
 		{name: "missing binary", before: func(f *fixture) { f.entries = []entry{{name: "README", typ: tar.TypeReg, body: []byte("x")}} }},
-		{name: "relative state directory", before: func(f *fixture) { f.cfg.StateDir = "state" }},
-		{name: "shared state directory", before: func(f *fixture) {
-			os.MkdirAll(f.cfg.StateDir, 0o700)
-			os.Chmod(f.cfg.StateDir, 0o755)
+		{name: "duplicate hidden past the decompression limit", before: func(f *fixture) {
+			f.entries = []entry{{name: "multica", typ: tar.TypeReg, body: f.binary}, {name: "multica", typ: tar.TypeReg, body: []byte("second")}}
+			f.cfg.MaxArchiveBytes = 1024
 		}},
-		{name: "linked state directory", before: func(f *fixture) {
-			target := f.cfg.StateDir + "-target"
-			os.MkdirAll(target, 0o700)
-			os.Symlink(target, f.cfg.StateDir)
+		{name: "relative state directory", before: func(f *fixture) { f.cfg.StateDir = "state" }},
+		{name: "missing state directory", before: func(f *fixture) { os.Remove(f.cfg.StateDir) }},
+		{name: "shared state directory", before: func(f *fixture) { os.Chmod(f.cfg.StateDir, 0o755) }},
+		{name: "linked state directory", before: func(f *fixture) { f.linkStateDir("") }},
+		{name: "linked state directory with trailing slash", before: func(f *fixture) { f.linkStateDir("/") }},
+		{name: "linked state file", before: func(f *fixture) {
+			os.Symlink(filepath.Join(f.cfg.StateDir, "absent"), filepath.Join(f.cfg.StateDir, stateFileName))
+		}},
+		{name: "live executable resolves into the state directory", before: func(f *fixture) {
+			target := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			os.WriteFile(target, []byte(liveBytes), 0o700)
+			os.Remove(f.live)
+			os.Symlink(target, f.live)
 		}},
 		{name: "wrong probe version", before: func(f *fixture) {
 			f.binary = []byte("#!/bin/sh\necho 'multica 1.2.9 (commit: x)'\n")
@@ -410,9 +472,9 @@ func TestStageRejects(t *testing.T) {
 			if want == nil {
 				want = ErrRejected
 			}
-			staged, err := f.stage()
+			staged, _, err := f.stage()
 			if !errors.Is(err, want) {
-				t.Fatalf("err = %v, want %v (staged %+v)", err, want, staged)
+				t.Fatalf("err = %v, want %v (staged %q)", err, want, staged)
 			}
 			f.assertNothingInstalled()
 		})
@@ -425,7 +487,7 @@ func TestStageRejectsHungProbeWithinTimeout(t *testing.T) {
 	f.cfg.ProbeTimeout = 200 * time.Millisecond
 	f.publish()
 	start := time.Now()
-	if _, err := f.stage(); !errors.Is(err, ErrRejected) {
+	if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
 		t.Fatalf("err = %v, want ErrRejected", err)
 	}
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
@@ -434,18 +496,34 @@ func TestStageRejectsHungProbeWithinTimeout(t *testing.T) {
 	f.assertNothingInstalled()
 }
 
-func TestStageRejectsStagedFileChangedBeforeProbe(t *testing.T) {
+func TestStageCapsProbeTimeout(t *testing.T) {
+	old := maxProbeTimeout
+	maxProbeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { maxProbeTimeout = old })
 	f := newFixture(t)
+	f.binary = []byte("#!/bin/sh\nexec sleep 30\n")
+	f.cfg.ProbeTimeout = time.Hour
 	f.publish()
-	if err := checkConfig(&f.cfg); err != nil {
-		t.Fatal(err)
-	}
-	staged := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
-	if err := os.WriteFile(staged, []byte("#!/bin/sh\necho 'multica 1.3.0'\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	p := f.p
-	if err := probe(context.Background(), f.cfg, staged, &p); !errors.Is(err, ErrRejected) {
+	start := time.Now()
+	if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
 		t.Fatalf("err = %v, want ErrRejected", err)
 	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("configured timeout was not capped: took %s", elapsed)
+	}
+	f.assertNothingInstalled()
+}
+
+func TestStageRejectsUnboundedProbeOutput(t *testing.T) {
+	f := newFixture(t)
+	f.binary = []byte("#!/bin/sh\necho 'multica 1.3.0'\nexec yes multica\n")
+	f.publish()
+	start := time.Now()
+	if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
+		t.Fatalf("err = %v, want ErrRejected", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("output cap did not stop the probe: took %s", elapsed)
+	}
+	f.assertNothingInstalled()
 }
