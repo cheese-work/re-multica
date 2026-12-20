@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -28,6 +28,7 @@ const push = (over = {}) => ({
   GITHUB_SHA: SHA,
   GITHUB_ACTOR: "owner",
   GITHUB_TRIGGERING_ACTOR: "owner",
+  GITHUB_RUN_ATTEMPT: "1",
   RUNNER_LABEL: "builder-1",
   ...over,
 });
@@ -86,7 +87,11 @@ for (const [name, env, msg] of [
   ["unprotected main", push({ GITHUB_REF_PROTECTED: "false" }), /main is not protected/],
   ["main without protection data", push({ GITHUB_REF_PROTECTED: undefined }), /main is not protected/],
   ["manual rerun by an unlisted initiator", dispatch({ GITHUB_TRIGGERING_ACTOR: "intruder" }), /actor intruder may not start or rerun/],
-  ["push rerun by an unlisted initiator", push({ GITHUB_TRIGGERING_ACTOR: "intruder", ALLOWED_ACTORS: "owner" }), /actor intruder may not rerun/],
+  ["push rerun by an unlisted initiator", push({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" }), /actor intruder may not rerun/],
+  ["unlisted push actor rerunning their own run", push({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" }), /actor owner may not rerun/],
+  ["unlisted push actor on a later attempt", push({ GITHUB_RUN_ATTEMPT: "7", ALLOWED_ACTORS: "" }), /actor owner may not rerun/],
+  ["missing run attempt", push({ GITHUB_RUN_ATTEMPT: undefined }), /run attempt/],
+  ["malformed run attempt", push({ GITHUB_RUN_ATTEMPT: "0" }), /run attempt/],
 ]) {
   test(`gate refuses: ${name}`, () => assert.throws(() => gate(env), msg));
 }
@@ -97,7 +102,9 @@ test("host accepts a listed self-hosted Linux amd64 runner, by exact name or pre
 });
 
 test("push rerun by a listed actor and a manual rerun by a listed initiator still qualify", () => {
-  assert.equal(gate(push({ GITHUB_TRIGGERING_ACTOR: "ops", ALLOWED_ACTORS: "ops" })).sha, SHA);
+  assert.equal(gate(push({ GITHUB_TRIGGERING_ACTOR: "ops", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" })).sha, SHA);
+  assert.equal(gate(push({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" })).sha, SHA);
+  assert.equal(gate(push({ ALLOWED_ACTORS: "" })).sha, SHA, "a first push attempt needs no listed actor");
   assert.equal(gate(dispatch({ GITHUB_TRIGGERING_ACTOR: "ops" })).sha, PIN);
 });
 
@@ -219,11 +226,12 @@ test("verify with a CLI path refuses a CLI that changed after the receipt", () =
   assert.match(run(["verify", env.EVIDENCE_PATH], env).stderr, /CLI file does not match the receipt/);
 });
 
+const REF = `ghcr.io/acme/fork-web:sha-${SHA}`;
 const docker = (status, stdout = "", stderr = "", error) => () => ({ status, stdout, stderr, error });
 test("probe returns the registry digest of a present tag and empty only for a confirmed absence", () => {
-  assert.equal(probe("r:t", docker(0, JSON.stringify({ digest: D1 }))), D1);
-  assert.equal(probe("r:t", docker(1, "", "ERROR: ghcr.io/acme/fork-web:sha-x: not found")), "");
-  assert.equal(probe("r:t", docker(1, "", "ERROR: manifest unknown")), "");
+  assert.equal(probe(REF, docker(0, JSON.stringify({ digest: D1 }))), D1);
+  assert.equal(probe(REF, docker(1, "", `ERROR: ${REF}: not found\n`)), "");
+  assert.equal(probe(REF, docker(1, "", `#1 resolving\nERROR: ${REF}: not found`)), "");
 });
 
 for (const [name, result, msg] of [
@@ -233,11 +241,16 @@ for (const [name, result, msg] of [
   ["not found wrapped in a 503", docker(1, "", "ERROR: unexpected status 503: not found upstream"), /failed/],
   ["rate limit", docker(1, "", "ERROR: toomanyrequests: too many requests"), /failed/],
   ["unknown failure", docker(1, "", "ERROR: something else"), /failed/],
+  ["a missing Docker context", docker(1, "", 'ERROR: context "builder" not found'), /failed/],
+  ["a missing builder", docker(1, "", 'ERROR: no builder "cd-qualify-1-1" found'), /failed/],
+  ["another ref that is not found", docker(1, "", "ERROR: ghcr.io/acme/fork-web:sha-other: not found"), /failed/],
+  ["a bare manifest unknown", docker(1, "", "ERROR: manifest unknown"), /failed/],
+  ["the ref named inside another not-found error", docker(1, "", `ERROR: failed to copy ${REF}: config not found`), /failed/],
   ["docker missing", docker(null, "", "", new Error("spawn docker ENOENT")), /ENOENT/],
   ["killed by the probe timeout", docker(null, "", "", new Error("spawnSync docker ETIMEDOUT")), /ETIMEDOUT/],
   ["a tag answer without a digest", docker(0, JSON.stringify({ digest: "latest" })), /returned digest latest/],
 ]) {
-  test(`probe never treats ${name} as absent`, () => assert.throws(() => probe("r:t", result), msg));
+  test(`probe never treats ${name} as absent`, () => assert.throws(() => probe(REF, result), msg));
 }
 
 const api = (status, body) => async (url, opts) => {
@@ -281,4 +294,38 @@ test("subprocess fixtures ignore the runner's own GitHub and qualification varia
   assert.equal(env.CLI_PATH, undefined);
   assert.equal(run(["gate"], env).status, 0);
   assert.match(run(["gate"], childEnv(push({ GITHUB_TRIGGERING_ACTOR: "intruder" }), hostile)).stderr, /actor intruder may not rerun/);
+});
+
+const repoFile = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url));
+test("ldflag reads real `go version -m` metadata from a released CLI", () => {
+  const info = readFileSync(new URL("./fixtures/cd-qualify/multica-c0409c266.buildinfo", import.meta.url), "utf8");
+  assert.equal(ldflag(info, "buildCommit"), "c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b");
+  assert.equal(ldflag(info, "commit"), "c0409c266");
+  // Go records -ldflags only without -trimpath (golang/go#52372); a trimpath build has no value to verify.
+  const trimmed = info.replace(/^\tbuild\t-ldflags=.*\n/m, "\tbuild\t-trimpath=true\n");
+  assert.equal(ldflag(trimmed, "buildCommit"), "");
+});
+
+test("the CLI build records the linker flags that verification reads", () => {
+  const build = readFileSync(repoFile("deploy/cd/cli.Dockerfile"), "utf8").match(/go build[\s\S]*?-o \/out\/multica/)[0];
+  assert.doesNotMatch(build, /-trimpath/, "-trimpath makes Go omit -ldflags from the build metadata");
+  for (const field of ["version", "commit", "buildCommit", "date"]) assert.match(build, new RegExp(`-X main\\.${field}=`));
+});
+
+const WORKFLOW = repoFile(".github/workflows/cd-qualification.yml");
+const workflowSkip = !existsSync(WORKFLOW) && "workflow patch not applied";
+test("the workflow admits only protected main before scheduling on a build runner", { skip: workflowSkip }, () => {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  const admit = wf.match(/^  build:\n    if: \$\{\{ (.*) \}\}\n    runs-on: \[self-hosted/m)?.[1] ?? "";
+  for (const term of ["vars.CD_QUALIFY_REPOSITORY == github.repository", "github.ref == 'refs/heads/main'", "github.ref_protected"]) {
+    assert.ok(admit.split(" && ").includes(term), `job admission lacks ${term}`);
+  }
+  assert.ok(wf.indexOf("uses: actions/setup-node@") < wf.indexOf("cd-qualify.mjs gate"), "pinned Node setup must precede the gate");
+});
+
+test("every action the workflow uses is pinned in actions.lock", { skip: workflowSkip }, () => {
+  const lock = readFileSync(repoFile(".github/workflows/actions.lock"), "utf8").split("\n    '.github/workflows/cd-qualification.yml':\n")[1]?.split(/\n    '/)[0] ?? "";
+  const pinned = [...lock.matchAll(/- '([^']+)'/g)].map((m) => m[1]).sort();
+  const used = [...new Set([...readFileSync(WORKFLOW, "utf8").matchAll(/uses: (\S+)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(used, pinned);
 });

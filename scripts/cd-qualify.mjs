@@ -14,9 +14,8 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const GENERIC_LABELS = new Set(["self-hosted", "linux", "x64", "arm64", "windows", "macos"]);
 // Stock release image names; qualification images must never overwrite them.
 const RELEASE_IMAGES = new Set(["multica-backend", "multica-web", "multica-collab"]);
-// Only a registry answer that proves absence counts as absent; anything else is an error.
-const ABSENT = /\b(not found|manifest unknown|name unknown)\b/i;
-const TRANSIENT = /timeout|timed out|deadline|connection|refused|reset|denied|unauthori[sz]ed|forbidden|too many requests|\b5\d\d\b|EOF/i;
+// Only the registry's own "<ref>: not found" line counts as absent; anything else is an error.
+const absent = (ref, err = "") => new RegExp(`^(ERROR: )?${ref.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: not found$`, "m").test(err);
 const list = (v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -24,7 +23,7 @@ class GateError extends Error {}
 const fail = (errors) => { if (errors.length) throw new GateError(errors.join("\n")); };
 
 // Decides which commit to qualify: the pushed commit of protected main, or by manual run
-// from main only the configured pin. Manual runs and every rerun need an allowed actor.
+// from main only the configured pin. Manual runs and every rerun (attempt > 1) need listed actors.
 export function gate(env) {
   const errors = [];
   const repo = env.GITHUB_REPOSITORY ?? "";
@@ -39,10 +38,12 @@ export function gate(env) {
 
   const allowed = list(env.ALLOWED_ACTORS);
   const trigger = env.GITHUB_TRIGGERING_ACTOR || env.GITHUB_ACTOR;
+  const attempt = env.GITHUB_RUN_ATTEMPT ?? "";
+  if (!/^[1-9][0-9]*$/.test(attempt)) errors.push(`unknown run attempt ${attempt}`);
   let sha = "";
   if (env.GITHUB_EVENT_NAME === "push") {
     sha = env.GITHUB_SHA ?? "";
-    if (trigger !== env.GITHUB_ACTOR && !allowed.includes(trigger)) errors.push(`actor ${trigger} may not rerun qualification`);
+    if ((attempt !== "1" || trigger !== env.GITHUB_ACTOR) && !allowed.includes(trigger)) errors.push(`actor ${trigger} may not rerun qualification`);
   } else if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
     sha = env.DISPATCH_SHA ?? "";
     if (!SHA.test(env.DISPATCH_PIN ?? "")) errors.push("manual runs are off: DISPATCH_PIN is not a full commit SHA");
@@ -76,7 +77,7 @@ export function probe(ref, run = spawnSync) {
   const r = run("docker", ["buildx", "imagetools", "inspect", ref, "--format", "{{json .Manifest}}"], { encoding: "utf8", timeout: 120_000 });
   if (r.error) throw new GateError(`registry lookup for ${ref} failed: ${r.error.message}`);
   if (r.status !== 0) {
-    if (ABSENT.test(r.stderr) && !TRANSIENT.test(r.stderr)) return "";
+    if (absent(ref, r.stderr ?? "")) return "";
     throw new GateError(`registry lookup for ${ref} failed: ${(r.stderr ?? "").trim().split("\n").pop()}`);
   }
   const digest = JSON.parse(r.stdout).digest ?? "";
@@ -152,11 +153,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const commands = {
     gate: () => output(Object.entries(gate(env)).map(([k, v]) => `${k}=${v}\n`).join("")),
     host: () => (host(env), "host ok"),
-    completed: async () => {
-      const run = await completed(env);
-      if (run) throw new GateError(`${env.TARGET_SHA} was already qualified by run ${run}; nothing rebuilt`);
-      return "not qualified yet";
-    },
+    completed: async (run = "") => ((run = await completed(env)) ? fail([`${env.TARGET_SHA} was already qualified by run ${run}; nothing rebuilt`]) : "not qualified yet"),
     probe: () => probe(arg) || "absent",
     evidence: () => JSON.stringify(evidence(env), null, 2),
     verify: (cli = env.CLI_PATH && readFileSync(env.CLI_PATH)) =>
