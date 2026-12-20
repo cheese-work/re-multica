@@ -355,14 +355,10 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 		idents := prClaimedIdentifiers(ev.Title, ev.Body, ev.Branch)
 		linkedIssueIDs, touched = h.reconcileAutoLinks(ctx, ws, pr.ID, ev.State, prAutoLinkInput{
 			idents:    idents,
-			closing:   extractClosingIdentifiers(ev.Title, ev.Body),
 			permits:   func(string) bool { return true },
 			ambiguous: func(string) bool { return false },
 			link: func(issueID pgtype.UUID) (int64, error) {
 				return h.Queries.LinkIssueToVCSPullRequest(ctx, db.LinkIssueToVCSPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
-			},
-			syncIntent: func(ids []pgtype.UUID) error {
-				return h.Queries.SyncVCSPullRequestCloseIntent(ctx, db.SyncVCSPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
 			},
 			unlink: func(issueID pgtype.UUID) (int64, error) {
 				return h.Queries.UnlinkIssueFromVCSPullRequest(ctx, db.UnlinkIssueFromVCSPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
