@@ -1,0 +1,159 @@
+package daemonmirror
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testVersion = "0.17.0-20261221-0011"
+
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// writeMirror lays out a mirror directory with one linux/amd64 asset and
+// returns the directory and the asset bytes.
+func writeMirror(t *testing.T, manifest string, asset []byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ManifestFile), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if asset != nil {
+		if err := os.WriteFile(filepath.Join(dir, "multica-linux-amd64.tar.gz"), asset, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func manifestJSON(source, version, sum string) string {
+	return `{"version":"` + version + `","source":"` + source + `","assets":[` +
+		`{"os":"linux","arch":"amd64","name":"multica-linux-amd64.tar.gz","sha256":"` + sum + `"}]}`
+}
+
+func get(t *testing.T, h http.HandlerFunc, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec
+}
+
+func TestManifestListsPinnedVersionTargetsURLAndSHA256(t *testing.T) {
+	asset := []byte("fork daemon build")
+	dir := writeMirror(t, manifestJSON("example/fork", testVersion, digest(asset)), asset)
+
+	rec := get(t, New(dir).ServeManifest, "/api/daemon/releases/manifest")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		Version string `json:"version"`
+		Source  string `json:"source"`
+		Assets  []struct {
+			OS, Arch, Name, SHA256, URL string
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != testVersion || got.Source != "example/fork" || len(got.Assets) != 1 {
+		t.Fatalf("manifest = %+v", got)
+	}
+	a := got.Assets[0]
+	if a.OS != "linux" || a.Arch != "amd64" || a.SHA256 != digest(asset) ||
+		a.URL != "/api/daemon/releases/assets/multica-linux-amd64.tar.gz" {
+		t.Fatalf("asset = %+v", a)
+	}
+}
+
+func TestAssetIsServedOnlyWhenItsSHA256Matches(t *testing.T) {
+	asset := []byte("fork daemon build")
+	dir := writeMirror(t, manifestJSON("example/fork", testVersion, digest(asset)), asset)
+	m := New(dir)
+
+	rec := get(t, m.ServeAsset, "/api/daemon/releases/assets/multica-linux-amd64.tar.gz")
+	if rec.Code != http.StatusOK || rec.Body.String() != string(asset) {
+		t.Fatalf("matching asset: status %d body %q", rec.Code, rec.Body)
+	}
+
+	// Tamper with the stored binary: the mirror must refuse rather than serve it.
+	if err := os.WriteFile(filepath.Join(dir, "multica-linux-amd64.tar.gz"), []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = get(t, m.ServeAsset, "/api/daemon/releases/assets/multica-linux-amd64.tar.gz")
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "tampered") {
+		t.Fatalf("tampered asset: status %d body %q", rec.Code, rec.Body)
+	}
+
+	rec = get(t, m.ServeAsset, "/api/daemon/releases/assets/other.tar.gz")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown asset: status %d", rec.Code)
+	}
+}
+
+func TestMirrorRefusesUpstreamFallback(t *testing.T) {
+	assertRefused := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", rec.Code)
+		}
+		if loc := rec.Header().Get("Location"); loc != "" {
+			t.Fatalf("redirected to %q", loc)
+		}
+		if strings.Contains(rec.Body.String(), "github.com") {
+			t.Fatalf("body points at an upstream download: %s", rec.Body)
+		}
+	}
+
+	t.Run("unconfigured", func(t *testing.T) {
+		m := New("")
+		assertRefused(t, get(t, m.ServeManifest, "/api/daemon/releases/manifest"))
+		assertRefused(t, get(t, m.ServeAsset, "/api/daemon/releases/assets/multica-linux-amd64.tar.gz"))
+	})
+
+	t.Run("upstream source", func(t *testing.T) {
+		asset := []byte("upstream build")
+		dir := writeMirror(t, manifestJSON("Multica-AI/Multica", testVersion, digest(asset)), asset)
+		m := New(dir)
+		assertRefused(t, get(t, m.ServeManifest, "/api/daemon/releases/manifest"))
+		assertRefused(t, get(t, m.ServeAsset, "/api/daemon/releases/assets/multica-linux-amd64.tar.gz"))
+	})
+}
+
+func TestLoadManifestRejectsInvalidPins(t *testing.T) {
+	sum := digest([]byte("x"))
+	// Control: the same shape with valid values loads, so each case below
+	// fails for its own field.
+	if _, err := LoadManifest(writeMirror(t, manifestJSON("example/fork", testVersion, sum), nil)); err != nil {
+		t.Fatalf("valid manifest rejected: %v", err)
+	}
+	cases := map[string]string{
+		"floating version":  manifestJSON("example/fork", "latest", sum),
+		"unstamped version": manifestJSON("example/fork", "0.17.0", sum),
+		"short sha256":      manifestJSON("example/fork", testVersion, "abc123"),
+		"missing source":    manifestJSON("", testVersion, sum),
+		"download url": `{"version":"` + testVersion + `","source":"example/fork","assets":[{"os":"linux","arch":"amd64",` +
+			`"name":"a.tar.gz","sha256":"` + sum + `","url":"https://github.com/example/fork/a.tar.gz"}]}`,
+		"unsupported target": `{"version":"` + testVersion + `","source":"example/fork","assets":[{"os":"windows","arch":"amd64",` +
+			`"name":"a.zip","sha256":"` + sum + `"}]}`,
+		"path traversal": `{"version":"` + testVersion + `","source":"example/fork","assets":[{"os":"linux","arch":"amd64",` +
+			`"name":"../secret","sha256":"` + sum + `"}]}`,
+		"no assets": `{"version":"` + testVersion + `","source":"example/fork","assets":[]}`,
+	}
+	for name, manifest := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadManifest(writeMirror(t, manifest, nil)); err == nil {
+				t.Fatal("LoadManifest accepted an invalid pin")
+			}
+		})
+	}
+}
