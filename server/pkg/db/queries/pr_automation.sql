@@ -140,3 +140,10 @@ WHERE ipr.pull_request_id = sqlc.arg('pull_request_id')
   AND i.workspace_id = sqlc.arg('workspace_id')
   AND ipr.close_intent IS DISTINCT FROM (i.number = ANY(sqlc.arg('closing_numbers')::int[]))
   AND (i.number = ANY(sqlc.arg('closing_numbers')::int[]) OR NOT sqlc.arg('keep_closing')::boolean);
+
+-- name: LockGitHubPullRequest :one
+-- Locks the mirrored PR row before a refresh-carrying upsert and returns the
+-- stored updated_at, so a delivery that ties it is known while the lock holds.
+SELECT pr_updated_at FROM github_pull_request
+WHERE workspace_id = $1 AND repo_owner = $2 AND repo_name = $3 AND pr_number = $4
+FOR UPDATE;

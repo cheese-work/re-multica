@@ -196,6 +196,33 @@ func (q *Queries) ListOpenClosingPullRequests(ctx context.Context, issueID pgtyp
 	return items, nil
 }
 
+const lockGitHubPullRequest = `-- name: LockGitHubPullRequest :one
+SELECT pr_updated_at FROM github_pull_request
+WHERE workspace_id = $1 AND repo_owner = $2 AND repo_name = $3 AND pr_number = $4
+FOR UPDATE
+`
+
+type LockGitHubPullRequestParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RepoOwner   string      `json:"repo_owner"`
+	RepoName    string      `json:"repo_name"`
+	PrNumber    int32       `json:"pr_number"`
+}
+
+// Locks the mirrored PR row before a refresh-carrying upsert and returns the
+// stored updated_at, so a delivery that ties it is known while the lock holds.
+func (q *Queries) LockGitHubPullRequest(ctx context.Context, arg LockGitHubPullRequestParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lockGitHubPullRequest,
+		arg.WorkspaceID,
+		arg.RepoOwner,
+		arg.RepoName,
+		arg.PrNumber,
+	)
+	var pr_updated_at pgtype.Timestamptz
+	err := row.Scan(&pr_updated_at)
+	return pr_updated_at, err
+}
+
 const moveIssueFromPullRequests = `-- name: MoveIssueFromPullRequests :one
 UPDATE issue AS i SET
     status = $3::text,
