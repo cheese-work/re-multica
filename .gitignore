@@ -53,6 +53,8 @@ server/multica
 # Test artifacts
 test-results/
 apps/web/test-results/
+# scripts/fork-changelog.mjs output, written by the web dev and build scripts
+apps/web/.generated/
 playwright-report/
 blob-report/
 playwright/.cache/
