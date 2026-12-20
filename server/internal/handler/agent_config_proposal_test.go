@@ -27,7 +27,8 @@ type proposalFixture struct {
 
 // newProposalFixture builds a Codex agent with a model, effort, service tier
 // and one credential-bearing argument, plus a running task of another agent
-// that a workspace member started with a comment.
+// that a workspace member started with a comment. Each runtime reports a
+// model catalog, the only evidence a proposed or kept model is accepted on.
 func newProposalFixture(t *testing.T) proposalFixture {
 	t.Helper()
 	if testHandler == nil {
@@ -38,6 +39,16 @@ func newProposalFixture(t *testing.T) proposalFixture {
 		codexRuntime:  dbfx.Runtime(t, "proposal-codex-"+suffix, testutil.Cols{"provider": "codex", "visibility": "public"}),
 		codexRuntime2: dbfx.Runtime(t, "proposal-codex2-"+suffix, testutil.Cols{"provider": "codex", "visibility": "public"}),
 		claudeRuntime: dbfx.Runtime(t, "proposal-claude-"+suffix, testutil.Cols{"provider": "claude", "visibility": "public"}),
+	}
+	cache := withModelListStores(t)
+	for runtime, models := range map[string][]string{f.codexRuntime: {"gpt-5.5", "gpt-5.4"}, f.codexRuntime2: {"gpt-5.5"}, f.claudeRuntime: {"claude-sonnet-5-5"}} {
+		var entries []ModelEntry
+		for _, id := range models {
+			entries = append(entries, ModelEntry{ID: id, Label: id})
+		}
+		if err := cache.Put(context.Background(), runtime, entries, nil, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.targetID = dbfx.Agent(t, "proposal-target-"+suffix, f.codexRuntime, testutil.Cols{
 		"model":          "gpt-5.5",
@@ -175,6 +186,18 @@ func TestAgentConfigProposal_DeduplicatesByRequestKey(t *testing.T) {
 	if n := f.proposals(t); n != 2 {
 		t.Fatalf("stored proposals = %d, want 2", n)
 	}
+
+	// A retry returns its saved proposal even after the agent gained a tier
+	// that the same body would no longer pass validation against.
+	dbfx.Exec(t, `UPDATE agent SET thinking_level = NULL, service_tier = NULL WHERE id = $1`, f.targetID)
+	modelOnly := `{"model":"gpt-5.4","reason":"cheaper model","request_key":"m1"}`
+	saved, _ := proposalChanges(t, f.propose(t, modelOnly, http.StatusCreated))
+	dbfx.Exec(t, `UPDATE agent SET service_tier = 'priority' WHERE id = $1`, f.targetID)
+	retried, _ := proposalChanges(t, f.propose(t, modelOnly, http.StatusOK))
+	if retried.ID != saved.ID {
+		t.Fatalf("retry after a settings change returned %s, want %s", retried.ID, saved.ID)
+	}
+	f.propose(t, `{"model":"gpt-5.5","reason":"cheaper model","request_key":"m1"}`, http.StatusConflict)
 }
 
 // The server-only hash keeps the update stamp's full precision, so an edit and
@@ -209,6 +232,10 @@ func TestAgentConfigProposal_RejectsAmbiguousOrSensitiveInput(t *testing.T) {
 		"token in request key":   {`{` + cleared + `,"reason":"r","request_key":"mul_abcdefghijklmnopqrstuvwx"}`, "credentials"},
 		"provider key in reason": {`{` + cleared + `,"reason":"use sk-abcdefghijklmnopqrstuv"}`, "credentials"},
 		"masked value":           {`{"model":"****",` + cleared + `,"reason":"r"}`, "credentials"},
+		"key in backticks":       {`{` + cleared + `,"reason":"use ` + "`sk-abcdefghijklmnopqrstuv`" + ` now"}`, "credentials"},
+		"key in brackets":        {`{` + cleared + `,"reason":"rotate (AKIAABCDEFGHIJKLMNOP)."}`, "credentials"},
+		"unlisted model":         {`{"model":"gpt-9",` + cleared + `,"reason":"r"}`, "does not fit"},
+		"oversized body":         {`{` + cleared + `,"reason":"r"}` + strings.Repeat(" ", 70000) + `{}`, "64 KiB"},
 		"kept effort":            {`{"service_tier":"","reason":"r"}`, "thinking_level"},
 		"foreign runtime":        {`{"runtime_id":"` + uuid.NewString() + `",` + cleared + `,"reason":"r"}`, "invalid runtime_id"},
 		"incompatible model":     {`{"model":"claude-sonnet-5-5",` + cleared + `,"reason":"r"}`, "does not fit"},
@@ -263,8 +290,18 @@ func TestAgentConfigProposal_DeniesForgedAndForeignRequests(t *testing.T) {
 	stranger := dbfx.User(t, "proposal-stranger-"+suffix, "proposal-stranger-"+suffix+"@multica.ai")
 	private := dbfx.Runtime(t, "proposal-private-"+suffix, testutil.Cols{"provider": "codex", "owner_id": stranger})
 	f.propose(t, `{"runtime_id":"`+private+`",`+cleared+`,"reason":"r"}`, http.StatusForbidden)
+	// A public runtime without an owner cannot run anything.
+	ownerlessRuntime := dbfx.Runtime(t, "proposal-ownerless-"+suffix, testutil.Cols{"provider": "codex", "visibility": "public", "owner_id": nil})
+	f.propose(t, `{"runtime_id":"`+ownerlessRuntime+`",`+cleared+`,"reason":"r"}`, http.StatusForbidden)
 
-	if n := f.proposals(t); n != 0 {
+	// A run without an originator acts for nobody, even on an ownerless private agent.
+	orphan := f
+	orphan.targetID = dbfx.Agent(t, "proposal-orphan-"+suffix, f.codexRuntime, testutil.Cols{"owner_id": nil, "permission_mode": "private"})
+	orphan.taskID = f.task(t, "running", testutil.Cols{"originator_user_id": nil})
+	dbfx.Cleanup(t, `DELETE FROM agent_config_proposal WHERE target_agent_id = $1`, orphan.targetID)
+	testutil.Call(t, testHandler.CreateAgentConfigProposal, orphan.request(body)).Want(http.StatusNotFound)
+
+	if n := f.proposals(t) + dbfx.Count(t, `SELECT count(*) FROM agent_config_proposal WHERE target_agent_id = $1`, orphan.targetID); n != 0 {
 		t.Fatalf("denied requests stored %d proposals", n)
 	}
 }
@@ -302,40 +339,57 @@ func TestAgentConfigProposal_TaskTokenActsForOriginator(t *testing.T) {
 	}
 }
 
-// Workspace deletion holds the workspace row; a proposal waits for it and then
-// rechecks the run, so it cannot land after the deletion sweep.
-func TestAgentConfigProposal_RechecksRunUnderWorkspaceLock(t *testing.T) {
-	f := newProposalFixture(t)
-	ctx := context.Background()
-	tx, err := testPool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT id FROM workspace WHERE id = $1 FOR UPDATE`, testWorkspaceID); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		w := httptest.NewRecorder()
-		testHandler.CreateAgentConfigProposal(w, f.request(`{`+cleared+`,"reason":"r"}`))
-		done <- w
-	}()
-	select {
-	case w := <-done:
-		t.Fatalf("proposal finished while the workspace was locked: %d %s", w.Code, w.Body.String())
-	case <-time.After(300 * time.Millisecond):
-	}
-	if _, err := tx.Exec(ctx, `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, f.taskID); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if w := <-done; w.Code != http.StatusForbidden {
-		t.Fatalf("status after the run ended under lock = %d, want 403: %s", w.Code, w.Body.String())
-	}
-	if n := f.proposals(t); n != 0 {
-		t.Fatalf("stored %d proposals for an ended run", n)
+// Workspace deletion, comment deletion and run cancellation each hold a row
+// the proposal locks before its recheck, so none can end the source between
+// the recheck and the insert.
+func TestAgentConfigProposal_RechecksRunUnderSourceLocks(t *testing.T) {
+	cancelRun := `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`
+	for name, tc := range map[string]struct {
+		lock   string
+		row    func(proposalFixture) string
+		cancel bool
+		want   int
+	}{
+		"workspace deletion": {`SELECT id FROM workspace WHERE id = $1 FOR UPDATE`, func(proposalFixture) string { return testWorkspaceID }, true, http.StatusForbidden},
+		"comment deletion":   {`UPDATE comment SET deleted_at = now() WHERE id = $1`, func(f proposalFixture) string { return f.commentID }, false, http.StatusConflict},
+		"run cancellation":   {cancelRun, func(f proposalFixture) string { return f.taskID }, false, http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newProposalFixture(t)
+			ctx := context.Background()
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(ctx)
+			if _, err := tx.Exec(ctx, tc.lock, tc.row(f)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				w := httptest.NewRecorder()
+				testHandler.CreateAgentConfigProposal(w, f.request(`{`+cleared+`,"reason":"r"}`))
+				done <- w
+			}()
+			select {
+			case w := <-done:
+				t.Fatalf("proposal finished while %s held its row: %d %s", name, w.Code, w.Body.String())
+			case <-time.After(300 * time.Millisecond):
+			}
+			if tc.cancel {
+				if _, err := tx.Exec(ctx, cancelRun, f.taskID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if w := <-done; w.Code != tc.want {
+				t.Fatalf("status after %s = %d, want %d: %s", name, w.Code, tc.want, w.Body.String())
+			}
+			if n := f.proposals(t); n != 0 {
+				t.Fatalf("stored %d proposals after %s", n, name)
+			}
+		})
 	}
 }
