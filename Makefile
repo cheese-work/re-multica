@@ -152,6 +152,9 @@ selfhost-build: ## Build backend/web from the current checkout and start the sel
 # Internal: see selfhost-start.
 selfhost-build-start:
 	@echo "==> Building Multica from the current checkout..."
+	@# Docker contexts exclude .git, so the web image's fork changelog is made here.
+	rm -f apps/web/.generated/fork-changelog.json
+	-node scripts/fork-changelog.mjs --out apps/web/.generated/fork-changelog.json --optional
 	$(COMPOSE) -f docker-compose.selfhost.yml -f docker-compose.selfhost.build.yml up -d --build
 	@bash scripts/selfhost-wait.sh build
 

@@ -98,7 +98,9 @@ export function repositoryUrl(remote) {
   let url;
   try {
     url = new URL(raw);
-  } catch {}
+  } catch {
+    // Not a URL: refused below.
+  }
   const path = url?.pathname.replace(/\.git$/, "").split("/").filter(Boolean) ?? [];
   if (!["https:", "ssh:"].includes(url?.protocol) || !url.hostname || path.length !== 2) {
     throw new Error("origin is not a browsable repository URL");
