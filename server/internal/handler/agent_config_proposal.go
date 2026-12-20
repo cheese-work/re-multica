@@ -27,8 +27,8 @@ import (
 // platformCredential matches Multica task, daemon, OAuth and personal tokens.
 var platformCredential = regexp.MustCompile(`\b(mat|mdt|moa|mor|mul)_[A-Za-z0-9_-]{8,}`)
 
-// proposalWordBreak splits prose so quoted, bracketed or punctuated tokens are screened too.
-var proposalWordBreak = regexp.MustCompile(`[^\pL\pN._-]+`)
+// proposalWordBreak splits prose into tokens without quotes, brackets or edge dots; internal dots stay.
+var proposalWordBreak = regexp.MustCompile(`\.*[^\pL\pN._-]+\.*|^\.+|\.+$`)
 
 // proposedAgentConfig: nil keeps a value; "" clears model, thinking_level or service_tier; [] clears custom_args.
 type proposedAgentConfig struct {
