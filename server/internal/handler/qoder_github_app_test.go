@@ -63,7 +63,7 @@ func installationPermissionsStub(t *testing.T, w http.ResponseWriter, r *http.Re
 	return true
 }
 
-// fullyGrantedInstallation grants every permission agents could use plus some
+// fullyGrantedInstallation grants every permission agents could use plus one
 // they never need.
 var fullyGrantedInstallation = map[string]string{
 	"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read",
@@ -136,7 +136,7 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 		{
 			name:    "everything granted",
 			granted: fullyGrantedInstallation,
-			want:    map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"},
+			want:    map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read", "workflows": "write"},
 		},
 		{
 			name:    "CI reads without issues",
