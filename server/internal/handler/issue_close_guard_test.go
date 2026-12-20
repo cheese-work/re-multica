@@ -29,7 +29,14 @@ func fireCloseGuardPR(t *testing.T, inst int64, number int32, title, body, state
 // fireCloseGuardPRVia is fireCloseGuardPR delivered to h.
 func fireCloseGuardPRVia(t *testing.T, h *Handler, inst int64, number int32, title, body, state, base string) {
 	t.Helper()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	req := closeGuardPRRequest(inst, number, title, body, state, base, time.Now().UTC().Format(time.RFC3339Nano))
+	testutil.Call(t, h.HandleGitHubWebhook, req).Want(http.StatusAccepted)
+}
+
+// closeGuardPRRequest is a signed pull_request delivery whose PR was last
+// updated at updatedAt.
+func closeGuardPRRequest(inst int64, number int32, title, body, state, base, updatedAt string) *http.Request {
+	now := updatedAt
 	action, ghState, draft, merged := "edited", "open", state == "draft", state == "merged"
 	var mergedAt, closedAt any
 	if state == "merged" || state == "closed" {
@@ -55,7 +62,7 @@ func fireCloseGuardPRVia(t *testing.T, h *Handler, inst int64, number int32, tit
 	req := httptest.NewRequest("POST", "/api/webhooks/github", bytes.NewReader(raw))
 	req.Header.Set("X-GitHub-Event", "pull_request")
 	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	testutil.Call(t, h.HandleGitHubWebhook, req).Want(http.StatusAccepted)
+	return req
 }
 
 // closeGuardIssue creates an in-progress issue with four open links: #1 closes

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -331,6 +332,83 @@ func TestCloseGuard_AutoLinkOffOlderEditCannotClearNewerIntent(t *testing.T) {
 	// A later genuine removal still clears it.
 	fireCloseGuardPR(t, inst, 1, issue.Identifier+" filters", "", "open", "main")
 	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 2)
+}
+
+// sameSecondEdit is one of two PR #1 edits GitHub stamps with the same
+// updated_at second. The older one is delivered first.
+type sameSecondEdit struct{ title, body string }
+
+// sameSecondCases: the newer edit decides the blocker, for title and
+// body-only edits, adding and removing the keyword.
+func sameSecondCases(identifier string) []struct {
+	name         string
+	setup        sameSecondEdit
+	older, newer sameSecondEdit
+	blocks       bool
+} {
+	closes := "Fixes " + identifier
+	return []struct {
+		name         string
+		setup        sameSecondEdit
+		older, newer sameSecondEdit
+		blocks       bool
+	}{
+		{"title removal then closing", sameSecondEdit{closes, ""}, sameSecondEdit{identifier + " filters", ""}, sameSecondEdit{closes, ""}, true},
+		{"body removal then closing", sameSecondEdit{"Session cleanup " + identifier, closes}, sameSecondEdit{"Session cleanup " + identifier, ""}, sameSecondEdit{"Session cleanup " + identifier, closes}, true},
+		{"body closing then removal", sameSecondEdit{"Session cleanup " + identifier, ""}, sameSecondEdit{"Session cleanup " + identifier, closes}, sameSecondEdit{"Session cleanup " + identifier, ""}, false},
+	}
+}
+
+func wantPR1Blocks(t *testing.T, issueID string, blocks bool) {
+	t.Helper()
+	if got := closeIntentForTest(t, issueID, 1); got != blocks {
+		t.Fatalf("#1 close intent = %v, want %v", got, blocks)
+	}
+	w := setStatusAs(t, testUserID, issueID, "done")
+	if blocks {
+		wantCloseRefused(t, w, 1)
+		return
+	}
+	wantStatus(t, w, http.StatusOK)
+}
+
+// With auto-linking off, two edits in the same second: the older delivery
+// pauses after its PR write and resumes once the newer one was applied in
+// full. The blocker follows the newer edit, which the mirror keeps.
+func TestCloseGuard_AutoLinkOffSameSecondEditsFollowNewer(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	t.Setenv("GITHUB_WEBHOOK_SECRET", closeGuardSecret)
+	for i, tc := range sameSecondCases("ID") {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := int64(8797120 + i)
+			issue := prAutoCompleteTestIssue(t, "same-second edit "+tc.name, inst)
+			c := sameSecondCases(issue.Identifier)[i]
+			fireCloseGuardPR(t, inst, 1, c.setup.title, c.setup.body, "open", "main")
+			setAutoLinkOffForTest(t, "github_auto_link_prs_enabled")
+			second := time.Now().UTC().Add(time.Hour).Truncate(time.Second).Format(time.RFC3339)
+
+			upserted := false
+			paused := *testHandler
+			paused.Queries = db.New(pauseAfterUpsertDBTX{DBTX: testPool, upserted: &upserted, once: &sync.Once{}, pause: func() {
+				testutil.Call(t, testHandler.HandleGitHubWebhook, closeGuardPRRequest(inst, 1, c.newer.title, c.newer.body, "open", "main", second)).Want(http.StatusAccepted)
+			}})
+			testutil.Call(t, paused.HandleGitHubWebhook, closeGuardPRRequest(inst, 1, c.older.title, c.older.body, "open", "main", second)).Want(http.StatusAccepted)
+			if !upserted {
+				t.Fatalf("the older edit never reached its PR write")
+			}
+			var title string
+			dbfx.QueryRow(t, `SELECT title FROM github_pull_request WHERE workspace_id = $1 AND pr_number = 1`, testWorkspaceID).Scan(&title)
+			if title != c.newer.title {
+				t.Fatalf("stored title = %q, want the newer edit's %q", title, c.newer.title)
+			}
+			if n := linkedPRCountForTest(t, issue.ID); n != 1 {
+				t.Fatalf("links = %d, want 1", n)
+			}
+			wantPR1Blocks(t, issue.ID, c.blocks)
+		})
+	}
 }
 
 // With the master GitHub switch off, PR edits change no blocker.
