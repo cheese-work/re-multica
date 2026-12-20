@@ -179,6 +179,86 @@ func TestCloseGuard_KeywordEditClearsIntent(t *testing.T) {
 	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
 }
 
+// setWorkspaceGitHubSettingForTest merges one GitHub setting into the test
+// workspace and restores the settings after the test.
+func setWorkspaceGitHubSettingForTest(t *testing.T, key string, value bool) {
+	t.Helper()
+	var previous []byte
+	dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings = $1 WHERE id = $2`, previous, testWorkspaceID)
+	})
+	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object($1::text, $2::boolean) WHERE id = $3`, key, value, testWorkspaceID)
+}
+
+// With auto-linking off, editing the closing keyword on an existing link still
+// moves the guard both ways, and links neither appear nor disappear. With the
+// GitHub master switch off, edits change nothing.
+func TestCloseGuard_KeywordEditWithAutoLinkOff(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	const inst int64 = 8797007
+	issue := closeGuardIssue(t, "close guard auto-link off", inst)
+	setWorkspaceGitHubSettingForTest(t, "github_auto_link_prs_enabled", false)
+
+	fireCloseGuardPR(t, inst, 3, "Closes "+issue.Identifier, "", "open", "main")
+	fireCloseGuardPR(t, inst, 1, issue.Identifier+" filters", "", "open", "main")
+	fireCloseGuardPR(t, inst, 5, "Closes "+issue.Identifier, "", "open", "main")
+	if n := linkedPRCountForTest(t, issue.ID); n != 4 {
+		t.Fatalf("want the 4 existing links only, got %d", n)
+	}
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 2, 3)
+
+	setWorkspaceGitHubSettingForTest(t, "github_enabled", false)
+	fireCloseGuardPR(t, inst, 2, "Fix filters", "", "open", "main")
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 2, 3)
+
+	setWorkspaceGitHubSettingForTest(t, "github_enabled", true)
+	fireCloseGuardPR(t, inst, 2, "Fix filters", "", "open", "main")
+	fireCloseGuardPR(t, inst, 3, issue.Identifier+" follow-up", "", "open", "main")
+	if n := linkedPRCountForTest(t, issue.ID); n != 4 {
+		t.Fatalf("want the 4 existing links only, got %d", n)
+	}
+	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
+}
+
+// With auto-linking off and an installation bound to a second workspace, a
+// closing keyword counts on an existing link only when the identifier names an
+// issue in this workspace alone. (The other workspace auto-links its own issue
+// under the existing link policy; that is not this workspace's link.)
+func TestCloseGuard_AutoLinkOffSharedInstallation(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	const inst int64 = 8797008
+	setWorkspaceIssuePrefixForTest(t, "CGS")
+	issue := closeGuardIssue(t, "close guard shared installation", inst)
+	otherWS := dbfx.Workspace(t, "Close Guard Shared", "close-guard-shared", testutil.Cols{"issue_prefix": "CGS"})
+	dbfx.Exec(t, `INSERT INTO github_installation (workspace_id, installation_id, account_login, account_type) VALUES ($1, $2, 'acme', 'User')`, otherWS, inst)
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE workspace_id = $1`, otherWS)
+		testPool.Exec(bg, `DELETE FROM github_installation WHERE workspace_id = $1`, otherWS)
+	})
+	setWorkspaceGitHubSettingForTest(t, "github_auto_link_prs_enabled", false)
+
+	// Only this workspace has the issue: the keyword counts.
+	fireCloseGuardPR(t, inst, 3, "Closes "+issue.Identifier, "", "open", "main")
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 1, 2, 3)
+
+	// The other workspace gains an issue at the same number: the identifier is
+	// ambiguous, so it closes nothing here.
+	dbfx.Issue(t, "same number elsewhere", testutil.Cols{"workspace_id": otherWS, "number": issue.Number, "status": "in_progress"})
+	fireCloseGuardPR(t, inst, 1, "Closes "+issue.Identifier, "", "open", "main")
+	fireCloseGuardPR(t, inst, 2, "Fix filters", "Fixes "+issue.Identifier, "open", "main")
+	fireCloseGuardPR(t, inst, 3, "Closes "+issue.Identifier, "", "open", "main")
+	if n := linkedPRCountForTest(t, issue.ID); n != 4 {
+		t.Fatalf("want the 4 existing links only, got %d", n)
+	}
+	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
+}
+
 // Self-hosted providers follow the same rule.
 func TestCloseGuard_SelfHostedProvider(t *testing.T) {
 	if testHandler == nil {

@@ -1572,6 +1572,131 @@ func TestWorkflowSwitchIntoDoneEndsWakeups(t *testing.T) {
 	}
 }
 
+// seedClosingPR links an open GitHub PR whose text closes the issue, the link
+// the close guard reads. It returns the PR id.
+func seedClosingPR(t *testing.T, issueID string, number int32) string {
+	t.Helper()
+	prID := dbfx.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": testWorkspaceID, "installation_id": 1, "repo_owner": "acme", "repo_name": "remap-guard",
+		"pr_number": number, "title": "Closes the issue", "state": "open",
+		"html_url":      fmt.Sprintf("https://github.com/acme/remap-guard/pull/%d", number),
+		"pr_created_at": time.Now(), "pr_updated_at": time.Now(), "head_sha": "abc",
+	})
+	dbfx.InsertNoID(t, "issue_pull_request", testutil.Cols{"issue_id": issueID, "pull_request_id": prID, "close_intent": true},
+		"issue_id = $1 AND pull_request_id = $2", issueID, prID)
+	return prID
+}
+
+type remapRefusal struct {
+	Code   string `json:"code"`
+	Issues []struct {
+		IssueID      string `json:"issue_id"`
+		PullRequests []struct {
+			Number int32 `json:"number"`
+		} `json:"pull_requests"`
+	} `json:"issues"`
+}
+
+// A workflow switch that maps issues into done is refused as a whole while any
+// of them has an open closing PR: no issue moves, no wakeup ends, the project
+// keeps its workflow and nothing is waived, whoever asks. The same switch
+// passes once the PRs merge.
+func TestWorkflowSwitchIntoDoneRespectsCloseGuard(t *testing.T) {
+	seedTestCatalog(t)
+	resetDefaultWorkflow(t)
+	agentID := seededReadyAgentID(t)
+	projectID := createWorkflowTestProject(t, "Workflow switch close guard project")
+	guardedA := dbfx.Issue(t, "guarded A", testutil.Cols{"project_id": projectID, "status": "in_review"})
+	guardedB := dbfx.Issue(t, "guarded B", testutil.Cols{"project_id": projectID, "status": "in_review"})
+	free := dbfx.Issue(t, "no PR", testutil.Cols{"project_id": projectID, "status": "in_review"})
+	working := dbfx.Issue(t, "still working", testutil.Cols{"project_id": projectID, "status": "in_progress"})
+	prA, prB := seedClosingPR(t, guardedA, 21801), seedClosingPR(t, guardedB, 21802)
+	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+	wakeup, err := svc.Create(context.Background(), parseUUID(free), parseUUID(testUserID), pgtype.UUID{},
+		service.WakeupInput{AgentID: agentID, Kind: "at", AfterSeconds: 600, Instruction: "check the PR"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM issue_wakeup WHERE issue_id = $1`, free) })
+	var workflowBefore *string
+	dbfx.QueryRow(t, `SELECT workflow_id::text FROM project WHERE id = $1`, projectID).Scan(&workflowBefore)
+
+	wf := createTestWorkflow(t, "Close guard switch "+workflowTestSuffix())
+	switchBody := map[string]any{
+		"workflow_id":    wf.ID,
+		"status_mapping": map[string]string{"in_review": "done", "in_progress": "backlog"},
+		"close_waiver":   map[string]any{"reason": "an unsupported field waives nothing", "pull_request_ids": []string{prA, prB}},
+	}
+	var refusal remapRefusal
+	setProjectWorkflow(t, projectID, switchBody).Want(http.StatusUnprocessableEntity).JSON(&refusal)
+	if refusal.Code != "open_pull_requests" || len(refusal.Issues) != 2 {
+		t.Fatalf("refusal = %+v, want both guarded issues", refusal)
+	}
+	for _, blocked := range refusal.Issues {
+		if (blocked.IssueID != guardedA && blocked.IssueID != guardedB) || len(blocked.PullRequests) != 1 {
+			t.Fatalf("blocked issue = %+v, want one of the guarded issues with its PR", blocked)
+		}
+	}
+	for id, want := range map[string]string{guardedA: "in_review", guardedB: "in_review", free: "in_review", working: "in_progress"} {
+		if status, _, _ := issueStatusAndAssignee(t, id); status != want {
+			t.Fatalf("refused switch moved an issue to %q, want %q", status, want)
+		}
+		if n := waiverCountForTest(t, id); n != 0 {
+			t.Fatalf("refused switch wrote %d waiver rows", n)
+		}
+	}
+	var enabled bool
+	var workflowAfter *string
+	dbfx.QueryRow(t, `SELECT enabled FROM issue_wakeup WHERE id = $1`, uuidToString(wakeup.ID)).Scan(&enabled)
+	dbfx.QueryRow(t, `SELECT workflow_id::text FROM project WHERE id = $1`, projectID).Scan(&workflowAfter)
+	if !enabled || (workflowAfter == nil) != (workflowBefore == nil) || (workflowAfter != nil && *workflowAfter != *workflowBefore) {
+		t.Fatalf("refused switch had effects: wakeup enabled=%v, workflow %v -> %v", enabled, workflowBefore, workflowAfter)
+	}
+
+	// One merge is not enough; both are.
+	dbfx.Exec(t, `UPDATE github_pull_request SET state = 'merged' WHERE id = $1`, prA)
+	setProjectWorkflow(t, projectID, switchBody).Want(http.StatusUnprocessableEntity)
+	dbfx.Exec(t, `UPDATE github_pull_request SET state = 'merged' WHERE id = $1`, prB)
+	setProjectWorkflow(t, projectID, switchBody).Want(http.StatusOK)
+	for id, want := range map[string]string{guardedA: "done", guardedB: "done", free: "done", working: "backlog"} {
+		if status, _, _ := issueStatusAndAssignee(t, id); status != want {
+			t.Fatalf("after merge: issue on %q, want %q", status, want)
+		}
+	}
+}
+
+// Editing a workflow follows the same rule: a mapping into done is refused
+// while a closing PR is open and the workflow keeps its steps; a mapping that
+// does not reach done passes.
+func TestWorkflowEditIntoDoneRespectsCloseGuard(t *testing.T) {
+	seedTestCatalog(t)
+	wf := createTestWorkflow(t, "Close guard edit "+workflowTestSuffix(), "in_review")
+	projectID := createWorkflowTestProject(t, "Workflow edit close guard project")
+	setProjectWorkflow(t, projectID, map[string]any{"workflow_id": wf.ID}).Want(http.StatusOK)
+	guarded := dbfx.Issue(t, "guarded on edit", testutil.Cols{"project_id": projectID, "status": "in_review"})
+	seedClosingPR(t, guarded, 21803)
+	edit := func(mapping map[string]string) *testutil.Response {
+		return testutil.Call(t, testHandler.UpdateIssueWorkflow, withURLParam(workflowRequest("PATCH", "/api/issue-workflows/"+wf.ID,
+			map[string]any{"steps": statusSteps("backlog", "blocked"), "status_mapping": mapping}), "id", wf.ID))
+	}
+
+	var refusal remapRefusal
+	edit(map[string]string{"in_review": "done"}).Want(http.StatusUnprocessableEntity).JSON(&refusal)
+	if refusal.Code != "open_pull_requests" || len(refusal.Issues) != 1 || refusal.Issues[0].IssueID != guarded {
+		t.Fatalf("refusal = %+v, want the guarded issue", refusal)
+	}
+	var steps int
+	dbfx.QueryRow(t, `SELECT count(*) FROM issue_workflow, jsonb_array_elements(steps) s WHERE id = $1 AND s->>'status_key' = 'in_review'`, wf.ID).Scan(&steps)
+	if status, _, _ := issueStatusAndAssignee(t, guarded); status != "in_review" || steps != 1 {
+		t.Fatalf("refused edit: issue on %q, in_review steps %d", status, steps)
+	}
+
+	edit(map[string]string{"in_review": "backlog"}).Want(http.StatusOK)
+	if status, _, _ := issueStatusAndAssignee(t, guarded); status != "backlog" {
+		t.Fatalf("non-done mapping: issue on %q, want backlog", status)
+	}
+}
+
 // A write that hands an issue to an agent delivers the change to that agent
 // as its run, so the agent's event wakeups skip it; other agents' wakeups and
 // the platform's own rules (which have no agent) still capture it. Holds for
