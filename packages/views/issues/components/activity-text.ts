@@ -103,15 +103,6 @@ export function formatActivity(
         from: statusLabel(details.from ?? "?", t, resolveStatusLabel),
         to: statusLabel(details.to ?? "?", t, resolveStatusLabel),
       });
-    case "close_guard_waived": {
-      const prs = Array.isArray(rawDetails.pull_requests) ? (rawDetails.pull_requests as { repo?: string; number?: number }[]) : [];
-      return t(($) => $.activity.close_guard_waived, {
-        from: statusLabel(details.from ?? "?", t, resolveStatusLabel),
-        to: statusLabel(details.to ?? "?", t, resolveStatusLabel),
-        prs: prs.map((pr) => `${pr.repo ?? "?"}#${pr.number ?? "?"}`).join(", "),
-        reason: details.reason ?? "",
-      });
-    }
     case "pr_auto_complete_changed":
       return rawDetails.disabled === true
         ? t(($) => $.activity.pr_auto_complete_disabled)
