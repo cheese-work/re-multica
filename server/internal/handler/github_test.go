@@ -3831,3 +3831,97 @@ func TestIssueNumberForPrefixRejectsOutOfRangeNumbers(t *testing.T) {
 		}
 	}
 }
+
+// Managed Bot agent tokens carry workflows write when the installation grants
+// it, so agents can push commits that touch .github/workflows. Installations
+// without it keep minting a token without workflows, and a GitHub refusal
+// still falls back to the core set. The Qoder bridge never receives it.
+func TestManagedAgentTokenRequestsGrantedWorkflowsWrite(t *testing.T) {
+	core := map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}
+	with := func(base, extra map[string]string) map[string]string {
+		out := map[string]string{}
+		for k, v := range base {
+			out[k] = v
+		}
+		for k, v := range extra {
+			out[k] = v
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name            string
+		granted         map[string]string
+		refuseWorkflows bool
+		wantToken       string
+		want            []map[string]string
+	}{
+		{
+			name:      "workflows write granted",
+			granted:   with(core, map[string]string{"issues": "write", "workflows": "write"}),
+			wantToken: "ghs_with_workflows",
+			want:      []map[string]string{with(core, map[string]string{"issues": "write", "workflows": "write"})},
+		},
+		{
+			name:      "workflows not granted",
+			granted:   with(core, map[string]string{"issues": "write"}),
+			wantToken: "ghs_without_workflows",
+			want:      []map[string]string{with(core, map[string]string{"issues": "write"})},
+		},
+		{
+			name:            "workflows granted but refused at mint",
+			granted:         with(core, map[string]string{"workflows": "write"}),
+			refuseWorkflows: true,
+			wantToken:       "ghs_without_workflows",
+			want:            []map[string]string{with(core, map[string]string{"workflows": "write"}), core},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requested []map[string]string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodGet {
+					_ = json.NewEncoder(w).Encode(map[string]any{"permissions": tc.granted})
+					return
+				}
+				var body struct {
+					Permissions map[string]string `json:"permissions"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				requested = append(requested, body.Permissions)
+				token := "ghs_without_workflows"
+				if body.Permissions["workflows"] != "" {
+					if tc.refuseWorkflows {
+						w.WriteHeader(http.StatusUnprocessableEntity)
+						_ = json.NewEncoder(w).Encode(map[string]any{"message": "The permissions requested are not granted to this installation."})
+						return
+					}
+					token = "ghs_with_workflows"
+				}
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"token":        token,
+					"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
+				})
+			}))
+			t.Cleanup(srv.Close)
+			prevBase := githubAPIBase
+			githubAPIBase = srv.URL
+			t.Cleanup(func() { githubAPIBase = prevBase })
+
+			token, err := createRepositoryInstallationToken(context.Background(), "jwt", 909090, "acme", "app", managedAgentTokenOptionalPermissions)
+			if err != nil || token != tc.wantToken {
+				t.Fatalf("createRepositoryInstallationToken = (%q, %v)", token, err)
+			}
+			if !reflect.DeepEqual(requested, tc.want) {
+				t.Fatalf("token requests: got %v want %v", requested, tc.want)
+			}
+		})
+	}
+
+	if got := repositoryTokenPermissionsFor(qoderTokenOptionalPermissions, map[string]string{"issues": "write", "workflows": "write"}); got["workflows"] != "" {
+		t.Fatalf("Qoder bridge token must not carry workflows: %v", got)
+	}
+	if got := repositoryTokenPermissionsFor(managedAgentTokenOptionalPermissions, nil); got["workflows"] != "" {
+		t.Fatalf("unreadable installation must not request workflows: %v", got)
+	}
+}
