@@ -50,7 +50,8 @@ merging or deployment.
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
-| S12 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
+| S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
+| S13 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -137,7 +138,14 @@ merging or deployment.
 - **Retire when:** On upstream without the patch, the same fixture returns each attachment once and the newest comments across roots and replies.
 - **Rollback:** Revert the PR. It changes only the MCP read projection, with no schema, API or CLI change. Then check that `get_issue` returns `comment_threads` with full attachment records again.
 
-### S12 · Gated qualification build of server, web and CLI from one commit
+### S12 · Canonical viewer time zone names for date-bucketed usage queries
+
+- **Gap:** `resolveViewingTZ` in `server/internal/handler/runtime.go` accepts any zone `time.LoadLocation` knows and passes it to Postgres `AT TIME ZONE`. Browsers report CLDR ids such as `Asia/Saigon`, `Asia/Calcutta` and `Europe/Kiev`, which Go resolves through the tzdata `backward` links. A Postgres whose system tzdata ships without those links (Debian 13 moved them to the optional `tzdata-legacy` package) rejects them. Every date-bucketed dashboard and runtime usage query then returns 500, and the Usage page shows zero cost, zero tokens and an empty daily chart while the per-agent leaderboard still has data.
+- **Reproduce:** On such a Postgres, `SELECT now() AT TIME ZONE 'Asia/Saigon'` fails with `time zone "Asia/Saigon" not recognized`, and `GET /api/dashboard/usage/daily?tz=Asia/Saigon` returns 500. `TestResolveViewingTZCanonicalizesLegacyAlias` fails without the patch.
+- **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
+- **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
+
+### S13 · Gated qualification build of server, web and CLI from one commit
 
 - **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
 - **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
@@ -182,12 +190,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 4 | 13 | 28 | 46.4% | revisit |
-| PRs | Merged PR to this fork | 4 | 13 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 4 | 14 | 29 | 48.3% | revisit |
+| PRs | Merged PR to this fork | 4 | 14 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 7 | gap | gap | gap |
-| Clusters | Feature area | 3 | 6 | gap | gap | gap |
+| Clusters | Feature area | 3 | 7 | gap | gap | gap |
 
-- **Feature rows:** 13 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -196,11 +204,11 @@ from the two tables above and requires `gap` for every other group.
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`, `.github`
   and `deploy`.
-- **Clusters:** The six public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11) and
-  build qualification (S12). The previous fork lacks per-area verdicts, so the
-  denominator remains unknown.
+  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11), usage
+  analytics (S12) and build qualification (S13). The previous fork lacks per-area
+  verdicts, so the denominator remains unknown.
 
 ## Evidence reuse
 
