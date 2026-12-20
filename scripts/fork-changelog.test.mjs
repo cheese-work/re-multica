@@ -103,6 +103,30 @@ test("normalizes the origin remote to a browsable repository URL", () => {
   assert.equal(repositoryUrl("https://github.com/example/fork.git"), "https://github.com/example/fork");
   assert.equal(repositoryUrl("git@github.com:example/fork.git"), "https://github.com/example/fork");
   assert.equal(repositoryUrl("https://github.com/example/fork"), "https://github.com/example/fork");
+  assert.equal(repositoryUrl("ssh://git@github.com/example/fork.git"), "https://github.com/example/fork");
+});
+
+// A CI or agent checkout often embeds a token in origin. The JSON is rendered on
+// a public page, so no form of credential may survive into a link.
+test("never keeps credentials from the origin remote", () => {
+  for (const remote of [
+    "https://x-access-token:s3cr3t@github.com/example/fork.git",
+    "https://s3cr3t@github.com/example/fork",
+    "https://user:s3cr3t@github.com:443/example/fork.git",
+  ]) {
+    assert.equal(repositoryUrl(remote), "https://github.com/example/fork", remote);
+  }
+  assert.throws(() => repositoryUrl("file:///srv/s3cr3t/fork.git"), /not a browsable repository/);
+  assert.throws(() => repositoryUrl("https://github.com/only-owner"), /not a browsable repository/);
+});
+
+test("links issue keys through a configured https template only", () => {
+  const commits = parseLog(record({ id: "f", parents: ["e"], date: "2026-12-21T00:15:00+07:00", subject: "fix: thing (RC-7) (#3)" }));
+  const opts = { baseRelease: "0.17.0", releaseAt: () => "", repository: "https://github.com/example/fork" };
+  assert.equal(buildChangelog(commits, opts).issue_url, null);
+  assert.equal(buildChangelog(commits, { ...opts, issueUrl: "https://tracker.example/i/{key}" }).issue_url, "https://tracker.example/i/{key}");
+  assert.throws(() => buildChangelog(commits, { ...opts, issueUrl: "https://u:p@tracker.example/{key}" }), /issue URL/);
+  assert.throws(() => buildChangelog(commits, { ...opts, issueUrl: "javascript:alert(1)//{key}" }), /issue URL/);
 });
 
 // The CLI runs against a throwaway repository: CI clones are shallow and do
@@ -121,13 +145,14 @@ test("the CLI writes the changelog of a checkout and skips with a warning outsid
     });
   };
   git("init", "-q", "-b", "main");
-  git("remote", "add", "origin", "git@github.com:example/fork.git");
+  git("remote", "add", "origin", "https://x-access-token:s3cr3t@github.com/example/fork.git");
   commit("apps/web/package.json", '{"version":"0.16.1"}', "upstream work (#12900)", "2026-12-17T03:13:46Z");
   const pin = git("rev-parse", "HEAD");
   commit("FORK-FEATURES.md", "- Fork `main` pin: `" + pin + "`.\n", "docs(fork): add ledger (RC-85) (#2)", "2026-12-19T00:54:29Z");
 
   const out = join(repo, "out", "log.json");
   execFileSync("node", [script, "--out", out], { cwd: repo });
+  assert.doesNotMatch(readFileSync(out, "utf8"), /s3cr3t|x-access-token/);
   const log = JSON.parse(readFileSync(out, "utf8"));
   assert.deepEqual(log.head, { sha: git("rev-parse", "HEAD"), version: "0.16.1-20261219-0754" });
   assert.equal(log.base, pin);
@@ -136,7 +161,9 @@ test("the CLI writes the changelog of a checkout and skips with a warning outsid
     [["fork", "docs(fork): add ledger (RC-85)", "https://github.com/example/fork/pull/2", { files: 1, insertions: 1, deletions: 0 }]],
   );
 
+  // A skipped run must not leave an earlier build's changelog to be shown as this build's.
   const empty = mkdtempSync(join(tmpdir(), "fork-changelog-nogit-"));
+  writeFileSync(join(empty, "log.json"), readFileSync(out));
   const run = spawnSync("node", [script, "--out", join(empty, "log.json"), "--optional"], {
     cwd: empty,
     encoding: "utf8",
