@@ -202,7 +202,7 @@ func TestAgentConfigProposal_DeniesForgedAndForeignRequests(t *testing.T) {
 	testutil.Call(t, testHandler.CreateAgentConfigProposal, otherAgent).Want(http.StatusForbidden)
 
 	done := f
-	done.taskID = dbfx.Task(t, f.requesterID, testutil.Cols{"status": "completed", "issue_id": f.issueID, "trigger_comment_id": f.commentID})
+	done.taskID = dbfx.Task(t, f.requesterID, testutil.Cols{"status": "completed", "issue_id": f.issueID, "trigger_comment_id": f.commentID, "runtime_id": f.codexRuntime})
 	testutil.Call(t, testHandler.CreateAgentConfigProposal, done.request(body)).Want(http.StatusForbidden)
 
 	noSource := f
