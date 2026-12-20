@@ -34,8 +34,9 @@ const ManifestFile = "manifest.json"
 // AssetPathPrefix is the route prefix assets are served under.
 const AssetPathPrefix = "/api/daemon/releases/assets/"
 
-// maxAssetBytes bounds the in-memory snapshot of one asset.
-const maxAssetBytes = 512 << 20
+// maxAssetBytes bounds the snapshot of one asset. A variable so tests can
+// exercise the limit without large fixtures.
+var maxAssetBytes int64 = 512 << 20
 
 // upstreamSource is refused as a mirror source: the mirror exists so that
 // daemons never update from the upstream release line.
@@ -225,7 +226,7 @@ func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxAssetBytes+1))
-	if err != nil || len(data) > maxAssetBytes {
+	if err != nil || int64(len(data)) > maxAssetBytes {
 		writeError(w, http.StatusInternalServerError, "read pinned asset")
 		return
 	}

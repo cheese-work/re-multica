@@ -1,14 +1,18 @@
 package daemonmirror
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -159,6 +163,7 @@ func TestLoadManifestRejectsInvalidPins(t *testing.T) {
 			`{"os":"linux","arch":"amd64","name":"a.tar.gz","sha256":"` + sum + `"},` +
 			`{"os":"linux","arch":"arm64","name":"a.tar.gz","sha256":"` + digest([]byte("y")) + `"}]}`,
 		"trailing document": manifestJSON("example/fork", testVersion, sum) + `{"version":"x"}`,
+		"padded base":       manifestJSON("example/fork", "0.017.0-20261220-1212", sum),
 	}
 	for name, manifest := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -201,4 +206,111 @@ func TestAssetServesTheBytesItHashed(t *testing.T) {
 	if w.Code != http.StatusOK || digest(body) != digest(asset) || w.Header().Get("X-Checksum-Sha256") != digest(body) {
 		t.Fatalf("status %d served %q (sha256 %s) under checksum header %s", w.Code, body, digest(body), w.Header().Get("X-Checksum-Sha256"))
 	}
+}
+
+// discardWriter drops the body, so a test measures only what the handler
+// itself allocates.
+type discardWriter struct {
+	header http.Header
+	code   int
+	n      int64
+	hash   io.Writer
+}
+
+func (w *discardWriter) Header() http.Header  { return w.header }
+func (w *discardWriter) WriteHeader(code int) { w.code = code }
+func (w *discardWriter) Write(b []byte) (int, error) {
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	w.n += int64(len(b))
+	return w.hash.Write(b)
+}
+
+func serveDiscard(m *Mirror) (*discardWriter, []byte) {
+	h := sha256.New()
+	w := &discardWriter{header: http.Header{}, hash: h}
+	m.ServeAsset(w, httptest.NewRequest(http.MethodGet, "/api/daemon/releases/assets/multica-linux-amd64.tar.gz", nil))
+	return w, h.Sum(nil)
+}
+
+func assertNoSnapshotsLeft(t *testing.T, tmp string) {
+	t.Helper()
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("%d snapshot files left in the temp dir", len(left))
+	}
+}
+
+func TestAssetSnapshotMemoryDoesNotScaleWithSize(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	asset := make([]byte, 8<<20)
+	if _, err := rand.Read(asset); err != nil {
+		t.Fatal(err)
+	}
+	dir := writeMirror(t, manifestJSON("example/fork", testVersion, digest(asset)), asset)
+	m := New(dir, testSource)
+
+	serveDiscard(m) // warm up one-time allocations
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	w, sum := serveDiscard(m)
+	runtime.ReadMemStats(&after)
+
+	if w.code != http.StatusOK || w.n != int64(len(asset)) || hex.EncodeToString(sum) != digest(asset) {
+		t.Fatalf("status %d, %d bytes served", w.code, w.n)
+	}
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 2<<20 {
+		t.Fatalf("serving an 8 MiB asset allocated %d bytes; want a bounded copy buffer", alloc)
+	}
+	assertNoSnapshotsLeft(t, tmp)
+}
+
+func TestOversizedAssetIsRefusedAndCleanedUp(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	asset := []byte("fork daemon build")
+	dir := writeMirror(t, manifestJSON("example/fork", testVersion, digest(asset)), asset)
+	defer func(old int64) { maxAssetBytes = old }(maxAssetBytes)
+	maxAssetBytes = int64(len(asset)) - 1
+
+	w, _ := serveDiscard(New(dir, testSource))
+	if w.code == http.StatusOK || w.n > 200 {
+		t.Fatalf("oversized asset: status %d, %d bytes", w.code, w.n)
+	}
+	assertNoSnapshotsLeft(t, tmp)
+}
+
+func TestOverlappingDownloadsEachGetTheVerifiedAsset(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	asset := make([]byte, 1<<20)
+	if _, err := rand.Read(asset); err != nil {
+		t.Fatal(err)
+	}
+	dir := writeMirror(t, manifestJSON("example/fork", testVersion, digest(asset)), asset)
+	m := New(dir, testSource)
+
+	var wg sync.WaitGroup
+	results := make([]*discardWriter, 8)
+	sums := make([][]byte, len(results))
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], sums[i] = serveDiscard(m)
+		}()
+	}
+	wg.Wait()
+	for i, w := range results {
+		if w.code != http.StatusOK || hex.EncodeToString(sums[i]) != digest(asset) {
+			t.Fatalf("download %d: status %d, sha256 %x", i, w.code, sums[i])
+		}
+	}
+	assertNoSnapshotsLeft(t, tmp)
 }
