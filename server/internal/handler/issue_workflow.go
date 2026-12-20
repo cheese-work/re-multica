@@ -865,10 +865,13 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping)
-	if h.writeRemapCloseGuardError(w, r, workspaceID, err) {
-		return
-	}
 	if err != nil {
+		// Release the transaction's connection before the refusal reads
+		// project access from the pool.
+		_ = tx.Rollback(ctx)
+		if h.writeRemapCloseGuardError(w, r, workspaceID, err) {
+			return
+		}
 		slog.Warn("UpdateIssueWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
 		return
@@ -1124,10 +1127,13 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
-	if h.writeRemapCloseGuardError(w, r, workspaceID, err) {
-		return
-	}
 	if err != nil {
+		// Release the transaction's connection before the refusal reads
+		// project access from the pool.
+		_ = tx.Rollback(ctx)
+		if h.writeRemapCloseGuardError(w, r, workspaceID, err) {
+			return
+		}
 		slog.Warn("SetProjectWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
 		return

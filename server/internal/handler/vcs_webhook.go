@@ -364,6 +364,9 @@ func (h *Handler) mirrorVCSPullRequest(ctx context.Context, conn db.VcsConnectio
 			syncIntent: func(ids []pgtype.UUID) error {
 				return h.Queries.SyncVCSPullRequestCloseIntent(ctx, db.SyncVCSPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
 			},
+			markIntent: func(ids []pgtype.UUID) error {
+				return h.Queries.MarkVCSPullRequestCloseIntent(ctx, db.MarkVCSPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
+			},
 			unlink: func(issueID pgtype.UUID) (int64, error) {
 				return h.Queries.UnlinkIssueFromVCSPullRequest(ctx, db.UnlinkIssueFromVCSPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
 			},

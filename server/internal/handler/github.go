@@ -2042,6 +2042,9 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		syncIntent := func(ids []pgtype.UUID) error {
 			return h.Queries.SyncGitHubPullRequestCloseIntent(ctx, db.SyncGitHubPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
 		}
+		markIntent := func(ids []pgtype.UUID) error {
+			return h.Queries.MarkGitHubPullRequestCloseIntent(ctx, db.MarkGitHubPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
+		}
 		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
 			linkedIssueIDs, touched = h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
 				idents:     idents,
@@ -2049,6 +2052,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 				permits:    func(id string) bool { return linkPolicy.permits(id, workspaceID) },
 				ambiguous:  func(id string) bool { return linkPolicy.ambiguous[id] },
 				syncIntent: syncIntent,
+				markIntent: markIntent,
 				link: func(issueID pgtype.UUID) (int64, error) {
 					return h.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
 				},
@@ -2062,7 +2066,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		} else {
 			// Links stay as they are, but an edit that adds or drops a closing
 			// keyword still moves the close guard on the existing ones.
-			h.syncCloseIntent(ctx, ws, closing, func(id string) bool { return linkPolicy.refersTo(id, workspaceID) }, syncIntent)
+			h.syncCloseIntent(ctx, ws, closing, func(id string) bool { return linkPolicy.refersTo(id, workspaceID) }, syncIntent, markIntent)
 		}
 		// A merge is a PR event for every issue this PR is linked to, manual
 		// links included.
@@ -2103,6 +2107,9 @@ type prAutoLinkInput struct {
 	// syncIntent sets close_intent on the PR's links: true for these issues,
 	// false for the rest. Read only by the close guard.
 	syncIntent func([]pgtype.UUID) error
+	// markIntent sets close_intent for these issues and leaves the rest, for
+	// an event that could not be read in full.
+	markIntent func([]pgtype.UUID) error
 }
 
 // reconcileAutoLinks makes the PR's automatic links match its claims. It
@@ -2166,12 +2173,14 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 		}
 	}
 
-	// A failed read is not absence: leave the intent and links this pass could
-	// not account for as they are, rather than clear a valid blocker.
+	// A failed read is not absence. Mark the closing intent that was
+	// confirmed, but clear none and drop no link the failed read could stand
+	// for; confirmed ambiguous links still go below.
+	setIntent := in.syncIntent
 	if readFailed {
-		return linked, touched
+		setIntent = in.markIntent
 	}
-	if err := in.syncIntent(closing); err != nil {
+	if err := setIntent(closing); err != nil {
 		slog.Warn("pr link: close intent sync failed", "err", err)
 	}
 
@@ -2186,7 +2195,7 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 			continue
 		}
 		_, ambiguous := ambiguousIssues[issueID]
-		if terminal && !ambiguous {
+		if (terminal || readFailed) && !ambiguous {
 			continue
 		}
 		rows, err := in.unlink(issueID)
@@ -2205,7 +2214,8 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 // syncCloseIntent sets close_intent on a PR's existing links from its closing
 // identifiers, without creating or removing links. It runs when auto-linking
 // is off; refersTo settles identifiers that several bound workspaces resolve.
-func (h *Handler) syncCloseIntent(ctx context.Context, ws db.Workspace, closing []string, refersTo func(string) bool, sync func([]pgtype.UUID) error) {
+// If a lookup fails, it only marks the confirmed ones (mark) and clears none.
+func (h *Handler) syncCloseIntent(ctx context.Context, ws db.Workspace, closing []string, refersTo func(string) bool, sync, mark func([]pgtype.UUID) error) {
 	ids := []pgtype.UUID{}
 	prefix := issuePrefixForWorkspace(ws)
 	for _, id := range closing {
@@ -2214,9 +2224,9 @@ func (h *Handler) syncCloseIntent(ctx context.Context, ws db.Workspace, closing 
 		}
 		issue, ok, err := h.findIssueByIdentifier(ctx, ws.ID, prefix, id)
 		if err != nil {
-			// A failed read is not absence: keep the links' intent as it is.
-			slog.Warn("pr link: issue lookup failed, close intent unchanged", "err", err, "identifier", id)
-			return
+			slog.Warn("pr link: issue lookup failed, clearing no close intent", "err", err, "identifier", id)
+			sync = mark
+			continue
 		}
 		if ok {
 			ids = append(ids, issue.ID)

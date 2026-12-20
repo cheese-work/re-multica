@@ -126,3 +126,21 @@ UPDATE issue_vcs_pull_request
 SET close_intent = issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[])
 WHERE pull_request_id = sqlc.arg('pull_request_id')
   AND close_intent IS DISTINCT FROM (issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[]));
+
+-- name: MarkGitHubPullRequestCloseIntent :exec
+-- Sets close_intent on the PR's links to these issues and leaves every other
+-- link as it is. Used when part of a PR event could not be read, so a confirmed
+-- closing keyword still blocks Done without clearing what was not checked.
+UPDATE issue_pull_request
+SET close_intent = TRUE
+WHERE issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[])
+  AND pull_request_id = sqlc.arg('pull_request_id')
+  AND NOT close_intent;
+
+-- name: MarkVCSPullRequestCloseIntent :exec
+-- MarkGitHubPullRequestCloseIntent for self-hosted providers.
+UPDATE issue_vcs_pull_request
+SET close_intent = TRUE
+WHERE issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[])
+  AND pull_request_id = sqlc.arg('pull_request_id')
+  AND NOT close_intent;

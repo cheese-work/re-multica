@@ -196,6 +196,46 @@ func (q *Queries) ListOpenClosingPullRequests(ctx context.Context, issueID pgtyp
 	return items, nil
 }
 
+const markGitHubPullRequestCloseIntent = `-- name: MarkGitHubPullRequestCloseIntent :exec
+UPDATE issue_pull_request
+SET close_intent = TRUE
+WHERE issue_id = ANY($1::uuid[])
+  AND pull_request_id = $2
+  AND NOT close_intent
+`
+
+type MarkGitHubPullRequestCloseIntentParams struct {
+	ClosingIssueIds []pgtype.UUID `json:"closing_issue_ids"`
+	PullRequestID   pgtype.UUID   `json:"pull_request_id"`
+}
+
+// Sets close_intent on the PR's links to these issues and leaves every other
+// link as it is. Used when part of a PR event could not be read, so a confirmed
+// closing keyword still blocks Done without clearing what was not checked.
+func (q *Queries) MarkGitHubPullRequestCloseIntent(ctx context.Context, arg MarkGitHubPullRequestCloseIntentParams) error {
+	_, err := q.db.Exec(ctx, markGitHubPullRequestCloseIntent, arg.ClosingIssueIds, arg.PullRequestID)
+	return err
+}
+
+const markVCSPullRequestCloseIntent = `-- name: MarkVCSPullRequestCloseIntent :exec
+UPDATE issue_vcs_pull_request
+SET close_intent = TRUE
+WHERE issue_id = ANY($1::uuid[])
+  AND pull_request_id = $2
+  AND NOT close_intent
+`
+
+type MarkVCSPullRequestCloseIntentParams struct {
+	ClosingIssueIds []pgtype.UUID `json:"closing_issue_ids"`
+	PullRequestID   pgtype.UUID   `json:"pull_request_id"`
+}
+
+// MarkGitHubPullRequestCloseIntent for self-hosted providers.
+func (q *Queries) MarkVCSPullRequestCloseIntent(ctx context.Context, arg MarkVCSPullRequestCloseIntentParams) error {
+	_, err := q.db.Exec(ctx, markVCSPullRequestCloseIntent, arg.ClosingIssueIds, arg.PullRequestID)
+	return err
+}
+
 const moveIssueFromPullRequests = `-- name: MoveIssueFromPullRequests :one
 UPDATE issue AS i SET
     status = $3::text,
