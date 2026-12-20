@@ -10,6 +10,10 @@ const mod = await import(process.env.CD_QUALIFY_MODULE ?? "./cd-qualify.mjs");
 const { gate, host, verify, probe, completed, ldflag } = mod;
 const SCRIPT = fileURLToPath(new URL("./cd-qualify.mjs", import.meta.url));
 
+// Subprocess fixtures never inherit the runner's own GitHub, runner or qualification variables.
+const OWN = /^(GITHUB_|RUNNER_|CD_|ALLOWED_|DISPATCH_|TRUSTED_|TARGET_|BUILD_|BACKEND_|WEB_|CLI_|SERVER_|EVIDENCE_|MACHINE$|DOCKER_ARCH$)/;
+const childEnv = (over, parent = process.env) => ({ ...Object.fromEntries(Object.entries(parent).filter(([k]) => !OWN.test(k))), ...over });
+
 const SHA = "e".repeat(40);
 const PIN = "a".repeat(40);
 const D1 = `sha256:${"1".repeat(64)}`;
@@ -23,6 +27,7 @@ const push = (over = {}) => ({
   GITHUB_EVENT_NAME: "push",
   GITHUB_SHA: SHA,
   GITHUB_ACTOR: "owner",
+  GITHUB_TRIGGERING_ACTOR: "owner",
   RUNNER_LABEL: "builder-1",
   ...over,
 });
@@ -157,8 +162,7 @@ test("ldflag reads the linker flags the build used, not other text", () => {
 function evidenceFixture({ serverFlags = `-X main.commit=${SHA}`, serverBytes = `main.commit=${SHA}`, flags = cliFlags, cliBytes = `${SHA} ${SHA.slice(0, 7)}` } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-"));
   const file = (name, body) => (writeFileSync(join(dir, name), body), join(dir, name));
-  return {
-    ...process.env,
+  return childEnv({
     GITHUB_REPOSITORY: "acme/fork",
     GITHUB_EVENT_NAME: "push",
     TARGET_SHA: SHA,
@@ -173,7 +177,7 @@ function evidenceFixture({ serverFlags = `-X main.commit=${SHA}`, serverBytes = 
     WEB_IMAGE: "ghcr.io/acme/fork-web",
     WEB_DIGEST: D2,
     WEB_REVISION: SHA,
-  };
+  });
 }
 const run = (args, env) => spawnSync(process.execPath, [SCRIPT, ...args], { env, encoding: "utf8" });
 
@@ -258,12 +262,23 @@ test("gate command fails closed with workflow errors and writes no output", () =
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-"));
   const out = join(dir, "out");
   writeFileSync(out, "");
-  const env = { ...process.env, ...push({ GITHUB_REF: "refs/pull/1/merge" }), GITHUB_OUTPUT: out };
+  const env = childEnv({ ...push({ GITHUB_REF: "refs/pull/1/merge" }), GITHUB_OUTPUT: out });
   const red = spawnSync(process.execPath, [SCRIPT, "gate"], { env, encoding: "utf8" });
   assert.equal(red.status, 1);
   assert.match(red.stderr, /::error::untrusted ref/);
   assert.equal(readFileSync(out, "utf8"), "");
 
-  execFileSync(process.execPath, [SCRIPT, "gate"], { env: { ...process.env, ...push(), GITHUB_OUTPUT: out } });
+  execFileSync(process.execPath, [SCRIPT, "gate"], { env: childEnv({ ...push(), GITHUB_OUTPUT: out }) });
   assert.equal(readFileSync(out, "utf8"), `sha=${SHA}\nbackend=fork-backend\nweb=fork-web\n`);
+});
+
+test("subprocess fixtures ignore the runner's own GitHub and qualification variables", () => {
+  const hostile = { PATH: process.env.PATH, GITHUB_TRIGGERING_ACTOR: "re-run-bot[bot]", GITHUB_REF_PROTECTED: "false", ALLOWED_RUNNERS: "x", CLI_PATH: "/nope" };
+  const env = childEnv(push(), hostile);
+  assert.equal(env.GITHUB_TRIGGERING_ACTOR, "owner");
+  assert.equal(env.GITHUB_REF_PROTECTED, "true");
+  assert.equal(env.ALLOWED_RUNNERS, undefined);
+  assert.equal(env.CLI_PATH, undefined);
+  assert.equal(run(["gate"], env).status, 0);
+  assert.match(run(["gate"], childEnv(push({ GITHUB_TRIGGERING_ACTOR: "intruder" }), hostile)).stderr, /actor intruder may not rerun/);
 });
