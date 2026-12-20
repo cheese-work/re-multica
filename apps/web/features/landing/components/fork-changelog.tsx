@@ -48,7 +48,7 @@ function EntryList({ label, entries }: { label: string; entries: Entry[] }) {
               {e.title}
             </a>
             <span className="shrink-0 text-site-small tabular-nums text-site-muted">
-              {`${e.pr ? `#${e.pr}` : e.sha.slice(0, 7)} · ${e.stats.files} files · +${e.stats.insertions} −${e.stats.deletions}`}
+              {`${e.pr ? `#${e.pr}` : e.sha.slice(0, 7)} · ${e.stats.files} ${e.stats.files === 1 ? "file" : "files"} · +${e.stats.insertions} −${e.stats.deletions}`}
             </span>
           </li>
         ))}

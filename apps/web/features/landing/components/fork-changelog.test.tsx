@@ -55,6 +55,11 @@ describe("ForkChangelog", () => {
     expect(within(upstream).getByText("#17 · 1016 files · +56950 −4995")).toBeTruthy();
   });
 
+  it("counts a single changed file in the singular", () => {
+    render(<ForkChangelog log={{ ...LOG, entries: [entry({ stats: { files: 1, insertions: 2, deletions: 0 } })] }} />);
+    expect(screen.getByText("#22 · 1 file · +2 −0")).toBeTruthy();
+  });
+
   it("says the changelog was not generated when the build had no history", () => {
     render(<ForkChangelog log={null} />);
     expect(screen.getByText("No fork changelog was generated for this build.")).toBeTruthy();
