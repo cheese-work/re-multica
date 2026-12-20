@@ -148,11 +148,41 @@ func closeGuardPRs(prs []db.ListOpenClosingPullRequestsRow) []map[string]any {
 	return out
 }
 
+// errRemapOpenPullRequests refuses a workflow remap that would move an issue
+// into a done-category status while an open PR closes it. The caller may not
+// see every issue a remap moves, so the refusal names no issue, PR or count.
+var errRemapOpenPullRequests = errors.New("this change would move issues with open pull requests into a done status; merge or close those pull requests, or choose another destination status")
+
+// checkRemapCloseGuard runs inside the remap's transaction, after the remap
+// has locked and moved the issues. A remap is administrative, so no waiver
+// applies.
+func checkRemapCloseGuard(ctx context.Context, q *db.Queries, wsUUID pgtype.UUID, toStatus string, moved []db.Issue) error {
+	if len(moved) == 0 {
+		return nil
+	}
+	category, err := issuestatus.CategoryWithError(ctx, q, wsUUID, toStatus)
+	if err != nil || category != issuestatus.CategoryDone {
+		return err
+	}
+	for _, issue := range moved {
+		open, err := q.ListOpenClosingPullRequests(ctx, issue.ID)
+		if err != nil {
+			return err
+		}
+		if len(open) > 0 {
+			return errRemapOpenPullRequests
+		}
+	}
+	return nil
+}
+
 // writeCloseGuardError renders a close guard refusal and reports whether err
 // was one.
 func writeCloseGuardError(w http.ResponseWriter, err error) bool {
 	var open *openPullRequestsError
 	switch {
+	case errors.Is(err, errRemapOpenPullRequests):
+		writeErrorCode(w, http.StatusUnprocessableEntity, closeGuardCode, err.Error())
 	case errors.As(err, &open):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
 			"error":         open.Error(),
