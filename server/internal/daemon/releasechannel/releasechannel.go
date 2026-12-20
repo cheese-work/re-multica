@@ -125,19 +125,17 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 	return staged, p, nil
 }
 
-// checkConfig fills defaults and ensures a later swap is a same-filesystem rename that cannot hit the live executable.
 func checkConfig(cfg *Config) error {
 	cfg.MaxArchiveBytes = cmp.Or(cfg.MaxArchiveBytes, DefaultMaxArchiveBytes)
 	cfg.ProbeTimeout = min(cmp.Or(cfg.ProbeTimeout, maxProbeTimeout), maxProbeTimeout)
 	state := filepath.Clean(cfg.StateDir)
 	resolved, rerr := filepath.EvalSymlinks(state)
 	live, lerr := filepath.EvalSymlinks(cfg.LiveExecutable)
-	origin, oerr := url.Parse(cfg.ArtifactOrigin)
 	var sst, lst syscall.Stat_t
 	statErr := errors.Join(rerr, lerr, syscall.Stat(state, &sst), syscall.Stat(filepath.Dir(live), &lst))
 	return errors.Join(
 		failIf(!isHTTPS(cfg.PolicyURL), "policy URL must be HTTPS without credentials"),
-		failIf(oerr != nil || !isHTTPS(cfg.ArtifactOrigin) || strings.Trim(origin.Path, "/") != "", "artifact origin must be https://host[:port]"),
+		failIf(!isHTTPS(cfg.ArtifactOrigin) || strings.Contains(strings.TrimPrefix(cfg.ArtifactOrigin, "https://"), "/"), "artifact origin must be https://host[:port]"),
 		failIf(cfg.Channel == "", "a channel is required"),
 		failIf(statErr != nil || resolved != state || cfg.StateDir != state || !filepath.IsAbs(state), "state directory must exist as a clean absolute path without links: %v", statErr),
 		failIf(sst.Mode&syscall.S_IFMT != syscall.S_IFDIR || sst.Mode&0o077 != 0 || int(sst.Uid) != os.Getuid(), "state directory must be private and owned by this user"),
@@ -253,18 +251,20 @@ func probe(ctx context.Context, cfg Config, staged string, p *Policy) error {
 	if err := cmd.Run(); err != nil {
 		return failIf(true, "version probe failed: %v", err)
 	}
-	f := strings.Fields(strings.SplitN(out.String(), "\n", 2)[0])
+	f := strings.Fields(strings.SplitN(string(*out), "\n", 2)[0])
 	return failIf(len(f) < 2 || f[0] != "multica" || strings.TrimPrefix(f[1], "v") != strings.TrimPrefix(p.Version, "v"),
 		"version probe reported %q, want %s", f, p.Version)
 }
 
-type cappedBuffer struct{ bytes.Buffer }
+// cappedBuffer is a plain byte slice so io.Copy cannot bypass Write through ReadFrom.
+type cappedBuffer []byte
 
 func (b *cappedBuffer) Write(data []byte) (int, error) {
-	if b.Len()+len(data) > maxProbeOutput {
+	if len(*b)+len(data) > maxProbeOutput {
 		return 0, errors.New("version output too large")
 	}
-	return b.Buffer.Write(data)
+	*b = append(*b, data...)
+	return len(data), nil
 }
 
 func writeFileAtomic(dir, name string, data []byte, mode os.FileMode) (string, error) {
