@@ -1,8 +1,5 @@
-// Package runtimepool picks one runtime for an agent that an operator has
-// backed with a pool of runtimes (RC-181). It is pure: callers load the
-// candidates and decide what to do with the decision. Stage 1 is inert —
-// nothing on the enqueue or claim path calls it yet, so a pooled agent still
-// runs only on its bound runtime.
+// Package runtimepool picks one runtime from an agent's runtime pool (RC-181).
+// It is pure and, in stage 1, inert: no enqueue or claim path calls it yet.
 package runtimepool
 
 import (
@@ -25,15 +22,9 @@ type Candidate struct {
 	LastSeen      time.Time
 	MaxConcurrent int // 0 means the runtime has no concurrency cap
 	Active        int
-	// Granted are the operator-approved tags. role:* tags count on grant
-	// alone; has:* tags also need a matching daemon observation.
-	Granted []string
-	// Exclusive, when set, limits the runtime to requests that require at
-	// least one of these tags, so it never serves general fallback.
-	Exclusive []string
-	// Observed are probe tags the runtime's daemon reported. They grant
-	// nothing on their own.
-	Observed []string
+	Granted       []string // operator-approved; has:* also needs Observed
+	Exclusive     []string // if set, only requests requiring one of these
+	Observed      []string // daemon-reported probes; grant nothing alone
 }
 
 // Request describes one new task. Require tags are all mandatory.
@@ -62,21 +53,28 @@ const (
 )
 
 var (
-	// ErrNoEligibleRuntime means the task must hold: no granted runtime is
-	// online, has a free slot and satisfies every requirement.
+	// ErrNoEligibleRuntime means the task must hold.
 	ErrNoEligibleRuntime = errors.New("runtimepool: no eligible runtime")
 	ErrInvalidTag        = errors.New("runtimepool: invalid capability tag")
+	ErrConflictingTags   = errors.New("runtimepool: conflicting workload roles")
 
 	tagPattern = regexp.MustCompile(`^(role|has):[a-z0-9][a-z0-9-]*$`)
 )
 
-// Select returns the best eligible runtime for req, or ErrNoEligibleRuntime.
-// Ranking: the preferred role (only when the request names no requirement),
-// then home, then the larger free slot fraction, then the lower runtime ID.
+// Select ranks eligible runtimes by preferred role (only without requirements),
+// home, free slot fraction, then runtime ID. A request names at most one role:*
+// workload class, so an exclusive host's role cannot ride along another one.
 func Select(cands []Candidate, req Request) (Decision, error) {
+	role := ""
 	for _, tag := range req.Require {
 		if !tagPattern.MatchString(tag) {
 			return Decision{}, ErrInvalidTag
+		}
+		if strings.HasPrefix(tag, "role:") {
+			if role != "" && role != tag {
+				return Decision{}, ErrConflictingTags
+			}
+			role = tag
 		}
 	}
 	var best *Candidate
@@ -107,12 +105,7 @@ func capable(c *Candidate, req Request) bool {
 			return false
 		}
 	}
-	if len(c.Exclusive) > 0 && !slices.ContainsFunc(c.Exclusive, func(tag string) bool {
-		return slices.Contains(req.Require, tag)
-	}) {
-		return false
-	}
-	return true
+	return len(c.Exclusive) == 0 || slices.ContainsFunc(c.Exclusive, func(tag string) bool { return slices.Contains(req.Require, tag) })
 }
 
 func available(c *Candidate, req Request) bool {

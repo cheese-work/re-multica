@@ -162,3 +162,47 @@ func TestWorkspaceTeardownDeletesRuntimePoolMembers(t *testing.T) {
 		t.Fatalf("%d pool rows survived workspace teardown", left)
 	}
 }
+
+func TestResolvePoolRuntimeSkipsPrivatePeerNoLongerSharedWithAgentOwner(t *testing.T) {
+	f := newRuntimePoolFixture(t)
+	ctx := t.Context()
+	var agentOwner, peerOwner pgtype.UUID
+	for _, u := range []*pgtype.UUID{&agentOwner, &peerOwner} {
+		if err := f.tx.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('pool user', 'pool-' || gen_random_uuid() || '@multica.test') RETURNING id`).Scan(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.tx.Exec(ctx, `UPDATE agent SET owner_id = $2 WHERE id = $1`, f.agent.ID, agentOwner); err != nil {
+		t.Fatal(err)
+	}
+	f.agent.OwnerID = agentOwner
+	if _, err := f.tx.Exec(ctx, `UPDATE agent_runtime SET status = 'offline' WHERE id = $1`, f.home); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.tx.Exec(ctx, `UPDATE agent_runtime SET visibility = 'private', owner_id = $2, shared_with = ARRAY[$3::uuid] WHERE id = $1`, f.build, peerOwner, agentOwner); err != nil {
+		t.Fatal(err)
+	}
+	f.grant(t, f.home, []string{"role:fast"}, nil)
+	f.grant(t, f.build, []string{"role:build"}, nil)
+	if d, _, err := f.resolve(t); err != nil || d.RuntimeID != f.build {
+		t.Fatalf("shared private peer: got %v err=%v, want the peer", d.RuntimeID, err)
+	}
+	if _, err := f.tx.Exec(ctx, `UPDATE agent_runtime SET shared_with = '{}' WHERE id = $1`, f.build); err != nil {
+		t.Fatal(err)
+	}
+	if d, _, err := f.resolve(t); !errors.Is(err, runtimepool.ErrNoEligibleRuntime) {
+		t.Fatalf("unshared private peer: got %v err=%v, want hold", d.RuntimeID, err)
+	}
+}
+
+func TestResolvePoolRuntimeHoldsWhenGrantedRuntimeIsGone(t *testing.T) {
+	f := newRuntimePoolFixture(t)
+	f.grant(t, f.build, []string{"role:build"}, nil)
+	if _, err := f.tx.Exec(t.Context(), `DELETE FROM agent_runtime WHERE id = $1`, f.build); err != nil {
+		t.Fatal(err)
+	}
+	d, pooled, err := f.resolve(t, "role:build")
+	if !pooled || !errors.Is(err, runtimepool.ErrNoEligibleRuntime) {
+		t.Fatalf("got %v pooled=%v err=%v; want pooled hold, never the ungranted home", d.RuntimeID, pooled, err)
+	}
+}

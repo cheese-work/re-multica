@@ -176,3 +176,15 @@ func TestSelectRejectsUnknownTags(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectRejectsConflictingWorkloadRoles(t *testing.T) {
+	c := pool()
+	c[1].Online = false
+	c[2].Granted = append(c[2].Granted, "role:build") // deploy-only host, exclusive to role:deploy
+	if d, err := Select(c, req("role:build", "role:deploy")); !errors.Is(err, ErrConflictingTags) {
+		t.Fatalf("build+deploy request got %v (err %v), want ErrConflictingTags", d.RuntimeID, err)
+	}
+	if d := mustSelect(t, pool(), req("role:build", "role:build")); d.RuntimeID != build {
+		t.Fatalf("a repeated role is not a conflict: got %v", d.RuntimeID)
+	}
+}

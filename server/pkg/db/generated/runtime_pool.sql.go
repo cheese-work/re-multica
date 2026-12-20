@@ -28,32 +28,42 @@ func (q *Queries) DeleteAgentRuntimePoolMember(ctx context.Context, arg DeleteAg
 
 const listAgentRuntimePoolCandidates = `-- name: ListAgentRuntimePoolCandidates :many
 SELECT p.runtime_id, p.granted_tags, p.exclusive_tags,
+       (rt.id IS NOT NULL)::bool AS runtime_present,
        rt.provider, rt.status, rt.last_seen_at, rt.max_concurrent_tasks,
+       rt.owner_id, rt.visibility, rt.shared_with,
        (SELECT count(*) FROM agent_task_queue q
         WHERE q.runtime_id = p.runtime_id
           AND q.status IN ('dispatched', 'running', 'waiting_local_directory'))::int AS active_tasks
 FROM agent_runtime_pool_member p
-JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id
-JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
-WHERE p.agent_id = $1
+LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
+WHERE p.agent_id = $1 AND p.workspace_id = $2
 ORDER BY p.runtime_id
 `
+
+type ListAgentRuntimePoolCandidatesParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
 
 type ListAgentRuntimePoolCandidatesRow struct {
 	RuntimeID          pgtype.UUID        `json:"runtime_id"`
 	GrantedTags        []string           `json:"granted_tags"`
 	ExclusiveTags      []string           `json:"exclusive_tags"`
-	Provider           string             `json:"provider"`
-	Status             string             `json:"status"`
+	RuntimePresent     bool               `json:"runtime_present"`
+	Provider           pgtype.Text        `json:"provider"`
+	Status             pgtype.Text        `json:"status"`
 	LastSeenAt         pgtype.Timestamptz `json:"last_seen_at"`
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
+	OwnerID            pgtype.UUID        `json:"owner_id"`
+	Visibility         pgtype.Text        `json:"visibility"`
+	SharedWith         []pgtype.UUID      `json:"shared_with"`
 	ActiveTasks        int32              `json:"active_tasks"`
 }
 
-// The runtimes granted to an agent's pool with the liveness and load the
-// selector needs. Active uses the same status set as CountActiveTasksByRuntime.
-func (q *Queries) ListAgentRuntimePoolCandidates(ctx context.Context, agentID pgtype.UUID) ([]ListAgentRuntimePoolCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, listAgentRuntimePoolCandidates, agentID)
+// Every grant, with liveness, load and access. LEFT JOIN keeps grants whose
+// runtime is gone, so a pooled agent holds instead of reading as unpooled.
+func (q *Queries) ListAgentRuntimePoolCandidates(ctx context.Context, arg ListAgentRuntimePoolCandidatesParams) ([]ListAgentRuntimePoolCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentRuntimePoolCandidates, arg.AgentID, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -65,10 +75,14 @@ func (q *Queries) ListAgentRuntimePoolCandidates(ctx context.Context, agentID pg
 			&i.RuntimeID,
 			&i.GrantedTags,
 			&i.ExclusiveTags,
+			&i.RuntimePresent,
 			&i.Provider,
 			&i.Status,
 			&i.LastSeenAt,
 			&i.MaxConcurrentTasks,
+			&i.OwnerID,
+			&i.Visibility,
+			&i.SharedWith,
 			&i.ActiveTasks,
 		); err != nil {
 			return nil, err

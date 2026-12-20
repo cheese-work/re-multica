@@ -21,15 +21,16 @@ DELETE FROM agent_runtime_pool_member
 WHERE agent_id = @agent_id AND runtime_id = @runtime_id;
 
 -- name: ListAgentRuntimePoolCandidates :many
--- The runtimes granted to an agent's pool with the liveness and load the
--- selector needs. Active uses the same status set as CountActiveTasksByRuntime.
+-- Every grant, with liveness, load and access. LEFT JOIN keeps grants whose
+-- runtime is gone, so a pooled agent holds instead of reading as unpooled.
 SELECT p.runtime_id, p.granted_tags, p.exclusive_tags,
+       (rt.id IS NOT NULL)::bool AS runtime_present,
        rt.provider, rt.status, rt.last_seen_at, rt.max_concurrent_tasks,
+       rt.owner_id, rt.visibility, rt.shared_with,
        (SELECT count(*) FROM agent_task_queue q
         WHERE q.runtime_id = p.runtime_id
           AND q.status IN ('dispatched', 'running', 'waiting_local_directory'))::int AS active_tasks
 FROM agent_runtime_pool_member p
-JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id
-JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
-WHERE p.agent_id = @agent_id
+LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
+WHERE p.agent_id = @agent_id AND p.workspace_id = @workspace_id
 ORDER BY p.runtime_id;
