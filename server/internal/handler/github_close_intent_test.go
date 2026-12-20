@@ -295,7 +295,8 @@ func race(t *testing.T, h *Handler, p *pausedRefresh, inst int64, first, second 
 		}
 		var n int
 		dbfx.QueryRow(t, `SELECT count(*) FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND query LIKE '%name: UpsertGitHubPullRequest %'`).Scan(&n)
+			WHERE wait_event_type = 'Lock' AND (query LIKE '%name: UpsertGitHubPullRequest %'
+				OR query LIKE '%name: LockGitHubPullRequest %')`).Scan(&n)
 		waiting = n > 0
 	}
 	close(p.release)
@@ -399,7 +400,9 @@ func TestCloseIntent_GitHubOffLeavesIntent(t *testing.T) {
 
 // A refresh that fails is rolled back alone: the PR row is written exactly
 // once, a confirmed closing reference still blocks, and an unresolved one keeps
-// its intent until a retry succeeds.
+// its intent until a retry succeeds. The stored text never claims a closing
+// reference that does not block: when even the closing update fails, or the
+// workspace cannot be read twice, the delivery is not committed.
 func TestCloseIntent_AutoLinkOffFailedRefreshWritesOnce(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("handler test fixture not initialized (no DB?)")
@@ -428,13 +431,17 @@ func TestCloseIntent_AutoLinkOffFailedRefreshWritesOnce(t *testing.T) {
 		}
 		return nil
 	})
-	deliver := func(pr ghPR, failRefresh, failWS int32) {
+	send := func(pr ghPR, failRefresh, failWS int32) {
 		t.Helper()
 		upserts.Store(0)
 		refreshes.Store(0)
 		failRefreshes.Store(failRefresh)
 		failWorkspace.Store(failWS)
 		deliverGitHubPR(t, h, inst, pr)
+	}
+	deliver := func(pr ghPR, failRefresh, failWS int32) {
+		t.Helper()
+		send(pr, failRefresh, failWS)
 		if title, _ := mirrorForTest(t, 1); title != pr.title {
 			t.Fatalf("mirror title = %q, want %q", title, pr.title)
 		}
@@ -459,15 +466,70 @@ func TestCloseIntent_AutoLinkOffFailedRefreshWritesOnce(t *testing.T) {
 	deliver(removal, 0, 0) // retry
 	wantDone(t, issue.ID)
 
-	// The workspace read fails: nothing is refreshed, the row is still written.
+	// A closing reference restored a second after its removal: the first
+	// workspace read fails and is retried before the write, so Done is refused.
 	closing.at = removal.at.Add(time.Second)
 	deliver(closing, 0, 1)
-	if refreshes.Load() != 0 || closeIntentForTest(t, issue.ID, 1) {
-		t.Fatal("refresh ran without the workspace")
-	}
-	closing.at = closing.at.Add(time.Second)
-	deliver(closing, 0, 0)
 	wantDone(t, issue.ID, 1)
+
+	// Both workspace reads fail: the removal is not committed and the blocker
+	// stays with the closing text it belongs to.
+	removal.at = closing.at.Add(time.Second)
+	send(removal, 0, 2)
+	if title, _ := mirrorForTest(t, 1); title != closing.title || upserts.Load() != 0 {
+		t.Fatalf("delivery without a workspace wrote %q (%d upserts)", title, upserts.Load())
+	}
+	wantDone(t, issue.ID, 1)
+	deliver(removal, 0, 0)
+	wantDone(t, issue.ID)
+
+	// Both refresh statements fail on a restored closing edit: it is not
+	// committed, so the mirror keeps the text the intent belongs to.
+	closing.at = removal.at.Add(time.Second)
+	send(closing, 2, 0)
+	if title, _ := mirrorForTest(t, 1); title != removal.title || closeIntentForTest(t, issue.ID, 1) {
+		t.Fatalf("mirror says %q with close intent %v after both refreshes failed", title, closeIntentForTest(t, issue.ID, 1))
+	}
+	deliver(closing, 0, 0) // retry
+	wantDone(t, issue.ID, 1)
+}
+
+// A removal and a restored closing reference in the same second cannot be
+// ordered at GitHub's one-second resolution. A delivery that ties the stored
+// row only raises intent, so replaying the removal keeps the restored blocker;
+// a genuine removal a second later still clears it. Title and body.
+func TestCloseIntent_SameSecondReplayKeepsRestoredBlocker(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	for i, inBody := range []bool{false, true} {
+		name := map[bool]string{false: "title", true: "body"}[inBody]
+		t.Run(name, func(t *testing.T) {
+			inst := int64(8822730 + i)
+			issue := linkedIssueForTest(t, "intent replay "+name, inst, 1, base)
+			autoLinkOffForTest(t)
+			closing := ghPR{number: 1, title: "Closes " + issue.Identifier, state: "open"}
+			removal := ghPR{number: 1, title: issue.Identifier + " login fix", state: "open"}
+			if inBody {
+				closing = ghPR{number: 1, title: issue.Identifier + " login fix", body: "Fixes " + issue.Identifier, state: "open"}
+				removal.body = "Related to " + issue.Identifier
+			}
+			at := func(c ghPR, d time.Duration) ghPR { c.at = base.Add(d); return c }
+
+			deliverGitHubPR(t, testHandler, inst, at(closing, time.Second))
+			deliverGitHubPR(t, testHandler, inst, at(removal, 2*time.Second))
+			deliverGitHubPR(t, testHandler, inst, at(closing, 2*time.Second))
+			wantDone(t, issue.ID, 1)
+			deliverGitHubPR(t, testHandler, inst, at(removal, 2*time.Second)) // replay
+			wantDone(t, issue.ID, 1)
+			deliverGitHubPR(t, testHandler, inst, at(removal, 3*time.Second)) // genuine removal
+			wantDone(t, issue.ID)
+			if n := linkedPRCountForTest(t, issue.ID); n != 1 {
+				t.Fatalf("replay changed membership: %d links", n)
+			}
+		})
+	}
 }
 
 // With a policy read failed, intent is only ever raised: confirmed closing
@@ -530,9 +592,11 @@ func TestCloseIntent_FailedEditRefreshKeepsCompetingMerge(t *testing.T) {
 	wantWakeupLiveForTest(t, wakeupID, taskID)
 }
 
-// Two edits in the same second, one of them a closing edit whose refresh
-// fails. Whichever wins the PR row also decides the intent, in the title and
-// in the body, in both orders.
+// Two edits in the same second, one of them a closing edit whose first refresh
+// statement fails, in the title and the body, in both orders. The second waits
+// for the first's row lock and ties its timestamp, so it can only raise intent.
+// Either way the stored text never claims a closing reference that does not
+// block, and a genuine removal a second later clears it.
 func TestCloseIntent_FailedClosingEditRacesRemoval(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("handler test fixture not initialized (no DB?)")
@@ -580,24 +644,26 @@ func TestCloseIntent_FailedClosingEditRacesRemoval(t *testing.T) {
 				t.Fatal("the closing edit's refresh never failed")
 			}
 
-			// The second delivery waited for the first, so it won the row.
-			if title, _ := mirrorForTest(t, 1); title != second.title {
-				t.Fatalf("mirror title = %q, want the winner %q", title, second.title)
+			// Closing first: its fallback raised intent and the tied removal
+			// cannot clear it. Removal first: the tied closing edit could not
+			// raise intent, so it was not committed.
+			if title, _ := mirrorForTest(t, 1); title != removal.title {
+				t.Fatalf("mirror title = %q, want %q", title, removal.title)
 			}
-			winnerCloses := !tc.closingFirst
-			if got := closeIntentForTest(t, issue.ID, 1); got != winnerCloses {
-				t.Fatalf("close intent = %v, want %v for winner %q", got, winnerCloses, second.title)
-			}
-			if winnerCloses {
+			if tc.closingFirst {
 				wantDone(t, issue.ID, 1)
 			} else {
 				wantDone(t, issue.ID)
 			}
-			// An identical retry of the winner agrees.
+			// An identical retry of the second delivery blocks either way.
 			deliverGitHubPR(t, testHandler, inst, second)
-			if got := closeIntentForTest(t, issue.ID, 1); got != winnerCloses {
-				t.Fatalf("retry: close intent = %v, want %v", got, winnerCloses)
+			if title, _ := mirrorForTest(t, 1); title != second.title {
+				t.Fatalf("retry: mirror title = %q, want %q", title, second.title)
 			}
+			wantDone(t, issue.ID, 1)
+			removal.at = at.Add(time.Second)
+			deliverGitHubPR(t, testHandler, inst, removal)
+			wantDone(t, issue.ID)
 			if n := linkedPRCountForTest(t, issue.ID); n != 1 {
 				t.Fatalf("race changed membership: %d links", n)
 			}
