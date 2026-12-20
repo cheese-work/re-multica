@@ -99,6 +99,23 @@ type AgentBuilderDraft struct {
 }
 
 // Allow-list of who may invoke a public_to agent (MUL-3963). One row per (agent, target_type, target); targets stack and canInvokeAgent OR-matches. workspace rows store the agent workspace_id in target_id; member rows store the user id; team rows are reserved and inert in V1. Rows only matter when agent.permission_mode = public_to. No DB foreign keys: agent_id / created_by / member target_id relationships are maintained in the application layer (see migration comment).
+type AgentConfigProposal struct {
+	ID               pgtype.UUID        `json:"id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	TargetAgentID    pgtype.UUID        `json:"target_agent_id"`
+	RequesterAgentID pgtype.UUID        `json:"requester_agent_id"`
+	TaskID           pgtype.UUID        `json:"task_id"`
+	SourceKind       string             `json:"source_kind"`
+	SourceID         pgtype.UUID        `json:"source_id"`
+	RequestKey       string             `json:"request_key"`
+	InputDigest      string             `json:"input_digest"`
+	Changes          []byte             `json:"changes"`
+	Reason           string             `json:"reason"`
+	BeforeHash       string             `json:"before_hash"`
+	Status           string             `json:"status"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
 type AgentInvocationTarget struct {
 	ID         pgtype.UUID        `json:"id"`
 	AgentID    pgtype.UUID        `json:"agent_id"`
