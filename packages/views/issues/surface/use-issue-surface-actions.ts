@@ -122,7 +122,6 @@ export function useIssueSurfaceActions({
             }
           },
           (err: unknown) => {
-            if (options?.quietError?.(err)) return;
             toast.error(
               errorCode(err) === "revision_conflict"
                 ? tIssues(($) => $.revision.conflict)

@@ -312,7 +312,7 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 		if innerErr != nil {
 			return innerErr
 		}
-		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, current, params)
+		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
 		return innerErr
 	})
 	if err != nil {
@@ -341,10 +341,7 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 // into a done/closed status, ends its wakeups with the same queries. Callers
 // run it inside the status write's transaction and broadcast the returned runs
 // after commit.
-func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, prev db.Issue, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
-	if err := checkCloseGuard(ctx, q, prev, params); err != nil {
-		return db.Issue{}, nil, err
-	}
+func updateIssueStoppingWakeups(ctx context.Context, q *db.Queries, params db.UpdateIssueParams) (db.Issue, []db.AgentTaskQueue, error) {
 	issue, err := q.UpdateIssue(ctx, params)
 	if err != nil || !params.Status.Valid {
 		return issue, nil, err
@@ -4116,10 +4113,6 @@ type UpdateIssueRequest struct {
 	// no explicit null. Write-only: read the relation back from
 	// GET /api/issues/{id}/duplicates. Not accepted by batch updates.
 	DuplicateOfIssueID *string `json:"duplicate_of_issue_id,omitempty"`
-	// CloseWaiver lets a human workspace owner or admin move the issue to a
-	// done-category status while linked PRs are open (fork S5a). Batch updates
-	// ignore it.
-	CloseWaiver *CloseWaiverRequest `json:"close_waiver,omitempty"`
 }
 
 func mergeIssueChannelMediaDescription(current, incoming string, base *string, attachments []db.Attachment) string {
@@ -4293,7 +4286,7 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
-	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, current, params)
+	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
 	}
@@ -4487,9 +4480,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		statusKeyForGuard = statusKey
 		params.Status = pgtype.Text{String: statusKey, Valid: true}
-	}
-	if r, ok = h.withCloseWaiver(w, r, req.CloseWaiver, workspaceID); !ok {
-		return
 	}
 	if req.Priority != nil {
 		if !validateIssueEnum(w, "priority", *req.Priority, validIssuePriorities) {
@@ -4733,9 +4723,6 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if writeIssueStatusRaceError(w, err) {
-			return
-		}
-		if writeCloseGuardError(w, err) {
 			return
 		}
 		if writeDuplicateMarkError(w, err) {
@@ -5738,11 +5725,6 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			if writeIssueStatusRaceError(w, err) {
 				return
-			}
-			var openPRs *openPullRequestsError
-			if errors.As(err, &openPRs) {
-				skip(issueID, identifier, closeGuardCode, openPRs.Error())
-				continue
 			}
 			var skipErr *batchSkipError
 			if errors.As(err, &skipErr) {

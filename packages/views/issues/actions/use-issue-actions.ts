@@ -167,7 +167,6 @@ export function useIssueActions(issue: Issue | null): UseIssueActionsResult {
               }
             },
             (err: unknown) => {
-              if (options?.quietError?.(err)) return;
               toast.error(
                 errorCode(err) === "revision_conflict"
                   ? t(($) => $.revision.conflict)

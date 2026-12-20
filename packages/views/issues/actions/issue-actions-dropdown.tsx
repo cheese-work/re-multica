@@ -30,7 +30,6 @@ interface IssueActionsDropdownProps {
   /** Open state shared with a right-click surface, which opens this same
    *  menu at the cursor via `openAtPointer`. */
   rowMenu?: ReturnType<typeof useRowMenu>;
-  updateField?: ReturnType<typeof useIssueActions>["updateField"]; // the page's writer, so status shares its close guard
   /** Optional items prepended above the issue actions (e.g. Inbox notification actions). */
   leadingItems?: ReactNode;
 }
@@ -59,10 +58,8 @@ export function IssueActionsDropdown({
   onShowInSidebar,
   rowMenu,
   leadingItems,
-  updateField,
 }: IssueActionsDropdownProps) {
-  const own = useIssueActions(issue);
-  const actions = updateField ? { ...own, updateField } : own;
+  const actions = useIssueActions(issue);
   const [ownOpen, setOwnOpen] = useState(false);
   const open = rowMenu ? rowMenu.menu.open : ownOpen;
   const atPoint = !!rowMenu?.menu.point;
