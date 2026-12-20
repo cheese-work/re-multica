@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -164,5 +165,44 @@ func writeCloseGuardError(w http.ResponseWriter, err error) bool {
 	default:
 		return false
 	}
+	return true
+}
+
+// remapCloseGuardError lists the issues a workflow remap would move into a
+// done-category status while an open PR closes them. The whole remap is
+// refused.
+type remapCloseGuardError struct {
+	issues []remapGuardedIssue
+}
+
+type remapGuardedIssue struct {
+	issue db.Issue
+	prs   []db.ListOpenClosingPullRequestsRow
+}
+
+func (e *remapCloseGuardError) Error() string {
+	return fmt.Sprintf("%d issue(s) would move to a done status while pull requests that close them are open; merge or close them, or map them to another status", len(e.issues))
+}
+
+// writeRemapCloseGuardError renders a refused remap and reports whether err
+// was one.
+func writeRemapCloseGuardError(w http.ResponseWriter, err error) bool {
+	var guarded *remapCloseGuardError
+	if !errors.As(err, &guarded) {
+		return false
+	}
+	issues := make([]map[string]any, 0, len(guarded.issues))
+	for _, g := range guarded.issues {
+		issues = append(issues, map[string]any{
+			"issue_id":      uuidToString(g.issue.ID),
+			"number":        g.issue.Number,
+			"pull_requests": closeGuardPRs(g.prs),
+		})
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+		"error":  guarded.Error(),
+		"code":   closeGuardCode,
+		"issues": issues,
+	})
 	return true
 }

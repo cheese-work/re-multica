@@ -1737,6 +1737,9 @@ type prLinkPolicy struct {
 	// ambiguous lists identifiers that resolved in more than one auto-linking
 	// workspace.
 	ambiguous map[string]bool
+	// sole maps an identifier to the one GitHub-enabled bound workspace that
+	// resolves it, auto-linking or not.
+	sole map[string]string
 }
 
 // permits reports whether workspaceID may link identifier.
@@ -1746,6 +1749,17 @@ func (c prLinkPolicy) permits(identifier, workspaceID string) bool {
 	}
 	owner, ok := c.owner[identifier]
 	return ok && owner == workspaceID
+}
+
+// refersTo reports whether identifier names an issue in workspaceID and in no
+// other bound workspace. Closing intent on existing links follows it when
+// auto-linking is off.
+func (c prLinkPolicy) refersTo(identifier, workspaceID string) bool {
+	if c.unrestricted {
+		return true
+	}
+	sole, ok := c.sole[identifier]
+	return ok && sole == workspaceID
 }
 
 // resolvePRLinkPolicy determines, before any workspace writes, which claimed
@@ -1758,7 +1772,7 @@ func (h *Handler) resolvePRLinkPolicy(ctx context.Context, insts []db.GithubInst
 		return prLinkPolicy{unrestricted: true}
 	}
 	idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
-	policy := prLinkPolicy{owner: map[string]string{}, ambiguous: map[string]bool{}}
+	policy := prLinkPolicy{owner: map[string]string{}, ambiguous: map[string]bool{}, sole: map[string]string{}}
 	if len(idents) == 0 {
 		return policy
 	}
@@ -1810,6 +1824,9 @@ func (h *Handler) resolvePRLinkPolicy(ctx context.Context, insts []db.GithubInst
 		}
 	}
 	for id, all := range resolvers {
+		if len(all) == 1 {
+			policy.sole[id] = all[0].workspaceID
+		}
 		// A workspace with auto-link off never writes a link row, so it is not
 		// a competing claimant for the link.
 		var wss []string
@@ -2021,17 +2038,19 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	if err == nil && githubFeaturesEnabled(ws) && !linkPolicy.indeterminate {
 		touched := map[pgtype.UUID]struct{}{}
 		idents := prClaimedIdentifiers(p.PullRequest.Title, p.PullRequest.Body, p.PullRequest.Head.Ref)
+		closing := extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body)
+		syncIntent := func(ids []pgtype.UUID) error {
+			return h.Queries.SyncGitHubPullRequestCloseIntent(ctx, db.SyncGitHubPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
+		}
 		if autoLink, _ := autoLinkPRsEnabledForWorkspace(ws); autoLink {
 			linkedIssueIDs, touched = h.reconcileAutoLinks(ctx, ws, pr.ID, state, prAutoLinkInput{
-				idents:    idents,
-				closing:   extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body),
-				permits:   func(id string) bool { return linkPolicy.permits(id, workspaceID) },
-				ambiguous: func(id string) bool { return linkPolicy.ambiguous[id] },
+				idents:     idents,
+				closing:    closing,
+				permits:    func(id string) bool { return linkPolicy.permits(id, workspaceID) },
+				ambiguous:  func(id string) bool { return linkPolicy.ambiguous[id] },
+				syncIntent: syncIntent,
 				link: func(issueID pgtype.UUID) (int64, error) {
 					return h.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
-				},
-				syncIntent: func(ids []pgtype.UUID) error {
-					return h.Queries.SyncGitHubPullRequestCloseIntent(ctx, db.SyncGitHubPullRequestCloseIntentParams{ClosingIssueIds: ids, PullRequestID: pr.ID})
 				},
 				unlink: func(issueID pgtype.UUID) (int64, error) {
 					return h.Queries.UnlinkIssueFromPullRequest(ctx, db.UnlinkIssueFromPullRequestParams{IssueID: issueID, PullRequestID: pr.ID})
@@ -2040,6 +2059,10 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 					return h.Queries.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
 				},
 			})
+		} else {
+			// Links stay as they are, but an edit that adds or drops a closing
+			// keyword still moves the close guard on the existing ones.
+			h.syncCloseIntent(ctx, ws, closing, func(id string) bool { return linkPolicy.refersTo(id, workspaceID) }, syncIntent)
 		}
 		// A merge is a PR event for every issue this PR is linked to, manual
 		// links included.
@@ -2165,6 +2188,25 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 		}
 	}
 	return linked, touched
+}
+
+// syncCloseIntent sets close_intent on a PR's existing links from its closing
+// identifiers, without creating or removing links. It runs when auto-linking
+// is off; refersTo settles identifiers that several bound workspaces resolve.
+func (h *Handler) syncCloseIntent(ctx context.Context, ws db.Workspace, closing []string, refersTo func(string) bool, sync func([]pgtype.UUID) error) {
+	ids := []pgtype.UUID{}
+	prefix := issuePrefixForWorkspace(ws)
+	for _, id := range closing {
+		if !refersTo(id) {
+			continue
+		}
+		if issue, ok := h.lookupIssueByIdentifier(ctx, ws.ID, prefix, id); ok {
+			ids = append(ids, issue.ID)
+		}
+	}
+	if err := sync(ids); err != nil {
+		slog.Warn("pr link: close intent sync failed", "err", err)
+	}
 }
 
 // derivePRMergeableState resolves the upsert behaviour for the PR row's

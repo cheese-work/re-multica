@@ -88,7 +88,7 @@ merging or deployment.
 
 - **Gap:** An issue can move to a done-category status while an open linked PR closes it ("Closes KEY-1"). Upstream stopped writing `close_intent`, so the fork records it again from each PR event, for the close guard only. Plugins cannot refuse an issue update synchronously.
 - **Reproduce:** Open a PR whose body says "Closes" and the issue key. Set the issue to a done-category status. The request succeeds.
-- **Scope:** Server only. Only open links whose title or body closes the issue block; drafts and links that only name the issue do not. A workspace owner or admin can waive with a reason, recorded once in the issue activity log. The merge automation is unchanged. Until a web refusal surface lands, clients show the server's error message, which lists the PRs.
+- **Scope:** Server only. Only open links whose title or body closes the issue block; drafts and links that only name the issue do not. A workspace owner or admin can waive with a reason, recorded once in the issue activity log. A workflow switch or edit that would move such an issue into a done-category status is refused as a whole, and PR edits keep closing intent on existing links current even with auto-linking off (#20). The merge automation is unchanged. Until a web refusal surface lands, clients show the server's error message, which lists the PRs.
 - **Retire when:** Upstream refuses the same transition.
 - **Rollback:** Revert. Upstream does not read `close_intent`, so the values already written are inert. Waiver records already written to the issue activity log stay readable.
 
