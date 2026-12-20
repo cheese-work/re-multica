@@ -1,0 +1,335 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+)
+
+const closeGuardSecret = "close-guard-secret"
+
+// fireCloseGuardPR delivers a GitHub pull_request event. state is open, draft,
+// merged or closed; base is the branch the PR targets. Each event is newer than
+// the last, so none is dropped as stale.
+func fireCloseGuardPR(t *testing.T, inst int64, number int32, title, body, state, base string) {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	action, ghState, draft, merged := "edited", "open", state == "draft", state == "merged"
+	var mergedAt, closedAt any
+	if state == "merged" || state == "closed" {
+		action, ghState, closedAt = "closed", "closed", now
+		if merged {
+			mergedAt = now
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"action": action,
+		"pull_request": map[string]any{
+			"number": number, "html_url": fmt.Sprintf("https://github.com/acme/widget/pull/%d", number),
+			"title": title, "body": body, "state": ghState, "draft": draft, "merged": merged,
+			"merged_at": mergedAt, "closed_at": closedAt, "created_at": "2026-12-01T00:00:00Z", "updated_at": now,
+			"head": map[string]any{"ref": fmt.Sprintf("fix/%d", number)}, "base": map[string]any{"ref": base},
+			"user": map[string]any{"login": "octocat"},
+		},
+		"repository":   map[string]any{"name": "widget", "owner": map[string]any{"login": "acme"}},
+		"installation": map[string]any{"id": inst},
+	})
+	mac := hmac.New(sha256.New, []byte(closeGuardSecret))
+	mac.Write(raw)
+	req := httptest.NewRequest("POST", "/api/webhooks/github", bytes.NewReader(raw))
+	req.Header.Set("X-GitHub-Event", "pull_request")
+	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	testutil.Call(t, testHandler.HandleGitHubWebhook, req).Want(http.StatusAccepted)
+}
+
+// closeGuardIssue creates an in-progress issue with four open links: #1 closes
+// it in the title, #2 in the body, #3 only names it, and #4 is a draft that
+// closes it. Only #1 and #2 may block Done.
+func closeGuardIssue(t *testing.T, title string, inst int64) IssueResponse {
+	t.Helper()
+	t.Setenv("GITHUB_WEBHOOK_SECRET", closeGuardSecret)
+	issue := prAutoCompleteTestIssue(t, title, inst)
+	fireCloseGuardPR(t, inst, 1, "Closes "+issue.Identifier, "", "open", "main")
+	fireCloseGuardPR(t, inst, 2, "Fix filters", "Fixes "+issue.Identifier, "open", "main")
+	fireCloseGuardPR(t, inst, 3, issue.Identifier+" follow-up", "", "open", "main")
+	fireCloseGuardPR(t, inst, 4, "Draft for "+issue.Identifier, "Closes "+issue.Identifier, "draft", "main")
+	if n := linkedPRCountForTest(t, issue.ID); n != 4 {
+		t.Fatalf("want 4 linked PRs, got %d", n)
+	}
+	return issue
+}
+
+func patchIssueAs(t *testing.T, userID, workspaceID, issueID string, body map[string]any, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := newRequestAs(userID, "PATCH", "/api/issues/"+issueID, body)
+	req.Header.Set("X-Workspace-ID", workspaceID)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	testHandler.UpdateIssue(w, withURLParam(req, "id", issueID))
+	return w
+}
+
+func setStatusAs(t *testing.T, userID, issueID, status string) *httptest.ResponseRecorder {
+	t.Helper()
+	return patchIssueAs(t, userID, testWorkspaceID, issueID, map[string]any{"status": status}, nil)
+}
+
+type closeGuardRefusal struct {
+	Code         string `json:"code"`
+	PullRequests []struct {
+		ID     string `json:"id"`
+		Number int32  `json:"number"`
+		URL    string `json:"url"`
+	} `json:"pull_requests"`
+}
+
+func wantCloseRefused(t *testing.T, w *httptest.ResponseRecorder, wantNumbers ...int32) closeGuardRefusal {
+	t.Helper()
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422: %s", w.Code, w.Body.String())
+	}
+	var body closeGuardRefusal
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode refusal: %v", err)
+	}
+	if body.Code != "open_pull_requests" || len(body.PullRequests) != len(wantNumbers) {
+		t.Fatalf("refusal = %s, want PRs %v", w.Body.String(), wantNumbers)
+	}
+	for i, n := range wantNumbers {
+		if body.PullRequests[i].Number != n || body.PullRequests[i].URL == "" || body.PullRequests[i].ID == "" {
+			t.Fatalf("PR %d = %+v, want #%d with id and url", i, body.PullRequests[i], n)
+		}
+	}
+	return body
+}
+
+func wantStatus(t *testing.T, w *httptest.ResponseRecorder, code int) {
+	t.Helper()
+	if w.Code != code {
+		t.Fatalf("status = %d, want %d: %s", w.Code, code, w.Body.String())
+	}
+}
+
+func waiverCountForTest(t *testing.T, issueID string) int {
+	t.Helper()
+	return dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE issue_id = $1 AND action = 'close_guard_waived'`, issueID)
+}
+
+// Done is refused while an open PR closes the issue; references and drafts do
+// not count, the issue keeps its status, and other moves still work.
+func TestCloseGuard_RefusesDoneWhileClosingPROpen(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	issue := closeGuardIssue(t, "close guard refuses", 8797001)
+
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 1, 2)
+	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+		t.Fatalf("status after refusal = %s, want in_progress", got)
+	}
+	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "in_review"), http.StatusOK)
+	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "cancelled"), http.StatusOK)
+}
+
+// Retry after merge: once both closing PRs merge, Done passes although the
+// reference and the draft stay open. #2 merges into a stacked parent branch.
+func TestCloseGuard_RetryAfterMergeSucceeds(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	const inst int64 = 8797002
+	issue := closeGuardIssue(t, "close guard retry", inst)
+
+	fireCloseGuardPR(t, inst, 1, "Closes "+issue.Identifier, "", "merged", "main")
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 2)
+
+	fireCloseGuardPR(t, inst, 2, "Fix filters", "Fixes "+issue.Identifier, "merged", "feat/parent")
+	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
+	if got := issueStatusForTest(t, issue.ID); got != "done" {
+		t.Fatalf("status = %s, want done", got)
+	}
+}
+
+// Editing the closing keyword out of an open PR stops it blocking; the link
+// stays as a reference.
+func TestCloseGuard_KeywordEditClearsIntent(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	const inst int64 = 8797005
+	issue := closeGuardIssue(t, "close guard edit", inst)
+
+	fireCloseGuardPR(t, inst, 1, issue.Identifier+" filters", "", "open", "main")
+	fireCloseGuardPR(t, inst, 2, "Fix filters "+issue.Identifier, "Related to the timeout", "open", "main")
+	if n := linkedPRCountForTest(t, issue.ID); n != 4 {
+		t.Fatalf("want 4 linked PRs after edits, got %d", n)
+	}
+	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
+}
+
+// Self-hosted providers follow the same rule.
+func TestCloseGuard_SelfHostedProvider(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	connID := seedVCSConnection(t, ctx, withVCSBox(t), "forgejo", "https://forgejo.test")
+	issue := newVCSIssue(t, "close guard forgejo")
+	t.Cleanup(func() { cleanupVCS(ctx, issue.ID) })
+	deliver := func(body string) {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]any{
+			"action": "edited",
+			"pull_request": map[string]any{
+				"number": 9, "html_url": "https://forgejo.test/acme/widget/pulls/9",
+				"title": "Fix login " + issue.Identifier, "body": body, "state": "open",
+				"created_at": "2026-12-01T00:00:00Z", "updated_at": time.Now().UTC().Format(time.RFC3339Nano),
+				"head": map[string]any{"ref": "fix/login", "sha": "abc"}, "user": map[string]any{"username": "octo"},
+			},
+			"repository": map[string]any{"name": "widget", "owner": map[string]any{"username": "acme"}},
+		})
+		w := httptest.NewRecorder()
+		testHandler.HandleVCSWebhook(w, vcsWebhookReq(connID, map[string]string{
+			"X-Gitea-Event": "pull_request", "X-Gitea-Signature": giteaSig(raw),
+		}, raw))
+		wantStatus(t, w, http.StatusAccepted)
+	}
+
+	deliver("Closes " + issue.Identifier)
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 9)
+	deliver("Follow-up for the login fix")
+	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
+}
+
+// Only a human owner or admin can waive, with a reason, covering every open
+// closing PR. The waiver writes one activity row.
+func TestCloseGuard_Waiver(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	issue := closeGuardIssue(t, "close guard waiver", 8797003)
+	refusal := wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 1, 2)
+	allIDs := []string{refusal.PullRequests[0].ID, refusal.PullRequests[1].ID}
+	waive := func(reason string, ids []string) map[string]any {
+		return map[string]any{"status": "done", "close_waiver": map[string]any{"reason": reason, "pull_request_ids": ids}}
+	}
+
+	wantStatus(t, patchIssueAs(t, testUserID, testWorkspaceID, issue.ID, waive("   ", allIDs), nil), http.StatusBadRequest)
+
+	memberID := dbfx.User(t, "Close Guard Member", "close-guard-member@multica.test")
+	dbfx.Member(t, testWorkspaceID, memberID, "member")
+	wantStatus(t, patchIssueAs(t, memberID, testWorkspaceID, issue.ID, waive("shipped elsewhere", allIDs), nil), http.StatusForbidden)
+
+	agentID := createHandlerTestAgent(t, "close-guard-agent", nil)
+	agentHeaders := map[string]string{"X-Agent-ID": agentID, "X-Task-ID": createHandlerTestTaskForAgentOnIssue(t, agentID, issue.ID)}
+	wantStatus(t, patchIssueAs(t, testUserID, testWorkspaceID, issue.ID, waive("shipped elsewhere", allIDs), agentHeaders), http.StatusForbidden)
+
+	// The waiver named only #1, so #2 is new to the caller: refuse with the list.
+	wantCloseRefused(t, patchIssueAs(t, testUserID, testWorkspaceID, issue.ID, waive("shipped elsewhere", allIDs[:1]), nil), 1, 2)
+	if n := waiverCountForTest(t, issue.ID); n != 0 {
+		t.Fatalf("refused waivers wrote %d activity rows", n)
+	}
+	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+		t.Fatalf("status after refused waivers = %s, want in_progress", got)
+	}
+
+	wantStatus(t, patchIssueAs(t, testUserID, testWorkspaceID, issue.ID, waive("  shipped in the hotfix branch  ", allIDs), nil), http.StatusOK)
+	if got := issueStatusForTest(t, issue.ID); got != "done" {
+		t.Fatalf("status after waiver = %s, want done", got)
+	}
+	if n := waiverCountForTest(t, issue.ID); n != 1 {
+		t.Fatalf("waiver activity rows = %d, want 1", n)
+	}
+	var actorType, actorID, reason string
+	var prs int
+	dbfx.QueryRow(t, `SELECT actor_type, actor_id::text, details->>'reason', jsonb_array_length(details->'pull_requests')
+		FROM activity_log WHERE issue_id = $1 AND action = 'close_guard_waived'`, issue.ID).Scan(&actorType, &actorID, &reason, &prs)
+	if actorType != "member" || actorID != testUserID || reason != "shipped in the hotfix branch" || prs != 2 {
+		t.Fatalf("waiver row = %s %s %q %d PRs", actorType, actorID, reason, prs)
+	}
+}
+
+// An admin demoted after the request's precheck is refused by the role read
+// inside the write's transaction.
+func TestCloseGuard_WaiverRoleLostMidRequest(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	issue := closeGuardIssue(t, "close guard role loss", 8797006)
+	refusal := wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 1, 2)
+	adminID := dbfx.User(t, "Close Guard Admin", "close-guard-admin@multica.test")
+	dbfx.Member(t, testWorkspaceID, adminID, "admin")
+
+	original := testHandler.TxStarter
+	t.Cleanup(func() { testHandler.TxStarter = original })
+	testHandler.TxStarter = hookedTxStarter{base: original, hook: func() error {
+		testHandler.TxStarter = original
+		_, err := testPool.Exec(context.Background(), `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, adminID)
+		return err
+	}}
+	body := map[string]any{"status": "done", "close_waiver": map[string]any{
+		"reason": "shipped elsewhere", "pull_request_ids": []string{refusal.PullRequests[0].ID, refusal.PullRequests[1].ID},
+	}}
+	wantStatus(t, patchIssueAs(t, adminID, testWorkspaceID, issue.ID, body, nil), http.StatusForbidden)
+	if got, n := issueStatusForTest(t, issue.ID), waiverCountForTest(t, issue.ID); got != "in_progress" || n != 0 {
+		t.Fatalf("after role loss: status %s, %d waiver rows", got, n)
+	}
+}
+
+// A waiver cannot reach an issue in another workspace.
+func TestCloseGuard_WaiverWorkspaceIsolation(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	otherWS := dbfx.Workspace(t, "Close Guard Other", "close-guard-other", testutil.Cols{"issue_prefix": "CGO"})
+	otherIssue := dbfx.Issue(t, "other workspace issue", testutil.Cols{"workspace_id": otherWS, "status": "in_progress"})
+	body := map[string]any{"status": "done", "close_waiver": map[string]any{"reason": "shipped elsewhere", "pull_request_ids": []string{}}}
+	for _, ws := range []string{testWorkspaceID, otherWS} {
+		w := patchIssueAs(t, testUserID, ws, otherIssue, body, nil)
+		if w.Code != http.StatusNotFound && w.Code != http.StatusForbidden {
+			t.Fatalf("X-Workspace-ID %s: status = %d, want 404 or 403: %s", ws, w.Code, w.Body.String())
+		}
+	}
+	if got, n := issueStatusForTest(t, otherIssue), waiverCountForTest(t, otherIssue); got != "in_progress" || n != 0 {
+		t.Fatalf("other workspace issue: status %s, %d waiver rows", got, n)
+	}
+}
+
+// A batch move to done skips a guarded issue instead of failing the batch.
+func TestCloseGuard_BatchSkipsGuardedIssue(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	issue := closeGuardIssue(t, "close guard batch", 8797004)
+	req := newRequest("POST", "/api/issues/batch-update", map[string]any{
+		"issue_ids": []string{issue.ID},
+		"updates":   map[string]any{"status": "done"},
+	})
+	w := httptest.NewRecorder()
+	testHandler.BatchUpdateIssues(w, req)
+	wantStatus(t, w, http.StatusOK)
+	var body struct {
+		Results []batchIssueResult `json:"results"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Results) != 1 || body.Results[0].Outcome != batchOutcomeSkipped || body.Results[0].Code != "open_pull_requests" {
+		t.Fatalf("batch results = %+v", body.Results)
+	}
+	if got := issueStatusForTest(t, issue.ID); got != "in_progress" {
+		t.Fatalf("status = %s, want in_progress", got)
+	}
+}
