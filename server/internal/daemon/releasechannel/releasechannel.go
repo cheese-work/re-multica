@@ -1,8 +1,6 @@
 //go:build unix
 
-// Package releasechannel reads a signed daemon release policy and stages the
-// approved binary in a private directory. It never installs, swaps or restarts:
-// the live executable is only stat'ed. Nothing calls Stage yet.
+// Package releasechannel stages signed, approved daemon releases without installing them. Nothing calls it yet.
 package releasechannel
 
 import (
@@ -13,7 +11,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +19,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -34,59 +30,46 @@ import (
 )
 
 const (
-	SchemaVersion, HelperProtocol = 1, 1 // the only policy schema and helper protocol this build accepts
-	DefaultMaxArchiveBytes        = 256 << 20
-	DefaultProbeTimeout           = 10 * time.Second
-	maxPolicyBytes                = 64 << 10
-	stateFileName                 = "channel-state.json"
+	SchemaVersion, HelperProtocol  = 1, 1 // the only versions this build accepts
+	DefaultMaxArchiveBytes         = 256 << 20
+	maxPolicyBytes, maxProbeOutput = 64 << 10, 4 << 10
+	stateFileName                  = "channel-state.json"
 )
-
-var maxProbeTimeout = DefaultProbeTimeout // round-1 code has no cap; declared so the new tests compile
 
 var (
-	ErrDisabled = errors.New("release channel: not enabled")
-	ErrFrozen   = errors.New("release channel: updates frozen")
-	ErrRejected = errors.New("release channel: rejected")
-	errRedirect = errors.New("redirects are not followed")
+	ErrDisabled     = errors.New("release channel: not enabled")
+	ErrFrozen       = errors.New("release channel: updates frozen")
+	ErrRejected     = errors.New("release channel: rejected")
+	maxProbeTimeout = 10 * time.Second // caps Config.ProbeTimeout; a variable only for tests
 )
 
-// Config comes from the installation administrator's private configuration.
-// PolicyURL is the fixed HTTPS policy location, ArtifactOrigin the only host
-// artifacts may come from, VersionPin an optional exact version, StateDir a
-// private directory on the live executable's filesystem.
+// Config is private administrator configuration. StateDir must already exist, private, owned and link-free.
 type Config struct {
 	Enabled, Frozen                                bool
 	PolicyURL, ArtifactOrigin, Channel, VersionPin string
 	PublicKey                                      ed25519.PublicKey
-	CurrentVersion, ServerVersion, StateDir        string
-	LiveExecutable, GOOS, GOARCH                   string // GOOS and GOARCH default to this process
+	CurrentVersion, ServerVersion                  string
+	StateDir, LiveExecutable                       string
 	Transport                                      http.RoundTripper
 	MaxArchiveBytes                                int64
 	ProbeTimeout                                   time.Duration
 }
 
-// Policy is the signed payload published by the release administrator.
+// Policy is the signed payload. Its JSON keys are the field names.
 type Policy struct {
-	Schema         int       `json:"schema"`
-	Channel        string    `json:"channel"`
-	Generation     uint64    `json:"generation"`
-	ExpiresAt      time.Time `json:"expires_at"`
-	Version        string    `json:"version"`
-	OS             string    `json:"os"`
-	Arch           string    `json:"arch"`
-	ArtifactURL    string    `json:"artifact_url"`
-	ArchiveSHA256  string    `json:"archive_sha256"`
-	BinarySHA256   string    `json:"binary_sha256"`
-	ServerMin      string    `json:"server_min"`
-	ServerMax      string    `json:"server_max"`
-	HelperProtocol int       `json:"helper_protocol"`
+	Schema, HelperProtocol                  int
+	Generation                              uint64
+	ExpiresAt                               time.Time
+	Channel, Version, OS, Arch, ArtifactURL string
+	ArchiveSHA256, BinarySHA256             string
+	ServerMin, ServerMax                    string
 }
 
 // State persists across attempts and rollbacks. Quarantined holds binary digests.
 type State struct {
-	Generation    uint64   `json:"generation"`
-	PayloadSHA256 string   `json:"payload_sha256"`
-	Quarantined   []string `json:"quarantined,omitempty"`
+	Generation    uint64
+	PayloadSHA256 string
+	Quarantined   []string
 }
 
 func failIf(bad bool, format string, args ...any) error {
@@ -96,160 +79,147 @@ func failIf(bad bool, format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrRejected, fmt.Sprintf(format, args...))
 }
 
-// Stage verifies the policy, then downloads, verifies, stages and probes the
-// approved binary. Any failure leaves no staged file behind.
-func Stage(ctx context.Context, cfg Config) (string, *Policy, error) {
+// Stage returns the path of the verified, probed binary. Any failure leaves none behind.
+func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error) {
 	if !cfg.Enabled {
 		return "", nil, ErrDisabled
 	}
 	if cfg.Frozen {
 		return "", nil, ErrFrozen
 	}
-	if err := checkConfig(&cfg); err != nil {
-		return "", nil, err
+	var raw, archive, bin []byte
+	var st State
+	client := &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	do := func(step func() error) {
+		if err == nil {
+			err = step()
+		}
 	}
-	client := &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect }}
-	raw, err := fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes)
+	do(func() error { return checkConfig(&cfg) })
+	do(func() error {
+		f, e := os.OpenFile(filepath.Join(cfg.StateDir, stateFileName), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if e == nil {
+			defer f.Close()
+			e = json.NewDecoder(io.LimitReader(f, maxPolicyBytes)).Decode(&st)
+		}
+		return failIf(e != nil && !errors.Is(e, os.ErrNotExist), "unreadable or linked channel state: %v", e)
+	})
+	do(func() (e error) { raw, e = fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes); return })
+	do(func() (e error) { p, e = verifyPolicy(cfg, &st, raw); return })
+	do(func() (e error) {
+		data, _ := json.Marshal(st)
+		_, e = writeFileAtomic(cfg.StateDir, stateFileName, data, 0o600)
+		return
+	})
+	do(func() (e error) { archive, e = fetch(ctx, client, p.ArtifactURL, cfg.MaxArchiveBytes); return })
+	do(func() (e error) { bin, e = extractBinary(archive, p, cfg.MaxArchiveBytes); return })
+	do(func() (e error) {
+		staged, e = writeFileAtomic(cfg.StateDir, "multica-"+p.Version+".staged", bin, 0o700)
+		return
+	})
+	do(func() error { return probe(ctx, cfg, staged, p) })
 	if err != nil {
-		return "", nil, fmt.Errorf("fetch policy: %w", err)
-	}
-	p, digest, err := verifyPolicy(cfg, raw)
-	if err != nil {
-		return "", nil, err
-	}
-	st, err := loadState(cfg.StateDir)
-	if err != nil {
-		return "", nil, fmt.Errorf("read channel state: %w", err)
-	}
-	if err := errors.Join(
-		failIf(p.Generation < st.Generation, "replayed generation %d, already saw %d", p.Generation, st.Generation),
-		failIf(p.Generation == st.Generation && digest != st.PayloadSHA256, "conflicting policy for generation %d", p.Generation),
-		failIf(slices.Contains(st.Quarantined, p.BinarySHA256), "binary %s is quarantined", p.BinarySHA256),
-	); err != nil {
-		return "", nil, err
-	}
-	st.Generation, st.PayloadSHA256 = p.Generation, digest
-	if err := writeFileAtomic(cfg.StateDir, stateFileName, marshalState(st), 0o600); err != nil {
-		return "", nil, fmt.Errorf("save channel state: %w", err)
-	}
-	archive, err := fetch(ctx, client, p.ArtifactURL, cfg.MaxArchiveBytes)
-	if err != nil {
-		return "", nil, fmt.Errorf("fetch artifact: %w", err)
-	}
-	bin, err := extractBinary(archive, p, cfg.MaxArchiveBytes)
-	if err != nil {
-		return "", nil, err
-	}
-	staged := filepath.Join(cfg.StateDir, "multica-"+strings.TrimPrefix(p.Version, "v")+".staged")
-	if err := writeFileAtomic(cfg.StateDir, filepath.Base(staged), bin, 0o700); err != nil {
-		return "", nil, fmt.Errorf("write staged binary: %w", err)
-	}
-	if err := probe(ctx, cfg, staged, p); err != nil {
 		os.Remove(staged)
 		return "", nil, err
 	}
 	return staged, p, nil
 }
 
-// checkConfig fills defaults and requires a private state directory on the
-// same filesystem as the live executable, so a later swap can be a rename.
+// checkConfig fills defaults and ensures a later swap is a same-filesystem rename that cannot hit the live executable.
 func checkConfig(cfg *Config) error {
-	cfg.GOOS, cfg.GOARCH = cmp.Or(cfg.GOOS, runtime.GOOS), cmp.Or(cfg.GOARCH, runtime.GOARCH)
 	cfg.MaxArchiveBytes = cmp.Or(cfg.MaxArchiveBytes, DefaultMaxArchiveBytes)
-	cfg.ProbeTimeout = cmp.Or(cfg.ProbeTimeout, DefaultProbeTimeout)
-	if err := failIf(!isHTTPS(cfg.PolicyURL) || !filepath.IsAbs(cfg.StateDir), "policy URL must be HTTPS and the state directory absolute"); err != nil {
-		return err
-	}
-	var state, live syscall.Stat_t
-	mkErr := os.MkdirAll(cfg.StateDir, 0o700)
-	info, err := os.Lstat(cfg.StateDir)
-	statErr := errors.Join(syscall.Stat(cfg.StateDir, &state), syscall.Stat(filepath.Dir(cfg.LiveExecutable), &live))
+	cfg.ProbeTimeout = min(cmp.Or(cfg.ProbeTimeout, maxProbeTimeout), maxProbeTimeout)
+	state := filepath.Clean(cfg.StateDir)
+	resolved, rerr := filepath.EvalSymlinks(state)
+	live, lerr := filepath.EvalSymlinks(cfg.LiveExecutable)
+	origin, oerr := url.Parse(cfg.ArtifactOrigin)
+	var sst, lst syscall.Stat_t
+	statErr := errors.Join(rerr, lerr, syscall.Stat(state, &sst), syscall.Stat(filepath.Dir(live), &lst))
 	return errors.Join(
-		failIf(mkErr != nil || err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0, "state directory must be a private directory, not a link"),
-		failIf(statErr != nil || state.Dev != live.Dev, "state directory must share the live executable's filesystem"),
+		failIf(!isHTTPS(cfg.PolicyURL), "policy URL must be HTTPS without credentials"),
+		failIf(oerr != nil || !isHTTPS(cfg.ArtifactOrigin) || strings.Trim(origin.Path, "/") != "", "artifact origin must be https://host[:port]"),
+		failIf(cfg.Channel == "", "a channel is required"),
+		failIf(statErr != nil || resolved != state || cfg.StateDir != state || !filepath.IsAbs(state), "state directory must exist as a clean absolute path without links: %v", statErr),
+		failIf(sst.Mode&syscall.S_IFMT != syscall.S_IFDIR || sst.Mode&0o077 != 0 || int(sst.Uid) != os.Getuid(), "state directory must be private and owned by this user"),
+		failIf(strings.HasPrefix(live, state+"/") || sst.Dev != lst.Dev, "live executable must be outside the state directory, on its filesystem"),
 	)
 }
 
-// verifyPolicy checks the signature over the exact payload bytes before
-// parsing them, then every field. It returns the payload digest.
-func verifyPolicy(cfg Config, raw []byte) (*Policy, string, error) {
+// verifyPolicy checks the signature over the exact payload bytes before parsing them, then every field and st.
+func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 	var env struct{ Payload, Signature []byte }
 	var p Policy
 	if err := decodeStrict(raw, &env); err != nil || len(cfg.PublicKey) != ed25519.PublicKeySize ||
 		!ed25519.Verify(cfg.PublicKey, env.Payload, env.Signature) {
-		return nil, "", failIf(true, "envelope signature does not verify")
+		return nil, failIf(true, "envelope signature does not verify")
 	}
 	if err := decodeStrict(env.Payload, &p); err != nil {
-		return nil, "", failIf(true, "malformed policy: %v", err)
+		return nil, failIf(true, "malformed policy: %v", err)
 	}
+	digest := sha256Hex(env.Payload)
 	u, err := url.Parse(p.ArtifactURL)
-	origin, oerr := url.Parse(cfg.ArtifactOrigin)
-	urlOK := err == nil && oerr == nil && isHTTPS(p.ArtifactURL) && u.Host == origin.Host && u.RawQuery == "" &&
-		u.Fragment == "" && u.RawPath == "" && path.Clean(u.Path) == u.Path && !strings.Contains(u.Path, "..")
+	origin, _ := url.Parse(cfg.ArtifactOrigin)
+	urlOK := err == nil && isHTTPS(p.ArtifactURL) && u.Host == origin.Host && u.RawQuery == "" && u.Fragment == "" &&
+		u.RawPath == "" && filepath.Clean(u.Path) == u.Path && !strings.Contains(u.Path, "..")
 	serverOK := cli.IsReleaseVersion(cfg.ServerVersion) && cli.IsReleaseVersion(p.ServerMin) && cli.IsReleaseVersion(p.ServerMax) &&
 		!cli.IsNewerVersion(p.ServerMin, cfg.ServerVersion) && !cli.IsNewerVersion(cfg.ServerVersion, p.ServerMax)
 	isDigest := func(s string) bool { return len(s) == 2*sha256.Size && strings.Trim(s, "0123456789abcdef") == "" }
-	return &p, sha256Hex(env.Payload), errors.Join(
+	err = errors.Join(
 		failIf(p.Schema != SchemaVersion, "unknown schema %d", p.Schema),
 		failIf(p.Channel != cfg.Channel || p.Generation == 0, "policy is for channel %q generation %d", p.Channel, p.Generation),
 		failIf(!time.Now().Before(p.ExpiresAt), "policy expired at %s", p.ExpiresAt.Format(time.RFC3339)),
-		failIf(p.OS != cfg.GOOS || p.Arch != cfg.GOARCH, "policy is for %s/%s", p.OS, p.Arch),
+		failIf(p.OS != runtime.GOOS || p.Arch != runtime.GOARCH, "policy is for %s/%s", p.OS, p.Arch),
 		failIf(p.HelperProtocol != HelperProtocol, "unsupported helper protocol %d", p.HelperProtocol),
 		failIf(!cli.IsReleaseVersion(p.Version) || !cli.IsNewerVersion(p.Version, cfg.CurrentVersion), "version %q is not a release newer than %q", p.Version, cfg.CurrentVersion),
 		failIf(cfg.VersionPin != "" && strings.TrimPrefix(p.Version, "v") != strings.TrimPrefix(cfg.VersionPin, "v"), "version %s conflicts with pin %s", p.Version, cfg.VersionPin),
 		failIf(!serverOK, "server %q is outside %q..%q", cfg.ServerVersion, p.ServerMin, p.ServerMax),
 		failIf(!isDigest(p.ArchiveSHA256) || !isDigest(p.BinarySHA256), "policy digests must be lowercase SHA-256 hex"),
 		failIf(!urlOK, "artifact URL %q is outside the allowed origin", p.ArtifactURL),
+		failIf(p.Generation < st.Generation, "replayed generation %d, already saw %d", p.Generation, st.Generation),
+		failIf(p.Generation == st.Generation && digest != st.PayloadSHA256, "conflicting policy for generation %d", p.Generation),
+		failIf(slices.Contains(st.Quarantined, p.BinarySHA256), "binary %s is quarantined", p.BinarySHA256),
 	)
+	st.Generation, st.PayloadSHA256 = p.Generation, digest
+	return &p, err
 }
 
-// fetch sends no credentials, refuses redirects and bounds the body.
 func fetch(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
+	var resp *http.Response
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		resp, err = client.Do(req)
 	}
-	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	return data, errors.Join(
+	return data, errors.Join(err,
 		failIf(resp.StatusCode != http.StatusOK, "HTTP %d from %s", resp.StatusCode, rawURL),
-		failIf(int64(len(data)) > limit, "response from %s exceeds %d bytes", rawURL, limit),
-	)
+		failIf(int64(len(data)) > limit, "response from %s exceeds %d bytes", rawURL, limit))
 }
 
-// extractBinary checks the archive digest, then returns the single regular
-// `multica` entry if its digest matches. Links, devices, absolute or escaping
-// names and a second candidate are rejected, and decompression is bounded.
+// extractBinary returns the only regular `multica` entry; links, devices, escapes and duplicates fail.
 func extractBinary(archive []byte, p *Policy, limit int64) ([]byte, error) {
-	if sha256Hex(archive) != p.ArchiveSHA256 {
-		return nil, failIf(true, "archive digest does not match the policy")
-	}
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		return nil, failIf(true, "archive: %v", err)
+	if sha256Hex(archive) != p.ArchiveSHA256 || err != nil {
+		return nil, failIf(true, "archive digest does not match the policy or archive is unreadable: %v", err)
 	}
 	defer gz.Close()
-	tr := tar.NewReader(io.LimitReader(gz, limit))
+	stream := &io.LimitedReader{R: gz, N: limit + 1}
+	tr := tar.NewReader(stream)
 	var bin []byte
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
 			break
-		}
-		if err != nil {
+		} else if err != nil {
 			return nil, failIf(true, "archive: %v", err)
 		}
-		name := path.Clean(hdr.Name)
-		target := hdr.Typeflag == tar.TypeReg && path.Base(name) == "multica"
+		name := filepath.Clean(hdr.Name)
+		target := hdr.Typeflag == tar.TypeReg && filepath.Base(name) == "multica"
 		if err := errors.Join(
-			failIf(path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../"), "archive entry %q escapes the archive", hdr.Name),
+			failIf(filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../"), "archive entry %q escapes the archive", hdr.Name),
 			failIf(hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir, "archive entry %q is not a regular file", hdr.Name),
 			failIf(target && bin != nil, "archive has more than one multica entry"),
 		); err != nil {
@@ -261,15 +231,15 @@ func extractBinary(archive []byte, p *Policy, limit int64) ([]byte, error) {
 			}
 		}
 	}
-	return bin, failIf(bin == nil || sha256Hex(bin) != p.BinarySHA256, "archive has no multica entry matching the policy digest")
+	// Bound the whole stream: a limit that lands on a header reads as a clean end.
+	_, err = io.Copy(io.Discard, stream)
+	return bin, errors.Join(
+		failIf(err != nil || stream.N == 0, "archive is unreadable or expands beyond %d bytes", limit),
+		failIf(bin == nil || sha256Hex(bin) != p.BinarySHA256, "archive has no multica entry matching the policy digest"))
 }
 
-// probe re-hashes the staged file, then runs `--version` with an empty
-// environment in a throwaway directory so no daemon credentials are visible.
+// probe runs `--version` with an empty environment in a throwaway directory, bounded in time and output.
 func probe(ctx context.Context, cfg Config, staged string, p *Policy) error {
-	if onDisk, err := os.ReadFile(staged); err != nil || sha256Hex(onDisk) != p.BinarySHA256 {
-		return failIf(true, "staged binary changed before execution")
-	}
 	home, err := os.MkdirTemp(cfg.StateDir, ".probe-")
 	if err != nil {
 		return err
@@ -277,33 +247,30 @@ func probe(ctx context.Context, cfg Config, staged string, p *Policy) error {
 	defer os.RemoveAll(home)
 	ctx, cancel := context.WithTimeout(ctx, cfg.ProbeTimeout)
 	defer cancel()
+	out := &cappedBuffer{}
 	cmd := exec.CommandContext(ctx, staged, "--version")
-	cmd.Dir, cmd.Env, cmd.WaitDelay = home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}, time.Second
-	out, err := cmd.Output()
-	if err != nil {
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.WaitDelay = home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}, out, time.Second
+	if err := cmd.Run(); err != nil {
 		return failIf(true, "version probe failed: %v", err)
 	}
-	line, _, _ := strings.Cut(string(out), "\n")
-	f := strings.Fields(line)
+	f := strings.Fields(strings.SplitN(out.String(), "\n", 2)[0])
 	return failIf(len(f) < 2 || f[0] != "multica" || strings.TrimPrefix(f[1], "v") != strings.TrimPrefix(p.Version, "v"),
-		"version probe reported %q, want %s", line, p.Version)
+		"version probe reported %q, want %s", f, p.Version)
 }
 
-func loadState(dir string) (st State, err error) {
-	data, err := os.ReadFile(filepath.Join(dir, stateFileName))
-	if errors.Is(err, os.ErrNotExist) {
-		return st, nil
+type cappedBuffer struct{ bytes.Buffer }
+
+func (b *cappedBuffer) Write(data []byte) (int, error) {
+	if b.Len()+len(data) > maxProbeOutput {
+		return 0, errors.New("version output too large")
 	}
-	if err == nil {
-		err = json.Unmarshal(data, &st)
-	}
-	return st, err
+	return b.Buffer.Write(data)
 }
 
-func writeFileAtomic(dir, name string, data []byte, mode os.FileMode) error {
+func writeFileAtomic(dir, name string, data []byte, mode os.FileMode) (string, error) {
 	f, err := os.CreateTemp(dir, "."+name+"-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	_, err = f.Write(data)
 	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
@@ -312,13 +279,15 @@ func writeFileAtomic(dir, name string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		os.Remove(f.Name())
 	}
-	return err
+	return filepath.Join(dir, name), err
 }
 
 func decodeStrict(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	err := dec.Decode(v)
+	_, next := dec.Token()
+	return errors.Join(err, failIf(err == nil && next != io.EOF, "trailing data after the JSON value"))
 }
 
 func isHTTPS(raw string) bool {
@@ -327,11 +296,5 @@ func isHTTPS(raw string) bool {
 }
 
 func sha256Hex(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-func marshalState(v any) []byte {
-	data, _ := json.Marshal(v)
-	return data
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
