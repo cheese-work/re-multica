@@ -64,8 +64,67 @@ type AgentConfigProposalResponse struct {
 // the run. It never changes the agent or starts a run; applying a proposal is
 // a separate human decision.
 func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Request) {
-	_, _ = chi.URLParam(r, "id"), pgx.ErrNoRows // red stub: the behavior lands in the next commit
-	writeError(w, http.StatusNotImplemented, "not implemented")
+	if r.Header.Get("X-Actor-Source") != "task_token" {
+		writeError(w, http.StatusForbidden, "only an agent run can propose agent changes")
+		return
+	}
+	target, ok := h.loadAgentForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	req, err := decodeAgentConfigProposal(r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	task, sourceKind, sourceID, status, msg := h.agentConfigProposalSource(r, target.WorkspaceID)
+	if status == 0 {
+		status, msg = h.validateAgentConfigProposal(r, target, req.proposedAgentConfig)
+	}
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	storedArgs, err := h.agentCustomArgs(target)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read agent settings")
+		return
+	}
+	before, _ := json.Marshal([]any{uuidToString(target.ID), uuidToString(target.OwnerID), timestampToString(target.UpdatedAt),
+		uuidToString(target.RuntimeID), target.Model.String, target.ThinkingLevel.String, target.ServiceTier.String, storedArgs})
+	changes, _ := json.Marshal(req.proposedAgentConfig)
+	input, _ := json.Marshal([]any{uuidToString(target.ID), json.RawMessage(changes), req.Reason})
+	digest := sha256Hex(string(input))
+	key := req.RequestKey
+	if key == "" {
+		key = "auto:" + digest
+	}
+	row, err := h.Queries.CreateAgentConfigProposal(r.Context(), db.CreateAgentConfigProposalParams{
+		WorkspaceID: target.WorkspaceID, TargetAgentID: target.ID, RequesterAgentID: task.AgentID, TaskID: task.ID,
+		SourceKind: sourceKind, SourceID: sourceID, RequestKey: key, InputDigest: digest,
+		Changes: changes, Reason: req.Reason, BeforeHash: sha256Hex(string(before)),
+	})
+	code := http.StatusCreated
+	if errors.Is(err, pgx.ErrNoRows) {
+		code = http.StatusOK
+		row, err = h.Queries.GetAgentConfigProposalByRequestKey(r.Context(), db.GetAgentConfigProposalByRequestKeyParams{
+			WorkspaceID: target.WorkspaceID, TaskID: task.ID, RequestKey: key,
+		})
+		if err == nil && row.InputDigest != digest {
+			writeError(w, http.StatusConflict, "request_key was already used for a different proposal in this run")
+			return
+		}
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to save proposal")
+		return
+	}
+	writeJSON(w, code, AgentConfigProposalResponse{
+		ID: uuidToString(row.ID), Status: row.Status, TargetAgentID: uuidToString(row.TargetAgentID),
+		RequesterAgentID: uuidToString(row.RequesterAgentID), TaskID: uuidToString(row.TaskID),
+		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Reason: row.Reason,
+		Changes: agentConfigProposalDiff(target, storedArgs, req.proposedAgentConfig), CreatedAt: timestampToString(row.CreatedAt),
+	})
 }
 
 // decodeAgentConfigProposal accepts one JSON object with exact, unique field

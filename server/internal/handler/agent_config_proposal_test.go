@@ -198,7 +198,7 @@ func TestAgentConfigProposal_DeniesForgedAndForeignRequests(t *testing.T) {
 	testutil.Call(t, testHandler.CreateAgentConfigProposal, done.request(body)).Want(http.StatusForbidden)
 
 	noSource := f
-	noSource.taskID = dbfx.Task(t, f.requesterID, testutil.Cols{"status": "running", "issue_id": f.issueID})
+	noSource.taskID = dbfx.Task(t, f.requesterID, testutil.Cols{"status": "running", "issue_id": f.issueID, "runtime_id": f.codexRuntime})
 	testutil.Call(t, testHandler.CreateAgentConfigProposal, noSource.request(body)).Want(http.StatusConflict)
 
 	foreignWS := dbfx.Workspace(t, "proposal-foreign-"+suffix, "proposal-foreign-"+suffix)
@@ -219,7 +219,7 @@ func TestAgentConfigProposal_BindsChatSource(t *testing.T) {
 	f := newProposalFixture(t)
 	session := dbfx.ChatSession(t, f.requesterID)
 	chat := f
-	chat.taskID = dbfx.Task(t, f.requesterID, testutil.Cols{"status": "running", "chat_session_id": session})
+	chat.taskID = dbfx.Task(t, f.requesterID, testutil.Cols{"status": "running", "chat_session_id": session, "runtime_id": f.codexRuntime})
 	message := dbfx.Insert(t, "chat_message", testutil.Cols{"chat_session_id": session, "role": "user", "content": "fail over please", "task_id": chat.taskID})
 
 	var got AgentConfigProposalResponse
