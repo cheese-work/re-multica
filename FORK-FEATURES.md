@@ -51,6 +51,7 @@ merging or deployment.
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
+| S13 | Stage only signed, approved daemon releases without installing them | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -143,6 +144,13 @@ merging or deployment.
 - **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
 
+### S13 · Stage only signed, approved daemon releases without installing them
+
+- **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
+- **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. With the tests from this change and a stub `Stage`, `go test ./internal/daemon/releasechannel` fails every case.
+- **Retire when:** Upstream verifies a signed, expiring release policy with generation replay protection, pins and quarantine, and stages the approved binary without installing it, so the same tests pass against upstream code.
+- **Rollback:** Revert the PR. The package has no callers, so no runtime path, schema or configuration changes. Delete any `channel-state.json` and `*.staged` files an administrator created in the private state directory.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -180,12 +188,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 13 | 28 | 46.4% | revisit |
-| PRs | Merged PR to this fork | 3 | 13 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 14 | 29 | 48.3% | revisit |
+| PRs | Merged PR to this fork | 3 | 14 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
-| Clusters | Feature area | 3 | 6 | gap | gap | gap |
+| Clusters | Feature area | 3 | 7 | gap | gap | gap |
 
-- **Feature rows:** 13 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -193,10 +201,10 @@ from the two tables above and requires `gap` for every other group.
 - **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
-- **Clusters:** The six public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11) and
-  usage analytics (S12). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11),
+  usage analytics (S12) and daemon self-update (S13). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

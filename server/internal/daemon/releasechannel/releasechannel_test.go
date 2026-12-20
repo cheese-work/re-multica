@@ -1,3 +1,5 @@
+//go:build unix
+
 package releasechannel
 
 import (
@@ -321,7 +323,9 @@ func TestStageRejects(t *testing.T) {
 		}},
 		{name: "wrong signing key", before: func(f *fixture) { f.cfg.PublicKey = otherPub }},
 		{name: "unsigned envelope", after: func(f *fixture) { f.policyBody = mustJSON(Envelope{Payload: mustJSON(f.p)}) }},
-		{name: "tampered archive", after: func(f *fixture) { f.archive = tarGz(f.t, []entry{{name: "multica", typ: tar.TypeReg, body: []byte("evil")}}) }},
+		{name: "tampered archive", after: func(f *fixture) {
+			f.archive = tarGz(f.t, []entry{{name: "multica", typ: tar.TypeReg, body: []byte("evil")}})
+		}},
 		{name: "binary digest mismatch", before: func(f *fixture) { f.p.BinarySHA256 = sha256Hex([]byte("other")) }},
 		{name: "uppercase digest", before: func(f *fixture) { f.p.BinarySHA256 = strings.ToUpper(sha256Hex(f.binary)) }},
 		{name: "unknown policy field", before: func(f *fixture) {
