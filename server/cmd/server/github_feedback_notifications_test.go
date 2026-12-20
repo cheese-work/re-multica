@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -38,22 +39,65 @@ func postGitHubWebhook(t *testing.T, url, secret, event string, payload map[stri
 	}
 }
 
-// A mirrored GitHub review runs through the real webhook route and the
-// subscriber and notification listeners main.go registers: its mention markup notifies nobody, a linked member's review
-// still reaches subscribers as an ordinary comment, and an External comment
-// creates no inbox rows at all.
-func TestGitHubFeedback_NotifiesSubscribersButNeverMentions(t *testing.T) {
+// feedbackServer serves the real router with the subscriber and notification
+// listeners main.go registers, and links one open PR (acme/<repo>#5, App
+// installation base) to every issue given.
+func feedbackServer(t *testing.T, base int64, issueIDs ...string) (url, secret string, repo map[string]any) {
+	t.Helper()
 	ctx := context.Background()
 	queries := db.New(testPool)
 	hub := realtime.NewHub()
 	go hub.Run()
 	router, _ := NewRouterWithOptions(testPool, hub, newNotificationBus(t, queries), analytics.NoopClient{}, nil, RouterOptions{})
 	server := httptest.NewServer(router)
-	defer server.Close()
-	secret := "gh-feedback-notify-secret"
+	t.Cleanup(server.Close)
+	secret = "gh-feedback-notify-secret"
 	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
+	name := fmt.Sprintf("notify-%d", base)
+
+	ws := util.MustParseUUID(testWorkspaceID)
+	if _, err := queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
+		WorkspaceID: ws, InstallationID: base, AccountLogin: "acme", AccountType: "Organization",
+	}); err != nil {
+		t.Fatalf("CreateGitHubInstallation: %v", err)
+	}
+	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	pr, err := queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID: ws, InstallationID: base, RepoOwner: "acme", RepoName: name, PrNumber: 5,
+		Title: "Fix filters", State: "open", HtmlUrl: "https://github.com/acme/" + name + "/pull/5",
+		PrCreatedAt: now, PrUpdatedAt: now, HeadSha: "abc123",
+	})
+	if err != nil {
+		t.Fatalf("UpsertGitHubPullRequest: %v", err)
+	}
+	for _, issueID := range issueIDs {
+		if _, err := queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: util.MustParseUUID(issueID), PullRequestID: pr.ID}); err != nil {
+			t.Fatalf("LinkIssueToPullRequest: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		for _, issueID := range issueIDs {
+			cleanupInboxForIssue(t, issueID)
+			testPool.Exec(bg, `DELETE FROM comment WHERE issue_id = $1`, issueID)
+			testPool.Exec(bg, `DELETE FROM comment_idempotency_receipt WHERE issue_id = $1`, issueID)
+			testPool.Exec(bg, `DELETE FROM issue_subscriber WHERE issue_id = $1`, issueID)
+		}
+		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, pr.ID)
+		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE id = $1`, pr.ID)
+		testPool.Exec(bg, `DELETE FROM github_installation WHERE installation_id = $1`, base)
+	})
+	return server.URL, secret, map[string]any{"name": name, "owner": map[string]any{"login": "acme"}}
+}
+
+// A mirrored GitHub review runs through the real webhook route and listeners:
+// its mention markup notifies nobody, a linked member's review still reaches
+// subscribers as an ordinary comment, and an External comment creates no
+// inbox rows at all.
+func TestGitHubFeedback_NotifiesSubscribersButNeverMentions(t *testing.T) {
+	ctx := context.Background()
+	queries := db.New(testPool)
 	base := 72000000 + time.Now().UnixNano()%1000000
-	repo := fmt.Sprintf("notify-%d", base)
 
 	stamp := time.Now().UnixNano()
 	reviewerEmail := fmt.Sprintf("gh-notify-reviewer-%d@multica.ai", stamp)
@@ -70,47 +114,20 @@ func TestGitHubFeedback_NotifiesSubscribersButNeverMentions(t *testing.T) {
 	}
 
 	issueID := createTestIssue(t, testWorkspaceID, testUserID)
-	ws := util.MustParseUUID(testWorkspaceID)
-	if _, err := queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
-		WorkspaceID: ws, InstallationID: base, AccountLogin: "acme", AccountType: "Organization",
-	}); err != nil {
-		t.Fatalf("CreateGitHubInstallation: %v", err)
-	}
-	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
-	pr, err := queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
-		WorkspaceID: ws, InstallationID: base, RepoOwner: "acme", RepoName: repo, PrNumber: 5,
-		Title: "Fix filters", State: "open", HtmlUrl: "https://github.com/acme/" + repo + "/pull/5",
-		PrCreatedAt: now, PrUpdatedAt: now, HeadSha: "abc123",
-	})
-	if err != nil {
-		t.Fatalf("UpsertGitHubPullRequest: %v", err)
-	}
-	if _, err := queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: util.MustParseUUID(issueID), PullRequestID: pr.ID}); err != nil {
-		t.Fatalf("LinkIssueToPullRequest: %v", err)
-	}
-	t.Cleanup(func() {
-		bg := context.Background()
-		cleanupInboxForIssue(t, issueID)
-		testPool.Exec(bg, `DELETE FROM comment WHERE issue_id = $1`, issueID)
-		testPool.Exec(bg, `DELETE FROM issue_subscriber WHERE issue_id = $1`, issueID)
-		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, pr.ID)
-		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE id = $1`, pr.ID)
-		testPool.Exec(bg, `DELETE FROM github_installation WHERE installation_id = $1`, base)
-		cleanupTestIssue(t, issueID)
-	})
+	t.Cleanup(func() { cleanupTestIssue(t, issueID) })
+	url, secret, repoJSON := feedbackServer(t, base, issueID)
 	addTestSubscriber(t, issueID, "member", target, "commenter")
 	addTestSubscriber(t, issueID, "member", other, "commenter")
 
-	repoJSON := map[string]any{"name": repo, "owner": map[string]any{"login": "acme"}}
 	link := "(mention://member/" + target + ")"
-	postGitHubWebhook(t, server.URL, secret, "pull_request_review", map[string]any{
+	postGitHubWebhook(t, url, secret, "pull_request_review", map[string]any{
 		"action": "submitted", "pull_request": map[string]any{"number": 5}, "repository": repoJSON,
 		"installation": map[string]any{"id": base},
 		"review": map[string]any{"id": base + 10, "state": "changes_requested",
 			"body": "Ping [[@x]" + link + "]" + link + " and [[[@all](mention://all/all)](mention://all/all)](mention://all/all)\x00 now.",
 			"user": map[string]any{"id": base + 1, "login": "nia-c", "type": "User"}},
 	})
-	postGitHubWebhook(t, server.URL, secret, "issue_comment", map[string]any{
+	postGitHubWebhook(t, url, secret, "issue_comment", map[string]any{
 		"action": "created", "repository": repoJSON, "installation": map[string]any{"id": base},
 		"issue":   map[string]any{"number": 5, "pull_request": map[string]any{"url": "https://api.github.com/x"}},
 		"comment": map[string]any{"id": base + 11, "body": "[@T]" + link + " see this", "user": map[string]any{"id": base + 2, "login": "river-7", "type": "User"}},
@@ -134,5 +151,49 @@ func TestGitHubFeedback_NotifiesSubscribersButNeverMentions(t *testing.T) {
 	}
 	if items := inboxItemsForRecipient(t, queries, reviewer); len(items) != 0 {
 		t.Errorf("reviewer must not be notified of their own review, got %+v", items)
+	}
+}
+
+// One PR linked to issues in two private projects, of which the reviewer
+// belongs to one: the hidden issue shows the review as External and never
+// subscribes the reviewer, so nothing about it reaches them.
+func TestGitHubFeedback_PrivateProjectTheReviewerCannotSeeShowsExternal(t *testing.T) {
+	ctx := context.Background()
+	fx := workspaceFixture(t)
+	base := 73000000 + time.Now().UnixNano()%1000000
+	email := fmt.Sprintf("gh-private-reviewer-%d@multica.ai", time.Now().UnixNano())
+	reviewer := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	if _, err := testPool.Exec(ctx, `UPDATE "user" SET github_user_id = $2 WHERE id = $1`, reviewer, base+1); err != nil {
+		t.Fatalf("verify reviewer github account: %v", err)
+	}
+	seen := fx.Project(t, "Feedback seen", testutil.Cols{"visibility": "private"})
+	hidden := fx.Project(t, "Feedback hidden", testutil.Cols{"visibility": "private"})
+	fx.InsertNoID(t, "project_member", testutil.Cols{"workspace_id": testWorkspaceID, "project_id": seen, "user_id": reviewer},
+		"project_id = $1", seen)
+	seenIssue := fx.Issue(t, "Seen", testutil.Cols{"project_id": seen})
+	hiddenIssue := fx.Issue(t, "Hidden", testutil.Cols{"project_id": hidden})
+	url, secret, repoJSON := feedbackServer(t, base, seenIssue, hiddenIssue)
+
+	postGitHubWebhook(t, url, secret, "pull_request_review", map[string]any{
+		"action": "submitted", "pull_request": map[string]any{"number": 5}, "repository": repoJSON,
+		"installation": map[string]any{"id": base},
+		"review":       map[string]any{"id": base + 10, "state": "approved", "body": "Looks good.", "user": map[string]any{"id": base + 1, "login": "nia-c", "type": "User"}},
+	})
+
+	for issueID, want := range map[string]string{seenIssue: "member", hiddenIssue: "system"} {
+		var authorType string
+		fx.QueryRow(t, `SELECT author_type FROM comment WHERE issue_id = $1 AND actor_source = 'github'`, issueID).Scan(&authorType)
+		if authorType != want {
+			t.Errorf("issue %s: author_type = %q, want %q", issueID, authorType, want)
+		}
+	}
+	for issueID, want := range map[string]int{seenIssue: 1, hiddenIssue: 0} {
+		if got := fx.Count(t, `SELECT count(*) FROM issue_subscriber WHERE issue_id = $1 AND user_id = $2`, issueID, reviewer); got != want {
+			t.Errorf("issue %s: reviewer subscriptions = %d, want %d", issueID, got, want)
+		}
+	}
+	if items := inboxItemsForRecipient(t, db.New(testPool), reviewer); len(items) != 0 {
+		t.Errorf("reviewer must not be notified, got %+v", items)
 	}
 }

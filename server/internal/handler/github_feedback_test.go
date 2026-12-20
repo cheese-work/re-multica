@@ -360,3 +360,34 @@ func TestGitHubFeedback_NestedMentionsAndNULFromMember(t *testing.T) {
 		t.Errorf("empty approval: %+v", got)
 	}
 }
+
+// Deleting a mirrored comment must not let a redelivery of the same GitHub
+// item bring it back (and notify again).
+func TestGitHubFeedback_DeletedMirrorStaysDeletedOnRedelivery(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	secret := "gh-feedback-secret"
+	issue, installationID := setupPRTestIssue(t, ctx, secret)
+	base := feedbackFixtureID(t)
+	repo := fmt.Sprintf("redeliver-%d", base)
+	linkFeedbackPR(t, parseUUID(testWorkspaceID), installationID, repo, 4, issue.ID)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM comment_idempotency_receipt WHERE issue_id = $1`, issue.ID)
+	})
+	review := reviewPayload(installationID, repo, 4, base+10, "approved", "Ship it.", ghUser(base+1, "river-7", "User"))
+	fireFeedbackWebhook(t, secret, "pull_request_review", review)
+	var commentID pgtype.UUID
+	if err := testPool.QueryRow(ctx, `SELECT id FROM comment WHERE issue_id = $1 AND actor_source = 'github'`, issue.ID).Scan(&commentID); err != nil {
+		t.Fatalf("mirrored comment: %v", err)
+	}
+	if _, err := testHandler.deleteComment(ctx, commentID, parseUUID(testWorkspaceID)); err != nil {
+		t.Fatalf("delete mirrored comment: %v", err)
+	}
+
+	fireFeedbackWebhook(t, secret, "pull_request_review", review)
+	if got := mirroredFeedbackForTest(t, issue.ID); len(got) != 0 {
+		t.Errorf("redelivery restored a deleted mirror: %+v", got)
+	}
+}
