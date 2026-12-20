@@ -48,6 +48,7 @@ merging or deployment.
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
+| S11 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -120,6 +121,14 @@ merging or deployment.
 - **Retire when:** Upstream's `managedAgentTokenOptionalPermissions` includes `"workflows": "write"`, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Tokens stop carrying `workflows` and agent pushes that touch workflow files are refused again. No schema or configuration change.
 
+### S11 · Gated qualification build of server, web and CLI from one commit
+
+- **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
+- **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
+- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs` and `deploy/cd/cli.Dockerfile`. Off until repository variables name the repository and runner label. It builds pushed `main` commits and, by manual run from `main`, only a configured pinned commit. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. It does not deploy.
+- **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
+- **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -157,24 +166,25 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 10 | 25 | 40.0% | revisit |
-| PRs | Merged PR to this fork | 3 | 10 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
-| Clusters | Feature area | 2 | 3 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 11 | 26 | 42.3% | revisit |
+| PRs | Merged PR to this fork | 3 | 11 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 7 | gap | gap | gap |
+| Clusters | Feature area | 2 | 4 | gap | gap | gap |
 
-- **Feature rows:** 10 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 11 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
+- **Tree entries (unverified estimate):** 7/48 = 14.6%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
-  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
-- **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`, `.github`
+  and `deploy`.
+- **Clusters (unverified estimate):** 4/9 = 44.4%, above the limit. That is 8 feature
   areas from the previous fork's ledger plus the fork ledger itself, and none of
   them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
-  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10) and the fork ledger and its
-  evidence tooling (S0, S9).
+  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
+  evidence tooling (S0, S9), and build qualification (S11).
 
 ## Evidence reuse
 
