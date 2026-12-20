@@ -16,13 +16,14 @@ import (
 type runtimePoolFixture struct {
 	q                      *db.Queries
 	tx                     pgx.Tx
-	workspaceID            pgtype.UUID
+	workspaceID, owner     pgtype.UUID
 	agent                  db.Agent
 	home, build, deployRun pgtype.UUID
 }
 
 // newRuntimePoolFixture seeds, inside a rolled-back transaction, one agent
-// bound to a home runtime plus a build runtime and a deploy-only runtime.
+// bound to a home runtime plus a build runtime and a deploy-only runtime, all
+// owned by the agent's owner.
 func newRuntimePoolFixture(t *testing.T) runtimePoolFixture {
 	t.Helper()
 	ctx := t.Context()
@@ -35,11 +36,14 @@ func newRuntimePoolFixture(t *testing.T) runtimePoolFixture {
 	if err := tx.QueryRow(ctx, `INSERT INTO workspace (name, slug) VALUES ('runtime pool', 'runtime-pool-' || gen_random_uuid()) RETURNING id`).Scan(&f.workspaceID); err != nil {
 		t.Fatal(err)
 	}
+	if err := tx.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('pool owner', 'pool-owner-' || gen_random_uuid() || '@multica.test') RETURNING id`).Scan(&f.owner); err != nil {
+		t.Fatal(err)
+	}
 	f.home = f.runtime(t, "home", 1)
 	f.build = f.runtime(t, "build", 2)
 	f.deployRun = f.runtime(t, "deploy", 1)
 	var agentID pgtype.UUID
-	if err := tx.QueryRow(ctx, `INSERT INTO agent (workspace_id, name, runtime_mode, runtime_id) VALUES ($1, 'pooled', 'local', $2) RETURNING id`, f.workspaceID, f.home).Scan(&agentID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO agent (workspace_id, name, runtime_mode, runtime_id, owner_id) VALUES ($1, 'pooled', 'local', $2, $3) RETURNING id`, f.workspaceID, f.home, f.owner).Scan(&agentID); err != nil {
 		t.Fatal(err)
 	}
 	if f.agent, err = f.q.GetAgent(ctx, agentID); err != nil {
@@ -52,9 +56,9 @@ func (f runtimePoolFixture) runtime(t *testing.T, name string, maxConcurrent int
 	t.Helper()
 	var id pgtype.UUID
 	if err := f.tx.QueryRow(t.Context(), `
-		INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, last_seen_at, max_concurrent_tasks)
-		VALUES ($1, $2, 'local', 'claude', 'online', now(), $3) RETURNING id`,
-		f.workspaceID, name, maxConcurrent).Scan(&id); err != nil {
+		INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, last_seen_at, max_concurrent_tasks, owner_id)
+		VALUES ($1, $2, 'local', 'claude', 'online', now(), $3, $4) RETURNING id`,
+		f.workspaceID, name, maxConcurrent, f.owner).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -204,5 +208,31 @@ func TestResolvePoolRuntimeHoldsWhenGrantedRuntimeIsGone(t *testing.T) {
 	d, pooled, err := f.resolve(t, "role:build")
 	if !pooled || !errors.Is(err, runtimepool.ErrNoEligibleRuntime) {
 		t.Fatalf("got %v pooled=%v err=%v; want pooled hold, never the ungranted home", d.RuntimeID, pooled, err)
+	}
+}
+
+func TestResolvePoolRuntimeSkipsOwnerlessRuntime(t *testing.T) {
+	for _, visibility := range []string{"private", "public"} {
+		t.Run(visibility, func(t *testing.T) {
+			f := newRuntimePoolFixture(t)
+			ctx := t.Context()
+			f.grant(t, f.home, []string{"role:build"}, nil)
+			f.grant(t, f.build, []string{"role:build"}, nil)
+			// Delivery refuses a runtime with no owner, so selection must too.
+			if _, err := f.tx.Exec(ctx, `UPDATE agent_runtime SET owner_id = NULL, shared_with = '{}', visibility = $2 WHERE id = $1`, f.build, visibility); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.tx.Exec(ctx, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority) VALUES ($1, $2, 'dispatched', 1)`, f.agent.ID, f.home); err != nil {
+				t.Fatal(err)
+			}
+			if d, _, err := f.resolve(t, "role:build"); !errors.Is(err, runtimepool.ErrNoEligibleRuntime) {
+				t.Fatalf("ownerless peer selected: got %v err=%v, want hold", d.RuntimeID, err)
+			}
+			// Another owned, eligible peer wins instead.
+			f.grant(t, f.deployRun, []string{"role:build"}, nil)
+			if d, _, err := f.resolve(t, "role:build"); err != nil || d.RuntimeID != f.deployRun {
+				t.Fatalf("got %v err=%v, want the owned peer", d.RuntimeID, err)
+			}
+		})
 	}
 }

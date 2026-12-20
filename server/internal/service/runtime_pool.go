@@ -41,9 +41,10 @@ func ResolvePoolRuntime(ctx context.Context, q *db.Queries, agent db.Agent, requ
 	}
 	cands := make([]runtimepool.Candidate, 0, len(rows))
 	for _, r := range rows {
-		// Same owner-consent check as daemon delivery for private runtimes.
+		// Same gates as daemon delivery: the runtime must have an owner, and a
+		// private one must still admit the agent's owner.
 		access := db.AgentRuntime{OwnerID: r.OwnerID, Visibility: r.Visibility.String, SharedWith: r.SharedWith}
-		if !r.RuntimePresent || (access.Visibility == "private" && access.OwnerID.Valid && !RuntimeAllowsUser(access, agent.OwnerID)) {
+		if !r.RuntimePresent || !access.OwnerID.Valid || (access.Visibility == "private" && !RuntimeAllowsUser(access, agent.OwnerID)) {
 			continue
 		}
 		cands = append(cands, runtimepool.Candidate{
