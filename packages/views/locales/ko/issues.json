@@ -721,7 +721,6 @@
     "duplicate_added": "{{identifier}}을(를) 이 태스크의 중복으로 표시했습니다",
     "duplicate_removed": "{{identifier}}의 중복 표시를 해제했습니다",
     "status_changed_pr": "연결된 PR이 모두 병합되어({{prs}}) 상태를 {{from}}에서 {{to}}로 변경했습니다",
-    "close_guard_waived": "열린 PR 검사를 면제하고 상태를 {{from}}에서 {{to}}로 변경했습니다({{prs}}): {{reason}}",
     "pr_auto_complete_disabled": "이 태스크가 PR 병합 시 상태를 유지하도록 설정했습니다",
     "pr_auto_complete_enabled": "이 태스크의 PR 병합 후 상태 변경을 다시 켰습니다",
     "wakeup_created": "깨우기를 추가했습니다: {{condition}} · {{agent}} 깨우기",
@@ -1661,21 +1660,6 @@
       "every_hours": "{{hours}}시간마다",
       "every_seconds": "{{seconds}}초마다"
     }
-  },
-  "close_guard": {
-    "title": "열린 PR 때문에 닫을 수 없습니다",
-    "summary": "이 태스크를 닫는 열린 PR: {{count}}개. 상태는 {{status}}(으)로 유지됩니다. 병합한 후 다시 시도하세요.",
-    "retry": "병합 후 다시 시도",
-    "keep_open": "열어 두기",
-    "review_waiver": "면제 검토",
-    "reason": "닫는 이유",
-    "reason_hint": "활동에 이름, 이유, 이 PR들이 영구적으로 기록됩니다. PR은 GitHub에서 열린 상태로 유지됩니다.",
-    "reason_required": "이유를 입력하세요. 공백만으로는 안 됩니다.",
-    "waive": "면제하고 닫기",
-    "list_changed": "PR 목록이 바뀌었습니다. 확인하기 전에 업데이트된 목록을 확인하세요. 이유는 이 양식에 저장되어 있습니다.",
-    "forbidden": "워크스페이스 소유자나 관리자만 이 검사를 면제할 수 있습니다. 다른 상태를 선택하거나 병합 후 다시 시도하세요.",
-    "unconfirmed": "면제를 확인하지 못했습니다. 다시 시도하기 전에 활동을 확인하세요. 이미 태스크가 닫혔을 수 있습니다.",
-    "check_activity": "활동 확인"
   },
   "duplicates": {
     "banner_prefix": "중복 원본:",

@@ -133,22 +133,3 @@ describe("human & issue-structure activities (MUL-10886)", () => {
       .toBe('activity.task_reassigned{"from":"Reviewer","to":"Leader"}');
   });
 });
-
-describe("close_guard_waived (RC-99)", () => {
-  it("names the reason, both statuses and every PR that stayed open", () => {
-    const entry = {
-      action: "close_guard_waived",
-      actor_type: "member",
-      actor_id: "user-1",
-      details: {
-        reason: "Shipped in web #225",
-        from: "in_progress",
-        to: "done",
-        pull_requests: [{ id: "pr-1", repo: "acme/web", number: 218 }, { id: "pr-2", repo: "acme/api", number: 91 }],
-      },
-    } as unknown as TimelineEntry;
-    expect(formatActivity(entry, t, "en", undefined, (key) => key.toUpperCase())).toBe(
-      'activity.close_guard_waived{"from":"IN_PROGRESS","to":"DONE","prs":"acme/web#218, acme/api#91","reason":"Shipped in web #225"}',
-    );
-  });
-});
