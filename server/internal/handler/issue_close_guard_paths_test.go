@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -278,6 +279,58 @@ func TestCloseGuard_AutoLinkOffEditRefreshesExistingLinks(t *testing.T) {
 		t.Fatalf("want the 4 links kept, got %d", n)
 	}
 	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
+}
+
+// pauseAfterUpsertDBTX runs pause once, at the first GetWorkspace after the PR
+// upsert: the delivery has written its PR row but not yet refreshed intent.
+type pauseAfterUpsertDBTX struct {
+	db.DBTX
+	upserted *bool
+	once     *sync.Once
+	pause    func()
+}
+
+func (p pauseAfterUpsertDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if isQuery(sql, "UpsertGitHubPullRequest") {
+		*p.upserted = true
+	}
+	if isQuery(sql, "GetWorkspace") && *p.upserted {
+		p.once.Do(p.pause)
+	}
+	return p.DBTX.QueryRow(ctx, sql, args...)
+}
+
+// With auto-linking off, an older edit that resumes after a newer one was
+// fully applied cannot clear the newer edit's blocker.
+func TestCloseGuard_AutoLinkOffOlderEditCannotClearNewerIntent(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	const inst int64 = 8797108
+	issue := closeGuardIssue(t, "auto-link off older edit", inst)
+	setAutoLinkOffForTest(t, "github_auto_link_prs_enabled")
+
+	upserted := false
+	paused := *testHandler
+	paused.Queries = db.New(pauseAfterUpsertDBTX{DBTX: testPool, upserted: &upserted, once: &sync.Once{}, pause: func() {
+		fireCloseGuardPR(t, inst, 1, "Fixes "+issue.Identifier, "", "open", "main")
+	}})
+	// The removal is delivered first, pauses after its PR write, and resumes
+	// once the newer closing edit has been applied.
+	fireCloseGuardPRVia(t, &paused, inst, 1, issue.Identifier+" filters", "", "open", "main")
+	if !upserted {
+		t.Fatalf("the older edit never reached its PR write")
+	}
+	var title string
+	dbfx.QueryRow(t, `SELECT title FROM github_pull_request WHERE workspace_id = $1 AND pr_number = 1`, testWorkspaceID).Scan(&title)
+	if title != "Fixes "+issue.Identifier {
+		t.Fatalf("stored title = %q, want the newer edit", title)
+	}
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 1, 2)
+
+	// A later genuine removal still clears it.
+	fireCloseGuardPR(t, inst, 1, issue.Identifier+" filters", "", "open", "main")
+	wantCloseRefused(t, setStatusAs(t, testUserID, issue.ID, "done"), 2)
 }
 
 // With the master GitHub switch off, PR edits change no blocker.
