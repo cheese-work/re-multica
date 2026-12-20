@@ -15,8 +15,6 @@ export type IssueSurfaceMutationOptions = {
   onSuccess?: (issue: Issue) => void;
   onError?: (err: unknown) => void;
   onSettled?: () => void;
-  /** Errors the caller shows itself, without the generic toast. */
-  quietError?: (err: unknown) => boolean;
 };
 
 export interface IssueSurfaceActions {

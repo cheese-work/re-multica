@@ -43,7 +43,7 @@ merging or deployment.
 | S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
 | S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
-| S5a | Refuse a done-category status while a closing PR is open | delivered | public | #7 |
+| S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
@@ -89,11 +89,10 @@ merging or deployment.
 
 ### S5a · Refuse a done-category status while a closing PR is open
 
-- **Gap:** An issue can move to a done-category status while an open linked PR closes it ("Closes KEY-1"). Upstream stopped writing `close_intent`, so the fork records it again from each PR event, for the close guard only. Plugins cannot refuse an issue update synchronously.
-- **Reproduce:** Open a PR whose body says "Closes" and the issue key. Set the issue to a done-category status. The request succeeds.
-- **Scope:** Server only. Only open links whose title or body closes the issue block; drafts and links that only name the issue do not. A workspace owner or admin can waive with a reason, recorded once in the issue activity log. The merge automation is unchanged. Until a web refusal surface lands, clients show the server's error message, which lists the PRs.
+- **Gap:** An issue can move to a done-category status while a linked PR with closing intent is still open. Plugins cannot refuse an issue update synchronously.
+- **Reproduce:** Link an open PR with `close_intent=true` to an issue. Set the issue to a done-category status. The request succeeds.
 - **Retire when:** Upstream refuses the same transition.
-- **Rollback:** Revert. Upstream does not read `close_intent`, so the values already written are inert. Waiver records already written to the issue activity log stay readable.
+- **Rollback:** Revert. Waiver records already written to the issue activity log stay readable. The user-facing surface needs an approved design before implementation.
 
 ### S6 · Highlight mentions of the current user and `@all`
 
@@ -181,8 +180,8 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 4 | 13 | 28 | 46.4% | revisit |
-| PRs | Merged PR to this fork | 4 | 13 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 13 | 28 | 46.4% | revisit |
+| PRs | Merged PR to this fork | 3 | 13 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
 | Clusters | Feature area | 3 | 6 | gap | gap | gap |
 

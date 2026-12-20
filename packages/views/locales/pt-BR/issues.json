@@ -740,7 +740,6 @@
     "duplicate_added": "marcou {{identifier}} como duplicada desta tarefa",
     "duplicate_removed": "desmarcou {{identifier}} como duplicada desta tarefa",
     "status_changed_pr": "alterou o status de {{from}} para {{to}} após todos os PRs vinculados serem mesclados ({{prs}})",
-    "close_guard_waived": "dispensou a verificação de PRs abertos e alterou o status de {{from}} para {{to}} ({{prs}}): {{reason}}",
     "pr_auto_complete_disabled": "configurou esta tarefa para manter seu status quando os PRs forem mesclados",
     "pr_auto_complete_enabled": "configurou esta tarefa para alterar o status novamente quando os PRs forem mesclados",
     "wakeup_created": "adicionou uma retomada: {{condition}} · acionar {{agent}}",
@@ -1725,21 +1724,6 @@
       "every_hours": "A cada {{hours}} horas",
       "every_seconds": "A cada {{seconds}} segundos"
     }
-  },
-  "close_guard": {
-    "title": "Pull requests abertos impedem o fechamento",
-    "summary": "Pull requests abertos que fecham esta tarefa: {{count}}. Ela continua em {{status}}. Faça o merge e tente de novo.",
-    "retry": "Tentar após o merge",
-    "keep_open": "Manter aberta",
-    "review_waiver": "Revisar dispensa",
-    "reason": "Motivo do fechamento",
-    "reason_hint": "A atividade guarda seu nome, o motivo e estes pull requests permanentemente. Eles continuam abertos no GitHub.",
-    "reason_required": "Informe um motivo. Apenas espaços não contam.",
-    "waive": "Dispensar e fechar",
-    "list_changed": "A lista de PRs mudou. Confira a lista atualizada antes de confirmar. Seu motivo continua neste formulário.",
-    "forbidden": "Só um proprietário ou administrador do workspace pode dispensar esta verificação. Escolha outro status ou tente após os merges.",
-    "unconfirmed": "Não foi possível confirmar a dispensa. Confira a atividade antes de tentar de novo. Talvez a tarefa já esteja fechada.",
-    "check_activity": "Conferir atividade"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",

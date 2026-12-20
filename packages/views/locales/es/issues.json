@@ -719,7 +719,6 @@
     "duplicate_added": "marcó {{identifier}} como duplicada de esta tarea",
     "duplicate_removed": "desmarcó {{identifier}} como duplicada de esta tarea",
     "status_changed_pr": "cambió el estado de {{from}} a {{to}} después de que todos los PR enlazados se fusionaran ({{prs}})",
-    "close_guard_waived": "omitió la comprobación de PR abiertos y cambió el estado de {{from}} a {{to}} ({{prs}}): {{reason}}",
     "pr_auto_complete_disabled": "desactivó el auto-completado por PR para esta tarea",
     "pr_auto_complete_enabled": "reactivó el auto-completado por PR para esta tarea",
     "wakeup_created": "añadió una activación: {{condition}} · activa a {{agent}}",
@@ -1636,21 +1635,6 @@
       "every_hours": "Cada {{hours}} horas",
       "every_seconds": "Cada {{seconds}} segundos"
     }
-  },
-  "close_guard": {
-    "title": "Hay pull requests abiertos que impiden cerrar",
-    "summary": "Pull requests abiertos que cierran esta tarea: {{count}}. Sigue en {{status}}. Fusiónalos y vuelve a intentarlo.",
-    "retry": "Reintentar tras fusionar",
-    "keep_open": "Mantener abierta",
-    "review_waiver": "Revisar excepción",
-    "reason": "Motivo del cierre",
-    "reason_hint": "La actividad guarda tu nombre, el motivo y estos pull requests de forma permanente. Seguirán abiertos en GitHub.",
-    "reason_required": "Escribe un motivo. Solo espacios no cuenta.",
-    "waive": "Omitir y cerrar",
-    "list_changed": "La lista de PR cambió. Revisa la lista actualizada antes de confirmar. Tu motivo sigue en este formulario.",
-    "forbidden": "Solo un propietario o administrador del espacio de trabajo puede omitir esta comprobación. Elige otro estado o reintenta tras las fusiones.",
-    "unconfirmed": "No se pudo confirmar la excepción. Revisa la actividad antes de reintentar. Puede que ya hayas cerrado la tarea.",
-    "check_activity": "Revisar actividad"
   },
   "duplicates": {
     "banner_prefix": "Duplicada de",
