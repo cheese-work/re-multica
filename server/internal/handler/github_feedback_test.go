@@ -52,6 +52,7 @@ func linkFeedbackPR(t *testing.T, wsID pgtype.UUID, installationID int64, repo s
 	t.Cleanup(func() {
 		bg := context.Background()
 		testPool.Exec(bg, `DELETE FROM comment WHERE issue_id = $1`, issueID)
+		testPool.Exec(bg, `DELETE FROM comment_idempotency_receipt WHERE issue_id = $1`, issueID)
 		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, pr.ID)
 		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE id = $1`, pr.ID)
 	})
@@ -373,9 +374,6 @@ func TestGitHubFeedback_DeletedMirrorStaysDeletedOnRedelivery(t *testing.T) {
 	base := feedbackFixtureID(t)
 	repo := fmt.Sprintf("redeliver-%d", base)
 	linkFeedbackPR(t, parseUUID(testWorkspaceID), installationID, repo, 4, issue.ID)
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DELETE FROM comment_idempotency_receipt WHERE issue_id = $1`, issue.ID)
-	})
 	review := reviewPayload(installationID, repo, 4, base+10, "approved", "Ship it.", ghUser(base+1, "river-7", "User"))
 	fireFeedbackWebhook(t, secret, "pull_request_review", review)
 	var commentID pgtype.UUID

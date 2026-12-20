@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -16,15 +17,13 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// githubFeedbackSource marks a comment mirrored from a linked PR; only this
-// webhook sets it. Label: "<kind> <login> <item URL>", whose fragment (GitHub's
-// anchor: source kind and ID) keys deduplication.
+// githubFeedbackSource marks a comment mirrored from a linked PR; only this webhook sets it.
+// Label: "<kind> <login> <item URL>"; the fragment is GitHub's anchor (source kind and ID).
 const githubFeedbackSource = "github"
 
 type ghFeedbackItem struct {
 	ID          int64
-	Body        string
-	State       string
+	Body, State string
 	SubmittedAt string `json:"submitted_at"`
 	CreatedAt   string `json:"created_at"`
 	User        struct {
@@ -48,9 +47,8 @@ type ghFeedbackPayload struct {
 	Installation struct{ ID int64 }
 }
 
-// parseGitHubFeedback returns a nil item for edits, deletions, dismissals, bots
-// (our App included), plain-issue comments and empty "commented" reviews, whose
-// inline comments arrive as their own events.
+// parseGitHubFeedback returns a nil item for edits, deletions, dismissals, bots (our App included),
+// plain-issue comments and empty "commented" reviews, whose inline comments arrive as their own events.
 func parseGitHubFeedback(event string, p *ghFeedbackPayload) (kind string, pr int32, anchor string, item *ghFeedbackItem) {
 	switch {
 	case event == "pull_request_review" && p.Action == "submitted" && p.Review != nil && p.PullRequest != nil:
@@ -109,14 +107,17 @@ func (h *Handler) handleGitHubFeedbackEvent(ctx context.Context, event string, b
 			continue
 		}
 		authorType, authorID := "system", pgtype.UUID{Valid: true}
-		var memberID pgtype.UUID // set only when exactly one member of THIS workspace verified the account
+		memberID, hidden := pgtype.UUID{}, projectaccess.Hidden{} // member: exactly one in THIS workspace verified the account
 		if err := h.DB.QueryRow(ctx, `SELECT CASE WHEN count(*) = 1 THEN (array_agg(u.id))[1] END FROM member m JOIN "user" u ON u.id = m.user_id
 			WHERE m.workspace_id = $1 AND u.github_user_id = $2 AND $2 > 0 AND u.deleted_at IS NULL`, ws.ID, item.User.ID).Scan(&memberID); err == nil && memberID.Valid {
 			authorType, authorID = "member", memberID
+			if hidden, err = projectaccess.ForPrincipals(ctx, h.Queries, ws.ID, memberID); err != nil {
+				continue // fail closed rather than guess what the member may see
+			}
 		}
 		label := kind + " " + item.User.Login + " " + strings.TrimRight(pr.HtmlUrl, "/") + "#" + anchor
 		for _, issueID := range issueIDs {
-			if err := h.createGitHubFeedbackComment(ctx, "#"+anchor, at, db.CreateCommentParams{
+			if err := h.createGitHubFeedbackComment(ctx, "#"+anchor, at, hidden, db.CreateCommentParams{
 				ID: dbid.NewV7(), IssueID: issueID, WorkspaceID: ws.ID, AuthorType: authorType, AuthorID: authorID,
 				Content: content, Type: "comment", ActorSource: pgtype.Text{String: githubFeedbackSource, Valid: true},
 				ActorSourceLabel: pgtype.Text{String: label, Valid: true},
@@ -127,33 +128,34 @@ func (h *Handler) handleGitHubFeedbackEvent(ctx context.Context, event string, b
 	}
 }
 
-// createGitHubFeedbackComment writes once per issue and item at GitHub's time (capped at now), skipping triggers.
-func (h *Handler) createGitHubFeedbackComment(ctx context.Context, anchor string, at pgtype.Timestamptz, params db.CreateCommentParams) error {
+// createGitHubFeedbackComment writes once per issue and item at GitHub's time (capped at now), skipping triggers;
+// a member who cannot see the issue's project is External there, so is never subscribed to it.
+func (h *Handler) createGitHubFeedbackComment(ctx context.Context, anchor string, at pgtype.Timestamptz, hidden projectaccess.Hidden, params db.CreateCommentParams) error {
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: params.IssueID, WorkspaceID: params.WorkspaceID})
 	if err != nil {
 		return err
+	}
+	if !hidden.CanSeeProject(issue.ProjectID) {
+		params.AuthorType, params.AuthorID = "system", pgtype.UUID{Valid: true}
 	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	var exists bool
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "github-feedback:"+uuidToString(issue.ID)+anchor); err != nil {
+	// The receipt outlives a deleted mirror for longer than GitHub's redelivery window and serializes duplicates.
+	qtx := h.Queries.WithTx(tx)
+	if n, err := qtx.ClaimCommentIdempotencyReceipt(ctx, db.ClaimCommentIdempotencyReceiptParams{WorkspaceID: issue.WorkspaceID,
+		ActorType: githubFeedbackSource, ActorID: issue.ID, IdempotencyKey: githubFeedbackSource + anchor, IssueID: issue.ID,
+		CommentID: params.ID, RequestFingerprint: []byte(anchor)}); err != nil || n == 0 {
 		return err
 	}
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM comment WHERE workspace_id = $1 AND issue_id = $2
-		AND actor_source = $3 AND right(actor_source_label, length($4::text)) = $4::text)`,
-		issue.WorkspaceID, issue.ID, githubFeedbackSource, anchor).Scan(&exists); err != nil || exists {
-		return err
-	}
-	created, err := h.Queries.WithTx(tx).CreateComment(ctx, params)
+	created, err := qtx.CreateComment(ctx, params)
 	if err != nil {
 		return err
 	}
 	c := created.Comment() // LEAST ignores a NULL time, so a missing GitHub time keeps now
-	if err := tx.QueryRow(ctx, `UPDATE comment SET created_at = LEAST($2, created_at), updated_at = LEAST($2, created_at)
-		WHERE id = $1 RETURNING created_at, updated_at`, c.ID, at).Scan(&c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := tx.QueryRow(ctx, `UPDATE comment SET created_at = LEAST($2, created_at), updated_at = LEAST($2, created_at) WHERE id = $1 RETURNING created_at, updated_at`, c.ID, at).Scan(&c.CreatedAt, &c.UpdatedAt); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

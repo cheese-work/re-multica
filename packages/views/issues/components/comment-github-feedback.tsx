@@ -13,7 +13,6 @@ const KIND_CLASS = {
 
 export type GitHubFeedback = { kind: keyof typeof KIND_CLASS; login: string; url: string; repo: string; number: string };
 
-/** Reads the server label "<kind> <login> <item URL>" of a comment mirrored from a linked PR. */
 export function githubFeedbackOf(entry: Pick<TimelineEntry, "actor_source" | "actor_source_label">): GitHubFeedback | null {
   const [kind = "", login = "", url = "", ...rest] = entry.actor_source === "github" ? (entry.actor_source_label ?? "").split(" ") : [];
   const match = /^https:\/\/[^/\s]+\/[^/\s]+\/([^/\s]+)\/pull\/(\d+)#\S+$/.exec(url);
@@ -21,7 +20,6 @@ export function githubFeedbackOf(entry: Pick<TimelineEntry, "actor_source" | "ac
   return { kind: kind as GitHubFeedback["kind"], login, url, repo: match[1] ?? "", number: match[2] ?? "" };
 }
 
-/** "@login" for a mirrored author with no verified member in this workspace, else null. */
 export function externalGitHubName(entry: Pick<TimelineEntry, "actor_type" | "actor_source" | "actor_source_label">): string | null {
   const login = entry.actor_type === "system" ? githubFeedbackOf(entry)?.login : undefined;
   return login ? `@${login}` : null;
