@@ -49,7 +49,8 @@ merging or deployment.
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
-| S11 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
+| S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
+| S12 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -129,7 +130,14 @@ merging or deployment.
 - **Retire when:** Upstream's `managedAgentTokenOptionalPermissions` includes `"workflows": "write"`, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Tokens stop carrying `workflows` and agent pushes that touch workflow files are refused again. No schema or configuration change.
 
-### S11 · Gated qualification build of server, web and CLI from one commit
+### S11 · MCP `get_issue` returns each file once and the latest comments
+
+- **Gap:** `get_issue` returns the issue's attachment list and root comment summaries side by side, and both carry the full record of every comment file, so each file is sent twice. Its default read lists only root summaries and ignores `comment_limit`, so recent replies in an older thread are not shown.
+- **Reproduce:** Serve `get_issue` an issue whose comments carry six files. Each file appears as two full records, and a reply newer than every root is missing from the default result.
+- **Retire when:** On upstream without the patch, the same fixture returns each attachment once and the newest comments across roots and replies.
+- **Rollback:** Revert the PR. It changes only the MCP read projection, with no schema, API or CLI change. Then check that `get_issue` returns `comment_threads` with full attachment records again.
+
+### S12 · Gated qualification build of server, web and CLI from one commit
 
 - **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
 - **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
@@ -174,12 +182,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 4 | 12 | 27 | 44.4% | revisit |
-| PRs | Merged PR to this fork | 4 | 12 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 4 | 13 | 28 | 46.4% | revisit |
+| PRs | Merged PR to this fork | 4 | 13 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 7 | gap | gap | gap |
-| Clusters | Feature area | 3 | 5 | gap | gap | gap |
+| Clusters | Feature area | 3 | 6 | gap | gap | gap |
 
-- **Feature rows:** 12 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 13 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -188,10 +196,11 @@ from the two tables above and requires `gap` for every other group.
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`, `.github`
   and `deploy`.
-- **Clusters:** The five public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The six public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8) and build qualification
-  (S11). The previous fork lacks per-area verdicts, so the denominator remains unknown.
+  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11) and
+  build qualification (S12). The previous fork lacks per-area verdicts, so the
+  denominator remains unknown.
 
 ## Evidence reuse
 
