@@ -34,7 +34,7 @@ const ManifestFile = "manifest.json"
 // AssetPathPrefix is the route prefix assets are served under.
 const AssetPathPrefix = "/api/daemon/releases/assets/"
 
-// maxAssetBytes bounds the snapshot of one asset. A variable so tests can
+// maxAssetBytes bounds the on-disk snapshot of one asset. A variable so tests can
 // exercise the limit without large fixtures.
 var maxAssetBytes int64 = 512 << 20
 
@@ -44,7 +44,8 @@ const upstreamSource = "multica-ai/multica"
 
 var (
 	// versionPattern requires a sortable build stamp: 0.17.0-YYYYMMDD-HHMM.
-	versionPattern = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)-(\d{8}-\d{4})$`)
+	// Base components carry no leading zeros, so equal versions sort equally.
+	versionPattern = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-(\d{8}-\d{4})$`)
 	// minStampedBase is the first base version released with build stamps.
 	minStampedBase = [3]int{0, 17, 0}
 	sourcePattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -198,10 +199,11 @@ func (m *Mirror) ServeManifest(w http.ResponseWriter, r *http.Request) {
 	}{manifest.Version, manifest.Source, assets})
 }
 
-// ServeAsset answers GET /api/daemon/releases/assets/{name}. It reads the
-// stored file once into memory, hashes that snapshot, and serves the same
-// bytes only when the digest matches the manifest pin, so a file replaced
-// while the response is being written cannot be served under the old digest.
+// ServeAsset answers GET /api/daemon/releases/assets/{name}. It copies the
+// stored file once into a private temporary snapshot, hashes it on the way,
+// and serves that snapshot only when the digest matches the manifest pin, so
+// a file replaced while the response is being written cannot be served under
+// the old digest. The snapshot is removed on every exit.
 func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
 	manifest := m.load(w)
 	if manifest == nil {
@@ -225,20 +227,40 @@ func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxAssetBytes+1))
-	if err != nil || int64(len(data)) > maxAssetBytes {
-		writeError(w, http.StatusInternalServerError, "read pinned asset")
+	// Copy into a private temporary file while hashing, so memory stays at
+	// one copy buffer and the bytes served are the bytes hashed.
+	snap, err := os.CreateTemp("", "daemon-mirror-*")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "snapshot pinned asset")
 		return
 	}
-	sum := sha256.Sum256(data)
-	if got := hex.EncodeToString(sum[:]); got != pinned.SHA256 {
+	defer func() {
+		_ = snap.Close()
+		_ = os.Remove(snap.Name())
+	}()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(snap, h), io.LimitReader(f, maxAssetBytes+1))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "snapshot pinned asset")
+		return
+	}
+	if n > maxAssetBytes {
+		slog.Error("daemon release mirror asset too large", "asset", pinned.Name, "limit", maxAssetBytes)
+		writeError(w, http.StatusBadGateway, "stored asset exceeds the size limit; refusing to serve it")
+		return
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != pinned.SHA256 {
 		slog.Error("daemon release mirror sha256 mismatch", "asset", pinned.Name, "expected", pinned.SHA256, "actual", got)
 		writeError(w, http.StatusBadGateway, "stored asset does not match its pinned sha256; refusing to serve it")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Checksum-Sha256", pinned.SHA256)
-	http.ServeContent(w, r, pinned.Name, time.Time{}, bytes.NewReader(data))
+	if _, err := snap.Seek(0, io.SeekStart); err != nil {
+		writeError(w, http.StatusInternalServerError, "snapshot pinned asset")
+		return
+	}
+	http.ServeContent(w, r, pinned.Name, time.Time{}, snap)
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

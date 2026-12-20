@@ -265,7 +265,9 @@ func TestAssetSnapshotMemoryDoesNotScaleWithSize(t *testing.T) {
 	if w.code != http.StatusOK || w.n != int64(len(asset)) || hex.EncodeToString(sum) != digest(asset) {
 		t.Fatalf("status %d, %d bytes served", w.code, w.n)
 	}
-	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 2<<20 {
+	alloc := after.TotalAlloc - before.TotalAlloc
+	t.Logf("serving an 8 MiB asset allocated %d bytes", alloc)
+	if alloc > 2<<20 {
 		t.Fatalf("serving an 8 MiB asset allocated %d bytes; want a bounded copy buffer", alloc)
 	}
 	assertNoSnapshotsLeft(t, tmp)
