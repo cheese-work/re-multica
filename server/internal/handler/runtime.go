@@ -449,7 +449,7 @@ func parseDaysCutoff(
 func (h *Handler) resolveViewingTZ(r *http.Request) string {
 	if tz := strings.TrimSpace(r.URL.Query().Get("tz")); tz != "" {
 		if loc, err := time.LoadLocation(tz); err == nil && loc != nil {
-			return tz
+			return canonicalViewingTZ(tz)
 		}
 	}
 	if userID := requestUserID(r); userID != "" {
@@ -465,7 +465,7 @@ func (h *Handler) resolveViewingTZ(r *http.Request) string {
 				stored := strings.TrimSpace(user.Timezone.String)
 				if stored != "" {
 					if loc, err := time.LoadLocation(stored); err == nil && loc != nil {
-						return stored
+						return canonicalViewingTZ(stored)
 					}
 				}
 			}
