@@ -216,6 +216,7 @@ func TestAgentConfigProposal_BeforeHashKeepsSubsecondRevision(t *testing.T) {
 
 func TestAgentConfigProposal_RejectsAmbiguousOrSensitiveInput(t *testing.T) {
 	f := newProposalFixture(t)
+	googleKey := "AIza" + strings.Repeat("Sy0_-", 7) // synthetic, 35 characters after the prefix
 	before := f.settings(t)
 	for name, tc := range map[string]struct{ body, want string }{
 		"unknown field":          {`{"custom_env":{"A":"b"},"reason":"r"}`, "unknown field"},
@@ -234,6 +235,10 @@ func TestAgentConfigProposal_RejectsAmbiguousOrSensitiveInput(t *testing.T) {
 		"masked value":           {`{"model":"****",` + cleared + `,"reason":"r"}`, "credentials"},
 		"key in backticks":       {`{` + cleared + `,"reason":"use ` + "`sk-abcdefghijklmnopqrstuv`" + ` now"}`, "credentials"},
 		"key in brackets":        {`{` + cleared + `,"reason":"rotate (AKIAABCDEFGHIJKLMNOP)."}`, "credentials"},
+		"google key, full stop":  {`{` + cleared + `,"reason":"rotate ` + googleKey + `."}`, "credentials"},
+		"(google key.)":          {`{` + cleared + `,"reason":"rotate (` + googleKey + `.)"}`, "credentials"},
+		"aws key, full stop":     {`{` + cleared + `,"reason":"rotate AKIAQRSTUVWXYZ234567."}`, "credentials"},
+		"(aws key.)":             {`{` + cleared + `,"reason":"rotate (AKIAQRSTUVWXYZ234567.)"}`, "credentials"},
 		"unlisted model":         {`{"model":"gpt-9",` + cleared + `,"reason":"r"}`, "does not fit"},
 		"oversized body":         {`{` + cleared + `,"reason":"r"}` + strings.Repeat(" ", 70000) + `{}`, "64 KiB"},
 		"kept effort":            {`{"service_tier":"","reason":"r"}`, "thinking_level"},
