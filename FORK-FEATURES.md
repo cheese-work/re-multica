@@ -51,6 +51,7 @@ merging or deployment.
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
+| S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -142,6 +143,13 @@ merging or deployment.
 - **Reproduce:** On such a Postgres, `SELECT now() AT TIME ZONE 'Asia/Saigon'` fails with `time zone "Asia/Saigon" not recognized`, and `GET /api/dashboard/usage/daily?tz=Asia/Saigon` returns 500. `TestResolveViewingTZCanonicalizesLegacyAlias` fails without the patch.
 - **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
+
+### S13 · Runtime pool per agent: data model and capability-aware selection
+
+- **Gap:** A task is stamped with its agent's single bound runtime at enqueue, and claims fence on that runtime. The base has no way to grant an agent several runtimes, tag them with capabilities or pick a healthy one, so an offline or full runtime stalls the agent's work.
+- **Reproduce:** At the pin there is no `agent_runtime_pool_member` table and no selector. The tests in `server/internal/runtimepool` and `server/internal/service/runtime_pool_test.go` fail to build without the patch.
+- **Retire when:** Upstream selects among several runtimes per agent by capability, liveness and load, and the same failover, exclusivity and cross-workspace fixtures pass on it.
+- **Rollback:** Revert the PR and run migration 858 down, which drops the table. Nothing on the enqueue or claim path reads it, so no task routing changes.
 
 ## Classified, not carried
 
