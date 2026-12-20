@@ -1,0 +1,12 @@
+diff --git a/packages/views/issues/components/virtual-thread-row.tsx b/packages/views/issues/components/virtual-thread-row.tsx
+index f4a8ce026..670d31b10 100644
+--- a/packages/views/issues/components/virtual-thread-row.tsx
++++ b/packages/views/issues/components/virtual-thread-row.tsx
+@@ -28,6 +28,7 @@ const VIRTUALIZE_MIN_CONTENT_CHARS = 12_000;
+  * threads with few but very long replies, which cost the most to mount.
+  */
+ export function shouldVirtualizeThreadRows(contentLengths: readonly number[]): boolean {
++  return false; // Injected: mount every reply.
+   if (contentLengths.length >= VIRTUALIZE_MIN_ROWS) return true;
+   if (contentLengths.length < 2) return false;
+   let total = 0;
