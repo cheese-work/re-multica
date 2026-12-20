@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -335,6 +335,17 @@ test("gate command fails closed with workflow errors and writes no output", () =
 
   execFileSync(process.execPath, [SCRIPT, "gate"], { env: childEnv({ ...push(), GITHUB_OUTPUT: out }) });
   assert.equal(readFileSync(out, "utf8"), `sha=${SHA}\nbackend=fork-backend\nweb=fork-web\n`);
+});
+
+test("commands still run when the script is reached through a symlinked directory", () => {
+  // A self-hosted runner's work directory can sit behind a symlink; the gate must never be skipped.
+  const link = join(mkdtempSync(join(tmpdir(), "cd-qualify-link-")), "tools");
+  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), link);
+  const viaLink = (args, env) => spawnSync(process.execPath, [join(link, "cd-qualify.mjs"), ...args], { env, encoding: "utf8" });
+  const red = viaLink(["gate"], childEnv({}));
+  assert.equal(red.status, 1);
+  assert.match(red.stderr, /qualification is off/);
+  assert.equal(viaLink(["stamp"], childEnv({ TAG: "v0.17.0", COMMIT_DATE: "2026-12-20T23:35:12+07:00" })).stdout, `${VER}\n`);
 });
 
 test("subprocess fixtures ignore the runner's own GitHub and qualification variables", () => {

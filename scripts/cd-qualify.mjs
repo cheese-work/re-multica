@@ -4,7 +4,7 @@
 // (repository, runner label and names, pin, actors) come from repository variables only.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -172,7 +172,9 @@ function evidence(env) {
   return ev;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// Compare real paths: Node resolves symlinks in import.meta.url but not in argv[1], and a
+// skipped command would exit 0.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, arg] = process.argv.slice(2);
   const env = process.env;
   const output = (lines) => (env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, lines), lines);
