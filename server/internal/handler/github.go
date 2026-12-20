@@ -2125,8 +2125,14 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 	closing := []pgtype.UUID{}
 	ambiguousIssues := map[pgtype.UUID]struct{}{}
 	prefix := issuePrefixForWorkspace(ws)
+	readFailed := false
 	for _, id := range in.idents {
-		issue, ok := h.lookupIssueByIdentifier(ctx, ws.ID, prefix, id)
+		issue, ok, err := h.findIssueByIdentifier(ctx, ws.ID, prefix, id)
+		if err != nil {
+			slog.Warn("pr link: issue lookup failed", "err", err, "identifier", id)
+			readFailed = true
+			continue
+		}
 		if !ok {
 			continue
 		}
@@ -2139,6 +2145,7 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 		excluded, err := h.Queries.IsPullRequestExcludedFromIssue(ctx, db.IsPullRequestExcludedFromIssueParams{IssueID: issue.ID, PullRequestID: prID})
 		if err != nil {
 			slog.Warn("pr link: exclusion lookup failed", "err", err)
+			readFailed = true
 			continue
 		}
 		if excluded {
@@ -2159,6 +2166,11 @@ func (h *Handler) reconcileAutoLinks(ctx context.Context, ws db.Workspace, prID 
 		}
 	}
 
+	// A failed read is not absence: leave the intent and links this pass could
+	// not account for as they are, rather than clear a valid blocker.
+	if readFailed {
+		return linked, touched
+	}
 	if err := in.syncIntent(closing); err != nil {
 		slog.Warn("pr link: close intent sync failed", "err", err)
 	}
@@ -2200,7 +2212,13 @@ func (h *Handler) syncCloseIntent(ctx context.Context, ws db.Workspace, closing 
 		if !refersTo(id) {
 			continue
 		}
-		if issue, ok := h.lookupIssueByIdentifier(ctx, ws.ID, prefix, id); ok {
+		issue, ok, err := h.findIssueByIdentifier(ctx, ws.ID, prefix, id)
+		if err != nil {
+			// A failed read is not absence: keep the links' intent as it is.
+			slog.Warn("pr link: issue lookup failed, close intent unchanged", "err", err, "identifier", id)
+			return
+		}
+		if ok {
 			ids = append(ids, issue.ID)
 		}
 	}
@@ -2393,18 +2411,28 @@ func issueNumberForPrefix(identifier, prefix string) (int32, bool) {
 // "PREFIX-NUMBER" identifier. Returns the row + true if the prefix matches
 // the workspace's configured prefix and the number resolves to a real issue.
 func (h *Handler) lookupIssueByIdentifier(ctx context.Context, workspaceID pgtype.UUID, prefix, identifier string) (db.Issue, bool) {
+	issue, ok, err := h.findIssueByIdentifier(ctx, workspaceID, prefix, identifier)
+	return issue, ok && err == nil
+}
+
+// findIssueByIdentifier is lookupIssueByIdentifier that returns a failed read
+// as an error instead of reporting no such issue.
+func (h *Handler) findIssueByIdentifier(ctx context.Context, workspaceID pgtype.UUID, prefix, identifier string) (db.Issue, bool, error) {
 	number, ok := issueNumberForPrefix(identifier, prefix)
 	if !ok {
-		return db.Issue{}, false
+		return db.Issue{}, false, nil
 	}
 	issue, err := h.Queries.GetIssueByNumber(ctx, db.GetIssueByNumberParams{
 		WorkspaceID: workspaceID,
 		Number:      number,
 	})
-	if err != nil {
-		return db.Issue{}, false
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.Issue{}, false, nil
 	}
-	return issue, true
+	if err != nil {
+		return db.Issue{}, false, err
+	}
+	return issue, true, nil
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

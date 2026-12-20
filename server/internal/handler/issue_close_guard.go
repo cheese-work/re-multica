@@ -181,28 +181,46 @@ type remapGuardedIssue struct {
 }
 
 func (e *remapCloseGuardError) Error() string {
-	return fmt.Sprintf("%d issue(s) would move to a done status while pull requests that close them are open; merge or close them, or map them to another status", len(e.issues))
+	return "issues would move to a done status while pull requests that close them are open"
 }
 
 // writeRemapCloseGuardError renders a refused remap and reports whether err
-// was one.
-func writeRemapCloseGuardError(w http.ResponseWriter, err error) bool {
+// was one. Only issues in projects the caller can see are listed and counted;
+// blockers in other projects are flagged without details. A failed access
+// lookup shows none.
+func (h *Handler) writeRemapCloseGuardError(w http.ResponseWriter, r *http.Request, workspaceID string, err error) bool {
 	var guarded *remapCloseGuardError
 	if !errors.As(err, &guarded) {
 		return false
 	}
+	canSee := func(pgtype.UUID) bool { return false }
+	if hidden, err := h.hiddenProjects(r, workspaceID); err == nil {
+		canSee = hidden.CanSeeProject
+	}
 	issues := make([]map[string]any, 0, len(guarded.issues))
 	for _, g := range guarded.issues {
+		if !canSee(g.issue.ProjectID) {
+			continue
+		}
 		issues = append(issues, map[string]any{
 			"issue_id":      uuidToString(g.issue.ID),
 			"number":        g.issue.Number,
 			"pull_requests": closeGuardPRs(g.prs),
 		})
 	}
+	hiddenBlockers := len(issues) < len(guarded.issues)
+	msg := "this change would move issues to a done status while pull requests that close them are open"
+	if len(issues) > 0 {
+		msg = fmt.Sprintf("%d issue(s) would move to a done status while pull requests that close them are open", len(issues))
+		if hiddenBlockers {
+			msg += ", and so would issues in projects you cannot see"
+		}
+	}
 	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-		"error":  guarded.Error(),
-		"code":   closeGuardCode,
-		"issues": issues,
+		"error":           msg + "; merge or close them, or map them to another status",
+		"code":            closeGuardCode,
+		"issues":          issues,
+		"hidden_blockers": hiddenBlockers,
 	})
 	return true
 }

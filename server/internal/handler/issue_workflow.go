@@ -865,7 +865,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping)
-	if writeRemapCloseGuardError(w, err) {
+	if h.writeRemapCloseGuardError(w, r, workspaceID, err) {
 		return
 	}
 	if err != nil {
@@ -1124,7 +1124,7 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
-	if writeRemapCloseGuardError(w, err) {
+	if h.writeRemapCloseGuardError(w, r, workspaceID, err) {
 		return
 	}
 	if err != nil {
