@@ -65,7 +65,7 @@ type Manifest struct {
 
 // LoadManifest reads and validates dir/manifest.json. Unknown fields are
 // rejected, so a manifest cannot smuggle in a download URL.
-func LoadManifest(dir string) (*Manifest, error) {
+func LoadManifest(dir, source string) (*Manifest, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errNotConfigured
 	}
@@ -114,14 +114,17 @@ func (m *Manifest) validate() error {
 }
 
 // Mirror serves the manifest and assets from one directory.
-type Mirror struct{ dir string }
+type Mirror struct{ dir, source string }
 
-// New returns a mirror rooted at dir. An empty dir leaves it unconfigured.
-func New(dir string) *Mirror { return &Mirror{dir: strings.TrimSpace(dir)} }
+// New returns a mirror rooted at dir that only serves builds from source
+// (owner/repo). An empty dir or source leaves it unconfigured.
+func New(dir, source string) *Mirror {
+	return &Mirror{dir: strings.TrimSpace(dir), source: strings.TrimSpace(source)}
+}
 
 // load returns the validated manifest, or writes a 503 and returns nil.
 func (m *Mirror) load(w http.ResponseWriter) *Manifest {
-	manifest, err := LoadManifest(m.dir)
+	manifest, err := LoadManifest(m.dir, m.source)
 	if err != nil {
 		if !errors.Is(err, errNotConfigured) {
 			slog.Warn("daemon release mirror refused", "error", err)

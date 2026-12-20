@@ -1874,10 +1874,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/workspaces/{workspaceId}/runtime-profiles", h.DaemonListRuntimeProfiles)
 
 		// Pinned daemon release mirror. Serves the manifest and
-		// SHA-256-checked assets from MULTICA_DAEMON_RELEASE_MIRROR_DIR and
-		// answers 503 when it is unset or invalid; it never falls back to a
-		// public release host.
-		daemonMirror := daemonmirror.New(os.Getenv("MULTICA_DAEMON_RELEASE_MIRROR_DIR"))
+		// SHA-256-checked assets from MULTICA_DAEMON_RELEASE_MIRROR_DIR, built
+		// from MULTICA_DAEMON_RELEASE_SOURCE (owner/repo), and answers 503 when
+		// either is unset or invalid; it never falls back to a public release
+		// host.
+		daemonMirror := daemonmirror.New(os.Getenv("MULTICA_DAEMON_RELEASE_MIRROR_DIR"), os.Getenv("MULTICA_DAEMON_RELEASE_SOURCE"))
 		r.Get("/releases/manifest", daemonMirror.ServeManifest)
 		r.Get("/releases/assets/{name}", daemonMirror.ServeAsset)
 
