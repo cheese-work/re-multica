@@ -62,6 +62,7 @@ func (f proposalFixture) task(t *testing.T, status string, over ...testutil.Cols
 			cols[k] = v
 		}
 	}
+	cols["accountable_user_id"] = cols["originator_user_id"]
 	return dbfx.Task(t, f.requesterID, cols)
 }
 
