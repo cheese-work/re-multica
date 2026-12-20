@@ -174,3 +174,17 @@ test("the CLI writes the changelog of a checkout and skips with a warning outsid
   assert.equal(existsSync(join(empty, "log.json")), false);
   assert.notEqual(spawnSync("node", [script, "--out", join(empty, "log.json")], { cwd: empty, env: { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir() } }).status, 0);
 });
+
+// Docker contexts exclude .git and scripts/, so the image build cannot make the
+// changelog itself: the recipe regenerates it from full history first (clearing
+// any earlier copy), and both images get the same fork version.
+test("selfhost image builds regenerate the changelog first and stamp both images alike", () => {
+  const plan = execFileSync("make", ["-n", "selfhost-build-start", "VERSION=0.17.0-20261221-0040"], { encoding: "utf8" });
+  const clear = plan.indexOf("rm -f apps/web/.generated/fork-changelog.json");
+  const generate = plan.indexOf("node scripts/fork-changelog.mjs --out apps/web/.generated/fork-changelog.json");
+  const build = plan.indexOf("docker-compose.selfhost.build.yml up -d --build");
+  assert.ok(clear >= 0 && clear < generate && generate < build, plan);
+  const compose = readFileSync("docker-compose.selfhost.build.yml", "utf8");
+  assert.match(compose, /backend:[\s\S]*?VERSION: \$\{VERSION:-dev\}/);
+  assert.match(compose, /frontend:[\s\S]*?NEXT_PUBLIC_APP_VERSION: \$\{VERSION:-dev\}/);
+});
