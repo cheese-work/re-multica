@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const mod = await import(process.env.CD_QUALIFY_MODULE ?? "./cd-qualify.mjs");
-const { gate, host, verify } = mod;
+const { gate, host, verify, probe, completed, ldflag } = mod;
 const SCRIPT = fileURLToPath(new URL("./cd-qualify.mjs", import.meta.url));
 
 const SHA = "e".repeat(40);
@@ -19,6 +19,7 @@ const push = (over = {}) => ({
   GITHUB_REPOSITORY: "acme/fork",
   TRUSTED_REPOSITORY: "acme/fork",
   GITHUB_REF: "refs/heads/main",
+  GITHUB_REF_PROTECTED: "true",
   GITHUB_EVENT_NAME: "push",
   GITHUB_SHA: SHA,
   GITHUB_ACTOR: "owner",
@@ -26,9 +27,11 @@ const push = (over = {}) => ({
   ...over,
 });
 const dispatch = (over = {}) =>
-  push({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, DISPATCH_PIN: PIN, DISPATCH_ACTORS: "owner, ops", ...over });
+  push({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, DISPATCH_PIN: PIN, ALLOWED_ACTORS: "owner, ops", ...over });
 
 const goodHost = {
+  RUNNER_NAME: "builder-07",
+  ALLOWED_RUNNERS: "builder-0*, spare",
   RUNNER_ENVIRONMENT: "self-hosted",
   RUNNER_OS: "Linux",
   RUNNER_ARCH: "X64",
@@ -44,7 +47,7 @@ const tuple = (over = {}) => ({
     backend: { image: "ghcr.io/acme/fork-backend", digest: D1, revision: SHA, embedded_commit: SHA },
     web: { image: "ghcr.io/acme/fork-web", digest: D2, revision: SHA },
   },
-  cli: { name: "multica-linux-amd64", size: 1024, sha256: "f".repeat(64), build_commit: SHA },
+  cli: { name: "multica-linux-amd64", size: 1024, sha256: "f".repeat(64), build_commit: SHA, commit: SHA.slice(0, 7) },
   ...over,
 });
 
@@ -73,18 +76,32 @@ for (const [name, env, msg] of [
   ["manual run without a pin", dispatch({ DISPATCH_PIN: "" }), /manual runs are off/],
   ["manual run with a short pin", dispatch({ DISPATCH_PIN: "aaaa", DISPATCH_SHA: "aaaa" }), /manual runs are off/],
   ["manual run from a branch", dispatch({ GITHUB_REF: "refs/heads/other" }), /untrusted ref/],
-  ["manual run by another actor", dispatch({ GITHUB_ACTOR: "bot" }), /may not start a manual run/],
-  ["manual run with no allowed actors", dispatch({ DISPATCH_ACTORS: "" }), /may not start a manual run/],
+  ["manual run by another actor", dispatch({ GITHUB_ACTOR: "bot" }), /may not start or rerun a manual run/],
+  ["manual run with no allowed actors", dispatch({ ALLOWED_ACTORS: "" }), /may not start or rerun a manual run/],
+  ["unprotected main", push({ GITHUB_REF_PROTECTED: "false" }), /main is not protected/],
+  ["main without protection data", push({ GITHUB_REF_PROTECTED: undefined }), /main is not protected/],
+  ["manual rerun by an unlisted initiator", dispatch({ GITHUB_TRIGGERING_ACTOR: "intruder" }), /actor intruder may not start or rerun/],
+  ["push rerun by an unlisted initiator", push({ GITHUB_TRIGGERING_ACTOR: "intruder", ALLOWED_ACTORS: "owner" }), /actor intruder may not rerun/],
 ]) {
   test(`gate refuses: ${name}`, () => assert.throws(() => gate(env), msg));
 }
 
-test("host accepts a self-hosted Linux amd64 runner", () => {
+test("host accepts a listed self-hosted Linux amd64 runner, by exact name or prefix", () => {
   assert.doesNotThrow(() => host(goodHost));
+  assert.doesNotThrow(() => host({ ...goodHost, RUNNER_NAME: "spare" }));
+});
+
+test("push rerun by a listed actor and a manual rerun by a listed initiator still qualify", () => {
+  assert.equal(gate(push({ GITHUB_TRIGGERING_ACTOR: "ops", ALLOWED_ACTORS: "ops" })).sha, SHA);
+  assert.equal(gate(dispatch({ GITHUB_TRIGGERING_ACTOR: "ops" })).sha, PIN);
 });
 
 for (const [name, over, msg] of [
   ["hosted runner", { RUNNER_ENVIRONMENT: "github-hosted" }, /not self-hosted/],
+  ["amd64 runner that carries the label but is not listed", { RUNNER_NAME: "other-x64" }, /not a listed build runner/],
+  ["runner list unset", { ALLOWED_RUNNERS: "" }, /not a listed build runner/],
+  ["bare wildcard in the runner list", { ALLOWED_RUNNERS: "*" }, /not a listed build runner/],
+  ["exact entry is not a prefix", { ALLOWED_RUNNERS: "builder-0" }, /not a listed build runner/],
   ["macOS runner", { RUNNER_OS: "macOS" }, /not Linux/],
   ["arm64 runner", { RUNNER_ARCH: "ARM64" }, /not X64/],
   ["arm64 machine", { MACHINE: "aarch64" }, /not x86_64/],
@@ -110,8 +127,9 @@ for (const [name, ev, msg] of [
   ["tag instead of digest", img("web", { digest: "latest" }), /web digest latest is not sha256/],
   ["shared digest", img("web", { digest: D1 }), /share one digest/],
   ["stale revision label", img("web", { revision: PIN }), /web revision label/],
-  ["server without the full commit", img("backend", { embedded_commit: "" }), /server binary does not embed/],
+  ["server without the full commit", img("backend", { embedded_commit: "" }), /server main.commit is not linked/],
   ["CLI without main.buildCommit", tuple({ cli: { ...tuple().cli, build_commit: "unknown" } }), /main.buildCommit/],
+  ["CLI with the wrong short main.commit", tuple({ cli: { ...tuple().cli, commit: "unknown" } }), /cli main.commit/],
   ["CLI without checksum", tuple({ cli: { ...tuple().cli, sha256: "" } }), /cli sha256/],
   ["empty CLI", tuple({ cli: { ...tuple().cli, size: 0 } }), /cli size/],
   ["unknown schema", tuple({ schema: 2 }), /schema must be 1/],
@@ -125,19 +143,29 @@ for (const [name, expected, msg] of [
   test(`verify refuses a tuple for ${name}`, () => assert.throws(() => verify(tuple(), expected), msg));
 }
 
-test("evidence command records digests, embedded commits and the CLI checksum", () => {
+const info = (flags) => `/b: go1.27.4\n\tpath\tgithub.com/multica-ai/multica/server/cmd/multica\n\tbuild\t-ldflags="-s -w ${flags}"\n\tbuild\tCGO_ENABLED=0\n`;
+const cliFlags = `-X main.version=v1.0.0-1-gabc -X main.commit=${SHA.slice(0, 7)} -X main.buildCommit=${SHA} -X main.date=2026-12-20`;
+
+test("ldflag reads the linker flags the build used, not other text", () => {
+  assert.equal(ldflag(info(cliFlags), "buildCommit"), SHA);
+  assert.equal(ldflag(info(cliFlags), "commit"), SHA.slice(0, 7));
+  assert.equal(ldflag(info("-X main.commit=unknown"), "commit"), "unknown");
+  assert.equal(ldflag(`decoy -X main.commit=${SHA}\n${info("")}`, "commit"), "");
+  assert.equal(ldflag("not go version -m output", "commit"), "");
+});
+
+function evidenceFixture({ serverFlags = `-X main.commit=${SHA}`, serverBytes = `main.commit=${SHA}`, flags = cliFlags, cliBytes = `${SHA} ${SHA.slice(0, 7)}` } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-"));
-  const cli = join(dir, "multica-linux-amd64");
-  const server = join(dir, "server");
-  writeFileSync(cli, `\0binary main.buildCommit=${SHA}\0`);
-  writeFileSync(server, `\0binary main.commit=${SHA}\0`);
-  const env = {
+  const file = (name, body) => (writeFileSync(join(dir, name), body), join(dir, name));
+  return {
     ...process.env,
     GITHUB_REPOSITORY: "acme/fork",
     GITHUB_EVENT_NAME: "push",
     TARGET_SHA: SHA,
-    CLI_PATH: cli,
-    SERVER_PATH: server,
+    CLI_PATH: file("multica-linux-amd64", `\0binary ${cliBytes}\0`),
+    CLI_BUILDINFO: file("cli.buildinfo", info(flags)),
+    SERVER_PATH: file("server", `\0binary ${serverBytes}\0`),
+    SERVER_BUILDINFO: file("server.buildinfo", info(serverFlags)),
     EVIDENCE_PATH: join(dir, "evidence.json"),
     BACKEND_IMAGE: "ghcr.io/acme/fork-backend",
     BACKEND_DIGEST: D1,
@@ -146,17 +174,84 @@ test("evidence command records digests, embedded commits and the CLI checksum", 
     WEB_DIGEST: D2,
     WEB_REVISION: SHA,
   };
+}
+const run = (args, env) => spawnSync(process.execPath, [SCRIPT, ...args], { env, encoding: "utf8" });
+
+test("evidence command records digests, linked commits and the CLI checksum", () => {
+  const env = evidenceFixture();
   execFileSync(process.execPath, [SCRIPT, "evidence"], { env });
   const ev = JSON.parse(readFileSync(env.EVIDENCE_PATH, "utf8"));
-  assert.equal(ev.cli.sha256, execFileSync("sha256sum", [cli]).toString().split(" ")[0]);
-  assert.equal(ev.cli.size, readFileSync(cli).length);
+  assert.equal(ev.cli.sha256, execFileSync("sha256sum", [env.CLI_PATH]).toString().split(" ")[0]);
+  assert.equal(ev.cli.size, readFileSync(env.CLI_PATH).length);
   assert.equal(ev.images.backend.embedded_commit, SHA);
-  execFileSync(process.execPath, [SCRIPT, "verify", env.EVIDENCE_PATH], { env });
+  assert.equal(ev.cli.build_commit, SHA);
+  assert.equal(ev.cli.commit, SHA.slice(0, 7));
+  assert.equal(run(["verify", env.EVIDENCE_PATH], env).status, 0);
+});
 
-  writeFileSync(server, "\0binary main.commit=unknown\0");
-  const red = spawnSync(process.execPath, [SCRIPT, "evidence"], { env, encoding: "utf8" });
+for (const [name, over, msg] of [
+  ["server linked with unknown but carrying the SHA elsewhere", { serverFlags: "-X main.commit=unknown" }, /server main.commit is not linked/],
+  ["server flags claim the SHA the binary lacks", { serverBytes: "main.commit=unknown" }, /server main.commit is not linked/],
+  ["CLI linked with unknown buildCommit and a decoy SHA", { flags: `-X main.commit=${SHA.slice(0, 7)} -X main.buildCommit=unknown` }, /cli main.buildCommit is not linked/],
+  ["CLI linked with unknown commit and a decoy SHA", { flags: `-X main.commit=unknown -X main.buildCommit=${SHA}` }, /cli main.commit is not linked/],
+  ["CLI built from another commit", { flags: cliFlags.replaceAll(SHA, PIN).replace(SHA.slice(0, 7), PIN.slice(0, 7)) }, /cli main.buildCommit/],
+]) {
+  test(`evidence refuses decoy: ${name}`, () => {
+    const red = run(["evidence"], evidenceFixture(over));
+    assert.equal(red.status, 1);
+    assert.match(red.stderr, msg);
+  });
+}
+
+test("verify with a CLI path refuses a CLI that changed after the receipt", () => {
+  const env = evidenceFixture();
+  execFileSync(process.execPath, [SCRIPT, "evidence"], { env });
+  assert.equal(run(["verify", env.EVIDENCE_PATH], env).status, 0);
+  writeFileSync(env.CLI_PATH, `${readFileSync(env.CLI_PATH)}tampered`);
+  const red = run(["verify", env.EVIDENCE_PATH], env);
   assert.equal(red.status, 1);
-  assert.match(red.stderr, /::error::server binary does not embed the full source commit/);
+  assert.match(red.stderr, /CLI file does not match the receipt/);
+  writeFileSync(env.CLI_PATH, "x".repeat(JSON.parse(readFileSync(env.EVIDENCE_PATH, "utf8")).cli.size));
+  assert.match(run(["verify", env.EVIDENCE_PATH], env).stderr, /CLI file does not match the receipt/);
+});
+
+const docker = (status, stdout = "", stderr = "", error) => () => ({ status, stdout, stderr, error });
+test("probe returns the registry digest of a present tag and empty only for a confirmed absence", () => {
+  assert.equal(probe("r:t", docker(0, JSON.stringify({ digest: D1 }))), D1);
+  assert.equal(probe("r:t", docker(1, "", "ERROR: ghcr.io/acme/fork-web:sha-x: not found")), "");
+  assert.equal(probe("r:t", docker(1, "", "ERROR: manifest unknown")), "");
+});
+
+for (const [name, result, msg] of [
+  ["registry timeout", docker(1, "", "ERROR: failed to do request: Head: dial tcp: i/o timeout"), /failed/],
+  ["deadline exceeded", docker(1, "", "ERROR: context deadline exceeded"), /failed/],
+  ["auth denial", docker(1, "", "ERROR: denied: permission_denied: read_package"), /failed/],
+  ["not found wrapped in a 503", docker(1, "", "ERROR: unexpected status 503: not found upstream"), /failed/],
+  ["rate limit", docker(1, "", "ERROR: toomanyrequests: too many requests"), /failed/],
+  ["unknown failure", docker(1, "", "ERROR: something else"), /failed/],
+  ["docker missing", docker(null, "", "", new Error("spawn docker ENOENT")), /ENOENT/],
+  ["killed by the probe timeout", docker(null, "", "", new Error("spawnSync docker ETIMEDOUT")), /ETIMEDOUT/],
+  ["a tag answer without a digest", docker(0, JSON.stringify({ digest: "latest" })), /returned digest latest/],
+]) {
+  test(`probe never treats ${name} as absent`, () => assert.throws(() => probe("r:t", result), msg));
+}
+
+const api = (status, body) => async (url, opts) => {
+  api.last = { url, opts };
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+};
+const lookup = { GITHUB_API_URL: "https://api.example", GITHUB_REPOSITORY: "acme/fork", TARGET_SHA: SHA, GH_TOKEN: "t" };
+test("completed finds an unexpired tuple for the target and ignores expired ones", async () => {
+  assert.equal(await completed(lookup, api(200, { artifacts: [{ id: 9, expired: false, workflow_run: { id: 77 } }] })), "77");
+  assert.match(api.last.url, new RegExp(`name=cd-qualification-${SHA}$`));
+  assert.equal(api.last.opts.headers.authorization, "Bearer t");
+  assert.equal(await completed(lookup, api(200, { artifacts: [{ id: 9, expired: true, workflow_run: { id: 77 } }] })), "");
+  assert.equal(await completed(lookup, api(200, { artifacts: [] })), "");
+});
+
+test("completed fails closed when the artifact lookup fails", async () => {
+  await assert.rejects(completed(lookup, api(403, {})), /artifact lookup failed with HTTP 403/);
+  await assert.rejects(completed(lookup, api(502, {})), /HTTP 502/);
 });
 
 test("gate command fails closed with workflow errors and writes no output", () => {
