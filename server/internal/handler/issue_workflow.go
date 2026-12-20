@@ -669,11 +669,16 @@ func writeMappingRequired(w http.ResponseWriter, plan workflowMappingPlan, msg s
 // remapIssues applies a validated mapping inside the caller's transaction.
 // An issue it moves into a done or closed status ends its wakeups, as any
 // status write does; the returned runs are for the caller's post-commit
-// broadcast.
+// broadcast. Moving an issue into Done while an open PR closes it fails with
+// errRemapOpenPullRequests, and the caller rolls the whole change back.
 func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, projectIDs []pgtype.UUID, plan workflowMappingPlan, mapping map[string]string) ([]db.Issue, []db.AgentTaskQueue, error) {
 	var changed []db.Issue
 	var cancelled []db.AgentTaskQueue
 	for _, req := range plan.Required {
+		category, err := issuestatus.CategoryWithError(ctx, qtx, wsUUID, mapping[req.StatusKey])
+		if err != nil {
+			return nil, nil, err
+		}
 		rows, err := qtx.RemapProjectIssueStatus(ctx, db.RemapProjectIssueStatusParams{
 			WorkspaceID: wsUUID,
 			ProjectIds:  projectIDs,
@@ -684,6 +689,11 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 			return nil, nil, err
 		}
 		for _, issue := range rows {
+			if category == issuestatus.CategoryDone {
+				if err := checkRemapCloseGuard(ctx, qtx, issue.ID); err != nil {
+					return nil, nil, err
+				}
+			}
 			stopped, err := service.StopClosedIssueWakeups(ctx, qtx, issue)
 			if err != nil {
 				return nil, nil, err
@@ -845,6 +855,9 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping)
+	if writeRemapCloseGuardError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("UpdateIssueWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
@@ -1101,6 +1114,9 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
+	if writeRemapCloseGuardError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("SetProjectWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")

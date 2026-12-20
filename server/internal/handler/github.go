@@ -1748,6 +1748,16 @@ func (c prLinkPolicy) permits(identifier, workspaceID string) bool {
 	return ok && owner == workspaceID
 }
 
+// claimedByAutoLink reports whether an auto-linking bound workspace resolves
+// identifier, alone or with others.
+func (c prLinkPolicy) claimedByAutoLink(identifier string) bool {
+	if c.unrestricted {
+		return false
+	}
+	_, owned := c.owner[identifier]
+	return owned || c.ambiguous[identifier]
+}
+
 // resolvePRLinkPolicy determines, before any workspace writes, which claimed
 // identifiers on this PR may link, and in which workspace. An identifier is
 // allowed only when exactly one auto-linking bound workspace was proven to
@@ -2040,6 +2050,8 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 					return h.Queries.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
 				},
 			})
+		} else {
+			h.refreshCloseIntent(ctx, ws, pr.ID, extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body), linkPolicy)
 		}
 		// A merge is a PR event for every issue this PR is linked to, manual
 		// links included.
@@ -2066,6 +2078,30 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		"pull_request":     resp,
 		"linked_issue_ids": linkedIssueIDs,
 	})
+}
+
+// refreshCloseIntent keeps the close guard in step with the PR text when the
+// workspace does not auto-link: the PR's existing links, manual or earlier
+// automatic, block Done exactly when the PR closes their issue. No link is
+// added or dropped. An identifier an auto-linking workspace claims is that
+// workspace's (see prLinkPolicy), so it closes nothing here. The refresh is
+// one statement: when it fails, every link keeps its intent until the next
+// delivery.
+func (h *Handler) refreshCloseIntent(ctx context.Context, ws db.Workspace, prID pgtype.UUID, closing []string, policy prLinkPolicy) {
+	numbers := []int32{}
+	prefix := issuePrefixForWorkspace(ws)
+	for _, id := range closing {
+		if n, ok := issueNumberForPrefix(id, prefix); ok && !policy.claimedByAutoLink(id) {
+			numbers = append(numbers, n)
+		}
+	}
+	if err := h.Queries.RefreshGitHubPullRequestCloseIntent(ctx, db.RefreshGitHubPullRequestCloseIntentParams{
+		ClosingNumbers: numbers,
+		PullRequestID:  prID,
+		WorkspaceID:    ws.ID,
+	}); err != nil {
+		slog.Warn("pr link: close intent refresh failed", "err", err)
+	}
 }
 
 // prAutoLinkInput is what reconcileAutoLinks needs from one provider.

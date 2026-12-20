@@ -166,3 +166,31 @@ func writeCloseGuardError(w http.ResponseWriter, err error) bool {
 	}
 	return true
 }
+
+// errRemapOpenPullRequests refuses a workflow remap that would move an issue
+// into Done while an open PR closes it. A remap can cover projects the caller
+// cannot see, so the refusal names no issue, PR or count.
+var errRemapOpenPullRequests = errors.New("some issues this change would move to Done have open pull requests; merge or close them, or map them to another status")
+
+// checkRemapCloseGuard runs inside the remap's transaction, on its connection,
+// after the issue row moved. No waiver applies to a remap.
+func checkRemapCloseGuard(ctx context.Context, q *db.Queries, issueID pgtype.UUID) error {
+	open, err := q.ListOpenClosingPullRequests(ctx, issueID)
+	if err != nil {
+		return err
+	}
+	if len(open) > 0 {
+		return errRemapOpenPullRequests
+	}
+	return nil
+}
+
+// writeRemapCloseGuardError renders a refused remap and reports whether err
+// was one.
+func writeRemapCloseGuardError(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, errRemapOpenPullRequests) {
+		return false
+	}
+	writeErrorCode(w, http.StatusUnprocessableEntity, closeGuardCode, err.Error())
+	return true
+}
