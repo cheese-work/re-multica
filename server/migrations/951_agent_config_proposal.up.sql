@@ -1,6 +1,4 @@
--- A pending agent configuration change proposed by an agent run. Creating one
--- never changes the target agent; a separate human decision applies it.
--- Relationships and workspace deletion are application-managed.
+-- Pending agent settings changes proposed by agent runs (no FKs; app-managed cleanup).
 CREATE TABLE IF NOT EXISTS agent_config_proposal (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id UUID NOT NULL,

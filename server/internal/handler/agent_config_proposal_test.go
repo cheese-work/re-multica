@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -91,38 +93,44 @@ func TestAgentConfigProposal_FailoverRequiresExplicitClears(t *testing.T) {
 	var got AgentConfigProposalResponse
 	res = testutil.Call(t, testHandler.CreateAgentConfigProposal, f.request(`{"runtime_id":"`+f.claudeRuntime+`","model":"claude-sonnet-5-5","thinking_level":"","service_tier":"","custom_args":[],"reason":"Codex quota exhausted"}`)).Want(http.StatusCreated)
 	res.JSON(&got)
-	if got.Status != "pending" || got.SourceKind != "comment" || got.SourceID != f.commentID || got.TaskID != f.taskID || got.RequesterAgentID != f.requesterID {
+	if got.Status != "pending" || got.SourceKind != "comment" || got.SourceID != f.commentID || got.TaskID != f.taskID {
 		t.Fatalf("proposal binding = %+v", got)
 	}
-	want := map[string]string{"runtime_id": "set", "model": "set", "thinking_level": "clear", "service_tier": "clear", "custom_args": "clear"}
-	if len(got.Changes) != len(want) {
-		t.Fatalf("changes = %+v, want %v", got.Changes, want)
+	want := map[string]any{"runtime_id": f.claudeRuntime, "model": "claude-sonnet-5-5", "thinking_level": "", "service_tier": "", "custom_args": []any{}}
+	if changes := proposalChanges(t, got); !reflect.DeepEqual(changes, want) {
+		t.Fatalf("changes = %v, want %v", changes, want)
 	}
-	for _, c := range got.Changes {
-		if want[c.Field] != c.Action {
-			t.Fatalf("change %s action = %q, want %q", c.Field, c.Action, want[c.Field])
-		}
-	}
-	if body := res.Text(); strings.Contains(body, "abcdefgh12345") || !strings.Contains(body, `--token=****`) || strings.Contains(body, "before_hash") {
-		t.Fatalf("response leaks a credential or the server hash: %s", body)
+	if body := res.Text(); strings.Contains(body, "abcdefgh12345") || strings.Contains(body, "before_hash") || strings.Contains(body, "gpt-5.5") {
+		t.Fatalf("response echoes current settings or the server hash: %s", body)
 	}
 	if after := f.settings(t); after != before {
 		t.Fatalf("proposal changed settings or runs:\nbefore %s\nafter  %s", before, after)
 	}
-	if n := dbfx.Count(t, `SELECT count(*) FROM agent_config_proposal WHERE id = $1 AND before_hash <> '' AND status = 'pending'`, got.ID); n != 1 {
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_config_proposal WHERE id = $1 AND requester_agent_id = $2 AND length(before_hash) = 64`, got.ID, f.requesterID); n != 1 {
 		t.Fatalf("stored proposals = %d, want 1", n)
 	}
 }
 
-// Omitting custom_args on a runtime move keeps them and says so; [] clears.
-func TestAgentConfigProposal_RuntimeMoveShowsRetainedArgs(t *testing.T) {
+func proposalChanges(t *testing.T, got AgentConfigProposalResponse) map[string]any {
+	t.Helper()
+	var changes map[string]any
+	if err := json.Unmarshal(got.Changes, &changes); err != nil {
+		t.Fatalf("changes %s: %v", got.Changes, err)
+	}
+	return changes
+}
+
+// Omitting custom_args on a runtime move keeps them, unlike [] above, and the
+// kept arguments are validated against the new runtime.
+func TestAgentConfigProposal_OmittedFieldsAreKept(t *testing.T) {
 	f := newProposalFixture(t)
 	var got AgentConfigProposalResponse
 	testutil.Call(t, testHandler.CreateAgentConfigProposal, f.request(`{"runtime_id":"`+f.codexRuntime2+`","reason":"move to the second host"}`)).Want(http.StatusCreated).JSON(&got)
-	last := got.Changes[len(got.Changes)-1]
-	if len(got.Changes) != 2 || last.Field != "custom_args" || last.Action != "retain" {
-		t.Fatalf("changes = %+v, want runtime_id set and custom_args retain", got.Changes)
+	if changes := proposalChanges(t, got); !reflect.DeepEqual(changes, map[string]any{"runtime_id": f.codexRuntime2}) {
+		t.Fatalf("changes = %v, want only runtime_id", changes)
 	}
+	dbfx.Exec(t, `UPDATE agent SET custom_args = '["--listen", "stdio://"]'::jsonb WHERE id = $1`, f.targetID)
+	testutil.Call(t, testHandler.CreateAgentConfigProposal, f.request(`{"runtime_id":"`+f.codexRuntime2+`","reason":"move again"}`)).Want(http.StatusBadRequest)
 }
 
 func TestAgentConfigProposal_DeduplicatesByRequestKey(t *testing.T) {

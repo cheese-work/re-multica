@@ -20,11 +20,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-const maxAgentConfigProposalReason = 500
-
-// proposedAgentConfig holds the fields an agent run may propose. A nil field
-// keeps the current value. For model, thinking_level and service_tier "" clears
-// the value; for custom_args [] clears the list.
+// proposedAgentConfig: a nil field keeps the current value; "" clears model,
+// thinking_level and service_tier, and [] clears custom_args.
 type proposedAgentConfig struct {
 	RuntimeID     *string   `json:"runtime_id,omitempty"`
 	Model         *string   `json:"model,omitempty"`
@@ -39,30 +36,19 @@ type agentConfigProposalRequest struct {
 	RequestKey string `json:"request_key"`
 }
 
-type AgentConfigProposalChange struct {
-	Field  string `json:"field"`
-	Action string `json:"action"` // set, clear or retain
-	Before any    `json:"before"`
-	After  any    `json:"after"`
-}
-
+// AgentConfigProposalResponse returns the stored change set: an omitted field
+// keeps its value, "" or [] clears it. Current values are not echoed.
 type AgentConfigProposalResponse struct {
-	ID               string                      `json:"id"`
-	Status           string                      `json:"status"`
-	TargetAgentID    string                      `json:"target_agent_id"`
-	RequesterAgentID string                      `json:"requester_agent_id"`
-	TaskID           string                      `json:"task_id"`
-	SourceKind       string                      `json:"source_kind"`
-	SourceID         string                      `json:"source_id"`
-	Reason           string                      `json:"reason"`
-	Changes          []AgentConfigProposalChange `json:"changes"`
-	CreatedAt        string                      `json:"created_at"`
+	ID         string          `json:"id"`
+	Status     string          `json:"status"`
+	TaskID     string          `json:"task_id"`
+	SourceKind string          `json:"source_kind"`
+	SourceID   string          `json:"source_id"`
+	Changes    json.RawMessage `json:"changes"`
 }
 
-// CreateAgentConfigProposal records an agent run's request to change an
-// agent's runtime settings, bound to the comment or chat message that started
-// the run. It never changes the agent or starts a run; applying a proposal is
-// a separate human decision.
+// CreateAgentConfigProposal records a running task's proposed agent settings
+// change. It never changes the agent or starts a run; a person decides later.
 func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Actor-Source") != "task_token" {
 		writeError(w, http.StatusForbidden, "only an agent run can propose agent changes")
@@ -119,16 +105,11 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "failed to save proposal")
 		return
 	}
-	writeJSON(w, code, AgentConfigProposalResponse{
-		ID: uuidToString(row.ID), Status: row.Status, TargetAgentID: uuidToString(row.TargetAgentID),
-		RequesterAgentID: uuidToString(row.RequesterAgentID), TaskID: uuidToString(row.TaskID),
-		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Reason: row.Reason,
-		Changes: agentConfigProposalDiff(target, storedArgs, req.proposedAgentConfig), CreatedAt: timestampToString(row.CreatedAt),
-	})
+	writeJSON(w, code, AgentConfigProposalResponse{ID: uuidToString(row.ID), Status: row.Status, TaskID: uuidToString(row.TaskID),
+		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes})
 }
 
-// decodeAgentConfigProposal accepts one JSON object with exact, unique field
-// names and no null values, so every proposal means exactly one thing.
+// decodeAgentConfigProposal accepts exact, unique, non-null field names only.
 func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, error) {
 	var req agentConfigProposalRequest
 	allowed := map[string]bool{"runtime_id": true, "model": true, "thinking_level": true, "service_tier": true, "custom_args": true, "reason": true, "request_key": true}
@@ -139,12 +120,9 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 	fields := map[string]json.RawMessage{}
 	for dec.More() {
 		tok, err := dec.Token()
-		if err != nil {
-			return req, errors.New("invalid request body")
-		}
 		key, _ := tok.(string)
 		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
+		if err != nil || dec.Decode(&value) != nil {
 			return req, errors.New("invalid request body")
 		}
 		switch {
@@ -157,11 +135,8 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 		}
 		fields[key] = value
 	}
-	if _, err := dec.Token(); err != nil {
-		return req, errors.New("invalid request body")
-	}
 	normalized, _ := json.Marshal(fields)
-	if err := json.Unmarshal(normalized, &req); err != nil {
+	if _, err := dec.Token(); err != nil || json.Unmarshal(normalized, &req) != nil {
 		return req, errors.New("invalid request body")
 	}
 	c := req.proposedAgentConfig
@@ -169,8 +144,8 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 	switch {
 	case c.RuntimeID == nil && c.Model == nil && c.ThinkingLevel == nil && c.ServiceTier == nil && c.CustomArgs == nil:
 		return req, errors.New("propose at least one of runtime_id, model, thinking_level, service_tier or custom_args")
-	case req.Reason == "" || utf8.RuneCountInString(req.Reason) > maxAgentConfigProposalReason:
-		return req, fmt.Errorf("reason is required and must be %d characters or fewer", maxAgentConfigProposalReason)
+	case req.Reason == "" || utf8.RuneCountInString(req.Reason) > 500:
+		return req, errors.New("reason is required and must be 500 characters or fewer")
 	case len(req.RequestKey) > 128:
 		return req, errors.New("request_key must be 128 characters or fewer")
 	}
@@ -185,15 +160,11 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 	return req, nil
 }
 
-// agentConfigProposalSource binds the proposal to the active run and to the
-// comment or chat message that started it, all read from server records.
+// agentConfigProposalSource reads the active run and its source from server records.
 func (h *Handler) agentConfigProposalSource(r *http.Request, workspaceID pgtype.UUID) (db.AgentTaskQueue, string, pgtype.UUID, int, string) {
 	ctx := r.Context()
 	none := pgtype.UUID{}
-	taskID, err := util.ParseUUID(r.Header.Get("X-Task-ID"))
-	if err != nil {
-		return db.AgentTaskQueue{}, "", none, http.StatusForbidden, "only an agent run can propose agent changes"
-	}
+	taskID, _ := util.ParseUUID(r.Header.Get("X-Task-ID")) // an invalid ID matches no task
 	task, err := h.Queries.GetAgentTask(ctx, taskID)
 	if err != nil || uuidToString(task.AgentID) != r.Header.Get("X-Agent-ID") {
 		return task, "", none, http.StatusForbidden, "only an agent run can propose agent changes"
@@ -225,9 +196,8 @@ func (h *Handler) agentConfigProposalSource(r *http.Request, workspaceID pgtype.
 	return task, "", none, http.StatusConflict, "this run has no source comment or chat message to attach a proposal to"
 }
 
-// validateAgentConfigProposal checks the configuration the agent would have if
-// the proposal were applied, so a stale or incompatible carried-over value is
-// refused now rather than at approval.
+// validateAgentConfigProposal checks the configuration the agent would end up
+// with, so an incompatible carried-over value is refused now.
 func (h *Handler) validateAgentConfigProposal(r *http.Request, existing db.Agent, c proposedAgentConfig) (int, string) {
 	runtimeID, moved := existing.RuntimeID, c.RuntimeID != nil
 	var provider string
@@ -253,12 +223,11 @@ func (h *Handler) validateAgentConfigProposal(r *http.Request, existing db.Agent
 		return http.StatusBadRequest, "proposals are not supported for this runtime"
 	}
 	if c.CustomArgs != nil || moved {
-		args := []string{}
+		args, err := h.agentCustomArgs(existing)
 		if c.CustomArgs != nil {
-			args = *c.CustomArgs
-		} else if stored, err := h.agentCustomArgs(existing); err == nil {
-			args = stored
-		} else {
+			args, err = *c.CustomArgs, nil
+		}
+		if err != nil {
 			return http.StatusInternalServerError, "failed to read existing custom_args"
 		}
 		if err := agent.ValidateCustomArgs(provider, args); err != nil {
@@ -294,36 +263,4 @@ func proposedText(current pgtype.Text, proposed *string) string {
 		return *proposed
 	}
 	return current.String
-}
-
-// agentConfigProposalDiff lists every proposed field with its current value.
-// Arguments are masked on both sides, and a runtime move shows the arguments
-// it keeps.
-func agentConfigProposalDiff(existing db.Agent, storedArgs []string, c proposedAgentConfig) []AgentConfigProposalChange {
-	out := []AgentConfigProposalChange{}
-	text := func(field, before string, after *string) {
-		if after == nil {
-			return
-		}
-		action := "set"
-		if *after == "" {
-			action = "clear"
-		}
-		out = append(out, AgentConfigProposalChange{Field: field, Action: action, Before: before, After: *after})
-	}
-	text("runtime_id", uuidToString(existing.RuntimeID), c.RuntimeID)
-	text("model", existing.Model.String, c.Model)
-	text("thinking_level", existing.ThinkingLevel.String, c.ThinkingLevel)
-	text("service_tier", existing.ServiceTier.String, c.ServiceTier)
-	before, _ := agentsecret.MaskArgs(storedArgs)
-	if c.CustomArgs != nil {
-		action := "set"
-		if len(*c.CustomArgs) == 0 {
-			action = "clear"
-		}
-		out = append(out, AgentConfigProposalChange{Field: "custom_args", Action: action, Before: before, After: *c.CustomArgs})
-	} else if c.RuntimeID != nil {
-		out = append(out, AgentConfigProposalChange{Field: "custom_args", Action: "retain", Before: before, After: before})
-	}
-	return out
 }

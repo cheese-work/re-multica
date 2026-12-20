@@ -34,8 +34,6 @@ type CreateAgentConfigProposalParams struct {
 	BeforeHash       string      `json:"before_hash"`
 }
 
-// A repeated request key within one task inserts nothing; the caller then
-// reads the existing row and compares input digests.
 func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgentConfigProposalParams) (AgentConfigProposal, error) {
 	row := q.db.QueryRow(ctx, createAgentConfigProposal,
 		arg.WorkspaceID,

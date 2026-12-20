@@ -2861,8 +2861,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Route("/{id}", func(r chi.Router) {
 					r.Get("/", h.GetAgent)
 					r.Put("/", h.UpdateAgent)
-					// An agent run records a proposed settings change for a person to
-					// decide; nothing on the agent changes here (FORK-FEATURES S14).
 					r.Post("/config-proposals", h.CreateAgentConfigProposal)
 					r.Get("/apps", h.ListAgentApps)
 					r.With(handler.RequireHumanActor).Put("/apps", h.UpdateAgentApps)
