@@ -1,9 +1,4 @@
-import { readFile } from "node:fs/promises";
 import { Container, Eyebrow, focusRing } from "../site/primitives";
-
-// Written at build time by scripts/fork-changelog.mjs (see the web `build`
-// script). Absent when the build had no git history, e.g. a Docker context.
-export const FORK_CHANGELOG_FILE = ".generated/fork-changelog.json";
 
 type Entry = {
   sha: string;
@@ -20,21 +15,28 @@ type Entry = {
 export type ForkChangelogData = {
   schema: 1;
   repository: string;
+  issue_url: string | null;
   head: { sha: string; version: string } | null;
   counts: { upstream: number; fork: number };
   entries: Entry[];
 };
 
-export async function readForkChangelog(file: string): Promise<ForkChangelogData | null> {
+/** Parses the changelog next.config inlined as FORK_CHANGELOG at build time. */
+export function parseForkChangelog(text: string | undefined): ForkChangelogData | null {
   try {
-    const data = JSON.parse(await readFile(file, "utf8"));
+    const data = JSON.parse(text ?? "");
     return data?.schema === 1 && Array.isArray(data.entries) ? (data as ForkChangelogData) : null;
   } catch {
     return null;
   }
 }
 
-function EntryList({ label, entries }: { label: string; entries: Entry[] }) {
+/** The build's fork version and commit, as next.config inlined FORK_BUILD. */
+export function BuildStamp({ value }: { value: string | undefined }) {
+  return value ? <span className="tabular-nums">{value}</span> : null;
+}
+
+function EntryList({ label, entries, issueUrl }: { label: string; entries: Entry[]; issueUrl: string | null }) {
   const heading = `${label} (${entries.length})`;
   const id = `fork-${label.toLowerCase().replace(/\s+/g, "-")}`;
   return (
@@ -47,6 +49,15 @@ function EntryList({ label, entries }: { label: string; entries: Entry[] }) {
             <a href={e.url} className={`min-w-0 flex-1 text-site-body text-site-ink hover:underline ${focusRing}`}>
               {e.title}
             </a>
+            {issueUrl && e.issues.length > 0 && (
+              <span className="flex shrink-0 gap-2 text-site-small">
+                {e.issues.map((key) => (
+                  <a key={key} href={issueUrl.replace("{key}", key)} className={`text-site-muted hover:text-site-ink ${focusRing}`}>
+                    {key}
+                  </a>
+                ))}
+              </span>
+            )}
             <span className="shrink-0 text-site-small tabular-nums text-site-muted">
               {`${e.pr ? `#${e.pr}` : e.sha.slice(0, 7)} · ${e.stats.files} ${e.stats.files === 1 ? "file" : "files"} · +${e.stats.insertions} −${e.stats.deletions}`}
             </span>
@@ -71,8 +82,8 @@ export function ForkChangelog({ log }: { log: ForkChangelogData | null }) {
                 {`${log.head.version} · ${log.head.sha.slice(0, 7)}`}
               </span>
             </p>
-            <EntryList label="Fork Delta" entries={log.entries.filter((e) => e.kind === "fork")} />
-            <EntryList label="Upstream Sync" entries={log.entries.filter((e) => e.kind === "upstream")} />
+            <EntryList label="Fork Delta" issueUrl={log.issue_url} entries={log.entries.filter((e) => e.kind === "fork")} />
+            <EntryList label="Upstream Sync" issueUrl={log.issue_url} entries={log.entries.filter((e) => e.kind === "upstream")} />
           </>
         ) : (
           <p className="mt-3 text-site-body text-site-muted">No fork changelog was generated for this build.</p>

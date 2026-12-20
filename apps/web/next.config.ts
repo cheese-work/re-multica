@@ -8,6 +8,7 @@ import {
   resolveRemoteApiUrl,
 } from "./config/runtime-urls";
 import { createMDX } from "fumadocs-mdx/next";
+import { forkBuildEnv } from "./config/fork-build";
 
 // Load root .env so local next.config.ts rewrites see REMOTE_API_URL / DOCS_URL.
 // Production requests use proxy.ts runtime rewrites, which read process.env
@@ -43,6 +44,8 @@ const nextConfig: NextConfig = {
   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
   // lives in the root AGENTS.md.
   agentRules: false,
+  // Fork changelog and build stamp, inlined so the runtime needs no file.
+  env: forkBuildEnv(resolve(__dirname, ".generated/fork-changelog.json")),
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ee"],
   experimental: {
     // Workspace pages are client components over TanStack Query, so a route's
