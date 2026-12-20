@@ -289,6 +289,38 @@ func (q *Queries) MoveIssueFromPullRequests(ctx context.Context, arg MoveIssueFr
 	return i, err
 }
 
+const refreshGitHubPullRequestCloseIntent = `-- name: RefreshGitHubPullRequestCloseIntent :exec
+UPDATE issue_pull_request AS ipr
+SET close_intent = i.number = ANY($1::int[])
+FROM issue AS i
+WHERE ipr.pull_request_id = $2
+  AND i.id = ipr.issue_id
+  AND i.workspace_id = $3
+  AND ipr.close_intent IS DISTINCT FROM (i.number = ANY($1::int[]))
+  AND (i.number = ANY($1::int[]) OR NOT $4::boolean)
+`
+
+type RefreshGitHubPullRequestCloseIntentParams struct {
+	ClosingNumbers []int32     `json:"closing_numbers"`
+	PullRequestID  pgtype.UUID `json:"pull_request_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	KeepClosing    bool        `json:"keep_closing"`
+}
+
+// With automatic linking off, keeps close_intent on the PR's existing links in
+// step with its text: true where the PR closes the linked issue's number,
+// false otherwise. With keep_closing, intent is only raised, never cleared.
+// No link is added or removed. Runs in the PR upsert's transaction.
+func (q *Queries) RefreshGitHubPullRequestCloseIntent(ctx context.Context, arg RefreshGitHubPullRequestCloseIntentParams) error {
+	_, err := q.db.Exec(ctx, refreshGitHubPullRequestCloseIntent,
+		arg.ClosingNumbers,
+		arg.PullRequestID,
+		arg.WorkspaceID,
+		arg.KeepClosing,
+	)
+	return err
+}
+
 const setIssuePRAutoCompleteDisabled = `-- name: SetIssuePRAutoCompleteDisabled :exec
 INSERT INTO issue_pr_automation (
     issue_id, workspace_id, auto_complete_disabled, updated_by_type, updated_by_id

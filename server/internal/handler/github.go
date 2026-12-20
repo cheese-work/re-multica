@@ -1976,7 +1976,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	}); err == nil {
 		prevState = prev.State
 	}
-	pr, err := h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+	pr, err := h.upsertGitHubPullRequest(ctx, wsID, p, linkPolicy, db.UpsertGitHubPullRequestParams{
 		WorkspaceID:         wsID,
 		InstallationID:      installationID,
 		RepoOwner:           p.Repository.Owner.Login,
@@ -2066,6 +2066,72 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 		"pull_request":     resp,
 		"linked_issue_ids": linkedIssueIDs,
 	})
+}
+
+// upsertGitHubPullRequest writes the mirrored PR row exactly once. In a
+// workspace with GitHub on and automatic linking off it also refreshes
+// close_intent on the PR's existing links from this delivery's text, in the
+// upsert's transaction while it holds the PR row lock, so the delivery that
+// wins the row also sets the intent, even when two share a second (RC-227).
+// The refresh runs in a savepoint: a failure rolls back only the refresh and
+// the row is still committed, never written a second time.
+func (h *Handler) upsertGitHubPullRequest(ctx context.Context, wsID pgtype.UUID, p *ghPullRequestPayload, policy prLinkPolicy, params db.UpsertGitHubPullRequestParams) (db.GithubPullRequest, error) {
+	ws, err := h.Queries.GetWorkspace(ctx, wsID)
+	if err != nil || !githubFeaturesEnabled(ws) {
+		return h.Queries.UpsertGitHubPullRequest(ctx, params)
+	}
+	if autoLink, err := autoLinkPRsEnabledForWorkspace(ws); err != nil || autoLink {
+		return h.Queries.UpsertGitHubPullRequest(ctx, params)
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		slog.Warn("pr link: close intent refresh skipped", "err", err)
+		return h.Queries.UpsertGitHubPullRequest(ctx, params)
+	}
+	defer tx.Rollback(ctx)
+	pr, err := h.Queries.WithTx(tx).UpsertGitHubPullRequest(ctx, params)
+	if err != nil {
+		return pr, err
+	}
+	closing := []int32{}
+	prefix := issuePrefixForWorkspace(ws)
+	for _, id := range extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body) {
+		if n, ok := issueNumberForPrefix(id, prefix); ok {
+			closing = append(closing, n)
+		}
+	}
+	// After a failed read, here or in the delivery's link policy, intent is
+	// only raised: confirmed closing references block, the rest stay as they
+	// were until a later delivery refreshes them.
+	if policy.indeterminate || !h.refreshCloseIntent(ctx, tx, ws.ID, pr.ID, closing, false) {
+		h.refreshCloseIntent(ctx, tx, ws.ID, pr.ID, closing, true)
+	}
+	return pr, tx.Commit(ctx)
+}
+
+// refreshCloseIntent runs one intent refresh in a savepoint on tx's
+// connection and reports whether it applied.
+func (h *Handler) refreshCloseIntent(ctx context.Context, tx pgx.Tx, wsID, prID pgtype.UUID, closing []int32, keepClosing bool) bool {
+	sp, err := tx.Begin(ctx)
+	if err == nil {
+		err = h.Queries.WithTx(sp).RefreshGitHubPullRequestCloseIntent(ctx, db.RefreshGitHubPullRequestCloseIntentParams{
+			ClosingNumbers: closing,
+			PullRequestID:  prID,
+			WorkspaceID:    wsID,
+			KeepClosing:    keepClosing,
+		})
+		if err == nil {
+			err = sp.Commit(ctx)
+		}
+		if err != nil {
+			sp.Rollback(ctx)
+		}
+	}
+	if err != nil {
+		slog.Warn("pr link: close intent refresh failed", "err", err, "keep_closing", keepClosing)
+		return false
+	}
+	return true
 }
 
 // prAutoLinkInput is what reconcileAutoLinks needs from one provider.

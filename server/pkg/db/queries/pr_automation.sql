@@ -126,3 +126,17 @@ UPDATE issue_vcs_pull_request
 SET close_intent = issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[])
 WHERE pull_request_id = sqlc.arg('pull_request_id')
   AND close_intent IS DISTINCT FROM (issue_id = ANY(sqlc.arg('closing_issue_ids')::uuid[]));
+
+-- name: RefreshGitHubPullRequestCloseIntent :exec
+-- With automatic linking off, keeps close_intent on the PR's existing links in
+-- step with its text: true where the PR closes the linked issue's number,
+-- false otherwise. With keep_closing, intent is only raised, never cleared.
+-- No link is added or removed. Runs in the PR upsert's transaction.
+UPDATE issue_pull_request AS ipr
+SET close_intent = i.number = ANY(sqlc.arg('closing_numbers')::int[])
+FROM issue AS i
+WHERE ipr.pull_request_id = sqlc.arg('pull_request_id')
+  AND i.id = ipr.issue_id
+  AND i.workspace_id = sqlc.arg('workspace_id')
+  AND ipr.close_intent IS DISTINCT FROM (i.number = ANY(sqlc.arg('closing_numbers')::int[]))
+  AND (i.number = ANY(sqlc.arg('closing_numbers')::int[]) OR NOT sqlc.arg('keep_closing')::boolean);
