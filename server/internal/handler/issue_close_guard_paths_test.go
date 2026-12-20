@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -50,10 +51,49 @@ func (f faultDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.Co
 	return f.DBTX.Exec(ctx, sql, args...)
 }
 
-// handlerWithFault is the test handler whose queries fail as faultDBTX.
+// handlerWithFault is the test handler whose queries fail as faultDBTX, in
+// and outside transactions.
 func handlerWithFault(fail func(sql string, args []any) bool) *Handler {
+	return handlerWrapping(func(d db.DBTX) db.DBTX { return faultDBTX{DBTX: d, fail: fail} })
+}
+
+// wrappedTx sends a transaction's statements through d.
+type wrappedTx struct {
+	pgx.Tx
+	d db.DBTX
+}
+
+func (w wrappedTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return w.d.Exec(ctx, sql, args...)
+}
+
+func (w wrappedTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return w.d.Query(ctx, sql, args...)
+}
+
+func (w wrappedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	return w.d.QueryRow(ctx, sql, args...)
+}
+
+type wrappingTxStarter struct {
+	base txStarter
+	wrap func(db.DBTX) db.DBTX
+}
+
+func (s wrappingTxStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.base.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return wrappedTx{Tx: tx, d: s.wrap(tx)}, nil
+}
+
+// handlerWrapping is the test handler with every statement, in and outside
+// transactions, sent through wrap.
+func handlerWrapping(wrap func(db.DBTX) db.DBTX) *Handler {
 	h := *testHandler
-	h.Queries = db.New(faultDBTX{DBTX: testPool, fail: fail})
+	h.Queries = db.New(wrap(testPool))
+	h.TxStarter = wrappingTxStarter{base: testHandler.TxStarter, wrap: wrap}
 	return &h
 }
 
@@ -312,13 +352,15 @@ func TestCloseGuard_AutoLinkOffOlderEditCannotClearNewerIntent(t *testing.T) {
 	setAutoLinkOffForTest(t, "github_auto_link_prs_enabled")
 
 	upserted := false
-	paused := *testHandler
-	paused.Queries = db.New(pauseAfterUpsertDBTX{DBTX: testPool, upserted: &upserted, once: &sync.Once{}, pause: func() {
-		fireCloseGuardPR(t, inst, 1, "Fixes "+issue.Identifier, "", "open", "main")
-	}})
+	once := &sync.Once{}
+	paused := handlerWrapping(func(d db.DBTX) db.DBTX {
+		return pauseAfterUpsertDBTX{DBTX: d, upserted: &upserted, once: once, pause: func() {
+			fireCloseGuardPR(t, inst, 1, "Fixes "+issue.Identifier, "", "open", "main")
+		}}
+	})
 	// The removal is delivered first, pauses after its PR write, and resumes
 	// once the newer closing edit has been applied.
-	fireCloseGuardPRVia(t, &paused, inst, 1, issue.Identifier+" filters", "", "open", "main")
+	fireCloseGuardPRVia(t, paused, inst, 1, issue.Identifier+" filters", "", "open", "main")
 	if !upserted {
 		t.Fatalf("the older edit never reached its PR write")
 	}
@@ -390,10 +432,12 @@ func TestCloseGuard_AutoLinkOffSameSecondEditsFollowNewer(t *testing.T) {
 			second := time.Now().UTC().Add(time.Hour).Truncate(time.Second).Format(time.RFC3339)
 
 			upserted := false
-			paused := *testHandler
-			paused.Queries = db.New(pauseAfterUpsertDBTX{DBTX: testPool, upserted: &upserted, once: &sync.Once{}, pause: func() {
-				testutil.Call(t, testHandler.HandleGitHubWebhook, closeGuardPRRequest(inst, 1, c.newer.title, c.newer.body, "open", "main", second)).Want(http.StatusAccepted)
-			}})
+			once := &sync.Once{}
+			paused := handlerWrapping(func(d db.DBTX) db.DBTX {
+				return pauseAfterUpsertDBTX{DBTX: d, upserted: &upserted, once: once, pause: func() {
+					testutil.Call(t, testHandler.HandleGitHubWebhook, closeGuardPRRequest(inst, 1, c.newer.title, c.newer.body, "open", "main", second)).Want(http.StatusAccepted)
+				}}
+			})
 			testutil.Call(t, paused.HandleGitHubWebhook, closeGuardPRRequest(inst, 1, c.older.title, c.older.body, "open", "main", second)).Want(http.StatusAccepted)
 			if !upserted {
 				t.Fatalf("the older edit never reached its PR write")
@@ -405,6 +449,73 @@ func TestCloseGuard_AutoLinkOffSameSecondEditsFollowNewer(t *testing.T) {
 			}
 			if n := linkedPRCountForTest(t, issue.ID); n != 1 {
 				t.Fatalf("links = %d, want 1", n)
+			}
+			wantPR1Blocks(t, issue.ID, c.blocks)
+		})
+	}
+}
+
+// beforeRefreshDBTX runs pause once, just before the close intent refresh:
+// inside the older delivery's transaction, after its PR write.
+type beforeRefreshDBTX struct {
+	db.DBTX
+	once  *sync.Once
+	pause func()
+}
+
+func (b beforeRefreshDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if isQuery(sql, "RefreshGitHubPullRequestCloseIntent") {
+		b.once.Do(b.pause)
+	}
+	return b.DBTX.Exec(ctx, sql, args...)
+}
+
+// The same race with both deliveries running at once: the newer edit arrives
+// while the older one is between its PR write and its intent refresh. It
+// waits for the older transaction, then wins both the row and the intent.
+func TestCloseGuard_AutoLinkOffSameSecondEditsSerialize(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	t.Setenv("GITHUB_WEBHOOK_SECRET", closeGuardSecret)
+	for i, tc := range sameSecondCases("ID") {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := int64(8797130 + i)
+			issue := prAutoCompleteTestIssue(t, "concurrent same-second edit "+tc.name, inst)
+			c := sameSecondCases(issue.Identifier)[i]
+			fireCloseGuardPR(t, inst, 1, c.setup.title, c.setup.body, "open", "main")
+			setAutoLinkOffForTest(t, "github_auto_link_prs_enabled")
+			second := time.Now().UTC().Add(time.Hour).Truncate(time.Second).Format(time.RFC3339)
+
+			newer := make(chan int, 1)
+			blocked := false
+			once := &sync.Once{}
+			older := handlerWrapping(func(d db.DBTX) db.DBTX {
+				return beforeRefreshDBTX{DBTX: d, once: once, pause: func() {
+					go func() {
+						w := httptest.NewRecorder()
+						testHandler.HandleGitHubWebhook(w, closeGuardPRRequest(inst, 1, c.newer.title, c.newer.body, "open", "main", second))
+						newer <- w.Code
+					}()
+					for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && !blocked; time.Sleep(20 * time.Millisecond) {
+						var n int
+						testPool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+							WHERE wait_event_type = 'Lock' AND query LIKE '%name: UpsertGitHubPullRequest%' AND query NOT LIKE '%pg_stat_activity%'`).Scan(&n)
+						blocked = n > 0
+					}
+				}}
+			})
+			testutil.Call(t, older.HandleGitHubWebhook, closeGuardPRRequest(inst, 1, c.older.title, c.older.body, "open", "main", second)).Want(http.StatusAccepted)
+			if code := <-newer; code != http.StatusAccepted {
+				t.Fatalf("newer delivery: %d", code)
+			}
+			if !blocked {
+				t.Fatalf("the newer PR write never waited on the older delivery")
+			}
+			var title string
+			dbfx.QueryRow(t, `SELECT title FROM github_pull_request WHERE workspace_id = $1 AND pr_number = 1`, testWorkspaceID).Scan(&title)
+			if title != c.newer.title {
+				t.Fatalf("stored title = %q, want the newer edit's %q", title, c.newer.title)
 			}
 			wantPR1Blocks(t, issue.ID, c.blocks)
 		})

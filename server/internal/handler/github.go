@@ -1986,7 +1986,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	}); err == nil {
 		prevState = prev.State
 	}
-	pr, err := h.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+	pr, err := h.upsertPullRequest(ctx, wsID, extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body), linkPolicy, db.UpsertGitHubPullRequestParams{
 		WorkspaceID:         wsID,
 		InstallationID:      installationID,
 		RepoOwner:           p.Repository.Owner.Login,
@@ -2050,8 +2050,6 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 					return h.Queries.ListAutoLinkedIssueIDsForPullRequest(ctx, pr.ID)
 				},
 			})
-		} else {
-			h.refreshCloseIntent(ctx, ws, pr, extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body), linkPolicy)
 		}
 		// A merge is a PR event for every issue this PR is linked to, manual
 		// links included.
@@ -2080,15 +2078,44 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 	})
 }
 
+// upsertPullRequest writes the mirrored PR row. In a workspace with GitHub on
+// and auto-linking off it also refreshes close_intent from this delivery's
+// text in the same transaction, while the upsert holds the PR row's lock, so
+// the edit that wins the row always sets the intent, even when two edits share
+// GitHub's one-second updated_at. Other workspaces write the row as before.
+func (h *Handler) upsertPullRequest(ctx context.Context, wsID pgtype.UUID, closing []string, policy prLinkPolicy, params db.UpsertGitHubPullRequestParams) (db.GithubPullRequest, error) {
+	ws, err := h.Queries.GetWorkspace(ctx, wsID)
+	autoLink, _ := autoLinkPRsEnabledForWorkspace(ws)
+	if err != nil || !githubFeaturesEnabled(ws) || policy.indeterminate || autoLink {
+		return h.Queries.UpsertGitHubPullRequest(ctx, params)
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		slog.Warn("pr link: close intent refresh skipped", "err", err)
+		return h.Queries.UpsertGitHubPullRequest(ctx, params)
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	pr, err := qtx.UpsertGitHubPullRequest(ctx, params)
+	if err != nil {
+		return pr, err
+	}
+	if err := refreshCloseIntent(ctx, qtx, ws, pr.ID, closing, policy); err != nil {
+		// The failed statement ended the transaction: write the row alone and
+		// leave every link's intent as it was until the next delivery.
+		slog.Warn("pr link: close intent refresh failed", "err", err)
+		tx.Rollback(ctx)
+		return h.Queries.UpsertGitHubPullRequest(ctx, params)
+	}
+	return pr, tx.Commit(ctx)
+}
+
 // refreshCloseIntent keeps the close guard in step with the PR text when the
 // workspace does not auto-link: the PR's existing links, manual or earlier
 // automatic, block Done exactly when the PR closes their issue. No link is
 // added or dropped. An identifier an auto-linking workspace claims is that
-// workspace's (see prLinkPolicy), so it closes nothing here. The refresh is
-// one statement: when it fails, every link keeps its intent until the next
-// delivery. It applies only while pr is still the stored version, so a
-// delivery that a newer one overtook after its upsert changes nothing.
-func (h *Handler) refreshCloseIntent(ctx context.Context, ws db.Workspace, pr db.GithubPullRequest, closing []string, policy prLinkPolicy) {
+// workspace's (see prLinkPolicy), so it closes nothing here.
+func refreshCloseIntent(ctx context.Context, q *db.Queries, ws db.Workspace, prID pgtype.UUID, closing []string, policy prLinkPolicy) error {
 	numbers := []int32{}
 	prefix := issuePrefixForWorkspace(ws)
 	for _, id := range closing {
@@ -2096,14 +2123,11 @@ func (h *Handler) refreshCloseIntent(ctx context.Context, ws db.Workspace, pr db
 			numbers = append(numbers, n)
 		}
 	}
-	if err := h.Queries.RefreshGitHubPullRequestCloseIntent(ctx, db.RefreshGitHubPullRequestCloseIntentParams{
+	return q.RefreshGitHubPullRequestCloseIntent(ctx, db.RefreshGitHubPullRequestCloseIntentParams{
 		ClosingNumbers: numbers,
-		PullRequestID:  pr.ID,
-		PrUpdatedAt:    pr.PrUpdatedAt,
+		PullRequestID:  prID,
 		WorkspaceID:    ws.ID,
-	}); err != nil {
-		slog.Warn("pr link: close intent refresh failed", "err", err)
-	}
+	})
 }
 
 // prAutoLinkInput is what reconcileAutoLinks needs from one provider.

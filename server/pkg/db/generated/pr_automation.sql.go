@@ -290,41 +290,27 @@ func (q *Queries) MoveIssueFromPullRequests(ctx context.Context, arg MoveIssueFr
 }
 
 const refreshGitHubPullRequestCloseIntent = `-- name: RefreshGitHubPullRequestCloseIntent :exec
-WITH current_pr AS (
-    SELECT pr.id AS pr_id FROM github_pull_request AS pr
-    WHERE pr.id = $3
-      AND pr.pr_updated_at = $4
-    FOR UPDATE
-)
 UPDATE issue_pull_request AS ipr
 SET close_intent = i.number = ANY($1::int[])
-FROM current_pr, issue AS i
-WHERE ipr.pull_request_id = current_pr.pr_id
+FROM issue AS i
+WHERE ipr.pull_request_id = $2
   AND i.id = ipr.issue_id
-  AND i.workspace_id = $2
+  AND i.workspace_id = $3
   AND ipr.close_intent IS DISTINCT FROM (i.number = ANY($1::int[]))
 `
 
 type RefreshGitHubPullRequestCloseIntentParams struct {
-	ClosingNumbers []int32            `json:"closing_numbers"`
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	PullRequestID  pgtype.UUID        `json:"pull_request_id"`
-	PrUpdatedAt    pgtype.Timestamptz `json:"pr_updated_at"`
+	ClosingNumbers []int32     `json:"closing_numbers"`
+	PullRequestID  pgtype.UUID `json:"pull_request_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
 }
 
 // With auto-linking off, follows the PR's current text on the links it already
 // has: close_intent is true where the PR closes the linked issue's number and
-// false otherwise. No link is added or removed, and as one statement a failure
-// changes no link's intent. It applies only while the PR row still holds the
-// version this delivery wrote, and locks that row, so an older delivery that
-// resumes after a newer one changes nothing.
+// false otherwise. No link is added or removed. Runs in the PR upsert's
+// transaction, so the edit that wins the PR row sets the intent.
 func (q *Queries) RefreshGitHubPullRequestCloseIntent(ctx context.Context, arg RefreshGitHubPullRequestCloseIntentParams) error {
-	_, err := q.db.Exec(ctx, refreshGitHubPullRequestCloseIntent,
-		arg.ClosingNumbers,
-		arg.WorkspaceID,
-		arg.PullRequestID,
-		arg.PrUpdatedAt,
-	)
+	_, err := q.db.Exec(ctx, refreshGitHubPullRequestCloseIntent, arg.ClosingNumbers, arg.PullRequestID, arg.WorkspaceID)
 	return err
 }
 
