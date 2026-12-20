@@ -46,6 +46,7 @@ merging or deployment.
 | S5a | Refuse a done-category status while a closing PR is open | delivered | public | #7 |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | delivered | public | #6 |
+| S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 
@@ -106,6 +107,13 @@ merging or deployment.
 - **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
 - **Rollback:** Revert. No schema changes. Mirrored comments stay as ordinary comments, with their `github` source marker unused.
 
+### S8 · Preview same-runtime compute and optional server selections
+
+- **Gap:** The base reads the current agent at claim. It has no per-run preview of a selected compute tier and optional servers. [Upstream #12845](https://github.com/multica-ai/multica/pull/12845) at `9dd095f962` can ignore a disallowed selection.
+- **Reproduce:** Apply the same project removal of server B to agents with A+B and A+B+C. Expect A and A+C respectively, with unchanged base bindings. Reject a stale policy or a foreign selection without returning a default.
+- **Retire when:** The upstream resolver passes the server set, identity, stale selection and ceiling fixtures in `server/internal/runpreset` without this helper.
+- **Rollback:** Revert the preview helper and tests. This change has no storage, dispatch or launcher hooks.
+
 ### S9 · Data-growth guard for issue reads, board and thread rendering
 
 - **Gap:** No upstream test shows that a read path stays flat as a workspace grows. The Playwright performance scenarios need a running server and builds, and the one handler benchmark covers a single facet. An added per-row query, an unvirtualized or blank board, or a thread that mounts every reply passes every default test.
@@ -157,12 +165,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 4 | 10 | 25 | 40.0% | revisit |
-| PRs | Merged PR to this fork | 4 | 10 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 5 | 11 | 26 | 42.3% | revisit |
+| PRs | Merged PR to this fork | 5 | 11 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 4 | 5 | gap | gap | gap |
-| Clusters | Feature area | 2 | 3 | gap | gap | gap |
+| Clusters | Feature area | 3 | 4 | gap | gap | gap |
 
-- **Feature rows:** 10 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 11 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -170,11 +178,10 @@ from the two tables above and requires `gap` for every other group.
 - **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
-- **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
-  areas from the previous fork's ledger plus the fork ledger itself, and none of
-  them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
-  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10) and the fork ledger and its
-  evidence tooling (S0, S9).
+- **Clusters:** The four public areas are collaboration (S6), workflow and GitHub
+  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
+  evidence tooling (S0, S9), and agent execution settings (S8). The previous
+  fork lacks per-area verdicts, so the denominator remains unknown.
 
 ## Evidence reuse
 
