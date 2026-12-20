@@ -451,6 +451,16 @@ func TestStageRejects(t *testing.T) {
 			os.Remove(f.live)
 			os.Symlink(target, f.live)
 		}},
+		{name: "relative live path inside the state directory", before: func(f *fixture) {
+			f.live = filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			os.WriteFile(f.live, []byte(liveBytes), 0o700)
+			cwd, _ := os.Getwd()
+			f.cfg.LiveExecutable, _ = filepath.Rel(cwd, f.live)
+		}},
+		{name: "live link at the staged destination pointing outside", before: func(f *fixture) {
+			f.cfg.LiveExecutable = filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			os.Symlink(f.live, f.cfg.LiveExecutable)
+		}},
 		{name: "wrong probe version", before: func(f *fixture) {
 			f.binary = []byte("#!/bin/sh\necho 'multica 1.2.9 (commit: x)'\n")
 		}},
@@ -526,4 +536,64 @@ func TestStageRejectsUnboundedProbeOutput(t *testing.T) {
 		t.Fatalf("output cap did not stop the probe: took %s", elapsed)
 	}
 	f.assertNothingInstalled()
+}
+
+func TestStageRejectsBadStateBeforeFetching(t *testing.T) {
+	for name, state := range map[string][]byte{
+		"trailing value": []byte(`{} {"Generation":6}`),
+		"malformed":      []byte(`{"Generation":`),
+		"unknown field":  []byte(`{"Generation":6,"Extra":true}`),
+		"oversized":      append([]byte(`{"Generation":6}`), bytes.Repeat([]byte(" "), maxPolicyBytes)...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish()
+			if err := os.WriteFile(filepath.Join(f.cfg.StateDir, stateFileName), state, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
+				t.Fatalf("err = %v, want ErrRejected", err)
+			}
+			if requests, _ := f.counts(); requests != 0 {
+				t.Fatalf("fetched %d times with bad state", requests)
+			}
+			f.assertNothingInstalled()
+		})
+	}
+}
+
+func TestStageKeepsPreexistingDestination(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	dst := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+	if err := os.Mkdir(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
+		t.Fatalf("err = %v, want ErrRejected", err)
+	}
+	if info, err := os.Stat(dst); err != nil || !info.IsDir() {
+		t.Fatalf("pre-existing destination was removed or replaced: %v", err)
+	}
+}
+
+func TestProbeRejectsStagedFileChangedBeforeExecution(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	if err := checkConfig(&f.cfg); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(filepath.Dir(f.cfg.StateDir), "executed")
+	staged := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+	changed := "#!/bin/sh\ntouch '" + marker + "'\necho 'multica 1.3.0'\n"
+	if err := os.WriteFile(staged, []byte(changed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := f.p // its BinarySHA256 names the approved bytes, not the changed file
+	if err := probe(context.Background(), f.cfg, staged, &p); !errors.Is(err, ErrRejected) {
+		t.Fatalf("err = %v, want ErrRejected", err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("changed staged file was executed: %v", err)
+	}
 }
