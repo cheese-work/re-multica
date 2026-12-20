@@ -97,12 +97,15 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 	}
 	do(func() error { return checkConfig(&cfg) })
 	do(func() error {
+		var data []byte
 		f, e := os.OpenFile(filepath.Join(cfg.StateDir, stateFileName), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if e == nil {
+		if errors.Is(e, os.ErrNotExist) {
+			return nil
+		} else if e == nil {
 			defer f.Close()
-			e = json.NewDecoder(io.LimitReader(f, maxPolicyBytes)).Decode(&st)
+			data, e = io.ReadAll(io.LimitReader(f, maxPolicyBytes+1))
 		}
-		return failIf(e != nil && !errors.Is(e, os.ErrNotExist), "unreadable or linked channel state: %v", e)
+		return failIf(e != nil || len(data) > maxPolicyBytes || decodeStrict(data, &st) != nil, "unreadable, linked, oversized or malformed channel state: %v", e)
 	})
 	do(func() (e error) { raw, e = fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes); return })
 	do(func() (e error) { p, e = verifyPolicy(cfg, &st, raw); return })
@@ -134,12 +137,12 @@ func checkConfig(cfg *Config) error {
 	var sst, lst syscall.Stat_t
 	statErr := errors.Join(rerr, lerr, syscall.Stat(state, &sst), syscall.Stat(filepath.Dir(live), &lst))
 	return errors.Join(
-		failIf(!isHTTPS(cfg.PolicyURL), "policy URL must be HTTPS without credentials"),
-		failIf(!isHTTPS(cfg.ArtifactOrigin) || strings.Contains(strings.TrimPrefix(cfg.ArtifactOrigin, "https://"), "/"), "artifact origin must be https://host[:port]"),
-		failIf(cfg.Channel == "", "a channel is required"),
+		failIf(!isHTTPS(cfg.PolicyURL) || !isHTTPS(cfg.ArtifactOrigin) || strings.Contains(strings.TrimPrefix(cfg.ArtifactOrigin, "https://"), "/") || cfg.Channel == "",
+			"policy URL must be HTTPS, artifact origin https://host[:port], and a channel is required"),
 		failIf(statErr != nil || resolved != state || cfg.StateDir != state || !filepath.IsAbs(state), "state directory must exist as a clean absolute path without links: %v", statErr),
 		failIf(sst.Mode&syscall.S_IFMT != syscall.S_IFDIR || sst.Mode&0o077 != 0 || int(sst.Uid) != os.Getuid(), "state directory must be private and owned by this user"),
-		failIf(strings.HasPrefix(live, state+"/") || sst.Dev != lst.Dev, "live executable must be outside the state directory, on its filesystem"),
+		failIf(!filepath.IsAbs(cfg.LiveExecutable) || strings.HasPrefix(filepath.Clean(cfg.LiveExecutable), state+"/") || strings.HasPrefix(live, state+"/") || sst.Dev != lst.Dev,
+			"live executable must be an absolute path outside the state directory, on its filesystem"),
 	)
 }
 
@@ -156,8 +159,7 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 	}
 	digest := sha256Hex(env.Payload)
 	u, err := url.Parse(p.ArtifactURL)
-	origin, _ := url.Parse(cfg.ArtifactOrigin)
-	urlOK := err == nil && isHTTPS(p.ArtifactURL) && u.Host == origin.Host && u.RawQuery == "" && u.Fragment == "" &&
+	urlOK := err == nil && isHTTPS(p.ArtifactURL) && "https://"+u.Host == cfg.ArtifactOrigin && u.RawQuery == "" && u.Fragment == "" &&
 		u.RawPath == "" && filepath.Clean(u.Path) == u.Path && !strings.Contains(u.Path, "..")
 	serverOK := cli.IsReleaseVersion(cfg.ServerVersion) && cli.IsReleaseVersion(p.ServerMin) && cli.IsReleaseVersion(p.ServerMax) &&
 		!cli.IsNewerVersion(p.ServerMin, cfg.ServerVersion) && !cli.IsNewerVersion(cfg.ServerVersion, p.ServerMax)
@@ -197,7 +199,6 @@ func fetch(ctx context.Context, client *http.Client, rawURL string, limit int64)
 		failIf(int64(len(data)) > limit, "response from %s exceeds %d bytes", rawURL, limit))
 }
 
-// extractBinary returns the only regular `multica` entry; links, devices, escapes and duplicates fail.
 func extractBinary(archive []byte, p *Policy, limit int64) ([]byte, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if sha256Hex(archive) != p.ArchiveSHA256 || err != nil {
@@ -216,11 +217,8 @@ func extractBinary(archive []byte, p *Policy, limit int64) ([]byte, error) {
 		}
 		name := filepath.Clean(hdr.Name)
 		target := hdr.Typeflag == tar.TypeReg && filepath.Base(name) == "multica"
-		if err := errors.Join(
-			failIf(filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../"), "archive entry %q escapes the archive", hdr.Name),
-			failIf(hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir, "archive entry %q is not a regular file", hdr.Name),
-			failIf(target && bin != nil, "archive has more than one multica entry"),
-		); err != nil {
+		if err := failIf(filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") || (target && bin != nil) ||
+			(hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir), "archive entry %q escapes, repeats multica or is not a regular file", hdr.Name); err != nil {
 			return nil, err
 		}
 		if target {
@@ -229,20 +227,20 @@ func extractBinary(archive []byte, p *Policy, limit int64) ([]byte, error) {
 			}
 		}
 	}
-	// Bound the whole stream: a limit that lands on a header reads as a clean end.
-	_, err = io.Copy(io.Discard, stream)
+	_, err = io.Copy(io.Discard, stream) // a limit on a tar header boundary reads as a clean end
 	return bin, errors.Join(
 		failIf(err != nil || stream.N == 0, "archive is unreadable or expands beyond %d bytes", limit),
 		failIf(bin == nil || sha256Hex(bin) != p.BinarySHA256, "archive has no multica entry matching the policy digest"))
 }
 
-// probe runs `--version` with an empty environment in a throwaway directory, bounded in time and output.
+// probe re-hashes, then runs `--version` with an empty environment in a throwaway directory.
 func probe(ctx context.Context, cfg Config, staged string, p *Policy) error {
+	onDisk, rerr := os.ReadFile(staged)
 	home, err := os.MkdirTemp(cfg.StateDir, ".probe-")
-	if err != nil {
-		return err
-	}
 	defer os.RemoveAll(home)
+	if err = errors.Join(rerr, err); err != nil || sha256Hex(onDisk) != p.BinarySHA256 {
+		return failIf(true, "staged binary changed before execution: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, cfg.ProbeTimeout)
 	defer cancel()
 	out := &cappedBuffer{}
@@ -256,30 +254,32 @@ func probe(ctx context.Context, cfg Config, staged string, p *Policy) error {
 		"version probe reported %q, want %s", f, p.Version)
 }
 
-// cappedBuffer is a plain byte slice so io.Copy cannot bypass Write through ReadFrom.
 type cappedBuffer []byte
 
 func (b *cappedBuffer) Write(data []byte) (int, error) {
-	if len(*b)+len(data) > maxProbeOutput {
-		return 0, errors.New("version output too large")
-	}
 	*b = append(*b, data...)
-	return len(data), nil
+	return len(data), failIf(len(*b) > maxProbeOutput, "version output exceeds %d bytes", maxProbeOutput)
 }
 
+// writeFileAtomic returns the destination only once written, and refuses a non-regular destination.
 func writeFileAtomic(dir, name string, data []byte, mode os.FileMode) (string, error) {
+	dst := filepath.Join(dir, name)
+	if fi, err := os.Lstat(dst); err == nil && !fi.Mode().IsRegular() {
+		return "", failIf(true, "%s exists and is not a regular file", dst)
+	}
 	f, err := os.CreateTemp(dir, "."+name+"-")
 	if err != nil {
 		return "", err
 	}
+	defer os.Remove(f.Name()) // a no-op once renamed
 	_, err = f.Write(data)
 	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, name))
+		err = os.Rename(f.Name(), dst)
 	}
 	if err != nil {
-		os.Remove(f.Name())
+		return "", err
 	}
-	return filepath.Join(dir, name), err
+	return dst, nil
 }
 
 func decodeStrict(data []byte, v any) error {
