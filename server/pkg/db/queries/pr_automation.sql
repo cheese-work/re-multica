@@ -131,11 +131,19 @@ WHERE pull_request_id = sqlc.arg('pull_request_id')
 -- With auto-linking off, follows the PR's current text on the links it already
 -- has: close_intent is true where the PR closes the linked issue's number and
 -- false otherwise. No link is added or removed, and as one statement a failure
--- changes no link's intent.
+-- changes no link's intent. It applies only while the PR row still holds the
+-- version this delivery wrote, and locks that row, so an older delivery that
+-- resumes after a newer one changes nothing.
+WITH current_pr AS (
+    SELECT pr.id AS pr_id FROM github_pull_request AS pr
+    WHERE pr.id = sqlc.arg('pull_request_id')
+      AND pr.pr_updated_at = sqlc.arg('pr_updated_at')
+    FOR UPDATE
+)
 UPDATE issue_pull_request AS ipr
 SET close_intent = i.number = ANY(sqlc.arg('closing_numbers')::int[])
-FROM issue AS i
-WHERE ipr.pull_request_id = sqlc.arg('pull_request_id')
+FROM current_pr, issue AS i
+WHERE ipr.pull_request_id = current_pr.pr_id
   AND i.id = ipr.issue_id
   AND i.workspace_id = sqlc.arg('workspace_id')
   AND ipr.close_intent IS DISTINCT FROM (i.number = ANY(sqlc.arg('closing_numbers')::int[]));

@@ -2051,7 +2051,7 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 				},
 			})
 		} else {
-			h.refreshCloseIntent(ctx, ws, pr.ID, extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body), linkPolicy)
+			h.refreshCloseIntent(ctx, ws, pr, extractClosingIdentifiers(p.PullRequest.Title, p.PullRequest.Body), linkPolicy)
 		}
 		// A merge is a PR event for every issue this PR is linked to, manual
 		// links included.
@@ -2086,8 +2086,9 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 // added or dropped. An identifier an auto-linking workspace claims is that
 // workspace's (see prLinkPolicy), so it closes nothing here. The refresh is
 // one statement: when it fails, every link keeps its intent until the next
-// delivery.
-func (h *Handler) refreshCloseIntent(ctx context.Context, ws db.Workspace, prID pgtype.UUID, closing []string, policy prLinkPolicy) {
+// delivery. It applies only while pr is still the stored version, so a
+// delivery that a newer one overtook after its upsert changes nothing.
+func (h *Handler) refreshCloseIntent(ctx context.Context, ws db.Workspace, pr db.GithubPullRequest, closing []string, policy prLinkPolicy) {
 	numbers := []int32{}
 	prefix := issuePrefixForWorkspace(ws)
 	for _, id := range closing {
@@ -2097,7 +2098,8 @@ func (h *Handler) refreshCloseIntent(ctx context.Context, ws db.Workspace, prID 
 	}
 	if err := h.Queries.RefreshGitHubPullRequestCloseIntent(ctx, db.RefreshGitHubPullRequestCloseIntentParams{
 		ClosingNumbers: numbers,
-		PullRequestID:  prID,
+		PullRequestID:  pr.ID,
+		PrUpdatedAt:    pr.PrUpdatedAt,
 		WorkspaceID:    ws.ID,
 	}); err != nil {
 		slog.Warn("pr link: close intent refresh failed", "err", err)
