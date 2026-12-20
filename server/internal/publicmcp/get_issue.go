@@ -212,14 +212,23 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 	}
 	if threadID == "" && firstPage {
 		latest, partial := s.latestComments(ctx, cc, ws, issueID, comments.items, commentLimit)
+		readPartial := false
+		if next != nil {
+			latest, readPartial = s.addRepliesBeyondWindow(ctx, cc, ws, issueID, latest, commentLimit)
+		}
 		for _, c := range latest {
 			referenceAttachments(c, listed)
 		}
-		page.out["latest_comments"] = latest
-		if partial {
+		if partial || readPartial {
 			page.out["latest_comments_partial"] = true
 		}
-		comments.items = summariesShownIn(comments.items, latest)
+		// Budgeted like the other lists: the newest that fit are kept and
+		// latest_comments_omitted counts the rest.
+		page.lists = append(page.lists, &pagedList{
+			key: "latest_comments", omittedKey: "latest_comments_omitted",
+			items: latest, caps: latestListCaps,
+			cursorAt: func(string) string { return "" },
+		})
 	}
 	if next != nil {
 		next.Thread, next.Limit = window.Thread, window.Limit
@@ -429,6 +438,7 @@ type pagedList struct {
 	cursorAt     func(after string) string
 	tailCursor   string // next cursor once every item is returned
 	caps         []int  // room cap per fit level on the first page
+	omittedKey   string // when set, counts the items left out
 }
 
 func newPinnedList(pins []map[string]any, after string) *pagedList {
@@ -565,6 +575,13 @@ func (l *pagedList) set(out map[string]any, n int, cursor string) {
 		list = append(list, l.lead)
 	}
 	out[l.key] = append(list, kept...)
+	if l.omittedKey != "" {
+		if n < len(l.items) {
+			out[l.omittedKey] = len(l.items) - n
+		} else {
+			delete(out, l.omittedKey)
+		}
+	}
 	if cursor == "" {
 		switch {
 		case n == len(l.items):

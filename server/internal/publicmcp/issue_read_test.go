@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ type dedupFixture struct {
 	comments    []map[string]any            // all comments, chronological
 	byComment   map[string][]map[string]any // attachments grouped per comment
 	failThreads bool                        // thread reads return 404
+	sinceCap    int                         // backend cap on a since read; 0 for none
 }
 
 func att(id, name, commentID string) map[string]any {
@@ -106,6 +108,7 @@ func (f *dedupFixture) handler(t *testing.T, calls *[]recordedCall) http.Handler
 		out := []map[string]any{}
 		switch {
 		case q.Get("roots_only") == "true":
+			var roots []map[string]any
 			for _, c := range f.comments {
 				if c["parent_id"] != nil {
 					continue
@@ -121,7 +124,27 @@ func (f *dedupFixture) handler(t *testing.T, calls *[]recordedCall) http.Handler
 					}
 				}
 				root["reply_count"], root["last_activity_at"] = replies, last
-				out = append(out, root)
+				roots = append(roots, root)
+			}
+			// Like the backend: the newest root_limit roots by creation, with
+			// a cursor for the rest.
+			if limit, _ := strconv.Atoi(q.Get("root_limit")); limit > 0 && len(roots) > limit {
+				roots = roots[len(roots)-limit:]
+				w.Header().Set(headerNextBefore, "at-"+stringVal(roots[0]["id"]))
+				w.Header().Set(headerNextBeforeID, stringVal(roots[0]["id"]))
+			}
+			out = roots
+		case q.Get("since") != "":
+			// Comments created after since, oldest first; past the cap the
+			// backend keeps the oldest and flags truncation.
+			for _, c := range f.comments {
+				if c["created_at"].(string) > q.Get("since") {
+					out = append(out, f.withAttachments(c))
+				}
+			}
+			if f.sinceCap > 0 && len(out) > f.sinceCap {
+				out = out[:f.sinceCap]
+				w.Header().Set("X-Comments-Truncated", "true")
 			}
 		case q.Get("thread") != "" && f.failThreads:
 			w.WriteHeader(http.StatusNotFound)
@@ -266,9 +289,10 @@ func TestGetIssueReturnsEachAttachmentOnce(t *testing.T) {
 	if r2 := commentByID(threads, "r-2"); r2["content"] != "root 2" || fmt.Sprint(r2["attachment_refs"]) != "[a-3]" {
 		t.Errorf("thread summary r-2 = %v, want its body with attachment_refs [a-3]", r2)
 	}
-	// Roots latest_comments shows keep only their thread stats in the index.
-	if r6 := commentByID(threads, "r-6"); r6["content"] != nil || r6["shown_in"] != "latest_comments" || r6["reply_count"] == nil {
-		t.Errorf("thread summary r-6 = %v, want id + thread stats + shown_in=latest_comments", r6)
+	// A root latest_comments shows keeps its summary: the latest list can be
+	// trimmed to fit, and a summary must not point at a trimmed comment.
+	if r6 := commentByID(threads, "r-6"); r6["content"] != "root 6" || r6["reply_count"] == nil {
+		t.Errorf("thread summary r-6 = %v, want its body and thread stats", r6)
 	}
 	if fmt.Sprint(commentByID(payload["latest_comments"], "r-6")["attachment_refs"]) != "[a-6]" {
 		t.Errorf("latest r-6 lost its file reference: %v", commentByID(payload["latest_comments"], "r-6"))
@@ -468,5 +492,108 @@ func TestGetIssueKeepsFilesTheIssueListDoesNotShow(t *testing.T) {
 	referenceAttachments(c, listed)
 	if c["attachment_refs"] != nil || len(c["attachments"].([]any)) != 1 {
 		t.Errorf("cursor-page comment = %v, want its file in full", c)
+	}
+}
+
+func sinceReads(calls []recordedCall) []string {
+	var out []string
+	for _, c := range calls {
+		if q, _ := url.ParseQuery(c.Query); q.Get("since") != "" {
+			out = append(out, q.Get("since"))
+		}
+	}
+	return out
+}
+
+func rootsReads(calls []recordedCall) []string {
+	var out []string
+	for _, c := range calls {
+		if q, _ := url.ParseQuery(c.Query); q.Get("roots_only") == "true" {
+			out = append(out, "root_limit="+q.Get("root_limit"))
+		}
+	}
+	return out
+}
+
+func manyRoots(n int) *dedupFixture {
+	f := &dedupFixture{byComment: map[string][]map[string]any{}}
+	for i := 1; i <= n; i++ {
+		f.comments = append(f.comments, cmt(fmt.Sprintf("r-%03d", i), "", fmt.Sprintf("2026-12-18T09:%02d:%02dZ", i/60, i%60), fmt.Sprintf("root %d", i)))
+	}
+	return f
+}
+
+func TestGetIssueLatestCommentsSeeRepliesBeyondTheRootWindow(t *testing.T) {
+	f := manyRoots(129)
+	f.comments = append(f.comments, cmt("z-999", "r-001", "2026-12-19T00:00:00Z", "newest reply on the oldest root"))
+	payload, calls, _ := callDedupGetIssue(t, f, nil)
+	if got := fmt.Sprint(ids(payload["latest_comments"])); got != "[r-128 r-129 z-999]" {
+		t.Fatalf("latest_comments = %s, want [r-128 r-129 z-999]", got)
+	}
+	if reads := fmt.Sprint(rootsReads(calls)); reads != "[root_limit=128]" {
+		t.Errorf("roots reads = %s, want only the 128-root window", reads)
+	}
+	if since := sinceReads(calls); fmt.Sprint(since) != "[2026-12-18T09:02:06Z]" {
+		t.Errorf("since reads = %v, want one read from the oldest latest comment less a second", since)
+	}
+	if th := commentByID(payload["latest_comments"], "z-999")["thread_id"]; th != "r-001" {
+		t.Errorf("z-999 thread_id = %v, want r-001", th)
+	}
+	if n := len(ids(payload["comment_threads"])); n != 128 || payload["next_cursor"] == nil {
+		t.Errorf("comment_threads = %d with next_cursor %v, want the 128-root page and a cursor", n, payload["next_cursor"])
+	}
+	if _, set := payload["latest_comments_partial"]; set {
+		t.Errorf("latest_comments_partial set on a complete read")
+	}
+}
+
+func TestGetIssueLatestCommentsReadRootsOnceWithinTheWindow(t *testing.T) {
+	_, calls, _ := callDedupGetIssue(t, replyFixture(), nil)
+	if reads := fmt.Sprint(rootsReads(calls)); reads != "[root_limit=128]" || len(sinceReads(calls)) != 0 {
+		t.Errorf("roots reads = %s, since reads = %v; want only the window", reads, sinceReads(calls))
+	}
+}
+
+func TestGetIssueLatestCommentsFlagATruncatedSinceRead(t *testing.T) {
+	f := manyRoots(140)
+	f.sinceCap = 1
+	payload, _, _ := callDedupGetIssue(t, f, nil)
+	if payload["latest_comments_partial"] != true {
+		t.Errorf("latest_comments_partial = %v, want true when the backend cut the since read", payload["latest_comments_partial"])
+	}
+}
+
+func TestGetIssueLatestCommentsFitTheResultBudget(t *testing.T) {
+	f := manyRoots(60)
+	for i, c := range f.comments {
+		c["content"] = strings.Repeat("é", 200)
+		cid := c["id"].(string)
+		for j := 0; j < 3; j++ {
+			f.byComment[cid] = append(f.byComment[cid], att(fmt.Sprintf("u-%d-%d", i, j), "unlisted.png", cid))
+		}
+	}
+	payload, _, raw := callDedupGetIssue(t, f, map[string]any{"comment_limit": 50})
+	if len(raw) > maxToolResultBytes {
+		t.Fatalf("result = %d bytes, over the %d-byte limit", len(raw), maxToolResultBytes)
+	}
+	kept := len(ids(payload["latest_comments"]))
+	omitted := intVal(payload["latest_comments_omitted"])
+	if kept == 0 || kept+omitted != 50 || omitted == 0 {
+		t.Errorf("latest_comments kept %d, omitted %d; want some kept and kept+omitted = 50", kept, omitted)
+	}
+	if got := ids(payload["latest_comments"]); len(got) > 0 && got[len(got)-1] != "r-060" {
+		t.Errorf("newest latest comment = %s, want r-060 kept", got[len(got)-1])
+	}
+	if payload["next_cursor"] == nil || len(ids(payload["comment_threads"])) == 0 {
+		t.Fatalf("comment_threads = %d with next_cursor %v, want a page and a cursor", len(ids(payload["comment_threads"])), payload["next_cursor"])
+	}
+	// The cursor continues the thread summaries; latest_comments is first-page
+	// only, and the page's comments keep unlisted files in full.
+	next, _, raw := callDedupGetIssue(t, f, map[string]any{"cursor": payload["next_cursor"]})
+	if len(raw) > maxToolResultBytes || len(ids(next["comment_threads"])) == 0 || next["latest_comments"] != nil {
+		t.Errorf("cursor page = %d bytes, %d summaries, latest %v", len(raw), len(ids(next["comment_threads"])), next["latest_comments"])
+	}
+	if !strings.Contains(raw, `"filename"`) || strings.Contains(raw, "attachment_refs") {
+		t.Errorf("cursor page should carry files in full with no references")
 	}
 }

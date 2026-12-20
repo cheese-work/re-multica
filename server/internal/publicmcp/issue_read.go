@@ -12,8 +12,12 @@ import (
 
 const defaultLatestComments = 3
 
-// threadStatKeys are the per-thread fields a roots_only summary carries. A
-// thread summary keeps them when its body is shown in latest_comments.
+// latestListCaps bound the room latest_comments takes on the first page at
+// each fit level, so the thread summaries still show beside it.
+var latestListCaps = []int{maxToolResultBytes / 3, maxToolResultBytes / 6}
+
+// threadStatKeys are the per-thread fields a roots_only summary carries;
+// latest_comments entries drop them.
 var threadStatKeys = []string{
 	"reply_count", "last_activity_at", "thread_resolved", "resolution_id",
 	"resolution_content", "resolution_content_truncated", "folded_count",
@@ -27,7 +31,7 @@ var threadStatKeys = []string{
 // from the summaries; others are read with a bounded tail, at most 2*limit
 // reads. A failed or capped thread read falls back to its root summary and
 // reports partial instead of failing the whole issue read.
-func (s *Service) latestComments(ctx context.Context, cc *callContext, ws workspaceSummary, issueID string, roots []map[string]any, limit int) (out []map[string]any, partial bool) {
+func (s *Service) latestComments(ctx context.Context, cc *callContext, ws workspaceSummary, issueID string, roots []map[string]any, limit int) (_ []map[string]any, partial bool) {
 	ranked := append([]map[string]any(nil), roots...)
 	sort.SliceStable(ranked, func(i, j int) bool {
 		return newerThan(ranked[i], ranked[j], "last_activity_at")
@@ -67,15 +71,54 @@ func (s *Service) latestComments(ctx context.Context, cc *callContext, ws worksp
 			candidates = append(candidates, c)
 		}
 	}
+	return rankLatest(candidates, limit), partial
+}
+
+// addRepliesBeyondWindow covers the roots outside the page's root window,
+// which holds the newest roots by creation: an older root can hold a newer
+// reply. Any such reply is newer than the oldest of latest, so one bounded
+// read of the comments created since then (less a second, as public
+// timestamps drop subseconds and ties must be seen) finds it. A failed or
+// backend-truncated read reports partial.
+func (s *Service) addRepliesBeyondWindow(ctx context.Context, cc *callContext, ws workspaceSummary, issueID string, latest []map[string]any, limit int) ([]map[string]any, bool) {
+	if len(latest) == 0 {
+		return latest, false
+	}
+	params := url.Values{}
+	params.Set("compact", "true")
+	params.Set("summary", "true")
+	params.Set("since", parseTime(latest[0]["created_at"]).Add(-time.Second).UTC().Format(time.RFC3339))
+	var recent []map[string]any
+	header, err := s.invokeJSONHeader(ctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/comments?"+params.Encode(), ws.ID, nil, nil, &recent)
+	if err != nil {
+		return latest, true
+	}
+	for _, c := range recent {
+		// A reply's parent anchors its thread; thread_id accepts it.
+		if p := stringVal(c["parent_id"]); p != "" {
+			c["thread_id"] = p
+		}
+	}
+	return rankLatest(append(append([]map[string]any(nil), latest...), recent...), limit), header.Get("X-Comments-Truncated") == "true"
+}
+
+// rankLatest returns the newest limit candidates, one per id, chronological,
+// each with a thread_id and without thread stats.
+func rankLatest(candidates []map[string]any, limit int) []map[string]any {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return newerThan(candidates[i], candidates[j], "created_at")
 	})
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
+	seen := map[string]bool{}
+	var kept []map[string]any
+	for _, c := range candidates {
+		if id := stringVal(c["id"]); !seen[id] && len(kept) < limit {
+			seen[id] = true
+			kept = append(kept, c)
+		}
 	}
-	out = make([]map[string]any, 0, len(candidates))
-	for i := len(candidates) - 1; i >= 0; i-- {
-		c := maps.Clone(candidates[i])
+	out := make([]map[string]any, 0, len(kept))
+	for i := len(kept) - 1; i >= 0; i-- {
+		c := maps.Clone(kept[i])
 		if _, ok := c["thread_id"]; !ok {
 			c["thread_id"] = c["id"]
 		}
@@ -84,7 +127,7 @@ func (s *Service) latestComments(ctx context.Context, cc *callContext, ws worksp
 		}
 		out = append(out, c)
 	}
-	return out, partial
+	return out
 }
 
 // newerThan orders by the timestamp key descending, then id descending, so
@@ -151,31 +194,6 @@ func referenceAttachments(c map[string]any, listed map[string]bool) {
 		delete(c, "attachments")
 	}
 	c["attachment_refs"] = refs
-}
-
-// summariesShownIn reduces each thread summary whose root latest_comments
-// already shows to its id, thread stats and shown_in.
-func summariesShownIn(threads, latest []map[string]any) []map[string]any {
-	shown := map[string]bool{}
-	for _, c := range latest {
-		shown[stringVal(c["id"])] = true
-	}
-	out := make([]map[string]any, 0, len(threads))
-	for _, c := range threads {
-		id := stringVal(c["id"])
-		if !shown[id] {
-			out = append(out, c)
-			continue
-		}
-		ref := map[string]any{"id": id, "shown_in": "latest_comments"}
-		for _, k := range threadStatKeys {
-			if v, ok := c[k]; ok {
-				ref[k] = v
-			}
-		}
-		out = append(out, ref)
-	}
-	return out
 }
 
 func attachmentID(a any) string {
