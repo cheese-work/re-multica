@@ -268,23 +268,32 @@ func TestCloseGuard_AutoLinkOffSharedInstallation(t *testing.T) {
 	wantStatus(t, setStatusAs(t, testUserID, issue.ID, "done"), http.StatusOK)
 }
 
-// failIssueNumberDBTX fails the issue-by-number read for one issue number: a
-// transient read error among reads that otherwise work.
-type failIssueNumberDBTX struct {
+// failReadDBTX fails one named single-row read when match accepts its
+// arguments: a transient read error among reads that otherwise work.
+type failReadDBTX struct {
 	db.DBTX
-	number int32
+	query string
+	match func(args []any) bool
 }
 
-func (f failIssueNumberDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, "-- name: GetIssueByNumber :one") && len(args) == 2 && args[1] == f.number {
+func (f failReadDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if strings.Contains(sql, "-- name: "+f.query+" :one") && f.match(args) {
 		return errRow{err: errors.New("database unavailable")}
 	}
 	return f.DBTX.QueryRow(ctx, sql, args...)
 }
 
-// A PR closes two issues. When the lookup of one fails during an edit, neither
-// loses its closing intent or its link, with auto-linking on or off; a later
-// edit that really drops the keyword still clears it.
+// handlerFailingRead is the test handler with one read failing as failReadDBTX.
+func handlerFailingRead(query string, match func(args []any) bool) *Handler {
+	h := *testHandler
+	h.Queries = db.New(failReadDBTX{DBTX: testPool, query: query, match: match})
+	return &h
+}
+
+// A PR closes three issues: first and second are linked already, fresh is new
+// to it (auto-linking on) or linked without intent (off). When the lookup of
+// second fails during an edit, fresh is blocked at once and no issue loses its
+// intent or link; a later edit that really drops second's keyword clears it.
 func TestCloseGuard_LookupFailureKeepsIntent(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("handler test fixture not initialized (no DB?)")
@@ -294,20 +303,68 @@ func TestCloseGuard_LookupFailureKeepsIntent(t *testing.T) {
 			inst := int64(8797010 + i)
 			first := closeGuardIssue(t, "close guard lookup failure", inst)
 			second := prAutoCompleteTestIssue(t, "close guard lookup failure, second", 0)
+			fresh := prAutoCompleteTestIssue(t, "close guard lookup failure, fresh", 0)
 			fireCloseGuardPR(t, inst, 6, "Closes "+first.Identifier, "Closes "+second.Identifier, "open", "main")
 			wantCloseRefused(t, setStatusAs(t, testUserID, second.ID, "done"), 6)
 			setWorkspaceGitHubSettingForTest(t, "github_auto_link_prs_enabled", autoLink)
+			if !autoLink {
+				dbfx.Exec(t, `INSERT INTO issue_pull_request (issue_id, pull_request_id, linked_by_type) VALUES ($1, $2, 'member')`,
+					fresh.ID, githubPRIDForTest(t, "widget", 6))
+			}
 
-			failing := *testHandler
-			failing.Queries = db.New(failIssueNumberDBTX{DBTX: testPool, number: second.Number})
-			fireCloseGuardPRVia(t, &failing, inst, 6, "Closes "+first.Identifier, "Closes "+second.Identifier, "open", "main")
+			failing := handlerFailingRead("GetIssueByNumber", func(args []any) bool { return len(args) == 2 && args[1] == second.Number })
+			fireCloseGuardPRVia(t, failing, inst, 6, "Closes "+first.Identifier, "Closes "+second.Identifier+"\nCloses "+fresh.Identifier, "open", "main")
+			wantCloseRefused(t, setStatusAs(t, testUserID, fresh.ID, "done"), 6)
 			wantCloseRefused(t, setStatusAs(t, testUserID, first.ID, "done"), 1, 2, 6)
 			wantCloseRefused(t, setStatusAs(t, testUserID, second.ID, "done"), 6)
 
-			fireCloseGuardPR(t, inst, 6, "Closes "+first.Identifier, "Related to "+second.Identifier, "open", "main")
+			fireCloseGuardPR(t, inst, 6, "Closes "+first.Identifier, "Related to "+second.Identifier+"\nCloses "+fresh.Identifier, "open", "main")
+			wantCloseRefused(t, setStatusAs(t, testUserID, fresh.ID, "done"), 6)
 			wantCloseRefused(t, setStatusAs(t, testUserID, first.ID, "done"), 1, 2, 6)
 			wantStatus(t, setStatusAs(t, testUserID, second.ID, "done"), http.StatusOK)
 		})
+	}
+}
+
+// A stale automatic link whose identifier became ambiguous across bound
+// workspaces is dropped before a merge is evaluated, even when the exclusion
+// read of another, unique reference fails. The ambiguous issue keeps its
+// status on that delivery and on a retry.
+func TestCloseGuard_AmbiguousLinkDroppedOnPartialReadFailure(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	const inst int64 = 8797012
+	t.Setenv("GITHUB_WEBHOOK_SECRET", closeGuardSecret)
+	setWorkspaceIssuePrefixForTest(t, "CGA")
+	ambiguous := prAutoCompleteTestIssue(t, "close guard ambiguous", inst)
+	unique := prAutoCompleteTestIssue(t, "close guard unique", 0)
+	otherWS := dbfx.Workspace(t, "Close Guard Ambiguous", "close-guard-ambiguous", testutil.Cols{"issue_prefix": "CGA"})
+	dbfx.Exec(t, `INSERT INTO github_installation (workspace_id, installation_id, account_login, account_type) VALUES ($1, $2, 'acme', 'User')`, otherWS, inst)
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE workspace_id = $1`, otherWS)
+		testPool.Exec(bg, `DELETE FROM github_installation WHERE workspace_id = $1`, otherWS)
+	})
+	dbfx.Issue(t, "same number elsewhere", testutil.Cols{"workspace_id": otherWS, "number": ambiguous.Number, "status": "in_progress"})
+
+	title := "Fix " + ambiguous.Identifier + " and " + unique.Identifier
+	fireCloseGuardPR(t, inst, 7, title, "", "open", "main")
+	if n := linkedPRCountForTest(t, ambiguous.ID); n != 0 {
+		t.Fatalf("ambiguous identifier linked %d PRs", n)
+	}
+	dbfx.Exec(t, `INSERT INTO issue_pull_request (issue_id, pull_request_id, linked_by_type) VALUES ($1, $2, 'system')`,
+		ambiguous.ID, githubPRIDForTest(t, "widget", 7))
+
+	failing := handlerFailingRead("IsPullRequestExcludedFromIssue", func(args []any) bool { return len(args) == 2 && args[0] == parseUUID(unique.ID) })
+	for _, h := range []*Handler{failing, testHandler} {
+		fireCloseGuardPRVia(t, h, inst, 7, title, "", "merged", "main")
+		if n := linkedPRCountForTest(t, ambiguous.ID); n != 0 {
+			t.Fatalf("the stale ambiguous link survived the merge: %d links", n)
+		}
+		if got := issueStatusForTest(t, ambiguous.ID); got != "in_progress" {
+			t.Fatalf("ambiguous issue status = %s after merge, want in_progress", got)
+		}
 	}
 }
 
