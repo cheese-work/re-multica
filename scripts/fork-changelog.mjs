@@ -7,10 +7,12 @@
 //
 //   node scripts/fork-changelog.mjs --out <file> [--optional]
 //
-// --optional turns "no git history here" (a Docker build context, a shallow
-// clone without the pin) into a warning, so builds without history still pass.
+// --optional turns "no git history here" (a shallow clone without the pin, a
+// checkout without git) into a warning and removes any earlier output, so a
+// build never shows another commit's changelog. FORK_ISSUE_URL, an https
+// template such as https://tracker.example/issues/{key}, links issue keys.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -51,7 +53,10 @@ function describe(c) {
   return { pr, title };
 }
 
-export function buildChangelog(commits, { baseRelease, releaseAt: releaseOf, repository }) {
+export function buildChangelog(commits, { baseRelease, releaseAt: releaseOf, repository, issueUrl = null }) {
+  if (issueUrl !== null && !/^https:\/\/[^\s/@]+\/[^\s@]*\{key\}[^\s@]*$/.test(issueUrl)) {
+    throw new Error("issue URL must be an https template with {key} and no credentials");
+  }
   let release = baseRelease;
   const entries = [...commits].reverse().map((c) => {
     const { pr, title } = describe(c);
@@ -73,6 +78,7 @@ export function buildChangelog(commits, { baseRelease, releaseAt: releaseOf, rep
   return {
     schema: 1,
     repository,
+    issue_url: issueUrl,
     head: entries[0] ? { sha: entries[0].sha, version: entries[0].version } : null,
     counts: { upstream: entries.filter((e) => e.kind === "upstream").length, fork: entries.filter((e) => e.kind === "fork").length },
     entries,
@@ -85,9 +91,19 @@ export function forkPin(ledger) {
   return pin;
 }
 
+// Rebuilt from host, owner and name only, so a token embedded in origin never
+// reaches the public page.
 export function repositoryUrl(remote) {
-  const m = remote.trim().match(/^(?:https:\/\/|git@)([^/:]+)[/:](.+?)(?:\.git)?$/);
-  return m ? `https://${m[1]}/${m[2]}` : remote.trim();
+  const raw = remote.trim().replace(/^([^/:@]+@[^/:]+):(?!\/)/, "ssh://$1/");
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {}
+  const path = url?.pathname.replace(/\.git$/, "").split("/").filter(Boolean) ?? [];
+  if (!["https:", "ssh:"].includes(url?.protocol) || !url.hostname || path.length !== 2) {
+    throw new Error("origin is not a browsable repository URL");
+  }
+  return `https://${url.hostname}/${path.join("/")}`;
 }
 
 function generate(cwd) {
@@ -99,6 +115,7 @@ function generate(cwd) {
     baseRelease: releaseAt(pin, root),
     releaseAt: (sha) => releaseAt(sha, root),
     repository: repositoryUrl(git("remote", "get-url", "origin")),
+    issueUrl: process.env.FORK_ISSUE_URL || null,
   });
   return { ...log, base: pin };
 }
@@ -112,6 +129,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     log = generate(process.cwd());
   } catch (err) {
     if (!args.includes("--optional")) throw err;
+    rmSync(out, { force: true });
     console.warn(`fork-changelog: skipped, no usable git history (${String(err.message).split("\n")[0]})`);
     process.exit(0);
   }
