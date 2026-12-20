@@ -1,12 +1,7 @@
 #!/usr/bin/env node
-// Prints the fork version of a commit: `<release>-<YYYYMMDD-HHMM>`, for example
-// `0.17.0-20261221-0015`. The release is the upstream release this fork tracks
-// (the web package version, bumped by each upstream sync); the suffix is the
-// commit time in ICT (fixed UTC+7). The commit time, not the build time, keeps
-// every rebuild of one commit on one version, and versions of one release sort
-// by commit time as plain strings. The full commit SHA is reported separately.
-//
-//   node scripts/release-stamp.mjs [ref]     # default HEAD
+// `node scripts/release-stamp.mjs [ref]` prints the fork version of a commit, e.g. `0.17.0-20261221-0015`:
+// the tracked upstream release (web package version) plus the commit time in ICT (UTC+7). Commit time,
+// not build time, keeps every rebuild of one commit on one version; one release's versions sort as strings.
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 

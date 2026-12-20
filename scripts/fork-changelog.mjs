@@ -1,16 +1,9 @@
 #!/usr/bin/env node
-// Builds the fork changelog: every commit on the first-parent history of the
-// current branch since the fork pin recorded in FORK-FEATURES.md, newest first,
-// split into upstream syncs and fork deltas. Each entry carries its fork version
-// (see release-stamp.mjs), PR and issue keys, a link and its diff size against
-// the previous main commit. The web `/changelog` page renders the JSON.
-//
-//   node scripts/fork-changelog.mjs --out <file> [--optional]
-//
-// --optional turns "no git history here" (a shallow clone without the pin, a
-// checkout without git) into a warning and removes any earlier output, so a
-// build never shows another commit's changelog. FORK_ISSUE_URL, an https
-// template such as https://tracker.example/issues/{key}, links issue keys.
+// `node scripts/fork-changelog.mjs --out <file> [--optional]` writes the fork changelog for /changelog:
+// first-parent commits since the FORK-FEATURES.md pin, newest first, split into upstream syncs and fork
+// deltas, each with its fork version, PR, issue keys, link and diff size against the previous commit.
+// --optional turns missing history (shallow clone, no git) into a warning and removes earlier output, so a
+// build never shows another commit's changelog. FORK_ISSUE_URL (https, with {key}) links issue keys.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -30,14 +23,8 @@ export function parseLog(text) {
     .filter((r) => r.trim())
     .map((r) => {
       const [sha, parents, date, subject, body, stat = ""] = r.split("\x1f");
-      return {
-        sha,
-        parents: parents.split(" ").filter(Boolean),
-        date,
-        subject,
-        body: body.trim(),
-        stats: { files: count(stat, "files? changed"), insertions: count(stat, "insertions?"), deletions: count(stat, "deletions?") },
-      };
+      const stats = { files: count(stat, "files? changed"), insertions: count(stat, "insertions?"), deletions: count(stat, "deletions?") };
+      return { sha, parents: parents.split(" ").filter(Boolean), date, subject, body: body.trim(), stats };
     });
 }
 
@@ -46,10 +33,7 @@ function describe(c) {
   const merge = c.subject.match(/^Merge pull request #(\d+) from /);
   const raw = merge ? c.body.split("\n")[0] || c.subject : c.subject;
   const pr = merge ? Number(merge[1]) : Number(raw.match(/\(#(\d+)\)\s*(\[\w+\])?\s*$/)?.[1] ?? 0) || null;
-  const title = raw
-    .replace(/^\[\w+\]\s*/, "")
-    .replace(/(\s*\(#\d+\)|\s*\[\w+\])+\s*$/, "")
-    .trim();
+  const title = raw.replace(/^\[\w+\]\s*/, "").replace(/(\s*\(#\d+\)|\s*\[\w+\])+\s*$/, "").trim();
   return { pr, title };
 }
 
@@ -63,12 +47,7 @@ export function buildChangelog(commits, { baseRelease, releaseAt: releaseOf, rep
     const kind = SYNC.test(title) ? "upstream" : "fork";
     if (kind === "upstream") release = releaseOf(c.sha);
     return {
-      sha: c.sha,
-      date: c.date,
-      version: stamp(release, c.date),
-      kind,
-      title,
-      pr,
+      ...{ sha: c.sha, date: c.date, version: stamp(release, c.date), kind, title, pr },
       issues: [...new Set([...title.matchAll(ISSUE_KEY)].map((m) => m[1]))],
       url: pr ? `${repository}/pull/${pr}` : `${repository}/commit/${c.sha}`,
       stats: c.stats,
@@ -95,12 +74,8 @@ export function forkPin(ledger) {
 // reaches the public page.
 export function repositoryUrl(remote) {
   const raw = remote.trim().replace(/^([^/:@]+@[^/:]+):(?!\/)/, "ssh://$1/");
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    // Not a URL: refused below.
-  }
+  let url = null;
+  try { url = new URL(raw); } catch { /* not a URL: refused below */ }
   const path = url?.pathname.replace(/\.git$/, "").split("/").filter(Boolean) ?? [];
   if (!["https:", "ssh:"].includes(url?.protocol) || !url.hostname || path.length !== 2) {
     throw new Error("origin is not a browsable repository URL");

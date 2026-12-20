@@ -149,7 +149,7 @@ merging or deployment.
 - **Gap:** Upstream versions builds with release tags (`git describe`), which this fork does not cut, so its builds report a raw `<tag>-<n>-g<sha>` or `dev` that does not sort and does not say which upstream release it carries. `/health` reports only the commit, and `/changelog` lists only upstream releases, so nothing shows which changes are the fork's own and when an upstream release was taken.
 - **Reproduce:** At the pin, `make -n build` links `main.version` from `git describe`, `GET /health` has no `version`, and `/changelog` has no fork section.
 - **Retire when:** Never while the fork carries a delta. Remove it with S0.
-- **Rollback:** Revert the PR. Builds go back to `git describe` versions, `/health` drops `version` and `/changelog` shows upstream releases only. No schema or configuration change.
+- **Rollback:** Revert the PR. Builds go back to `git describe` versions, `/health` drops `version`, the site footer drops the build stamp and `/changelog` shows upstream releases only. No schema or configuration change.
 
 ## Classified, not carried
 
@@ -189,7 +189,7 @@ from the two tables above and requires `gap` for every other group.
 | --- | --- | --- | --- | --- | --- | --- |
 | Feature rows | Ledger row or classified unit | 3 | 14 | 29 | 48.3% | revisit |
 | PRs | Merged PR to this fork | 3 | 14 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 7 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 8 | gap | gap | gap |
 | Clusters | Feature area | 3 | 7 | gap | gap | gap |
 
 - **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
@@ -197,10 +197,10 @@ from the two tables above and requires `gap` for every other group.
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 7/48 = 14.6%. The previous fork's delta
+- **Tree entries (unverified estimate):** 8/48 = 16.7%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
-  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`, `Makefile`
-  and `.gitignore`.
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`, `Makefile`,
+  `.gitignore` and `docker-compose.selfhost.build.yml`.
 - **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11),
