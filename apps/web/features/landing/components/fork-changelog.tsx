@@ -44,20 +44,23 @@ function EntryList({ label, entries, issueUrl }: { label: string; entries: Entry
       <Eyebrow id={id}>{heading}</Eyebrow>
       <ul className="mt-3 flex flex-col divide-y divide-site-line border-y border-site-line">
         {entries.map((e) => (
-          <li key={e.sha} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:gap-4">
+          <li key={e.sha} className="flex flex-col gap-1 py-3 lg:flex-row lg:items-baseline lg:gap-4">
             <span className="shrink-0 text-site-small tabular-nums text-site-muted">{e.version}</span>
-            <a href={e.url} className={`min-w-0 flex-1 text-site-body text-site-ink hover:underline ${focusRing}`}>
-              {e.title}
-            </a>
-            {issueUrl && e.issues.length > 0 && (
-              <span className="flex shrink-0 gap-2 text-site-small">
-                {e.issues.map((key) => (
-                  <a key={key} href={issueUrl.replace("{key}", key)} className={`text-site-muted hover:text-site-ink ${focusRing}`}>
-                    {key}
-                  </a>
-                ))}
-              </span>
-            )}
+            {/* Issue links wrap under the title so they never squeeze it; the row only splits from lg up. */}
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <a href={e.url} className={`text-site-body text-site-ink hover:underline ${focusRing}`}>
+                {e.title}
+              </a>
+              {issueUrl && e.issues.length > 0 && (
+                <span className="flex flex-wrap gap-x-3 text-site-small">
+                  {e.issues.map((key) => (
+                    <a key={key} href={issueUrl.replace("{key}", key)} className={`text-site-muted hover:text-site-ink ${focusRing}`}>
+                      {key}
+                    </a>
+                  ))}
+                </span>
+              )}
+            </div>
             <span className="shrink-0 text-site-small tabular-nums text-site-muted">
               {`${e.pr ? `#${e.pr}` : e.sha.slice(0, 7)} · ${e.stats.files} ${e.stats.files === 1 ? "file" : "files"} · +${e.stats.insertions} −${e.stats.deletions}`}
             </span>
