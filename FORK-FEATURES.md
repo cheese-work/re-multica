@@ -48,6 +48,7 @@ merging or deployment.
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
+| S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -119,6 +120,13 @@ merging or deployment.
 - **Retire when:** Upstream ships a guard that fails on the same four injected patches, or the fork stops measuring on the 10- and 1,000-issue fixtures.
 - **Rollback:** Delete `scripts/perf`, `server/internal/handler/perf_regression_test.go` and the two `packages/views/issues/components/*.perf.test.tsx` files, then remove this row. No runtime path changes. The guards are opt-in and no required check runs them.
 
+### S10 · Pass granted Workflows write on to managed agent repository tokens
+
+- **Gap:** `managedAgentTokenOptionalPermissions` in `server/internal/handler/github.go` omits `workflows`, so a Managed Bot agent token never carries it even when the GitHub App installation grants Workflows read and write. GitHub then refuses an agent push whose commits add or change a file under `.github/workflows/`.
+- **Reproduce:** Serve an installation that grants `workflows: write` and mint a managed agent repository token. The mint request has no `workflows` permission. `TestManagedAgentTokenRequestsGrantedWorkflowsWrite` fails without the patch.
+- **Retire when:** Upstream's `managedAgentTokenOptionalPermissions` includes `"workflows": "write"`, or the same test passes on upstream without the patch.
+- **Rollback:** Revert the PR. Tokens stop carrying `workflows` and agent pushes that touch workflow files are refused again. No schema or configuration change.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -156,12 +164,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 10 | 25 | 40.0% | revisit |
-| PRs | Merged PR to this fork | 3 | 10 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 11 | 26 | 42.3% | revisit |
+| PRs | Merged PR to this fork | 3 | 11 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
 | Clusters | Feature area | 3 | 4 | gap | gap | gap |
 
-- **Feature rows:** 9 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 11 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -169,11 +177,10 @@ from the two tables above and requires `gap` for every other group.
 - **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
-- **Clusters (unverified estimate):** 3/9 = 33.3%, at the limit. That is 8 feature
-  areas from the previous fork's ledger plus the fork ledger itself, and none of
-  them has a verdict. Public rows fall in collaboration (S6), workflow and GitHub
-  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7) and the fork ledger and its
-  evidence tooling (S0, S9).
+- **Clusters:** The four public areas are collaboration (S6), workflow and GitHub
+  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
+  evidence tooling (S0, S9), and agent execution settings (S8). The previous
+  fork lacks per-area verdicts, so the denominator remains unknown.
 
 ## Evidence reuse
 
