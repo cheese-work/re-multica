@@ -192,6 +192,26 @@ func TestServerHealthLiveHandlerReportsProcessIdentity(t *testing.T) {
 	}
 }
 
+// The fork version (`0.17.0-20261221-0015`) is linked into main.version by the
+// build. /health reports it next to the commit so a caller can read back which
+// release a deployment serves without decoding the SHA.
+func TestServerHealthLiveHandlerReportsVersion(t *testing.T) {
+	prev := version
+	version = "0.17.0-20261221-0015"
+	t.Cleanup(func() { version = prev })
+
+	rec := httptest.NewRecorder()
+	(&serverHealth{pid: 7}).liveHandler(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /health: %v", err)
+	}
+	if body["version"] != "0.17.0-20261221-0015" {
+		t.Fatalf("version = %v, want 0.17.0-20261221-0015", body["version"])
+	}
+}
+
 // newServerHealth is the only production constructor, so startedAt is never
 // zero in a running server. Tests build the struct literally; a zero time must
 // not be rendered as year 0001, which a caller would read as "started before
