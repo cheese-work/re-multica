@@ -244,38 +244,45 @@ test("verify with a CLI path refuses a CLI that changed after the receipt", () =
   assert.match(run(["verify", env.EVIDENCE_PATH], env).stderr, /CLI file does not match the receipt/);
 });
 
-test("stamp names a fork build by its release tag and commit time in ICT", () => {
-  assert.equal(stamp("v0.17.0", "2026-12-20T23:35:59+07:00"), VER);
-  assert.equal(stamp("v0.17.0", "2026-12-20T16:35:00Z"), VER);
+test("stamp names a fork build by its tracked release and commit time in ICT", () => {
+  assert.equal(stamp("0.17.0", "2026-12-20T23:35:59+07:00"), VER);
   assert.equal(stamp("0.17.0", "2026-12-20T16:35:00Z"), VER);
-  assert.equal(stamp("v0.17.0", "2026-12-20T17:00:00Z"), "0.17.0-20261221-0000", "the day rolls over at ICT midnight");
-  assert.equal(stamp("v0.17.0", "2026-12-20T09:05:00-08:00"), "0.17.0-20261221-0005");
+  assert.equal(stamp("0.17.0", "2026-12-20T17:00:00Z"), "0.17.0-20261221-0000", "the day rolls over at ICT midnight");
+  assert.equal(stamp("0.17.0", "2026-12-20T09:05:00-08:00"), "0.17.0-20261221-0005");
 });
 
 test("stamped versions sort by commit time", () => {
   const times = ["2026-12-21T00:01:00+07:00", "2026-12-20T16:35:00Z", "2026-12-20T09:00:00-08:00", "2027-01-02T03:04:00Z", "2026-12-09T23:59:00+07:00"];
-  const byTime = [...times].sort((a, b) => Date.parse(a) - Date.parse(b)).map((t) => stamp("v0.17.0", t));
+  const byTime = [...times].sort((a, b) => Date.parse(a) - Date.parse(b)).map((t) => stamp("0.17.0", t));
   assert.deepEqual([...byTime].sort(), byTime);
 });
 
 for (const [name, tag, date, msg] of [
-  ["a static fork tag", "v0.17.0-fork", "2026-12-20T16:35:00Z", /release tag v0.17.0-fork is not vX.Y.Z/],
-  ["a release candidate tag", "v0.17.0-rc1", "2026-12-20T16:35:00Z", /release tag/],
-  ["no tag", "", "2026-12-20T16:35:00Z", /release tag/],
-  ["no commit date", "v0.17.0", "", /commit date .* is not an ISO 8601 time/],
-  ["a date without a time zone", "v0.17.0", "2026-12-20T23:35:00", /commit date/],
-  ["a date that is not a time", "v0.17.0", "yesterday", /commit date/],
+  ["a static fork release", "0.17.0-fork", "2026-12-20T16:35:00Z", /release 0.17.0-fork is not X.Y.Z/],
+  ["a tag-shaped release", "v0.17.0", "2026-12-20T16:35:00Z", /release v0.17.0 is not X.Y.Z/],
+  ["a release candidate", "0.17.0-rc1", "2026-12-20T16:35:00Z", /release/],
+  ["no release", undefined, "2026-12-20T16:35:00Z", /release undefined/],
+  ["no commit date", "0.17.0", "", /commit date .* is not an ISO 8601 time/],
+  ["a date without a time zone", "0.17.0", "2026-12-20T23:35:00", /commit date/],
+  ["a date that is not a time", "0.17.0", "yesterday", /commit date/],
 ]) {
   test(`stamp refuses ${name}`, () => assert.throws(() => stamp(tag, date), msg));
 }
 
-test("stamp command prints the version from TAG and COMMIT_DATE", () => {
-  const green = run(["stamp"], childEnv({ TAG: "v0.17.0", COMMIT_DATE: "2026-12-20T23:35:12+07:00" }));
+const pkg = (version) => {
+  const file = join(mkdtempSync(join(tmpdir(), "cd-qualify-pkg-")), "package.json");
+  writeFileSync(file, JSON.stringify({ name: "web", version }));
+  return file;
+};
+test("stamp command prints the version from a package.json release and COMMIT_DATE", () => {
+  const green = run(["stamp", pkg("0.17.0")], childEnv({ COMMIT_DATE: "2026-12-20T23:35:12+07:00" }));
   assert.equal(green.status, 0, green.stderr);
   assert.equal(green.stdout, `${VER}\n`);
-  const red = run(["stamp"], childEnv({ TAG: "v0.17.0-fork", COMMIT_DATE: "2026-12-20T23:35:12+07:00" }));
-  assert.equal(red.status, 1);
-  assert.equal(red.stdout, "");
+  for (const version of ["0.17.0-fork", "v0.17.0", undefined]) {
+    const red = run(["stamp", pkg(version)], childEnv({ COMMIT_DATE: "2026-12-20T23:35:12+07:00" }));
+    assert.equal(red.status, 1, `release ${version} must be refused`);
+    assert.equal(red.stdout, "");
+  }
 });
 
 const REF = `ghcr.io/acme/fork-web:sha-${SHA}`;
@@ -337,16 +344,20 @@ test("gate command fails closed with workflow errors and writes no output", () =
   assert.equal(readFileSync(out, "utf8"), `sha=${SHA}\nbackend=fork-backend\nweb=fork-web\n`);
 });
 
-test("commands still run when the script is reached through a symlinked directory", () => {
-  // A self-hosted runner's work directory can sit behind a symlink; the gate must never be skipped.
-  const link = join(mkdtempSync(join(tmpdir(), "cd-qualify-link-")), "tools");
-  symlinkSync(fileURLToPath(new URL(".", import.meta.url)), link);
-  const viaLink = (args, env) => spawnSync(process.execPath, [join(link, "cd-qualify.mjs"), ...args], { env, encoding: "utf8" });
-  const red = viaLink(["gate"], childEnv({}));
-  assert.equal(red.status, 1);
-  assert.match(red.stderr, /qualification is off/);
-  assert.equal(viaLink(["stamp"], childEnv({ TAG: "v0.17.0", COMMIT_DATE: "2026-12-20T23:35:12+07:00" })).stdout, `${VER}\n`);
-});
+for (const [mode, flags] of [["by default", []], ["with --preserve-symlinks-main", ["--preserve-symlinks-main"]]]) {
+  test(`commands still run through a symlinked directory ${mode}`, () => {
+    // A self-hosted runner's work directory can sit behind a symlink; the gate must never be skipped.
+    const link = join(mkdtempSync(join(tmpdir(), "cd-qualify-link-")), "tools");
+    symlinkSync(fileURLToPath(new URL(".", import.meta.url)), link);
+    const viaLink = (args, env) => spawnSync(process.execPath, [...flags, join(link, "cd-qualify.mjs"), ...args], { env, encoding: "utf8" });
+    const red = viaLink(["gate"], childEnv({}));
+    assert.equal(red.status, 1, "a disabled gate must exit 1");
+    assert.match(red.stderr, /qualification is off/);
+    assert.equal(viaLink(["stamp", pkg("0.17.0")], childEnv({ COMMIT_DATE: "2026-12-20T23:35:12+07:00" })).stdout, `${VER}\n`);
+    const viaOptions = spawnSync(process.execPath, [join(link, "cd-qualify.mjs"), "gate"], { env: childEnv({ NODE_OPTIONS: flags.join(" ") }), encoding: "utf8" });
+    assert.equal(viaOptions.status, 1, "a disabled gate must exit 1 when NODE_OPTIONS sets the mode");
+  });
+}
 
 test("subprocess fixtures ignore the runner's own GitHub and qualification variables", () => {
   const hostile = { PATH: process.env.PATH, GITHUB_TRIGGERING_ACTOR: "re-run-bot[bot]", GITHUB_REF_PROTECTED: "false", ALLOWED_RUNNERS: "x", CLI_PATH: "/nope" };
@@ -386,14 +397,46 @@ test("the workflow admits only protected main before scheduling on a build runne
   assert.ok(wf.indexOf("uses: actions/setup-node@") < wf.indexOf("cd-qualify.mjs gate"), "pinned Node setup must precede the gate");
 });
 
-test("the workflow stamps every artifact with one sortable fork version", { skip: workflowSkip }, () => {
+test("server VERSION, web NEXT_PUBLIC_APP_VERSION and CLI VERSION are one stamped value", { skip: workflowSkip }, () => {
   const wf = readFileSync(WORKFLOW, "utf8");
-  assert.match(wf, /version="\$\(TAG="\$tag" COMMIT_DATE="\$date" node tools\/scripts\/cd-qualify\.mjs stamp\)"/);
-  assert.doesNotMatch(wf, /--abbrev=10|-fork\b/, "no git describe or static fork version");
-  for (const use of ['"VERSION=${BUILD_VERSION}"', '"NEXT_PUBLIC_APP_VERSION=${BUILD_VERSION}"', '"org.opencontainers.image.version=${BUILD_VERSION}"']) {
-    assert.ok(wf.includes(use), `workflow lacks ${use}`);
-  }
-  assert.equal(wf.match(/"VERSION=\$\{BUILD_VERSION\}"/g).length, 2, "server and CLI builds both take BUILD_VERSION");
+  const values = [...wf.matchAll(/--build-arg "(VERSION|NEXT_PUBLIC_APP_VERSION)=([^"]*)"/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(values.map(([k]) => k).sort(), ["NEXT_PUBLIC_APP_VERSION", "VERSION", "VERSION"], "server, web and CLI builds each take a version");
+  assert.deepEqual([...new Set(values.map(([, v]) => v))], ["${BUILD_VERSION}"], "all three take the same stamped value");
+  assert.deepEqual([...wf.matchAll(/BUILD_VERSION=([^"\s]*)/g)].map((m) => m[1]), ["${version}"], "BUILD_VERSION is set once, from the stamp");
+  assert.ok(wf.includes('"org.opencontainers.image.version=${BUILD_VERSION}"'), "images carry the version label");
+  assert.doesNotMatch(wf, /git[^\n]*describe|v?\d+\.\d+\.\d+-fork/, "no tag lookup or static fork version");
+});
+
+// Replays the workflow's stamp lines against a target whose only tag is a fork tag.
+function replayStampStep(release) {
+  const step = readFileSync(WORKFLOW, "utf8").match(/^ *# Fork version[^\n]*\n(?:.*\n)*? *version="\$\(.*\n/m)?.[0];
+  assert.ok(step, "workflow lacks the stamp lines");
+  const dir = mkdtempSync(join(tmpdir(), "cd-qualify-step-"));
+  const src = join(dir, "src", "apps", "web");
+  execFileSync("mkdir", ["-p", src]);
+  writeFileSync(join(src, "package.json"), JSON.stringify({ name: "web", version: release }));
+  const env = childEnv({ GIT_COMMITTER_DATE: "2026-12-20T16:35:34+07:00", GIT_AUTHOR_DATE: "2026-12-20T16:35:34+07:00" });
+  const git = (...args) => execFileSync("git", ["-C", join(dir, "src"), ...args], { encoding: "utf8", env }).trim();
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
+  git("tag", `rc193-${git("rev-parse", "--short", "HEAD")}`);
+  assert.equal(git("tag", "--list", "v*"), "", "the fixture has no release tags");
+  symlinkSync(fileURLToPath(new URL("..", import.meta.url)), join(dir, "tools"), "dir");
+  return spawnSync("bash", ["-euo", "pipefail", "-c", `${step}printf %s "$version"`], { cwd: dir, encoding: "utf8", env: childEnv({ TARGET_SHA: git("rev-parse", "HEAD") }) });
+}
+
+test("the stamp step versions a target that has no release tags", { skip: workflowSkip }, () => {
+  const green = replayStampStep("0.17.0");
+  assert.equal(green.status, 0, green.stderr);
+  assert.equal(green.stdout, "0.17.0-20261220-1635");
+});
+
+test("the stamp step fails on an untracked release", { skip: workflowSkip }, () => {
+  const red = replayStampStep("0.17.0-fork");
+  assert.notEqual(red.status, 0);
+  assert.equal(red.stdout, "");
+  assert.match(red.stderr, /release 0.17.0-fork is not X.Y.Z/);
 });
 
 test("every action the workflow uses is pinned in actions.lock", { skip: workflowSkip }, () => {

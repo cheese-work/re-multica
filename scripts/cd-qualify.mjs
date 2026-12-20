@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Gates and records .github/workflows/cd-qualification.yml: `gate`, `host`, `completed`,
-// `probe <ref>`, `stamp`, `evidence` and `verify <file>` read the environment. Installation names
+// `probe <ref>`, `stamp <package.json>`, `evidence` and `verify <file>` read the environment. Installation names
 // (repository, runner label and names, pin, actors) come from repository variables only.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -95,16 +95,13 @@ export async function completed(env, fetchImpl = fetch) {
   return done ? String(done.workflow_run?.id ?? done.id) : "";
 }
 
-// Fork version <release>-<YYYYMMDD-HHMM>: the nearest release tag plus the commit time in ICT
-// (fixed UTC+7). The commit time, not the build time, keeps a rebuilt or reused artifact of one
-// commit on one version, and versions sort by commit time. The full commit is recorded separately.
-export function stamp(tag, date) {
-  const release = /^v?(\d+\.\d+\.\d+)$/.exec(tag ?? "")?.[1];
+// Fork version <release>-<YYYYMMDD-HHMM>: the tracked release (the web package version, bumped
+// with each upstream release; tags may be absent) plus the commit time in ICT (fixed UTC+7). The
+// commit time, not the build time, keeps a rebuilt or reused artifact of one commit on one
+// version, and versions sort by commit time. The full commit is recorded separately.
+export function stamp(release, date) {
   const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(date ?? "") ? Date.parse(date) : NaN;
-  fail([
-    ...(release ? [] : [`release tag ${tag} is not vX.Y.Z`]),
-    ...(Number.isNaN(ms) ? [`commit date ${date} is not an ISO 8601 time with a zone`] : []),
-  ]);
+  fail([...(/^\d+\.\d+\.\d+$/.test(release ?? "") ? [] : [`release ${release} is not X.Y.Z`]), ...(Number.isNaN(ms) ? [`commit date ${date} is not an ISO 8601 time with a zone`] : [])]);
   const [day, time] = new Date(ms + 7 * 3600e3).toISOString().split("T");
   return `${release}-${day.replaceAll("-", "")}-${time.slice(0, 5).replace(":", "")}`;
 }
@@ -158,23 +155,17 @@ function evidence(env) {
   const ev = {
     schema: 1, repository: env.GITHUB_REPOSITORY, source_sha: sha, version: env.BUILD_VERSION,
     run: { event: env.GITHUB_EVENT_NAME, workflow_sha: env.GITHUB_SHA, id: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME },
-    images: {
-      backend: { ...image("BACKEND"), embedded_commit: linked(env.SERVER_BUILDINFO, "commit", server), embedded_version: linked(env.SERVER_BUILDINFO, "version", server) },
-      web: image("WEB"),
-    },
-    cli: {
-      name: "multica-linux-amd64", size: cli.length, sha256: sha256(cli), build_commit: linked(env.CLI_BUILDINFO, "buildCommit", cli),
-      commit: linked(env.CLI_BUILDINFO, "commit", cli), version: linked(env.CLI_BUILDINFO, "version", cli),
-    },
+    images: { backend: { ...image("BACKEND"), embedded_commit: linked(env.SERVER_BUILDINFO, "commit", server), embedded_version: linked(env.SERVER_BUILDINFO, "version", server) }, web: image("WEB") },
+    cli: { name: "multica-linux-amd64", size: cli.length, sha256: sha256(cli), build_commit: linked(env.CLI_BUILDINFO, "buildCommit", cli), commit: linked(env.CLI_BUILDINFO, "commit", cli), version: linked(env.CLI_BUILDINFO, "version", cli) },
   };
   verify(ev, { sha, repository: env.GITHUB_REPOSITORY }, cli);
   writeFileSync(env.EVIDENCE_PATH, `${JSON.stringify(ev, null, 2)}\n`);
   return ev;
 }
 
-// Compare real paths: Node resolves symlinks in import.meta.url but not in argv[1], and a
-// skipped command would exit 0.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Compare both real paths: Node may or may not resolve symlinks in import.meta.url and argv[1]
+// (--preserve-symlinks-main), and a skipped command would exit 0.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [cmd, arg] = process.argv.slice(2);
   const env = process.env;
   const output = (lines) => (env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, lines), lines);
@@ -183,13 +174,13 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     host: () => (host(env), "host ok"),
     completed: async (run = "") => ((run = await completed(env)) ? fail([`${env.TARGET_SHA} was already qualified by run ${run}; nothing rebuilt`]) : "not qualified yet"),
     probe: () => probe(arg) || "absent",
-    stamp: () => stamp(env.TAG, env.COMMIT_DATE),
+    stamp: () => stamp(JSON.parse(readFileSync(arg, "utf8")).version, env.COMMIT_DATE),
     evidence: () => JSON.stringify(evidence(env), null, 2),
     verify: (cli = env.CLI_PATH && readFileSync(env.CLI_PATH)) =>
       (verify(JSON.parse(readFileSync(arg, "utf8")), { sha: env.TARGET_SHA, repository: env.GITHUB_REPOSITORY }, cli || undefined), "ok"),
   };
   try {
-    if (!commands[cmd]) throw new GateError("usage: cd-qualify.mjs gate|host|completed|probe <ref>|stamp|evidence|verify <file>");
+    if (!commands[cmd]) throw new GateError("usage: cd-qualify.mjs gate|host|completed|probe <ref>|stamp <package.json>|evidence|verify <file>");
     console.log(await commands[cmd]());
   } catch (err) {
     if (!(err instanceof GateError)) throw err;
