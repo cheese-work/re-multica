@@ -9909,6 +9909,24 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskLog.Warn("task temp dir cleanup failed", "path", taskTempDir, "error", cerr)
 		}
 	}()
+	// Opt-in (MULTICA_TASK_CACHE_ISOLATION): tool caches go to a private dir
+	// under the env root instead of the daemon user's shared host cache dirs,
+	// and are purged when the run ends so they cannot pile up on disk.
+	var taskCacheDir string
+	if d.cfg.TaskCacheIsolation && env.RootDir != "" {
+		taskCacheDir = filepath.Join(env.RootDir, execenv.TaskCacheDirName)
+		if err := os.MkdirAll(taskCacheDir, 0o700); err != nil {
+			return TaskResult{}, fmt.Errorf("prepare task cache dir: %w", err)
+		}
+		defer func() {
+			reclaimed, perr := execenv.PurgeTaskCacheDir(taskCacheDir)
+			if perr != nil {
+				taskLog.Warn("task cache dir purge failed", "path", taskCacheDir, "bytes_reclaimed", reclaimed, "error", perr)
+				return
+			}
+			taskLog.Info("task cache dir purged", "path", taskCacheDir, "bytes_reclaimed", reclaimed)
+		}()
+	}
 
 	// Issue #3999 race A: now that env.WorkDir is on disk, transition the
 	// server-side state machine dispatched (or waiting_local_directory) →
@@ -10161,6 +10179,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	var agentCustomEnv map[string]string
 	if task.Agent != nil {
 		agentCustomEnv = task.Agent.CustomEnv
+	}
+	if taskCacheDir != "" {
+		for k, v := range execenv.TaskCacheEnv(taskCacheDir, agentCustomEnv) {
+			agentEnv[k] = v
+		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
 	// Inject Lark auth sidecar env vars AFTER custom_env so agent settings

@@ -316,6 +316,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 是否在 `multica` 二进制被带外替换（`brew upgrade`、重新下载、本地构建）后重启到新二进制。与 `MULTICA_DAEMON_AUTO_UPDATE` 相互独立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 执行工作目录的根目录 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 仅适用于 Linux/macOS。每次运行的私有临时目录的父目录；必须是现有、可写的绝对路径，无效值会使运行启动失败，不会回退到 `/tmp`。请选择较短的路径——子工具可能会在其中绑定 AF_UNIX socket；Linux 的 `sun_path` 上限为 108 字节，macOS 为 104 字节 |
+| `MULTICA_TASK_CACHE_ISOLATION` | `false` | 设为 `true` 时，每次运行在其运行目录下获得私有缓存目录。除非智能体的自定义环境变量已设置，`XDG_CACHE_HOME`、`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`GRADLE_USER_HOME` 和 `PIP_CACHE_DIR` 都指向该目录；运行结束后删除该目录，守护进程日志会记录回收的字节数。运行从冷缓存开始，构建更慢、下载更多。`GRADLE_USER_HOME` 也会让 Gradle 的 `gradle.properties` 和 init 脚本改用该目录 |
 | `MULTICA_CA_BUNDLE` | 空 | CLI 和守护进程连接 API 时额外信任的证书颁发机构（CA）PEM 文件，在系统证书库之外追加；适用于会拦截 TLS 的代理环境。Windows 和 macOS 上还会信任 `SSL_CERT_FILE` 指向的 CA 文件。守护进程会把这个变量传进运行。见[故障排查](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
 
 守护进程注入智能体 task 的内部上下文见 [Task 运行时环境](/daemon-runtimes#task-运行时环境)。`MULTICA_REPO_CHECKOUT_MODE` 也属于这类变量：守护进程只在 Linux 和 Windows 的 Codex 运行中把它设为 `isolated`，不需要也无法手动配置。守护进程自身环境里的 `MULTICA_*` 变量不会传进运行，`MULTICA_CA_BUNDLE` 除外。
