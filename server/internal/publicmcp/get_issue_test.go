@@ -3,10 +3,12 @@ package publicmcp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -15,430 +17,699 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 )
 
-// issueFixture is an in-memory issue with comments that answers the same
-// comment-list modes get_issue uses (roots_only summaries and thread + tail).
+// issueFixture is an issue with its discussion, served the way the comment
+// API serves it: thread summaries oldest first, and a thread as its root plus
+// the newest tail replies below a cursor, with the cursor in headers.
 type issueFixture struct {
-	attachments []map[string]any            // issue-level list: every file on the issue
-	pinned      []map[string]any            // pinned comments returned beside the issue
-	comments    []map[string]any            // all comments, chronological
-	byComment   map[string][]map[string]any // attachments grouped per comment
-	failThreads bool                        // thread reads return 404
+	description string
+	pinned      []map[string]any
+	threads     []map[string]any // thread roots, oldest first
+	thread      []map[string]any // root, then replies oldest first
+	rootCap     int              // thread summaries per backend window; 0 for all
+	source      map[string]any   // a large issue field, when set
+	rootReads   []int
+	tails       []int // tail of every thread read, in order
 }
 
-func att(id, name, commentID string) map[string]any {
-	var cid any
-	if commentID != "" {
-		cid = commentID
-	}
+func commentID(n int) string {
+	return fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+}
+
+func fixtureComment(n int, parent any, content string) map[string]any {
 	return map[string]any{
-		"id": id, "filename": name, "comment_id": cid, "content_type": "image/png",
-		"url": "/api/attachments/" + id + "/download", "download_url": "/api/attachments/" + id + "/download",
-		"markdown_url": "/api/attachments/" + id + "/download", "size_bytes": 1024,
-		"issue_id": "iss-1", "workspace_id": "ws-1", "uploader_id": "agent-1", "uploader_type": "agent",
-		"created_at": "2026-12-18T08:00:00Z", "chat_message_id": nil, "chat_session_id": nil,
+		"id":          commentID(n),
+		"issue_id":    "iss-1",
+		"author_type": "member",
+		"author_id":   "user-1",
+		"content":     content,
+		"type":        "comment",
+		"parent_id":   parent,
+		"created_at":  "2026-12-16T13:30:12Z",
+		"updated_at":  "2026-12-16T13:30:12Z",
+		"revision":    3,
+		"reactions":   []any{},
+		"attachments": []any{},
 	}
 }
 
-func cmt(id, parent, createdAt, content string) map[string]any {
-	var p any
-	if parent != "" {
-		p = parent
-	}
-	return map[string]any{"id": id, "parent_id": p, "created_at": createdAt, "content": content, "author_type": "agent", "author_id": "agent-1"}
-}
-
-func (f *issueFixture) rootOf(id string) string {
-	for _, c := range f.comments {
-		if c["id"] == id {
-			if p, _ := c["parent_id"].(string); p != "" {
-				return f.rootOf(p)
-			}
-			return id
-		}
-	}
-	return ""
-}
-
-func (f *issueFixture) withAttachments(c map[string]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range c {
-		out[k] = v
-	}
-	list := f.byComment[c["id"].(string)]
-	if list == nil {
-		list = []map[string]any{}
-	}
-	out["attachments"] = list
-	return out
-}
-
-func (f *issueFixture) handler(t *testing.T, calls *[]recordedCall) http.Handler {
+func (f *issueFixture) service(t *testing.T) *Service {
 	t.Helper()
-	var mu sync.Mutex
 	r := chi.NewRouter()
-	record := func(req *http.Request) {
-		mu.Lock()
-		*calls = append(*calls, recordedCall{Method: req.Method, Path: req.URL.Path, Query: req.URL.RawQuery})
-		mu.Unlock()
-	}
 	writeJSON := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)
 	}
 	r.Get("/api/workspaces", func(w http.ResponseWriter, req *http.Request) {
-		writeJSON(w, []map[string]any{{"id": "ws-1", "name": "Acme", "slug": "acme", "issue_prefix": "ACM"}})
+		writeJSON(w, []map[string]any{{"id": "ws-1", "name": "Acme", "slug": "acme"}})
 	})
 	r.Get("/api/issues/{id}", func(w http.ResponseWriter, req *http.Request) {
-		record(req)
-		issue := map[string]any{"id": "iss-1", "identifier": "ACM-53", "title": "Fixture", "attachments": f.attachments}
+		issue := map[string]any{
+			"id":                   "iss-1",
+			"identifier":           "ACM-42",
+			"title":                "Long discussion",
+			"status":               "in_progress",
+			"revision":             9,
+			"description":          f.description,
+			"description_revision": 4,
+		}
+		if f.source != nil {
+			issue["source_context"] = f.source
+		}
 		if req.URL.Query().Get("include") == "pinned_comments" {
-			pinned := []map[string]any{}
-			for _, p := range f.pinned {
-				pinned = append(pinned, f.withAttachments(p))
-			}
-			issue["pinned_comments"] = pinned
+			issue["pinned_comments"] = nonNilSlice(f.pinned)
 		}
 		writeJSON(w, issue)
 	})
 	r.Get("/api/issues/{id}/comments", func(w http.ResponseWriter, req *http.Request) {
-		record(req)
 		q := req.URL.Query()
-		out := []map[string]any{}
-		switch {
-		case q.Get("roots_only") == "true":
-			for _, c := range f.comments {
-				if c["parent_id"] != nil {
-					continue
-				}
-				root := f.withAttachments(c)
-				replies, last := 0, c["created_at"].(string)
-				for _, d := range f.comments {
-					if d["id"] != c["id"] && f.rootOf(d["id"].(string)) == c["id"] {
-						replies++
-						if s := d["created_at"].(string); s > last {
-							last = s
-						}
-					}
-				}
-				root["reply_count"], root["last_activity_at"] = replies, last
-				out = append(out, root)
+		if q.Get("roots_only") == "true" {
+			limit := f.rootCap
+			requested, _ := strconv.Atoi(q.Get("root_limit"))
+			if requested > 0 && (limit == 0 || requested < limit) {
+				limit = requested
 			}
-		case q.Get("thread") != "" && f.failThreads:
-			w.WriteHeader(http.StatusNotFound)
-			writeJSON(w, map[string]string{"error": "thread anchor not found in this issue"})
+			rows := f.window(w, q, f.threads, limit)
+			f.rootReads = append(f.rootReads, len(rows))
+			if requested > 0 {
+				rows = slices.Clone(rows)
+				for i, row := range rows {
+					rows[i] = maps.Clone(row)
+					rows[i]["root_cursor_at"] = "at-" + stringVal(row["id"])
+				}
+			}
+			writeJSON(w, nonNilSlice(rows))
 			return
-		case q.Get("thread") != "":
-			rootID := f.rootOf(q.Get("thread"))
-			var replies []map[string]any
-			for _, c := range f.comments {
-				if c["id"] == rootID {
-					out = append(out, f.withAttachments(c))
-				} else if f.rootOf(c["id"].(string)) == rootID {
-					replies = append(replies, f.withAttachments(c))
+		}
+		if q.Get("thread") != commentID(0) {
+			http.Error(w, `{"error":"thread anchor not found in this issue"}`, http.StatusNotFound)
+			return
+		}
+		tail, _ := strconv.Atoi(q.Get("tail"))
+		f.tails = append(f.tails, tail)
+		replies := f.window(w, q, f.thread[1:], tail)
+		writeJSON(w, append([]map[string]any{f.thread[0]}, replies...))
+	})
+	r.Get("/api/issues/{id}/comments/{commentId}", func(w http.ResponseWriter, req *http.Request) {
+		want := chi.URLParam(req, "commentId")
+		for _, list := range [][]map[string]any{f.pinned, f.threads, f.thread} {
+			for _, c := range list {
+				if c["id"] == want {
+					writeJSON(w, c)
+					return
 				}
 			}
-			tail := len(replies)
-			if v := q.Get("tail"); v != "" {
-				fmt.Sscanf(v, "%d", &tail)
-			}
-			if tail < len(replies) {
-				replies = replies[len(replies)-tail:]
-			}
-			out = append(out, replies...)
-		default:
-			t.Errorf("get_issue used an unbounded comment read: %s", req.URL.RawQuery)
 		}
-		writeJSON(w, out)
+		http.Error(w, `{"error":"comment not found"}`, http.StatusNotFound)
 	})
-	return r
+	return New(Config{Backend: r})
 }
 
-// sixFileFixture mirrors a real issue whose eight root comments carry six files
-// that the issue-level attachment list repeats, plus a standalone issue file
-// and two different files sharing one name.
-func sixFileFixture() *issueFixture {
-	f := &issueFixture{byComment: map[string][]map[string]any{}}
-	files := []map[string]any{
-		att("a-1", "evidence.md", "r-1"), att("a-2", "before-after.png", "r-1"),
-		att("a-3", "replay.png", "r-2"), att("a-4", "compose.png", "r-3"),
-		att("a-5", "replay.png", "r-4"), att("a-6", "round3.png", "r-6"),
+// window serves the newest limit comments below the request's cursor, with
+// the cursor of the rest in headers. The fake cursor names the oldest
+// comment returned.
+func (f *issueFixture) window(w http.ResponseWriter, q url.Values, comments []map[string]any, limit int) []map[string]any {
+	if beforeID := q.Get("before_id"); beforeID != "" {
+		if q.Get("before") != "at-"+beforeID {
+			panic(fmt.Sprintf("before = %q, want the cursor issued with before_id %s", q.Get("before"), beforeID))
+		}
+		for i, c := range comments {
+			if c["id"] == beforeID {
+				comments = comments[:i]
+				break
+			}
+		}
 	}
-	for _, a := range files {
-		cid := a["comment_id"].(string)
-		f.byComment[cid] = append(f.byComment[cid], a)
+	if limit > 0 && len(comments) > limit {
+		comments = comments[len(comments)-limit:]
+		oldest := stringVal(comments[0]["id"])
+		w.Header().Set(headerNextBefore, "at-"+oldest)
+		w.Header().Set(headerNextBeforeID, oldest)
 	}
-	f.attachments = append(files, att("a-7", "spec.pdf", ""))
-	for i := 1; i <= 8; i++ {
-		f.comments = append(f.comments, cmt(fmt.Sprintf("r-%d", i), "", fmt.Sprintf("2026-12-18T09:0%d:00Z", i), fmt.Sprintf("root %d", i)))
-	}
-	f.pinned = []map[string]any{f.comments[1]} // r-2 is pinned and also a root
-	return f
+	return comments
 }
 
-func callGetIssue(t *testing.T, f *issueFixture, args map[string]any) (map[string]any, []recordedCall, string) {
+// callGetIssue returns the decoded result, the size of the tool result text,
+// and whether the call failed.
+func callGetIssue(t *testing.T, svc *Service, args map[string]any) (map[string]any, int, bool) {
 	t.Helper()
-	var calls []recordedCall
-	svc := New(Config{Backend: f.handler(t, &calls), AppURL: "https://multica.ai"})
-	pat := middleware.PATAuth{UserID: "user-1", TokenPrefix: "mul_test1234", Scopes: []string{auth.PATScopeMCPRead}}
-	if args == nil {
-		args = map[string]any{}
-	}
-	args["issue"] = "ACM-53"
+	pat := middleware.PATAuth{UserID: "user-1", Scopes: []string{auth.PATScopeMCPRead}}
 	rec := postMCP(t, svc, "/w/acme/mcp", pat, map[string]any{
 		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": toolGetIssue, "arguments": args},
 	})
-	payload, isErr := decodeToolPayload(t, rec)
+	var rpc struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rpc); err != nil || len(rpc.Result.Content) == 0 {
+		t.Fatalf("bad rpc response: %v (%s)", err, rec.Body.String())
+	}
+	text := rpc.Result.Content[0].Text
+	if rpc.Result.IsError {
+		return map[string]any{"error": text}, len(text), true
+	}
+	if len(text) > maxToolResultBytes {
+		t.Fatalf("result is %d bytes, over the %d-byte limit", len(text), maxToolResultBytes)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(text), &payload); err != nil {
+		t.Fatalf("result is not valid JSON (%d bytes): %v", len(text), err)
+	}
+	return payload, len(text), false
+}
+
+func mustGetIssue(t *testing.T, svc *Service, args map[string]any) map[string]any {
+	t.Helper()
+	payload, _, isErr := callGetIssue(t, svc, args)
 	if isErr {
-		t.Fatalf("get_issue error: %v", payload)
+		t.Fatalf("get_issue %v failed: %v", args, payload["error"])
 	}
-	raw, _ := json.Marshal(payload)
-	return payload, calls, string(raw)
+	return payload
 }
 
-// fullAttachmentRecords counts every object that looks like a full attachment
-// record (id + filename) anywhere in the payload, keyed by id.
-func fullAttachmentRecords(v any, counts map[string]int) {
-	switch x := v.(type) {
-	case map[string]any:
-		if id, ok := x["id"].(string); ok {
-			if _, ok := x["filename"]; ok {
-				counts[id]++
-			}
+// readAllPages follows next_cursor from a first call and returns each page.
+// Follow-up calls pass only what the tool description asks for: the issue,
+// the thread_id, and the cursor.
+func readAllPages(t *testing.T, svc *Service, args map[string]any) []map[string]any {
+	t.Helper()
+	return followCursor(t, svc, args, "next_cursor")
+}
+
+func followCursor(t *testing.T, svc *Service, args map[string]any, cursorKey string) []map[string]any {
+	t.Helper()
+	var pages []map[string]any
+	for {
+		if len(pages) > 100 {
+			t.Fatalf("still paging after 100 pages")
 		}
-		for _, child := range x {
-			fullAttachmentRecords(child, counts)
+		page := mustGetIssue(t, svc, args)
+		pages = append(pages, page)
+		next, ok := page[cursorKey].(string)
+		if !ok {
+			return pages
 		}
-	case []any:
-		for _, child := range x {
-			fullAttachmentRecords(child, counts)
+		follow := map[string]any{"issue": args["issue"], "cursor": next}
+		if thread, ok := args["thread_id"]; ok {
+			follow["thread_id"] = thread
 		}
+		args = follow
 	}
 }
 
-func ids(list any) []string {
-	var out []string
-	items, _ := list.([]any)
-	for _, item := range items {
-		out = append(out, item.(map[string]any)["id"].(string))
+func copyArgs(args map[string]any) map[string]any {
+	out := make(map[string]any, len(args)+1)
+	for k, v := range args {
+		out[k] = v
 	}
 	return out
 }
 
-func commentByID(list any, id string) map[string]any {
-	items, _ := list.([]any)
-	for _, item := range items {
-		if m := item.(map[string]any); m["id"] == id {
-			return m
+func listIDs(t *testing.T, page map[string]any, key string) []string {
+	t.Helper()
+	raw, _ := page[key].([]any)
+	ids := make([]string, len(raw))
+	for i, c := range raw {
+		ids[i] = stringVal(c.(map[string]any)["id"])
+	}
+	return ids
+}
+
+// readText reads content_of from offset 0 to the end and joins the parts.
+func readText(t *testing.T, svc *Service, contentOf string, wantRevision int) string {
+	t.Helper()
+	var b strings.Builder
+	args := map[string]any{"issue": "ACM-42", "content_of": contentOf}
+	for part := 1; ; part++ {
+		if part > 20 {
+			t.Fatalf("still reading %s after 20 parts", contentOf)
+		}
+		payload := mustGetIssue(t, svc, args)
+		if intVal(payload["revision"]) != wantRevision {
+			t.Fatalf("%s part %d revision = %v, want %d", contentOf, part, payload["revision"], wantRevision)
+		}
+		b.WriteString(stringVal(payload["content"]))
+		next, ok := payload["next_offset"]
+		if !ok {
+			return b.String()
+		}
+		args = map[string]any{"issue": "ACM-42", "content_of": contentOf, "offset": next}
+		if digest, ok := payload["digest"]; ok {
+			args["digest"] = digest
 		}
 	}
-	return nil
 }
 
-func TestGetIssueReturnsEachAttachmentOnce(t *testing.T) {
-	f := sixFileFixture()
-	payload, _, _ := callGetIssue(t, f, nil)
-
-	counts := map[string]int{}
-	fullAttachmentRecords(payload, counts)
-	for _, id := range []string{"a-1", "a-2", "a-3", "a-4", "a-5", "a-6", "a-7"} {
-		if counts[id] != 1 {
-			t.Errorf("attachment %s full records = %d, want 1 (counts %v)", id, counts[id], counts)
+// A result that fits comes back exactly as before: no cursor, no cut text.
+func TestGetIssueSmallResultUnchanged(t *testing.T) {
+	f := &issueFixture{
+		description: "Short description.",
+		pinned:      []map[string]any{fixtureComment(900, nil, "Decision: ship M1")},
+		threads: []map[string]any{
+			fixtureComment(1, nil, "first"),
+			fixtureComment(2, nil, "second"),
+		},
+	}
+	page := mustGetIssue(t, f.service(t), map[string]any{"issue": "ACM-42"})
+	for _, key := range []string{"next_cursor", "pinned_next_cursor", "omitted_issue_fields"} {
+		if _, ok := page[key]; ok {
+			t.Fatalf("small result has %s: %v", key, page)
 		}
 	}
-	// Same-name files are different files: both stay.
-	issueAtts := payload["issue"].(map[string]any)["attachments"].([]any)
-	if len(issueAtts) != 7 {
-		t.Fatalf("issue.attachments = %d records, want all 7 incl. standalone a-7", len(issueAtts))
+	issue := page["issue"].(map[string]any)
+	if issue["description"] != "Short description." || issue["description_next_offset"] != nil {
+		t.Fatalf("issue = %v, want the whole description", issue)
 	}
-	// Comments keep their association as compact references.
-	threads := payload["comment_threads"]
-	r1 := commentByID(threads, "r-1")
-	if refs := fmt.Sprint(r1["attachment_refs"]); refs != "[a-1 a-2]" {
-		t.Errorf("r-1 attachment_refs = %s, want [a-1 a-2]", refs)
+	if got := listIDs(t, page, "comment_threads"); strings.Join(got, ",") != commentID(1)+","+commentID(2) {
+		t.Fatalf("comment_threads = %v, want both threads in order", got)
 	}
-	// r-2 is pinned: full body once under pinned_comments, a reference in the thread index.
-	pinned := payload["pinned_comments"].([]any)[0].(map[string]any)
-	if pinned["content"] != "root 2" || fmt.Sprint(pinned["attachment_refs"]) != "[a-3]" {
-		t.Errorf("pinned r-2 = %v, want full content with attachment_refs [a-3]", pinned)
-	}
-	r2 := commentByID(threads, "r-2")
-	if r2 == nil || r2["content"] != nil || r2["shown_in"] != "pinned_comments" || r2["reply_count"] == nil {
-		t.Errorf("thread index r-2 = %v, want id + thread stats + shown_in=pinned_comments", r2)
-	}
-	if len(ids(threads)) != 8 {
-		t.Errorf("thread index lost roots: %v", ids(threads))
+	if got := listIDs(t, page, "pinned_comments"); len(got) != 1 {
+		t.Fatalf("pinned_comments = %v, want the pin", got)
 	}
 }
 
-func TestGetIssueWithoutCommentsKeepsIssueAttachments(t *testing.T) {
-	f := sixFileFixture()
-	payload, calls, _ := callGetIssue(t, f, map[string]any{"include_comments": false})
-	if n := len(payload["issue"].(map[string]any)["attachments"].([]any)); n != 7 {
-		t.Fatalf("include_comments=false issue.attachments = %d, want 7", n)
+// A result that fills the limit exactly, with no comments, must not grow.
+func TestGetIssueFullResultWithoutCommentsUnchanged(t *testing.T) {
+	f := &issueFixture{}
+	_, size, _ := callGetIssue(t, f.service(t), map[string]any{"issue": "ACM-42"})
+	f.description = strings.Repeat("a", maxToolResultBytes-size)
+
+	page, size, _ := callGetIssue(t, f.service(t), map[string]any{"issue": "ACM-42"})
+	if size != maxToolResultBytes {
+		t.Fatalf("result is %d bytes, want exactly %d", size, maxToolResultBytes)
 	}
-	for _, c := range calls {
-		if strings.HasSuffix(c.Path, "/comments") {
-			t.Fatalf("include_comments=false read comments: %v", c)
-		}
-	}
-	if _, ok := payload["latest_comments"]; ok {
-		t.Fatalf("include_comments=false returned latest_comments")
+	if issue := page["issue"].(map[string]any); issue["description"] != f.description {
+		t.Fatalf("a description filling the limit exactly was cut")
 	}
 }
 
-func replyFixture() *issueFixture {
-	f := &issueFixture{byComment: map[string][]map[string]any{}}
-	f.comments = []map[string]any{
-		cmt("old-root", "", "2026-12-01T00:00:00Z", "old root"),
-		cmt("r-b", "", "2026-12-10T00:00:00Z", "newer root"),
-		cmt("r-c", "", "2026-12-11T00:00:00Z", "quiet root"),
-		cmt("old-reply-1", "old-root", "2026-12-12T00:00:00Z", "first reply"),
-		cmt("old-reply-2", "old-reply-1", "2026-12-13T00:00:00Z", "nested reply"),
+// Many threads come back newest first across pages; every page is valid JSON
+// within the limit, the first carries the issue, and each thread appears once.
+func TestGetIssuePagesThreadSummaries(t *testing.T) {
+	f := &issueFixture{description: "What is going on?", rootCap: 120}
+	var want []string
+	for i := 1; i <= 300; i++ {
+		f.threads = append(f.threads, fixtureComment(i, nil, strings.Repeat("讨论 ", 60)))
+		want = append(want, commentID(i))
 	}
-	f.byComment["old-reply-2"] = []map[string]any{att("a-9", "log.txt", "old-reply-2")}
-	f.attachments = []map[string]any{att("a-9", "log.txt", "old-reply-2")}
-	return f
-}
-
-func TestGetIssueDefaultsToLatestThreeCommentsAcrossRootsAndReplies(t *testing.T) {
-	f := replyFixture()
-	payload, calls, _ := callGetIssue(t, f, nil)
-	latest := payload["latest_comments"]
-	if got := fmt.Sprint(ids(latest)); got != "[r-c old-reply-1 old-reply-2]" {
-		t.Fatalf("latest_comments = %s, want [r-c old-reply-1 old-reply-2]", got)
+	pages := readAllPages(t, f.service(t), map[string]any{"issue": "ACM-42"})
+	if len(pages) < 3 {
+		t.Fatalf("got %d pages, want 300 threads split across several", len(pages))
 	}
-	// The active old root is reachable: every latest comment names its thread.
-	if th := commentByID(latest, "old-reply-2")["thread_id"]; th != "old-root" {
-		t.Errorf("old-reply-2 thread_id = %v, want old-root", th)
+	first := pages[0]
+	if issue := first["issue"].(map[string]any); issue["title"] != "Long discussion" || issue["status"] != "in_progress" || issue["description"] != "What is going on?" {
+		t.Fatalf("first page issue = %v, want the whole issue", issue)
 	}
-	if th := commentByID(latest, "r-c")["thread_id"]; th != "r-c" {
-		t.Errorf("r-c thread_id = %v, want r-c", th)
+	if _, ok := first["pinned_comments"]; !ok {
+		t.Fatalf("first page has no pinned_comments")
 	}
-	if fmt.Sprint(commentByID(latest, "old-reply-2")["attachment_refs"]) != "[a-9]" {
-		t.Errorf("reply attachment not referenced: %v", commentByID(latest, "old-reply-2"))
+	if ids := listIDs(t, first, "comment_threads"); ids[len(ids)-1] != commentID(300) {
+		t.Fatalf("first page ends with %s, want the newest thread", ids[len(ids)-1])
 	}
-	// Discovery keeps every root, including ones outside the latest window.
-	if got := fmt.Sprint(ids(payload["comment_threads"])); got != "[old-root r-b r-c]" {
-		t.Errorf("comment_threads = %s, want all roots", got)
-	}
-	// Reply-free roots need no extra read; threads are read with a bounded tail.
-	threadReads := 0
-	for _, c := range calls {
-		q, _ := url.ParseQuery(c.Query)
-		if q.Get("thread") != "" {
-			threadReads++
-			if q.Get("tail") != "3" {
-				t.Errorf("thread read without bounded tail: %s", c.Query)
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, listIDs(t, pages[i], "comment_threads")...)
+		if i > 0 {
+			if _, ok := pages[i]["pinned_comments"]; ok {
+				t.Fatalf("page %d repeats pinned_comments", i+1)
+			}
+			if issue := pages[i]["issue"].(map[string]any); issue["description"] != nil || issue["identifier"] != "ACM-42" {
+				t.Fatalf("page %d issue = %v, want only its identity", i+1, issue)
 			}
 		}
 	}
-	if threadReads != 1 {
-		t.Errorf("thread reads = %d, want 1 (only old-root has replies)", threadReads)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("pages joined to %d threads, want all 300 once and in order", len(got))
 	}
 }
 
-func TestGetIssueLatestCommentsHonoursExplicitLimitAndEmptyIssue(t *testing.T) {
-	payload, _, _ := callGetIssue(t, replyFixture(), map[string]any{"comment_limit": 4})
-	if got := fmt.Sprint(ids(payload["latest_comments"])); got != "[r-b r-c old-reply-1 old-reply-2]" {
-		t.Fatalf("comment_limit=4 latest_comments = %s", got)
+// An expanded thread keeps its question on the first page and pages through
+// every reply once, across backend windows and size cuts alike.
+func TestGetIssuePagesThreadReplies(t *testing.T) {
+	f := &issueFixture{thread: []map[string]any{fixtureComment(0, nil, "Why does the build fail?")}}
+	var want []string
+	for i := 1; i <= 120; i++ {
+		f.thread = append(f.thread, fixtureComment(i, commentID(0), strings.Repeat("log line\n", 300+i)))
+		want = append(want, commentID(i))
 	}
-	empty := &issueFixture{byComment: map[string][]map[string]any{}}
-	payload, _, raw := callGetIssue(t, empty, nil)
-	if !strings.Contains(raw, `"latest_comments":[]`) || !strings.Contains(raw, `"comment_threads":[]`) {
-		t.Fatalf("empty issue payload = %s, want empty latest_comments and comment_threads", raw)
-	}
-	_ = payload
-}
-
-func TestGetIssueLatestCommentsBreaksTimestampTiesByID(t *testing.T) {
-	f := &issueFixture{byComment: map[string][]map[string]any{}}
-	for _, id := range []string{"t-4", "t-2", "t-3", "t-1"} {
-		f.comments = append(f.comments, cmt(id, "", "2026-12-18T09:00:00Z", id))
-	}
-	payload, _, _ := callGetIssue(t, f, nil)
-	if got := fmt.Sprint(ids(payload["latest_comments"])); got != "[t-2 t-3 t-4]" {
-		t.Fatalf("tied latest_comments = %s, want [t-2 t-3 t-4]", got)
-	}
-}
-
-func TestGetIssueExpandedThreadKeepsLimitAndDedupsAttachments(t *testing.T) {
-	f := replyFixture()
-	payload, calls, _ := callGetIssue(t, f, map[string]any{"thread_id": "old-root"})
-	if got := fmt.Sprint(ids(payload["comments"])); got != "[old-root old-reply-1 old-reply-2]" {
-		t.Fatalf("expanded thread = %s", got)
-	}
-	counts := map[string]int{}
-	fullAttachmentRecords(payload, counts)
-	if counts["a-9"] != 1 {
-		t.Errorf("a-9 full records = %d, want 1", counts["a-9"])
-	}
-	for _, c := range calls {
-		if q, _ := url.ParseQuery(c.Query); q.Get("thread") != "" && q.Get("tail") != "20" {
-			t.Errorf("thread expansion default tail = %s, want 20", q.Get("tail"))
+	pages := readAllPages(t, f.service(t), map[string]any{
+		"issue": "ACM-42", "thread_id": commentID(0), "comment_limit": 50,
+	})
+	for i, tail := range f.tails {
+		if tail != 50 {
+			t.Fatalf("thread read %d used tail %d, want the first call's comment_limit 50 throughout", i+1, tail)
 		}
 	}
-	if _, ok := payload["latest_comments"]; ok {
-		t.Errorf("thread expansion also returned latest_comments")
+	firstIDs := listIDs(t, pages[0], "comments")
+	if firstIDs[0] != commentID(0) {
+		t.Fatalf("first page starts with %s, want the thread root", firstIDs[0])
 	}
-}
-
-func TestGetIssueFallsBackWhenAThreadReadFails(t *testing.T) {
-	f := replyFixture()
-	f.failThreads = true
-	payload, _, _ := callGetIssue(t, f, nil)
-	if payload["latest_comments_partial"] != true {
-		t.Fatalf("latest_comments_partial = %v, want true", payload["latest_comments_partial"])
+	if firstIDs[len(firstIDs)-1] != commentID(120) {
+		t.Fatalf("first page ends with %s, want the newest reply", firstIDs[len(firstIDs)-1])
 	}
-	if got := fmt.Sprint(ids(payload["latest_comments"])); got != "[old-root r-b r-c]" {
-		t.Fatalf("fallback latest_comments = %s, want root summaries [old-root r-b r-c]", got)
-	}
-	if _, ok := payload["issue"]; !ok {
-		t.Fatalf("issue missing after a failed thread read")
-	}
-	ok, _, _ := callGetIssue(t, replyFixture(), nil)
-	if _, set := ok["latest_comments_partial"]; set {
-		t.Fatalf("latest_comments_partial set on a complete read")
-	}
-}
-
-func TestGetIssueLatestCommentsReadsThreadsTiedAtTheBoundary(t *testing.T) {
-	f := &issueFixture{byComment: map[string][]map[string]any{}}
-	f.comments = []map[string]any{
-		cmt("r-1", "", "2026-12-18T08:00:00Z", "old root"),
-		cmt("t-a", "", "2026-12-18T09:00:00Z", "a"),
-		cmt("t-b", "", "2026-12-18T09:00:00Z", "b"),
-		cmt("t-c", "", "2026-12-18T09:00:00Z", "c"),
-		cmt("z-9", "r-1", "2026-12-18T09:00:00Z", "tied reply in the old root"),
-	}
-	payload, _, _ := callGetIssue(t, f, nil)
-	if got := fmt.Sprint(ids(payload["latest_comments"])); got != "[t-b t-c z-9]" {
-		t.Fatalf("latest_comments = %s, want [t-b t-c z-9] (z-9 is tied and has the largest id)", got)
-	}
-	if _, set := payload["latest_comments_partial"]; set {
-		t.Fatalf("latest_comments_partial set on a complete read")
-	}
-}
-
-func TestGetIssueLatestCommentsCapsTiedThreadReads(t *testing.T) {
-	f := &issueFixture{byComment: map[string][]map[string]any{}}
-	for i := 1; i <= 8; i++ {
-		root := fmt.Sprintf("r-%d", i)
-		f.comments = append(f.comments,
-			cmt(root, "", "2026-12-18T08:00:00Z", root),
-			cmt("x-"+root, root, "2026-12-18T09:00:00Z", "reply"))
-	}
-	payload, calls, _ := callGetIssue(t, f, nil)
-	threadReads := 0
-	for _, c := range calls {
-		if q, _ := url.ParseQuery(c.Query); q.Get("thread") != "" {
-			threadReads++
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		ids := listIDs(t, pages[i], "comments")
+		if i == 0 {
+			ids = ids[1:]
+		}
+		for _, id := range ids {
+			if id == commentID(0) {
+				t.Fatalf("page %d repeats the thread root", i+1)
+			}
+		}
+		got = append(got, ids...)
+		if pages[i]["thread_id"] != commentID(0) {
+			t.Fatalf("page %d thread_id = %v", i+1, pages[i]["thread_id"])
 		}
 	}
-	if threadReads != 6 {
-		t.Errorf("thread reads = %d, want the 2x limit cap of 6", threadReads)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("pages joined to %d replies, want all 120 once and in order", len(got))
 	}
-	if payload["latest_comments_partial"] != true {
-		t.Errorf("latest_comments_partial = %v, want true when tied threads are left unread", payload["latest_comments_partial"])
+}
+
+// A short question with one huge reply shows the question, the reply's ID and
+// its start; the rest of the reply reads back exactly through content_of.
+func TestGetIssueLongReplyReadsInParts(t *testing.T) {
+	reply := strings.Repeat("panic: \"boom\" at 🚀 <a&b>\n", 9000)
+	f := &issueFixture{thread: []map[string]any{
+		fixtureComment(0, nil, "Short question?"),
+		fixtureComment(1, commentID(0), reply),
+	}}
+	svc := f.service(t)
+	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "thread_id": commentID(0)})
+	comments := page["comments"].([]any)
+	if len(comments) != 2 {
+		t.Fatalf("got %d comments, want the root and the cut reply", len(comments))
+	}
+	root, cut := comments[0].(map[string]any), comments[1].(map[string]any)
+	if root["content"] != "Short question?" || root["content_next_offset"] != nil {
+		t.Fatalf("root = %v, want the whole question", root)
+	}
+	start := stringVal(cut["content"])
+	if cut["id"] != commentID(1) || start == "" || !strings.HasPrefix(reply, start) || intVal(cut["content_next_offset"]) != len(start) {
+		t.Fatalf("reply = id %v, %d bytes, next offset %v; want its start and where it stops", cut["id"], len(start), cut["content_next_offset"])
+	}
+	if _, ok := page["next_cursor"]; ok {
+		t.Fatalf("next_cursor set though no older reply is left")
+	}
+	if got := readText(t, svc, commentID(1), 3); got != reply {
+		t.Fatalf("reply read back as %d bytes, want %d", len(got), len(reply))
+	}
+}
+
+// A long description and long pins are cut to previews that keep the issue
+// fields; the comments still get room, and each text reads back whole.
+func TestGetIssueLongDescriptionAndPins(t *testing.T) {
+	desc := strings.Repeat("Spec paragraph with \"quotes\" and 中文.\n", 3000)
+	pin := strings.Repeat("Decision log. ", 2300)
+	f := &issueFixture{
+		description: desc,
+		pinned: []map[string]any{
+			fixtureComment(900, nil, pin),
+			fixtureComment(901, nil, pin),
+		},
+		threads: []map[string]any{fixtureComment(1, nil, "status?"), fixtureComment(2, nil, "done")},
+	}
+	svc := f.service(t)
+	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42"})
+	issue := page["issue"].(map[string]any)
+	if issue["title"] != "Long discussion" || issue["status"] != "in_progress" || intVal(issue["revision"]) != 9 {
+		t.Fatalf("issue fields lost: %v", issue)
+	}
+	gotDesc := stringVal(issue["description"])
+	if !strings.HasPrefix(desc, gotDesc) || intVal(issue["description_next_offset"]) != len(gotDesc) || len(gotDesc) < issueDescriptionPreviewBytes {
+		t.Fatalf("description = %d bytes, next offset %v; want a preview grown into the free room", len(gotDesc), issue["description_next_offset"])
+	}
+	for _, raw := range page["pinned_comments"].([]any) {
+		p := raw.(map[string]any)
+		if got := stringVal(p["content"]); !strings.HasPrefix(pin, got) || intVal(p["content_next_offset"]) != len(got) {
+			t.Fatalf("pin %v = %d bytes, want a preview with its next offset", p["id"], len(got))
+		}
+	}
+	if got := listIDs(t, page, "comment_threads"); len(got) != 2 {
+		t.Fatalf("comment_threads = %v, want both threads beside the previews", got)
+	}
+	if got := readText(t, svc, "description", 4); got != desc {
+		t.Fatalf("description read back as %d bytes, want %d", len(got), len(desc))
+	}
+	if got := readText(t, svc, commentID(901), 3); got != pin {
+		t.Fatalf("pin read back as %d bytes, want %d", len(got), len(pin))
+	}
+}
+
+func TestGetIssueWithoutCommentsCutsLongDescription(t *testing.T) {
+	f := &issueFixture{description: strings.Repeat("x", 3*maxToolResultBytes)}
+	page := mustGetIssue(t, f.service(t), map[string]any{"issue": "ACM-42", "include_comments": false})
+	issue := page["issue"].(map[string]any)
+	if n := intVal(issue["description_next_offset"]); n < maxToolResultBytes/2 || n != len(stringVal(issue["description"])) {
+		t.Fatalf("description cut at %d, want most of the result filled", n)
+	}
+	if _, ok := page["comment_threads"]; ok {
+		t.Fatalf("include_comments=false returned comments")
+	}
+}
+
+func TestGetIssueRejectsBadCursors(t *testing.T) {
+	f := &issueFixture{
+		threads: []map[string]any{fixtureComment(1, nil, "a")},
+		thread:  []map[string]any{fixtureComment(0, nil, "root")},
+	}
+	svc := f.service(t)
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"not a cursor", map[string]any{"cursor": "%%%"}, "not a next_cursor"},
+		{"other thread", map[string]any{"cursor": issueCursor{Thread: commentID(0)}.encode()}, "different thread_id"},
+		{"without comments", map[string]any{"cursor": issueCursor{}.encode(), "include_comments": false}, "include_comments=false"},
+		{"comment gone", map[string]any{"cursor": issueCursor{After: commentID(77)}.encode()}, "no longer exists"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := copyArgs(tc.args)
+			args["issue"] = "ACM-42"
+			payload, _, isErr := callGetIssue(t, svc, args)
+			if !isErr || !strings.Contains(stringVal(payload["error"]), tc.want) {
+				t.Fatalf("got %v, want an error mentioning %q", payload, tc.want)
+			}
+		})
+	}
+}
+
+// The Markdown resource is sized on its own: it lists every short thread even
+// when the same discussion as JSON would need several get_issue pages.
+func TestIssueResourceListsEveryThread(t *testing.T) {
+	f := &issueFixture{}
+	for i := 1; i <= 400; i++ {
+		f.threads = append(f.threads, fixtureComment(i, nil, "OK"))
+	}
+	svc := f.service(t)
+	if pages := readAllPages(t, svc, map[string]any{"issue": "ACM-42"}); len(pages) < 2 {
+		t.Fatalf("fixture fits one get_issue page; make it larger")
+	}
+	markdown, err := svc.readIssueResourceMarkdown(t.Context(), &callContext{pat: middleware.PATAuth{UserID: "user-1"}}, workspaceSummary{ID: "ws-1", Slug: "acme"}, "ACM-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{commentID(1), commentID(400)} {
+		if !strings.Contains(markdown, id) {
+			t.Fatalf("resource Markdown (%d bytes) is missing thread %s", len(markdown), id)
+		}
+	}
+}
+
+// Replies that all fit move from one backend window to the next through the
+// backend cursor, without repeating the root.
+func TestGetIssueFollowsBackendWindows(t *testing.T) {
+	f := &issueFixture{thread: []map[string]any{fixtureComment(0, nil, "root")}}
+	for i := 1; i <= 30; i++ {
+		f.thread = append(f.thread, fixtureComment(i, commentID(0), "ok"))
+	}
+	pages := readAllPages(t, f.service(t), map[string]any{
+		"issue": "ACM-42", "thread_id": commentID(0), "comment_limit": 10,
+	})
+	if len(pages) != 3 {
+		t.Fatalf("got %d pages, want 3 windows of 10 replies", len(pages))
+	}
+	for i, want := range []int{11, 10, 10} {
+		if got := len(listIDs(t, pages[i], "comments")); got != want {
+			t.Fatalf("page %d has %d comments, want %d", i+1, got, want)
+		}
+	}
+	if ids := listIDs(t, pages[2], "comments"); ids[0] != commentID(1) {
+		t.Fatalf("last page starts with %s, want the oldest reply", ids[0])
+	}
+}
+
+// Two replies too large for one result each take a page of their own, cut,
+// and the second page continues right below the first.
+func TestGetIssueCutRepliesPageInOrder(t *testing.T) {
+	big := strings.Repeat("z", 2*maxToolResultBytes)
+	f := &issueFixture{thread: []map[string]any{
+		fixtureComment(0, nil, "root"),
+		fixtureComment(1, commentID(0), big),
+		fixtureComment(2, commentID(0), big),
+	}}
+	pages := readAllPages(t, f.service(t), map[string]any{"issue": "ACM-42", "thread_id": commentID(0)})
+	if len(pages) != 2 {
+		t.Fatalf("got %d pages, want one per reply", len(pages))
+	}
+	for i, want := range [][]string{{commentID(0), commentID(2)}, {commentID(1)}} {
+		got := listIDs(t, pages[i], "comments")
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("page %d = %v, want %v", i+1, got, want)
+		}
+		comments := pages[i]["comments"].([]any)
+		cut := comments[len(comments)-1].(map[string]any)
+		if n := intVal(cut["content_next_offset"]); n == 0 || n != len(stringVal(cut["content"])) {
+			t.Fatalf("page %d reply cut at %v, want its start and where it stops", i+1, cut["content_next_offset"])
+		}
+	}
+}
+
+// Many pinned comments page through pinned_next_cursor; the first page still
+// carries the issue and the latest threads beside the newest pins.
+func TestGetIssuePagesManyPins(t *testing.T) {
+	f := &issueFixture{threads: []map[string]any{fixtureComment(1, nil, "latest status")}}
+	var want []string
+	for i := 0; i < 150; i++ {
+		f.pinned = append(f.pinned, fixtureComment(1000+i, nil, strings.Repeat("Decision. ", 80)))
+		want = append(want, commentID(1000+i))
+	}
+	svc := f.service(t)
+	pages := followCursor(t, svc, map[string]any{"issue": "ACM-42"}, "pinned_next_cursor")
+	first := pages[0]
+	if issue := first["issue"].(map[string]any); issue["title"] != "Long discussion" || issue["status"] != "in_progress" {
+		t.Fatalf("first page issue = %v, want its fields", issue)
+	}
+	if got := listIDs(t, first, "comment_threads"); len(got) != 1 {
+		t.Fatalf("first page comment_threads = %v, want the latest thread beside the pins", got)
+	}
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, listIDs(t, pages[i], "pinned_comments")...)
+		if i > 0 {
+			if _, ok := pages[i]["comment_threads"]; ok {
+				t.Fatalf("pin page %d carries comment threads", i+1)
+			}
+		}
+	}
+	if len(pages) < 2 || strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("%d pin pages joined to %d pins, want all 150 once and in order", len(pages), len(got))
+	}
+}
+
+// A large issue field is left out by name rather than breaking the result,
+// with or without comments, and reads back through content_of.
+func TestGetIssueLeavesOutLargeFields(t *testing.T) {
+	source := map[string]any{"kind": "chat", "snapshot": strings.Repeat("transcript line\n", 4500)}
+	f := &issueFixture{source: source, threads: []map[string]any{fixtureComment(1, nil, "status?")}}
+	svc := f.service(t)
+	for _, args := range []map[string]any{
+		{"issue": "ACM-42"},
+		{"issue": "ACM-42", "include_comments": false},
+	} {
+		page := mustGetIssue(t, svc, args)
+		issue := page["issue"].(map[string]any)
+		if _, ok := issue["source_context"]; ok || issue["status"] != "in_progress" {
+			t.Fatalf("%v: issue = %d fields with source_context %v, want it left out and the rest kept", args, len(issue), ok)
+		}
+		if omitted, _ := page["omitted_issue_fields"].([]any); len(omitted) != 1 || omitted[0] != "source_context" {
+			t.Fatalf("%v: omitted_issue_fields = %v, want source_context", args, page["omitted_issue_fields"])
+		}
+	}
+	want, err := marshalToolJSON(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, svc, "source_context", 9); got != string(want) {
+		t.Fatalf("source_context read back as %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// A field can change while the issue revision stays the same, so a later part
+// must name the field's digest, and a changed field fails rather than join
+// two versions.
+func TestGetIssueFieldReadRejectsChangedField(t *testing.T) {
+	f := &issueFixture{source: map[string]any{"title": "Source v1", "snapshot": strings.Repeat("line\n", 30_000)}}
+	svc := f.service(t)
+	first := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "content_of": "source_context"})
+	digest, _ := first["digest"].(string)
+	next, ok := first["next_offset"]
+	if digest == "" || !ok {
+		t.Fatalf("first part = digest %q, next_offset %v; want both", digest, next)
+	}
+
+	cases := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"without digest", map[string]any{"offset": next}, "needs the digest"},
+		{"field changed", map[string]any{"offset": next, "digest": digest}, "read it again from offset 0"},
+	}
+	f.source["title"] = "Source v2"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := copyArgs(tc.args)
+			args["issue"], args["content_of"] = "ACM-42", "source_context"
+			payload, _, isErr := callGetIssue(t, svc, args)
+			if !isErr || !strings.Contains(stringVal(payload["error"]), tc.want) {
+				t.Fatalf("got %v, want an error mentioning %q", payload, tc.want)
+			}
+		})
+	}
+	if got := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "content_of": "source_context"})["digest"]; got == digest {
+		t.Fatalf("digest %v did not change with the field", got)
+	}
+}
+
+func TestGetIssueBoundsSummaryReadsAcrossByteCuts(t *testing.T) {
+	f := &issueFixture{}
+	var want []string
+	for i := 1; i <= 400; i++ {
+		f.threads = append(f.threads, fixtureComment(i, nil, strings.Repeat("x", 200)))
+		want = append(want, commentID(i))
+	}
+	svc := f.service(t)
+	pages := readAllPages(t, svc, map[string]any{"issue": "ACM-42"})
+	var got []string
+	for i := len(pages) - 1; i >= 0; i-- {
+		got = append(got, listIDs(t, pages[i], "comment_threads")...)
+		for _, v := range pages[i]["comment_threads"].([]any) {
+			if _, ok := v.(map[string]any)["root_cursor_at"]; ok {
+				t.Fatal("backend cursor metadata reached the tool result")
+			}
+		}
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatal("missing, repeated or reordered summaries")
+	}
+	if len(f.rootReads) != len(pages) {
+		t.Fatalf("%d reads for %d pages", len(f.rootReads), len(pages))
+	}
+	for _, n := range f.rootReads {
+		if n > 128 {
+			t.Fatalf("read %d roots for one page", n)
+		}
+	}
+	// A byte cut inside a window must seek from the last item returned, not
+	// re-read that window and skip its newer items in memory.
+	next, err := decodeIssueCursor(stringVal(pages[0]["next_cursor"]), "")
+	ids := listIDs(t, pages[0], "comment_threads")
+	if err != nil || next == nil || next.BeforeID != ids[0] || next.Before != "at-"+ids[0] || next.After != "" {
+		t.Fatalf("next cursor = %+v, err = %v", next, err)
+	}
+
+	// A cursor issued before bounded reads may point outside the first window.
+	old := issueCursor{After: commentID(30)}.encode()
+	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "cursor": old})
+	if ids := listIDs(t, page, "comment_threads"); len(ids) != 29 || ids[28] != commentID(29) {
+		t.Fatalf("old cursor returned %v", ids)
 	}
 }

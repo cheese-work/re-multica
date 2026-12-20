@@ -303,15 +303,20 @@ func (s *Service) handleReadResource(ctx context.Context, cc *callContext, rawUR
 }
 
 func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext, ws workspaceSummary, ref string) (string, error) {
-	raw, err := s.handleGetIssue(ctx, cc, ws, map[string]any{
-		"issue":            ref,
-		"include_comments": true,
-	})
+	// The Markdown is sized on its own below, so read the discussion whole
+	// rather than through get_issue's JSON paging.
+	issue, pinned, err := s.fetchIssue(ctx, cc, ws, ref, true)
 	if err != nil {
 		return "", err
 	}
-	payload, _ := raw.(map[string]any)
-	issue, _ := payload["issue"].(map[string]any)
+	issueID := stringVal(issue["id"])
+	if issueID == "" {
+		issueID = ref
+	}
+	threads, _, err := s.fetchCommentThreads(ctx, cc, ws, issueID, "", "", 0)
+	if err != nil {
+		return "", err
+	}
 
 	var b strings.Builder
 	identifier := stringVal(issue["identifier"])
@@ -333,7 +338,7 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 		b.WriteString("\n")
 	}
 
-	if pinned, ok := payload["pinned_comments"].([]map[string]any); ok && len(pinned) > 0 {
+	if len(pinned) > 0 {
 		b.WriteString("\n## Pinned Comments\n\n")
 		for _, c := range pinned {
 			content := strings.TrimSpace(stringVal(c["content"]))
@@ -344,26 +349,18 @@ func (s *Service) readIssueResourceMarkdown(ctx context.Context, cc *callContext
 		}
 	}
 
-	// get_issue returns each comment body once; entries shown in an earlier
-	// section carry no content and are skipped here.
-	writeCommentSection(&b, "Latest Comments", payload["latest_comments"])
-	writeCommentSection(&b, "Comment Threads", payload["comment_threads"])
-	return b.String(), nil
-}
-
-// writeCommentSection writes one "- [id] content" line per comment with a
-// body, and omits the heading when none has one.
-func writeCommentSection(b *strings.Builder, heading string, raw any) {
-	comments, _ := raw.([]map[string]any)
-	var lines strings.Builder
-	for _, c := range comments {
-		if content := strings.TrimSpace(stringVal(c["content"])); content != "" {
-			fmt.Fprintf(&lines, "- [%s] %s\n", stringVal(c["id"]), content)
+	if len(threads) > 0 {
+		b.WriteString("\n## Comment Threads\n\n")
+		for _, c := range threads {
+			content := strings.TrimSpace(stringVal(c["content"]))
+			if content == "" {
+				continue
+			}
+			id := stringVal(c["id"])
+			fmt.Fprintf(&b, "- [%s] %s\n", id, content)
 		}
 	}
-	if lines.Len() > 0 {
-		fmt.Fprintf(b, "\n## %s\n\n%s", heading, lines.String())
-	}
+	return b.String(), nil
 }
 
 func (s *Service) readDocResourceMarkdown(ctx context.Context, cc *callContext, ws workspaceSummary, docID string) (string, error) {

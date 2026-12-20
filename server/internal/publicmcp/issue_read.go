@@ -10,27 +10,23 @@ import (
 	"time"
 )
 
-const (
-	defaultLatestComments = 3
-	defaultThreadComments = 20
-	maxCommentLimit       = 50
-)
+const defaultLatestComments = 3
 
 // threadStatKeys are the per-thread fields a roots_only summary carries. A
-// thread-index entry keeps them even when its body is shown elsewhere.
+// thread summary keeps them when its body is shown in latest_comments.
 var threadStatKeys = []string{
 	"reply_count", "last_activity_at", "thread_resolved", "resolution_id",
 	"resolution_content", "resolution_content_truncated", "folded_count",
 }
 
-// latestComments returns the newest limit comments across roots and replies,
-// chronological, each tagged with the root id to pass as thread_id. A comment's
-// thread has last_activity_at >= its created_at, so only the limit most
-// recently active threads, plus threads tied with the limit-th on that
-// timestamp, can hold one. Reply-free roots come straight from the summaries;
-// others are read with a bounded tail, at most 2*limit reads. A failed or
-// capped thread read falls back to its root summary and reports partial
-// instead of failing the whole issue read.
+// latestComments returns the newest limit comments across the given thread
+// roots and their replies, chronological, each tagged with the root id to pass
+// as thread_id. A comment's thread has last_activity_at >= its created_at, so
+// only the limit most recently active threads, plus threads tied with the
+// limit-th on that timestamp, can hold one. Reply-free roots come straight
+// from the summaries; others are read with a bounded tail, at most 2*limit
+// reads. A failed or capped thread read falls back to its root summary and
+// reports partial instead of failing the whole issue read.
 func (s *Service) latestComments(ctx context.Context, cc *callContext, ws workspaceSummary, issueID string, roots []map[string]any, limit int) (out []map[string]any, partial bool) {
 	ranked := append([]map[string]any(nil), roots...)
 	sort.SliceStable(ranked, func(i, j int) bool {
@@ -106,92 +102,80 @@ func parseTime(v any) time.Time {
 	return t
 }
 
-// payloadDedup emits every attachment and comment in full once per get_issue
-// response. Sections are visited in reading order; a later occurrence keeps
-// only its id (and its comment association) and points at the earlier copy.
-type payloadDedup struct {
-	attachments map[string]bool
-	shown       map[string]string // comment id -> section holding the full copy
-}
-
-func newPayloadDedup() *payloadDedup {
-	return &payloadDedup{attachments: map[string]bool{}, shown: map[string]string{}}
-}
-
-// issueAttachments drops repeated ids from the issue-level list and records
-// the rest, so comments can reference them. Distinct files sharing a name stay.
-func (d *payloadDedup) issueAttachments(issue map[string]any) {
+// issueAttachmentIDs drops repeated ids from issue.attachments and returns the
+// ids it lists. Distinct files sharing a name stay.
+func issueAttachmentIDs(issue map[string]any) map[string]bool {
+	ids := map[string]bool{}
 	raw, ok := issue["attachments"].([]any)
 	if !ok {
-		return
+		return ids
 	}
 	kept := make([]any, 0, len(raw))
 	for _, a := range raw {
 		if id := attachmentID(a); id != "" {
-			if d.attachments[id] {
+			if ids[id] {
 				continue
 			}
-			d.attachments[id] = true
+			ids[id] = true
 		}
 		kept = append(kept, a)
 	}
 	issue["attachments"] = kept
+	return ids
 }
 
-// comments returns the section with already-shown comments reduced to an id,
-// thread stats and shown_in, and already-shown attachments moved to
-// attachment_refs.
-func (d *payloadDedup) comments(section string, list []map[string]any) []map[string]any {
-	out := make([]map[string]any, 0, len(list))
-	for _, c := range list {
-		id := stringVal(c["id"])
-		if first, seen := d.shown[id]; seen && id != "" {
-			ref := map[string]any{"id": id, "shown_in": first}
-			for _, k := range append([]string{"thread_id"}, threadStatKeys...) {
-				if v, ok := c[k]; ok {
-					ref[k] = v
-				}
-			}
-			out = append(out, ref)
-			continue
-		}
-		if id != "" {
-			d.shown[id] = section
-		}
-		out = append(out, d.commentAttachments(c))
-	}
-	return out
-}
-
-func (d *payloadDedup) commentAttachments(c map[string]any) map[string]any {
+// referenceAttachments moves the comment's attachments that issue.attachments
+// already lists in full to attachment_refs, in place. Only issue.attachments
+// is referenced: it is always on the first page (or read with content_of when
+// left out), while a paged comment list may drop the comment holding a copy.
+func referenceAttachments(c map[string]any, listed map[string]bool) {
 	raw, ok := c["attachments"].([]any)
-	if !ok || len(raw) == 0 {
-		return c
+	if !ok || len(raw) == 0 || len(listed) == 0 {
+		return
 	}
-	c = maps.Clone(c)
 	kept := make([]any, 0, len(raw))
 	var refs []string
 	for _, a := range raw {
-		id := attachmentID(a)
-		switch {
-		case id == "":
-			kept = append(kept, a)
-		case d.attachments[id]:
+		if id := attachmentID(a); id != "" && listed[id] {
 			refs = append(refs, id)
-		default:
-			d.attachments[id] = true
+		} else {
 			kept = append(kept, a)
 		}
+	}
+	if len(refs) == 0 {
+		return
 	}
 	if len(kept) > 0 {
 		c["attachments"] = kept
 	} else {
 		delete(c, "attachments")
 	}
-	if len(refs) > 0 {
-		c["attachment_refs"] = refs
+	c["attachment_refs"] = refs
+}
+
+// summariesShownIn reduces each thread summary whose root latest_comments
+// already shows to its id, thread stats and shown_in.
+func summariesShownIn(threads, latest []map[string]any) []map[string]any {
+	shown := map[string]bool{}
+	for _, c := range latest {
+		shown[stringVal(c["id"])] = true
 	}
-	return c
+	out := make([]map[string]any, 0, len(threads))
+	for _, c := range threads {
+		id := stringVal(c["id"])
+		if !shown[id] {
+			out = append(out, c)
+			continue
+		}
+		ref := map[string]any{"id": id, "shown_in": "latest_comments"}
+		for _, k := range threadStatKeys {
+			if v, ok := c[k]; ok {
+				ref[k] = v
+			}
+		}
+		out = append(out, ref)
+	}
+	return out
 }
 
 func attachmentID(a any) string {

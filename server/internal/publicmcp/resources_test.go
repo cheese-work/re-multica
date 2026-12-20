@@ -173,7 +173,6 @@ func TestMCPResources_TemplatesListAndRead(t *testing.T) {
 		}{
 			{"multica://w/acme/issues/ACM-12", "Fix OAuth discovery"},
 			{"multica://w/acme/issues/ACM-12", "## Pinned Comments\n\n- Decision: use Option A"},
-			{"multica://w/acme/issues/ACM-12", "## Latest Comments\n\n- [c-1] Working on PR 1"},
 			{"multica://w/acme/docs/doc-1", "Hourglass architecture."},
 			{"multica://w/acme/projects/proj-1", "MCP Platform"},
 		} {
@@ -190,14 +189,6 @@ func TestMCPResources_TemplatesListAndRead(t *testing.T) {
 			if !strings.Contains(text, tc.want) {
 				t.Errorf("%s markdown missing %q: %s", tc.uri, tc.want, text)
 			}
-		}
-	})
-
-	t.Run("resources/read omits empty comment sections", func(t *testing.T) {
-		resp := call("resources/read", map[string]any{"uri": "multica://w/acme/issues/ACM-12"})
-		text := resp["result"].(map[string]any)["contents"].([]any)[0].(map[string]any)["text"].(string)
-		if strings.Contains(text, "## Comment Threads") {
-			t.Errorf("issue markdown has a Comment Threads heading with every root shown above: %s", text)
 		}
 	})
 
