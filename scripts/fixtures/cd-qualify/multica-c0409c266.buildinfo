@@ -1,0 +1,15 @@
+multica: go1.27.5
+	path	github.com/multica-ai/multica/server/cmd/multica
+	mod	github.com/multica-ai/multica/server	(devel)	
+	build	-buildmode=exe
+	build	-compiler=gc
+	build	-ldflags="-s -w -X main.version=0.16.1 -X main.commit=c0409c266 -X main.buildCommit=c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b -X main.date=2026-12-16T10:06:17Z"
+	build	DefaultGODEBUG=tracebacklabels=0,x509sslcertoverrideplatform=0
+	build	CGO_ENABLED=0
+	build	GOARCH=amd64
+	build	GOOS=linux
+	build	GOAMD64=v1
+	build	vcs=git
+	build	vcs.revision=c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b
+	build	vcs.time=2026-12-16T09:47:19Z
+	build	vcs.modified=false

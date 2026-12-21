@@ -58,6 +58,7 @@ merging or deployment.
 | S17 | Select one eligible preset for one task and refuse unsafe launch settings | planned | public | — |
 | S18 | Reserve one approved run preset for one queued issue task | planned | public | — |
 | S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
+| S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -200,6 +201,14 @@ merging or deployment.
 - **Retire when:** Upstream renders deployment-specific release notes from build data, or the fork carries no delta. Remove it with S0 otherwise.
 - **Rollback:** Revert the PRs. `/changelog` shows upstream releases only and `/health` drops `version`. No schema or configuration change; the generated `.fork-changelog/` file is git-ignored.
 
+### S20 · Gated qualification build of server, web and CLI from one commit
+
+- **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
+- **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
+- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs` and `deploy/cd/cli.Dockerfile`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
+- **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
+- **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -238,24 +247,25 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 20 | 35 | 57.1% | revisit |
-| PRs | Merged PR to this fork | 3 | 18 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 10 | gap | gap | gap |
-| Clusters | Feature area | 3 | 8 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 21 | 36 | 58.3% | revisit |
+| PRs | Merged PR to this fork | 3 | 20 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
+| Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 20 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 21 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 10/48 = 20.8%. The previous fork's delta
+- **Tree entries (unverified estimate):** 11/48 = 22.9%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
-  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web` and `UPSTREAM_VERSION`.
-- **Clusters:** The eight public areas are collaboration (S6), workflow and GitHub
+  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
+  `deploy`.
+- **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S15, S16, S17, S18), MCP reads (S11),
-  usage analytics (S12), daemon release distribution (S14) and the fork changelog (S19). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18), MCP reads (S11),
+  usage analytics (S12), daemon release distribution (S14), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
