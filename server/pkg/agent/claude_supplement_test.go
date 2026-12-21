@@ -887,3 +887,73 @@ func TestClaudeProcessWithClosedStdinIsNotAlive(t *testing.T) {
 		t.Fatal("process with closed stdin must not be alive")
 	}
 }
+
+func claudePreToolUseHook(agentID, tool string, input any) claudeSDKMessage {
+	request, _ := json.Marshal(map[string]any{
+		"subtype": "hook_callback", "callback_id": "multica-supplement-PreToolUse",
+		"input": map[string]any{"hook_event_name": "PreToolUse", "agent_id": agentID, "tool_name": tool, "tool_input": input},
+	})
+	return claudeSDKMessage{Type: "control_request", RequestID: "hook-request", Request: request}
+}
+
+func TestClaudeHookDeniesCIWatchAndLongSleep(t *testing.T) {
+	s := activeClaudeSupplementSession(t)
+	for _, tc := range []struct {
+		agentID, tool string
+		input         any
+		deny          bool
+	}{
+		{"", "Bash", map[string]any{"command": "gh pr checks 12 --watch"}, true},
+		{"", "Bash", map[string]any{"command": "gh run watch 99"}, true},
+		{"", "Bash", map[string]any{"command": "sleep 20"}, true},
+		{"child-agent", "Bash", map[string]any{"command": "sleep 120"}, true},
+		{"", "Bash", map[string]any{"command": "gh pr checks 12"}, false},
+		{"", "Bash", map[string]any{"command": "sleep 5"}, false},
+		{"", "Read", map[string]any{"command": "sleep 60"}, false},
+		{"", "Bash", map[string]any{"command": 60}, false},
+		{"", "Bash", "not an object", false},
+	} {
+		var wire bytes.Buffer
+		handled, err := s.handleHook(claudePreToolUseHook(tc.agentID, tc.tool, tc.input), &wire)
+		if err != nil || !handled {
+			t.Fatalf("%v: handled=%v err=%v", tc.input, handled, err)
+		}
+		var frame struct {
+			Response struct {
+				Subtype  string `json:"subtype"`
+				Response struct {
+					Hook struct {
+						Decision string `json:"permissionDecision"`
+						Reason   string `json:"permissionDecisionReason"`
+					} `json:"hookSpecificOutput"`
+				} `json:"response"`
+			} `json:"response"`
+		}
+		if err := json.Unmarshal(wire.Bytes(), &frame); err != nil || frame.Response.Subtype != "success" {
+			t.Fatalf("%v: bad reply %q: %v", tc.input, wire.String(), err)
+		}
+		if denied := frame.Response.Response.Hook.Decision == "deny"; denied != tc.deny {
+			t.Errorf("%s %v: denied=%v, want %v", tc.tool, tc.input, denied, tc.deny)
+		} else if denied && !strings.Contains(frame.Response.Response.Hook.Reason, "--until-pr") {
+			t.Errorf("%v: deny reason lacks the wakeup route: %s", tc.input, frame.Response.Response.Hook.Reason)
+		}
+	}
+}
+
+func TestClaudeHookDenialKeepsSupplementPending(t *testing.T) {
+	s := activeClaudeSupplementSession(t)
+	done := queueClaudeSupplement(t, s, t.Context(), "steer after the wait", 1)
+	var wire bytes.Buffer
+	_, _ = s.handleHook(claudePreToolUseHook("", "Bash", map[string]any{"command": "sleep 300"}), &wire)
+	if strings.Contains(wire.String(), "steer after the wait") {
+		t.Fatal("denied tool call carried the supplement")
+	}
+	wire.Reset()
+	_, _ = s.handleHook(claudePreToolUseHook("", "Bash", map[string]any{"command": "ls"}), &wire)
+	if !strings.Contains(wire.String(), "steer after the wait") {
+		t.Fatalf("supplement not delivered on the next hook: %s", wire.String())
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
