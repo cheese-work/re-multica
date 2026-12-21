@@ -339,7 +339,6 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 	}
 	f.requireValidAnsweredQuestion(t, questionID, answerID)
 	t.Logf("issue: 2 pending proposals on the comment; agent, tasks, comments, answered question card and messages unchanged; card valid before and after")
-	t.Fatal("RC-286 evidence-only stop: every assertion above passed (removed in the next commit)")
 }
 
 // In a direct chat, both retry directions return one proposal bound to the
@@ -380,5 +379,4 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneChatProposal(t *testing.T) {
 	}
 	dm.requireValidAnsweredQuestion(t, questionID, answerID)
 	t.Logf("DM: 2 pending proposals on the message; agent, tasks, comments, answered question card and messages unchanged; card valid before and after")
-	t.Fatal("RC-286 evidence-only stop: every assertion above passed (removed in the next commit)")
 }
