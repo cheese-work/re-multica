@@ -547,8 +547,8 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// Surface a launch-time dependency reinstall (otherwise only visible at
 	// Debug through the forwarder above); see hermes_depsync.go / GH #9390.
 	depSync := newHermesDepSyncWatcher(b.cfg.Logger, b.cfg.Env["HERMES_HOME"])
-	// Fails the turn when the managed MCP servers do not load (RC-285).
-	mcpGuard := newHermesMcpGuard(mcpServers, b.cfg.Env["HERMES_HOME"])
+	// Opt-in: fails the turn when managed MCP servers do not load (RC-285).
+	mcpGuard := newHermesMcpGuard(mcpServers, b.cfg.Env)
 	stderrFeed, stdoutFeed := mcpGuard.feed(), mcpGuard.feed()
 	stderrSink := io.MultiWriter(newLogWriter(b.cfg.Logger, "[hermes:stderr] "), providerErr, depSync, stderrFeed)
 	stderrDone := make(chan struct{})

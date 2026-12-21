@@ -160,10 +160,6 @@ Antigravity, CodeBuddy, Kimi CLI, OpenCode, and Pi load their user-level configu
 
 The merge happens on the runtime's computer; the commands, URLs, headers, and environment values of local servers are never uploaded. The "Inherited from runtime" list on the agent's **MCP** tab shows only each server's name, transport, source, and whether it is enabled; one shadowed by a same-named agent server is marked "Overridden by Multica" (for Antigravity, "Name conflict"). If a local configuration file cannot be parsed, the daemon logs a warning and that run uses only the agent's configuration.
 
-### Hermes MCP startup failures [#hermes-mcp-startup]
-
-When a managed MCP server fails to connect, Hermes logs the failure and continues without that server's tools. Multica detects this and stops the run before the agent's first tool call, with an error that names the servers. If the run resumed an earlier session, the daemon drops that session and retries once in a fresh one. A failure after the first tool call does not stop the run, because repeating work that has already acted is not safe.
-
 ### Cursor MCP logins [#cursor-mcp-login]
 
 Cursor stores MCP OAuth logins per project directory, and every run has its own directory. The daemon therefore keeps one login file per Cursor agent on the runtime's computer, `cursor-mcp-auth/<agent-id>/mcp-auth.json` in the Multica config directory, and gives each run a copy of it. The daemon merges the changes Cursor makes to that copy back into the agent's file every few seconds and when the run ends, so a token one run refreshes reaches the agent's later runs. Log in to a server such as Mobbin once and the agent's later runs on that computer use the login. It is separate from the logins of your own Cursor projects, so a run never signs you out there. Every run of the agent on that computer uses it, including runs other members trigger.

@@ -11,37 +11,39 @@ import (
 	"sync"
 )
 
-// Hermes logs a managed MCP server that fails to load and carries on, so the
-// turn runs with zero MCP tools and reports success (RC-285). The guard reads
-// every place Hermes reports such a failure: ACP stderr, stdout lines outside
-// ACP frames, and the gateway and agent logs in the task's HERMES_HOME, where
-// a gateway-hosted session writes them.
+// Hermes logs a managed MCP server that fails to load and carries on with zero
+// MCP tools (RC-285). The guard reads ACP stderr, stdout outside ACP frames and
+// the task HERMES_HOME logs. It is off unless the agent's custom_env sets
+// hermesMcpGuardEnv.
+const hermesMcpGuardEnv = "HERMES_MCP_LOAD_GUARD"
 
-// hermesLogRecordRe matches the start of a Python logging record, with the
-// level bracketed (stderr) or bare (Hermes' log files). It must match at
-// column 0: an indented record is quoted output inside another record.
+func hermesMcpGuardEnabled(env map[string]string) bool {
+	switch strings.ToLower(strings.TrimSpace(env[hermesMcpGuardEnv])) {
+	case "1", "true", "on", "yes":
+		return true
+	}
+	return false
+}
+
+// hermesLogRecordRe matches a logging record start, level bracketed or bare,
+// at column 0 only: an indented record is quoted inside another one.
 var hermesLogRecordRe = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:,[0-9]+)? \[?([A-Z]+)\]? `)
 
-// hermesMcpNamedRe finds a line about one named MCP server. A line naming a
-// server Multica did not send is never a managed failure, whatever it says.
+// hermesMcpNamedRe finds a named server; an unmanaged one is never a failure.
 var hermesMcpNamedRe = regexp.MustCompile(`MCP server '([^']+)'`)
 
-// hermesMcpNamedFailureRe is a named server failing to connect or to complete
-// discovery.
+// hermesMcpNamedFailureRe is a named server failing to connect or discover.
 var hermesMcpNamedFailureRe = regexp.MustCompile(`Failed to connect to MCP server '[^']+'|MCP server '[^']+' failed discovery`)
 
-// hermesMcpLogFiles are the Hermes log files, relative to HERMES_HOME, that a
-// gateway-hosted session reports MCP failures in.
+// hermesMcpLogFiles are where a gateway-hosted session logs MCP failures.
 var hermesMcpLogFiles = []string{"logs/gateway.log", "logs/agent.log"}
 
-const hermesMcpGuardRemainsCap = 4096
+const hermesMcpGuardRemainsCap, hermesMcpLogReadCap = 4096, 1 << 20 // bytes
 
-const hermesMcpLogReadCap = 1 << 20 // bytes per log read
-
-// hermesMcpGuard holds the outcome shared by every source it reads. The task
-// error built from it carries server names and a fixed reason only, never
-// Hermes output, which can contain URLs with credentials.
+// hermesMcpGuard is shared by every source. Its error carries server names and
+// a fixed reason only, never Hermes output, which can hold credentials.
 type hermesMcpGuard struct {
+	enabled bool
 	mu      sync.Mutex
 	managed map[string]bool
 	reason  string
@@ -51,13 +53,11 @@ type hermesMcpGuard struct {
 	logs    []*hermesMcpLogTail
 }
 
-// hermesMcpFeed splits one source into lines. Each source keeps its own
-// partial line and record state.
+// hermesMcpFeed splits one source into lines with its own record state.
 type hermesMcpFeed struct {
 	g       *hermesMcpGuard
 	remains []byte
-	// skip is true for the rest of a record that cannot report a managed
-	// failure: an INFO/DEBUG echo, or a record about an unmanaged server.
+	// skip covers the rest of an INFO/DEBUG or unmanaged-server record.
 	skip bool
 }
 
@@ -67,13 +67,12 @@ type hermesMcpLogTail struct {
 	feed   *hermesMcpFeed
 }
 
-// newHermesMcpGuard returns a guard for the ACP mcpServers array a run sends.
-// Log files are read from their size at this call, so a failure an earlier
-// run left in them is ignored.
-func newHermesMcpGuard(servers []any, hermesHome string) *hermesMcpGuard {
-	g := &hermesMcpGuard{trip: make(chan struct{})}
+// newHermesMcpGuard returns a guard for a run's ACP mcpServers. Logs are read
+// from their size now, so an earlier run's failure is ignored.
+func newHermesMcpGuard(servers []any, env map[string]string) *hermesMcpGuard {
+	g := &hermesMcpGuard{enabled: hermesMcpGuardEnabled(env), trip: make(chan struct{})}
 	g.setServers(servers)
-	if hermesHome != "" {
+	if hermesHome := env["HERMES_HOME"]; g.enabled && hermesHome != "" {
 		for _, name := range hermesMcpLogFiles {
 			t := &hermesMcpLogTail{path: filepath.Join(hermesHome, name), feed: g.feed()}
 			if info, err := os.Stat(t.path); err == nil {
@@ -85,13 +84,16 @@ func newHermesMcpGuard(servers []any, hermesHome string) *hermesMcpGuard {
 	return g
 }
 
-// setServers replaces the managed set with the servers actually sent to
-// Hermes, after capability filtering.
+// setServers sets the servers actually sent, after capability filtering. A
+// disabled guard manages none, so it never trips.
 func (g *hermesMcpGuard) setServers(servers []any) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.managed = map[string]bool{}
 	for _, raw := range servers {
+		if !g.enabled {
+			break
+		}
 		if entry, ok := raw.(map[string]any); ok {
 			if name, _ := entry["name"].(string); name != "" {
 				g.managed[name] = true
@@ -202,16 +204,13 @@ func (g *hermesMcpGuard) finalizeLogs() {
 	}
 }
 
-// tripped is closed once a managed MCP failure has been seen.
+// tripped closes once a managed MCP failure is seen.
 func (g *hermesMcpGuard) tripped() <-chan struct{} { return g.trip }
 
 // failure returns the task error for a seen managed MCP failure, if any.
 func (g *hermesMcpGuard) failure() (string, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.reason == "" {
-		return "", false
-	}
 	return fmt.Sprintf("hermes could not load managed MCP server(s) %s: %s. The run stopped instead of continuing without their tools",
-		strings.Join(g.servers, ", "), g.reason), true
+		strings.Join(g.servers, ", "), g.reason), g.reason != ""
 }
