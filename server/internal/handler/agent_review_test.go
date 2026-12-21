@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -475,21 +476,31 @@ func TestAgentReviewSharedInstallationWithholdsSuccess(t *testing.T) {
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "several workspaces")
 }
 
-// Unset or off, the flag refuses PASS recording and skips webhooks, unlink and a retry
-// queued while it was on, without one GitHub App call; turning it on runs the retry.
+// Only an explicit boolean FF_AGENT_REVIEW_STATUS turns agent review on. Unset, off, or any
+// other value refuses PASS recording and skips webhooks, unlink and a retry queued while it
+// was on, without one GitHub App call, even when an unstarted author task would pass.
+// FF_AGENT_REVIEW_STATUS=true then runs the queued retry.
 func TestAgentReviewDisabledMakesNoGitHubAppCalls(t *testing.T) {
-	for _, mode := range []string{"unset", "off"} {
-		t.Run(mode, func(t *testing.T) {
+	useEnvFlags := func(t *testing.T, value string, set bool) {
+		t.Setenv("FF_AGENT_REVIEW_STATUS", value)
+		if !set {
+			os.Unsetenv("FF_AGENT_REVIEW_STATUS")
+		}
+		flags, err := featureflag.NewServiceFromEnv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		prev := testHandler.FeatureFlags
+		testHandler.FeatureFlags = flags
+		t.Cleanup(func() { testHandler.FeatureFlags = prev })
+	}
+	for _, value := range []string{"", "off", "false", "disabled", "flase"} {
+		t.Run("value="+value, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'queued', started_at = NULL WHERE id = $1`, f.authorTaskID)
 			f.gh.set(func(g *fakeReviewGitHub) { g.failStatus = 1 })
 			f.recordPass(t, reviewHeadH, reviewBaseB) // the 503 queues a retry
-			if mode == "off" {
-				withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, false)
-			} else {
-				prev := testHandler.FeatureFlags
-				testHandler.FeatureFlags = featureflag.NewService(featureflag.NewStaticProvider())
-				t.Cleanup(func() { testHandler.FeatureFlags = prev })
-			}
+			useEnvFlags(t, value, value != "")
 			before := f.gh.calls.Load()
 			body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[]}`, reviewHeadH, reviewBaseB)
 			testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusForbidden)
@@ -500,9 +511,9 @@ func TestAgentReviewDisabledMakesNoGitHubAppCalls(t *testing.T) {
 			testutil.Call(t, testHandler.UnlinkIssuePullRequest, withURLParams(req, "id", f.issueID, "prId", f.prID)).Want(http.StatusOK)
 			testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
 			if n := f.gh.calls.Load() - before; n != 0 {
-				t.Fatalf("disabled agent review made %d GitHub App calls", n)
+				t.Fatalf("FF_AGENT_REVIEW_STATUS=%q made %d GitHub App calls", value, n)
 			}
-			withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, true) // control
+			useEnvFlags(t, "true", true) // control
 			testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
 			wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "unlinked")
 		})
