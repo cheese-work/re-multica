@@ -37,6 +37,16 @@ func TestPrivateProjectDashboardsKeepWorkspaceTotals(t *testing.T) {
 		"provider": "anthropic", "model": f.marker, "input_tokens": 10, "task_count": 1,
 	}, "agent_id = $1", agentID)
 
+	prID := dbfx.Insert(t, "github_pull_request", testutil.Cols{
+		"workspace_id": testWorkspaceID, "installation_id": 1,
+		"repo_owner": "private-project", "repo_name": f.marker, "pr_number": 1,
+		"title": "private project PR", "state": "merged", "html_url": "https://example.test/pr",
+		"merged_at":     testutil.Raw("now() - interval '1 minute'"),
+		"pr_created_at": testutil.Raw("now() - interval '1 hour'"), "pr_updated_at": testutil.Raw("now()"),
+	})
+	dbfx.InsertNoID(t, "issue_pull_request", testutil.Cols{"issue_id": f.secretIssue, "pull_request_id": prID},
+		"pull_request_id = $1", prID)
+
 	get := func(h http.HandlerFunc, path, userID, query string) []map[string]any {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -78,6 +88,7 @@ func TestPrivateProjectDashboardsKeepWorkspaceTotals(t *testing.T) {
 		{"/api/dashboard/usage/by-agent", testHandler.GetDashboardUsageByAgent, true, "input_tokens"},
 		{"/api/dashboard/agent-runtime", testHandler.GetDashboardAgentRunTime, true, "task_count"},
 		{"/api/dashboard/runtime/daily", testHandler.GetDashboardRunTimeDaily, false, "task_count"},
+		{"/api/dashboard/delivery/daily", testHandler.GetDashboardDeliveryDaily, false, "merged_pr_count"},
 		{"/api/dashboard/failures/daily", testHandler.GetDashboardFailuresDaily, false, "task_count"},
 		{"/api/dashboard/failures/by-agent", testHandler.GetDashboardFailuresByAgent, true, "task_count"},
 	} {

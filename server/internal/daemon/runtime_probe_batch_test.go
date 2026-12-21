@@ -185,6 +185,8 @@ type registeredCall struct {
 	// names maps runtime type -> the display name that call reported, so a
 	// test can assert the name a user will see for a runtime identity.
 	names map[string]string
+	// updateSource is the update_source the daemon reported (RC-231).
+	updateSource string
 }
 
 func (fx *batchFixture) setWorkspaces(ws ...WorkspaceInfo) {
@@ -347,8 +349,9 @@ func newBatchFixture(t *testing.T) *batchFixture {
 			_ = json.NewEncoder(w).Encode(list)
 		case r.URL.Path == "/api/daemon/register":
 			var body struct {
-				WorkspaceID string              `json:"workspace_id"`
-				Runtimes    []map[string]string `json:"runtimes"`
+				WorkspaceID  string              `json:"workspace_id"`
+				UpdateSource string              `json:"update_source"`
+				Runtimes     []map[string]string `json:"runtimes"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			fx.mu.Lock()
@@ -376,7 +379,8 @@ func newBatchFixture(t *testing.T) *batchFixture {
 				return
 			}
 			call := registeredCall{
-				workspaceID: body.WorkspaceID,
+				workspaceID:  body.WorkspaceID,
+				updateSource: body.UpdateSource,
 				versions:    map[string]string{},
 				names:       map[string]string{},
 			}

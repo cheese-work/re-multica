@@ -155,6 +155,7 @@ type Config struct {
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
+	AgentProposalMCP               bool                  // serve the task-local propose_agent_update MCP tool (MULTICA_AGENT_PROPOSAL_MCP=1; default off)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
 	GCTTL                          time.Duration         // clean dirs whose issue is done/cancelled and updated_at < now()-TTL (default: 24h)
 	GCCompletedTaskTTL             time.Duration         // fully clean inactive issue-task envs; local_directory envs expire only codex-home, preserving daemon logs/output and externally stored sessions (default: 14d; 0 disables)
@@ -191,6 +192,11 @@ type Config struct {
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
 	CodexHooksEnvOverride           bool
+	// CodexResumeMaxIdle (MULTICA_CODEX_RESUME_MAX_IDLE) starts an issue run on a
+	// fresh Codex thread instead of resuming one whose rollout has been idle
+	// longer than this. A resume that old has lost its prompt cache, so its first
+	// call re-bills the whole history as uncached input. 0 (default) = off.
+	CodexResumeMaxIdle time.Duration
 	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
 	// for app-server to acknowledge turn/interrupt and emit turn/completed.
 	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
@@ -491,6 +497,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// inactivity rather than first-turn no-progress, which disables the
 	// transient model-catalog startup retry (GH #3291). Warn unless the semantic
 	// timeout is set strictly above the first-turn timeout.
+	codexResumeMaxIdle, err := durationFromEnv("MULTICA_CODEX_RESUME_MAX_IDLE", 0)
+	if err != nil {
+		return Config{}, err
+	}
 	if codexFirstTurnNoProgressTimeout > 0 {
 		effectiveSemanticTimeout := codexSemanticInactivityTimeout
 		if effectiveSemanticTimeout <= 0 {
@@ -743,6 +753,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		EnvPublicHost:                   envPublicHost,
 		EnvTailscale:                    envTailscale,
 		GCEnabled:                       gcEnabled,
+		AgentProposalMCP:                os.Getenv("MULTICA_AGENT_PROPOSAL_MCP") == "1",
 		GCInterval:                      gcInterval,
 		GCTTL:                           gcTTL,
 		GCCompletedTaskTTL:              gcCompletedTaskTTL,
@@ -775,6 +786,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AgentTimeout:                    agentTimeout,
 		CodexSemanticInactivityTimeout:  codexSemanticInactivityTimeout,
 		CodexFirstTurnNoProgressTimeout: codexFirstTurnNoProgressTimeout,
+		CodexResumeMaxIdle:              codexResumeMaxIdle,
 		CodexHandshakeTimeout:           codexHandshakeTimeout,
 		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,

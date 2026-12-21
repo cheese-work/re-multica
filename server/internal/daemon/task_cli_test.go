@@ -109,3 +109,54 @@ func TestTaskCLICommandSurvivesShellPathOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigureGHGuardOptOut(t *testing.T) {
+	t.Setenv(ghGuardEnv, "off")
+	t.Setenv(prTitleStrategyEnv, "required")
+	env := map[string]string{"MULTICA_CLI_PATH": "/opt/multica/multica", "PATH": "/opt/multica"}
+	dir := filepath.Join(t.TempDir(), "gh-guard")
+	if err := configureGHGuard(env, dir); err != nil {
+		t.Fatal(err)
+	}
+	if env["PATH"] != "/opt/multica" || env[ghGuardDirEnv] != "" || env[ghGuardTitlesEnv] != "" {
+		t.Fatalf("guard changed the environment while off: %v", env)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("guard wrote %s while off (stat err=%v)", dir, err)
+	}
+}
+
+func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell regression")
+	}
+	root := t.TempDir()
+	binDir := filepath.Join(root, "Desktop App ' $ ` ;")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cliPath := filepath.Join(binDir, "multica")
+	writeTestExecutable(t, cliPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"))
+	inherited := "/usr/bin" + string(os.PathListSeparator) + "/bin"
+	// The title rule is on unless the daemon turns it off.
+	for _, tc := range []struct{ titles, want string }{{"", "required"}, {"required", "required"}, {"off", ""}} {
+		t.Setenv(ghGuardEnv, "")
+		t.Setenv(prTitleStrategyEnv, tc.titles)
+		env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": inherited}
+		dir := filepath.Join(root, "gh-guard"+tc.titles)
+		if err := configureGHGuard(env, dir); err != nil {
+			t.Fatal(err)
+		}
+		if env[ghGuardDirEnv] != dir || env["PATH"] != dir+string(os.PathListSeparator)+inherited || env[ghGuardTitlesEnv] != tc.want {
+			t.Fatalf("%s=%q: guard env = %v; want %s first on PATH and title rule %q", prTitleStrategyEnv, tc.titles, env, dir, tc.want)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `gh pr create --title "fix(x): y [squash]"`)
+		cmd.Env = []string{"PATH=" + env["PATH"]}
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if want := "gh-guard\n--\npr\ncreate\n--title\nfix(x): y [squash]\n"; err != nil || string(out) != want {
+			t.Fatalf("gh through the shim: err=%v output=%q, want %q", err, out, want)
+		}
+	}
+}
