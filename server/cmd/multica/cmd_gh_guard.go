@@ -16,11 +16,10 @@ import (
 	"github.com/multica-ai/multica/server/internal/repoleak"
 )
 
-// ghGuardCmd backs the `gh` shim the daemon puts first on a task's PATH. Before
-// gh contacts GitHub it refuses `gh pr create` on a branch that adds an agent
-// PR rule to the repository's workflows and, when the daemon runs with
-// MULTICA_PR_TITLE_STRATEGY=required, a pull request title without exactly
-// one [squash] or [merge]. Then it runs the real gh with the same arguments.
+// ghGuardCmd backs the daemon's `gh` shim. Before gh contacts GitHub it
+// refuses `gh pr create` on a branch that adds an agent PR rule to the
+// repository's workflows and, with MULTICA_GH_GUARD_TITLES=required (the
+// daemon default), a PR title without exactly one [squash] or [merge].
 var ghGuardCmd = &cobra.Command{
 	Use:                "gh-guard -- [gh arguments]",
 	Short:              "Check pull requests against agent rules, then run gh",

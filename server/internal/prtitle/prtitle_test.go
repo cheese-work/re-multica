@@ -84,6 +84,18 @@ func TestCheckGH(t *testing.T) {
 		{"unknown flag value read as -h", []string{"pr", "edit", "1", "--attach", "-hero.png", "-t", bad}, false},
 		{"help with an unmarked title", []string{"pr", "edit", "1", "--help", "-t", bad}, false},
 		{"help turned off without a title", []string{"pr", "create", "--help", "--help=false"}, false},
+		// Hard checks: gh 2.108 value flags are consumed, unknown flags and
+		// ways to set a title outside --title are refused on create and edit.
+		{"attachment value starting with -h", []string{"pr", "create", "--attach", "-hero.png", "--fill"}, false},
+		{"attachment value then unmarked title", []string{"pr", "edit", "1", "--attach", "-hero.png", "-t", bad}, false},
+		{"attachment with a valid title", []string{"pr", "create", "--attach", "./a.png#alt", "-t", good}, true},
+		{"unknown long flag", []string{"pr", "create", "--frobnicate", "-t", good}, false},
+		{"unknown shorthand", []string{"pr", "create", "-Z", "-t", good}, false},
+		{"editor writes the title", []string{"pr", "create", "-e", "-t", good}, false},
+		{"web form writes the title", []string{"pr", "create", "--web", "-t", good}, false},
+		{"recover replays a saved title", []string{"pr", "create", "--recover", "f.json", "-t", good}, false},
+		{"bool flag with a value", []string{"pr", "create", "--draft=false", "--dry-run", "-t", good}, true},
+		{"other commands keep their own flags", []string{"repo", "view", "--json", "name"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := CheckGH(tc.args); (err == nil) != tc.ok {

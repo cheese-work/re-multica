@@ -27,13 +27,12 @@ const (
 	ghGuardTitlesEnv   = "MULTICA_GH_GUARD_TITLES"
 )
 
-// configureGHGuard puts a `gh` shim first on the task PATH unless the daemon
-// runs with MULTICA_GH_GUARD=off. The shim runs `multica gh-guard`, which
+// configureGHGuard puts a `gh` shim running `multica gh-guard` first on the
+// task PATH unless MULTICA_GH_GUARD=off. Before gh contacts GitHub, the guard
 // refuses `gh pr create` on a branch that adds an agent PR rule to the
-// repository's workflows and, with MULTICA_PR_TITLE_STRATEGY=required, a PR
-// title without exactly one [squash] or [merge], before gh contacts GitHub.
-// Agent rules are kept in Multica instead of in every target repository.
-// It guides agents; it is not a security boundary.
+// repository's workflows and, unless MULTICA_PR_TITLE_STRATEGY=off, a PR
+// title without exactly one [squash] or [merge]. Agent rules live in Multica,
+// not in every target repository.
 func configureGHGuard(env map[string]string, dir string) error {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv(ghGuardEnv)), "off") {
 		return nil
@@ -57,7 +56,7 @@ func configureGHGuard(env map[string]string, dir string) error {
 			return fmt.Errorf("write gh guard: %w", err)
 		}
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv(prTitleStrategyEnv)), "required") {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv(prTitleStrategyEnv)), "off") {
 		env[ghGuardTitlesEnv] = "required"
 	}
 	env[ghGuardDirEnv] = dir

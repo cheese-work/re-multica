@@ -27,6 +27,9 @@ func TestCheck(t *testing.T) {
 		{"marker outside workflows", File{Path: "scripts/changelog.test.mjs", Head: `title: sectionFor("[squash] fix: A")`}, true},
 		{"leaked workflow replaced by plain CI", File{Path: ".github/workflows/pr-title-strategy.yml", InBase: true, Base: "name: PR title strategy\n" + titleCheck, Head: "name: CI\n      - run: make test\n"}, true},
 		{"unchanged leak kept while editing another line", File{Path: ".github/workflows/hygiene.yml", InBase: true, Base: titleCheck, Head: "    timeout-minutes: 5\n" + titleCheck}, true},
+		{"second rule beside an unchanged one", File{Path: ".github/workflows/hygiene.yml", InBase: true, Base: titleCheck, Head: titleCheck + "      - uses: ./.github/actions/merge-admission\n"}, false},
+		{"second title check beside an unchanged one", File{Path: ".github/workflows/hygiene.yml", InBase: true, Base: titleCheck, Head: titleCheck + "      - run: grep -q '[merge]' <<< \"$PR_TITLE\"\n"}, false},
+		{"one of two rules removed", File{Path: ".github/workflows/hygiene.yml", InBase: true, Base: titleCheck + "      - uses: ./.github/actions/merge-admission\n", Head: titleCheck}, true},
 		{"body check switched to the title", File{Path: ".github/workflows/hygiene.yml", InBase: true, Base: bodyGrep, Head: strings.Replace(bodyGrep, "pull_request.body", "pull_request.title", 1)}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -138,7 +138,8 @@ func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
 	cliPath := filepath.Join(binDir, "multica")
 	writeTestExecutable(t, cliPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"))
 	inherited := "/usr/bin" + string(os.PathListSeparator) + "/bin"
-	for _, tc := range []struct{ titles, want string }{{"", ""}, {"required", "required"}} {
+	// The title rule is on unless the daemon turns it off.
+	for _, tc := range []struct{ titles, want string }{{"", "required"}, {"required", "required"}, {"off", ""}} {
 		t.Setenv(ghGuardEnv, "")
 		t.Setenv(prTitleStrategyEnv, tc.titles)
 		env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": inherited}

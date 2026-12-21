@@ -68,6 +68,9 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "create", "--title", "[merge] x\nsecond line"},
 		{"pr", "create", "--help", "--help=false", "-t", "fix(x): y"},
 		{"pr", "edit", "1", "--attach", "-hero.png", "-t", "fix(x): y"},
+		{"pr", "create", "--attach", "-hero.png", "--fill"},
+		{"pr", "create", "--frobnicate", "-t", "[merge] fix(x): y"},
+		{"pr", "create", "-e", "-t", "[merge] fix(x): y"},
 	} {
 		code, err, got = run(args...)
 		if err == nil || !strings.Contains(err.Error(), "[squash] or [merge]") || got != "" {
@@ -129,6 +132,7 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 	branch("leaky-base", "main", leak)
 	git("update-ref", "refs/remotes/origin/leaky-base", "leaky-base")
 	branch("cleanup", "leaky-base", map[string]string{".github/workflows/pr-title-strategy.yml": productCI})
+	branch("second-rule", "leaky-base", map[string]string{".github/workflows/pr-title-strategy.yml": "name: PR title strategy\n" + titleCheck + "      - uses: ./.github/actions/merge-admission\n"})
 	// origin/topic holds the leak, the local topic branch does not.
 	branch("topic", "main", leak)
 	git("update-ref", "refs/remotes/origin/topic", "topic")
@@ -169,6 +173,7 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 		{"--head whose origin branch leaks", "clean", "", with("--head", "topic"), "pr-title-strategy.yml"},
 		{"gh-merge-base config before origin/HEAD", "extend", "", create, "pr-title-strategy.yml"},
 		{"body check switched to the title", "activate", "", with("--base", "body-base"), "hygiene.yml"},
+		{"second rule beside an unchanged one", "second-rule", "", with("--base", "leaky-base"), "pr-title-strategy.yml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			git("checkout", "-q", tc.checkout)
