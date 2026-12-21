@@ -30,6 +30,18 @@ var platformCredential = regexp.MustCompile(`\b(mat|mdt|moa|mor|mul)_[A-Za-z0-9_
 // proposalWordBreak splits prose into tokens without quotes, brackets or edge dots; internal dots stay.
 var proposalWordBreak = regexp.MustCompile(`\.*[^\pL\pN._-]+\.*|^\.+|\.+$`)
 
+// chatProposalSource selects a direct-chat run's newest delivered input message, or
+// $3 when it is one of them: the session must be the originator's chat with the
+// requester, and the run's owned batch must hold no channel, wakeup or foreign row.
+const chatProposalSource = `SELECT m.id FROM agent_task_queue t
+JOIN chat_session s ON s.id = t.chat_session_id AND s.workspace_id = $2 AND s.agent_id = t.agent_id AND s.creator_id = t.originator_user_id
+JOIN chat_message m ON m.task_id = t.chat_input_task_id AND m.role = 'user' AND m.chat_session_id = s.id
+WHERE t.id = $1 AND ($3::uuid IS NULL OR m.id = $3)
+  AND NOT EXISTS (SELECT 1 FROM chat_task_supplement c WHERE c.message_id = m.id AND c.status IN ('pending', 'delivering'))
+  AND NOT EXISTS (SELECT 1 FROM chat_message x WHERE x.task_id = t.chat_input_task_id AND x.role = 'user'
+    AND (x.channel_ingested OR x.wakeup_id IS NOT NULL OR x.chat_session_id <> s.id))
+ORDER BY m.created_at DESC, m.id DESC LIMIT 1`
+
 // proposedAgentConfig: nil keeps a value; "" clears model, thinking_level or service_tier; [] clears custom_args.
 type proposedAgentConfig struct {
 	RuntimeID     *string   `json:"runtime_id,omitempty"`
@@ -66,7 +78,7 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// The run acts for its originator, who must exist and be able to see the target.
-	task, sourceKind, sourceID, status, msg := h.agentConfigProposalSource(r, h.Queries, target.WorkspaceID)
+	task, sourceKind, sourceID, status, msg := h.agentConfigProposalSource(r, h.Queries, h.DB, target.WorkspaceID, pgtype.UUID{})
 	if status == 0 && (!task.OriginatorUserID.Valid || !h.canAccessPrivateAgent(r.Context(), target, "member", uuidToString(task.OriginatorUserID), uuidToString(target.WorkspaceID))) {
 		status, msg = http.StatusNotFound, "agent not found"
 	}
@@ -88,7 +100,13 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 	row, err := h.Queries.GetAgentConfigProposalByRequestKey(r.Context(), db.GetAgentConfigProposalByRequestKeyParams{
 		WorkspaceID: p.WorkspaceID, TaskID: p.TaskID, RequestKey: p.RequestKey})
 	code := http.StatusOK
-	if err != nil {
+	if err == nil {
+		// A retry returns its proposal only while the bound source still belongs to this run.
+		if _, kind, id, st, _ := h.agentConfigProposalSource(r, h.Queries, h.DB, target.WorkspaceID, row.SourceID); st != 0 || kind != row.SourceKind || id != row.SourceID {
+			writeError(w, http.StatusConflict, "this proposal's source no longer belongs to this run")
+			return
+		}
+	} else {
 		var storedArgs []string
 		if storedArgs, status, msg = h.validateAgentConfigProposal(r, target, req.proposedAgentConfig); status == 0 {
 			before, _ := json.Marshal([]any{uuidToString(target.ID), uuidToString(target.OwnerID), target.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
@@ -129,8 +147,10 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 			return row, 0, http.StatusInternalServerError, "failed to save proposal"
 		}
 	}
-	if _, _, _, status, msg := h.agentConfigProposalSource(r, q, p.WorkspaceID); status != 0 {
+	if _, kind, id, status, msg := h.agentConfigProposalSource(r, q, tx, p.WorkspaceID, p.SourceID); status != 0 {
 		return row, 0, status, msg
+	} else if kind != p.SourceKind || id != p.SourceID {
+		return row, 0, http.StatusConflict, "this run's source changed; propose again"
 	}
 	code := http.StatusCreated
 	row, err = q.CreateAgentConfigProposal(ctx, p)
@@ -205,9 +225,9 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 }
 
 // agentConfigProposalSource reads the active run and its source from server
-// records: an issue run's trigger comment, or the newest message of the input a
-// direct-chat run owns in the originator's chat with the requester.
-func (h *Handler) agentConfigProposalSource(r *http.Request, q *db.Queries, workspaceID pgtype.UUID) (db.AgentTaskQueue, string, pgtype.UUID, int, string) {
+// records: an issue run's trigger comment, or a direct-chat run's delivered input
+// (the newest, or chatMessage when valid; see chatProposalSource).
+func (h *Handler) agentConfigProposalSource(r *http.Request, q *db.Queries, x dbExecutor, workspaceID, chatMessage pgtype.UUID) (db.AgentTaskQueue, string, pgtype.UUID, int, string) {
 	ctx := r.Context()
 	taskID, _ := util.ParseUUID(r.Header.Get("X-Task-ID")) // an invalid ID matches no task
 	task, err := q.GetAgentTask(ctx, taskID)
@@ -218,12 +238,9 @@ func (h *Handler) agentConfigProposalSource(r *http.Request, q *db.Queries, work
 		return task, "", pgtype.UUID{}, http.StatusForbidden, "this run is no longer active"
 	}
 	if task.ChatSessionID.Valid {
-		session, err := q.GetChatSessionInWorkspace(ctx, db.GetChatSessionInWorkspaceParams{ID: task.ChatSessionID, WorkspaceID: workspaceID})
-		if err == nil && task.ChatInputTaskID.Valid && session.AgentID == task.AgentID && session.CreatorID == task.OriginatorUserID {
-			messages, err := q.ListChatInputMessages(ctx, task.ChatInputTaskID)
-			if n := len(messages); err == nil && n > 0 && messages[n-1].ChatSessionID == session.ID && !messages[n-1].WakeupID.Valid {
-				return task, "chat_message", messages[n-1].ID, 0, ""
-			}
+		var id pgtype.UUID
+		if err := x.QueryRow(ctx, chatProposalSource, task.ID, workspaceID, chatMessage).Scan(&id); err == nil {
+			return task, "chat_message", id, 0, ""
 		}
 	} else if task.TriggerCommentID.Valid {
 		comment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{ID: task.TriggerCommentID, WorkspaceID: workspaceID})
@@ -258,18 +275,23 @@ func (h *Handler) validateAgentConfigProposal(r *http.Request, existing db.Agent
 	}
 	// Model, effort and tier must be listed for the resulting model in the runtime's reported catalog; "" needs no evidence.
 	model, effort, tier := proposedText(existing.Model, c.Model), proposedText(existing.ThinkingLevel, c.ThinkingLevel), proposedText(existing.ServiceTier, c.ServiceTier)
-	var entry ModelEntry
-	if catalog, _ := h.currentModelCatalog(r.Context(), uuidToString(runtime.ID), runtime.Provider); catalog != nil && model != "" {
-		if i := slices.IndexFunc(catalog.Models, func(m ModelEntry) bool { return m.ID == model }); i >= 0 {
-			entry = catalog.Models[i]
-		}
+	var models []ModelEntry
+	if catalog, _ := h.currentModelCatalog(r.Context(), uuidToString(runtime.ID), runtime.Provider); catalog != nil {
+		models = catalog.Models
 	}
+	var entry ModelEntry
+	if i := slices.IndexFunc(models, func(m ModelEntry) bool { return model != "" && m.ID == model }); i >= 0 {
+		entry = models[i]
+	}
+	// Codex standard routing ("default") is a CLI capability every entry carries, never a listed tier.
+	standard := runtime.Provider == "codex" && tier == "default"
 	switch {
 	case model != "" && entry.ID == "":
 		return nil, http.StatusBadRequest, fmt.Sprintf("model %q does not fit this runtime's reported models; propose one of them or model \"\" to clear it", model)
 	case effort != "" && (entry.Thinking == nil || !slices.ContainsFunc(entry.Thinking.SupportedLevels, func(l ThinkingLevel) bool { return l.Value == effort })):
 		return nil, http.StatusBadRequest, fmt.Sprintf("thinking_level %q is not listed for model %q in this runtime's reported models; propose a listed level or thinking_level \"\" to clear it", effort, model)
-	case tier != "" && !slices.ContainsFunc(entry.ServiceTiers, func(t ModelServiceTier) bool { return t.ID == tier }):
+	case standard && !slices.ContainsFunc(models, func(m ModelEntry) bool { return m.SupportsExplicitStandardServiceTier }),
+		!standard && tier != "" && !slices.ContainsFunc(entry.ServiceTiers, func(t ModelServiceTier) bool { return t.ID == tier }):
 		return nil, http.StatusBadRequest, fmt.Sprintf("service_tier %q is not listed for model %q in this runtime's reported models; propose a listed tier or service_tier \"\" to clear it", tier, model)
 	}
 	return args, 0, ""
