@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentreview"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -28,6 +29,10 @@ var agentReviewNoWrite sync.Once
 // RecordAgentReviewPass (POST /api/issues/{id}/pull-requests/{prId}/agent-review-pass) stores an
 // active run's PASS for a PR linked to its issue; the reviewer lab comes from the run's runtime.
 func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) {
+	if !featureflags.AgentReviewStatusEnabled(r.Context(), h.FeatureFlags) {
+		writeError(w, http.StatusNotFound, "agent review is disabled")
+		return
+	}
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
@@ -79,11 +84,14 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"reviewer_lab": pass.ReviewerLab, "state": d.State, "description": d.Description, "posted": posted})
 }
 
-// evaluateAgentReview posts the agent-review status on the head of a PR with a PASS, one PR at a time. An
-// unlinked PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending and retries.
+// evaluateAgentReview posts the agent-review status on the head of a PR with a PASS, one PR at a time, only with
+// the flag on. An unlinked PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending and retries.
 func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullRequest, fallbackHead string) (agentreview.Decision, bool) {
 	d := agentreview.Decision{State: agentreview.StatePending, Description: "Pull request state unreadable; no decision"}
 	client := h.PRRefresh.Client()
+	if !featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) {
+		return d, false
+	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return d, false
