@@ -55,6 +55,11 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
+	// Agents reach this through MULTICA_GH_PATH without the PATH gh guard, so
+	// the agent PR rules run here, before any auth request or gh call.
+	if err := checkManagedGH(args, os.Getenv); err != nil {
+		return err
+	}
 	realGH := resolveRealGHExecutable()
 	if realGH == "" {
 		return fmt.Errorf("gh executable not found in PATH")

@@ -89,10 +89,30 @@ func checkGHRules(args []string, getenv func(string) string) error {
 	return nil
 }
 
+// checkManagedGH applies the same rules on the managed gh entry points
+// (`multica gh`, `multica repo gh-proxy` behind MULTICA_GH_PATH, and the warm
+// gh relay), which run gh without the PATH shim. The daemon marks a task whose
+// gh guard is on with MULTICA_GH_GUARD_DIR; without it (MULTICA_GH_GUARD=off on
+// the daemon, or no task) the entry points behave as before.
+func checkManagedGH(args []string, getenv func(string) string) error {
+	if strings.TrimSpace(getenv("MULTICA_GH_GUARD_DIR")) == "" {
+		return nil
+	}
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	return checkGHRules(args, getenv)
+}
+
 // runGHRelayHelper is the warm gh relay (`multica __multica-gh-relay <gh>
-// args...`).
+// args...`) with the agent PR rules checked before the token is read.
 func runGHRelayHelper(args []string, stderr io.Writer) int {
-	_ = stderr
+	if len(args) > 1 {
+		if err := checkManagedGH(args[1:], os.Getenv); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	return agent.RunGHRelay(args)
 }
 

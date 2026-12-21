@@ -18,6 +18,9 @@ var ghCmd = &cobra.Command{
 		if strings.TrimSpace(os.Getenv(agent.ManagedGHProxyEnv)) == "1" {
 			return runRepoGHProxy(cmd, args)
 		}
+		if err := checkManagedGH(args, os.Getenv); err != nil {
+			return err
+		}
 		if code := agent.RunManagedGH(args); code != 0 {
 			return &childExitError{code: code}
 		}
