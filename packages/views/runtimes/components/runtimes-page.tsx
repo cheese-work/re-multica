@@ -101,6 +101,7 @@ import {
   runtimeRowLabel,
   type RuntimeMachine,
 } from "./runtime-machines";
+import { MachineMirrorBadge } from "./mirror-status";
 import {
   HealthIcon,
   ProviderIconStack,
@@ -919,13 +920,16 @@ function RuntimeStatusCell({
         );
       }
       const online = machine.health === "online";
+      const label = (
+        <span className={cn("truncate", online && "text-foreground")}>
+          {healthLabel(machine.health)}
+          {!online && machine.lastSeenAt ? ` · ${timeAgo(machine.lastSeenAt)}` : ""}
+        </span>
+      );
       return (
         <>
           <HealthIcon health={machine.health} />
-          <span className={cn("truncate", online && "text-foreground")}>
-            {healthLabel(machine.health)}
-            {!online && machine.lastSeenAt ? ` · ${timeAgo(machine.lastSeenAt)}` : ""}
-          </span>
+          {online ? <MachineMirrorBadge machine={machine} fallback={label} /> : label}
         </>
       );
     }
