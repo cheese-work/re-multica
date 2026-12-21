@@ -1927,3 +1927,31 @@ func TestLoadConfig_CodexInheritUserHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfig_EnvPublicHost(t *testing.T) {
+	stageFakeAgent(t)
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("SHELL", filepath.Join(t.TempDir(), "missing-shell"))
+	base := Overrides{ServerURL: "http://localhost:0", WorkspacesRoot: t.TempDir()}
+
+	t.Setenv("MULTICA_ENV_PUBLIC_HOST", "")
+	t.Setenv("MULTICA_ENV_TAILSCALE", "")
+	cfg, err := LoadConfig(base)
+	if err != nil || cfg.EnvPublicHost != "" || cfg.EnvTailscale {
+		t.Fatalf("default = %q, %v, %v; want off", cfg.EnvPublicHost, cfg.EnvTailscale, err)
+	}
+
+	t.Setenv("MULTICA_ENV_PUBLIC_HOST", "DevBox.example.ts.net.")
+	t.Setenv("MULTICA_ENV_TAILSCALE", "true")
+	cfg, err = LoadConfig(base)
+	if err != nil || cfg.EnvPublicHost != "devbox.example.ts.net" || !cfg.EnvTailscale {
+		t.Fatalf("set = %q, %v, %v", cfg.EnvPublicHost, cfg.EnvTailscale, err)
+	}
+
+	for _, bad := range []string{"http://devbox.example.ts.net", "devbox.example.ts.net:80", "localhost", "0.0.0.0"} {
+		t.Setenv("MULTICA_ENV_PUBLIC_HOST", bad)
+		if _, err := LoadConfig(base); err == nil || !strings.Contains(err.Error(), "MULTICA_ENV_PUBLIC_HOST") {
+			t.Fatalf("LoadConfig(%q) error = %v, want a MULTICA_ENV_PUBLIC_HOST rejection", bad, err)
+		}
+	}
+}

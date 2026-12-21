@@ -8,9 +8,12 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -52,12 +55,15 @@ type environmentService struct {
 	workspacesRoot string
 	stateDir       string
 	wake           chan struct{}
+	publicHost     string           // replaces localhost in reported URLs
+	bridge         *localenv.Bridge // forwards owned loopback-only servers from the tailnet
 
 	mu sync.Mutex
 	// tasks maps the env root of each running task to its identity, so a
 	// server started inside it is attributed before .gc_meta.json exists.
 	tasks    map[string]localenv.Task
 	detected []localenv.Environment
+	owned    map[localenv.Owned]bool // from the last detection
 	// sticky keeps a detected server on the task that first reported it when
 	// a later task reuses the same directory.
 	sticky map[string]string
@@ -86,7 +92,10 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 		root = resolved
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
+	publicHost, bridge := environmentPublicAccess(cfg, logger)
 	return &environmentService{
+		publicHost:     publicHost,
+		bridge:         bridge,
 		manager:        localenv.NewManager(stateDir, logger),
 		detector:       localenv.NewDetector(ignoreCommands),
 		client:         client,
@@ -100,6 +109,51 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 		claiming:       make(map[string]bool),
 		claimAgain:     make(map[string]bool),
 	}
+}
+
+// tailscaleStatus runs `tailscale status --json`; tests replace it.
+var tailscaleStatus = func(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "tailscale", "status", "--json").Output()
+}
+
+// environmentPublicAccess picks the host reported URLs use (MULTICA_ENV_PUBLIC_HOST wins). Only
+// MULTICA_ENV_TAILSCALE=true bridges, on the address Tailscale reports and this machine holds.
+func environmentPublicAccess(cfg Config, logger *slog.Logger) (string, *localenv.Bridge) {
+	host := cfg.EnvPublicHost
+	if !cfg.EnvTailscale {
+		return host, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	out, err := tailscaleStatus(ctx)
+	cancel()
+	tsHost, ip, perr := localenv.ParseTailscaleStatus(out)
+	bridge, berr := localenv.NewBridge(ip)
+	if err = errors.Join(err, perr, berr); err != nil || !localAddress(ip) {
+		logger.Warn("environments: no tailnet bridge: Tailscale is unavailable or its address is not on this machine", "address", ip, "error", err)
+		return host, nil
+	}
+	if host == "" {
+		host = tsHost
+	}
+	logger.Info("environments: bridging loopback-only servers onto the tailnet", "address", ip.String(), "host", host)
+	return host, bridge
+}
+
+// localAddress reports whether ip is assigned to an interface here; tests replace it.
+var localAddress = func(ip net.IP) bool {
+	addrs, _ := net.InterfaceAddrs()
+	return slices.ContainsFunc(addrs, func(a net.Addr) bool { n, ok := a.(*net.IPNet); return ok && n.IP.Equal(ip) })
+}
+
+// bridgePorts lists the loopback ports of running environments that their own
+// processes listen on, so a URL naming another server here is never bridged.
+func bridgePorts(envs []localenv.Environment, owned map[localenv.Owned]bool) (out []int) {
+	for _, env := range envs {
+		if port := localenv.LoopbackPort(env.URL); port > 0 && env.State == localenv.StateRunning && owned[localenv.Owned{Key: env.Key, Port: port}] {
+			out = append(out, port)
+		}
+	}
+	return out
 }
 
 // environmentIgnoreCommands names the processes detection never reports:
@@ -246,6 +300,9 @@ func (s *environmentService) run(ctx context.Context) {
 		s.logger.Warn("environments: load state failed", "error", err)
 	}
 	s.loadReported()
+	if s.bridge != nil {
+		defer s.bridge.Close()
+	}
 	ticker := time.NewTicker(environmentTickInterval)
 	defer ticker.Stop()
 	for tick := 0; ; tick++ {
@@ -272,7 +329,7 @@ func (s *environmentService) detect(ctx context.Context) {
 		return
 	}
 	s.mu.Lock()
-	s.detected = found
+	s.detected, s.owned = found, s.detector.OwnedPorts()
 	s.mu.Unlock()
 }
 
@@ -349,7 +406,20 @@ func (s *environmentService) report(ctx context.Context, now time.Time) {
 			delete(s.sticky, key)
 		}
 	}
+	owned := s.owned
 	s.mu.Unlock()
+	if s.publicHost != "" {
+		var all []localenv.Environment
+		for _, envs := range groups {
+			for i := range envs {
+				all = append(all, envs[i])
+				envs[i].URL = localenv.RewriteURL(envs[i].URL, s.publicHost)
+			}
+		}
+		if s.bridge != nil {
+			s.bridge.Sync(bridgePorts(all, owned))
+		}
+	}
 	for taskID := range s.reported {
 		if _, ok := groups[taskID]; !ok {
 			groups[taskID] = nil
