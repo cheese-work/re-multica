@@ -42,7 +42,7 @@ merging or deployment.
 | S1 | Reconcile PR lifecycle from the existing REST snapshot | delivered | public | #3 |
 | S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
-| S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
+| S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
@@ -87,12 +87,12 @@ merging or deployment.
 - **Retire when:** Upstream ships an equivalent check, or the plugin route from S4a-1 can carry it.
 - **Rollback:** First turn the rule off in workspace configuration, then revert. S4a-1 keeps working.
 
-### S4b · Workspace-scoped review verification for the current PR head
+### S4b · Workspace-scoped review verification and an `agent-review` status for the current PR head
 
-- **Gap:** No API proves that an independent review exists for a PR's current head. CI therefore cannot verify a reviewer without trusted access to the workspace.
-- **Reproduce:** Ask the server to verify the review for a PR head. No endpoint exists, so the request returns 404.
-- **Retire when:** Upstream ships a review-provenance API or check.
-- **Rollback:** Revert. The endpoint returns 404 again and the check stops posting. Remove ruleset requirements first.
+- **Gap:** No API proves that an independent review exists for a PR's current head. CI therefore cannot verify a reviewer without trusted access to the workspace, and no single status can gate native auto-merge on review provenance and change risk. The server has no merge-tier classifier and no rule that binds a PASS to one head, base and label set.
+- **Reproduce:** Ask the server to verify the review for a PR head. No endpoint exists, so the request returns 404. At the pin, `server/internal/agentreview` does not exist and its tests fail to build: a PASS must turn pending after a base retarget or label change at the same head, a `tier-2` label or Tier 2 path must fail, and a reviewer from an author's model lab or an unknown lab must fail.
+- **Retire when:** Upstream ships a review-provenance API or check, and the `agentreview` fixtures pass against it without this code.
+- **Rollback:** First remove `agent-review` from any ruleset that requires it, so open PRs are not blocked. Then revert. The endpoint returns 404 again and the status stops posting. The decision package alone has no caller and reverts cleanly.
 
 ### S5a · Refuse a done-category status while a closing PR is open
 
