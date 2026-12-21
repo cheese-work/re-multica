@@ -142,23 +142,20 @@ func (r rule) hits(path string) bool {
 	return r.match != nil && r.match(tokens)
 }
 
+// An explicit credential name always wins: a qualifier before "token(s)",
+// joined or separate ("TaskToken", "refreshtoken"), or "token" plus a suffix
+// ("tokenrefresh"). Otherwise a bare "token" is a credential unless the path
+// is a design context, and plural "tokens" is a design or usage token.
 var (
-	// credentialQualifiers name a token as a credential: "access token",
-	// "TaskToken", "refreshtoken".
 	credentialQualifiers = []string{"access", "refresh", "bearer", "auth", "api", "task", "daemon", "personal",
 		"session", "id", "csrf", "xsrf", "plugin", "binding", "repo", "pat", "service", "agent", "runtime",
 		"invite", "reset", "verification", "device", "push", "client", "user", "installation", "mcp"}
-	// credentialSuffixes follow "token" in one word: "tokenrefresh".
 	credentialSuffixes = []string{"refresh", "renewal", "rotation", "cache", "store", "exchange", "revoke",
 		"issuer", "verifier", "validator", "provider", "source"}
-	// designContexts let a bare singular "token" be a design token.
 	designContexts = []string{"design", "ds", "theme", "style", "styles", "css", "color", "colors", "radius",
 		"spacing", "typography", "motion", "visual", "elevation", "shape"}
 )
 
-// credentialToken reports a credential token. An explicit credential name
-// always wins. Otherwise a bare "token" is a credential unless the path is a
-// design context, and plural "tokens" is a design or usage token.
 func credentialToken(tokens []string) bool {
 	for i, t := range tokens {
 		for _, q := range credentialQualifiers {
