@@ -24,6 +24,18 @@ func TestCheck(t *testing.T) {
 		{"[squash]", false},
 		{"[squash]fix(cli): no space", false},
 		{" [squash] fix(cli): leading space", false},
+		// Malformed brackets and control characters, as the removed checker refused.
+		{"fix [squash_merge] [merge]", false},
+		{"fix [ [merge]", false},
+		{"[merge] x]", false},
+		{"fix: merge] handling [squash]", false},
+		{"[merge] x\nsecond line", false},
+		{"fix(x): tab\there [squash]", false},
+		{"   ", false},
+		// Strategy words outside brackets and unrelated brackets stay valid.
+		{"fix(merge): handle merge conflicts (RC-1) [squash]", true},
+		{"feat: add [beta] merge view (RC-1) [squash]", true},
+		{"[merge] fix(ui): rebase banner copy (RC-1)", true},
 	} {
 		err := Check(tc.title)
 		if (err == nil) != tc.ok {
@@ -61,6 +73,12 @@ func TestCheckGH(t *testing.T) {
 		{"edit without a title", []string{"pr", "edit", "45", "--add-label", "ci"}, true},
 		{"edit with a valid title", []string{"pr", "edit", "45", "--title", good}, true},
 		{"edit with an unmarked title", []string{"pr", "edit", "45", "-R", "o/r", "--title", bad}, false},
+		{"repo flag before pr", []string{"-R", "o/r", "pr", "create", "-t", bad}, false},
+		{"repo flag between pr and create", []string{"pr", "--repo=o/r", "edit", "1", "--title", bad}, false},
+		{"repo flag value named pr", []string{"--repo", "pr", "pr", "create", "--title", bad}, false},
+		{"repo flag before pr, valid title", []string{"pr", "-R", "o/r", "create", "--title", good}, true},
+		{"create help", []string{"pr", "create", "--help"}, true},
+		{"create -h", []string{"pr", "create", "-h"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := CheckGH(tc.args); (err == nil) != tc.ok {

@@ -26,6 +26,7 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 	writeGHFixture(t, filepath.Join(realDir, "gh"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$GH_CALLS\"\nexit 3\n")
 	calls := filepath.Join(root, "calls")
 	t.Setenv("GH_CALLS", calls)
+	newProductRepo(t, filepath.Join(root, "product"))
 	env := map[string]string{
 		"PATH":                    guardDir + string(os.PathListSeparator) + realDir,
 		"MULTICA_GH_GUARD_DIR":    guardDir,
@@ -44,6 +45,14 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 	if err != nil || code != 3 || got != "pr\ncreate\n--title\nfix(x): y (RC-1) [squash]\n" {
 		t.Fatalf("valid title: code=%d err=%v gh args=%q; want real gh run once with its exit code", code, err, got)
 	}
+	code, err, got = run("pr", "-R", "o/r", "create", "--title", "[merge] fix(x): y (RC-1)")
+	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--title\n[merge] fix(x): y (RC-1)\n" {
+		t.Fatalf("valid title after a repo flag: code=%d err=%v gh args=%q; want one gh run", code, err, got)
+	}
+	code, err, got = run("pr", "create", "--help")
+	if err != nil || code != 3 || got != "pr\ncreate\n--help\n" {
+		t.Fatalf("help: code=%d err=%v gh args=%q; want one gh run", code, err, got)
+	}
 	code, err, got = run("repo", "view")
 	if err != nil || code != 3 || got != "repo\nview\n" {
 		t.Fatalf("other command: code=%d err=%v gh args=%q; want pass-through", code, err, got)
@@ -52,6 +61,11 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "create", "--title", "fix(x): y (RC-1)"},
 		{"pr", "create", "--title", "[squash] fix(x): y [merge]"},
 		{"pr", "edit", "45", "--title", "fix(x): y"},
+		{"-R", "o/r", "pr", "create", "-t", "fix(x): y"},
+		{"pr", "--repo=o/r", "edit", "1", "--title", "fix(x): y"},
+		{"pr", "create", "--title", "fix [squash_merge] [merge]"},
+		{"pr", "create", "--title", "fix [ [merge]"},
+		{"pr", "create", "--title", "[merge] x\nsecond line"},
 	} {
 		code, err, got = run(args...)
 		if err == nil || !strings.Contains(err.Error(), "[squash] or [merge]") || got != "" {
@@ -68,15 +82,16 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 	}
 }
 
-// A simulated agent branch that adds an agent PR rule to a product repo's
-// workflows is refused at gh pr create; ordinary product CI is not.
+// Simulated agent branches that add an agent PR rule to a product repo's
+// workflows are refused at gh pr create with zero gh calls; ordinary product
+// CI and cleanups reach gh once.
 func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake gh; the diff rules are covered in internal/repoleak")
 	}
 	root := t.TempDir()
 	realDir, repo := filepath.Join(root, "real"), filepath.Join(root, "product")
-	for _, dir := range []string{realDir, repo} {
+	for _, dir := range []string{realDir, filepath.Join(repo, "server")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -85,49 +100,106 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 	calls := filepath.Join(root, "calls")
 	t.Setenv("GH_CALLS", calls)
 	env := mapEnv(map[string]string{"PATH": realDir})
-	t.Chdir(repo)
+	git := newProductRepo(t, repo)
+	branch := func(name, from string, files map[string]string) {
+		t.Helper()
+		git("checkout", "-q", "-b", name, from)
+		for path, body := range files {
+			full := filepath.Join(repo, filepath.FromSlash(path))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("add", "-A")
+		git("commit", "-q", "--allow-empty", "-m", name)
+	}
+	const titleCheck = "on: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ !contains(github.event.pull_request.title, '[squash]') }}\n        run: exit 1\n"
+	const productCI = "name: CI\non: [push, pull_request, merge_group]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        mode: [merge, rebase]\n    steps:\n      - run: make test\n"
+	leak := map[string]string{".github/workflows/pr-title-strategy.yml": "name: PR title strategy\n" + titleCheck}
+	branch("leak", "main", leak)
+	branch("clean", "main", nil)
+	branch("spaced", "main", map[string]string{".github/workflows/PR Hygiene.yml": titleCheck})
+	branch("unicode", "main", map[string]string{".github/workflows/tiêu-đề.yaml": titleCheck})
+	branch("product-ci", "main", map[string]string{".github/workflows/ci.yml": productCI})
+	branch("leaky-base", "main", leak)
+	git("update-ref", "refs/remotes/origin/leaky-base", "leaky-base")
+	branch("cleanup", "leaky-base", map[string]string{".github/workflows/pr-title-strategy.yml": productCI})
+
+	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "x"}
+	with := func(extra ...string) []string { return append(append([]string{}, create...), extra...) }
+	for _, tc := range []struct {
+		name, checkout, dir string
+		args                []string
+		refusal             string // "" means gh runs once
+	}{
+		{"leak at repo root", "leak", "", create, "pr-title-strategy.yml"},
+		{"leak seen from a subdirectory", "leak", "server", create, "pr-title-strategy.yml"},
+		{"leak named by --head from a clean branch", "clean", "", with("--head", "leak"), "pr-title-strategy.yml"},
+		{"leak with -R before pr", "leak", "", append([]string{"-R", "o/r"}, create...), "pr-title-strategy.yml"},
+		{"leak with --repo between pr and create", "leak", "", append([]string{"pr", "--repo=o/r"}, create[1:]...), "pr-title-strategy.yml"},
+		{"title check in a path with a space", "spaced", "", create, "PR Hygiene.yml"},
+		{"title check in a non-ASCII path", "unicode", "", create, "tiêu-đề.yaml"},
+		{"clean --head from a leak branch", "leak", "", with("--head", "clean"), ""},
+		{"product CI with a merge-method matrix", "product-ci", "", with("--base", "main"), ""},
+		{"leaked workflow replaced by plain CI", "cleanup", "", with("--base", "leaky-base"), ""},
+		{"help needs no checks", "leak", "", []string{"pr", "create", "--help"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			git("checkout", "-q", tc.checkout)
+			t.Chdir(filepath.Join(repo, tc.dir))
+			_ = os.Remove(calls)
+			code, err := ghGuard(tc.args, env, nil, nil, nil)
+			got, _ := os.ReadFile(calls)
+			if tc.refusal == "" {
+				if err != nil || code != 0 || string(got) != "opened\n" {
+					t.Fatalf("code=%d err=%v gh calls=%q; want exactly one gh call", code, err, got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.refusal) || !strings.Contains(err.Error(), "Multica") || len(got) != 0 {
+				t.Fatalf("err=%v gh calls=%q; want a refusal naming %q and zero gh calls", err, got, tc.refusal)
+			}
+		})
+	}
+
+	t.Run("no base to compare with", func(t *testing.T) {
+		git("checkout", "-q", "leak")
+		git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+		t.Chdir(repo)
+		_ = os.Remove(calls)
+		_, err := ghGuard(create, env, nil, nil, nil)
+		got, _ := os.ReadFile(calls)
+		if err == nil || !strings.Contains(err.Error(), "--base") || len(got) != 0 {
+			t.Fatalf("err=%v gh calls=%q; want a --base hint and zero gh calls", err, got)
+		}
+	})
+}
+
+// newProductRepo makes a git repository with main pushed to origin, so gh
+// pr create has a base to compare with, and moves the test into it.
+func newProductRepo(t *testing.T, repo string) func(args ...string) {
+	t.Helper()
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = repo
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	git("init", "-q", "-b", "main")
 	git("commit", "-q", "--allow-empty", "-m", "base")
 	git("update-ref", "refs/remotes/origin/main", "HEAD")
 	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	commitFile := func(branch, path, body string) {
-		t.Helper()
-		git("checkout", "-q", "-b", branch, "main")
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		git("add", path)
-		git("commit", "-q", "-m", branch)
-	}
-	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "x"}
-
-	commitFile("leak", ".github/workflows/pr-title-strategy.yml", "name: PR title strategy\non: pull_request\n")
-	_, err := ghGuard(create, env, nil, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "pr-title-strategy.yml") || !strings.Contains(err.Error(), "Multica") {
-		t.Fatalf("agent rule workflow: err=%v, want a one-line refusal naming the file", err)
-	}
-	if _, statErr := os.Stat(calls); statErr == nil {
-		t.Fatal("gh ran although the branch adds an agent rule workflow")
-	}
-
-	commitFile("product-ci", ".github/workflows/ci.yml", "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n")
-	if code, err := ghGuard(append(create, "--base", "main"), env, nil, nil, nil); err != nil || code != 0 {
-		t.Fatalf("product CI workflow: code=%d err=%v, want gh to run", code, err)
-	}
-	if got, _ := os.ReadFile(calls); string(got) != "opened\n" {
-		t.Fatalf("gh calls = %q, want one", got)
-	}
+	t.Chdir(repo)
+	return git
 }
 
 func mapEnv(m map[string]string) func(string) string {

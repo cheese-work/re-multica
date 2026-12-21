@@ -56,16 +56,12 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 			return refuse(err)
 		}
 	}
-	if prtitle.PRCommand(args) == "create" {
-		base, _, err := prtitle.Flag(args, "base", 'B')
+	if c, _ := prtitle.ParseGH(args); c.Command == "create" && !c.Help {
+		changes, err := workflowChanges(c)
+		if err == nil {
+			err = repoleak.Check(changes)
+		}
 		if err != nil {
-			return refuse(err)
-		}
-		diff, skipped := workflowDiff(base)
-		if skipped != "" && stderr != nil {
-			fmt.Fprintln(stderr, "multica: workflow rule check skipped: "+skipped)
-		}
-		if err := repoleak.Check(diff); err != nil {
 			return refuse(err)
 		}
 	}
@@ -85,26 +81,76 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	return 0, nil
 }
 
-// workflowDiff returns what the current branch changes in workflow and action
-// files since it left base (the --base branch, else origin's default branch),
-// or why it could not tell.
-func workflowDiff(base string) (diff, skipped string) {
-	refs := []string{"refs/remotes/origin/HEAD"}
-	if base != "" {
-		refs = []string{"refs/remotes/origin/" + base, base}
+// workflowChanges lists the workflow and action files the PR head adds or
+// modifies since it left the PR base, read from the repository root. Head is
+// --head (a local or origin branch) or HEAD; base is --base or origin/HEAD.
+func workflowChanges(c prtitle.Call) ([]repoleak.Change, error) {
+	root, err := gitOutput("", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, errors.New("run gh pr create inside the repository checkout so Multica can check its workflows")
 	}
-	for _, ref := range refs {
-		if exec.Command("git", "rev-parse", "--verify", "--quiet", ref+"^{commit}").Run() != nil {
+	root = strings.TrimSpace(root)
+	head := "HEAD"
+	if h, ok := c.Flag("head"); ok {
+		branch := h[strings.LastIndex(h, ":")+1:]
+		if head = resolveRef(root, "refs/heads/"+branch, "refs/remotes/origin/"+branch); head == "" {
+			return nil, fmt.Errorf("--head %s is not a local or origin branch: fetch it so Multica can check its workflows", h)
+		}
+	}
+	base := resolveRef(root, "refs/remotes/origin/HEAD")
+	if b, ok := c.Flag("base"); ok {
+		base = resolveRef(root, "refs/remotes/origin/"+b, "refs/heads/"+b)
+	}
+	if base == "" {
+		return nil, errors.New("cannot tell the PR base branch: pass --base <branch> (fetched from origin) or run `git remote set-head origin --auto`")
+	}
+	span := base + "..." + head
+	names, err := gitOutput(root, "diff", "-z", "--name-status", "--no-renames", span, "--", ".github/workflows", ".github/actions")
+	if err != nil {
+		return nil, fmt.Errorf("git diff %s: %w", span, err)
+	}
+	var changes []repoleak.Change
+	fields := strings.Split(strings.TrimSuffix(names, "\x00"), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, file := fields[i], fields[i+1]
+		if status == "D" || !repoleak.Guarded(file) {
 			continue
 		}
-		out, err := exec.Command("git", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames",
-			"--src-prefix=a/", "--dst-prefix=b/", ref+"...HEAD", "--", ".github/workflows", ".github/actions").Output()
+		diff, err := gitOutput(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", span, "--", ":(literal)"+file)
 		if err != nil {
-			return "", "git diff " + ref + "...HEAD: " + err.Error()
+			return nil, fmt.Errorf("git diff %s: %w", file, err)
 		}
-		return string(out), ""
+		content, err := gitOutput(root, "show", head+":"+file)
+		if err != nil {
+			return nil, fmt.Errorf("git show %s: %w", file, err)
+		}
+		change := repoleak.Change{Path: file, New: status == "A", Content: content}
+		if _, hunks, ok := strings.Cut(diff, "\n@@"); ok {
+			for _, line := range strings.Split(hunks, "\n") {
+				if strings.HasPrefix(line, "+") {
+					change.Added = append(change.Added, line[1:])
+				}
+			}
+		}
+		changes = append(changes, change)
 	}
-	return "", "base branch not found in the current directory's git repository"
+	return changes, nil
+}
+
+func resolveRef(root string, refs ...string) string {
+	for _, ref := range refs {
+		if sha, err := gitOutput(root, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+			return strings.TrimSpace(sha)
+		}
+	}
+	return ""
+}
+
+func gitOutput(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return string(out), err
 }
 
 // findRealGH skips guardDir, which holds the shim that called us.
