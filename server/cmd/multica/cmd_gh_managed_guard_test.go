@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -97,7 +98,8 @@ func TestManagedGHEntryPointsApplyAgentPRRules(t *testing.T) {
 	viaWarmRelay := func(args []string) error {
 		var stderr bytes.Buffer
 		if code := runGHRelayHelper(append([]string{fakeGH}, args...), &stderr); code != 0 {
-			return &childExitError{code: code}
+			// The relay exits with a code and explains on stderr.
+			return fmt.Errorf("exit %d: %s", code, strings.TrimSpace(stderr.String()))
 		}
 		return nil
 	}
