@@ -176,3 +176,47 @@ func TestProposeAgentUpdateToolIsBoundToTheRun(t *testing.T) {
 		<-time.After(10 * time.Millisecond)
 	}
 }
+
+// runTask mounts the tool on the daemon session MCP proxy (upstream v0.17.1)
+// rather than its own listener. Without a listener the handler has no path
+// token, as for a proxy route, and still names itself multica-task and submits
+// with the run's identity. Without a task-scoped token no handler is built.
+func TestProposeAgentUpdateHandlerServesASessionProxyRoute(t *testing.T) {
+	var got []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization")+" "+r.Header.Get("X-Task-ID"))
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"p1","status":"pending"}`))
+	}))
+	t.Cleanup(api.Close)
+
+	handler, tools, err := newTaskAgentProposalMCPHandler(proposalTask(), api.URL, nil)
+	if err != nil || handler == nil || len(tools) != 1 || tools[0].Name != proposeAgentUpdateTool {
+		t.Fatalf("handler=%v tools=%v err=%v", handler, tools, err)
+	}
+	if handler.path != "" {
+		t.Fatalf("a proxy route handler must not require its own path token, got %q", handler.path)
+	}
+	route := httptest.NewServer(handler)
+	t.Cleanup(route.Close)
+	url := route.URL + "/s/slot-token/task/" + pluginHookToolsDigest(tools)
+
+	initialize := postMCP(t, url, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	info, _ := initialize["result"].(map[string]any)["serverInfo"].(map[string]any)
+	if info["name"] != agentProposalMCPServer {
+		t.Fatalf("serverInfo = %v", initialize)
+	}
+	result := callProposeTool(t, url, `{"agent_id":"`+proposalMCPTestAgent+`","model":"claude-sonnet-5-5","reason":"quota"}`)
+	if result["isError"] == true {
+		t.Fatalf("result = %v", result)
+	}
+	if want := "POST /api/agents/" + proposalMCPTestAgent + "/config-proposals Bearer mat_task_token_123 task-1"; len(got) != 1 || got[0] != want {
+		t.Fatalf("requests = %v\nwant %s", got, want)
+	}
+
+	task := proposalTask()
+	task.AuthToken = "mdt_daemon_token"
+	if handler, _, err := newTaskAgentProposalMCPHandler(task, api.URL, nil); err == nil || handler != nil {
+		t.Fatalf("built a handler without a task-scoped token: %v", err)
+	}
+}
