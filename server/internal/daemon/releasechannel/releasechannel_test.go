@@ -404,7 +404,7 @@ func TestStageRejects(t *testing.T) {
 		{name: "replayed generation", before: func(f *fixture) { f.seedState(State{Generation: 6, PayloadSHA256: "x"}) }},
 		{name: "conflicting generation", before: func(f *fixture) { f.seedState(State{Generation: 5, PayloadSHA256: "other"}) }},
 		{name: "quarantined binary", before: func(f *fixture) {
-			f.seedState(State{Quarantined: []string{sha256Hex(f.binary)}})
+			f.seedState(State{Generation: 4, Quarantined: []string{sha256Hex(f.binary)}})
 		}},
 		{name: "plain HTTP policy", before: func(f *fixture) { f.cfg.PolicyURL = strings.Replace(f.cfg.PolicyURL, "https:", "http:", 1) }},
 		{name: "artifact on another origin", before: func(f *fixture) { f.p.ArtifactURL = "https://artifacts.invalid/multica.tar.gz" }},
@@ -544,6 +544,14 @@ func TestStageRejectsBadStateBeforeFetching(t *testing.T) {
 		"malformed":      []byte(`{"Generation":`),
 		"unknown field":  []byte(`{"Generation":6,"Extra":true}`),
 		"oversized":      append([]byte(`{"Generation":6}`), bytes.Repeat([]byte(" "), maxPolicyBytes)...),
+		// Each of these decodes to a generation below the published 5, so a lenient reader lets an old release stage.
+		"null":                  []byte(`null`),
+		"null generation":       []byte(`{"Generation":null}`),
+		"duplicate generation":  []byte(`{"Generation":6,"Generation":0}`),
+		"case-folded duplicate": []byte(`{"Generation":6,"generation":0}`),
+		"positive duplicate":    []byte(`{"Generation":6,"Generation":1,"PayloadSHA256":"","Quarantined":null}`),
+		"empty object":          []byte(`{}`),
+		"zero generation":       mustJSON(State{}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
