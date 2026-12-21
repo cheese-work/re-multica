@@ -320,7 +320,8 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 执行工作目录的根目录 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 仅适用于 Linux/macOS。每次运行的私有临时目录的父目录；必须是现有、可写的绝对路径，无效值会使运行启动失败，不会回退到 `/tmp`。请选择较短的路径——子工具可能会在其中绑定 AF_UNIX socket；Linux 的 `sun_path` 上限为 108 字节，macOS 为 104 字节 |
 | `MULTICA_CA_BUNDLE` | 空 | CLI 和守护进程连接 API 时额外信任的证书颁发机构（CA）PEM 文件，在系统证书库之外追加；适用于会拦截 TLS 的代理环境。Windows 和 macOS 上还会信任 `SSL_CERT_FILE` 指向的 CA 文件。守护进程会把这个变量传进运行。见[故障排查](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
-| `MULTICA_PR_TITLE_STRATEGY` | 空（关闭） | 设为 `required` 后，每次执行的 `PATH` 最前会放一个 `gh` 包装器。它在 `gh` 连接 GitHub 之前拒绝没有 `--title` 的 `gh pr create`，以及标题不是恰好一个小写 `[squash]` 或 `[merge]` 作为首词或末词的 `gh pr create` 或 `gh pr edit --title`；其他 `gh` 命令照常执行。目标仓库无需任何 workflow 文件。它用于引导智能体，不是安全边界：`gh api` 和绝对路径的 `gh` 可以绕过它 |
+| `MULTICA_GH_GUARD` | 开启 | 每次执行的 `PATH` 最前都会放一个 `gh` 包装器。在 `gh` 连接 GitHub 之前，如果分支向 `.github/workflows/` 或 `.github/actions/` 添加了智能体 PR 规则（`[squash]`/`[merge]` 标题检查、`pr-title-strategy`、`merge-admission`），它会拒绝 `gh pr create`，因为这类规则应放在 Multica 中，而不是每个仓库里。删除这类规则是允许的；其他 `gh` 命令照常执行。设为 `off` 可不使用包装器。它用于引导智能体，不是安全边界：创建 PR 之后的 `git push`、`gh api` 和绝对路径的 `gh` 可以绕过它 |
+| `MULTICA_PR_TITLE_STRATEGY` | 空（关闭） | 设为 `required` 后，`gh` 包装器还会拒绝没有 `--title` 的 `gh pr create`，以及标题不是恰好一个小写 `[squash]` 或 `[merge]` 作为首词或末词的 `gh pr create` 或 `gh pr edit --title`。目标仓库无需任何 workflow 文件。`MULTICA_GH_GUARD=off` 时无效 |
 
 守护进程注入智能体 task 的内部上下文见 [Task 运行时环境](/daemon-runtimes#task-运行时环境)。`MULTICA_REPO_CHECKOUT_MODE` 也属于这类变量：守护进程只在 Linux 和 Windows 的 Codex 运行中把它设为 `isolated`，不需要也无法手动配置。守护进程自身环境里的 `MULTICA_*` 变量不会传进运行，`MULTICA_CA_BUNDLE` 除外。
 
