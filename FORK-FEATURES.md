@@ -52,6 +52,7 @@ merging or deployment.
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
 | S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
+| S14 | Read-only Eco, Balanced and Deep comparison for one agent | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -151,6 +152,13 @@ merging or deployment.
 - **Retire when:** Upstream selects among several runtimes per agent by capability, liveness and load, and the same failover, exclusivity and cross-workspace fixtures pass on it.
 - **Rollback:** Revert the PR and run migration 863 down, which drops the table. Nothing on the enqueue or claim path reads it, so no task routing changes.
 
+### S14 · Read-only Eco, Balanced and Deep comparison for one agent
+
+- **Gap:** The base shows only an agent's single model and effort. It cannot compare approved tiers on the agent's own runtime, say which tier a work class may use, or explain why a tier is locked, unsupported or stopped, without changing the agent.
+- **Reproduce:** At the pin, `GET /api/agents/{id}/run-presets?work=routine` answers 404 for every agent, and the agent's Routing settings show no comparison. `TestPreviewAgentRunPresets` and `server/internal/runpreset/compare_test.go` fail to build without the patch.
+- **Retire when:** Upstream previews per-run presets on the agent's runtime with field sources, limits and denial reasons, and the work-class, quality-floor, catalog, foreign-tenant and rights fixtures pass on it without this endpoint.
+- **Rollback:** Remove the agent's entry under `run_presets` in workspace settings to hide the comparison, then revert. The endpoint reads only, so nothing is stored, selected or dispatched.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -188,12 +196,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 14 | 29 | 48.3% | revisit |
-| PRs | Merged PR to this fork | 3 | 13 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 15 | 30 | 50.0% | revisit |
+| PRs | Merged PR to this fork | 3 | 14 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
 | Clusters | Feature area | 3 | 6 | gap | gap | gap |
 
-- **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 15 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -203,7 +211,7 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
 - **Clusters:** The six public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11) and
+  evidence tooling (S0, S9), agent execution settings (S8, S14), MCP reads (S11) and
   usage analytics (S12). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
