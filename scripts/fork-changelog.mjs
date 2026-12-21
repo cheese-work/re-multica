@@ -142,7 +142,8 @@ function revertedShas(prs, commits) {
     reverters.get(to).add(from);
   };
   for (const pr of prs) {
-    for (const n of revertTargets(pr, prs)) link(pr.mergeSha, byNumber.get(n)?.mergeSha);
+    // A target outside the input (a backfilled PR) is keyed by its number.
+    for (const n of revertTargets(pr, prs)) link(pr.mergeSha, byNumber.get(n)?.mergeSha ?? `#${n}`);
   }
   for (const commit of commits) {
     for (const [, prefix] of (commit.message ?? "").matchAll(/This reverts commit ([0-9a-f]{7,40})/gi)) {
@@ -241,7 +242,8 @@ export function generateEntries({ prs, firstParent = null }, options = {}) {
   // A backfilled PR that is actively reverted is hidden like a live one.
   const live = new Set(entries.map((e) => e.number));
   const reverted = new Set(considered.filter((pr) => isReverted(pr.mergeSha)).map((pr) => pr.number));
-  entries.push(...(options.backfill ?? []).filter((e) => !live.has(e.number) && !reverted.has(e.number)));
+  const backfillReverted = (n) => reverted.has(n) || isReverted(`#${n}`);
+  entries.push(...(options.backfill ?? []).filter((e) => !live.has(e.number) && !backfillReverted(e.number)));
   entries.sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number);
 
   const byReason = {};

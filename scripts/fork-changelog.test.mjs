@@ -681,3 +681,16 @@ test("a revert of a backfilled PR hides its backfill entry; a revert of that rev
   const restored = await run([old, revert, again], null, { backfill });
   assert.deepEqual(restored.entries.map((e) => e.number), [22]);
 });
+
+// The build fetches only PRs updated since the start date, so a revert can name a
+// backfilled PR that is not in the input at all.
+test("a revert of a backfilled PR that is absent from the input hides it; reverting the revert restores it", async () => {
+  const backfill = [{ id: "fork-pr-22", number: 22, mergedAt: "2026-12-20T14:16:43.000Z", date: "2026-12-20", section: "Bug Fixes", text: "Old fix works.", group: "week" }];
+  const byBody = pr(30, { title: "revert(x): undo 22", body: "Reverts cheese-work/re-multica#22\n\nChangelog: none" });
+  assert.deepEqual((await run([byBody], null, { backfill })).entries.map((e) => e.number), []);
+  const byTitle = pr(30, { title: 'Revert "fix(x): old fix (#22)"', body: "Changelog: none" });
+  assert.deepEqual((await run([byTitle], null, { backfill })).entries.map((e) => e.number), []);
+  const again = pr(31, { title: "revert(x): redo 22", body: "Reverts cheese-work/re-multica#30\n\nChangelog: none" });
+  assert.deepEqual((await run([byBody, again], null, { backfill })).entries.map((e) => e.number), [22]);
+  assert.deepEqual((await run([byTitle, again], null, { backfill })).entries.map((e) => e.number), [22]);
+});
