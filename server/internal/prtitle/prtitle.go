@@ -1,7 +1,6 @@
-// Package prtitle checks that a pull request title names its merge strategy:
-// exactly one lowercase [squash] or [merge] as the first or last word. The
-// daemon's gh shim runs it before `gh pr create` and `gh pr edit --title`
-// reach GitHub, so the rule needs no workflow file in any target repository.
+// Package prtitle checks that a PR title has exactly one lowercase [squash] or
+// [merge] as its first or last word, before the daemon's gh shim lets gh
+// reach GitHub, so no target repository needs a workflow file for it.
 package prtitle
 
 import (
@@ -57,9 +56,8 @@ func Check(title string) error {
 	return nil
 }
 
-// Value flags of `gh pr create|edit` and the `-R/--repo` flag gh accepts
-// before or after the subcommand, by shorthand and long name, so a value
-// such as `--body "-t x"` or `--repo pr` is never read as a flag or word.
+// Value flags of `gh pr create|edit` and `-R/--repo` (accepted anywhere), so a
+// value such as `--body "-t x"` or `--repo pr` is never read as a flag or word.
 var (
 	shortValueFlags = map[byte]string{'a': "assignee", 'B': "base", 'b': "body", 'F': "body-file", 'H': "head",
 		'l': "label", 'm': "milestone", 'p': "project", 'r': "reviewer", 'R': "repo", 'T': "template", 't': "title"}
@@ -74,12 +72,9 @@ var (
 
 // Call is a parsed gh command line (the arguments after `gh`).
 type Call struct {
-	// Command is "create" for `gh pr create|new`, "edit" for `gh pr edit`,
-	// and "" for every other command.
-	Command string
-	// Help is set by -h or --help: gh prints usage and contacts nobody.
-	Help  bool
-	flags map[string]string
+	Command string // "create" (gh pr create|new), "edit" (gh pr edit) or ""
+	Help    bool   // -h/--help: gh prints usage and contacts nobody
+	flags   map[string]string
 }
 
 // Flag returns the last value of a value flag by long name, as gh keeps the
