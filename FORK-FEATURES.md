@@ -51,6 +51,7 @@ merging or deployment.
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
+| S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -143,6 +144,13 @@ merging or deployment.
 - **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
 
+### S13 · Runtime pool per agent: data model and capability-aware selection
+
+- **Gap:** A task is stamped with its agent's single bound runtime at enqueue, and claims fence on that runtime. The base has no way to grant an agent several runtimes, tag them with capabilities or pick a healthy one, so an offline or full runtime stalls the agent's work.
+- **Reproduce:** At the pin there is no `agent_runtime_pool_member` table and no selector. The tests in `server/internal/runtimepool` and `server/internal/service/runtime_pool_test.go` fail to build without the patch.
+- **Retire when:** Upstream selects among several runtimes per agent by capability, liveness and load, and the same failover, exclusivity and cross-workspace fixtures pass on it.
+- **Rollback:** Revert the PR and run migration 863 down, which drops the table. Nothing on the enqueue or claim path reads it, so no task routing changes.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -180,12 +188,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 13 | 28 | 46.4% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 14 | 29 | 48.3% | revisit |
 | PRs | Merged PR to this fork | 3 | 13 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
 | Clusters | Feature area | 3 | 6 | gap | gap | gap |
 
-- **Feature rows:** 13 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
