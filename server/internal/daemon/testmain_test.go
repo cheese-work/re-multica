@@ -93,6 +93,11 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(key)
 	}
 
+	// The fork's gh guard shim runs MULTICA_CLI_PATH, which is this test
+	// binary here and has no gh-guard command. Guard tests opt back in with
+	// t.Setenv(ghGuardEnv, "").
+	_ = os.Setenv(ghGuardEnv, "off")
+
 	scratchHome, err := testutil.IsolateUserHome("multica-daemon-tests-home-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "isolate internal/daemon test home: %v\n", err)

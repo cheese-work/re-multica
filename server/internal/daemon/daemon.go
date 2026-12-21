@@ -10434,9 +10434,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if err := configureTaskCLIEnvironment(agentEnv); err != nil {
 		return TaskResult{}, err
 	}
-	if err := configureGHGuard(agentEnv, filepath.Join(taskTempDir, "gh-guard")); err != nil {
-		return TaskResult{}, err
-	}
 	// Point Codex to the per-task CODEX_HOME so it discovers skills natively
 	// without polluting the system ~/.codex/skills/.
 	if env.CodexHome != "" {
@@ -10589,6 +10586,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		if err := agent.PrepareColdManagedGHEnv(taskTempDir, agentEnv); err != nil {
 			return TaskResult{}, fmt.Errorf("prepare managed gh environment: %w", err)
 		}
+	}
+	// The RC-270 gh guard goes first on PATH, and only after the gh proxy and
+	// cold managed shims above resolved their real gh, so the guard chains into
+	// them instead of looping back to itself. Its daemon-wide directory keeps
+	// PATH constant across tasks, which the warm pool fingerprint requires.
+	if err := configureGHGuard(agentEnv, d.ghGuardDir(taskTempDir)); err != nil {
+		return TaskResult{}, err
 	}
 	codexShellEnv := agentEnv
 	if provider == "codex" && (taskWarmPool != nil || agentEnv[agent.ManagedGHProxyEnv] == "1" || agentEnv[agent.ManagedGHAuthEnv] == "1" || agentEnv[agent.IsolateHostGHEnv] == "1") {
