@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -111,5 +112,64 @@ func TestIssueBlockerMergedOptOutKeepsDependentWaiting(t *testing.T) {
 	}
 	if n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", waiting.ID); n != 0 {
 		t.Fatalf("opted-out merged released the dependent: %d runs", n)
+	}
+}
+
+// RC-312: while any blocker is open, the run the dependent's write could have
+// started is declined with open_blockers, not dropped silently. Merging the
+// last blocker then fires blockers_done exactly once.
+func TestIssueBlockerOpenBlockersDeclineUntilLastBlockerMerges(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	const openBlockers = dispatch.ReasonCode("open_blockers")
+	ctx := context.Background()
+	blockerReleaseStatus(t, "merged", nil)
+	agent := handlerTestAgentID(t)
+	first := blockerTestIssue(t, map[string]any{"status": "todo"})
+	last := blockerTestIssue(t, map[string]any{"status": "todo"})
+	waiting := blockerTestIssue(t, map[string]any{"status": "todo", "blocked_by": []string{first.ID, last.ID}, "assignee_type": "agent", "assignee_id": agent})
+	wantRunOutcome(t, waiting.RunOutcome, "agent", agent, DispatchDeferred, openBlockers)
+
+	declineReason := func() dispatch.ReasonCode {
+		t.Helper()
+		issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(waiting.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		trigger, ok := testHandler.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{Issue: issue, AssigneeChanged: true}, service.IssueTriggerProbe{})
+		if ok {
+			t.Fatalf("blocked issue would start a run: %+v", trigger)
+		}
+		return trigger.DeclineReason
+	}
+	svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+	tick := func() {
+		t.Helper()
+		if err := svc.TickWorkspaces(ctx, parseUUID(testWorkspaceID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	releases := func() int {
+		return dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND context->>'wakeup_system'='blockers_done'", waiting.ID)
+	}
+
+	if got := declineReason(); got != openBlockers {
+		t.Fatalf("DeclineReason with two open blockers = %q, want %q", got, openBlockers)
+	}
+	updateIssueForTest(t, first.ID, map[string]any{"status": "merged"}).Want(http.StatusOK)
+	tick()
+	if got := declineReason(); got != openBlockers {
+		t.Fatalf("DeclineReason with one open blocker = %q, want %q", got, openBlockers)
+	}
+	if n := releases(); n != 0 {
+		t.Fatalf("released with a blocker still open: %d runs", n)
+	}
+
+	updateIssueForTest(t, last.ID, map[string]any{"status": "merged"}).Want(http.StatusOK)
+	tick()
+	tick()
+	if n := releases(); n != 1 {
+		t.Fatalf("merging the last blocker fired blockers_done %d times, want 1", n)
 	}
 }
