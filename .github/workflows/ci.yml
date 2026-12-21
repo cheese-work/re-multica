@@ -175,12 +175,11 @@ jobs:
             next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Build, type check, and lint
-        # Mobile lives in a parallel mobile-verify workflow (path-filtered
-        # to apps/mobile/** + packages/core/**) so it doesn't add
-        # ~50s of expo-lint + tsc to every web/desktop PR. Keep this
-        # filter in sync with the root package.json scripts, which also
-        # exclude @multica/mobile.
-        run: pnpm exec turbo build typecheck lint --filter='!@multica/docs' --filter='!@multica/mobile'
+        # This fork ships only the web client (desktop browsers and mobile
+        # PWA), so the native desktop and mobile apps are never built or
+        # checked here (RC-251). Keep this filter in sync with the root
+        # package.json scripts; scripts/native-client-ci.test.mjs enforces it.
+        run: pnpm exec turbo build typecheck lint --filter='!@multica/docs' --filter='!@multica/desktop' --filter='!@multica/mobile'
 
       - name: Check frontend quality
         uses: ./.github/actions/frontend-quality
@@ -225,12 +224,12 @@ jobs:
           restore-keys: |
             turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-
 
-      - name: Test web, core, and desktop
+      - name: Test web and core
         # Same filter rationale as frontend-build. Type errors are not this
         # job's responsibility -- frontend-build owns the `typecheck` task.
         # `test` reaches dependency sources through the hash-only
         # `^cache-inputs` edge (see turbo.json), so no `tsc` runs here.
-        run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/mobile' --filter='!@multica/views'
+        run: pnpm exec turbo test --filter='!@multica/docs' --filter='!@multica/desktop' --filter='!@multica/mobile' --filter='!@multica/views'
 
   # Split views across three runners. Most of the suite's cost is per file
   # (a fresh jsdom and module graph for each of ~830 files), so it divides

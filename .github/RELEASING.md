@@ -55,16 +55,18 @@ use `go version -m <binary>` when auditing a downloaded release artifact.
 
 ## Stable release promotion
 
-GoReleaser publishes a public release with `make_latest: false`. Installed stable
-clients and CLI entry points that read Latest keep using the previous complete
-version while Desktop artifacts are uploading. Homebrew continues to publish
-normally because CLI archives are already public; container tags are independent.
-The release page and GitHub notifications can show the new release before promotion.
+This fork ships the web client, server images and CLI/daemon; releases build and
+publish no native desktop or mobile installers (RC-251).
+
+GoReleaser publishes a public release with `make_latest: false`. CLI entry points
+that read Latest keep using the previous complete version until promotion.
+Homebrew continues to publish normally because CLI archives are already public;
+container tags are independent. The release page and GitHub notifications can
+show the new release before promotion.
 
 `.github/workflows/promote-release.yml` is the only entry point for changing
-Latest. The Linux/Windows Desktop matrix calls it after both builds succeed.
-After the manual macOS release has signed, notarized, verified, and uploaded both
-architectures, the release-desktop skill dispatches the same workflow:
+Latest. The release workflow calls it after the `release` job has uploaded the
+CLI archives. It can also be dispatched manually:
 
 ```bash
 gh workflow run promote-release.yml --repo multica-ai/multica --ref main -f tag=vX.Y.Z
@@ -73,34 +75,17 @@ gh workflow run promote-release.yml --repo multica-ai/multica --ref main -f tag=
 The workflow uses the reviewed validator from `main`, not executable code from the
 requested tag. It serializes promotion globally and only promotes a stable
 semantic version newer than the current Latest. Repeating a completed promotion
-or finishing an older release after a hotfix leaves Latest unchanged.
+or finishing an older release after a hotfix leaves Latest unchanged. Its job is
+guarded to `multica-ai/multica`, so in this fork it is skipped.
 
-The gate checks all six update metadata files (`latest-mac.yml`,
-`latest-x64-mac.yml`, `latest.yml`, `latest-arm64.yml`, `latest-linux.yml`, and
-`latest-linux-arm64.yml`), their version against the tag, and each referenced
-artifact's architecture, upload status, and byte size. It also requires all six
-CLI targets in both legacy and versioned archive names plus `checksums.txt`.
-macOS update metadata must reference the ZIP; Windows requires EXE and Linux
-AppImage. Missing blockmaps do not block promotion. The macOS `afterSign` hook
-runs `spctl` and `stapler validate` after notarization and before packaging/upload
-for explicit publishing builds. The release skill requires code signing so an
-unsigned build cannot skip that hook. These host checks do not run for unsigned
-local builds or other platforms. The gate does not download large binaries to
-recalculate SHA-512.
-
-Missing or inconsistent assets produce a `waiting` result with a list of blockers
-and leave Latest unchanged. This is normal when macOS and CI finish in either
-order. The next completed upload path tries again. API/authentication failures
-fail the job. Inspect the promotion run result; a successful dispatch only means
-the run was queued. If needed, correct the failed upload and dispatch the workflow
-again. Do not bypass the gate with a direct `gh release edit --latest`.
-
-Land this workflow on `main` before the first release using `make_latest: false`.
-Until promotion succeeds, stable clients stay on the previous version. Existing
-clients need no changes to benefit from the release ordering fix; friendly failure
-messages and download recovery require the newly shipped Desktop client.
+The gate requires all six CLI targets in both legacy and versioned archive names
+plus `checksums.txt`, each uploaded with a non-zero size. Missing assets produce
+a `waiting` result with a list of blockers and leave Latest unchanged.
+API/authentication failures fail the job. Inspect the promotion run result; a
+successful dispatch only means the run was queued. If needed, correct the failed
+upload and dispatch the workflow again. Do not bypass the gate with a direct
+`gh release edit --latest`.
 
 For a faulty release, publish a higher patch version through the same gate.
-Do not move Latest backwards: already installed Windows arm64 clients predating
-the downgrade guard may install the older binary. Removing `make_latest: false`
-reintroduces the incomplete-release window and is not a version rollback.
+Do not move Latest backwards. Removing `make_latest: false` reintroduces the
+incomplete-release window and is not a version rollback.

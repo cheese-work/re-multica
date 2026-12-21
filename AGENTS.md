@@ -22,7 +22,7 @@ Dependency direction is `views -> core + ui` (`core` and `ui` stay independent);
 
 Run from repo root (`make up`/`make down` manage worktree environments via `.env.worktree`; run `make sqlc` after SQL changes):
 
-- Frontend (excluding mobile): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`
+- Frontend (web client; excludes the native desktop and mobile apps): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
 - Go backend: `make test` (or `cd server && go test ./internal/migrations ./cmd/migrate` for migrations)
 - Combined: `make check`; E2E: `pnpm exec playwright test`
