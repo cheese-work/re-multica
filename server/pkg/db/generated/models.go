@@ -154,6 +154,16 @@ type AgentRuntime struct {
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
 }
 
+type AgentRuntimePoolMember struct {
+	AgentID       pgtype.UUID        `json:"agent_id"`
+	RuntimeID     pgtype.UUID        `json:"runtime_id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	GrantedTags   []string           `json:"granted_tags"`
+	ExclusiveTags []string           `json:"exclusive_tags"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
 type AgentSkill struct {
 	AgentID   pgtype.UUID        `json:"agent_id"`
 	SkillID   pgtype.UUID        `json:"skill_id"`
