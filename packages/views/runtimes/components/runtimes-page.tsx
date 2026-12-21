@@ -101,7 +101,7 @@ import {
   runtimeRowLabel,
   type RuntimeMachine,
 } from "./runtime-machines";
-import { MirrorStatusBadge, useMachineMirror } from "./mirror-status";
+import { MachineMirrorBadge } from "./mirror-status";
 import {
   HealthIcon,
   ProviderIconStack,
@@ -896,12 +896,6 @@ function RuntimeWorkloadCell({ row }: { row: RuntimeRow }) {
     );
   }
   return null;
-}
-
-// Online mirror-mode machines carry their version status next to health (RC-231).
-function MachineMirrorBadge({ machine }: { machine: RuntimeMachine }) {
-  const { status } = useMachineMirror(machine);
-  return status ? <MirrorStatusBadge status={status} /> : null;
 }
 
 function RuntimeStatusCell({

@@ -16,7 +16,11 @@ const VERSION = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(\d{8}-\d{4}))?$
 
 function parseVersion(v: string | null): [number, number, number, string] | null {
   const m = v?.trim().match(VERSION);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""] : null;
+  // Like Go's time.Parse("20060102-1504"), a stamp must name a minute that exists.
+  const n = m?.[4]?.match(/\d\d/g)?.map(Number);
+  const t = n && new Date(Date.UTC(n[0]! * 100 + n[1]!, n[2]! - 1, n[3], n[4], n[5]));
+  if (!m || (t && t.toISOString().replace(/\D/g, "").slice(0, 12) !== m[4]!.replace("-", ""))) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""];
 }
 
 /**

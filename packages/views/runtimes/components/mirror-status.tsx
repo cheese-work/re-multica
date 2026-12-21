@@ -11,12 +11,9 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import type { RuntimeMachine } from "./runtime-machines";
 
-const TONE: Record<MirrorMachineStatus, string> = {
+const TONE: Partial<Record<MirrorMachineStatus, string>> = {
   up_to_date: "bg-success/10 text-success",
   stale: "bg-warning/10 text-warning",
-  ahead: "",
-  unknown: "",
-  offline: "",
 };
 
 /** Status of a mirror-mode machine against a served pin, else null (RC-231). */
@@ -30,8 +27,10 @@ export function machineMirrorStatus(
 }
 
 export function useMachineMirror(machine: RuntimeMachine) {
-  const { data } = useQuery(daemonMirrorOptions(useWorkspaceId()));
-  return { mirror: data, status: machineMirrorStatus(machine, data) };
+  const { data, isError } = useQuery(daemonMirrorOptions(useWorkspaceId()));
+  // A failed refresh keeps the old pin in data; never compare against it.
+  const mirror: DaemonMirrorSummary | undefined = isError ? { state: "unavailable" } : data;
+  return { mirror, status: machineMirrorStatus(machine, mirror) };
 }
 
 export function MirrorStatusBadge({ status }: { status: MirrorMachineStatus }) {
@@ -41,6 +40,11 @@ export function MirrorStatusBadge({ status }: { status: MirrorMachineStatus }) {
       {t(($) => $.mirror.status[status])}
     </Badge>
   );
+}
+
+export function MachineMirrorBadge({ machine }: { machine: RuntimeMachine }) {
+  const { status } = useMachineMirror(machine);
+  return status ? <MirrorStatusBadge status={status} /> : null;
 }
 
 /** Machine detail: installed build against the server pin. Status only, no update action. */

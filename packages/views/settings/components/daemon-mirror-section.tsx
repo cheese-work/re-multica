@@ -7,11 +7,10 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsRow, SettingsSection } from "./settings-layout";
 
-const TONE = {
+const TONE: Record<string, string> = {
   serving: "bg-success/10 text-success",
-  not_configured: "",
   unavailable: "bg-destructive/10 text-destructive",
-} as const;
+};
 
 /** Read-only summary of the server's pinned daemon build (RC-231). */
 export function DaemonMirrorSection() {

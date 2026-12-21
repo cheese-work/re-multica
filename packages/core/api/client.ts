@@ -3417,9 +3417,8 @@ export class ApiClient {
 
   async getDaemonMirror(): Promise<DaemonMirrorSummary> {
     const raw = await this.fetch<unknown>("/api/runtimes/mirror");
-    return parseWithFallback(raw, DaemonMirrorSummarySchema, { state: "unavailable" }, {
-      endpoint: "GET /api/runtimes/mirror",
-    });
+    const opts = { endpoint: "GET /api/runtimes/mirror" };
+    return parseWithFallback(raw, DaemonMirrorSummarySchema, { state: "unavailable" }, opts);
   }
 
   async listRuntimeRateLimits(): Promise<WorkspaceRuntimeRateLimitsResponse> {

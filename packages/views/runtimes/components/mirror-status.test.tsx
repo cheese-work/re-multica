@@ -15,18 +15,7 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
 
-import {
-  MachineMirrorStatus,
-  MirrorStatusBadge,
-  machineMirrorStatus,
-  useMachineMirror,
-} from "./mirror-status";
-
-// What the Runtimes list renders in a machine's status cell.
-function ListBadge({ machine }: { machine: RuntimeMachine }) {
-  const { status } = useMachineMirror(machine);
-  return status ? <MirrorStatusBadge status={status} /> : null;
-}
+import { MachineMirrorBadge, MachineMirrorStatus, machineMirrorStatus } from "./mirror-status";
 
 const PIN = "0.17.0-20261221-0830";
 const SERVING: DaemonMirrorSummary = { state: "serving", version: PIN, source: "example/fork", targets: [] };
@@ -107,7 +96,7 @@ describe("MachineMirrorStatus", () => {
     // A fresh element each render, as a query update re-renders the real components.
     const view = () => (
       <>
-        <ListBadge machine={current} />
+        <MachineMirrorBadge machine={current} />
         <MachineMirrorStatus machine={current} />
       </>
     );
