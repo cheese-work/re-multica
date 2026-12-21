@@ -2,7 +2,6 @@
 
 import {
   type MouseEvent,
-  type ReactNode,
   useEffect,
   useMemo,
   useRef,
@@ -118,7 +117,7 @@ function ChangeGroup({ label, items }: { label: string; items?: string[] }) {
   );
 }
 
-export function ChangelogPageClient({ fork }: { fork?: ReactNode } = {}) {
+export function ChangelogPageClient() {
   const { t, locale } = useLocale();
   const categoryLabels = t.changelog.categories;
   const entries = t.changelog.entries;
@@ -191,7 +190,6 @@ export function ChangelogPageClient({ fork }: { fork?: ReactNode } = {}) {
   return (
     <SitePage>
       <PageHero title={t.changelog.title} lead={t.changelog.subtitle} />
-      {fork}
       <Container className="pb-site-section lg:grid lg:grid-cols-[10rem_minmax(0,1fr)] lg:gap-16 xl:gap-24">
         <aside className="hidden lg:block">
           <nav aria-label={t.changelog.toc} className="sticky top-28 max-h-[calc(100vh-8rem)] overflow-y-auto pb-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

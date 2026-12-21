@@ -15,7 +15,6 @@ import {
   twitterUrl,
 } from "../components/shared";
 import { MulticaWordmark } from "@multica/ui/components/common/multica-wordmark";
-import { BuildStamp } from "../components/fork-changelog";
 import { FooterWordmark } from "./footer-wordmark";
 import { Container, SiteTextLink, focusRing } from "./primitives";
 import { buildFooterGroups } from "./sitemap";
@@ -91,9 +90,6 @@ export function SiteFooter() {
           </Select>
           <p className="mt-4 text-site-small text-site-muted">
             {labels.copyright.replace("{year}", String(new Date().getFullYear()))}
-          </p>
-          <p className="mt-1 text-site-small text-site-muted">
-            <BuildStamp value={process.env.FORK_BUILD} />
           </p>
         </div>
 
