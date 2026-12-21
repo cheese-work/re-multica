@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -1788,7 +1789,7 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	for _, inst := range insts {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
 	}
-	if slices.Contains([]string{"synchronize", "labeled", "unlabeled", "reopened", "edited"}, p.Action) {
+	if featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) && slices.Contains([]string{"synchronize", "labeled", "unlabeled", "reopened", "edited"}, p.Action) {
 		for _, inst := range insts {
 			pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: inst.WorkspaceID,
 				RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: p.PullRequest.Number})

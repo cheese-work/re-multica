@@ -84,14 +84,11 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"reviewer_lab": pass.ReviewerLab, "state": d.State, "description": d.Description, "posted": posted})
 }
 
-// evaluateAgentReview posts the agent-review status on the head of a PR with a PASS, one PR at a time, only with
-// the flag on. An unlinked PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending and retries.
+// evaluateAgentReview posts the agent-review status on the head of a PR with a PASS, one PR at a time; callers check
+// the flag. An unlinked PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending and retries.
 func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullRequest, fallbackHead string) (agentreview.Decision, bool) {
 	d := agentreview.Decision{State: agentreview.StatePending, Description: "Pull request state unreadable; no decision"}
 	client := h.PRRefresh.Client()
-	if !featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) {
-		return d, false
-	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return d, false
@@ -156,6 +153,9 @@ func (h *Handler) RunAgentReviewRetries(ctx context.Context) {
 }
 
 func (h *Handler) retryAgentReviews(ctx context.Context, now time.Time) {
+	if !featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) {
+		return
+	}
 	rows, err := h.Queries.ListDueAgentReviewPullRequests(ctx, pgtype.Timestamptz{Time: now, Valid: true})
 	if err != nil {
 		slog.Warn("agent-review: list retries failed", "err", err)
