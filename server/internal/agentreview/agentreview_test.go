@@ -34,6 +34,16 @@ func TestClassifyTier2Boundaries(t *testing.T) {
 		"packages/sdk/client.ts":                         "t2-public-api",
 		"CLAUDE.md":                                      "t2-instructions",
 		"AGENTS.md":                                      "t2-instructions",
+		// Review round 1 (RC-275): paths the v1.0.0 port wrongly approved.
+		"build-logic/src/main/kotlin/Conventions.kt":         "t2-deploy-ci",
+		"gradle/ui-allowlist.txt":                            "t2-deploy-ci",
+		"scripts/check-ui-boundary-controls.sh":              "t2-deploy-ci",
+		"infra/k8s/service.yaml":                             "t2-deploy-ci",
+		"server/internal/handler/personal_access_token.go":   "t2-auth-secrets",
+		"server/internal/middleware/task_token_workspace.go": "t2-auth-secrets",
+		"server/internal/connectedapps/token.go":             "t2-auth-secrets",
+		"server/internal/lark/http_client_tokenrefresh.go":   "t2-auth-secrets",
+		"server/internal/mcpoauth/service.go":                "t2-auth-secrets",
 	}
 	for path, want := range cases {
 		got := Classify([]string{path}, nil)
@@ -44,7 +54,10 @@ func TestClassifyTier2Boundaries(t *testing.T) {
 }
 
 func TestClassifyTier01AndMixed(t *testing.T) {
-	low := []string{"docs/guide.md", "apps/web/components/button.tsx", "server/internal/issueposition/order_test.go"}
+	low := []string{"docs/guide.md", "apps/web/components/button.tsx", "server/internal/issueposition/order_test.go",
+		// Design tokens are not credentials.
+		"packages/ui/styles/tokens.css", "scripts/check-ui-radius-tokens.mjs", "apps/mobile/lib/radius-tokens.json",
+		"packages/core/appearance/embed-tokens.ts", "apps/mobile/components/ui/input-tokens.ts"}
 	if got := Classify(low, []string{"enhancement"}); got.Tier != Tier01 || len(got.Matches) != 0 {
 		t.Fatalf("low-risk files: %+v, want Tier 0-1 with no rules", got)
 	}
@@ -111,9 +124,52 @@ func TestDecideInvalidatesEarlierGreenAtSameHead(t *testing.T) {
 		t.Fatalf("base retargeted at the same head: %+v, want pending (stale PASS)", d)
 	}
 	relabelled := greenPR()
-	relabelled.Labels = nil
+	relabelled.Labels = []string{}
 	if d := Decide(relabelled, greenPass()); d.State != StatePending {
 		t.Fatalf("label removed at the same head: %+v, want pending (stale PASS)", d)
+	}
+}
+
+func TestDecideRequiresKnownLabelSets(t *testing.T) {
+	unlabelled := greenPR()
+	unlabelled.Labels = []string{}
+	emptyPass := greenPass()
+	emptyPass.Labels = []string{}
+	if d := Decide(unlabelled, emptyPass); d.State != StateSuccess {
+		t.Fatalf("explicit empty label sets on both sides: %+v, want success", d)
+	}
+	unknown := greenPR()
+	unknown.Labels = nil
+	if d := Decide(unknown, emptyPass); d.State == StateSuccess {
+		t.Fatalf("PR labels omitted, PASS for []: %+v, want not success", d)
+	}
+	omittedPass := greenPass()
+	omittedPass.Labels = nil
+	if d := Decide(unlabelled, omittedPass); d.State == StateSuccess {
+		t.Fatalf("PASS labels omitted, PR labels []: %+v, want not success", d)
+	}
+}
+
+func TestDecideRejectsNonCanonicalLabs(t *testing.T) {
+	cases := map[string]struct {
+		authors  []string
+		reviewer string
+	}{
+		"unknown author":             {[]string{"unknown"}, "openai"},
+		"unknown reviewer":           {[]string{"anthropic"}, "unknown"},
+		"case-variant same lab":      {[]string{"OpenAI"}, "openai"},
+		"case-variant reviewer":      {[]string{"anthropic"}, "Anthropic"},
+		"padded author":              {[]string{" openai"}, "openai"},
+		"unknown author among known": {[]string{"anthropic", "meta"}, "openai"},
+	}
+	for name, c := range cases {
+		pr := greenPR()
+		pr.AuthorLabs = c.authors
+		pass := greenPass()
+		pass.ReviewerLab = c.reviewer
+		if d := Decide(pr, pass); d.State != StateFailure {
+			t.Errorf("%s: %+v, want failure", name, d)
+		}
 	}
 }
 
