@@ -284,7 +284,7 @@ Lorsque la clé d'API et l'URL de base sont toutes deux vides, cette couche est 
 Ceci ne concerne que la couche d'assistance. L'exécution d'un agent suit un chemin de données distinct : lorsqu'un agent répond dans une discussion, votre daemon exécute l'outil de codage IA de cet agent avec les propres identifiants de l'outil, et ne lui transmet pas les paramètres `MULTICA_LLM_*` ci-dessus. (Les variables de connexion à Multica propres à l'exécution, dont l'agent a besoin, sont injectées séparément par le daemon.) Vider les variables ci-dessus n'a aucun effet sur ce chemin — contrôlez-le via la configuration du runtime de l'agent.
 </Callout>
 
-## Configuration du daemon
+## Configuration du daemon [#daemon-configuration]
 
 Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et non dans le conteneur de l'API.
 
@@ -297,6 +297,8 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Borne supérieure des interrogations de sécurité de la prise en charge via WebSocket lorsque celle-ci est saine, configurée indépendamment de `MULTICA_DAEMON_POLL_INTERVAL` ; une gigue à la baisse ramène la valeur par défaut effective à `2m30s`–`2m45s`, tandis que les anciens serveurs et les prises en charge incertaines conservent l'intervalle d'interrogation ordinaire |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Intervalle de base des signaux de présence. En cas de repli sur les envois groupés par HTTP, le serveur peut allonger cet intervalle, mais pas le raccourcir |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Plafond d'exécutions simultanées par daemon |
+| `MULTICA_ENV_PUBLIC_HOST` | — | Hôte par lequel d'autres appareils joignent les environnements de ce daemon, comme un nom MagicDNS Tailscale. Les URL de bouclage (`localhost`, `127.0.0.1`) sont envoyées à la barre latérale avec cet hôte ; nom d'hôte ou IP seul, le daemon refuse de démarrer avec un schéma, un port ou une valeur de bouclage |
+| `MULTICA_ENV_TAILSCALE` | `false` | `true` pour prendre l'hôte public dans `tailscale status` et relayer les serveurs qui n'écoutent qu'en bouclage depuis l'adresse Tailscale `100.x` de l'appareil (jamais toutes les adresses), jusqu'à la fin de l'environnement |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Durée maximale absolue par exécution ; `0` signifie aucune limite |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Durée maximale de silence, sans sortie ni exécution d'outil ; `0` désactive entièrement le watchdog ; le silence pendant un `clock.sleep` de Codex (`12h` au maximum) n'est compté qu'une fois le sleep terminé ou sa fin annoncée dépassée |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | identique à `MULTICA_AGENT_IDLE_WATCHDOG` | Durée maximale de silence pour un seul appel d'outil ; ne la définissez que pour laisser aux outils plus de marge qu'au modèle, `0` n'arrête jamais de force un appel d'outil. Les shells d'arrière-plan de Cursor restent en cours tant que les processus qui leur appartiennent ne se sont pas terminés ; à cette limite, le daemon arrête ces processus et accorde à Cursor un nouveau budget de watchdog pour produire son résultat final. Si l'appartenance des processus ou leur nettoyage ne peut pas être vérifié, la politique ordinaire d'annulation des exécutions s'applique |

@@ -287,7 +287,7 @@ When both the API key and the base URL are empty, this layer is disabled and mak
 This covers the assist layer only. Running an agent is a separate data path: when an agent answers a chat, your daemon executes that agent's AI coding tool using the tool's own credentials, and does not forward the `MULTICA_LLM_*` settings above to it. (The run-scoped Multica connection variables the agent needs are injected by the daemon separately.) Emptying the variables above does not affect that path — govern it through the agent's runtime configuration.
 </Callout>
 
-## Daemon configuration
+## Daemon configuration [#daemon-configuration]
 
 The variables below are read on the computer that runs your agents, not in the API container.
 
@@ -300,6 +300,8 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter makes the normal default `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Base heartbeat interval. The server can lengthen the interval between fallback HTTP batches, but cannot shorten it |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Concurrent run ceiling per daemon |
+| `MULTICA_ENV_PUBLIC_HOST` | empty (off) | Host other machines reach this daemon's environments at, such as a Tailscale MagicDNS name. Loopback URLs (`localhost`, `127.0.0.1`) are reported to the sidebar with this host; a bare host name or IP only, and the daemon refuses to start on a scheme, port or loopback value |
+| `MULTICA_ENV_TAILSCALE` | `false` | Set to `true` to take the public host from `tailscale status` and forward servers that listen on loopback only from the machine's Tailscale `100.x` address (never every address), until the environment ends |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Absolute time limit per run; `0` means no limit |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | Silence ceiling with no output and no tool execution; `0` disables the watchdog entirely; silence during a Codex `clock.sleep` (capped at `12h`) only counts once the sleep ends or its announced end passes; when Claude Code reports session state, a run stays open without output while a non-ambient background task it started (`run_in_background`, a background agent, Monitor) is still running or its report has not yet been handled, and that wait counts as silence; without session state the run ends at its first result and fails if such a task is still running |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | same as `MULTICA_AGENT_IDLE_WATCHDOG` | Silence ceiling for a single tool call; set it only to give tools more room than the model gets, `0` never force-stops a tool call. Cursor background shells stay in flight until their owned processes exit; at this boundary the daemon stops those processes and gives Cursor a fresh watchdog budget to produce its terminal result. If process ownership or cleanup cannot be verified, the ordinary run-cancellation policy applies |

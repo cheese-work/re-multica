@@ -8,8 +8,10 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -52,6 +54,9 @@ type environmentService struct {
 	workspacesRoot string
 	stateDir       string
 	wake           chan struct{}
+	// publicHost replaces localhost in reported URLs; bridge forwards loopback-only servers from the tailnet.
+	publicHost string
+	bridge     *localenv.Bridge
 
 	mu sync.Mutex
 	// tasks maps the env root of each running task to its identity, so a
@@ -86,7 +91,10 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 		root = resolved
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
+	publicHost, bridge := environmentPublicAccess(cfg, logger)
 	return &environmentService{
+		publicHost:     publicHost,
+		bridge:         bridge,
 		manager:        localenv.NewManager(stateDir, logger),
 		detector:       localenv.NewDetector(ignoreCommands),
 		client:         client,
@@ -100,6 +108,51 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 		claiming:       make(map[string]bool),
 		claimAgain:     make(map[string]bool),
 	}
+}
+
+// tailscaleStatus runs `tailscale status --json`; tests replace it.
+var tailscaleStatus = func(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "tailscale", "status", "--json").Output()
+}
+
+// environmentPublicAccess picks the host reported URLs use (MULTICA_ENV_PUBLIC_HOST
+// wins) and a bridge listening on the Tailscale address only, never every address.
+func environmentPublicAccess(cfg Config, logger *slog.Logger) (string, *localenv.Bridge) {
+	host := cfg.EnvPublicHost
+	var ip net.IP
+	if cfg.EnvTailscale {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, err := tailscaleStatus(ctx)
+		cancel()
+		tsHost, tsIP, perr := localenv.ParseTailscaleStatus(out)
+		if err == nil && perr == nil {
+			ip = tsIP
+			if host == "" {
+				host = tsHost
+			}
+		} else {
+			logger.Warn("environments: MULTICA_ENV_TAILSCALE is set but Tailscale is unavailable; no tailnet bridge", "error", errors.Join(err, perr))
+		}
+	}
+	if ip == nil {
+		ip = net.ParseIP(host)
+	}
+	if bridge, err := localenv.NewBridge(ip); err == nil {
+		logger.Info("environments: bridging loopback-only servers onto the tailnet", "address", ip.String(), "host", host)
+		return host, bridge
+	}
+	return host, nil
+}
+
+// bridgePorts lists the loopback ports of running environments, which a
+// browser on another machine needs bridged.
+func bridgePorts(envs []localenv.Environment) (out []int) {
+	for _, env := range envs {
+		if port := localenv.LoopbackPort(env.URL); port > 0 && env.State == localenv.StateRunning {
+			out = append(out, port)
+		}
+	}
+	return out
 }
 
 // environmentIgnoreCommands names the processes detection never reports:
@@ -246,6 +299,9 @@ func (s *environmentService) run(ctx context.Context) {
 		s.logger.Warn("environments: load state failed", "error", err)
 	}
 	s.loadReported()
+	if s.bridge != nil {
+		defer s.bridge.Close()
+	}
 	ticker := time.NewTicker(environmentTickInterval)
 	defer ticker.Stop()
 	for tick := 0; ; tick++ {
@@ -350,6 +406,18 @@ func (s *environmentService) report(ctx context.Context, now time.Time) {
 		}
 	}
 	s.mu.Unlock()
+	if s.publicHost != "" {
+		var all []localenv.Environment
+		for _, envs := range groups {
+			for i := range envs {
+				all = append(all, envs[i])
+				envs[i].URL = localenv.RewriteURL(envs[i].URL, s.publicHost)
+			}
+		}
+		if s.bridge != nil {
+			s.bridge.Sync(bridgePorts(all))
+		}
+	}
 	for taskID := range s.reported {
 		if _, ok := groups[taskID]; !ok {
 			groups[taskID] = nil
