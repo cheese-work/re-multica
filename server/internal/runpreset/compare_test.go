@@ -102,6 +102,9 @@ func TestEcoQualityBoundaries(t *testing.T) {
 		{"accepts exceed decisions", ev(1, 2, 2, 0), "quality_evidence_invalid"},
 		{"first-pass accept without an accepted task", ev(1, 1, 0, 0), "quality_evidence_invalid"},
 		{"reopens exceed accepted", ev(1, 1, 1, 2), "quality_evidence_invalid"},
+		{"reopen above 10% of nine accepted", ev(9, 9, 9, 1), "reopen_above_ceiling"},
+		// Inflating accepted past first decisions must not dilute reopens.
+		{"accepted exceed decisions", ev(9, 9, 10, 1), "quality_evidence_invalid"},
 	}
 	for _, c := range cases {
 		opts, err := Compare(doc(t), "w", "a", "r", Routine, c.e, supportsAll)
@@ -188,8 +191,53 @@ func TestCompareForeignOrInvalidPolicy(t *testing.T) {
 	}
 }
 
-// Settings are stored as JSONB, which keeps one value per key, so duplicate
-// keys cannot reach the decoder. Duplicate server IDs are rejected by apply.
+// A negative limit is never a usable tier, so it cannot serve as Eco's exit.
+func TestCompareRejectsNegativeLimits(t *testing.T) {
+	for _, l := range []Limits{{TimeoutSeconds: -1}, {MaxTotalTokens: -1}} {
+		for _, tier := range []Tier{Eco, Balanced, Deep} {
+			d := doc(t)
+			o := d.Tiers[tier]
+			o.Limits = l
+			d.Tiers[tier] = o
+			if opts, err := Compare(d, "w", "a", "r", Routine, trusted(), supportsAll); err != ErrPolicy {
+				t.Errorf("%s %+v: %s %v", tier, l, states(opts), err)
+			}
+		}
+	}
+}
+
+// JSONB keeps case-variant keys such as max_total_tokens and MAX_TOTAL_TOKENS
+// as distinct entries, and encoding/json would fold both onto one field.
+// Field names must match exactly and appear once at every depth.
+func TestDecodeDocumentRequiresExactUniqueFieldNames(t *testing.T) {
+	tier := func(extra string) string {
+		return `{"revision":"p1","runtime_id":"r","tiers":{"balanced":{"revision":"b","model":"m","effort":"low"` + extra + `}}}`
+	}
+	for _, bad := range []string{
+		tier(`,"max_total_tokens":120000,"MAX_TOTAL_TOKENS":300000`),
+		tier(`,"MAX_TOTAL_TOKENS":300000`),
+		tier(`,"Model":"big"`),
+		tier(`,"timeout_seconds":1,"timeout_seconds":2`),
+		tier(`,"servers":{"+add":[{"id":"a","mode":"read"}],"+add":[]}`),
+		tier(`,"servers":{"+add":[{"id":"a","ID":"b","mode":"read"}]}`),
+		`{"Revision":"p1","runtime_id":"r","tiers":{}}`,
+		`{"revision":"p1","revision":"p2","runtime_id":"r","tiers":{}}`,
+		`{"revision":"p1","runtime_id":"r","tiers":{"eco":{},"eco":{}}}`,
+		`{"revision":"p1","runtime_id":"r","servers":{"a":"read","a":"write"},"tiers":{}}`,
+		`{"revision":"p1","runtime_id":"r","required":{"a":"b"},"tiers":{}}`,
+		`{"revision":"p1","runtime_id":"r","tiers":[]}`,
+	} {
+		if _, err := DecodeDocument([]byte(bad)); err != ErrPolicy {
+			t.Errorf("accepted %s: %v", bad, err)
+		}
+	}
+	// Map keys are data, not field names: distinct server IDs may differ by case.
+	ok := `{"revision":"p1","runtime_id":"r","servers":{"a":"read","A":"read"},"tiers":{"eco":{"revision":"e","model":"m","effort":"low","max_total_tokens":1}}}`
+	if d, err := DecodeDocument([]byte(ok)); err != nil || len(d.Servers) != 2 || d.Tiers[Eco].MaxTotalTokens != 1 {
+		t.Errorf("rejected a valid document: %+v %v", d, err)
+	}
+}
+
 func TestDecodeDocumentRejectsUnknownFields(t *testing.T) {
 	for _, bad := range []string{
 		`{"revision":"p1","runtime_id":"r","tiers":{},"budget":1}`,

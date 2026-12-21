@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
+	"strings"
 )
 
 // Work classifies one logical task. Only routine work may use Eco, and
@@ -54,15 +56,73 @@ type Document struct {
 	Tiers    map[Tier]Offer  `json:"tiers"`
 }
 
-// DecodeDocument rejects unknown fields and trailing data.
+// DecodeDocument rejects unknown, case-variant and repeated field names at
+// every depth, and trailing data. encoding/json alone matches names without
+// regard to case and keeps the last of several matching keys.
 func DecodeDocument(data []byte) (Document, error) {
 	var d Document
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&d) != nil || dec.Decode(&struct{}{}) != io.EOF {
+	strict := json.NewDecoder(bytes.NewReader(data))
+	if checkFields(strict, reflect.TypeFor[Document]()) != nil {
+		return Document{}, ErrPolicy
+	}
+	if _, err := strict.Token(); err != io.EOF {
+		return Document{}, ErrPolicy
+	}
+	if json.Unmarshal(data, &d) != nil {
 		return Document{}, ErrPolicy
 	}
 	return d, nil
+}
+
+// checkFields walks one JSON value alongside t. Struct keys must equal a json
+// tag exactly; map keys are data. No object may repeat a key.
+func checkFields(dec *json.Decoder, t reflect.Type) error {
+	tok, err := dec.Token()
+	if err != nil || (tok != json.Delim('{') && tok != json.Delim('[')) {
+		return err
+	}
+	if tok == json.Delim('[') {
+		for dec.More() {
+			if t.Kind() != reflect.Slice || checkFields(dec, t.Elem()) != nil {
+				return ErrPolicy
+			}
+		}
+		_, err = dec.Token()
+		return err
+	}
+	fields := map[string]reflect.Type{}
+	if t.Kind() == reflect.Struct {
+		structFields(t, fields)
+	} else if t.Kind() != reflect.Map {
+		return ErrPolicy
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		key, err := dec.Token()
+		name, _ := key.(string)
+		next, known := fields[name], t.Kind() == reflect.Map
+		if known {
+			next = t.Elem()
+		}
+		if err != nil || seen[name] || (next == nil && !known) || checkFields(dec, next) != nil {
+			return ErrPolicy
+		}
+		seen[name] = true
+	}
+	_, err = dec.Token()
+	return err
+}
+
+func structFields(t reflect.Type, out map[string]reflect.Type) {
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if f.Anonymous && name == "" {
+			structFields(f.Type, out)
+		} else if name != "" && name != "-" {
+			out[name] = f.Type
+		}
+	}
 }
 
 // Cohort identifies the only population whose outcomes may clear Eco.
@@ -84,13 +144,14 @@ type Evidence struct {
 // ecoBlock returns why Eco may not run, or "" when the evidence clears it.
 // A first-pass rate below 45% or a reopen rate above 10% stops Eco; equality
 // stays eligible. Missing evidence or evidence from another cohort never
-// enables Eco. A first-pass accept is also an accepted task.
+// enables Eco. A first-pass accept is also an accepted task, and every
+// accepted task had a first decision.
 func ecoBlock(c Cohort, e *Evidence) string {
 	switch {
 	case e == nil || e.Cohort != c || e.FirstDecisions == 0:
 		return "quality_evidence_missing"
 	case e.FirstPassAccepts < 0 || e.QualityReopens < 0 || e.FirstPassAccepts > e.FirstDecisions ||
-		e.FirstPassAccepts > e.Accepted || e.QualityReopens > e.Accepted:
+		e.FirstPassAccepts > e.Accepted || e.Accepted > e.FirstDecisions || e.QualityReopens > e.Accepted:
 		return "quality_evidence_invalid"
 	case e.Stopped:
 		return "quality_stopped"
@@ -134,7 +195,7 @@ func Compare(d Document, workspace, agent, runtime string, work Work, eco *Evide
 	}
 	p := Policy{workspace, agent, d.Runtime, d.Revision, map[Tier]Compute{}, d.Servers, d.Required}
 	for tier, o := range d.Tiers {
-		if tier != Eco && tier != Balanced && tier != Deep {
+		if (tier != Eco && tier != Balanced && tier != Deep) || o.TimeoutSeconds < 0 || o.MaxTotalTokens < 0 {
 			return nil, ErrPolicy
 		}
 		p.Allowed[tier] = Compute{o.Revision, o.Model, o.Effort}
