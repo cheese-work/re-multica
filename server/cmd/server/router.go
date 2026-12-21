@@ -27,6 +27,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
+	"github.com/multica-ai/multica/server/internal/daemonmirror"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -1871,6 +1872,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/workspaces", h.ListDaemonWorkspaces)
 		r.Get("/workspaces/{workspaceId}/repos", h.GetDaemonWorkspaceRepos)
 		r.Get("/workspaces/{workspaceId}/runtime-profiles", h.DaemonListRuntimeProfiles)
+
+		// Pinned daemon release mirror. Serves the manifest and
+		// SHA-256-checked assets from MULTICA_DAEMON_RELEASE_MIRROR_DIR, built
+		// from MULTICA_DAEMON_RELEASE_SOURCE (owner/repo), and answers 503 when
+		// either is unset or invalid; it never falls back to a public release
+		// host.
+		daemonMirror := daemonmirror.New(os.Getenv("MULTICA_DAEMON_RELEASE_MIRROR_DIR"), os.Getenv("MULTICA_DAEMON_RELEASE_SOURCE"))
+		r.Get("/releases/manifest", daemonMirror.ServeManifest)
+		r.Get("/releases/assets/{name}", daemonMirror.ServeAsset)
 
 		// Agent-triggered plugin hooks. The daemon's local MCP server calls
 		// this when an agent picks one of its tools; the server makes the
