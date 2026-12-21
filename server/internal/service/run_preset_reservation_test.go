@@ -30,6 +30,7 @@ const runPresetPolicyJSON = `{
 
 type runPresetFixture struct {
 	db                  db.DBTX
+	codec               *agentsecret.Codec
 	q                   *db.Queries
 	workspace, owner    pgtype.UUID
 	member, runtime     pgtype.UUID
@@ -98,16 +99,29 @@ func (f *runPresetFixture) task(t *testing.T) pgtype.UUID {
 	return task
 }
 
+// launchArgs reads custom_args the way the handler's codec helper does.
+func (f *runPresetFixture) launchArgs(a db.Agent) ([]string, error) {
+	raw, err := f.codec.Read(agentsecret.FieldAgentCustomArgs, a.WorkspaceID, a.CustomArgs, a.CustomArgsSealed)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return out, nil
+}
+
 func (f *runPresetFixture) request(task pgtype.UUID, markers ...string) RunPresetRequest {
 	return RunPresetRequest{
-		TaskID: task, Selector: f.owner, ExpectedPolicy: "p1", Markers: markers,
+		TaskID: task, Selector: f.owner, ExpectedPolicy: "p1", Markers: markers, LaunchArgs: f.launchArgs,
 		Supports: func(string, string) string { return "" }, ExpiresAt: f.now.Add(time.Hour),
 	}
 }
 
 func (f *runPresetFixture) state(t *testing.T, task pgtype.UUID) string {
 	t.Helper()
-	_, state, err := RunPresetState(t.Context(), f.q, task, f.now)
+	_, state, err := RunPresetState(t.Context(), f.q, task, f.now, f.launchArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +168,7 @@ func TestReserveRunPresetBindsOneTaskWithoutTouchingTheAgent(t *testing.T) {
 	if state := f.state(t, routine); state != "active" {
 		t.Fatalf("state = %s", state)
 	}
-	if _, state, err := RunPresetState(t.Context(), f.q, f.task(t), f.now); !errors.Is(err, pgx.ErrNoRows) || state != "" {
+	if _, state, err := RunPresetState(t.Context(), f.q, f.task(t), f.now, f.launchArgs); !errors.Is(err, pgx.ErrNoRows) || state != "" {
 		t.Fatalf("unreserved task: %q, %v", state, err)
 	}
 }
@@ -193,8 +207,8 @@ func TestReserveRunPresetRefusesLaunchSettingsOutsideTheCeilingBeforeWriting(t *
 		t.Fatal(err)
 	}
 	f.exec(t, `UPDATE agent SET custom_args_sealed = $2 WHERE id = $1`, f.agent.ID, sealed)
+	f.codec = codec
 	r := f.request(f.task(t), "triage")
-	r.Secrets = codec
 	if _, err := ReserveRunPreset(t.Context(), f.q, r, f.now); !errors.Is(err, runpreset.ErrLaunch) || !strings.HasSuffix(err.Error(), "sandbox_above_ceiling") {
 		t.Fatalf("sealed full-access args: %v", err)
 	}
@@ -205,6 +219,11 @@ func TestReserveRunPresetRefusesLaunchSettingsOutsideTheCeilingBeforeWriting(t *
 	r.TaskID = f.task(t)
 	if _, err := ReserveRunPreset(t.Context(), f.q, r, f.now); err != nil {
 		t.Fatalf("sealed args at the cap: %v", err)
+	}
+	// Without a codec helper nothing can be checked.
+	r.TaskID, r.LaunchArgs = f.task(t), nil
+	if _, err := ReserveRunPreset(t.Context(), f.q, r, f.now); !errors.Is(err, runpreset.ErrLaunch) || !strings.HasSuffix(err.Error(), "launch_args_unreadable") {
+		t.Fatalf("no codec helper: %v", err)
 	}
 	// An authorized workspace-write configuration at the cap reserves once.
 	f.exec(t, `UPDATE agent SET custom_args_sealed = NULL, custom_args = '["-c","sandbox_mode=workspace-write","--config=model_auto_compact_token_limit=200000"]' WHERE id = $1`, f.agent.ID)
@@ -304,7 +323,7 @@ func TestRunPresetStateLapsesOnExpiryCancelReassignmentRerunAndRollback(t *testi
 		return task
 	}
 	task := reserve()
-	if _, state, _ := RunPresetState(t.Context(), f.q, task, f.now.Add(time.Hour)); state != "expired" {
+	if _, state, _ := RunPresetState(t.Context(), f.q, task, f.now.Add(time.Hour), f.launchArgs); state != "expired" {
 		t.Fatalf("at expiry: %s", state)
 	}
 	f.exec(t, `UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1`, task)
@@ -325,7 +344,7 @@ func TestRunPresetStateLapsesOnExpiryCancelReassignmentRerunAndRollback(t *testi
 	}
 	var rerun pgtype.UUID
 	f.scan(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, priority) VALUES ($1, $2, $3, 'queued', 0) RETURNING id`, &rerun, f.agent.ID, f.runtime, issue)
-	if _, _, err := RunPresetState(t.Context(), f.q, rerun, f.now); !errors.Is(err, pgx.ErrNoRows) {
+	if _, _, err := RunPresetState(t.Context(), f.q, rerun, f.now, f.launchArgs); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("rerun inherited a reservation: %v", err)
 	}
 	task = reserve()
@@ -337,6 +356,12 @@ func TestRunPresetStateLapsesOnExpiryCancelReassignmentRerunAndRollback(t *testi
 	if state := f.state(t, task); state != "active" {
 		t.Fatalf("restored args: %s", state)
 	}
+	// A narrower limit that still passes the ceiling is a different launch.
+	f.exec(t, `UPDATE agent SET custom_args = '["--sandbox","workspace-write","-c","model_auto_compact_token_limit=100000"]' WHERE id = $1`, f.agent.ID)
+	if state := f.state(t, task); state != "launch_changed" {
+		t.Fatalf("compact limit changed: %s", state)
+	}
+	f.exec(t, `UPDATE agent SET custom_args = $2 WHERE id = $1`, f.agent.ID, f.agent.CustomArgs)
 	f.exec(t, `UPDATE workspace SET settings = jsonb_set(settings, '{run_presets,`+uuidString(f.agent.ID)+`,revision}', '"p2"') WHERE id = $1`, f.workspace)
 	if state := f.state(t, task); state != "policy_changed" {
 		t.Fatalf("policy changed: %s", state)
