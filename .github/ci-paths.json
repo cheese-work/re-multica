@@ -123,6 +123,7 @@
     "server/cmd/multica/cmd_auth.go",
     "docs/assets/logo-*.svg",
     ".github/workflows/mobile-verify.yml",
+    ".github/workflows/pr-title-strategy.yml",
     ".github/workflows/ci.yml",
     ".github/ci-paths.json"
   ],

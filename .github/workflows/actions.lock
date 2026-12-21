@@ -3,6 +3,10 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/cd-qualification.yml':
+        - 'actions/checkout@v6.1.0'
+        - 'actions/setup-node@v6.5.0'
+        - 'actions/upload-artifact@v4.6.2'
     '.github/workflows/ci.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v6.1.0'
@@ -33,6 +37,8 @@ workflows:
         - 'actions/checkout@v6.1.0'
         - 'actions/setup-go@v5.6.0'
         - 'actions/setup-node@v6.5.0'
+    '.github/workflows/pr-title-strategy.yml':
+        - 'actions/checkout@v6.1.0'
     '.github/workflows/promote-release.yml':
         - 'actions/checkout@v4.4.0'
         - 'actions/setup-node@v4.4.0'
