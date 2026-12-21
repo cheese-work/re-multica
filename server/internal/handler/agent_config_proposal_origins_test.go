@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/daemon"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -186,12 +188,52 @@ func (f proposalFixture) snapshot(t *testing.T) string {
 
 // seedNativeQuestion posts an answered native question on the issue, so the
 // snapshot covers its payload, answer and answer fields.
-func (f proposalFixture) seedNativeQuestion(t *testing.T) {
+func (f proposalFixture) seedNativeQuestion(t *testing.T) (questionID, answerID string) {
 	t.Helper()
-	question := dbfx.Comment(t, f.issueID, "Which runtime should take over?", testutil.Cols{"author_type": "agent", "author_id": f.requesterID,
+	questionID = dbfx.Comment(t, f.issueID, "Which runtime should take over?", testutil.Cols{"author_type": "agent", "author_id": f.requesterID,
 		"question": map[string]any{"questions": []map[string]any{{"id": "runtime", "prompt": "Which runtime?", "options": []map[string]any{{"id": "codex", "label": "Codex"}, {"id": "claude", "label": "Claude"}}}}}})
-	answer := dbfx.Comment(t, f.issueID, "Claude", testutil.Cols{"parent_id": question, "question_answer": map[string]any{"runtime": []string{"claude"}}})
-	dbfx.Exec(t, `UPDATE comment SET question_answered_at = now(), question_answer_comment_id = $2 WHERE id = $1`, question, answer)
+	answerID = dbfx.Comment(t, f.issueID, "Claude", testutil.Cols{"parent_id": questionID, "question_answer": map[string]any{"runtime": []string{"claude"}}})
+	dbfx.Exec(t, `UPDATE comment SET question_answered_at = now(), question_answer_comment_id = $2 WHERE id = $1`, questionID, answerID)
+	return questionID, answerID
+}
+
+// requireValidAnsweredQuestion reads the card back and checks it by the rules
+// the question handlers apply: the payload decodes strictly and normalizes to
+// itself, the answer names this question and answers it validly, the question
+// records that answer, and the proposing run is still running.
+func (f proposalFixture) requireValidAnsweredQuestion(t *testing.T, questionID, answerID string) {
+	t.Helper()
+	var rawQuestion, rawAnswer []byte
+	var linked, parent, runStatus string
+	var answered bool
+	dbfx.QueryRow(t, `SELECT q.question, a.question_answer, coalesce(q.question_answer_comment_id::text, ''),
+		coalesce(a.parent_id::text, ''), q.question_answered_at IS NOT NULL, (SELECT status FROM agent_task_queue WHERE id = $3)
+		FROM comment q, comment a WHERE q.id = $1 AND a.id = $2`, questionID, answerID, f.taskID).
+		Scan(&rawQuestion, &rawAnswer, &linked, &parent, &answered, &runStatus)
+	strict := func(raw []byte, out any) error {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		return dec.Decode(out)
+	}
+	var payload agentquestion.Payload
+	if err := strict(rawQuestion, &payload); err != nil {
+		t.Fatalf("stored question %s: %v", rawQuestion, err)
+	}
+	normalized, err := agentquestion.Normalize(payload)
+	if err != nil || !reflect.DeepEqual(normalized, payload) {
+		t.Fatalf("stored question %s is not a valid normalized card: %v", rawQuestion, err)
+	}
+	var answer agentquestion.AnswerPayload
+	if err := strict(rawAnswer, &answer); err != nil || answer.QuestionCommentID != questionID {
+		t.Fatalf("stored answer %s does not answer question %s: %v", rawAnswer, questionID, err)
+	}
+	if _, err := agentquestion.NormalizeAnswers(payload, answer.Answers); err != nil {
+		t.Fatalf("stored answer %s: %v", rawAnswer, err)
+	}
+	if !answered || linked != answerID || parent != questionID || runStatus != "running" {
+		t.Fatalf("answered=%v linked=%s parent=%s run=%s; want the question to record answer %s and the run to keep running",
+			answered, linked, parent, runStatus, answerID)
+	}
 }
 
 // otherRun starts another live run of the requester, in a direct chat, to forge.
@@ -213,9 +255,10 @@ func wantRefused(t *testing.T, status, want string) {
 // setting, task, question, answer or message changes.
 func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 	f := newProposalFixture(t)
-	f.seedNativeQuestion(t)
+	questionID, answerID := f.seedNativeQuestion(t)
 	other := otherRun(t, f)
 	o := newProposalOrigins(t, f, buildProposalCLI(t))
+	f.requireValidAnsweredQuestion(t, questionID, answerID)
 	before := f.snapshot(t)
 
 	failover := []string{"--runtime-id", f.claudeRuntime, "--model", "claude-sonnet-5-5", "--thinking-level", "", "--service-tier", "",
@@ -278,17 +321,19 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 	if after := f.snapshot(t); after != before {
 		t.Fatalf("proposals changed settings, tasks, questions or messages:\nbefore %s\nafter  %s", before, after)
 	}
+	f.requireValidAnsweredQuestion(t, questionID, answerID)
 }
 
 // In a direct chat, both retry directions return one proposal bound to the
 // run's own message, and nothing in the chat, the issue or the agents changes.
 func TestAgentConfigProposal_CLIAndTaskMCPShareOneChatProposal(t *testing.T) {
 	f := newProposalFixture(t)
-	f.seedNativeQuestion(t)
+	questionID, answerID := f.seedNativeQuestion(t)
 	dm := f
 	var messageID string
 	dm.taskID, messageID = f.chatRun(t, dbfx.ChatSession(t, f.requesterID))
 	o := newProposalOrigins(t, dm, buildProposalCLI(t))
+	dm.requireValidAnsweredQuestion(t, questionID, answerID)
 	before := f.snapshot(t)
 
 	fromMCP, refused := o.viaMCP(t, `"thinking_level":"medium","reason":"lower effort"`)
@@ -312,4 +357,5 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneChatProposal(t *testing.T) {
 	if after := f.snapshot(t); after != before {
 		t.Fatalf("proposals changed settings, tasks, questions or messages:\nbefore %s\nafter  %s", before, after)
 	}
+	dm.requireValidAnsweredQuestion(t, questionID, answerID)
 }
