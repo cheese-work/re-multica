@@ -11,7 +11,17 @@ export const runtimeKeys = {
     ["runtimes", "usage", "by-agent", rid, days, tz] as const,
   rateLimits: (rid: string) => ["runtimes", "rate-limits", rid] as const,
   rateLimitsAll: (wsId: string) => [...runtimeKeys.all(wsId), "rate-limits"] as const,
+  mirror: (wsId: string) => [...runtimeKeys.all(wsId), "mirror"] as const,
 };
+
+// The server's pinned daemon build (RC-231). It changes only on redeploy.
+export function daemonMirrorOptions(wsId: string) {
+  return queryOptions({
+    queryKey: runtimeKeys.mirror(wsId),
+    queryFn: () => api.getDaemonMirror(),
+    staleTime: 5 * 60 * 1000,
+  });
+}
 
 // The daemon posts a runtime's rate limits while its tasks run and on periodic
 // probes, and the server pushes `runtime:rate_limits_updated`. A slow poll is

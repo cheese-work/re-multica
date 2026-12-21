@@ -20,6 +20,8 @@ export interface RuntimeMachine {
   deviceInfo: string | null;
   cliVersion: string | null;
   launchedBy: string | null;
+  /** Where the daemon updates from: "server" (the mirror) or "release" (RC-231). */
+  updateSource: string | null;
   mode: AgentRuntime["runtime_mode"];
   section: RuntimeMachineSection;
   isCurrent: boolean;
@@ -138,6 +140,7 @@ function placeholderLocalMachine(
     deviceInfo: null,
     cliVersion: null,
     launchedBy: null,
+    updateSource: null,
     mode: "local",
     section: "local",
     isCurrent: true,
@@ -265,6 +268,7 @@ function finalizeRuntimeMachine(
     deviceInfo,
     cliVersion: currentMachineMetadata(runtimes, "cli_version"),
     launchedBy: currentMachineMetadata(runtimes, "launched_by"),
+    updateSource: currentMachineMetadata(runtimes, "update_source"),
     mode: draft.mode,
     section: isCurrent ? "local" : draft.mode === "cloud" ? "cloud" : "remote",
     isCurrent,
@@ -397,7 +401,7 @@ function latestLastSeenAt(runtimes: AgentRuntime[]): string | null {
 
 function currentMachineMetadata(
   runtimes: AgentRuntime[],
-  key: "cli_version" | "launched_by",
+  key: "cli_version" | "launched_by" | "update_source",
 ): string | null {
   const online = runtimes.filter((runtime) => runtime.status === "online");
   const candidates = online.length > 0 ? online : runtimes;

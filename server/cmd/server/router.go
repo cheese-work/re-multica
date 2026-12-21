@@ -2959,6 +2959,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Runtimes
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
+				// Read-only mirror summary for members (RC-231): pin, source and
+				// targets only; the daemon-auth manifest stays daemon-only.
+				r.Get("/mirror", daemonmirror.New(os.Getenv("MULTICA_DAEMON_RELEASE_MIRROR_DIR"), os.Getenv("MULTICA_DAEMON_RELEASE_SOURCE")).ServeSummary)
 				r.Get("/rate-limits", h.ListRuntimeRateLimits)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)

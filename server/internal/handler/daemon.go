@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/daemonmirror"
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
@@ -432,6 +433,7 @@ type DaemonRegisterRequest struct {
 	DeviceName      string   `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"` // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"` // "desktop" when spawned by the Electron app
+	UpdateSource    string                            `json:"update_source"` // "server" (daemon release mirror) or "release"
 	CLITools        map[string]protocol.CLIToolStatus `json:"cli_tools,omitempty"`
 	Runtimes        []struct {
 		Name        string `json:"name"`
@@ -918,6 +920,9 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
 			metaMap["cli_tools"] = cleanTools
 		}
+		if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
+			metaMap["update_source"] = source
+		}
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -1172,6 +1177,9 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				}
 				if cleanTools := sanitizeCLIToolsMap(req.CLITools); len(cleanTools) > 0 {
 					metaMap["cli_tools"] = cleanTools
+				}
+				if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
+					metaMap["update_source"] = source
 				}
 				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{

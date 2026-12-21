@@ -1,0 +1,73 @@
+import { useQuery } from "@tanstack/react-query";
+import { useWorkspaceId } from "@multica/core/hooks";
+import {
+  daemonMirrorOptions,
+  mirrorMachineStatus,
+  type DaemonMirrorSummary,
+  type MirrorMachineStatus,
+} from "@multica/core/runtimes";
+import { Badge } from "@multica/ui/components/ui/badge";
+import { cn } from "@multica/ui/lib/utils";
+import { useT } from "../../i18n";
+import type { RuntimeMachine } from "./runtime-machines";
+
+const TONE: Record<MirrorMachineStatus, string> = {
+  up_to_date: "bg-success/10 text-success",
+  stale: "bg-warning/10 text-warning",
+  ahead: "",
+  unknown: "",
+  offline: "",
+};
+
+/** Status of a mirror-mode machine against a served pin, else null (RC-231). */
+export function machineMirrorStatus(
+  machine: RuntimeMachine,
+  mirror: DaemonMirrorSummary | undefined,
+): MirrorMachineStatus | null {
+  if (machine.mode !== "local" || machine.updateSource !== "server") return null;
+  if (mirror?.state !== "serving" || !mirror.version) return null;
+  return mirrorMachineStatus(machine.cliVersion, mirror.version, machine.health === "online");
+}
+
+export function useMachineMirror(machine: RuntimeMachine) {
+  const { data } = useQuery(daemonMirrorOptions(useWorkspaceId()));
+  return { mirror: data, status: machineMirrorStatus(machine, data) };
+}
+
+export function MirrorStatusBadge({ status }: { status: MirrorMachineStatus }) {
+  const { t } = useT("runtimes");
+  return (
+    <Badge variant="secondary" className={cn("shrink-0", TONE[status])}>
+      {t(($) => $.mirror.status[status])}
+    </Badge>
+  );
+}
+
+/** Machine detail: installed build against the server pin. Status only, no update action. */
+export function MachineMirrorStatus({ machine }: { machine: RuntimeMachine }) {
+  const { t } = useT("runtimes");
+  const { mirror, status } = useMachineMirror(machine);
+  if (machine.mode !== "local" || machine.updateSource !== "server") return null;
+  const pin =
+    mirror?.state === "serving" ? mirror.version : mirror && t(($) => $.mirror.state[mirror.state]);
+  return (
+    <div className="grid gap-2">
+      <div className="flex items-start gap-6">
+        <div className="min-w-0 flex-1">
+          <div className="text-muted-foreground">
+            {machine.health === "online"
+              ? t(($) => $.mirror.installed)
+              : t(($) => $.mirror.last_report)}
+          </div>
+          <div className="truncate font-mono">{machine.cliVersion ?? "—"}</div>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-muted-foreground">{t(($) => $.mirror.server_pin)}</div>
+          <div className="truncate font-mono">{pin ?? "—"}</div>
+        </div>
+        {status && <MirrorStatusBadge status={status} />}
+      </div>
+      {status === "stale" && <p className="text-muted-foreground">{t(($) => $.mirror.stale_hint)}</p>}
+    </div>
+  );
+}

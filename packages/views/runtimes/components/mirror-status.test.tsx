@@ -13,6 +13,7 @@ vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ ...query.current, refetch: vi.fn() }),
   queryOptions: <T,>(opts: T) => opts,
 }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
 
 import { MachineMirrorStatus, machineMirrorStatus } from "./mirror-status";
 

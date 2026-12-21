@@ -15,6 +15,7 @@ vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ ...query.current, refetch }),
   queryOptions: <T,>(opts: T) => opts,
 }));
+vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ id: "workspace-1" }) }));
 
 import { DaemonMirrorSection } from "./daemon-mirror-section";
 

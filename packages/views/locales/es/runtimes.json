@@ -688,5 +688,28 @@
     "group_shared": "Compartidos en el espacio",
     "empty_my_online": "No hay entornos personales en línea",
     "manage_runtimes": "Gestionar entornos"
+  },
+  "mirror": {
+    "title": "Espejo del daemon",
+    "installed": "Instalada",
+    "last_report": "Último informe",
+    "server_pin": "Versión fijada del servidor",
+    "source": "Origen",
+    "targets": "Plataformas compatibles",
+    "status": {
+      "up_to_date": "Actualizada",
+      "stale": "Desactualizada",
+      "ahead": "Por delante de la versión fijada",
+      "unknown": "Desconocida",
+      "offline": "Desconectada"
+    },
+    "state": {
+      "serving": "Activo",
+      "not_configured": "Sin configurar",
+      "unavailable": "No disponible"
+    },
+    "stale_hint": "La compilación instalada es anterior a la versión fijada del servidor. Esta vista solo informa del estado de la versión.",
+    "unavailable_hint": "No se puede confirmar ninguna versión. Vuelve a comprobarlo o contacta con quien opera el servidor.",
+    "check_again": "Volver a comprobar"
   }
 }

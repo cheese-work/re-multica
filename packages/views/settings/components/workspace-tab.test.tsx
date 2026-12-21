@@ -28,6 +28,9 @@ const membersRef = vi.hoisted(() => ({
   ] as { user_id: string; role: "owner" | "admin" | "member"; name?: string }[],
 }));
 
+// The mirror summary has its own test and query (daemon-mirror-section.test.tsx).
+vi.mock("./daemon-mirror-section", () => ({ DaemonMirrorSection: () => null }));
+
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: membersRef.current, isFetched: true }),
   useQueryClient: () => ({
