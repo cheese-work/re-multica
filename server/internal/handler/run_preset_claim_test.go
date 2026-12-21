@@ -1,12 +1,17 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -243,6 +248,167 @@ func TestClaimWithoutRunPresetIsUnchanged(t *testing.T) {
 			if status, _, n := runPresetClaimOutcome(t, taskID); status != "dispatched" || n != 0 {
 				t.Fatalf("legacy outcome = %s %d", status, n)
 			}
+		}
+	})
+}
+
+// raceStarter wraps the task service's transactions. In the first one that
+// touches run preset tables it commits flip from another connection just
+// before the statement numbered at (0-based) from that point.
+type raceStarter struct {
+	service.TxStarter
+	at, n int
+	armed bool
+	flip  func()
+}
+
+type raceTx struct {
+	pgx.Tx
+	r *raceStarter
+}
+
+func (s *raceStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	return &raceTx{Tx: tx, r: s}, err
+}
+
+func (x *raceTx) step(sql string) {
+	r := x.r
+	if !r.armed && strings.Contains(sql, "agent_task_run_preset") {
+		r.armed = true
+	}
+	if !r.armed {
+		return
+	}
+	if r.n == r.at && r.flip != nil {
+		r.flip()
+		r.flip = nil
+	}
+	r.n++
+}
+
+func (x *raceTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	x.step(sql)
+	return x.Tx.Exec(ctx, sql, args...)
+}
+
+func (x *raceTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	x.step(sql)
+	return x.Tx.Query(ctx, sql, args...)
+}
+
+func (x *raceTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	x.step(sql)
+	return x.Tx.QueryRow(ctx, sql, args...)
+}
+
+// On both claim paths, one concurrent commit moves the reservation from
+// "selector demoted" to "presets switched off and selector restored". It is
+// placed at every statement boundary of the claim's run preset check. Both
+// states refuse delivery, so no placement may deliver the task or write an
+// attempt. The control without a commit still delivers.
+func TestClaimRunPresetNeverMixesPolicyAndSelectorAcrossACommit(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	forEachClaimPath(t, func(t *testing.T, batch bool) {
+		for at := -1; ; at++ { // -1 is the control: no concurrent commit
+			admin := dbfx.User(t, "Preset selector", fmt.Sprintf("preset-race-%d@example.test", time.Now().UnixNano()))
+			dbfx.Exec(t, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, testWorkspaceID, admin)
+			t.Cleanup(func() {
+				testPool.Exec(context.Background(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, admin)
+			})
+			runtimeID, taskID, _ := reserveRunPresetAs(t, admin, "authoring")
+			starter := &raceStarter{TxStarter: testHandler.TaskService.TxStarter, at: at}
+			done := make(chan error, 1)
+			if at >= 0 {
+				dbfx.Exec(t, `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, admin)
+				starter.flip = func() {
+					go func() {
+						done <- pgx.BeginFunc(context.Background(), testPool, func(tx pgx.Tx) error {
+							if _, err := tx.Exec(context.Background(), `UPDATE member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, admin); err != nil {
+								return err
+							}
+							_, err := tx.Exec(context.Background(), `UPDATE workspace SET settings = jsonb_set(settings, '{run_preset_reservations}', 'false') WHERE id = $1`, testWorkspaceID)
+							return err
+						})
+					}()
+					select {
+					case err := <-done:
+						done <- err
+					case <-time.After(500 * time.Millisecond): // waits on the claim's locks
+					}
+				}
+			}
+			original := testHandler.TaskService.TxStarter
+			testHandler.TaskService.TxStarter = starter
+			task := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1)
+			testHandler.TaskService.TxStarter = original
+			fired := starter.flip == nil && at >= 0
+			if fired {
+				if err := <-done; err != nil {
+					t.Fatalf("concurrent commit: %v", err)
+				}
+			}
+			_, _, attempts := runPresetClaimOutcome(t, taskID)
+			if at < 0 {
+				if task == nil || task.RunPreset == nil || attempts != 1 {
+					t.Fatalf("control: claim %+v, attempts %d", task, attempts)
+				}
+				continue
+			}
+			if task != nil || attempts != 0 {
+				t.Fatalf("commit before statement %d: delivered %+v, attempts %d", at, task != nil, attempts)
+			}
+			if !fired {
+				break // every boundary was covered
+			}
+		}
+	})
+}
+
+// Rollback with pending work and an existing receipt: after presets are
+// switched off, a pending reserved task is refused at claim and the receipt of
+// a delivered one is kept and still starts. A reserved task claimed without
+// the check, as a reverted server would, cannot start.
+func TestClaimRunPresetRollbackFencesPendingWorkAndKeepsReceipts(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	forEachClaimPath(t, func(t *testing.T, batch bool) {
+		ctx := t.Context()
+		deliveredRuntime, delivered := reservedRunPresetTask(t, "authoring")
+		task := claimRunPresetTask(t, batch, deliveredRuntime, protocol.DaemonCapabilityRunPresetV1)
+		if task == nil || task.RunPreset == nil {
+			t.Fatalf("delivered claim = %+v", task)
+		}
+		pendingRuntime, pending := reservedRunPresetTask(t, "authoring")
+		_, reverted := reservedRunPresetTask(t, "authoring")
+		dbfx.Exec(t, `UPDATE workspace SET settings = jsonb_set(settings, '{run_preset_reservations}', 'false') WHERE id = $1`, testWorkspaceID)
+
+		if got := claimRunPresetTask(t, batch, pendingRuntime, protocol.DaemonCapabilityRunPresetV1); got != nil {
+			t.Fatalf("pending reserved task delivered after switch-off: %+v", got)
+		}
+		if status, reason, n := runPresetClaimOutcome(t, pending); status != "failed" || reason != "invalid_task_identity" || n != 0 {
+			t.Fatalf("pending outcome = %s %s %d", status, reason, n)
+		}
+		var receipts int
+		dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_run_preset_attempt WHERE task_id = $1 AND consumes_budget`, delivered).Scan(&receipts)
+		if receipts != 1 {
+			t.Fatalf("delivered receipt kept = %d", receipts)
+		}
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(delivered)); err != nil {
+			t.Fatalf("delivered task with its receipt cannot start: %v", err)
+		}
+
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched', dispatched_at = now() WHERE id = $1`, reverted)
+		if _, err := testHandler.TaskService.StartTask(ctx, parseUUID(reverted)); err == nil {
+			t.Fatal("reserved task claimed without the check started")
+		}
+		var started bool
+		dbfx.QueryRow(t, `SELECT started_at IS NOT NULL FROM agent_task_queue WHERE id = $1`, reverted).Scan(&started)
+		if started {
+			t.Fatal("reserved task claimed without the check is marked started")
 		}
 	})
 }

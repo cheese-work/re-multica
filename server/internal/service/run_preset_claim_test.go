@@ -3,13 +3,16 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -194,5 +197,109 @@ func TestFreezeRunPresetConcurrentIssuesKeepTheirOwnTier(t *testing.T) {
 	wg.Wait()
 	if errs[0] != nil || errs[1] != nil || got[0].Tier != "balanced" || got[1].Tier != "deep" {
 		t.Fatalf("concurrent claims = %+v %+v, %v %v", got[0], got[1], errs[0], errs[1])
+	}
+}
+
+// raceDB commits flip from another connection just before the statement
+// numbered at (0-based) reaches the database, so a test can place a
+// concurrent commit at every statement boundary of one call.
+type raceDB struct {
+	db.DBTX
+	at, n int
+	flip  func()
+}
+
+func (r *raceDB) step() {
+	if r.n == r.at && r.flip != nil {
+		r.flip()
+	}
+	r.n++
+}
+
+func (r *raceDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	r.step()
+	return r.DBTX.Exec(ctx, sql, args...)
+}
+
+func (r *raceDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	r.step()
+	return r.DBTX.Query(ctx, sql, args...)
+}
+
+func (r *raceDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	r.step()
+	return r.DBTX.QueryRow(ctx, sql, args...)
+}
+
+// commitAside runs one transaction on pool. If it waits on locks the caller
+// holds, it is left to finish after the caller commits.
+func commitAside(t *testing.T, pool *pgxpool.Pool, sqls ...string) (wait func()) {
+	done := make(chan error, 1)
+	go func() {
+		done <- pgx.BeginFunc(context.Background(), pool, func(tx pgx.Tx) error {
+			for _, sql := range sqls {
+				if _, err := tx.Exec(context.Background(), sql); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}()
+	check := func(err error) {
+		if err != nil {
+			t.Errorf("concurrent commit: %v", err)
+		}
+	}
+	select {
+	case err := <-done:
+		check(err)
+		return func() {}
+	case <-time.After(500 * time.Millisecond):
+		return func() { check(<-done) }
+	}
+}
+
+// One commit moves a reservation from "selector demoted" to "presets switched
+// off and selector restored". Both states refuse delivery, so no statement
+// boundary may observe a mix of the two and write an attempt.
+func TestFreezeRunPresetNeverMixesPolicyAndSelectorAcrossACommit(t *testing.T) {
+	pool := sharedTestPool(t)
+	for at := 0; ; at++ {
+		f := newRunPresetFixture(t, pool)
+		t.Cleanup(func() { cleanupRunPresetFixture(pool, f) })
+		f.exec(t, `UPDATE member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`, f.workspace, f.member)
+		r := f.request(f.task(t), "authoring")
+		r.Selector = f.member
+		if _, err := ReserveRunPreset(t.Context(), f.q, r, f.now); err != nil {
+			t.Fatal(err)
+		}
+		f.exec(t, `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, f.workspace, f.member)
+		task := f.claim(t, r.TaskID, f.now)
+		var wait func()
+		race := &raceDB{at: at, flip: func() {
+			wait = commitAside(t, pool,
+				fmt.Sprintf(`UPDATE member SET role = 'admin' WHERE workspace_id = '%s' AND user_id = '%s'`, uuidString(f.workspace), uuidString(f.member)),
+				fmt.Sprintf(`UPDATE workspace SET settings = jsonb_set(settings, '{run_preset_reservations}', 'false') WHERE id = '%s'`, uuidString(f.workspace)))
+		}}
+		tx, err := pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		race.DBTX = tx
+		a, err := FreezeRunPreset(t.Context(), db.New(race), task, true, f.now, f.launchArgs)
+		if err == nil {
+			err = tx.Commit(t.Context())
+		} else {
+			_ = tx.Rollback(t.Context())
+		}
+		if wait != nil {
+			wait()
+		}
+		if a != nil || err == nil || f.attempts(t, task.ID) != 0 {
+			t.Fatalf("commit before statement %d: attempt %+v, err %v, attempts %d", at, a, err, f.attempts(t, task.ID))
+		}
+		if race.n <= at {
+			break // the call made fewer statements: every boundary was covered
+		}
 	}
 }

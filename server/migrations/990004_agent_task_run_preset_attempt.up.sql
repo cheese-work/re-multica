@@ -21,3 +21,25 @@ CREATE TABLE IF NOT EXISTS agent_task_run_preset_attempt (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (task_id, dispatched_at)
 );
+
+-- A reserved task starts only with the attempt frozen for its current claim.
+-- The guard lives in the database so that reserved work never runs on other
+-- settings, even if the claim check is reverted before every reservation
+-- settles. Unreserved tasks pay one primary-key lookup.
+CREATE OR REPLACE FUNCTION agent_task_run_preset_start_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM agent_task_run_preset WHERE task_id = NEW.id)
+       AND NOT EXISTS (SELECT 1 FROM agent_task_run_preset_attempt
+                       WHERE task_id = NEW.id AND dispatched_at = NEW.dispatched_at) THEN
+        RAISE EXCEPTION 'reserved task % has no run preset attempt for this claim', NEW.id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS agent_task_run_preset_start_guard ON agent_task_queue;
+CREATE TRIGGER agent_task_run_preset_start_guard
+BEFORE UPDATE OF started_at ON agent_task_queue FOR EACH ROW
+WHEN (OLD.started_at IS NULL AND NEW.started_at IS NOT NULL)
+EXECUTE FUNCTION agent_task_run_preset_start_guard();

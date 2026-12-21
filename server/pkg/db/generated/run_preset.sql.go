@@ -170,6 +170,195 @@ func (q *Queries) GetAgentTaskRunPreset(ctx context.Context, taskID pgtype.UUID)
 	return i, err
 }
 
+const getRunPresetClaimSnapshot = `-- name: GetRunPresetClaimSnapshot :one
+SELECT p.task_id, p.workspace_id, p.agent_id, p.issue_id, p.runtime_id, p.work, p.tier, p.reason, p.policy_revision, p.preset_revision, p.model, p.effort, p.servers, p.limits, p.launch_digest, p.canary_cohort, p.selected_by, p.expires_at, p.created_at, p.scope_changed_at, q.id, q.agent_id, q.issue_id, q.status, q.priority, q.dispatched_at, q.started_at, q.completed_at, q.result, q.error, q.created_at, q.context, q.runtime_id, q.session_id, q.work_dir, q.trigger_comment_id, q.chat_session_id, q.autopilot_run_id, q.attempt, q.max_attempts, q.parent_task_id, q.failure_reason, q.trigger_summary, q.force_fresh_session, q.is_leader_task, q.wait_reason, q.initiator_user_id, q.handoff_note, q.prepare_lease_expires_at, q.squad_id, q.runtime_mcp_overlay, q.escalation_for_task_id, q.fire_at, q.originator_user_id, q.runtime_connected_apps, q.coalesced_comment_ids, q.delivered_comment_ids, q.chat_input_task_id, q.chat_finalize_deferred_at, q.originator_source, q.delegated_from_task_id, q.retry_of_task_id, q.rerun_of_task_id, q.rule_version_id, q.trigger_evidence_kind, q.trigger_evidence_ref_id, q.accountable_user_id, q.session_rollout_missing, q.retired_session_id, q.quick_actions_disabled, q.regenerate_quick_actions_for, q.branch_name, q.durable_work_dir, q.channel_context_revision, q.comment_thread_id, q.cancelled_by_type, q.cancelled_by_id, q.cancelled_by_name, q.issue_snapshot, q.workflow_step, q.usage_squad_id, q.doc_id, q.doc_thread_id, q.doc_comment_id, q.transcript_purged_at, q.transcript_purged_by, q.first_dispatched_at, a.id, a.workspace_id, a.name, a.avatar_url, a.runtime_mode, a.runtime_config, a.visibility, a.status, a.max_concurrent_tasks, a.owner_id, a.created_at, a.updated_at, a.description, a.runtime_id, a.instructions, a.archived_at, a.archived_by, a.custom_env, a.custom_args, a.mcp_config, a.model, a.thinking_level, a.composio_toolkit_allowlist, a.permission_mode, a.kind, a.system_key, a.disabled_runtime_skills, a.service_tier, a.conversation_starters, a.custom_env_sealed, a.custom_args_sealed, a.mcp_config_sealed, a.tool_details_visibility, i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision,
+    w.settings AS workspace_settings, m.role AS selector_role
+FROM agent_task_run_preset p
+JOIN agent_task_queue q ON q.id = p.task_id AND q.chat_session_id IS NULL
+JOIN agent a ON a.id = q.agent_id
+JOIN issue i ON i.id = q.issue_id AND i.workspace_id = a.workspace_id
+JOIN workspace w ON w.id = a.workspace_id
+LEFT JOIN member m ON m.user_id = p.selected_by AND m.workspace_id = p.workspace_id
+    AND m.role IN ('owner', 'admin', 'member', 'guest')
+WHERE p.task_id = $1
+FOR NO KEY UPDATE OF q
+`
+
+type GetRunPresetClaimSnapshotRow struct {
+	AgentTaskRunPreset AgentTaskRunPreset `json:"agent_task_run_preset"`
+	AgentTaskQueue     AgentTaskQueue     `json:"agent_task_queue"`
+	Agent              Agent              `json:"agent"`
+	Issue              Issue              `json:"issue"`
+	WorkspaceSettings  []byte             `json:"workspace_settings"`
+	SelectorRole       pgtype.Text        `json:"selector_role"`
+}
+
+// One statement, so the reservation and its scope, the task, agent and issue,
+// the workspace policy and the selector's role come from a single snapshot: a
+// concurrent commit is seen entirely or not at all. NO KEY UPDATE on the task
+// alone, as in LockAgentTaskForRunPreset.
+func (q *Queries) GetRunPresetClaimSnapshot(ctx context.Context, taskID pgtype.UUID) (GetRunPresetClaimSnapshotRow, error) {
+	row := q.db.QueryRow(ctx, getRunPresetClaimSnapshot, taskID)
+	var i GetRunPresetClaimSnapshotRow
+	err := row.Scan(
+		&i.AgentTaskRunPreset.TaskID,
+		&i.AgentTaskRunPreset.WorkspaceID,
+		&i.AgentTaskRunPreset.AgentID,
+		&i.AgentTaskRunPreset.IssueID,
+		&i.AgentTaskRunPreset.RuntimeID,
+		&i.AgentTaskRunPreset.Work,
+		&i.AgentTaskRunPreset.Tier,
+		&i.AgentTaskRunPreset.Reason,
+		&i.AgentTaskRunPreset.PolicyRevision,
+		&i.AgentTaskRunPreset.PresetRevision,
+		&i.AgentTaskRunPreset.Model,
+		&i.AgentTaskRunPreset.Effort,
+		&i.AgentTaskRunPreset.Servers,
+		&i.AgentTaskRunPreset.Limits,
+		&i.AgentTaskRunPreset.LaunchDigest,
+		&i.AgentTaskRunPreset.CanaryCohort,
+		&i.AgentTaskRunPreset.SelectedBy,
+		&i.AgentTaskRunPreset.ExpiresAt,
+		&i.AgentTaskRunPreset.CreatedAt,
+		&i.AgentTaskRunPreset.ScopeChangedAt,
+		&i.AgentTaskQueue.ID,
+		&i.AgentTaskQueue.AgentID,
+		&i.AgentTaskQueue.IssueID,
+		&i.AgentTaskQueue.Status,
+		&i.AgentTaskQueue.Priority,
+		&i.AgentTaskQueue.DispatchedAt,
+		&i.AgentTaskQueue.StartedAt,
+		&i.AgentTaskQueue.CompletedAt,
+		&i.AgentTaskQueue.Result,
+		&i.AgentTaskQueue.Error,
+		&i.AgentTaskQueue.CreatedAt,
+		&i.AgentTaskQueue.Context,
+		&i.AgentTaskQueue.RuntimeID,
+		&i.AgentTaskQueue.SessionID,
+		&i.AgentTaskQueue.WorkDir,
+		&i.AgentTaskQueue.TriggerCommentID,
+		&i.AgentTaskQueue.ChatSessionID,
+		&i.AgentTaskQueue.AutopilotRunID,
+		&i.AgentTaskQueue.Attempt,
+		&i.AgentTaskQueue.MaxAttempts,
+		&i.AgentTaskQueue.ParentTaskID,
+		&i.AgentTaskQueue.FailureReason,
+		&i.AgentTaskQueue.TriggerSummary,
+		&i.AgentTaskQueue.ForceFreshSession,
+		&i.AgentTaskQueue.IsLeaderTask,
+		&i.AgentTaskQueue.WaitReason,
+		&i.AgentTaskQueue.InitiatorUserID,
+		&i.AgentTaskQueue.HandoffNote,
+		&i.AgentTaskQueue.PrepareLeaseExpiresAt,
+		&i.AgentTaskQueue.SquadID,
+		&i.AgentTaskQueue.RuntimeMcpOverlay,
+		&i.AgentTaskQueue.EscalationForTaskID,
+		&i.AgentTaskQueue.FireAt,
+		&i.AgentTaskQueue.OriginatorUserID,
+		&i.AgentTaskQueue.RuntimeConnectedApps,
+		&i.AgentTaskQueue.CoalescedCommentIds,
+		&i.AgentTaskQueue.DeliveredCommentIds,
+		&i.AgentTaskQueue.ChatInputTaskID,
+		&i.AgentTaskQueue.ChatFinalizeDeferredAt,
+		&i.AgentTaskQueue.OriginatorSource,
+		&i.AgentTaskQueue.DelegatedFromTaskID,
+		&i.AgentTaskQueue.RetryOfTaskID,
+		&i.AgentTaskQueue.RerunOfTaskID,
+		&i.AgentTaskQueue.RuleVersionID,
+		&i.AgentTaskQueue.TriggerEvidenceKind,
+		&i.AgentTaskQueue.TriggerEvidenceRefID,
+		&i.AgentTaskQueue.AccountableUserID,
+		&i.AgentTaskQueue.SessionRolloutMissing,
+		&i.AgentTaskQueue.RetiredSessionID,
+		&i.AgentTaskQueue.QuickActionsDisabled,
+		&i.AgentTaskQueue.RegenerateQuickActionsFor,
+		&i.AgentTaskQueue.BranchName,
+		&i.AgentTaskQueue.DurableWorkDir,
+		&i.AgentTaskQueue.ChannelContextRevision,
+		&i.AgentTaskQueue.CommentThreadID,
+		&i.AgentTaskQueue.CancelledByType,
+		&i.AgentTaskQueue.CancelledByID,
+		&i.AgentTaskQueue.CancelledByName,
+		&i.AgentTaskQueue.IssueSnapshot,
+		&i.AgentTaskQueue.WorkflowStep,
+		&i.AgentTaskQueue.UsageSquadID,
+		&i.AgentTaskQueue.DocID,
+		&i.AgentTaskQueue.DocThreadID,
+		&i.AgentTaskQueue.DocCommentID,
+		&i.AgentTaskQueue.TranscriptPurgedAt,
+		&i.AgentTaskQueue.TranscriptPurgedBy,
+		&i.AgentTaskQueue.FirstDispatchedAt,
+		&i.Agent.ID,
+		&i.Agent.WorkspaceID,
+		&i.Agent.Name,
+		&i.Agent.AvatarUrl,
+		&i.Agent.RuntimeMode,
+		&i.Agent.RuntimeConfig,
+		&i.Agent.Visibility,
+		&i.Agent.Status,
+		&i.Agent.MaxConcurrentTasks,
+		&i.Agent.OwnerID,
+		&i.Agent.CreatedAt,
+		&i.Agent.UpdatedAt,
+		&i.Agent.Description,
+		&i.Agent.RuntimeID,
+		&i.Agent.Instructions,
+		&i.Agent.ArchivedAt,
+		&i.Agent.ArchivedBy,
+		&i.Agent.CustomEnv,
+		&i.Agent.CustomArgs,
+		&i.Agent.McpConfig,
+		&i.Agent.Model,
+		&i.Agent.ThinkingLevel,
+		&i.Agent.ComposioToolkitAllowlist,
+		&i.Agent.PermissionMode,
+		&i.Agent.Kind,
+		&i.Agent.SystemKey,
+		&i.Agent.DisabledRuntimeSkills,
+		&i.Agent.ServiceTier,
+		&i.Agent.ConversationStarters,
+		&i.Agent.CustomEnvSealed,
+		&i.Agent.CustomArgsSealed,
+		&i.Agent.McpConfigSealed,
+		&i.Agent.ToolDetailsVisibility,
+		&i.Issue.ID,
+		&i.Issue.WorkspaceID,
+		&i.Issue.Title,
+		&i.Issue.Description,
+		&i.Issue.Status,
+		&i.Issue.Priority,
+		&i.Issue.AssigneeType,
+		&i.Issue.AssigneeID,
+		&i.Issue.CreatorType,
+		&i.Issue.CreatorID,
+		&i.Issue.ParentIssueID,
+		&i.Issue.AcceptanceCriteria,
+		&i.Issue.ContextRefs,
+		&i.Issue.Position,
+		&i.Issue.DueDate,
+		&i.Issue.CreatedAt,
+		&i.Issue.UpdatedAt,
+		&i.Issue.Number,
+		&i.Issue.ProjectID,
+		&i.Issue.OriginType,
+		&i.Issue.OriginID,
+		&i.Issue.FirstExecutedAt,
+		&i.Issue.StartDate,
+		&i.Issue.Metadata,
+		&i.Issue.Stage,
+		&i.Issue.Properties,
+		&i.Issue.Revision,
+		&i.Issue.LastActivityAt,
+		&i.Issue.TriageState,
+		&i.Issue.DuplicateOfIssueID,
+		&i.Issue.RequesterUserID,
+		&i.Issue.DescriptionRevision,
+		&i.WorkspaceSettings,
+		&i.SelectorRole,
+	)
+	return i, err
+}
+
 const lockAgentTaskForRunPreset = `-- name: LockAgentTaskForRunPreset :one
 SELECT q.id, q.agent_id, q.issue_id, q.status, q.priority, q.dispatched_at, q.started_at, q.completed_at, q.result, q.error, q.created_at, q.context, q.runtime_id, q.session_id, q.work_dir, q.trigger_comment_id, q.chat_session_id, q.autopilot_run_id, q.attempt, q.max_attempts, q.parent_task_id, q.failure_reason, q.trigger_summary, q.force_fresh_session, q.is_leader_task, q.wait_reason, q.initiator_user_id, q.handoff_note, q.prepare_lease_expires_at, q.squad_id, q.runtime_mcp_overlay, q.escalation_for_task_id, q.fire_at, q.originator_user_id, q.runtime_connected_apps, q.coalesced_comment_ids, q.delivered_comment_ids, q.chat_input_task_id, q.chat_finalize_deferred_at, q.originator_source, q.delegated_from_task_id, q.retry_of_task_id, q.rerun_of_task_id, q.rule_version_id, q.trigger_evidence_kind, q.trigger_evidence_ref_id, q.accountable_user_id, q.session_rollout_missing, q.retired_session_id, q.quick_actions_disabled, q.regenerate_quick_actions_for, q.branch_name, q.durable_work_dir, q.channel_context_revision, q.comment_thread_id, q.cancelled_by_type, q.cancelled_by_id, q.cancelled_by_name, q.issue_snapshot, q.workflow_step, q.usage_squad_id, q.doc_id, q.doc_thread_id, q.doc_comment_id, q.transcript_purged_at, q.transcript_purged_by, q.first_dispatched_at, a.id, a.workspace_id, a.name, a.avatar_url, a.runtime_mode, a.runtime_config, a.visibility, a.status, a.max_concurrent_tasks, a.owner_id, a.created_at, a.updated_at, a.description, a.runtime_id, a.instructions, a.archived_at, a.archived_by, a.custom_env, a.custom_args, a.mcp_config, a.model, a.thinking_level, a.composio_toolkit_allowlist, a.permission_mode, a.kind, a.system_key, a.disabled_runtime_skills, a.service_tier, a.conversation_starters, a.custom_env_sealed, a.custom_args_sealed, a.mcp_config_sealed, a.tool_details_visibility, i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision
 FROM agent_task_queue q
