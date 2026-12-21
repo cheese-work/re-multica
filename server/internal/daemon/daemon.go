@@ -8201,12 +8201,13 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 // The provider's prompt cache has expired by then, so resuming re-bills the
 // whole thread as uncached input on the first call, while a fresh thread starts
 // from the brief and re-reads the issue record. The run carries the usual
-// continuity notice. Chat runs keep their resume: there the conversation lives
-// in the session rather than in an issue thread. No-op when maxIdle <= 0
+// continuity notice. Runs without an issue (chat, doc discussion) keep their
+// resume: there the conversation lives in the session rather than in an issue
+// thread the notice could point to. No-op when maxIdle <= 0
 // (default), for non-Codex providers, or when the rollout cannot be found (the
 // presence gate owns that case).
 func gateCodexResumeToIdle(task *Task, taskCtx *execenv.TaskContextForEnv, provider, codexHome string, maxIdle time.Duration, now time.Time, taskLog *slog.Logger) {
-	if maxIdle <= 0 || provider != "codex" || task.PriorSessionID == "" || task.ChatSessionID != "" {
+	if maxIdle <= 0 || provider != "codex" || task.PriorSessionID == "" || task.IssueID == "" || task.ChatSessionID != "" {
 		return
 	}
 	lastWrite, ok := execenv.CodexResumeRolloutLastWrite(codexHome, task.PriorSessionID)

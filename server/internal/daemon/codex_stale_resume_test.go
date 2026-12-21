@@ -15,8 +15,9 @@ import (
 // resuming it re-bills the whole history as uncached input on the first call.
 // With MULTICA_CODEX_RESUME_MAX_IDLE set, an issue run whose prior rollout was
 // last written longer ago than the limit starts a fresh thread instead and
-// carries the existing continuity notice. With the limit unset (the default)
-// nothing changes.
+// carries the existing continuity notice. Runs without an issue (chat, doc
+// discussion) keep their resume. With the limit unset (the default) nothing
+// changes.
 func TestGateCodexResumeToIdle(t *testing.T) {
 	t.Parallel()
 
@@ -44,6 +45,8 @@ func TestGateCodexResumeToIdle(t *testing.T) {
 		provider    string
 		sessionID   string
 		chatSession string
+		docID       string
+		noIssue     bool
 		maxIdle     time.Duration
 		wantSession string
 	}{
@@ -53,11 +56,17 @@ func TestGateCodexResumeToIdle(t *testing.T) {
 		{name: "chat session keeps stale resume", provider: "codex", sessionID: "stale-session", chatSession: "chat-1", maxIdle: time.Hour, wantSession: "stale-session"},
 		{name: "non-codex provider is a no-op", provider: "claude", sessionID: "stale-session", maxIdle: time.Hour, wantSession: "stale-session"},
 		{name: "missing rollout is left to the presence gate", provider: "codex", sessionID: "gone-session", maxIdle: time.Hour, wantSession: "gone-session"},
+		// Doc discussion runs resume a session the handler supplies without an
+		// issue; the issue-history notice would be wrong there.
+		{name: "doc run keeps stale resume", provider: "codex", sessionID: "stale-session", docID: "doc-1", noIssue: true, maxIdle: time.Hour, wantSession: "stale-session"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			task := Task{PriorSessionID: tt.sessionID, ChatSessionID: tt.chatSession}
+			task := Task{IssueID: "issue-1", PriorSessionID: tt.sessionID, ChatSessionID: tt.chatSession, DocID: tt.docID}
+			if tt.noIssue {
+				task.IssueID = ""
+			}
 			taskCtx := execenv.TaskContextForEnv{PriorSessionResumed: true}
 
 			gateCodexResumeToIdle(&task, &taskCtx, tt.provider, codexHome, tt.maxIdle, now, slog.Default())
