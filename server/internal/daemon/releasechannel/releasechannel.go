@@ -105,7 +105,10 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 			defer f.Close()
 			data, e = io.ReadAll(io.LimitReader(f, maxPolicyBytes+1))
 		}
-		return failIf(e != nil || len(data) > maxPolicyBytes || decodeStrict(data, &st) != nil, "unreadable, linked, oversized or malformed channel state: %v", e)
+		e = errors.Join(e, decodeStrict(data, &st))
+		canonical, _ := json.Marshal(st) // Stage writes only this form, so null, duplicate or refolded keys never match
+		return failIf(e != nil || len(data) > maxPolicyBytes || st.Generation == 0 || !bytes.Equal(data, canonical),
+			"unreadable, linked, oversized, ambiguous or zero-generation channel state: %v", e)
 	})
 	do(func() (e error) { raw, e = fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes); return })
 	do(func() (e error) { p, e = verifyPolicy(cfg, &st, raw); return })
@@ -150,12 +153,9 @@ func checkConfig(cfg *Config) error {
 func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 	var env struct{ Payload, Signature []byte }
 	var p Policy
-	if err := decodeStrict(raw, &env); err != nil || len(cfg.PublicKey) != ed25519.PublicKeySize ||
-		!ed25519.Verify(cfg.PublicKey, env.Payload, env.Signature) {
-		return nil, failIf(true, "envelope signature does not verify")
-	}
-	if err := decodeStrict(env.Payload, &p); err != nil {
-		return nil, failIf(true, "malformed policy: %v", err)
+	if decodeStrict(raw, &env) != nil || len(cfg.PublicKey) != ed25519.PublicKeySize ||
+		!ed25519.Verify(cfg.PublicKey, env.Payload, env.Signature) || decodeStrict(env.Payload, &p) != nil {
+		return nil, failIf(true, "envelope signature does not verify or the signed policy is malformed")
 	}
 	digest := sha256Hex(env.Payload)
 	u, err := url.Parse(p.ArtifactURL)
