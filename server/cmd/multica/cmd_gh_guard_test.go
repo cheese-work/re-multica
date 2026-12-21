@@ -62,6 +62,9 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "create", "--title", "[merge] x\nsecond line"},
 		{"pr", "create", "--help", "--help=false", "-t", "fix(x): y"},
 		{"pr", "edit", "1", "--attach", "-hero.png", "-t", "fix(x): y"},
+		{"pr", "create", "--attach", "-hero.png", "--fill"},
+		{"pr", "create", "--frobnicate", "-t", "[merge] fix(x): y"},
+		{"pr", "create", "-e", "-t", "[merge] fix(x): y"},
 	} {
 		code, err, got = run(args...)
 		if err == nil || !strings.Contains(err.Error(), "[squash] or [merge]") || got != "" {

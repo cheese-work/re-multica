@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -20,8 +21,7 @@ var (
 	strategyWord = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(squash|merge|rebase)(?:[^a-z0-9]|$)`)
 )
 
-// Check returns a one-line fix hint when title does not name exactly one
-// merge strategy in a valid position.
+// Check returns a one-line fix hint unless title names one valid strategy.
 func Check(title string) error {
 	if strings.TrimSpace(title) == "" || strings.IndexFunc(title, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 		return errors.New("PR title is empty or holds a line break or control character: " + hint)
@@ -36,8 +36,7 @@ func Check(title string) error {
 	if m == nil {
 		return fmt.Errorf("PR title merge strategy is misplaced or not lowercase: %s", hint)
 	}
-	// The rest must not hold a broken marker such as `[squash_merge]` or
-	// `merge]`, or a bracket left open around the marker as in `fix [ [merge]`.
+	// No broken marker (`[squash_merge]`, `merge]`) or open bracket (`fix [ [merge]`).
 	atStart := m[2] >= 0
 	rest := title[:max(m[4], 0)]
 	if atStart {
@@ -56,18 +55,15 @@ func Check(title string) error {
 	return nil
 }
 
-// Value flags of `gh pr create|edit` and `-R/--repo` (accepted anywhere), so a
-// value such as `--body "-t x"` or `--repo pr` is never read as a flag or word.
+// gh 2.108 `pr create|edit` flags plus -R/--repo and --help. Value flags take
+// an argument (`--attach -hero.png`); other flags on create/edit are refused.
 var (
-	shortValueFlags = map[byte]string{'a': "assignee", 'B': "base", 'b': "body", 'F': "body-file", 'H': "head",
-		'l': "label", 'm': "milestone", 'p': "project", 'r': "reviewer", 'R': "repo", 'T': "template", 't': "title"}
-	longValueFlags = map[string]bool{
-		"assignee": true, "base": true, "body": true, "body-file": true, "head": true,
-		"label": true, "milestone": true, "project": true, "reviewer": true,
-		"template": true, "title": true, "repo": true, "recover": true,
-		"add-assignee": true, "remove-assignee": true, "add-label": true, "remove-label": true,
-		"add-project": true, "remove-project": true, "add-reviewer": true, "remove-reviewer": true,
-	}
+	shortFlags = map[byte]string{'a': "assignee", 'B': "base", 'b': "body", 'F': "body-file", 'H': "head", 'l': "label",
+		'm': "milestone", 'p': "project", 'r': "reviewer", 'R': "repo", 'T': "template", 't': "title",
+		'd': "draft", 'e': "editor", 'f': "fill", 'w': "web", 'h': "help"}
+	valueFlags = strings.Fields(`assignee attach base body body-file head label milestone project recover reviewer
+		template title repo add-assignee add-label add-project add-reviewer remove-assignee remove-label remove-project remove-reviewer`)
+	boolFlags = strings.Fields("draft dry-run editor fill fill-first fill-verbose no-maintainer-edit web remove-milestone help")
 )
 
 // Call is a parsed gh command line (the arguments after `gh`).
@@ -77,25 +73,38 @@ type Call struct {
 	flags   map[string]string
 }
 
-// Flag returns the last value of a value flag by long name, as gh keeps the
-// last occurrence of a repeated flag.
+// Flag returns the last value of a flag by long name, as gh keeps the last.
 func (c Call) Flag(name string) (string, bool) {
 	v, ok := c.flags[name]
 	return v, ok
 }
 
-// ParseGH reads flags anywhere on the line, including before `pr` and
-// between `pr` and its subcommand. A value flag missing its value is an
-// error only for the pull request commands the guard checks.
+// ParseGH reads flags anywhere, also before or between `pr` and its
+// subcommand; missing values and unknown flags fail only pr create/edit.
 func ParseGH(args []string) (Call, error) {
 	c := Call{flags: map[string]string{}}
 	var words []string
-	missing := ""
+	var bad error
+	set := func(name, v string, hasValue bool, next func() string) {
+		switch {
+		case slices.Contains(valueFlags, name):
+			if !hasValue {
+				v = next()
+			}
+		case slices.Contains(boolFlags, name):
+			if !hasValue {
+				v = "true"
+			}
+		default:
+			bad = fmt.Errorf("gh flag %q is unknown to Multica's guard for gh pr create/edit: drop it; %s", name, hint)
+		}
+		c.flags[name] = v
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := func() string {
 			if i+1 >= len(args) {
-				missing = a
+				bad = fmt.Errorf("gh flag %s needs a value; %s", a, hint)
 				return ""
 			}
 			i++
@@ -105,36 +114,28 @@ func ParseGH(args []string) (Call, error) {
 		case a == "--":
 			words = append(words, args[i+1:]...)
 			i = len(args)
-		case a == "--help" || strings.HasPrefix(a, "--help="):
-			c.Help = a == "--help" || strings.EqualFold(a, "--help=true")
 		case strings.HasPrefix(a, "--"):
 			name, v, hasValue := strings.Cut(a[2:], "=")
-			if longValueFlags[name] {
-				if !hasValue {
-					v = next()
-				}
-				c.flags[name] = v
-			}
+			set(name, v, hasValue, next)
 		case len(a) > 1 && a[0] == '-':
-			// A shorthand cluster such as -dt: boolean letters, then at most
-			// one value flag whose value is the rest of the word or the next.
+			// A cluster such as -dt: bools, then one value flag (rest or next).
 			for j := 1; j < len(a); j++ {
-				if a[j] == 'h' {
-					c.Help = true
+				name, ok := shortFlags[a[j]]
+				if !ok {
+					name = a[j : j+1]
 				}
-				if name, ok := shortValueFlags[a[j]]; ok {
-					v := strings.TrimPrefix(a[j+1:], "=")
-					if j+1 == len(a) {
-						v = next()
-					}
-					c.flags[name] = v
+				rest, hasValue := a[j+1:], j+1 < len(a) && a[j+1] == '='
+				if hasValue || (j+1 < len(a) && slices.Contains(valueFlags, name)) {
+					set(name, strings.TrimPrefix(rest, "="), true, next)
 					break
 				}
+				set(name, "", false, next)
 			}
 		default:
 			words = append(words, a)
 		}
 	}
+	c.Help = c.flags["help"] != "" && !strings.EqualFold(c.flags["help"], "false")
 	if len(words) >= 2 && words[0] == "pr" {
 		switch words[1] {
 		case "create", "new":
@@ -143,19 +144,23 @@ func ParseGH(args []string) (Call, error) {
 			c.Command = "edit"
 		}
 	}
-	if missing != "" && c.Command != "" {
-		return c, fmt.Errorf("gh flag %s needs a value", missing)
+	if c.Command == "" {
+		bad = nil
 	}
-	return c, nil
+	return c, bad
 }
 
-// CheckGH checks the gh arguments. `gh pr create` must set a valid --title
-// unless it asks for help; a title set on create or edit is always checked,
-// so a misread help flag cannot skip it. Other commands pass.
+// CheckGH requires a valid --title on pr create (help aside) and refuses
+// titles set by --editor, --web or --recover; a set title is always checked.
 func CheckGH(args []string) error {
 	c, err := ParseGH(args)
 	if err != nil || c.Command == "" {
 		return err
+	}
+	for _, f := range []string{"editor", "web", "recover"} {
+		if v, ok := c.Flag(f); ok && c.Command == "create" && !strings.EqualFold(v, "false") {
+			return fmt.Errorf("gh pr create --%s sets the title outside --title: %s", f, hint)
+		}
 	}
 	title, ok := c.Flag("title")
 	if !ok {

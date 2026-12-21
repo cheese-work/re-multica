@@ -25,12 +25,9 @@ const (
 	ghGuardDirEnv      = "MULTICA_GH_GUARD_DIR"
 )
 
-// configurePRTitleGuard puts a `gh` shim first on the task PATH when the
-// daemon runs with MULTICA_PR_TITLE_STRATEGY=required. The shim runs
-// `multica gh-guard`, which refuses `gh pr create` and `gh pr edit --title`
-// without exactly one [squash] or [merge] before gh contacts GitHub, so the
-// rule covers every repository without a workflow file in any of them.
-// It guides agents; it is not a security boundary.
+// configurePRTitleGuard puts a `gh` shim running `multica gh-guard` first on
+// the task PATH when MULTICA_PR_TITLE_STRATEGY=required, so the title rule
+// covers every repository without a workflow file in any of them.
 func configurePRTitleGuard(env map[string]string, dir string) error {
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv(prTitleStrategyEnv)), "required") {
 		return nil

@@ -14,10 +14,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/prtitle"
 )
 
-// ghGuardCmd backs the `gh` shim the daemon puts first on a task's PATH when
-// MULTICA_PR_TITLE_STRATEGY=required: it refuses a pull request title without
-// exactly one [squash] or [merge] before gh contacts GitHub, then runs the
-// real gh with the same arguments.
+// ghGuardCmd backs the daemon's `gh` shim: it checks PR titles before gh
+// contacts GitHub, then runs the real gh with the same arguments.
 var ghGuardCmd = &cobra.Command{
 	Use:                "gh-guard -- [gh arguments]",
 	Short:              "Check pull request titles, then run gh",
