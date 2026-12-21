@@ -287,7 +287,7 @@ When both the API key and the base URL are empty, this layer is disabled and mak
 This covers the assist layer only. Running an agent is a separate data path: when an agent answers a chat, your daemon executes that agent's AI coding tool using the tool's own credentials, and does not forward the `MULTICA_LLM_*` settings above to it. (The run-scoped Multica connection variables the agent needs are injected by the daemon separately.) Emptying the variables above does not affect that path — govern it through the agent's runtime configuration.
 </Callout>
 
-## Daemon configuration [#daemon-configuration]
+## Daemon configuration
 
 The variables below are read on the computer that runs your agents, not in the API container.
 

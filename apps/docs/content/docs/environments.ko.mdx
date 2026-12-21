@@ -237,7 +237,7 @@ services:
 ## 알려진 제한 [#limitations]
 
 - **macOS와 Linux만 지원합니다.** Windows에서는 서버가 감지되지 않고, `multica env start`는 아직 지원하지 않는다고 알립니다.
-- **localhost URL은 실행 중인 기기에서만 열립니다.** 빌드 서버나 동료의 컴퓨터처럼 다른 기기에서 실행 중이면 사이드바가 그렇게 표시합니다. 그 기기에서 열거나 직접 포트를 포워딩하세요. 또는 그 기기의 데몬에 `MULTICA_ENV_TAILSCALE=true`(또는 `MULTICA_ENV_PUBLIC_HOST`)를 설정하면 사이드바가 tailnet 이름으로 연결합니다. [데몬 설정](/environment-variables#daemon-configuration)을 참고하세요.
+- **localhost URL은 실행 중인 기기에서만 열립니다.** 빌드 서버나 동료의 컴퓨터처럼 다른 기기에서 실행 중이면 사이드바가 그렇게 표시합니다. 그 기기에서 열거나 직접 포트를 포워딩하세요. 또는 그 기기의 데몬에 `MULTICA_ENV_TAILSCALE=true`(또는 `MULTICA_ENV_PUBLIC_HOST`)를 설정하면 사이드바가 tailnet 이름으로 연결합니다. [데몬 설정](/environment-variables#데몬-설정)을 참고하세요.
 - **systemd에서의 데몬 재시작.** Linux에서 [로그인 시 자동 시작](/daemon-runtimes#autostart)을 쓰면, 데몬을 재시작하거나 업데이트할 때 선언된 환경도 함께 멈춥니다. 그 뒤 다시 시작하세요.
 - **환경은 한 기기에서만 실행됩니다.** 환경은 그것을 시작한 실행의 기기에서 실행되며 태스크를 따라 옮겨 가지 않습니다.
 
