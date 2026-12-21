@@ -49,7 +49,7 @@ func TestDaemonConcurrency_ForwardsToRunningDaemon(t *testing.T) {
 				return
 			}
 			_ = json.NewDecoder(r.Body).Decode(&got)
-			json.NewEncoder(w).Encode(daemon.MaxConcurrentTasksResponse{MaxConcurrentTasks: got.MaxConcurrentTasks, ActiveTaskCount: 6})
+			json.NewEncoder(w).Encode(daemon.MaxConcurrentTasksResponse{PreviousMaxConcurrentTasks: 10, MaxConcurrentTasks: got.MaxConcurrentTasks, ActiveTaskCount: 10})
 		default:
 			http.NotFound(w, r)
 		}
@@ -64,12 +64,18 @@ func TestDaemonConcurrency_ForwardsToRunningDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var out strings.Builder
+	rootCmd.SetOut(&out)
+	defer rootCmd.SetOut(nil)
 	rootCmd.SetArgs([]string{"daemon", "concurrency", "24"})
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("daemon concurrency via live daemon failed: %v", err)
 	}
 	if got.MaxConcurrentTasks != 24 {
 		t.Fatalf("forwarded max_concurrent_tasks = %d, want 24", got.MaxConcurrentTasks)
+	}
+	if want := "max_concurrent_tasks: 10 -> 24 (active: 10, zero tasks dropped)"; !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want it to contain %q", out.String(), want)
 	}
 }
 

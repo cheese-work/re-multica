@@ -71,6 +71,6 @@ func runDaemonConcurrency(cmd *cobra.Command, args []string) error {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		return fmt.Errorf("decode response: %w", err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Max concurrent tasks: %d (active tasks: %d)\n", out.MaxConcurrentTasks, out.ActiveTaskCount)
+	fmt.Fprintf(cmd.OutOrStdout(), "max_concurrent_tasks: %d -> %d (active: %d, zero tasks dropped)\n", out.PreviousMaxConcurrentTasks, out.MaxConcurrentTasks, out.ActiveTaskCount)
 	return nil
 }

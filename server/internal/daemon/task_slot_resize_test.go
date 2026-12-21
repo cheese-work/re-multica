@@ -171,7 +171,37 @@ func TestMaxConcurrentTasksHandler(t *testing.T) {
 	if resp.MaxConcurrentTasks != 24 {
 		t.Fatalf("response max_concurrent_tasks = %d, want 24", resp.MaxConcurrentTasks)
 	}
+	if resp.PreviousMaxConcurrentTasks != 20 {
+		t.Fatalf("response previous_max_concurrent_tasks = %d, want 20", resp.PreviousMaxConcurrentTasks)
+	}
 	if got := d.slotLimiter().currentLimit(); got != 24 {
 		t.Fatalf("live limit = %d, want 24", got)
+	}
+}
+
+// A daemon full at 10/10 with work queued never drains, so a change that
+// needs a restart cannot apply. Raising live must open capacity at once.
+func TestTaskSlotLimiterRaiseWhileFullOpensSlotsAtOnce(t *testing.T) {
+	t.Parallel()
+	slots := newTaskSlotSemaphore(10)
+	running := drainFree(t, slots)
+	if len(running) != 10 || len(drainFree(t, slots)) != 0 {
+		t.Fatalf("setup: want 10 running and no free slot, got %d running", len(running))
+	}
+	if err := slots.resize(24); err != nil {
+		t.Fatal(err)
+	}
+	opened := drainFree(t, slots)
+	if len(opened) != 14 {
+		t.Fatalf("free slots right after raising 10 -> 24 while full = %d, want 14", len(opened))
+	}
+	inUse := map[int]bool{}
+	for _, index := range running {
+		inUse[index] = true
+	}
+	for _, index := range opened {
+		if inUse[index] {
+			t.Fatalf("new slot %d is still held by a running task", index)
+		}
 	}
 }

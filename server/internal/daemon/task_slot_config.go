@@ -15,8 +15,9 @@ type MaxConcurrentTasksRequest struct {
 
 // MaxConcurrentTasksResponse reports the live limit after a change.
 type MaxConcurrentTasksResponse struct {
-	MaxConcurrentTasks int   `json:"max_concurrent_tasks"`
-	ActiveTaskCount    int64 `json:"active_task_count"`
+	PreviousMaxConcurrentTasks int   `json:"previous_max_concurrent_tasks"`
+	MaxConcurrentTasks         int   `json:"max_concurrent_tasks"`
+	ActiveTaskCount            int64 `json:"active_task_count"`
 }
 
 func (d *Daemon) slotLimiter() *taskSlotLimiter {
@@ -62,15 +63,17 @@ func (d *Daemon) maxConcurrentTasksHandler() http.HandlerFunc {
 			http.Error(w, fmt.Sprintf("max_concurrent_tasks must be between 1 and %d", maxDaemonConcurrentTasks), http.StatusBadRequest)
 			return
 		}
+		previous := d.slotLimiter().currentLimit()
 		if err := d.SetMaxConcurrentTasks(req.MaxConcurrentTasks); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		d.logger.Info("max concurrent tasks changed", "max_concurrent_tasks", req.MaxConcurrentTasks)
+		d.logger.Info("max concurrent tasks changed", "from", previous, "to", req.MaxConcurrentTasks)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(MaxConcurrentTasksResponse{
-			MaxConcurrentTasks: d.slotLimiter().currentLimit(),
-			ActiveTaskCount:    d.activeTasks.Load(),
+			PreviousMaxConcurrentTasks: previous,
+			MaxConcurrentTasks:         d.slotLimiter().currentLimit(),
+			ActiveTaskCount:            d.activeTasks.Load(),
 		})
 	}
 }
