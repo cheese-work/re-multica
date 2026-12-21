@@ -1,0 +1,49 @@
+name: PR title strategy
+
+# Every PR title names its merge strategy: exactly one `[squash]` or `[merge]`
+# as its first or last word. Its own workflow, because CI does not run on
+# `edited`, and an edit must not cancel or re-run the full suite.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      # The base commit's checker, so a PR cannot loosen its own rule; the PR's
+      # copy only while the base has none. The title is read live as data, so a
+      # re-run judges the title that will merge, never a stale event payload.
+      - name: Check PR title merge strategy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/pr-title-strategy"
+          mkdir -p "$work"
+          gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '{title}' > "$work/pr.json"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git cat-file -e "$BASE_SHA:scripts/check-pr-title-strategy.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/check-pr-title-strategy.mjs" > "$work/check.mjs"
+          else
+            cp scripts/check-pr-title-strategy.mjs "$work/check.mjs"
+            echo "Checker: this PR's own copy, because the base $BASE_SHA has no checker yet." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          node "$work/check.mjs" --pr "$work/pr.json"
