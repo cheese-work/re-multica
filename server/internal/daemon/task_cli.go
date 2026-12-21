@@ -22,19 +22,24 @@ func configureTaskCLIEnvironment(env map[string]string) error {
 
 const (
 	prTitleStrategyEnv = "MULTICA_PR_TITLE_STRATEGY"
+	ghGuardEnv         = "MULTICA_GH_GUARD"
 	ghGuardDirEnv      = "MULTICA_GH_GUARD_DIR"
+	ghGuardTitlesEnv   = "MULTICA_GH_GUARD_TITLES"
 )
 
-// configurePRTitleGuard puts a `gh` shim running `multica gh-guard` first on
-// the task PATH when MULTICA_PR_TITLE_STRATEGY=required, so the title rule
-// covers every repository without a workflow file in any of them.
-func configurePRTitleGuard(env map[string]string, dir string) error {
-	if !strings.EqualFold(strings.TrimSpace(os.Getenv(prTitleStrategyEnv)), "required") {
+// configureGHGuard puts a `gh` shim running `multica gh-guard` first on the
+// task PATH unless MULTICA_GH_GUARD=off. Before gh contacts GitHub, the guard
+// refuses `gh pr create` on a branch that adds an agent PR rule to the
+// repository's workflows and, unless MULTICA_PR_TITLE_STRATEGY=off, a PR
+// title without exactly one [squash] or [merge]. Agent rules live in Multica,
+// not in every target repository.
+func configureGHGuard(env map[string]string, dir string) error {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(ghGuardEnv)), "off") {
 		return nil
 	}
 	cli := env["MULTICA_CLI_PATH"]
 	if cli == "" {
-		return fmt.Errorf("%s=required: the task Multica CLI is not set", prTitleStrategyEnv)
+		return fmt.Errorf("gh guard: the task Multica CLI is not set (set %s=off to run without it)", ghGuardEnv)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create gh guard: %w", err)
@@ -50,6 +55,9 @@ func configurePRTitleGuard(env map[string]string, dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
 			return fmt.Errorf("write gh guard: %w", err)
 		}
+	}
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv(prTitleStrategyEnv)), "off") {
+		env[ghGuardTitlesEnv] = "required"
 	}
 	env[ghGuardDirEnv] = dir
 	env["PATH"] = dir + string(os.PathListSeparator) + env["PATH"]
