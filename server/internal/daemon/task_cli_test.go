@@ -109,3 +109,49 @@ func TestTaskCLICommandSurvivesShellPathOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigurePRTitleGuardIsOptIn(t *testing.T) {
+	t.Setenv(prTitleStrategyEnv, "")
+	env := map[string]string{"MULTICA_CLI_PATH": "/opt/multica/multica", "PATH": "/opt/multica"}
+	dir := filepath.Join(t.TempDir(), "gh-guard")
+	if err := configurePRTitleGuard(env, dir); err != nil {
+		t.Fatal(err)
+	}
+	if env["PATH"] != "/opt/multica" || env[ghGuardDirEnv] != "" {
+		t.Fatalf("guard changed the environment while off: %v", env)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("guard wrote %s while off (stat err=%v)", dir, err)
+	}
+}
+
+func TestConfigurePRTitleGuardRoutesGHThroughTheCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell regression")
+	}
+	root := t.TempDir()
+	binDir := filepath.Join(root, "Desktop App ' $ ` ;")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cliPath := filepath.Join(binDir, "multica")
+	writeTestExecutable(t, cliPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"))
+	t.Setenv(prTitleStrategyEnv, "required")
+	inherited := "/usr/bin" + string(os.PathListSeparator) + "/bin"
+	env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": inherited}
+	dir := filepath.Join(root, "gh-guard")
+	if err := configurePRTitleGuard(env, dir); err != nil {
+		t.Fatal(err)
+	}
+	if env[ghGuardDirEnv] != dir || env["PATH"] != dir+string(os.PathListSeparator)+inherited {
+		t.Fatalf("guard env = %v; want %s first on PATH", env, dir)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `gh pr create --title "fix(x): y [squash]"`)
+	cmd.Env = []string{"PATH=" + env["PATH"]}
+	out, err := cmd.CombinedOutput()
+	if want := "gh-guard\n--\npr\ncreate\n--title\nfix(x): y [squash]\n"; err != nil || string(out) != want {
+		t.Fatalf("gh through the shim: err=%v output=%q, want %q", err, out, want)
+	}
+}
