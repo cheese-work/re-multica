@@ -289,6 +289,7 @@ type AgentTaskRunPresetAttempt struct {
 	LaunchDigest   string             `json:"launch_digest"`
 	PolicyRevision string             `json:"policy_revision"`
 	PresetRevision string             `json:"preset_revision"`
+	ConsumesBudget bool               `json:"consumes_budget"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 

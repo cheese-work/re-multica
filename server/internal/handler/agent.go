@@ -403,8 +403,11 @@ type TaskCancellationActor struct {
 
 // RunPresetReceipt is one claim attempt's copy of its task's run preset
 // reservation. Attempt is the claim generation it was frozen for.
+// ConsumesBudget is true only for the task's first attempt: a redelivery
+// continues the budget that attempt reserved.
 type RunPresetReceipt struct {
 	Attempt        time.Time       `json:"attempt"`
+	ConsumesBudget bool            `json:"consumes_budget"`
 	Tier           string          `json:"tier"`
 	Model          string          `json:"model"`
 	Effort         string          `json:"effort"`

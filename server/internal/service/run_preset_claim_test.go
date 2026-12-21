@@ -76,7 +76,7 @@ func TestFreezeRunPresetPinsTheReservationToEachClaimAttempt(t *testing.T) {
 	}
 	if a == nil || a.Tier != r.Tier || a.Model != r.Model || a.Effort != r.Effort || a.LaunchDigest != r.LaunchDigest ||
 		a.PolicyRevision != r.PolicyRevision || a.PresetRevision != r.PresetRevision || string(a.Limits) != string(r.Limits) ||
-		string(a.Servers) != string(r.Servers) || a.RuntimeID != r.RuntimeID || a.DispatchedAt != first.DispatchedAt {
+		string(a.Servers) != string(r.Servers) || a.RuntimeID != r.RuntimeID || a.DispatchedAt != first.DispatchedAt || !a.ConsumesBudget {
 		t.Fatalf("receipt %+v does not match reservation %+v", a, r)
 	}
 	// A duplicate finalize of the same generation writes nothing.
@@ -87,14 +87,16 @@ func TestFreezeRunPresetPinsTheReservationToEachClaimAttempt(t *testing.T) {
 	// policy offers another model for it; the stale generation stays fenced.
 	second := f.claim(t, id, f.now.Add(time.Second))
 	b, err := FreezeRunPreset(t.Context(), f.q, second, true, f.now, f.launchArgs)
-	if err != nil || b.Tier != r.Tier || b.Model != r.Model || b.DispatchedAt == a.DispatchedAt {
+	if err != nil || b.Tier != r.Tier || b.Model != r.Model || b.DispatchedAt == a.DispatchedAt || b.ConsumesBudget {
 		t.Fatalf("redelivery = %+v, %v", b, err)
 	}
 	if _, err := FreezeRunPreset(t.Context(), f.q, first, true, f.now, f.launchArgs); !errors.Is(err, ErrClaimGenerationSuperseded) {
 		t.Fatalf("stale generation: %v", err)
 	}
-	if n := f.attempts(t, id); n != 2 {
-		t.Fatalf("attempts = %d, want 2", n)
+	// Duplicates and the redelivery reserve the task's budget once.
+	var n, budgets int
+	if err := f.db.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE consumes_budget) FROM agent_task_run_preset_attempt WHERE task_id = $1`, id).Scan(&n, &budgets); err != nil || n != 2 || budgets != 1 {
+		t.Fatalf("attempts = %d, budgets = %d, %v; want 2 and 1", n, budgets, err)
 	}
 	if again, err := f.q.GetAgentTaskRunPreset(t.Context(), id); err != nil || !reflect.DeepEqual(again, r) {
 		t.Fatalf("reservation changed: %+v, %v", again, err)
@@ -143,21 +145,28 @@ func TestFreezeRunPresetRefusesLapsedOrUnsupportedClaims(t *testing.T) {
 	}
 }
 
-// Turning the opt-in off restores the legacy claim and keeps the reservation
-// as it was written.
-func TestFreezeRunPresetDisabledOptInClaimsLegacyAndKeepsTheAuditTrail(t *testing.T) {
-	f := rolledBack(t)
-	id, r := f.reserve(t, "authoring")
-	f.settings(t, false, true)
-	task := f.claim(t, id, f.now.Add(-time.Second))
-	if a, err := FreezeRunPreset(t.Context(), f.q, task, false, f.now.Add(2*time.Hour), f.launchArgs); err != nil || a != nil {
-		t.Fatalf("disabled claim = %+v, %v", a, err)
-	}
-	if again, err := f.q.GetAgentTaskRunPreset(t.Context(), id); err != nil || !reflect.DeepEqual(again, r) {
-		t.Fatalf("reservation changed: %+v, %v", again, err)
-	}
-	if n := f.attempts(t, id); n != 0 {
-		t.Fatalf("disabled claim wrote %d attempts", n)
+// Switching presets off, or removing the agent's policy, never falls back to
+// the agent's own settings: the reserved task is refused and the reservation
+// stays as it was written.
+func TestFreezeRunPresetRefusesReservedWorkWhenPresetsAreSwitchedOff(t *testing.T) {
+	for name, enabled := range map[string]bool{"opt-in off": false, "policy removed": true} {
+		policy := !enabled
+		t.Run(name, func(t *testing.T) {
+			f := rolledBack(t)
+			id, r := f.reserve(t, "authoring")
+			f.settings(t, enabled, policy)
+			task := f.claim(t, id, f.now)
+			for _, capable := range []bool{false, true} {
+				_, err := FreezeRunPreset(t.Context(), f.q, task, capable, f.now, f.launchArgs)
+				wantClaimRefused(t, err, "error_run_preset_lapsed")
+			}
+			if again, err := f.q.GetAgentTaskRunPreset(t.Context(), id); err != nil || !reflect.DeepEqual(again, r) {
+				t.Fatalf("reservation changed: %+v, %v", again, err)
+			}
+			if n := f.attempts(t, id); n != 0 {
+				t.Fatalf("refused claim wrote %d attempts", n)
+			}
+		})
 	}
 }
 

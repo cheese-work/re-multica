@@ -3026,7 +3026,7 @@ func (h *Handler) finalizeClaimDelivery(
 			response.RunPreset = nil
 			if attempt != nil {
 				response.RunPreset = &RunPresetReceipt{
-					Attempt: attempt.DispatchedAt.Time, Tier: attempt.Tier, Model: attempt.Model, Effort: attempt.Effort,
+					Attempt: attempt.DispatchedAt.Time, ConsumesBudget: attempt.ConsumesBudget, Tier: attempt.Tier, Model: attempt.Model, Effort: attempt.Effort,
 					Servers: attempt.Servers, Limits: attempt.Limits, LaunchDigest: attempt.LaunchDigest,
 					PolicyRevision: attempt.PolicyRevision, PresetRevision: attempt.PresetRevision,
 				}

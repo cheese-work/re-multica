@@ -97,14 +97,15 @@ func (q *Queries) CreateAgentTaskRunPreset(ctx context.Context, arg CreateAgentT
 const createAgentTaskRunPresetAttempt = `-- name: CreateAgentTaskRunPresetAttempt :one
 INSERT INTO agent_task_run_preset_attempt (
     task_id, dispatched_at, workspace_id, runtime_id, tier, model, effort,
-    servers, limits, launch_digest, policy_revision, preset_revision
+    servers, limits, launch_digest, policy_revision, preset_revision, consumes_budget
 )
 SELECT p.task_id, $1, p.workspace_id, p.runtime_id, p.tier, p.model, p.effort,
-    p.servers, p.limits, p.launch_digest, p.policy_revision, p.preset_revision
+    p.servers, p.limits, p.launch_digest, p.policy_revision, p.preset_revision,
+    NOT EXISTS (SELECT 1 FROM agent_task_run_preset_attempt a WHERE a.task_id = p.task_id)
 FROM agent_task_run_preset p
 WHERE p.task_id = $2
 ON CONFLICT DO NOTHING
-RETURNING task_id, dispatched_at, workspace_id, runtime_id, tier, model, effort, servers, limits, launch_digest, policy_revision, preset_revision, created_at
+RETURNING task_id, dispatched_at, workspace_id, runtime_id, tier, model, effort, servers, limits, launch_digest, policy_revision, preset_revision, consumes_budget, created_at
 `
 
 type CreateAgentTaskRunPresetAttemptParams struct {
@@ -113,7 +114,8 @@ type CreateAgentTaskRunPresetAttemptParams struct {
 }
 
 // Copies the task's reservation for one claim generation. No row when that
-// generation already has one.
+// generation already has one. Only the first attempt consumes the budget; the
+// caller holds the task row, so attempts of one task never insert at once.
 func (q *Queries) CreateAgentTaskRunPresetAttempt(ctx context.Context, arg CreateAgentTaskRunPresetAttemptParams) (AgentTaskRunPresetAttempt, error) {
 	row := q.db.QueryRow(ctx, createAgentTaskRunPresetAttempt, arg.DispatchedAt, arg.TaskID)
 	var i AgentTaskRunPresetAttempt
@@ -130,6 +132,7 @@ func (q *Queries) CreateAgentTaskRunPresetAttempt(ctx context.Context, arg Creat
 		&i.LaunchDigest,
 		&i.PolicyRevision,
 		&i.PresetRevision,
+		&i.ConsumesBudget,
 		&i.CreatedAt,
 	)
 	return i, err

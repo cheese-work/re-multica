@@ -30,9 +30,16 @@ const runPresetClaimPolicy = `{
 // task unreserved.
 func reservedRunPresetTask(t *testing.T, markers ...string) (runtimeID, taskID string) {
 	t.Helper()
+	runtimeID, taskID, _ = reserveRunPresetAs(t, testUserID, markers...)
+	return runtimeID, taskID
+}
+
+// reserveRunPresetAs reserves as selector and also returns the agent.
+func reserveRunPresetAs(t *testing.T, selector string, markers ...string) (runtimeID, taskID, agentID string) {
+	t.Helper()
 	ctx := t.Context()
 	runtimeID = dbfx.Runtime(t, "Preset claim rt")
-	agentID := dbfx.Agent(t, fmt.Sprintf("Preset claim agent %d", time.Now().UnixNano()), runtimeID)
+	agentID = dbfx.Agent(t, fmt.Sprintf("Preset claim agent %d", time.Now().UnixNano()), runtimeID)
 	issueID := dbfx.Issue(t, "Preset claim issue", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
 	taskID = seedQueuedIssueTask(t, ctx, agentID, runtimeID, issueID)
 
@@ -46,16 +53,16 @@ func reservedRunPresetTask(t *testing.T, markers ...string) (runtimeID, taskID s
 	patch := fmt.Sprintf(`{"run_preset_reservations": true, "run_presets": {%q: %s}}`, agentID, fmt.Sprintf(runPresetClaimPolicy, runtimeID))
 	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id = $1`, testWorkspaceID, patch)
 	if len(markers) == 0 {
-		return runtimeID, taskID
+		return runtimeID, taskID, agentID
 	}
 	if _, err := service.ReserveRunPreset(ctx, db.New(testPool), service.RunPresetRequest{
-		TaskID: parseUUID(taskID), Selector: parseUUID(testUserID), ExpectedPolicy: "p1", Markers: markers,
+		TaskID: parseUUID(taskID), Selector: parseUUID(selector), ExpectedPolicy: "p1", Markers: markers,
 		LaunchArgs: testHandler.agentCustomArgs, Supports: func(string, string) string { return "" },
 		ExpiresAt: time.Now().Add(time.Hour),
 	}, time.Now()); err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
-	return runtimeID, taskID
+	return runtimeID, taskID, agentID
 }
 
 func claimRunPresetTask(t *testing.T, batch bool, runtimeID, capabilities string) *AgentTaskResponse {
@@ -141,20 +148,82 @@ func TestClaimRefusesARunPresetTheDaemonCannotApply(t *testing.T) {
 	})
 }
 
-// A reservation that lapsed before claim, here by a change of issue scope,
-// fails the task before launch instead of running another tier.
+// A reservation that lapsed before claim fails the task before launch on
+// both paths instead of running it on the agent's own settings. Switching
+// presets off or removing the agent's policy lapses it too, and the
+// reservation stays as written.
 func TestClaimRefusesALapsedRunPreset(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	settings := func(path, value string) string {
+		return `UPDATE workspace SET settings = jsonb_set(settings, '{` + path + `}', '` + value + `') WHERE id = $1`
+	}
+	lapses := map[string]func(t *testing.T, taskID, agentID, admin string){
+		"scope changed": func(t *testing.T, taskID, _, _ string) {
+			dbfx.Exec(t, `UPDATE issue SET status = 'in_review' WHERE id = (SELECT issue_id FROM agent_task_queue WHERE id = $1)`, taskID)
+		},
+		"opt-in off": func(t *testing.T, _, agentID, _ string) {
+			dbfx.Exec(t, settings("run_preset_reservations", "false"), testWorkspaceID)
+		},
+		"policy removed": func(t *testing.T, _, agentID, _ string) {
+			dbfx.Exec(t, `UPDATE workspace SET settings = settings #- '{run_presets,`+agentID+`}' WHERE id = $1`, testWorkspaceID)
+		},
+		"preset replaced": func(t *testing.T, _, agentID, _ string) {
+			dbfx.Exec(t, settings("run_presets,"+agentID+",tiers,balanced,revision", `"balanced-v2"`), testWorkspaceID)
+		},
+		"rights lost": func(t *testing.T, _, _, admin string) {
+			dbfx.Exec(t, `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, admin)
+		},
+	}
+	for name, lapse := range lapses {
+		t.Run(name, func(t *testing.T) {
+			forEachClaimPath(t, func(t *testing.T, batch bool) {
+				admin := dbfx.User(t, "Preset selector", fmt.Sprintf("preset-selector-%d@example.test", time.Now().UnixNano()))
+				dbfx.Exec(t, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, testWorkspaceID, admin)
+				t.Cleanup(func() {
+					testPool.Exec(t.Context(), `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, admin)
+				})
+				runtimeID, taskID, agentID := reserveRunPresetAs(t, admin, "authoring")
+				lapse(t, taskID, agentID, admin)
+				if task := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1); task != nil {
+					t.Fatalf("lapsed preset delivered %+v", task)
+				}
+				if status, reason, n := runPresetClaimOutcome(t, taskID); status != "failed" || reason != "invalid_task_identity" || n != 0 {
+					t.Fatalf("outcome = %s %s %d", status, reason, n)
+				}
+				var kept int
+				dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_run_preset WHERE task_id = $1 AND tier = 'balanced'`, taskID).Scan(&kept)
+				if kept != 1 {
+					t.Fatal("reservation was not kept")
+				}
+			})
+		})
+	}
+}
+
+// A redelivered task gets a second receipt of the same tier, and only the
+// first attempt reserves the budget.
+func TestClaimRunPresetRedeliveryReservesTheBudgetOnce(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
 	forEachClaimPath(t, func(t *testing.T, batch bool) {
 		runtimeID, taskID := reservedRunPresetTask(t, "authoring")
-		dbfx.Exec(t, `UPDATE issue SET status = 'in_review' WHERE id = (SELECT issue_id FROM agent_task_queue WHERE id = $1)`, taskID)
-		if task := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1); task != nil {
-			t.Fatalf("lapsed preset delivered %+v", task)
+		first := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'queued' WHERE id = $1`, taskID)
+		second := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1)
+		if first == nil || second == nil || first.RunPreset == nil || second.RunPreset == nil {
+			t.Fatalf("claims = %+v, %+v", first, second)
 		}
-		if status, reason, n := runPresetClaimOutcome(t, taskID); status != "failed" || reason != "invalid_task_identity" || n != 0 {
-			t.Fatalf("outcome = %s %s %d", status, reason, n)
+		a, b := *first.RunPreset, *second.RunPreset
+		if !a.ConsumesBudget || b.ConsumesBudget || a.Tier != b.Tier || a.LaunchDigest != b.LaunchDigest || !b.Attempt.After(a.Attempt) {
+			t.Fatalf("receipts = %+v, %+v", a, b)
+		}
+		var n, budgets int
+		dbfx.QueryRow(t, `SELECT count(*), count(*) FILTER (WHERE consumes_budget) FROM agent_task_run_preset_attempt WHERE task_id = $1`, taskID).Scan(&n, &budgets)
+		if n != 2 || budgets != 1 {
+			t.Fatalf("attempts = %d, budgets = %d", n, budgets)
 		}
 	})
 }

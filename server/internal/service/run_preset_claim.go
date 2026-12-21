@@ -16,12 +16,14 @@ import (
 // cancelled or started task returns ErrClaimGenerationSuperseded and is left
 // to its current generation.
 //
-// A task without a reservation, or whose workspace or agent has run presets
-// turned off, claims as before and gets nil. Otherwise the reservation is
-// rechecked with RunPresetState: a lapsed one, or a daemon that cannot apply
-// presets, is refused with a ClaimDeliveryAuthzError so the task is settled
-// before launch. An active one is copied into a new attempt row keyed by the
-// claim generation. The reservation itself is never edited.
+// A task without a reservation claims as before and gets nil. Otherwise the
+// reservation is rechecked with RunPresetState: a lapsed one, including one
+// whose workspace or agent has run presets switched off, or a daemon that
+// cannot apply presets, is refused with a ClaimDeliveryAuthzError so the task
+// is settled before launch and never falls back to the agent's own settings.
+// An active one is copied into a new attempt row keyed by the claim
+// generation; only the task's first attempt consumes its budget. The
+// reservation itself is never edited.
 func FreezeRunPreset(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueue, capable bool, now time.Time, launchArgs func(db.Agent) ([]string, error)) (*db.AgentTaskRunPresetAttempt, error) {
 	if _, err := qtx.GetAgentTaskRunPreset(ctx, task.ID); errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -31,14 +33,9 @@ func FreezeRunPreset(ctx context.Context, qtx *db.Queries, task db.AgentTaskQueu
 	if err := lockClaimGeneration(ctx, qtx, task.ID, claimGenerationOf(task)); err != nil {
 		return nil, err
 	}
-	row, why, err := RunPresetState(ctx, qtx, task.ID, now, launchArgs)
+	_, why, err := RunPresetState(ctx, qtx, task.ID, now, launchArgs)
 	if err != nil {
 		return nil, err
-	}
-	// Disabled is checked first: switching presets off restores the legacy
-	// claim, whatever else has changed since the reservation.
-	if _, perr := runPresetPolicy(ctx, qtx, db.Agent{ID: row.AgentID, WorkspaceID: row.WorkspaceID}); errors.Is(perr, ErrRunPresetDisabled) {
-		return nil, nil
 	}
 	switch {
 	case why != "active":

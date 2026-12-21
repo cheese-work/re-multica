@@ -37,13 +37,15 @@ SELECT * FROM agent_task_run_preset WHERE task_id = $1;
 
 -- name: CreateAgentTaskRunPresetAttempt :one
 -- Copies the task's reservation for one claim generation. No row when that
--- generation already has one.
+-- generation already has one. Only the first attempt consumes the budget; the
+-- caller holds the task row, so attempts of one task never insert at once.
 INSERT INTO agent_task_run_preset_attempt (
     task_id, dispatched_at, workspace_id, runtime_id, tier, model, effort,
-    servers, limits, launch_digest, policy_revision, preset_revision
+    servers, limits, launch_digest, policy_revision, preset_revision, consumes_budget
 )
 SELECT p.task_id, @dispatched_at, p.workspace_id, p.runtime_id, p.tier, p.model, p.effort,
-    p.servers, p.limits, p.launch_digest, p.policy_revision, p.preset_revision
+    p.servers, p.limits, p.launch_digest, p.policy_revision, p.preset_revision,
+    NOT EXISTS (SELECT 1 FROM agent_task_run_preset_attempt a WHERE a.task_id = p.task_id)
 FROM agent_task_run_preset p
 WHERE p.task_id = @task_id
 ON CONFLICT DO NOTHING
