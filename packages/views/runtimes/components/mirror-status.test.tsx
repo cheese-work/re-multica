@@ -96,7 +96,7 @@ describe("MachineMirrorStatus", () => {
     // A fresh element each render, as a query update re-renders the real components.
     const view = () => (
       <>
-        <MachineMirrorBadge machine={current} />
+        <MachineMirrorBadge machine={current} fallback={<span>Online</span>} />
         <MachineMirrorStatus machine={current} />
       </>
     );
@@ -107,10 +107,14 @@ describe("MachineMirrorStatus", () => {
     query.current = { data: SERVING, isPending: false, isError: true };
     rerender(view());
     expect(screen.queryAllByText(enRuntimes.mirror.status.up_to_date)).toHaveLength(0);
+    // Without a verdict the list falls back to its health label.
+    expect(screen.getByText("Online")).toBeTruthy();
     expect(screen.getByText(enRuntimes.mirror.state.unavailable)).toBeTruthy();
 
     query.current = { data: SERVING, isPending: false, isError: false };
     rerender(view());
     expect(screen.getAllByText(enRuntimes.mirror.status.up_to_date)).toHaveLength(2);
+    // With a verdict the badge takes the health label's place, so the narrow column never truncates it.
+    expect(screen.queryByText("Online")).toBeNull();
   });
 });
