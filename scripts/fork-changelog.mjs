@@ -111,14 +111,16 @@ export function sectionFor(title, override) {
 // --- revert detection -------------------------------------------------------
 
 const REVERT_TITLE = /^Revert\s+"(.+)"(?:\s*\(#\d+\))?\s*$/i;
-const REVERT_BODY = /Reverts\s+cheese-work\/re-multica#(\d+)/gi;
+// Only a standalone directive line counts, never one quoted in prose, code or a comment.
+const REVERT_LINE = /^\s*Reverts\s+cheese-work\/re-multica#(\d+)\s*$/i;
+const bodyRevertTargets = (body) =>
+  liveLines(typeof body === "string" ? body : "").flatMap((line) => REVERT_LINE.exec(line)?.[1] ?? []).map(Number);
 
-const isRevertPr = (pr) =>
-  REVERT_TITLE.test(bareTitle(pr.title)) || /Reverts\s+cheese-work\/re-multica#\d+/i.test(pr.body ?? "");
+const isRevertPr = (pr) => REVERT_TITLE.test(bareTitle(pr.title)) || bodyRevertTargets(pr.body).length > 0;
 
 // PR numbers a revert PR points at: body line, then the quoted title.
 function revertTargets(pr, prs) {
-  const targets = new Set([...(pr.body ?? "").matchAll(REVERT_BODY)].map((m) => Number(m[1])));
+  const targets = new Set(bodyRevertTargets(pr.body));
   const inner = REVERT_TITLE.exec(bareTitle(pr.title))?.[1];
   if (inner) {
     const numbered = /\(#(\d+)\)\s*$/.exec(inner);
@@ -142,7 +144,8 @@ function revertedShas(prs, commits) {
     reverters.get(to).add(from);
   };
   for (const pr of prs) {
-    for (const n of revertTargets(pr, prs)) link(pr.mergeSha, byNumber.get(n)?.mergeSha);
+    // A target outside the input (a backfilled PR) is keyed by its number.
+    for (const n of revertTargets(pr, prs)) link(pr.mergeSha, byNumber.get(n)?.mergeSha ?? `#${n}`);
   }
   for (const commit of commits) {
     for (const [, prefix] of (commit.message ?? "").matchAll(/This reverts commit ([0-9a-f]{7,40})/gi)) {
@@ -241,7 +244,8 @@ export function generateEntries({ prs, firstParent = null }, options = {}) {
   // A backfilled PR that is actively reverted is hidden like a live one.
   const live = new Set(entries.map((e) => e.number));
   const reverted = new Set(considered.filter((pr) => isReverted(pr.mergeSha)).map((pr) => pr.number));
-  entries.push(...(options.backfill ?? []).filter((e) => !live.has(e.number) && !reverted.has(e.number)));
+  const backfillReverted = (n) => reverted.has(n) || isReverted(`#${n}`);
+  entries.push(...(options.backfill ?? []).filter((e) => !live.has(e.number) && !backfillReverted(e.number)));
   entries.sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number);
 
   const byReason = {};
