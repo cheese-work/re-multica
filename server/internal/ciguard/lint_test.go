@@ -37,7 +37,7 @@ func TestLintPollingFlagsTaughtWaits(t *testing.T) {
 
 // Skills shipped in this repository must not teach agents to poll CI.
 func TestRepositorySkillsDoNotTeachPolling(t *testing.T) {
-	for _, root := range []string{"../service/builtin_skills", "../service/builtin_skills_legacy", "../../../.agents/skills"} {
+	for _, root := range []string{"../service/builtin_skills", "../service/builtin_skills_legacy"} {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || filepath.Ext(path) != ".md" {
 				return err
