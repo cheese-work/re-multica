@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/agentreview"
@@ -215,3 +216,6 @@ func agentReviewPages[T any](ctx context.Context, client *ghsnapshot.Client, pr 
 	}
 	return nil
 }
+
+// retryAgentReviews is not implemented yet.
+func (h *Handler) retryAgentReviews(ctx context.Context, now time.Time) {}

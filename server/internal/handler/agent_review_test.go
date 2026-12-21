@@ -42,6 +42,9 @@ type fakeReviewGitHub struct {
 	authors     []string
 	failFiles   bool
 	moveHead    bool // the next PR read returns the head, later reads H2
+	labelLater  bool // the next PR read returns the labels, later reads add tier-2
+	nullLabels  bool // the PR read returns "labels": null
+	failStatus  int  // the next failStatus status posts answer 503
 	posted      []postedReviewStatus
 	statusPosts atomic.Int32
 }
@@ -82,10 +85,17 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		for _, l := range g.labels {
 			labels = append(labels, map[string]string{"name": l})
 		}
+		var labelsJSON any = labels
+		if g.nullLabels {
+			labelsJSON = nil
+		}
 		write(w, map[string]any{"head": map[string]string{"sha": g.head}, "base": map[string]string{"sha": g.base},
-			"labels": labels, "commits": len(g.authors), "changed_files": len(g.files)})
+			"labels": labelsJSON, "commits": len(g.authors), "changed_files": len(g.files)})
 		if g.moveHead {
 			g.head, g.moveHead = reviewHeadH2, false
+		}
+		if g.labelLater {
+			g.labels, g.labelLater = append(g.labels, "tier-2"), false
 		}
 	})
 	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}/files", func(w http.ResponseWriter, r *http.Request) {
@@ -120,8 +130,14 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 	mux.HandleFunc("POST /repos/acme/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
-		g.statusPosts.Add(1)
 		g.mu.Lock()
+		if g.failStatus > 0 {
+			g.failStatus--
+			g.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		g.statusPosts.Add(1)
 		g.posted = append(g.posted, postedReviewStatus{SHA: r.PathValue("sha"), State: body["state"], Context: body["context"], Description: body["description"]})
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
@@ -137,10 +153,11 @@ type agentReviewFixture struct {
 	issueID, prID, taskID       string
 	reviewerID, authorName      string
 	reviewerRuntime, otherIssue string
+	authorID, authorTaskID      string
 }
 
-// newAgentReviewFixture links a Tier 0-1 PR authored by a Claude agent to an
-// issue, and starts a Codex reviewer run on that issue.
+// newAgentReviewFixture links a Tier 0-1 PR to an issue on which a Claude
+// agent ran and authored its commit, and starts a reviewer run on that issue.
 func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFixture {
 	t.Helper()
 	if testHandler == nil {
@@ -160,12 +177,14 @@ func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFix
 
 	ctx := context.Background()
 	authorRuntime := dbfx.Runtime(t, "review-author-"+suffix, testutil.Cols{"provider": "claude"})
-	dbfx.Agent(t, f.authorName, authorRuntime)
+	f.authorID = dbfx.Agent(t, f.authorName, authorRuntime)
 	f.reviewerRuntime = dbfx.Runtime(t, "review-reviewer-"+suffix, testutil.Cols{"provider": reviewerProvider})
 	f.reviewerID = dbfx.Agent(t, "Reviewer-"+suffix, f.reviewerRuntime)
 	f.issueID = dbfx.Issue(t, "agent review "+suffix)
 	f.otherIssue = dbfx.Issue(t, "agent review other "+suffix)
 	f.taskID = dbfx.Task(t, f.reviewerID, testutil.Cols{"status": "running", "issue_id": f.issueID, "runtime_id": f.reviewerRuntime,
+		"originator_user_id": testUserID, "accountable_user_id": testUserID})
+	f.authorTaskID = dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "issue_id": f.issueID, "runtime_id": authorRuntime,
 		"originator_user_id": testUserID, "accountable_user_id": testUserID})
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{WorkspaceID: parseUUID(testWorkspaceID),
 		InstallationID: f.installationID, AccountLogin: "acme-" + suffix, AccountType: "Organization"}); err != nil {
@@ -269,12 +288,9 @@ func TestAgentReviewBaseEditAtSameHeadTurnsPending(t *testing.T) {
 	f.webhook(t, "edited", map[string]any{"changes": map[string]any{"base": map[string]any{"ref": map[string]any{"from": "release"}}}})
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "another head, base or label set")
 
-	// A title edit cannot change the decision, so it posts nothing.
-	n := f.gh.statusPosts.Load()
+	// A title edit can unlink the PR, so it is checked again and stays pending.
 	f.webhook(t, "edited", map[string]any{"changes": map[string]any{"title": map[string]any{"from": "old"}}})
-	if got := f.gh.statusPosts.Load(); got != n {
-		t.Fatalf("title edit posted %d statuses", got-n)
-	}
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "another head, base or label set")
 }
 
 func TestAgentReviewNewHeadGetsNoCarriedOverSuccess(t *testing.T) {
@@ -363,4 +379,83 @@ func TestAgentReviewPassRefusesMembersAndForgedRequests(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("refused requests stored %d PASS rows", count)
 	}
+}
+
+// Round-1 review findings on #57: each case below posted success before the fix.
+
+func TestAgentReviewUnknownOrMovingLabelsNeverSucceed(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.gh.set(func(g *fakeReviewGitHub) { g.nullLabels = true })
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State == "success" {
+		t.Fatalf("null PR labels: %+v, want no success", out)
+	}
+	f.gh.set(func(g *fakeReviewGitHub) { g.nullLabels, g.labelLater = false, true })
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State == "success" {
+		t.Fatalf("tier-2 added while reading: %+v, want no success", out)
+	}
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels = []string{} })
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "success" {
+		t.Fatalf("valid control: %+v, want success", out)
+	}
+}
+
+func TestAgentReviewAuthorLabComesFromTheAuthorsRuns(t *testing.T) {
+	f := newAgentReviewFixture(t, "claude")
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "failure" {
+		t.Fatalf("same-lab PASS: %+v, want failure", out)
+	}
+	// Moving the author agent to a Codex runtime does not change who wrote the commit.
+	codex := dbfx.Runtime(t, "review-author-codex-"+uuid.NewString()[:8], testutil.Cols{"provider": "codex"})
+	dbfx.Exec(t, `UPDATE agent SET runtime_id = $1 WHERE id = $2`, codex, f.authorID)
+	f.webhook(t, "reopened", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "anthropic also authored")
+
+	// An author with no run on a linked issue has unknown provenance.
+	g := newAgentReviewFixture(t, "codex")
+	dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id = $1`, g.authorTaskID)
+	g.recordPass(t, reviewHeadH, reviewBaseB)
+	wantReviewStatus(t, g.gh.last(t), reviewHeadH, "failure", "lab unknown")
+}
+
+func TestAgentReviewUnlinkClearsSuccess(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+	req := httptest.NewRequest(http.MethodDelete, "/api/issues/"+f.issueID+"/pull-requests/"+f.prID, nil)
+	req.Header.Set("X-User-ID", testUserID)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	testutil.Call(t, testHandler.UnlinkIssuePullRequest, withURLParams(req, "id", f.issueID, "prId", f.prID)).Want(http.StatusOK)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "unlinked")
+	dbfx.Exec(t, `INSERT INTO issue_pull_request (issue_id, pull_request_id, linked_by_type) VALUES ($1, $2, 'member')`, f.issueID, f.prID)
+	f.webhook(t, "reopened", nil)
+	if got := f.gh.last(t); got.State == "success" {
+		t.Fatalf("relinking reused the cleared PASS: %+v", got)
+	}
+}
+
+func TestAgentReviewFailedPostIsRetriedOnFreshState(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels, g.failStatus = []string{"tier-2"}, 1 })
+	f.webhook(t, "labeled", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai") // GitHub refused the failure
+	testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "t2-label")
+	var due int
+	testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_review_pass WHERE pull_request_id = $1 AND retry_at IS NOT NULL`, f.prID).Scan(&due)
+	if due != 0 {
+		t.Fatalf("retry still scheduled after a successful post")
+	}
+}
+
+func TestAgentReviewSharedInstallationWithholdsSuccess(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	if _, err := testHandler.Queries.CreateGitHubInstallation(context.Background(), db.CreateGitHubInstallationParams{WorkspaceID: parseUUID(dbfx.Workspace(t, "Shared install", "agent-review-shared-"+uuid.NewString()[:8])),
+		InstallationID: f.installationID, AccountLogin: "acme-shared", AccountType: "Organization"}); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State == "success" {
+		t.Fatalf("installation bound to two workspaces: %+v, want no success", out)
+	}
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "several workspaces")
 }

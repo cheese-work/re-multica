@@ -12,7 +12,7 @@ import (
 )
 
 const getAgentReviewPass = `-- name: GetAgentReviewPass :one
-SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
+SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, retry_at, created_at FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
 `
 
 type GetAgentReviewPassParams struct {
@@ -33,6 +33,7 @@ func (q *Queries) GetAgentReviewPass(ctx context.Context, arg GetAgentReviewPass
 		&i.HeadSha,
 		&i.BaseSha,
 		&i.Labels,
+		&i.RetryAt,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -82,7 +83,7 @@ ON CONFLICT (workspace_id, pull_request_id) DO UPDATE SET
     issue_id = EXCLUDED.issue_id, task_id = EXCLUDED.task_id, reviewer_agent_id = EXCLUDED.reviewer_agent_id,
     reviewer_lab = EXCLUDED.reviewer_lab, head_sha = EXCLUDED.head_sha, base_sha = EXCLUDED.base_sha,
     labels = EXCLUDED.labels, created_at = now()
-RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at
+RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, retry_at, created_at
 `
 
 type UpsertAgentReviewPassParams struct {
@@ -120,6 +121,7 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		&i.HeadSha,
 		&i.BaseSha,
 		&i.Labels,
+		&i.RetryAt,
 		&i.CreatedAt,
 	)
 	return i, err

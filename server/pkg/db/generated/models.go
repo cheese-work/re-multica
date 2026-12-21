@@ -142,6 +142,7 @@ type AgentReviewPass struct {
 	HeadSha         string             `json:"head_sha"`
 	BaseSha         string             `json:"base_sha"`
 	Labels          []string           `json:"labels"`
+	RetryAt         pgtype.Timestamptz `json:"retry_at"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 

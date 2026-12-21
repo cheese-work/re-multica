@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS agent_review_pass (
     head_sha TEXT NOT NULL,
     base_sha TEXT NOT NULL,
     labels TEXT[] NOT NULL,
+    retry_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (workspace_id, pull_request_id)
 );
