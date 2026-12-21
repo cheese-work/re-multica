@@ -199,7 +199,7 @@ from the two tables above and requires `gap` for every other group.
   individual verdicts.
 - **Tree entries (unverified estimate):** 9/48 = 18.8%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
-  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`, `Makefile`,
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.github`, `.gitignore`, `Dockerfile.web` and `UPSTREAM_VERSION`.
 - **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
