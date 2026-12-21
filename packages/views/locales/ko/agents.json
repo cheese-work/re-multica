@@ -1117,5 +1117,42 @@
     "partial_toast": "{{updated}}개 업데이트, {{failed}}개 실패. 입력 내용이 남아 있으니 다시 시도할 수 있습니다.",
     "unconfirmed_toast": "결과를 확인하지 못했습니다. 다시 시도하기 전에 agent의 환경 변수를 확인하세요.",
     "apply_failed_toast": "환경 변수를 업데이트하지 못했습니다"
+  },
+  "run_presets": {
+    "title": "실행 프리셋",
+    "read_only": "읽기 전용 미리보기입니다. 아무것도 선택하거나 저장하지 않습니다.",
+    "work_label": "작업 유형",
+    "work": {
+      "routine": "일상",
+      "standard": "표준",
+      "protected": "보호"
+    },
+    "current": "현재: {{settings}} · 정책 {{revision}}",
+    "state": {
+      "available": "사용 가능",
+      "unavailable": "사용 불가",
+      "unsupported": "지원되지 않음",
+      "locked": "잠김"
+    },
+    "source": "출처 {{revision}}",
+    "servers": "서버: {{servers}}",
+    "timeout": "제한 시간 {{seconds}}초",
+    "tokens": "최대 {{tokens}} 토큰",
+    "load_failed": "실행 프리셋 비교를 불러오지 못했습니다.",
+    "reason": {
+      "not_offered": "이 에이전트의 정책에서 제공하지 않습니다.",
+      "routine_only": "Eco는 일상 작업에만 사용됩니다.",
+      "protected_deep_only": "보호 작업은 Deep에서만 실행됩니다.",
+      "runtime_mismatch": "정책이 다른 런타임을 대상으로 합니다.",
+      "policy": "정책에서 이 설정을 허용하지 않습니다.",
+      "catalog_unreported": "런타임이 아직 모델을 보고하지 않았습니다.",
+      "model": "런타임에서 이 모델을 제공하지 않습니다.",
+      "effort": "이 모델은 해당 추론 수준을 지원하지 않습니다.",
+      "evidence": "이 Eco 리비전에 대한 신뢰할 수 있는 품질 근거가 아직 없습니다.",
+      "stopped": "승인된 초기화 전까지 Eco가 중지되었습니다.",
+      "first_pass": "중지됨: 첫 통과율이 45% 미만으로 떨어졌습니다.",
+      "reopen": "중지됨: 재오픈 비율이 10%를 넘었습니다.",
+      "unknown": "이 에이전트에서는 사용할 수 없습니다."
+    }
   }
 }

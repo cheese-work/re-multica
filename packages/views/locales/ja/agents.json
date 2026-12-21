@@ -1117,5 +1117,42 @@
     "partial_toast": "{{updated}} 件を更新、{{failed}} 件は失敗しました。入力は残っているので再試行できます。",
     "unconfirmed_toast": "結果を確認できませんでした。再試行する前に agent の環境変数を確認してください。",
     "apply_failed_toast": "環境変数を更新できませんでした"
+  },
+  "run_presets": {
+    "title": "実行プリセット",
+    "read_only": "読み取り専用のプレビューです。選択や保存は行われません。",
+    "work_label": "作業区分",
+    "work": {
+      "routine": "定型",
+      "standard": "標準",
+      "protected": "保護対象"
+    },
+    "current": "現在: {{settings}} · ポリシー {{revision}}",
+    "state": {
+      "available": "利用可能",
+      "unavailable": "利用不可",
+      "unsupported": "非対応",
+      "locked": "ロック中"
+    },
+    "source": "ソース {{revision}}",
+    "servers": "サーバー: {{servers}}",
+    "timeout": "タイムアウト {{seconds}} 秒",
+    "tokens": "最大 {{tokens}} トークン",
+    "load_failed": "実行プリセットの比較を読み込めませんでした。",
+    "reason": {
+      "not_offered": "このエージェントのポリシーでは提供されていません。",
+      "routine_only": "Eco は定型作業専用です。",
+      "protected_deep_only": "保護対象の作業は Deep のみで実行されます。",
+      "runtime_mismatch": "ポリシーが別のランタイムを対象にしています。",
+      "policy": "ポリシーでこの設定は許可されていません。",
+      "catalog_unreported": "ランタイムがまだモデルを報告していません。",
+      "model": "ランタイムはこのモデルを提供していません。",
+      "effort": "このモデルはこの推論レベルに対応していません。",
+      "evidence": "この Eco リビジョンの信頼できる品質データがまだありません。",
+      "stopped": "Eco は承認されたリセットまで停止しています。",
+      "first_pass": "停止: 初回承認率が 45% を下回りました。",
+      "reopen": "停止: 再オープン率が 10% を超えました。",
+      "unknown": "このエージェントでは利用できません。"
+    }
   }
 }

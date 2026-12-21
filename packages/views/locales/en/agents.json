@@ -1158,5 +1158,42 @@
     "partial_toast": "Updated {{updated}}; {{failed}} failed. Your input is kept so you can retry.",
     "unconfirmed_toast": "Couldn't confirm the result. Check the agents' environment variables before retrying.",
     "apply_failed_toast": "Failed to update environment variables"
+  },
+  "run_presets": {
+    "title": "Run presets",
+    "read_only": "Read-only preview. Nothing is selected or saved.",
+    "work_label": "Work class",
+    "work": {
+      "routine": "Routine",
+      "standard": "Standard",
+      "protected": "Protected"
+    },
+    "current": "Current: {{settings}} · Policy {{revision}}",
+    "state": {
+      "available": "Available",
+      "unavailable": "Unavailable",
+      "unsupported": "Unsupported",
+      "locked": "Locked"
+    },
+    "source": "Source {{revision}}",
+    "servers": "Servers: {{servers}}",
+    "timeout": "Timeout {{seconds}} s",
+    "tokens": "Up to {{tokens}} tokens",
+    "load_failed": "Could not load the run preset comparison.",
+    "reason": {
+      "not_offered": "Not offered by this agent's policy.",
+      "routine_only": "Eco is for routine work only.",
+      "protected_deep_only": "Protected work runs on Deep only.",
+      "runtime_mismatch": "The policy targets a different runtime.",
+      "policy": "The policy does not allow these settings.",
+      "catalog_unreported": "The runtime has not reported its models yet.",
+      "model": "The runtime does not offer this model.",
+      "effort": "The model does not support this effort.",
+      "evidence": "No trusted quality evidence for this Eco revision yet.",
+      "stopped": "Eco is stopped until an authorized reset.",
+      "first_pass": "Stopped: first-pass rate fell below 45%.",
+      "reopen": "Stopped: reopen rate rose above 10%.",
+      "unknown": "Not available for this agent."
+    }
   }
 }

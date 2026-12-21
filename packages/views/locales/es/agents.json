@@ -1158,5 +1158,42 @@
     "partial_toast": "Actualizados: {{updated}}; con error: {{failed}}. Tus datos se conservan para reintentar.",
     "unconfirmed_toast": "No se pudo confirmar el resultado. Revisa las variables de entorno de los agentes antes de reintentar.",
     "apply_failed_toast": "No se pudieron actualizar las variables de entorno"
+  },
+  "run_presets": {
+    "title": "Presets de ejecución",
+    "read_only": "Vista previa de solo lectura. No se selecciona ni se guarda nada.",
+    "work_label": "Tipo de trabajo",
+    "work": {
+      "routine": "Rutinario",
+      "standard": "Estándar",
+      "protected": "Protegido"
+    },
+    "current": "Actual: {{settings}} · Política {{revision}}",
+    "state": {
+      "available": "Disponible",
+      "unavailable": "No disponible",
+      "unsupported": "No compatible",
+      "locked": "Bloqueado"
+    },
+    "source": "Origen {{revision}}",
+    "servers": "Servidores: {{servers}}",
+    "timeout": "Tiempo límite {{seconds}} s",
+    "tokens": "Hasta {{tokens}} tokens",
+    "load_failed": "No se pudo cargar la comparación de presets.",
+    "reason": {
+      "not_offered": "La política de este agente no lo ofrece.",
+      "routine_only": "Eco es solo para trabajo rutinario.",
+      "protected_deep_only": "El trabajo protegido solo usa Deep.",
+      "runtime_mismatch": "La política apunta a otro runtime.",
+      "policy": "La política no permite esta configuración.",
+      "catalog_unreported": "El runtime aún no ha informado sus modelos.",
+      "model": "El runtime no ofrece este modelo.",
+      "effort": "El modelo no admite este nivel de esfuerzo.",
+      "evidence": "Aún no hay evidencia de calidad fiable para esta revisión de Eco.",
+      "stopped": "Eco está detenido hasta un restablecimiento autorizado.",
+      "first_pass": "Detenido: la tasa de aceptación al primer intento bajó del 45%.",
+      "reopen": "Detenido: la tasa de reapertura superó el 10%.",
+      "unknown": "No disponible para este agente."
+    }
   }
 }

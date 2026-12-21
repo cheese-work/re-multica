@@ -2737,6 +2737,11 @@ export class ApiClient {
    * agent-actor sessions get a 403. Every successful call writes an
    * `agent_env_revealed` activity_log row server-side. MUL-2600.
    */
+  /** Read-only Eco/Balanced/Deep comparison; 404 when the agent has not opted in. */
+  async previewAgentRunPresets(id: string, work: string): Promise<unknown> {
+    return this.fetch(`/api/agents/${id}/run-presets?work=${encodeURIComponent(work)}`);
+  }
+
   async getAgentEnv(id: string): Promise<AgentEnvResponse> {
     return this.fetch(`/api/agents/${id}/env`);
   }

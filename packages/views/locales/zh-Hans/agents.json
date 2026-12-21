@@ -1117,5 +1117,42 @@
     "partial_toast": "已更新 {{updated}} 个，{{failed}} 个失败。输入内容已保留，可以重试。",
     "unconfirmed_toast": "无法确认结果。重试前请先检查这些智能体的环境变量。",
     "apply_failed_toast": "更新环境变量失败"
+  },
+  "run_presets": {
+    "title": "运行预设",
+    "read_only": "只读预览，不会选择或保存任何内容。",
+    "work_label": "工作类型",
+    "work": {
+      "routine": "常规",
+      "standard": "标准",
+      "protected": "受保护"
+    },
+    "current": "当前：{{settings}} · 策略 {{revision}}",
+    "state": {
+      "available": "可用",
+      "unavailable": "不可用",
+      "unsupported": "不支持",
+      "locked": "已锁定"
+    },
+    "source": "来源 {{revision}}",
+    "servers": "服务器：{{servers}}",
+    "timeout": "超时 {{seconds}} 秒",
+    "tokens": "最多 {{tokens}} 个 token",
+    "load_failed": "无法加载运行预设对比。",
+    "reason": {
+      "not_offered": "此智能体的策略未提供该档位。",
+      "routine_only": "Eco 仅用于常规工作。",
+      "protected_deep_only": "受保护的工作只能使用 Deep。",
+      "runtime_mismatch": "策略指向另一个运行时。",
+      "policy": "策略不允许这些设置。",
+      "catalog_unreported": "运行时尚未上报模型列表。",
+      "model": "运行时不提供此模型。",
+      "effort": "此模型不支持该推理强度。",
+      "evidence": "此 Eco 版本尚无可信的质量数据。",
+      "stopped": "Eco 已停止，需经授权重置。",
+      "first_pass": "已停止：首次通过率低于 45%。",
+      "reopen": "已停止：重新打开率高于 10%。",
+      "unknown": "此智能体不可用。"
+    }
   }
 }

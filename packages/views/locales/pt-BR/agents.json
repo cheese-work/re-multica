@@ -1158,5 +1158,42 @@
     "partial_toast": "Atualizados: {{updated}}; com falha: {{failed}}. Seus dados foram mantidos para tentar de novo.",
     "unconfirmed_toast": "Não foi possível confirmar o resultado. Confira as variáveis de ambiente dos agentes antes de tentar de novo.",
     "apply_failed_toast": "Falha ao atualizar as variáveis de ambiente"
+  },
+  "run_presets": {
+    "title": "Presets de execução",
+    "read_only": "Prévia somente leitura. Nada é selecionado nem salvo.",
+    "work_label": "Tipo de trabalho",
+    "work": {
+      "routine": "Rotina",
+      "standard": "Padrão",
+      "protected": "Protegido"
+    },
+    "current": "Atual: {{settings}} · Política {{revision}}",
+    "state": {
+      "available": "Disponível",
+      "unavailable": "Indisponível",
+      "unsupported": "Sem suporte",
+      "locked": "Bloqueado"
+    },
+    "source": "Origem {{revision}}",
+    "servers": "Servidores: {{servers}}",
+    "timeout": "Tempo limite {{seconds}} s",
+    "tokens": "Até {{tokens}} tokens",
+    "load_failed": "Não foi possível carregar a comparação de presets.",
+    "reason": {
+      "not_offered": "Não oferecido pela política deste agente.",
+      "routine_only": "Eco é apenas para trabalho de rotina.",
+      "protected_deep_only": "Trabalho protegido usa somente Deep.",
+      "runtime_mismatch": "A política aponta para outro runtime.",
+      "policy": "A política não permite essas configurações.",
+      "catalog_unreported": "O runtime ainda não informou seus modelos.",
+      "model": "O runtime não oferece este modelo.",
+      "effort": "O modelo não oferece suporte a este nível de esforço.",
+      "evidence": "Ainda não há evidência de qualidade confiável para esta revisão do Eco.",
+      "stopped": "Eco está parado até uma redefinição autorizada.",
+      "first_pass": "Parado: a taxa de aprovação na primeira tentativa ficou abaixo de 45%.",
+      "reopen": "Parado: a taxa de reabertura passou de 10%.",
+      "unknown": "Indisponível para este agente."
+    }
   }
 }

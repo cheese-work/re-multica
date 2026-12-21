@@ -1117,5 +1117,42 @@
     "partial_toast": "已更新 {{updated}} 個，{{failed}} 個失敗。輸入內容已保留，可以重試。",
     "unconfirmed_toast": "無法確認結果。重試前請先檢查這些 AI 代理的環境變數。",
     "apply_failed_toast": "更新環境變數失敗"
+  },
+  "run_presets": {
+    "title": "執行預設",
+    "read_only": "唯讀預覽，不會選擇或儲存任何內容。",
+    "work_label": "工作類型",
+    "work": {
+      "routine": "例行",
+      "standard": "標準",
+      "protected": "受保護"
+    },
+    "current": "目前：{{settings}} · 政策 {{revision}}",
+    "state": {
+      "available": "可用",
+      "unavailable": "無法使用",
+      "unsupported": "不支援",
+      "locked": "已鎖定"
+    },
+    "source": "來源 {{revision}}",
+    "servers": "伺服器：{{servers}}",
+    "timeout": "逾時 {{seconds}} 秒",
+    "tokens": "最多 {{tokens}} 個 token",
+    "load_failed": "無法載入執行預設比較。",
+    "reason": {
+      "not_offered": "此 AI 代理的政策未提供該檔位。",
+      "routine_only": "Eco 僅用於例行工作。",
+      "protected_deep_only": "受保護的工作只能使用 Deep。",
+      "runtime_mismatch": "政策指向另一個執行環境。",
+      "policy": "政策不允許這些設定。",
+      "catalog_unreported": "執行環境尚未回報模型清單。",
+      "model": "執行環境不提供此模型。",
+      "effort": "此模型不支援該推理強度。",
+      "evidence": "此 Eco 版本尚無可信的品質資料。",
+      "stopped": "Eco 已停止，需經授權重設。",
+      "first_pass": "已停止：首次通過率低於 45%。",
+      "reopen": "已停止：重新開啟率高於 10%。",
+      "unknown": "此 AI 代理無法使用。"
+    }
   }
 }

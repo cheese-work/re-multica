@@ -2892,6 +2892,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// internal/handler/agent_env.go.
 					r.Get("/env", h.GetAgentEnv)
 					r.Put("/env", h.UpdateAgentEnv)
+					// Read-only preset comparison; see agent_run_presets.go.
+					r.Get("/run-presets", h.PreviewAgentRunPresets)
 				})
 			})
 

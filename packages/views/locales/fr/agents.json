@@ -1158,5 +1158,42 @@
     "partial_toast": "Mis à jour : {{updated}} ; en échec : {{failed}}. Votre saisie est conservée pour réessayer.",
     "unconfirmed_toast": "Impossible de confirmer le résultat. Vérifiez les variables d'environnement des agents avant de réessayer.",
     "apply_failed_toast": "Échec de la mise à jour des variables d'environnement"
+  },
+  "run_presets": {
+    "title": "Presets d'exécution",
+    "read_only": "Aperçu en lecture seule. Rien n'est sélectionné ni enregistré.",
+    "work_label": "Type de travail",
+    "work": {
+      "routine": "Routine",
+      "standard": "Standard",
+      "protected": "Protégé"
+    },
+    "current": "Actuel : {{settings}} · Politique {{revision}}",
+    "state": {
+      "available": "Disponible",
+      "unavailable": "Indisponible",
+      "unsupported": "Non pris en charge",
+      "locked": "Verrouillé"
+    },
+    "source": "Source {{revision}}",
+    "servers": "Serveurs : {{servers}}",
+    "timeout": "Délai {{seconds}} s",
+    "tokens": "Jusqu'à {{tokens}} tokens",
+    "load_failed": "Impossible de charger la comparaison des presets.",
+    "reason": {
+      "not_offered": "Non proposé par la politique de cet agent.",
+      "routine_only": "Eco est réservé au travail de routine.",
+      "protected_deep_only": "Le travail protégé utilise uniquement Deep.",
+      "runtime_mismatch": "La politique cible un autre runtime.",
+      "policy": "La politique n'autorise pas ces paramètres.",
+      "catalog_unreported": "Le runtime n'a pas encore signalé ses modèles.",
+      "model": "Le runtime ne propose pas ce modèle.",
+      "effort": "Le modèle ne prend pas en charge ce niveau d'effort.",
+      "evidence": "Aucune preuve de qualité fiable pour cette révision Eco.",
+      "stopped": "Eco est arrêté jusqu'à une réinitialisation autorisée.",
+      "first_pass": "Arrêté : le taux d'acceptation au premier passage est passé sous 45 %.",
+      "reopen": "Arrêté : le taux de réouverture a dépassé 10 %.",
+      "unknown": "Indisponible pour cet agent."
+    }
   }
 }
