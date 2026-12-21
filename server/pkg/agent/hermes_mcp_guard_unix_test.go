@@ -64,7 +64,8 @@ done
 // a resume flag the session as rejected so the daemon retries once in a fresh
 // session. Turns without managed MCP, healthy turns, failures of servers
 // Multica did not configure, echoed output and turns that already started a
-// tool keep their current outcome.
+// tool keep their current outcome. The guard is opt-in per agent through
+// HERMES_MCP_LOAD_GUARD; unset or off leaves every run as it was.
 func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 	t.Parallel()
 
@@ -101,6 +102,8 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 		log          string
 		tool         bool
 		hang         bool
+		guard        string // HERMES_MCP_LOAD_GUARD; "" means opted in ("1")
+		guardUnset   bool
 		wantStatus   string
 		wantRejected bool
 	}{
@@ -115,6 +118,8 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 		{name: "named managed loop failure on stdout", mcp: managedMcp, resume: true, failAt: "session/prompt", stdout: namedLoopDown, wantStatus: "failed", wantRejected: true},
 		{name: "named managed loop failure in the gateway log", mcp: managedMcp, resume: true, failAt: "session/prompt", log: namedLoopLog, wantStatus: "failed", wantRejected: true},
 		{name: "indented record echoed on stdout is ignored", mcp: managedMcp, resume: true, failAt: "session/prompt", stdout: echoedRecord, wantStatus: "completed"},
+		{name: "guard unset keeps resume behavior", mcp: managedMcp, resume: true, failAt: "session/prompt", stderr: namedLoopDown, guardUnset: true, wantStatus: "completed"},
+		{name: "guard off keeps resume behavior", mcp: managedMcp, resume: true, failAt: "session/prompt", stderr: namedLoopDown, guard: "off", wantStatus: "completed"},
 		{name: "no managed mcp keeps outcome", resume: true, failAt: "session/prompt", stderr: loopDown, wantStatus: "completed"},
 		{name: "healthy managed mcp", mcp: managedMcp, resume: true, wantStatus: "completed"},
 		{name: "unmanaged server failure is ignored", mcp: managedMcp, resume: true, failAt: "session/resume", stderr: otherFailed, wantStatus: "completed"},
@@ -138,18 +143,22 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			flag := map[bool]string{true: "1"}
+			env := map[string]string{
+				"HERMES_HOME":         home,
+				"HERMES_TEST_FAIL_AT": tc.failAt,
+				"HERMES_TEST_STDERR":  tc.stderr,
+				"HERMES_TEST_STDOUT":  tc.stdout,
+				"HERMES_TEST_LOG":     tc.log,
+				"HERMES_TEST_TOOL":    flag[tc.tool],
+				"HERMES_TEST_HANG":    flag[tc.hang],
+			}
+			if !tc.guardUnset {
+				env["HERMES_MCP_LOAD_GUARD"] = map[bool]string{true: "1", false: tc.guard}[tc.guard == ""]
+			}
 			backend, err := New("hermes", Config{
 				ExecutablePath: fakePath,
 				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
-				Env: map[string]string{
-					"HERMES_HOME":         home,
-					"HERMES_TEST_FAIL_AT": tc.failAt,
-					"HERMES_TEST_STDERR":  tc.stderr,
-					"HERMES_TEST_STDOUT":  tc.stdout,
-					"HERMES_TEST_LOG":     tc.log,
-					"HERMES_TEST_TOOL":    flag[tc.tool],
-					"HERMES_TEST_HANG":    flag[tc.hang],
-				},
+				Env:            env,
 			})
 			if err != nil {
 				t.Fatalf("new hermes backend: %v", err)
@@ -190,6 +199,9 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 				t.Fatalf("ResumeRejected=%v, want %v (error=%q)", result.ResumeRejected, tc.wantRejected, result.Error)
 			}
 			if tc.wantStatus != "failed" {
+				if tc.resume && result.SessionID != "ses_mcp" {
+					t.Fatalf("SessionID=%q, want the resumed session kept", result.SessionID)
+				}
 				return
 			}
 			if !strings.Contains(result.Error, "doop_congvc_dev") || !strings.Contains(result.Error, "MCP") {
