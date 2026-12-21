@@ -38,12 +38,12 @@ type AgentReviewPassResponse struct {
 // PR linked to the run's issue, then posts the agent-review status. The
 // reviewer lab comes from the run's runtime provider, never from the request.
 func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("X-Actor-Source") != "task_token" {
-		writeError(w, http.StatusForbidden, "only an agent run can record a review PASS")
-		return
-	}
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return
+	}
+	if r.Header.Get("X-Actor-Source") != "task_token" {
+		writeError(w, http.StatusForbidden, "only an agent run can record a review PASS")
 		return
 	}
 	ctx := r.Context()
