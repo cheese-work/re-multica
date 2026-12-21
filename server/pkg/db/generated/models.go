@@ -1538,6 +1538,7 @@ type IssueStatus struct {
 	Icon                 string             `json:"icon"`
 	ParksAgent           pgtype.Bool        `json:"parks_agent"`
 	ParksAgentDisabledAt pgtype.Timestamptz `json:"parks_agent_disabled_at"`
+	ReleasesBlockers     pgtype.Bool        `json:"releases_blockers"`
 }
 
 type IssueSubscriber struct {
