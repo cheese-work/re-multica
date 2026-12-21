@@ -160,7 +160,7 @@ func main() {
 		return
 	}
 	if len(os.Args) >= 3 && os.Args[1] == agent.GHRelayHelperArg {
-		os.Exit(agent.RunGHRelay(os.Args[2:]))
+		os.Exit(runGHRelayHelper(os.Args[2:], os.Stderr))
 	}
 	cli.CleanupStaleUpdateArtifacts()
 	if err := rootCmd.Execute(); err != nil {

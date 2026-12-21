@@ -14,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/prtitle"
 	"github.com/multica-ai/multica/server/internal/repoleak"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // ghGuardCmd backs the daemon's `gh` shim. Before gh contacts GitHub it
@@ -47,19 +48,8 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	refuse := func(err error) (int, error) {
-		return 0, fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
-	}
-	if strings.EqualFold(getenv("MULTICA_GH_GUARD_TITLES"), "required") {
-		if err := prtitle.CheckGH(args); err != nil {
-			return refuse(err)
-		}
-	}
-	// Help does not skip this: a misread help flag must not open a PR.
-	if c, _ := prtitle.ParseGH(args); c.Command == "create" {
-		if err := checkWorkflows(c); err != nil {
-			return refuse(err)
-		}
+	if err := checkGHRules(args, getenv); err != nil {
+		return 0, err
 	}
 	gh, err := findRealGH(getenv("PATH"), getenv("MULTICA_GH_GUARD_DIR"))
 	if err != nil {
@@ -75,6 +65,35 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 		return 0, err
 	}
 	return 0, nil
+}
+
+// checkGHRules applies the agent PR rules to gh arguments before gh contacts
+// GitHub: with MULTICA_GH_GUARD_TITLES=required, exactly one [squash] or
+// [merge] in a PR title, and on `gh pr create`, no agent PR rule added to the
+// repository's workflows.
+func checkGHRules(args []string, getenv func(string) string) error {
+	refuse := func(err error) error {
+		return fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
+	}
+	if strings.EqualFold(getenv("MULTICA_GH_GUARD_TITLES"), "required") {
+		if err := prtitle.CheckGH(args); err != nil {
+			return refuse(err)
+		}
+	}
+	// Help does not skip this: a misread help flag must not open a PR.
+	if c, _ := prtitle.ParseGH(args); c.Command == "create" {
+		if err := checkWorkflows(c); err != nil {
+			return refuse(err)
+		}
+	}
+	return nil
+}
+
+// runGHRelayHelper is the warm gh relay (`multica __multica-gh-relay <gh>
+// args...`).
+func runGHRelayHelper(args []string, stderr io.Writer) int {
+	_ = stderr
+	return agent.RunGHRelay(args)
 }
 
 // checkWorkflows compares the workflow and action files of every head gh may
