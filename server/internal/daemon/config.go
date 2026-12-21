@@ -191,6 +191,11 @@ type Config struct {
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
 	CodexHooksEnvOverride           bool
+	// CodexResumeMaxIdle (MULTICA_CODEX_RESUME_MAX_IDLE) starts an issue run on a
+	// fresh Codex thread instead of resuming one whose rollout has been idle
+	// longer than this. A resume that old has lost its prompt cache, so its first
+	// call re-bills the whole history as uncached input. 0 (default) = off.
+	CodexResumeMaxIdle time.Duration
 	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
 	// for app-server to acknowledge turn/interrupt and emit turn/completed.
 	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
@@ -491,6 +496,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// inactivity rather than first-turn no-progress, which disables the
 	// transient model-catalog startup retry (GH #3291). Warn unless the semantic
 	// timeout is set strictly above the first-turn timeout.
+	codexResumeMaxIdle, err := durationFromEnv("MULTICA_CODEX_RESUME_MAX_IDLE", 0)
+	if err != nil {
+		return Config{}, err
+	}
 	if codexFirstTurnNoProgressTimeout > 0 {
 		effectiveSemanticTimeout := codexSemanticInactivityTimeout
 		if effectiveSemanticTimeout <= 0 {
@@ -775,6 +784,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AgentTimeout:                    agentTimeout,
 		CodexSemanticInactivityTimeout:  codexSemanticInactivityTimeout,
 		CodexFirstTurnNoProgressTimeout: codexFirstTurnNoProgressTimeout,
+		CodexResumeMaxIdle:              codexResumeMaxIdle,
 		CodexHandshakeTimeout:           codexHandshakeTimeout,
 		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,
