@@ -66,7 +66,7 @@ When an issue already has an agent or squad owner, moving it out of a parked sta
 
 Workspace admins can change **Auto-start** for `backlog` and any non-terminal [custom status](/issues#custom-statuses). New workspaces enable it for `backlog` by default. Existing workspaces keep their setting. Changing the switch does not start runs for existing assignments. `todo` always has auto-start enabled. Terminal statuses (the `done` and `closed` categories, including `cancelled`) never auto-start runs.
 
-An issue with unfinished [blockers](/issues#relations) (manual blockers or earlier sub-issue stages) also holds off starting a run on assignment until all blockers reach a `done` or `closed` status (including `cancelled`) or are removed, and then starts automatically unless the issue is in a parked status.
+An issue with unfinished [blockers](/issues#relations) (manual blockers or earlier sub-issue stages) also holds off starting a run on assignment until all blockers reach a `done` or `closed` status (including `cancelled`) or a custom `merged` status, or are removed, and then starts automatically unless the issue is in a parked status.
 
 ## Assignment permissions
 
