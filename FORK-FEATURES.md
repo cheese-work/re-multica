@@ -51,7 +51,7 @@ merging or deployment.
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
-| S13 | Sortable fork version stamp and generated fork changelog | planned | public | — |
+| S13 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -144,12 +144,12 @@ merging or deployment.
 - **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
 
-### S13 · Sortable fork version stamp and generated fork changelog
+### S13 · Fork changelog on `/changelog` and build version readback
 
-- **Gap:** Upstream versions builds with release tags (`git describe`), which this fork does not cut, so its builds report a raw `<tag>-<n>-g<sha>` or `dev` that does not sort and does not say which upstream release it carries. `/health` reports only the commit, and `/changelog` lists only upstream releases, so nothing shows which changes are the fork's own and when an upstream release was taken.
-- **Reproduce:** At the pin, `make -n build` links `main.version` from `git describe`, `GET /health` has no `version`, and `/changelog` has no fork section.
-- **Retire when:** Never while the fork carries a delta. Remove it with S0.
-- **Rollback:** Revert the PR. Builds go back to `git describe` versions, `/health` drops `version`, the site footer drops the build stamp and `/changelog` shows upstream releases only. No schema or configuration change.
+- **Gap:** Upstream `/changelog` lists only upstream releases from the site dictionary, so a fork deployment cannot show which changes are its own, which build is serving, or when an upstream release was taken. `/health` reports only the commit, not the build version. The previous fork carried this as a generated `entries.json` read by `/changelog`; this row ports it in stages.
+- **Reproduce:** At the pin, `/changelog` renders no fork release and no build stamp, and `GET /health` has no `version`. `apps/web/app/(landing)/changelog/page.test.tsx` fails without the patch.
+- **Retire when:** Upstream renders deployment-specific release notes from build data, or the fork carries no delta. Remove it with S0 otherwise.
+- **Rollback:** Revert the PRs. `/changelog` shows upstream releases only and `/health` drops `version`. No schema or configuration change; the generated `.fork-changelog/` file is git-ignored.
 
 ## Classified, not carried
 
@@ -189,7 +189,7 @@ from the two tables above and requires `gap` for every other group.
 | --- | --- | --- | --- | --- | --- | --- |
 | Feature rows | Ledger row or classified unit | 3 | 14 | 29 | 48.3% | revisit |
 | PRs | Merged PR to this fork | 3 | 14 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 8 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 9 | gap | gap | gap |
 | Clusters | Feature area | 3 | 7 | gap | gap | gap |
 
 - **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
@@ -197,14 +197,14 @@ from the two tables above and requires `gap` for every other group.
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 8/48 = 16.7%. The previous fork's delta
+- **Tree entries (unverified estimate):** 9/48 = 18.8%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`, `Makefile`,
-  `.gitignore` and `docker-compose.selfhost.build.yml`.
+  `.github`, `.gitignore`, `Dockerfile.web` and `UPSTREAM_VERSION`.
 - **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11),
-  usage analytics (S12) and release identity (S13). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12) and the fork changelog (S13). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
