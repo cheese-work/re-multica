@@ -12,6 +12,7 @@ on:
     paths:
       - "server/migrations/**"
       - "scripts/check-migration-numbers.mjs"
+      - "scripts/check-fork-migration-range.mjs"
       - ".github/workflows/migration-numbers.yml"
   push:
     branches: [main]
@@ -43,6 +44,11 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-migration-numbers.mjs --base origin/main --head "$HEAD_SHA"
+
+      - name: Keep fork migrations out of upstream's number range
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-fork-migration-range.mjs --base origin/main --head "$HEAD_SHA"
 
   open-prs:
     if: ${{ github.event_name != 'pull_request' }}
