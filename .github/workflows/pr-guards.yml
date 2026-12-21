@@ -1,0 +1,51 @@
+name: pr-guards
+
+# One run per PR event; each guard is a job here. Ported from the previous fork (RC-232).
+#
+# SECURITY — `pull_request_target` runs this definition from the base branch. Every job checks out the trusted workflow
+# commit (`github.workflow_sha`) and reads the PR as data only. Never check out or execute the PR head, and never add a
+# secret to this workflow. Each job holds its own read-only permissions.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-guards-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Prints the /changelog entry this PR will publish. Fails a feat/fix/perf PR without a valid `Changelog:`
+  # line, or `Changelog: none` on user-facing files. The PR body comes from the event payload, the changed files
+  # from the read-only workflow token; the script is the trusted base copy. upstream-sync/* heads are
+  # reported as `Hidden: upstream-sync` and pass. Making this check required is a branch-protection setting.
+  changelog-line:
+    name: Changelog line
+    if: github.event.pull_request.state != 'closed'
+    runs-on: ${{ vars.RUNNER_PR_CHANGELOG_CHECK || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the changed-file list; a failed read warns and passes
+    steps:
+      - name: Checkout trusted workflow checker
+        uses: actions/checkout@v6.1.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: List the changed files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$REPO/pulls/${PR_NUMBER}/files" --jq '.[].filename' > "$RUNNER_TEMP/files.txt" \
+            || rm -f "$RUNNER_TEMP/files.txt"
+      - name: Compute the changelog entry
+        run: node scripts/fork-changelog.mjs --event "$GITHUB_EVENT_PATH" --files "$RUNNER_TEMP/files.txt"

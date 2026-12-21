@@ -24,6 +24,7 @@
     "build": "turbo build --filter=!@multica/mobile",
     "typecheck": "turbo typecheck --filter=!@multica/mobile",
     "test": "turbo test --filter=!@multica/mobile",
+    "changelog:preview": "node scripts/fork-changelog.mjs --fixture scripts/fixtures/fork-changelog-preview.json --out .fork-changelog/preview.json",
     "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
     "lint": "turbo lint --filter=!@multica/mobile",
     "knip": "knip",
