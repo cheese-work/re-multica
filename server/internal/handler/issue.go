@@ -4691,6 +4691,14 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		// A project move remapped the status; guard the key actually written.
 		statusKeyForGuard = params.Status.String
 	}
+	if lacksWait, err := h.agentBlockedMoveLacksWait(r.Context(), callerType, prevIssue, params.Status, len(blockers.add) > 0); err != nil {
+		slog.Error("update issue: check blocked wait", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusInternalServerError, "failed to check the issue's waits")
+		return
+	} else if lacksWait {
+		writeErrorCode(w, http.StatusUnprocessableEntity, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
+		return
+	}
 	if touchedType || touchedID || handoff != nil {
 		if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, params.AssigneeType, params.AssigneeID); status != 0 {
 			writeError(w, status, msg)
@@ -5743,6 +5751,13 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			if params.Status.Valid {
 				issueStatusGuard = params.Status.String
+			}
+			if lacksWait, err := h.agentBlockedMoveLacksWait(r.Context(), callerType, prevIssue, params.Status, len(blockers.add) > 0); err != nil {
+				skip(issueID, identifier, "internal_error", "failed to check the issue's waits")
+				continue
+			} else if lacksWait {
+				skip(issueID, identifier, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
+				continue
 			}
 			if batchTouchedType || batchTouchedID || handoff != nil {
 				if status, msg := h.validateAssigneePair(r.Context(), r, workspaceID, params.AssigneeType, params.AssigneeID); status != 0 {
