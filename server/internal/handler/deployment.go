@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -21,8 +19,6 @@ import (
 type deploymentAncestry interface {
 	MergedInto(ctx context.Context, installationID int64, owner, repo string, number int32, deployedSHA string) (mergeSHA string, included bool, err error)
 }
-
-var deployRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 
 // checkDeployments answers every pull request whose answer does not match its
 // repository's latest deployment, in batches, each at most once per sweep. A
@@ -74,48 +70,6 @@ func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, o
 		WorkspaceID: workspaceID, RepoOwner: owner, RepoName: repo, Environment: environment, Sha: sha,
 		DeployedAt: pgtype.Timestamptz{Time: at, Valid: true},
 	})
-}
-
-type RecordDeploymentRequest struct {
-	Repository  string `json:"repository"`
-	Environment string `json:"environment"`
-	SHA         string `json:"sha"`
-}
-
-// RecordDeployment (POST /api/deployments/record) records a successful
-// deployment of repository (owner/name) at sha to environment, for CD systems
-// that do not create GitHub Deployments. Only a workspace owner or admin can
-// attest a deployment; agent task tokens cannot.
-func (h *Handler) RecordDeployment(w http.ResponseWriter, r *http.Request) {
-	wsID := h.resolveWorkspaceID(r)
-	if isTaskTokenRequest(r) {
-		writeError(w, http.StatusForbidden, "agents cannot record deployments")
-		return
-	}
-	member, ok := h.requireWorkspaceRole(w, r, wsID, "workspace not found", "owner", "admin")
-	if !ok {
-		return
-	}
-	var req RecordDeploymentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if req.Environment == "" {
-		req.Environment = "live"
-	}
-	sha := strings.TrimSpace(req.SHA)
-	if !deployRepoRe.MatchString(req.Repository) || sha == "" || len(sha) > 64 || !service.ValidDeployEnvironment(req.Environment) {
-		writeError(w, http.StatusBadRequest, "repository (owner/name), sha and a lowercase environment are required")
-		return
-	}
-	owner, repo, _ := strings.Cut(req.Repository, "/")
-	if err := h.saveDeployment(r.Context(), member.WorkspaceID, owner, repo, req.Environment, sha, time.Now()); err != nil {
-		slog.Warn("deployment: record failed", "err", err)
-		writeError(w, http.StatusInternalServerError, "failed to record deployment")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"environment": req.Environment, "sha": sha})
 }
 
 type ghDeploymentStatusPayload struct {

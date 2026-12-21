@@ -108,12 +108,13 @@ func wakeupRunsForTest(t *testing.T, w db.IssueWakeup) []db.AgentTaskQueue {
 	return runs
 }
 
-// deployForTest records a deployment as the workspace owner, sweeps the
-// ancestry checks and evaluates the wait, returning its run count.
+// deployForTest records a deployment of repo at sha, sweeps the ancestry
+// checks and evaluates the wait, returning its run count.
 func deployForTest(t *testing.T, w db.IssueWakeup, repo, sha string) int {
 	t.Helper()
-	req := newRequest("POST", "/api/deployments/record", map[string]any{"repository": "acme/" + repo, "environment": "live", "sha": sha})
-	testutil.Call(t, testHandler.RecordDeployment, req).Want(http.StatusOK)
+	if err := testHandler.saveDeployment(context.Background(), parseUUID(testWorkspaceID), "acme", repo, "live", sha, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := testHandler.checkDeployments(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -251,34 +252,6 @@ func TestDeployedConditionRejectsBadEnvironment(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("accepted an invalid environment")
-	}
-}
-
-func TestRecordDeploymentValidatesInput(t *testing.T) {
-	for _, body := range []map[string]any{
-		{"repository": "acme", "environment": "live", "sha": "abc"},
-		{"repository": "acme/web", "environment": "live", "sha": ""},
-		{"repository": "acme/web", "environment": "Live Prod!", "sha": "abc"},
-	} {
-		req := newRequest("POST", "/api/deployments/record", body)
-		testutil.Call(t, testHandler.RecordDeployment, req).Want(http.StatusBadRequest)
-	}
-}
-
-// Only a workspace owner or admin attests a deployment; a member cannot.
-func TestRecordDeploymentRequiresOwnerOrAdmin(t *testing.T) {
-	repo := "trust-" + workflowTestSuffix()
-	dbfx.Cleanup(t, `DELETE FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo)
-	member := dbfx.User(t, "Deploy Member", "deploy-member-"+workflowTestSuffix()+"@multica.ai")
-	dbfx.Member(t, testWorkspaceID, member, "member")
-	body := map[string]any{"repository": "acme/" + repo, "environment": "live", "sha": "sha-x"}
-	testutil.Call(t, testHandler.RecordDeployment, newRequestAs(member, "POST", "/api/deployments/record", body)).Want(http.StatusForbidden)
-	if n := dbfx.Count(t, `SELECT count(*) FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo); n != 0 {
-		t.Fatal("a member's deployment was stored")
-	}
-	testutil.Call(t, testHandler.RecordDeployment, newRequest("POST", "/api/deployments/record", body)).Want(http.StatusOK)
-	if n := dbfx.Count(t, `SELECT count(*) FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2 AND sha = 'sha-x'`, testWorkspaceID, repo); n != 1 {
-		t.Fatal("the owner's deployment was not stored")
 	}
 }
 
