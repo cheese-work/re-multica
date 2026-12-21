@@ -53,7 +53,8 @@ merging or deployment.
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
 | S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
 | S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | planned | public | — |
-| S15 | Fork changelog on `/changelog` and build version readback | planned | public | — |
+| S15 | Read-only Eco, Balanced and Deep comparison for one agent | planned | public | — |
+| S16 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -160,7 +161,14 @@ merging or deployment.
 - **Retire when:** Upstream serves pinned daemon builds with digests from its own server, or its updater accepts a configurable release source with the same SHA-256 refusal.
 - **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR` and `MULTICA_DAEMON_RELEASE_SOURCE`. No schema change.
 
-### S15 · Fork changelog on `/changelog` and build version readback
+### S15 · Read-only Eco, Balanced and Deep comparison for one agent
+
+- **Gap:** The base shows only an agent's single model and effort. It cannot compare approved tiers on the agent's own runtime, say which tier a work class may use, or explain why a tier is locked, unsupported or stopped, without changing the agent.
+- **Reproduce:** At the pin, `GET /api/agents/{id}/run-presets?work=routine` answers 404 for every agent, and the agent's General settings show no comparison. `TestPreviewAgentRunPresets` and `server/internal/runpreset/compare_test.go` fail to build without the patch.
+- **Retire when:** Upstream previews per-run presets on the agent's runtime with field sources, limits and denial reasons, and the work-class, quality-floor, evidence-cohort, Balanced-exit, catalog, foreign-tenant and rights fixtures pass on it without this endpoint.
+- **Rollback:** The comparison library has no caller until the endpoint lands, so reverting it alone leaves the S8 helper and its tests passing. Once the endpoint and Web view land, first remove the agent's entry under `run_presets` in workspace settings, which returns the endpoint to 404 and hides the section, then revert. The endpoint reads only, so nothing is stored, selected or dispatched.
+
+### S16 · Fork changelog on `/changelog` and build version readback
 
 - **Gap:** Upstream `/changelog` lists only upstream releases from the site dictionary, so a fork deployment cannot show which changes are its own, which build is serving, or when an upstream release was taken. `/health` reports only the commit, not the build version. The previous fork carried this as a generated `entries.json` read by `/changelog`; this row ports it in stages.
 - **Reproduce:** At the pin, `/changelog` renders no fork release and no build stamp, and `GET /health` has no `version`. `apps/web/app/(landing)/changelog/page.test.tsx` fails without the patch.
@@ -192,7 +200,7 @@ These units were classified alongside the ledger and stay out of this fork.
 One more candidate has no verdict and is not counted: conditional GitHub
 requests with a rate-limit floor. It needs its own approval and a row when it is
 approved. The server-hosted daemon release mirror was approved and is row S14, and
-the fork changelog is row S15.
+the fork changelog is row S16.
 
 ## Architecture C check
 
@@ -205,12 +213,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 16 | 31 | 51.6% | revisit |
-| PRs | Merged PR to this fork | 3 | 14 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 17 | 32 | 53.1% | revisit |
+| PRs | Merged PR to this fork | 3 | 15 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 10 | gap | gap | gap |
 | Clusters | Feature area | 3 | 8 | gap | gap | gap |
 
-- **Feature rows:** 16 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 17 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -221,8 +229,8 @@ from the two tables above and requires `gap` for every other group.
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web` and `UPSTREAM_VERSION`.
 - **Clusters:** The eight public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11),
-  usage analytics (S12), daemon release distribution (S14) and the fork changelog (S15). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S15), MCP reads (S11),
+  usage analytics (S12), daemon release distribution (S14) and the fork changelog (S16). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
