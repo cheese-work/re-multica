@@ -15,7 +15,18 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
 
-import { MachineMirrorStatus, machineMirrorStatus } from "./mirror-status";
+import {
+  MachineMirrorStatus,
+  MirrorStatusBadge,
+  machineMirrorStatus,
+  useMachineMirror,
+} from "./mirror-status";
+
+// What the Runtimes list renders in a machine's status cell.
+function ListBadge({ machine }: { machine: RuntimeMachine }) {
+  const { status } = useMachineMirror(machine);
+  return status ? <MirrorStatusBadge status={status} /> : null;
+}
 
 const PIN = "0.17.0-20261221-0830";
 const SERVING: DaemonMirrorSummary = { state: "serving", version: PIN, source: "example/fork", targets: [] };
@@ -89,5 +100,28 @@ describe("MachineMirrorStatus", () => {
       { wrapper: Wrapper },
     );
     expect(container.textContent).toBe("");
+  });
+
+  it("stops claiming up to date when a refresh fails, and recovers after (RC-231 review)", () => {
+    const current = machine({ cliVersion: PIN });
+    // A fresh element each render, as a query update re-renders the real components.
+    const view = () => (
+      <>
+        <ListBadge machine={current} />
+        <MachineMirrorStatus machine={current} />
+      </>
+    );
+    const { rerender } = render(view(), { wrapper: Wrapper });
+    expect(screen.getAllByText(enRuntimes.mirror.status.up_to_date)).toHaveLength(2);
+
+    // TanStack keeps the last good pin in data when a later refetch errors.
+    query.current = { data: SERVING, isPending: false, isError: true };
+    rerender(view());
+    expect(screen.queryAllByText(enRuntimes.mirror.status.up_to_date)).toHaveLength(0);
+    expect(screen.getByText(enRuntimes.mirror.state.unavailable)).toBeTruthy();
+
+    query.current = { data: SERVING, isPending: false, isError: false };
+    rerender(view());
+    expect(screen.getAllByText(enRuntimes.mirror.status.up_to_date)).toHaveLength(2);
   });
 });

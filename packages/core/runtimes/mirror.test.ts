@@ -24,6 +24,25 @@ describe("mirrorMachineStatus", () => {
     expect(mirrorMachineStatus(installed, PIN, online)).toBe(want);
   });
 
+  it.each([
+    // 2026 is not a leap year; hours and minutes must exist, as Go's time.Parse requires.
+    ["0.17.0-20260229-0830", "unknown"],
+    ["0.17.0-20261321-0830", "unknown"],
+    ["0.17.0-20261200-0830", "unknown"],
+    ["0.17.0-20261221-2430", "unknown"],
+    ["0.17.0-20261221-0860", "unknown"],
+    // Valid leap-day control: 2028 is a leap year.
+    ["0.17.0-20280229-0830", "ahead"],
+  ] as const)("validates the installed stamp %s as %s (RC-231 review)", (installed, want) => {
+    expect(mirrorMachineStatus(installed, PIN, true)).toBe(want);
+  });
+
+  it("never reports fresh for identical impossible stamps (RC-231 review)", () => {
+    expect(mirrorMachineStatus("0.17.0-20260229-0830", "0.17.0-20260229-0830", true)).toBe("unknown");
+    expect(mirrorMachineStatus("0.17.0-20261221-2460", "0.17.0-20261221-2460", true)).toBe("unknown");
+    expect(mirrorMachineStatus("0.17.0-20280229-0830", "0.17.0-20280229-0830", true)).toBe("up_to_date");
+  });
+
   it("never reports fresh against a pin it cannot read", () => {
     expect(mirrorMachineStatus(PIN, "0.17.0", true)).toBe("unknown");
     expect(mirrorMachineStatus(PIN, "", true)).toBe("unknown");
