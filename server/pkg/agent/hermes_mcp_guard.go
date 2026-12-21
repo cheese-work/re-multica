@@ -36,8 +36,7 @@ var hermesMcpLogFiles = []string{"logs/gateway.log", "logs/agent.log"}
 
 const hermesMcpGuardRemainsCap = 4096
 
-// hermesMcpLogReadCap bounds one read of a log file.
-const hermesMcpLogReadCap = 1 << 20
+const hermesMcpLogReadCap = 1 << 20 // bytes per log read
 
 // hermesMcpGuard holds the outcome shared by every source it reads. The task
 // error built from it carries server names and a fixed reason only, never
@@ -147,20 +146,22 @@ func (f *hermesMcpFeed) observe(raw string) {
 	}
 	var reason string
 	var servers []string
-	if m := hermesMcpNamedRe.FindStringSubmatch(raw); m != nil {
-		if !g.managed[m[1]] {
+	named := hermesMcpNamedRe.FindStringSubmatch(raw)
+	if named != nil {
+		if !g.managed[named[1]] {
 			f.skip = true
 			return
 		}
-		if !hermesMcpNamedFailureRe.MatchString(raw) {
-			return
-		}
-		reason, servers = "the connection or tool discovery failed", []string{m[1]}
-	} else if strings.Contains(raw, "MCP event loop is not running") {
+		servers = []string{named[1]}
+	}
+	switch {
+	case strings.Contains(raw, "MCP event loop is not running"):
 		reason = "the Hermes MCP event loop is not running"
-	} else if strings.Contains(raw, "failed to register ACP MCP servers") {
+	case strings.Contains(raw, "failed to register ACP MCP servers"):
 		reason = "Hermes could not register them"
-	} else {
+	case named != nil && hermesMcpNamedFailureRe.MatchString(raw):
+		reason = "the connection or tool discovery failed"
+	default:
 		return
 	}
 	if servers == nil {

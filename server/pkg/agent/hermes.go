@@ -632,12 +632,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		defer close(readerDone)
 		scanner := newAgentStreamScanner(stdout)
 		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
+			raw := scanner.Text()
+			line := strings.TrimSpace(raw)
 			if line == "" {
 				continue
 			}
 			if !strings.HasPrefix(line, "{") {
-				_, _ = stdoutFeed.Write([]byte(line + "\n"))
+				// Untrimmed: indentation marks a quoted record.
+				_, _ = stdoutFeed.Write([]byte(raw + "\n"))
 			}
 			c.handleLine(line)
 		}
