@@ -1,183 +1,315 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-// proposalOrigins submits through the two agent-facing origins against the real
-// handler: `multica agent propose-update` builds a cli.AgentConfigProposal from
-// flags, and the task-local MCP tool parses its arguments into one. Both go
-// through cli.ProposeAgentUpdate with the run's identity, as the auth middleware
-// would stamp it from the task token.
+// proposalOrigins drives both agent-facing origins end to end: the built
+// `multica` binary running `agent propose-update`, and the daemon's task-local
+// MCP server answering propose_agent_update. Both reach the real handler
+// through the real auth middleware with a task token stored for the run, so
+// the run's identity comes from the token, never from the client.
 type proposalOrigins struct {
-	f      proposalFixture
-	client *cli.APIClient
+	f             proposalFixture
+	bin, api, mcp string
+	token         string
+	env           []string // overrides for the CLI's environment
 }
 
-func newProposalOrigins(t *testing.T, f proposalFixture) proposalOrigins {
-	t.Helper()
-	router := chi.NewRouter()
-	router.Post("/api/agents/{id}/config-proposals", func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("X-User-ID", testUserID)
-		r.Header.Set("X-Actor-Source", "task_token")
-		testHandler.CreateAgentConfigProposal(w, r)
-	})
-	srv := httptest.NewServer(router)
-	t.Cleanup(srv.Close)
-	client := cli.NewAPIClient(srv.URL, testWorkspaceID, "mat_origin_test_token")
-	client.AgentID, client.TaskID = f.requesterID, f.taskID
-	return proposalOrigins{f: f, client: client}
-}
-
-func (o proposalOrigins) cliFlags(t *testing.T, p cli.AgentConfigProposal) (AgentConfigProposalResponse, error) {
-	t.Helper()
-	return o.decode(t)(cli.ProposeAgentUpdate(context.Background(), o.client, o.f.targetID, p))
-}
-
-func (o proposalOrigins) mcpTool(t *testing.T, args string) (AgentConfigProposalResponse, error) {
-	t.Helper()
-	agentID, p, err := cli.ParseAgentConfigProposalArgs(json.RawMessage(`{"agent_id":"` + o.f.targetID + `",` + args + `}`))
+// proposalCLI is the `multica` binary, built once per test process with the
+// same race setting as this test so the build cache is shared.
+var proposalCLI = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "proposal-cli-")
 	if err != nil {
-		t.Fatalf("parse tool arguments: %v", err)
+		return "", err
 	}
-	return o.decode(t)(cli.ProposeAgentUpdate(context.Background(), o.client, agentID, p))
-}
-
-func (o proposalOrigins) decode(t *testing.T) func(json.RawMessage, error) (AgentConfigProposalResponse, error) {
-	return func(raw json.RawMessage, err error) (AgentConfigProposalResponse, error) {
-		t.Helper()
-		var got AgentConfigProposalResponse
-		if err == nil {
-			if err := json.Unmarshal(raw, &got); err != nil {
-				t.Fatalf("decode %s: %v", raw, err)
+	bin := filepath.Join(dir, "multica")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	args := []string{"build", "-o", bin}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "-race" && s.Value == "true" {
+				args = append(args, "-race")
 			}
 		}
-		return got, err
 	}
-}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "go", append(args, "../../cmd/multica")...).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build multica: %v\n%s", err, out)
+	}
+	return bin, nil
+})
 
-func wantStatus(t *testing.T, err error, status int) {
+func buildProposalCLI(t *testing.T) string {
 	t.Helper()
-	var httpErr *cli.HTTPError
-	if !errors.As(err, &httpErr) || httpErr.StatusCode != status {
-		t.Fatalf("err = %v, want HTTP %d", err, status)
+	bin, err := proposalCLI()
+	if err != nil {
+		t.Fatal(err)
 	}
+	return bin
 }
 
-func sp(s string) *string { return &s }
+func newProposalOrigins(t *testing.T, f proposalFixture, bin string) proposalOrigins {
+	t.Helper()
+	token, err := auth.GenerateAgentTaskToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Insert(t, "task_token", testutil.Cols{"token_hash": auth.HashToken(token), "task_id": f.taskID, "agent_id": f.requesterID,
+		"workspace_id": testWorkspaceID, "user_id": testUserID, "expires_at": testutil.Raw(`now() + interval '1 hour'`)})
+	dbfx.Cleanup(t, `DELETE FROM task_token WHERE task_id = $1`, f.taskID)
 
-// unchanged is everything a proposal must leave alone on both origins: the
-// target's settings and the tasks of both agents (settings), and the issue's
-// comments, where native questions live, and the chat's messages.
-func (f proposalFixture) unchanged(t *testing.T) string {
+	router := chi.NewRouter()
+	router.With(middleware.Auth(testHandler.Queries, nil, nil)).Post("/api/agents/{id}/config-proposals", testHandler.CreateAgentConfigProposal)
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	config, set, err := daemon.StartTaskAgentProposalMCP(ctx, daemon.Task{ID: f.taskID, AgentID: f.requesterID, WorkspaceID: testWorkspaceID, AuthToken: token}, srv.URL, nil)
+	if err != nil {
+		t.Fatalf("start propose_agent_update: %v", err)
+	}
+	t.Cleanup(set.Close)
+	var doc struct {
+		MCPServers map[string]struct{ URL string } `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(config, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return proposalOrigins{f: f, bin: bin, api: srv.URL, mcp: doc.MCPServers["multica-task"].URL, token: token}
+}
+
+// viaCLI runs `multica agent propose-update` as an agent run would, and returns
+// the proposal or the HTTP status of the refusal.
+func (o proposalOrigins) viaCLI(t *testing.T, flags ...string) (AgentConfigProposalResponse, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	home := t.TempDir()
+	cmd := exec.CommandContext(ctx, o.bin, append([]string{"agent", "propose-update", o.f.targetID, "--output", "json"}, flags...)...)
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "USERPROFILE=" + home, "MULTICA_DEBUG=1",
+		"MULTICA_SERVER_URL=" + o.api, "MULTICA_TOKEN=" + o.token, "MULTICA_WORKSPACE_ID=" + testWorkspaceID,
+		"MULTICA_AGENT_ID=" + o.f.requesterID, "MULTICA_TASK_ID=" + o.f.taskID}
+	cmd.Env = append(cmd.Env, o.env...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if out := stderr.String(); strings.Contains(out, "status=") && len(out) >= strings.Index(out, "status=")+10 {
+			i := strings.Index(out, "status=")
+			return AgentConfigProposalResponse{}, out[i : i+10]
+		}
+		t.Fatalf("multica: %v\n%s", err, stderr.String())
+	}
+	var got AgentConfigProposalResponse
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("decode %s: %v", stdout.String(), err)
+	}
+	return got, ""
+}
+
+// viaMCP calls propose_agent_update on the task-local MCP server.
+func (o proposalOrigins) viaMCP(t *testing.T, args string) (AgentConfigProposalResponse, string) {
+	t.Helper()
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"propose_agent_update","arguments":{"agent_id":"` + o.f.targetID + `",` + args + `}}}`
+	resp, err := http.Post(o.mcp, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var rpc struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&rpc); err != nil || len(rpc.Result.Content) != 1 {
+		t.Fatalf("tool response: %+v %v", rpc, err)
+	}
+	text := rpc.Result.Content[0].Text
+	if strings.Contains(text, o.token) {
+		t.Fatalf("tool result exposes the task token: %s", text)
+	}
+	if rpc.Result.IsError {
+		if i := strings.Index(text, "returned "); i >= 0 {
+			return AgentConfigProposalResponse{}, "status=" + text[i+9:i+12]
+		}
+		t.Fatalf("tool error: %s", text)
+	}
+	var got AgentConfigProposalResponse
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatalf("decode %s: %v", text, err)
+	}
+	return got, ""
+}
+
+// snapshot is everything a proposal must leave alone, row by row: the target's
+// settings, every task of both agents, every comment on the issue including
+// native question payloads and answers, and every message in the requester's chats.
+func (f proposalFixture) snapshot(t *testing.T) string {
 	t.Helper()
 	var s string
-	dbfx.QueryRow(t, `SELECT concat_ws('|', (SELECT count(*) FROM comment WHERE issue_id = $1),
-		(SELECT count(*) FROM chat_message m JOIN chat_session c ON c.id = m.chat_session_id WHERE c.agent_id = $2))`,
-		f.issueID, f.requesterID).Scan(&s)
-	return f.settings(t) + "|" + s
+	dbfx.QueryRow(t, `SELECT concat_ws(E'\n',
+		(SELECT row_to_json(a)::text FROM agent a WHERE a.id = $2),
+		(SELECT string_agg(row_to_json(q)::text, E'\n' ORDER BY q.id) FROM agent_task_queue q WHERE q.agent_id IN ($2, $3)),
+		(SELECT string_agg(row_to_json(c)::text, E'\n' ORDER BY c.id) FROM comment c WHERE c.issue_id = $1),
+		(SELECT string_agg(row_to_json(m)::text, E'\n' ORDER BY m.id) FROM chat_message m JOIN chat_session s ON s.id = m.chat_session_id WHERE s.agent_id = $3))`,
+		f.issueID, f.targetID, f.requesterID).Scan(&s)
+	return s
 }
 
-// The CLI and the task-local MCP tool submit the same proposal for the same
-// change, so a retry through either one returns one pending proposal bound to
-// the issue comment, and nothing else changes.
+// seedNativeQuestion posts an answered native question on the issue, so the
+// snapshot covers its payload, answer and answer fields.
+func (f proposalFixture) seedNativeQuestion(t *testing.T) {
+	t.Helper()
+	question := dbfx.Comment(t, f.issueID, "Which runtime should take over?", testutil.Cols{"author_type": "agent", "author_id": f.requesterID,
+		"question": map[string]any{"questions": []map[string]any{{"id": "runtime", "prompt": "Which runtime?", "options": []map[string]any{{"id": "codex", "label": "Codex"}, {"id": "claude", "label": "Claude"}}}}}})
+	answer := dbfx.Comment(t, f.issueID, "Claude", testutil.Cols{"parent_id": question, "question_answer": map[string]any{"runtime": []string{"claude"}}})
+	dbfx.Exec(t, `UPDATE comment SET question_answered_at = now(), question_answer_comment_id = $2 WHERE id = $1`, question, answer)
+}
+
+// otherRun starts another live run of the requester, in a direct chat, to forge.
+func otherRun(t *testing.T, f proposalFixture) string {
+	t.Helper()
+	taskID, _ := f.chatRun(t, dbfx.ChatSession(t, f.requesterID))
+	return taskID
+}
+
+func wantRefused(t *testing.T, status, want string) {
+	t.Helper()
+	if status != want {
+		t.Fatalf("refusal = %q, want %q", status, want)
+	}
+}
+
+// On an issue, a retry from the CLI after the tool, and from the tool after the
+// CLI, returns the first proposal; refusals match on both origins, and no
+// setting, task, question, answer or message changes.
 func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 	f := newProposalFixture(t)
-	o := newProposalOrigins(t, f)
-	before := f.unchanged(t)
+	f.seedNativeQuestion(t)
+	other := otherRun(t, f)
+	o := newProposalOrigins(t, f, buildProposalCLI(t))
+	before := f.snapshot(t)
 
-	fromCLI, err := o.cliFlags(t, cli.AgentConfigProposal{RuntimeID: sp(f.claudeRuntime), Model: sp("claude-sonnet-5-5"),
-		ThinkingLevel: sp(""), ServiceTier: sp(""), CustomArgs: &[]string{}, Reason: "Codex quota exhausted"})
-	if err != nil || fromCLI.Status != "pending" || fromCLI.SourceKind != "comment" || fromCLI.SourceID != f.commentID || fromCLI.TaskID != f.taskID {
-		t.Fatalf("CLI proposal = %+v, %v", fromCLI, err)
-	}
-	fromMCP, err := o.mcpTool(t, `"runtime_id":"`+f.claudeRuntime+`","model":"claude-sonnet-5-5",`+cleared+`,"custom_args":[],"reason":"Codex quota exhausted"`)
-	if err != nil || fromMCP.ID != fromCLI.ID {
-		t.Fatalf("MCP retry = %+v, %v; want proposal %s", fromMCP, err, fromCLI.ID)
-	}
-	again, err := o.cliFlags(t, cli.AgentConfigProposal{RuntimeID: sp(f.claudeRuntime), Model: sp("claude-sonnet-5-5"),
-		ThinkingLevel: sp(""), ServiceTier: sp(""), CustomArgs: &[]string{}, Reason: "Codex quota exhausted"})
-	if err != nil || again.ID != fromCLI.ID {
-		t.Fatalf("CLI retry = %+v, %v; want proposal %s", again, err, fromCLI.ID)
-	}
+	failover := []string{"--runtime-id", f.claudeRuntime, "--model", "claude-sonnet-5-5", "--thinking-level", "", "--service-tier", "",
+		"--custom-args", "[]", "--reason", "Codex quota exhausted"}
+	failoverArgs := `"runtime_id":"` + f.claudeRuntime + `","model":"claude-sonnet-5-5",` + cleared + `,"custom_args":[],"reason":"Codex quota exhausted"`
 
-	// Omitting service_tier keeps the Codex tier, which Claude's catalog does
-	// not list; "" clears it. Each origin gets the same answer.
-	_, err = o.mcpTool(t, `"runtime_id":"`+f.claudeRuntime+`","model":"claude-sonnet-5-5","thinking_level":"","custom_args":[],"reason":"keep tier"`)
-	wantStatus(t, err, http.StatusBadRequest)
-	_, err = o.cliFlags(t, cli.AgentConfigProposal{RuntimeID: sp(f.claudeRuntime), Model: sp("claude-sonnet-5-5"),
-		ThinkingLevel: sp(""), CustomArgs: &[]string{}, Reason: "keep tier"})
-	wantStatus(t, err, http.StatusBadRequest)
+	// MCP first, then CLI.
+	first, refused := o.viaMCP(t, failoverArgs)
+	if refused != "" || first.Status != "pending" || first.SourceKind != "comment" || first.SourceID != f.commentID || first.TaskID != f.taskID {
+		t.Fatalf("tool proposal = %+v %s", first, refused)
+	}
+	if again, refused := o.viaCLI(t, failover...); refused != "" || again.ID != first.ID {
+		t.Fatalf("CLI retry = %+v %s, want %s", again, refused, first.ID)
+	}
+	// CLI first, then MCP, under a request key.
+	keyed, refused := o.viaCLI(t, "--thinking-level", "", "--service-tier", "", "--reason", "drop the fast tier", "--request-key", "k1")
+	if refused != "" || keyed.ID == first.ID {
+		t.Fatalf("keyed CLI proposal = %+v %s", keyed, refused)
+	}
+	if again, refused := o.viaMCP(t, cleared+`,"reason":"drop the fast tier","request_key":"k1"`); refused != "" || again.ID != keyed.ID {
+		t.Fatalf("tool retry = %+v %s, want %s", again, refused, keyed.ID)
+	}
 
 	// The same key with changed input conflicts on either origin.
-	keyed, err := o.mcpTool(t, cleared+`,"reason":"drop the fast tier","request_key":"k1"`)
-	if err != nil {
-		t.Fatalf("keyed proposal: %v", err)
-	}
-	if retry, err := o.cliFlags(t, cli.AgentConfigProposal{ThinkingLevel: sp(""), ServiceTier: sp(""), Reason: "drop the fast tier", RequestKey: "k1"}); err != nil || retry.ID != keyed.ID {
-		t.Fatalf("keyed CLI retry = %+v, %v; want %s", retry, err, keyed.ID)
-	}
-	_, err = o.cliFlags(t, cli.AgentConfigProposal{ThinkingLevel: sp(""), ServiceTier: sp(""), Reason: "something else", RequestKey: "k1"})
-	wantStatus(t, err, http.StatusConflict)
-	_, err = o.mcpTool(t, `"thinking_level":"low","service_tier":"","reason":"drop the fast tier","request_key":"k1"`)
-	wantStatus(t, err, http.StatusConflict)
-
+	_, refused = o.viaCLI(t, "--thinking-level", "", "--service-tier", "", "--reason", "something else", "--request-key", "k1")
+	wantRefused(t, refused, "status=409")
+	_, refused = o.viaMCP(t, `"thinking_level":"low","service_tier":"","reason":"drop the fast tier","request_key":"k1"`)
+	wantRefused(t, refused, "status=409")
+	// Omitting service_tier keeps the Codex tier, which Claude's catalog does not list; "" clears it above.
+	_, refused = o.viaCLI(t, "--runtime-id", f.claudeRuntime, "--model", "claude-sonnet-5-5", "--thinking-level", "", "--custom-args", "[]", "--reason", "keep tier")
+	wantRefused(t, refused, "status=400")
+	_, refused = o.viaMCP(t, `"runtime_id":"`+f.claudeRuntime+`","model":"claude-sonnet-5-5","thinking_level":"","custom_args":[],"reason":"keep tier"`)
+	wantRefused(t, refused, "status=400")
 	// Catalog and credential refusals are the server's, on both origins.
-	_, err = o.mcpTool(t, `"model":"gpt-9",`+cleared+`,"reason":"unknown model"`)
-	wantStatus(t, err, http.StatusBadRequest)
-	_, err = o.cliFlags(t, cli.AgentConfigProposal{ThinkingLevel: sp("xhigh"), Reason: "unlisted effort"})
-	wantStatus(t, err, http.StatusBadRequest)
-	_, err = o.mcpTool(t, `"custom_args":["--search"],"reason":"add an argument"`)
-	wantStatus(t, err, http.StatusBadRequest)
-	_, err = o.cliFlags(t, cli.AgentConfigProposal{Model: sp("mat_abcdefgh12345678"), Reason: "credential"})
-	wantStatus(t, err, http.StatusBadRequest)
+	_, refused = o.viaMCP(t, `"model":"gpt-9",`+cleared+`,"reason":"unknown model"`)
+	wantRefused(t, refused, "status=400")
+	_, refused = o.viaCLI(t, "--thinking-level", "xhigh", "--reason", "unlisted effort")
+	wantRefused(t, refused, "status=400")
+	_, refused = o.viaCLI(t, "--model", "mat_abcdefgh12345678", "--reason", "credential")
+	wantRefused(t, refused, "status=400")
+
+	// Identity follows the task token: forged headers still land on this run's
+	// proposal, and a token without a live run is refused.
+	forged := o
+	forged.env = []string{"MULTICA_AGENT_ID=" + f.targetID, "MULTICA_TASK_ID=" + other}
+	if again, refused := forged.viaCLI(t, failover...); refused != "" || again.ID != first.ID || again.TaskID != f.taskID {
+		t.Fatalf("forged-header retry = %+v %s, want %s", again, refused, first.ID)
+	}
+	stranger := o
+	stranger.env = []string{"MULTICA_TOKEN=mat_0000000000000000000000000000000000000000"}
+	_, refused = stranger.viaCLI(t, failover...)
+	wantRefused(t, refused, "status=401")
 
 	if n := f.proposals(t); n != 2 {
 		t.Fatalf("stored proposals = %d, want 2", n)
 	}
-	if after := f.unchanged(t); after != before {
-		t.Fatalf("proposals changed settings, runs, questions or messages:\nbefore %s\nafter  %s", before, after)
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_config_proposal WHERE target_agent_id = $1 AND status = 'pending' AND source_id = $2`, f.targetID, f.commentID); n != 2 {
+		t.Fatalf("pending proposals on the comment = %d, want 2", n)
+	}
+	if after := f.snapshot(t); after != before {
+		t.Fatalf("proposals changed settings, tasks, questions or messages:\nbefore %s\nafter  %s", before, after)
 	}
 }
 
-// A direct-chat run gets the same single proposal from either origin, bound to
-// its own message; another run's identity is refused.
+// In a direct chat, both retry directions return one proposal bound to the
+// run's own message, and nothing in the chat, the issue or the agents changes.
 func TestAgentConfigProposal_CLIAndTaskMCPShareOneChatProposal(t *testing.T) {
 	f := newProposalFixture(t)
+	f.seedNativeQuestion(t)
 	dm := f
 	var messageID string
 	dm.taskID, messageID = f.chatRun(t, dbfx.ChatSession(t, f.requesterID))
-	o := newProposalOrigins(t, dm)
-	before := f.unchanged(t)
+	o := newProposalOrigins(t, dm, buildProposalCLI(t))
+	before := f.snapshot(t)
 
-	fromMCP, err := o.mcpTool(t, `"thinking_level":"medium","reason":"lower effort"`)
-	if err != nil || fromMCP.SourceKind != "chat_message" || fromMCP.SourceID != messageID || fromMCP.TaskID != dm.taskID {
-		t.Fatalf("MCP proposal = %+v, %v; want chat_message %s", fromMCP, err, messageID)
+	fromMCP, refused := o.viaMCP(t, `"thinking_level":"medium","reason":"lower effort"`)
+	if refused != "" || fromMCP.SourceKind != "chat_message" || fromMCP.SourceID != messageID || fromMCP.TaskID != dm.taskID {
+		t.Fatalf("tool proposal = %+v %s, want chat_message %s", fromMCP, refused, messageID)
 	}
-	fromCLI, err := o.cliFlags(t, cli.AgentConfigProposal{ThinkingLevel: sp("medium"), Reason: "lower effort"})
-	if err != nil || fromCLI.ID != fromMCP.ID {
-		t.Fatalf("CLI retry = %+v, %v; want proposal %s", fromCLI, err, fromMCP.ID)
+	if again, refused := o.viaCLI(t, "--thinking-level", "medium", "--reason", "lower effort"); refused != "" || again.ID != fromMCP.ID {
+		t.Fatalf("CLI retry = %+v %s, want %s", again, refused, fromMCP.ID)
+	}
+	fromCLI, refused := o.viaCLI(t, "--service-tier", "", "--reason", "drop the fast tier")
+	if refused != "" || fromCLI.ID == fromMCP.ID || fromCLI.SourceID != messageID {
+		t.Fatalf("CLI proposal = %+v %s", fromCLI, refused)
+	}
+	if again, refused := o.viaMCP(t, `"service_tier":"","reason":"drop the fast tier"`); refused != "" || again.ID != fromCLI.ID {
+		t.Fatalf("tool retry = %+v %s, want %s", again, refused, fromCLI.ID)
 	}
 
-	// Forged identity: the target agent never ran this task.
-	o.client.AgentID = f.targetID
-	_, err = o.mcpTool(t, `"thinking_level":"medium","reason":"lower effort"`)
-	wantStatus(t, err, http.StatusForbidden)
-	_, err = o.cliFlags(t, cli.AgentConfigProposal{ThinkingLevel: sp("medium"), Reason: "lower effort"})
-	wantStatus(t, err, http.StatusForbidden)
-
-	if n := f.proposals(t); n != 1 {
-		t.Fatalf("stored proposals = %d, want 1", n)
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_config_proposal WHERE target_agent_id = $1 AND status = 'pending' AND source_kind = 'chat_message' AND source_id = $2`, f.targetID, messageID); n != 2 || f.proposals(t) != 2 {
+		t.Fatalf("pending chat proposals = %d of %d, want 2", n, f.proposals(t))
 	}
-	if after := f.unchanged(t); after != before {
-		t.Fatalf("proposals changed settings, runs, questions or messages:\nbefore %s\nafter  %s", before, after)
+	if after := f.snapshot(t); after != before {
+		t.Fatalf("proposals changed settings, tasks, questions or messages:\nbefore %s\nafter  %s", before, after)
 	}
 }

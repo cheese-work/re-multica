@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/google/uuid"
@@ -39,30 +40,50 @@ func ProposeAgentUpdate(ctx context.Context, c *APIClient, agentID string, p Age
 	return out, nil
 }
 
+// proposalArgKeys are the exact argument names propose_agent_update takes.
+var proposalArgKeys = map[string]bool{"agent_id": true, "runtime_id": true, "model": true, "thinking_level": true,
+	"service_tier": true, "custom_args": true, "reason": true, "request_key": true}
+
 // ParseAgentConfigProposalArgs reads propose_agent_update tool arguments:
-// agent_id plus the proposal fields. Unknown fields and null values are
-// refused, since a null would otherwise read as "keep the current value".
+// agent_id plus the proposal fields, each spelled exactly and set at most once.
+// A null is refused, since it would otherwise read as "keep the current value".
+// Errors are fixed text and never echo an argument name or value.
 func ParseAgentConfigProposalArgs(raw json.RawMessage) (string, AgentConfigProposal, error) {
 	var p AgentConfigProposal
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return "", p, errors.New("arguments must be a JSON object")
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return "", p, errors.New("arguments must be one JSON object")
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, _ := tok.(string)
+		var value json.RawMessage
+		switch {
+		case err != nil || dec.Decode(&value) != nil:
+			return "", p, errors.New("arguments must be one JSON object")
+		case !proposalArgKeys[key]:
+			return "", p, errors.New("unknown argument; use agent_id, runtime_id, model, thinking_level, service_tier, custom_args, reason or request_key, spelled exactly")
+		case fields[key] != nil:
+			return "", p, fmt.Errorf("%s is set more than once", key)
+		case bytes.Equal(bytes.TrimSpace(value), []byte("null")):
+			return "", p, fmt.Errorf("%s must not be null; omit it to keep the current value", key)
+		}
+		fields[key] = value
+	}
+	if _, err := dec.Token(); err != nil {
+		return "", p, errors.New("arguments must be one JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", p, errors.New("arguments must be one JSON object")
 	}
 	var agentID string
 	if err := json.Unmarshal(fields["agent_id"], &agentID); err != nil || strings.TrimSpace(agentID) == "" {
 		return "", p, errors.New("agent_id is required")
 	}
-	delete(fields, "agent_id")
-	for name, value := range fields {
-		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return "", p, fmt.Errorf("%s must not be null; omit it to keep the current value", name)
-		}
-	}
-	rest, _ := json.Marshal(fields)
-	dec := json.NewDecoder(bytes.NewReader(rest))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
-		return "", p, fmt.Errorf("invalid arguments: %v", err)
+	normalized, _ := json.Marshal(fields)
+	if err := json.Unmarshal(normalized, &p); err != nil {
+		return "", p, errors.New("arguments have the wrong type; text fields take strings and custom_args a list of strings")
 	}
 	return agentID, p, nil
 }

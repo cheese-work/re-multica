@@ -33,7 +33,7 @@ func startProposalMCP(t *testing.T, task Task, status int, reply string) (string
 	var logs bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	config, set, err := startTaskAgentProposalMCP(ctx, task, api.URL, slog.New(slog.NewTextHandler(&logs, nil)))
+	config, set, err := StartTaskAgentProposalMCP(ctx, task, api.URL, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil || set == nil {
 		t.Fatalf("start: set=%v err=%v", set, err)
 	}
@@ -156,7 +156,7 @@ func TestProposeAgentUpdateToolIsBoundToTheRun(t *testing.T) {
 	for _, token := range []string{"", "mdt_daemon_token", "mul_personal_token"} {
 		task := proposalTask()
 		task.AuthToken = token
-		if config, set, err := startTaskAgentProposalMCP(context.Background(), task, "http://127.0.0.1:1", nil); err == nil || set != nil || config != nil {
+		if config, set, err := StartTaskAgentProposalMCP(context.Background(), task, "http://127.0.0.1:1", nil); err == nil || set != nil || config != nil {
 			t.Fatalf("token %q: started a tool server", token)
 		}
 	}

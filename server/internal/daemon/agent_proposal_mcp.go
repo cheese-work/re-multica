@@ -29,9 +29,10 @@ var proposeAgentUpdateSchema = json.RawMessage(`{"type":"object","additionalProp
 "reason":{"type":"string","description":"Why the change is needed, at most 500 characters, no credentials."},
 "request_key":{"type":"string","description":"Idempotency key; defaults to a digest of the proposal."}}}`)
 
-// startTaskAgentProposalMCP serves propose_agent_update for one task. It
-// refuses to start without the run's task-scoped token.
-func startTaskAgentProposalMCP(lifetimeCtx context.Context, task Task, serverURL string, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
+// StartTaskAgentProposalMCP serves propose_agent_update for one task. It
+// refuses to start without the run's task-scoped token. Exported so the handler
+// tests can drive the real tool against the real endpoint.
+func StartTaskAgentProposalMCP(lifetimeCtx context.Context, task Task, serverURL string, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
 	token, err := taskScopedAuthToken(task)
 	if err != nil {
 		return nil, nil, err
