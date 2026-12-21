@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -344,5 +345,104 @@ func TestEnvironmentHandlersRequireATaskCredential(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s with an unknown credential = %d", path, rec.Code)
 		}
+	}
+}
+
+func TestEnvironmentReportRewritesLoopbackURLsToThePublicHost(t *testing.T) {
+	reporter := &recordingEnvironmentReporter{}
+	s := newEnvironmentService(Config{WorkspacesRoot: t.TempDir(), EnvPublicHost: "devbox.example.ts.net"}, reporter, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	other := detectedEnv("task-a", "detected:other")
+	other.URL = "http://staging.example.com:8080"
+	s.detected = []localenv.Environment{detectedEnv("task-a", "detected:aaa"), other}
+	s.report(context.Background(), time.Now())
+	calls := reporter.take()
+	if len(calls) != 1 || len(calls[0].envs) != 2 {
+		t.Fatalf("reported = %+v", calls)
+	}
+	urls := map[string]string{}
+	for _, env := range calls[0].envs {
+		urls[env.Key] = env.URL
+	}
+	if urls["detected:aaa"] != "http://devbox.example.ts.net:5173" || urls["detected:other"] != "http://staging.example.com:8080" {
+		t.Fatalf("reported URLs = %v", urls)
+	}
+	// The local record keeps the loopback URL the CLI prints on this machine.
+	if s.detected[0].URL != "http://localhost:5173" {
+		t.Fatalf("local detected URL changed to %q", s.detected[0].URL)
+	}
+}
+
+func TestEnvironmentReportKeepsLocalhostWithoutAPublicHost(t *testing.T) {
+	s, reporter := newTestEnvironmentService(t)
+	s.detected = []localenv.Environment{detectedEnv("task-a", "detected:aaa")}
+	s.report(context.Background(), time.Now())
+	if calls := reporter.take(); len(calls) != 1 || calls[0].envs[0].URL != "http://localhost:5173" {
+		t.Fatalf("reported = %+v, want the localhost URL unchanged", calls)
+	}
+	if s.bridge != nil {
+		t.Fatal("a bridge was set up with no public host")
+	}
+}
+
+func TestEnvironmentBridgePortsAreOwnedRunningLoopbackURLs(t *testing.T) {
+	envs := []localenv.Environment{
+		{Key: "config:web", URL: "http://localhost:41000", State: localenv.StateRunning},
+		// The declared URL names a port another process owns: never bridged.
+		{Key: "config:api", URL: "http://127.0.0.1:32785/app", State: localenv.StateRunning},
+		{Key: "detected:a", URL: "http://localhost:5173", State: localenv.StateRunning},
+		{Key: "config:starting", URL: "http://localhost:41010", State: localenv.StateStarting},
+		{Key: "config:stopped", URL: "http://localhost:41020", State: localenv.StateStopped},
+		{Key: "config:remote", URL: "http://staging.example.com:8080", State: localenv.StateRunning},
+		{Key: "config:noport", URL: "http://localhost", State: localenv.StateRunning},
+		{Key: "detected:gone", URL: "http://localhost:3000", State: localenv.StateRunning},
+	}
+	owned := map[localenv.Owned]bool{
+		{Key: "config:web", Port: 41000}: true, {Key: "config:api", Port: 41030}: true, {Key: "detected:a", Port: 5173}: true,
+		{Key: "config:starting", Port: 41010}: true, {Key: "config:stopped", Port: 41020}: true, {Key: "config:remote", Port: 8080}: true,
+	}
+	got := bridgePorts(envs, owned)
+	if fmt.Sprint(got) != "[41000 5173]" {
+		t.Fatalf("bridgePorts = %v, want [41000 5173]", got)
+	}
+}
+
+func TestEnvironmentPublicAccessFromTailscale(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	origStatus, origLocal := tailscaleStatus, localAddress
+	t.Cleanup(func() { tailscaleStatus, localAddress = origStatus, origLocal })
+	running := func(context.Context) ([]byte, error) {
+		return []byte(`{"BackendState":"Running","Self":{"DNSName":"devbox.example.ts.net.","TailscaleIPs":["100.101.102.103"]}}`), nil
+	}
+	local := func(ip net.IP) bool { return ip.String() == "100.101.102.103" }
+	tailscaleStatus, localAddress = running, local
+
+	// Off: a numeric tailnet host only rewrites URLs; no bridge without the opt-in.
+	if host, bridge := environmentPublicAccess(Config{EnvPublicHost: "100.101.102.103"}, logger); host != "100.101.102.103" || bridge != nil {
+		t.Fatalf("tailscale off = %q, bridge %v; want the host and no bridge", host, bridge)
+	}
+	host, bridge := environmentPublicAccess(Config{EnvTailscale: true}, logger)
+	if host != "devbox.example.ts.net" || bridge == nil {
+		t.Fatalf("tailscale = %q, bridge %v; want its MagicDNS name and a bridge", host, bridge)
+	}
+	bridge.Close()
+	host, bridge = environmentPublicAccess(Config{EnvTailscale: true, EnvPublicHost: "env.example.com"}, logger)
+	if host != "env.example.com" || bridge == nil {
+		t.Fatalf("running with override = %q, bridge %v; want the override and a bridge", host, bridge)
+	}
+	bridge.Close()
+
+	// The reported address is not on this machine: no bridge.
+	localAddress = func(net.IP) bool { return false }
+	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "" || bridge != nil {
+		t.Fatalf("address not local = %q, bridge %v; want off", host, bridge)
+	}
+	// Tailscale unavailable: no bridge, and no host unless one was given.
+	localAddress = local
+	tailscaleStatus = func(context.Context) ([]byte, error) { return nil, errors.New("not installed") }
+	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "" || bridge != nil {
+		t.Fatalf("tailscale down = %q, bridge %v; want off", host, bridge)
+	}
+	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true, EnvPublicHost: "env.example.com"}, logger); host != "env.example.com" || bridge != nil {
+		t.Fatalf("tailscale down with override = %q, bridge %v", host, bridge)
 	}
 }

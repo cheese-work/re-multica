@@ -237,7 +237,7 @@ AI 代理會先弄清專案怎麼啟動，用 `MULTICA_PORT` 寫好埠，啟動�
 ## 已知限制 [#limitations]
 
 - **只支援 macOS 和 Linux。** 在 Windows 上不會識別服務，`multica env start` 會提示暫不支援。
-- **localhost 位址只能在執行它的機器上開啟。** 環境執行在另一台機器上（例如建置機或同事的電腦）時，側欄會註明；請在那台機器上開啟，或者自己轉發埠。
+- **localhost 位址只能在執行它的機器上開啟。** 環境執行在另一台機器上（例如建置機或同事的電腦）時，側欄會註明；請在那台機器上開啟，或者自己轉發埠。也可以在那台機器的 daemon 上設定 `MULTICA_ENV_TAILSCALE=true`（或 `MULTICA_ENV_PUBLIC_HOST`），讓側欄改為連到它的 tailnet 名稱；見 [Daemon 設定](/environment-variables#守護程序配置)。
 - **systemd 下重新啟動守護程序。** 在 Linux 上開啟了[開機自啟](/daemon-runtimes#autostart)時，重新啟動或更新守護程序會同時停止它託管的宣告式環境，之後需要重新啟動。
 - **一個環境只在一台機器上。** 環境執行在啟動它的那次執行所在的機器上，不會隨任務遷移。
 

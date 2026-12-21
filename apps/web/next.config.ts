@@ -44,6 +44,9 @@ const nextConfig: NextConfig = {
   // lives in the root AGENTS.md.
   agentRules: false,
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ee"],
+  outputFileTracingIncludes: {
+    "/changelog": ["./.fork-changelog/entries.json"],
+  },
   experimental: {
     // Workspace pages are client components over TanStack Query, so a route's
     // RSC payload is the same on every visit. Reusing a visited or prefetched

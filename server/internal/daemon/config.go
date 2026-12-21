@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -149,6 +150,8 @@ type Config struct {
 	Profile                        string                // profile name (empty = default)
 	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot                 string                // base path for execution envs (default: ~/multica_workspaces)
+	EnvPublicHost                  string                // MULTICA_ENV_PUBLIC_HOST: host other machines reach environments at; loopback URLs are reported with it (default: off)
+	EnvTailscale                   bool                  // MULTICA_ENV_TAILSCALE: take the public host from Tailscale and bridge loopback-only servers onto the tailnet address (default: off)
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
@@ -682,6 +685,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	}
 	repoCachePartialClone := boolFromEnv("MULTICA_REPO_PARTIAL_CLONE", DefaultRepoCachePartialClone)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
+	envPublicHost, err := localenv.ParsePublicHost(os.Getenv("MULTICA_ENV_PUBLIC_HOST"))
+	if err != nil {
+		return Config{}, fmt.Errorf("MULTICA_ENV_PUBLIC_HOST: %w", err)
+	}
+	envTailscale := boolFromEnv("MULTICA_ENV_TAILSCALE", false)
 
 	// Auto-update config: default -> env override -> CLI override.
 	//
@@ -732,6 +740,8 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		Profile:                         profile,
 		Agents:                          agents,
 		WorkspacesRoot:                  workspacesRoot,
+		EnvPublicHost:                   envPublicHost,
+		EnvTailscale:                    envTailscale,
 		GCEnabled:                       gcEnabled,
 		GCInterval:                      gcInterval,
 		GCTTL:                           gcTTL,
