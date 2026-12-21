@@ -241,9 +241,7 @@ func (c *Client) SetToken(token string) {
 }
 
 // BaseURL returns the server URL this client talks to.
-func (c *Client) BaseURL() string {
-	return c.baseURL
-}
+func (c *Client) BaseURL() string { return c.baseURL }
 
 // Token returns the current auth token.
 func (c *Client) Token() string {

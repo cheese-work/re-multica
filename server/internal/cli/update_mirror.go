@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,15 +19,13 @@ import (
 	"github.com/multica-ai/multica/server/internal/selfexec"
 )
 
-// Server mirror update source: install the build the server pins, verified by
-// SHA-256, with the daemon token. Redirects are refused and no public release
-// host is consulted, so a mirror failure fails the update.
+// Server mirror update source: the pinned build, daemon token, SHA-256 and a
+// --version probe before activation. No redirect, no public release fallback.
 
 const (
-	mirrorManifestPath     = "/api/daemon/releases/manifest"
-	mirrorAssetPathPrefix  = "/api/daemon/releases/assets/"
-	maxMirrorManifestBytes = 64 << 10
-	maxMirrorArchiveBytes  = 512 << 20
+	mirrorManifestPath    = "/api/daemon/releases/manifest"
+	mirrorAssetPathPrefix = "/api/daemon/releases/assets/"
+	maxMirrorArchiveBytes = 512 << 20
 )
 
 var (
@@ -51,12 +50,11 @@ type MirrorManifest struct {
 // resolveUpdateExecutable returns the binary to replace; a variable for tests.
 var resolveUpdateExecutable = func() (string, error) {
 	exePath, err := selfexec.Resolve()
+	if err == nil {
+		exePath, err = filepath.EvalSymlinks(exePath)
+	}
 	if err != nil {
 		return "", fmt.Errorf("resolve executable path: %w", err)
-	}
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return "", fmt.Errorf("resolve symlink: %w", err)
 	}
 	return exePath, nil
 }
@@ -68,16 +66,10 @@ func parseMirrorVersion(v string) (base [3]int, stamp string, ok bool) {
 		return base, "", false
 	}
 	for i := range base {
-		n, err := strconv.Atoi(m[i+1])
-		if err != nil {
-			return base, "", false
-		}
-		base[i] = n
+		base[i], _ = strconv.Atoi(m[i+1]) // digits only; the pattern bounds them
 	}
-	if m[4] != "" {
-		if _, err := time.Parse("20060102-1504", m[4]); err != nil {
-			return base, "", false
-		}
+	if _, err := time.Parse("20060102-1504", m[4]); m[4] != "" && err != nil {
+		return base, "", false
 	}
 	return base, m[4], true
 }
@@ -88,16 +80,12 @@ func IsMirrorVersion(v string) bool {
 	return ok && stamp != ""
 }
 
-// IsNewerMirrorVersion reports whether the stamped build latest is newer than
-// current, which may be stamped or a plain release. A stamp on the same base
-// is newer than the plain release it was built from.
+// IsNewerMirrorVersion: stamped latest vs stamped or plain current; a stamp
+// outranks the plain release with the same base.
 func IsNewerMirrorVersion(latest, current string) bool {
-	lb, ls, ok := parseMirrorVersion(latest)
-	if !ok || ls == "" {
-		return false
-	}
-	cb, cs, ok := parseMirrorVersion(current)
-	if !ok {
+	lb, ls, okL := parseMirrorVersion(latest)
+	cb, cs, okC := parseMirrorVersion(current)
+	if !okL || !okC || ls == "" {
 		return false
 	}
 	for i := range lb {
@@ -108,7 +96,10 @@ func IsNewerMirrorVersion(latest, current string) bool {
 	return ls > cs
 }
 
-func mirrorGet(ctx context.Context, client *http.Client, serverURL, token, path string, limit int64) ([]byte, error) {
+func mirrorGet(ctx context.Context, timeout time.Duration, serverURL, token, path string, limit int64) ([]byte, error) {
+	client := &http.Client{Timeout: timeout, Transport: DefaultTransport(), CheckRedirect: func(*http.Request, []*http.Request) error {
+		return errors.New("daemon release mirror redirected; refusing to follow")
+	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(serverURL, "/")+path, nil)
 	if err != nil {
 		return nil, err
@@ -123,35 +114,18 @@ func mirrorGet(ctx context.Context, client *http.Client, serverURL, token, path 
 		return nil, fmt.Errorf("daemon release mirror returned %d for %s", resp.StatusCode, path)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(body)) > limit {
+	if err == nil && int64(len(body)) > limit {
 		return nil, fmt.Errorf("daemon release mirror response for %s exceeds %d bytes", path, limit)
 	}
-	return body, nil
-}
-
-func newMirrorClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: DefaultTransport(),
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return errors.New("daemon release mirror redirected; refusing to follow")
-		},
-	}
+	return body, err
 }
 
 // FetchMirrorManifest reads and validates the server's pinned release.
 func FetchMirrorManifest(ctx context.Context, serverURL, token string) (*MirrorManifest, error) {
-	return fetchMirrorManifest(ctx, newMirrorClient(30*time.Second), serverURL, token)
-}
-
-func fetchMirrorManifest(ctx context.Context, client *http.Client, serverURL, token string) (*MirrorManifest, error) {
 	if strings.TrimSpace(serverURL) == "" || token == "" {
 		return nil, errors.New("daemon release mirror needs the server URL and a daemon token")
 	}
-	raw, err := mirrorGet(ctx, client, serverURL, token, mirrorManifestPath, maxMirrorManifestBytes)
+	raw, err := mirrorGet(ctx, 30*time.Second, serverURL, token, mirrorManifestPath, 64<<10)
 	if err != nil {
 		return nil, err
 	}
@@ -178,13 +152,16 @@ func fetchMirrorManifest(ctx context.Context, client *http.Client, serverURL, to
 // UpdateViaMirror installs the mirror's build for this platform. A non-empty
 // targetVersion must equal the pinned version.
 func UpdateViaMirror(ctx context.Context, serverURL, token, targetVersion string, timeout time.Duration) (string, error) {
-	client := newMirrorClient(updateDownloadTimeoutOrDefault(timeout))
-	m, err := fetchMirrorManifest(ctx, client, serverURL, token)
+	want := strings.TrimPrefix(targetVersion, "v")
+	if targetVersion != "" && (want != strings.TrimSpace(want) || !IsMirrorVersion(want)) {
+		return "", fmt.Errorf("target version %q is not a stamped build", targetVersion)
+	}
+	m, err := FetchMirrorManifest(ctx, serverURL, token)
 	if err != nil {
 		return "", err
 	}
-	if t := strings.TrimPrefix(strings.TrimSpace(targetVersion), "v"); t != "" && t != m.Version {
-		return "", fmt.Errorf("daemon release mirror pins %s, not the requested %s", m.Version, t)
+	if want != "" && want != m.Version {
+		return "", fmt.Errorf("daemon release mirror pins %s, not the requested %s", m.Version, want)
 	}
 	var asset *MirrorAsset
 	for i := range m.Assets {
@@ -195,7 +172,7 @@ func UpdateViaMirror(ctx context.Context, serverURL, token, targetVersion string
 	if asset == nil {
 		return "", fmt.Errorf("daemon release mirror pins no build for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
-	archive, err := mirrorGet(ctx, client, serverURL, token, asset.URL, maxMirrorArchiveBytes)
+	archive, err := mirrorGet(ctx, updateDownloadTimeoutOrDefault(timeout), serverURL, token, asset.URL, maxMirrorArchiveBytes)
 	if err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
@@ -206,5 +183,22 @@ func UpdateViaMirror(ctx context.Context, serverURL, token, targetVersion string
 	if err != nil {
 		return "", err
 	}
-	return installReleaseArchive(exePath, asset.Name, archive)
+	return installReleaseArchive(exePath, asset.Name, archive, probeMirrorBuild(m.Version))
+}
+
+// probeMirrorBuild runs the staged binary's --version with an empty
+// environment and a 10s limit, and requires it to report the pinned version.
+func probeMirrorBuild(version string) func(string) error {
+	return func(path string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, path, "--version")
+		cmd.Env, cmd.WaitDelay = []string{}, 2*time.Second
+		out, err := cmd.Output()
+		line, _, _ := strings.Cut(string(out), "\n")
+		if f := strings.Fields(line); err != nil || len(f) < 2 || f[0] != "multica" || strings.TrimPrefix(f[1], "v") != version {
+			return fmt.Errorf("staged build failed its --version probe (err %v, reported %q), want %s", err, strings.TrimSpace(line), version)
+		}
+		return nil
+	}
 }

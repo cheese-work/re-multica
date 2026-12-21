@@ -5883,11 +5883,7 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 func (d *Daemon) runUpdate(targetVersion string) (string, error) {
 	if d.updatesFromMirror() {
 		d.logger.Info("updating CLI from the server release mirror...", "target_version", targetVersion)
-		out, err := updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
-		if err != nil {
-			return out, fmt.Errorf("mirror update failed: %w", err)
-		}
-		return out, nil
+		return updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
 	}
 	if cli.IsBrewInstall() {
 		d.logger.Info("updating CLI via Homebrew...")

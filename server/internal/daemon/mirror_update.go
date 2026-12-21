@@ -19,12 +19,10 @@ var (
 
 // parseUpdateSource reads MULTICA_DAEMON_UPDATE_SOURCE; unknown values fail.
 func parseUpdateSource(raw string) (string, error) {
-	switch v := strings.ToLower(strings.TrimSpace(raw)); v {
-	case "", UpdateSourceServer:
+	if v := strings.ToLower(strings.TrimSpace(raw)); v == "" || v == UpdateSourceServer {
 		return v, nil
-	default:
-		return "", fmt.Errorf("MULTICA_DAEMON_UPDATE_SOURCE must be empty or %q (got %q)", UpdateSourceServer, raw)
 	}
+	return "", fmt.Errorf("MULTICA_DAEMON_UPDATE_SOURCE must be empty or %q (got %q)", UpdateSourceServer, raw)
 }
 
 func (d *Daemon) updatesFromMirror() bool { return d.cfg.UpdateSource == UpdateSourceServer }

@@ -442,12 +442,12 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 		// the daemon log.
 		return "", fmt.Errorf("verify download: %w", err)
 	}
-	return installReleaseArchive(exePath, assetName, archiveData)
+	return installReleaseArchive(exePath, assetName, archiveData, nil)
 }
 
-// installReleaseArchive extracts the multica binary from a verified release
-// archive and atomically replaces exePath with it.
-func installReleaseArchive(exePath, assetName string, archiveData []byte) (string, error) {
+// installReleaseArchive extracts the binary from a verified archive, runs probe
+// (if set) on the staged copy, then atomically replaces exePath with it.
+func installReleaseArchive(exePath, assetName string, archiveData []byte, probe func(string) error) (string, error) {
 	binaryName := "multica"
 	if runtime.GOOS == "windows" {
 		binaryName = "multica.exe"
@@ -487,6 +487,13 @@ func installReleaseArchive(exePath, assetName string, archiveData []byte) (strin
 	if err := os.Chmod(tmpPath, info.Mode()); err != nil {
 		os.Remove(tmpPath)
 		return "", fmt.Errorf("chmod temp file: %w", err)
+	}
+
+	if probe != nil {
+		if err := probe(tmpPath); err != nil {
+			os.Remove(tmpPath)
+			return "", fmt.Errorf("probe staged binary: %w", err)
+		}
 	}
 
 	// Replace the original binary. On Windows this moves the running executable

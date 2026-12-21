@@ -58,12 +58,21 @@ export MULTICA_DAEMON_UPDATE_SOURCE=server
 export MULTICA_DAEMON_AUTO_UPDATE=true
 ```
 
-With `server`, the auto-update check and updates started from the Runtimes page
-read `/api/daemon/releases/manifest` with the daemon token. They install the
-pinned build only after its archive matches the pinned SHA-256. Redirects are
-refused, and Homebrew and public releases are never used. If the mirror is
-unavailable, the update fails and the daemon keeps its current binary.
-`multica update` run by hand still uses the public release path.
+With `server`, the auto-update check reads `/api/daemon/releases/manifest` with
+the daemon token. It installs the pinned build only after the archive matches
+the pinned SHA-256 and the staged binary's `--version` reports the pinned
+version. Redirects are refused, and Homebrew and public releases are never used.
+If the mirror is unavailable or a check fails, the update fails and the daemon
+keeps its current binary.
+
+Limitations:
+
+- An update started from the Runtimes page requests a public release version.
+  The mirror path accepts only the exact pinned stamped version, so it refuses
+  that request.
+- `multica update` run by hand still uses the public release path.
+- There is no automatic restore of the previous binary yet if the restarted
+  daemon fails to reconnect. Enable this only on daemons you can repair by hand.
 
 ## Quick Start
 
