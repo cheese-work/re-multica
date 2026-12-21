@@ -39,9 +39,7 @@ type rule struct {
 	contains []string // a path token containing one of these
 	paths    []string // exact path, or a directory prefix ending in "/"
 	names    *regexp.Regexp
-	// a token starting with a guarded prefix hits unless the path also has
-	// one of the unless tokens.
-	guarded, unless []string
+	match    func(tokens []string) bool
 }
 
 // rules is the central Tier 2 rule set. Any match makes the PR Tier 2.
@@ -53,10 +51,8 @@ var rules = []rule{
 			"crypto", "cipher", "security", "permission", "permissions", "session", "sessions", "signing"},
 		prefixes: []string{"authenticat", "authoriz", "encrypt", "decrypt"},
 		contains: []string{"secret", "credential", "password", "passwd", "keystore", "keychain", "oauth", "oidc", "jwt"},
-		// Access, task and API tokens are credentials; design tokens are not.
-		guarded: []string{"token"},
-		unless:  []string{"ui", "design", "style", "styles", "css", "theme", "appearance", "radius", "visual", "markdown", "chart", "charts"},
-		names:   regexp.MustCompile(`^(\.env(\..*)?|codeowners|androidmanifest\.xml|network_security_config\.xml|google-services\.json|googleservice-info\.plist|info\.plist|gradle-wrapper\.(properties|jar)|gradlew(\.bat)?)$`)},
+		match:    credentialToken,
+		names:    regexp.MustCompile(`^(\.env(\..*)?|codeowners|androidmanifest\.xml|network_security_config\.xml|google-services\.json|googleservice-info\.plist|info\.plist|gradle-wrapper\.(properties|jar)|gradlew(\.bat)?)$`)},
 	{id: "t2-billing", tokens: []string{"billing", "bill", "payment", "payments", "pay", "payout", "purchase",
 		"purchases", "subscription", "subscriptions", "invoice", "invoices", "checkout", "stripe", "iap", "money",
 		"wallet", "refund"}},
@@ -143,10 +139,39 @@ func (r rule) hits(path string) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(tokens, func(t string) bool {
-		return slices.ContainsFunc(r.guarded, func(x string) bool { return strings.HasPrefix(t, x) })
-	}) &&
-		!slices.ContainsFunc(tokens, func(t string) bool { return slices.Contains(r.unless, t) })
+	return r.match != nil && r.match(tokens)
+}
+
+var (
+	// credentialQualifiers name a token as a credential: "access token",
+	// "TaskToken", "refreshtoken".
+	credentialQualifiers = []string{"access", "refresh", "bearer", "auth", "api", "task", "daemon", "personal",
+		"session", "id", "csrf", "xsrf", "plugin", "binding", "repo", "pat", "service", "agent", "runtime",
+		"invite", "reset", "verification", "device", "push", "client", "user", "installation", "mcp"}
+	// credentialSuffixes follow "token" in one word: "tokenrefresh".
+	credentialSuffixes = []string{"refresh", "renewal", "rotation", "cache", "store", "exchange", "revoke",
+		"issuer", "verifier", "validator", "provider", "source"}
+	// designContexts let a bare singular "token" be a design token.
+	designContexts = []string{"design", "ds", "theme", "style", "styles", "css", "color", "colors", "radius",
+		"spacing", "typography", "motion", "visual", "elevation", "shape"}
+)
+
+// credentialToken reports a credential token. An explicit credential name
+// always wins. Otherwise a bare "token" is a credential unless the path is a
+// design context, and plural "tokens" is a design or usage token.
+func credentialToken(tokens []string) bool {
+	for i, t := range tokens {
+		for _, q := range credentialQualifiers {
+			if t == q+"token" || t == q+"tokens" ||
+				((t == "token" || t == "tokens") && i > 0 && tokens[i-1] == q) {
+				return true
+			}
+		}
+		if rest, ok := strings.CutPrefix(t, "token"); ok && slices.Contains(credentialSuffixes, rest) {
+			return true
+		}
+	}
+	return slices.Contains(tokens, "token") && !slices.ContainsFunc(tokens, func(t string) bool { return slices.Contains(designContexts, t) })
 }
 
 // pathTokens returns each intact path segment, then its camelCase, acronym and
