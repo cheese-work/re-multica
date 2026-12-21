@@ -1,0 +1,36 @@
+/* RC-84 v1.0 approved tokens (Option A). Values Doop injected into the reviewed frames;
+   source canvas JQmO0HcJLF, frame N-AZVuRyFm. Generated, do not hand-edit. */
+:root {
+  --paper: #ffffff;
+  --ink: #101014;
+  --muted: #61616f;
+  --line: #e5e5ec;
+  --soft: #f8f8fa;
+  --selected: #eeeef1;
+  --accent: #2457b5;
+  --good: #136849;
+  --mint: #eaf8f2;
+  --amber: #864d12;
+  --sand: #fff5e5;
+  --red: #ac2733;
+  --rose: #fff1f2;
+  --selfBg: #ffe787;
+  --selfInk: #282110;
+  --nightBg: #eab532;
+  --nightInk: #161107;
+  --small: 6px;
+  --round: 10px;
+  --xsGap: 4px;
+  --gap: 8px;
+  --pad: 12px;
+  --block: 16px;
+  --gutter: 24px;
+  --hit: 44px;
+  --ui: Inter, sans-serif;
+  --mono: Geist Mono, monospace;
+  --sm: 12px;
+  --body: 13px;
+  --md: 14px;
+  --title: 16px;
+  --display: 21px;
+}
