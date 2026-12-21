@@ -18,9 +18,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 const (
@@ -55,6 +57,7 @@ type fakeReviewGitHub struct {
 	failStatus  int  // the next failStatus status posts answer 503
 	posted      []postedReviewStatus
 	statusPosts atomic.Int32
+	calls       atomic.Int32 // every request, token mints included
 }
 
 func (g *fakeReviewGitHub) set(f func(g *fakeReviewGitHub)) {
@@ -151,7 +154,10 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		w.WriteHeader(http.StatusCreated)
 		write(w, map[string]string{"state": body["state"]})
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.calls.Add(1)
+		mux.ServeHTTP(w, r)
+	})
 }
 
 type agentReviewFixture struct {
@@ -164,13 +170,14 @@ type agentReviewFixture struct {
 	authorID, authorTaskID      string
 }
 
-// newAgentReviewFixture links a Tier 0-1 PR to an issue on which a Claude
-// agent ran and authored its commit, and starts a reviewer run on that issue.
+// newAgentReviewFixture enables agent review, links a Tier 0-1 PR to an issue on which
+// a Claude agent ran and authored its commit, and starts a reviewer run on that issue.
 func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFixture {
 	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
+	withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, true)
 	suffix := uuid.NewString()[:8]
 	f := agentReviewFixture{gh: &fakeReviewGitHub{statusPerm: "write", head: reviewHeadH, base: reviewBaseB, labels: []string{},
 		files: []string{"docs/guide.md"}}, installationID: 77_000_000 + int64(uuid.New().ID()%1_000_000), repo: "agent-review-" + suffix}
@@ -466,4 +473,38 @@ func TestAgentReviewSharedInstallationWithholdsSuccess(t *testing.T) {
 		t.Fatalf("installation bound to two workspaces: %+v, want no success", out)
 	}
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "several workspaces")
+}
+
+// Unset or off, the flag refuses PASS recording and skips webhooks, unlink and a retry
+// queued while it was on, without one GitHub App call; turning it on runs the retry.
+func TestAgentReviewDisabledMakesNoGitHubAppCalls(t *testing.T) {
+	for _, mode := range []string{"unset", "off"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newAgentReviewFixture(t, "codex")
+			f.gh.set(func(g *fakeReviewGitHub) { g.failStatus = 1 })
+			f.recordPass(t, reviewHeadH, reviewBaseB) // the 503 queues a retry
+			if mode == "off" {
+				withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, false)
+			} else {
+				prev := testHandler.FeatureFlags
+				testHandler.FeatureFlags = featureflag.NewService(featureflag.NewStaticProvider())
+				t.Cleanup(func() { testHandler.FeatureFlags = prev })
+			}
+			before := f.gh.calls.Load()
+			body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[]}`, reviewHeadH, reviewBaseB)
+			testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusNotFound)
+			f.webhook(t, "synchronize", nil)
+			req := httptest.NewRequest(http.MethodDelete, "/api/issues/"+f.issueID+"/pull-requests/"+f.prID, nil)
+			req.Header.Set("X-User-ID", testUserID)
+			req.Header.Set("X-Workspace-ID", testWorkspaceID)
+			testutil.Call(t, testHandler.UnlinkIssuePullRequest, withURLParams(req, "id", f.issueID, "prId", f.prID)).Want(http.StatusOK)
+			testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
+			if n := f.gh.calls.Load() - before; n != 0 {
+				t.Fatalf("disabled agent review made %d GitHub App calls", n)
+			}
+			withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, true) // control
+			testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
+			wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "unlinked")
+		})
+	}
 }
