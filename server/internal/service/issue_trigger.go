@@ -160,8 +160,13 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	// clears this field and then takes the ordinary create / assign path; there
 	// is no "was in triage" transition for this predicate to recognise.
 	blocked, err := s.Queries.HasOpenIssueBlockers(ctx, db.HasOpenIssueBlockersParams{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID})
-	if err != nil || blocked {
+	if err != nil {
 		return IssueRunTrigger{}, false
+	}
+	// The issue's blockers_done rule starts its assignee once every blocker
+	// has ended; say so instead of dropping the run silently (RC-308).
+	if blocked {
+		return declineRun(dispatch.ReasonBlockedByIssues)
 	}
 	if issue.TriageState.Valid {
 		return declineRun(dispatch.ReasonIssueInTriage)
