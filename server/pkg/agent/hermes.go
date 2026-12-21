@@ -544,7 +544,9 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// Surface a launch-time dependency reinstall (otherwise only visible at
 	// Debug through the forwarder above); see hermes_depsync.go / GH #9390.
 	depSync := newHermesDepSyncWatcher(b.cfg.Logger, b.cfg.Env["HERMES_HOME"])
-	stderrSink := io.MultiWriter(newLogWriter(b.cfg.Logger, "[hermes:stderr] "), providerErr, depSync)
+	// Fails the turn when the managed MCP servers do not load (RC-285).
+	mcpGuard := newHermesMcpGuard(mcpServers)
+	stderrSink := io.MultiWriter(newLogWriter(b.cfg.Logger, "[hermes:stderr] "), providerErr, depSync, mcpGuard)
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stderrDone)
@@ -571,6 +573,10 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// tool call — which is what separates a dead-session refusal from a model
 	// that genuinely refused the request. See hermesResumeSessionLost.
 	var turnActivity atomic.Int64
+	// toolStarted is set by the first tool call of the turn. After it, a
+	// managed MCP failure no longer stops the turn: re-running work that
+	// already acted is not safe.
+	var toolStarted atomic.Bool
 
 	promptDone := make(chan hermesPromptResult, 1)
 	activity := make(chan struct{}, 1)
@@ -598,6 +604,9 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 				return
 			}
 			turnActivity.Add(1)
+			if msg.Type == MessageToolUse {
+				toolStarted.Store(true)
+			}
 			deliverable.observe(msg)
 			trySend(msgCh, msg)
 		},
@@ -717,6 +726,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// whole session/new request.
 		var mcpDropNotice string
 		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "hermes", b.cfg)
+		mcpGuard.setServers(mcpServers)
 
 		// 2. Create or resume a session.
 		cwd := opts.Cwd
@@ -892,6 +902,32 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		applyACPEffortOption(runCtx, c.request, "hermes", b.cfg.Logger,
 			sessionID, sessionResult, opts.ThinkingLevel, effortStateIsCurrent)
 
+		// Managed MCP servers that already failed during session setup stop
+		// the run before the prompt and before the session is pinned. A
+		// failure seen later stops the turn as soon as it is seen, as long as
+		// no tool call has started (RC-285).
+		if _, failed := mcpGuard.failed(); failed {
+			resCh <- Result{
+				Status:         "failed",
+				Error:          mcpGuard.errorMessage(),
+				DurationMs:     time.Since(startTime).Milliseconds(),
+				ResumeRejected: opts.ResumeSessionID != "",
+			}
+			return
+		}
+		var mcpStopped atomic.Bool
+		mcpGuardDone := make(chan struct{})
+		go func() {
+			select {
+			case <-mcpGuard.tripped():
+				if !toolStarted.Load() {
+					mcpStopped.Store(true)
+					cancel()
+				}
+			case <-mcpGuardDone:
+			}
+		}()
+
 		// 4. Send the prompt and wait for PromptResponse.
 		//
 		// Do NOT prepend opts.SystemPrompt here. Hermes ACP loads project/context
@@ -926,6 +962,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			}
 		})
 		supplements.stop()
+		close(mcpGuardDone)
 		if err != nil {
 			// If the request itself failed (not just context cancelled),
 			// check if the context was cancelled/timed out.
@@ -1068,6 +1105,22 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// session/prompt also answers successfully for a refused or capped turn;
 		// fail it here unless a more specific check above already explained it.
 		finalStatus, finalError = failACPRunOnStopReason("hermes", finalStatus, finalError, promptStopReason)
+
+		// Managed MCP servers that failed to load before any tool call fail
+		// the run rather than letting it finish without their tools. The
+		// session is not kept: on a resume it is reported rejected, so the
+		// daemon retries once in a fresh session (RC-285).
+		if _, failed := mcpGuard.failed(); failed && (mcpStopped.Load() || !toolStarted.Load()) {
+			b.cfg.Logger.Warn("hermes managed MCP servers failed to load; failing the run and dropping its session",
+				"backend", "hermes",
+				"session_id", sessionID,
+				"resumed", opts.ResumeSessionID != "",
+			)
+			finalStatus = "failed"
+			finalError = mcpGuard.errorMessage()
+			sessionID = ""
+			resumeRejected = opts.ResumeSessionID != ""
+		}
 
 		// A poisoned session history (400 "assistant must not be empty") is
 		// unresumable: every resume replays the identical body and reproduces
