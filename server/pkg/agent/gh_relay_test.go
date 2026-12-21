@@ -268,3 +268,41 @@ func TestGHProxyModePreservesDaemonShimAndConfigDir(t *testing.T) {
 		t.Fatalf("mergeEnv dropped explicit custom credential or isolated config:\n%s", joined)
 	}
 }
+
+// The daemon's gh guard shim can lead PATH when the warm relay is generated.
+// The relay must resolve the gh behind it, or relay -> guard -> relay loops.
+func TestPrepareWarmGHShimSkipsTheGHGuardWhenResolvingRealGH(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executables")
+	}
+	guardDir, realDir := t.TempDir(), t.TempDir()
+	for _, dir := range []string{guardDir, realDir} {
+		if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pathEnv := guardDir + string(os.PathListSeparator) + realDir
+	baseEnv := map[string]string{
+		ManagedGHAuthEnv:   "1",
+		"GH_TOKEN":         "ghs_turn1",
+		"MULTICA_CLI_PATH": "/opt/multica/multica",
+		GHGuardDirEnv:      guardDir,
+		"PATH":             pathEnv,
+	}
+	childEnv := map[string]string{ManagedGHAuthEnv: "1", GHGuardDirEnv: guardDir, "PATH": pathEnv}
+	if err := prepareWarmGHShim(t.TempDir(), baseEnv, childEnv); err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(realDir, "gh"); childEnv[ManagedGHRealBinEnv] != want {
+		t.Fatalf("real gh = %q, want %q behind the guard", childEnv[ManagedGHRealBinEnv], want)
+	}
+	shim, err := os.ReadFile(childEnv[ManagedGHPathEnv])
+	if err != nil || strings.Contains(string(shim), guardDir) || !strings.Contains(string(shim), realDir) {
+		t.Fatalf("relay shim = %q (%v); want it to run %s, never the guard", shim, err, realDir)
+	}
+	// Without the guard marker, the first gh on PATH stays the real one.
+	if got := pathWithoutDir(pathEnv, ""); got != pathEnv {
+		t.Fatalf("pathWithoutDir without a dir = %q, want %q", got, pathEnv)
+	}
+}

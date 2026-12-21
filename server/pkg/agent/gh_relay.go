@@ -273,6 +273,9 @@ func prepareWarmGHShim(sessionDir string, baseEnv, childEnv map[string]string) e
 	if searchPath == "" {
 		searchPath = os.Getenv("PATH")
 	}
+	// The daemon's gh guard shim may already lead PATH. It runs the next gh on
+	// PATH, which is this relay, so it must never be the relay's real gh.
+	searchPath = pathWithoutDir(searchPath, baseEnv[GHGuardDirEnv])
 	realGH := lookPathSkipping(searchPath, "gh", "")
 
 	binDir := filepath.Join(sessionDir, "bin")
@@ -427,6 +430,33 @@ func prependPathDir(env map[string]string, binDir string) {
 
 func posixSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// GHGuardDirEnv names the directory of the daemon's gh guard shim (fork,
+// RC-270), which runs the next gh on PATH after its checks.
+const GHGuardDirEnv = "MULTICA_GH_GUARD_DIR"
+
+// pathWithoutDir drops dir, and any entry naming the same directory, from a
+// PATH list.
+func pathWithoutDir(pathEnv, dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return pathEnv
+	}
+	skip, skipErr := os.Stat(dir)
+	clean := filepath.Clean(dir)
+	var kept []string
+	for _, entry := range filepath.SplitList(pathEnv) {
+		if entry != "" && filepath.Clean(entry) == clean {
+			continue
+		}
+		if entry != "" && skipErr == nil {
+			if info, err := os.Stat(entry); err == nil && os.SameFile(info, skip) {
+				continue
+			}
+		}
+		kept = append(kept, entry)
+	}
+	return strings.Join(kept, string(os.PathListSeparator))
 }
 
 func lookPathSkipping(pathEnv, name, skipPath string) string {

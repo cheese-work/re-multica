@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 func configureTaskCLIEnvironment(env map[string]string) error {
@@ -24,7 +26,7 @@ func configureTaskCLIEnvironment(env map[string]string) error {
 const (
 	prTitleStrategyEnv = "MULTICA_PR_TITLE_STRATEGY"
 	ghGuardEnv         = "MULTICA_GH_GUARD"
-	ghGuardDirEnv      = "MULTICA_GH_GUARD_DIR"
+	ghGuardDirEnv      = agent.GHGuardDirEnv
 	ghGuardTitlesEnv   = "MULTICA_GH_GUARD_TITLES"
 )
 
