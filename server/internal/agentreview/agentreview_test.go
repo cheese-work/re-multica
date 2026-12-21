@@ -1,0 +1,152 @@
+package agentreview
+
+import (
+	"strings"
+	"testing"
+)
+
+func ruleIDs(paths []string, labels ...string) []string {
+	var out []string
+	for _, m := range Classify(paths, labels).Matches {
+		out = append(out, m.Rule)
+	}
+	return out
+}
+
+func TestClassifyTier2Boundaries(t *testing.T) {
+	cases := map[string]string{
+		"server/migrations/990002_review.up.sql":         "t2-db-schema",
+		"data/src/commonMain/sqldelight/app/db/Store.sq": "t2-db-schema",
+		"server/internal/auth/jwt.go":                    "t2-auth-secrets",
+		"domain/SecretStore.kt":                          "t2-auth-secrets",
+		"server/internal/agentsecret/store.go":           "t2-auth-secrets",
+		"app/OAuthCallback.kt":                           "t2-auth-secrets",
+		".env.production":                                "t2-auth-secrets",
+		"CODEOWNERS":                                     "t2-auth-secrets",
+		"app/billing/Plan.kt":                            "t2-billing",
+		"ui/PaymentSheet.tsx":                            "t2-billing",
+		".github/workflows/ci.yml":                       "t2-deploy-ci",
+		"deploy/prod.sh":                                 "t2-deploy-ci",
+		"Dockerfile.web":                                 "t2-deploy-ci",
+		"infra/main.tf":                                  "t2-deploy-ci",
+		"proto/mount.proto":                              "t2-public-api",
+		"docs/openapi.yaml":                              "t2-public-api",
+		"packages/sdk/client.ts":                         "t2-public-api",
+		"CLAUDE.md":                                      "t2-instructions",
+		"AGENTS.md":                                      "t2-instructions",
+	}
+	for path, want := range cases {
+		got := Classify([]string{path}, nil)
+		if got.Tier != Tier2 || !contains(ruleIDs([]string{path}), want) {
+			t.Errorf("%s: tier %s rules %v, want Tier 2 with %s", path, got.Tier, ruleIDs([]string{path}), want)
+		}
+	}
+}
+
+func TestClassifyTier01AndMixed(t *testing.T) {
+	low := []string{"docs/guide.md", "apps/web/components/button.tsx", "server/internal/issueposition/order_test.go"}
+	if got := Classify(low, []string{"enhancement"}); got.Tier != Tier01 || len(got.Matches) != 0 {
+		t.Fatalf("low-risk files: %+v, want Tier 0-1 with no rules", got)
+	}
+	// Highest tier wins: one Tier 2 file among low-risk files makes the whole PR Tier 2.
+	if got := Classify(append(low, "server/internal/auth/session.go"), nil); got.Tier != Tier2 {
+		t.Fatalf("mixed PR: tier %s, want Tier 2", got.Tier)
+	}
+	// Renames are passed as both paths, so moving a secret store under a harmless name stays Tier 2.
+	if got := Classify([]string{"domain/SecretStore.kt", "domain/Vault.kt"}, nil); got.Tier != Tier2 {
+		t.Fatalf("rename: tier %s, want Tier 2", got.Tier)
+	}
+	if r := ruleIDs(low, " Tier-2 "); len(r) != 1 || r[0] != "t2-label" {
+		t.Fatalf("tier-2 label: rules %v, want [t2-label]", r)
+	}
+	if r := ruleIDs(nil); len(r) != 1 || r[0] != "t2-no-evidence" {
+		t.Fatalf("empty diff: rules %v, want [t2-no-evidence]", r)
+	}
+}
+
+func TestLabForProvider(t *testing.T) {
+	for provider, lab := range map[string]string{"claude": "anthropic", "Codex": "openai", "gemini": "google", "antigravity": "google", "hermes": "", "": ""} {
+		if got := LabForProvider(provider); got != lab {
+			t.Errorf("LabForProvider(%q) = %q, want %q", provider, got, lab)
+		}
+	}
+}
+
+const (
+	headH = "1111111111111111111111111111111111111111"
+	baseB = "2222222222222222222222222222222222222222"
+	baseC = "3333333333333333333333333333333333333333"
+)
+
+func greenPR() PR {
+	return PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{"docs/guide.md"}, AuthorLabs: []string{"anthropic"}}
+}
+
+func greenPass() *Pass {
+	return &Pass{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"Enhancement"}, ReviewerLab: "openai"}
+}
+
+func TestDecideGreenOnlyForExactCrossLabTier01(t *testing.T) {
+	d := Decide(greenPR(), greenPass())
+	if d.State != StateSuccess {
+		t.Fatalf("exact cross-lab Tier 0-1 PASS: %+v, want success", d)
+	}
+	if !strings.Contains(d.Description, "111111") || len(d.Description) > 140 {
+		t.Fatalf("description %q must name the head and fit GitHub's 140 chars", d.Description)
+	}
+}
+
+func TestDecideInvalidatesEarlierGreenAtSameHead(t *testing.T) {
+	if d := Decide(greenPR(), greenPass()); d.State != StateSuccess {
+		t.Fatalf("precondition: %+v, want success", d)
+	}
+	labelled := greenPR()
+	labelled.Labels = append(labelled.Labels, "tier-2")
+	if d := Decide(labelled, greenPass()); d.State != StateFailure || !strings.Contains(d.Description, "t2-label") {
+		t.Fatalf("tier-2 label added at the same head: %+v, want failure naming t2-label", d)
+	}
+	retargeted := greenPR()
+	retargeted.BaseSHA = baseC
+	if d := Decide(retargeted, greenPass()); d.State != StatePending {
+		t.Fatalf("base retargeted at the same head: %+v, want pending (stale PASS)", d)
+	}
+	relabelled := greenPR()
+	relabelled.Labels = nil
+	if d := Decide(relabelled, greenPass()); d.State != StatePending {
+		t.Fatalf("label removed at the same head: %+v, want pending (stale PASS)", d)
+	}
+}
+
+func TestDecideRefusesMissingStaleOrSameLabEvidence(t *testing.T) {
+	newHead := greenPR()
+	newHead.HeadSHA = baseC
+	cases := map[string]struct {
+		pr    PR
+		pass  *Pass
+		state string
+	}{
+		"no PASS":              {greenPR(), nil, StatePending},
+		"stale head":           {newHead, greenPass(), StatePending},
+		"Tier 2 path":          {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{".github/workflows/ci.yml"}, AuthorLabs: []string{"anthropic"}}, greenPass(), StateFailure},
+		"same-lab reviewer":    {greenPR(), &Pass{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, ReviewerLab: "anthropic"}, StateFailure},
+		"reviewer in mixed":    {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{"docs/a.md"}, AuthorLabs: []string{"anthropic", "openai"}}, greenPass(), StateFailure},
+		"unknown author lab":   {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{"docs/a.md"}, AuthorLabs: []string{"anthropic", ""}}, greenPass(), StateFailure},
+		"no author labs":       {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{"docs/a.md"}}, greenPass(), StateFailure},
+		"unknown reviewer lab": {greenPR(), &Pass{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, ReviewerLab: ""}, StateFailure},
+		"short head SHA":       {PR{HeadSHA: "111111", BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{"docs/a.md"}, AuthorLabs: []string{"anthropic"}}, &Pass{HeadSHA: "111111", BaseSHA: baseB, Labels: []string{"enhancement"}, ReviewerLab: "openai"}, StatePending},
+	}
+	for name, c := range cases {
+		if d := Decide(c.pr, c.pass); d.State != c.state || len(d.Description) > 140 {
+			t.Errorf("%s: %+v, want %s within 140 chars", name, d, c.state)
+		}
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
