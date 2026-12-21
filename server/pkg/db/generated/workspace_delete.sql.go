@@ -517,6 +517,9 @@ deleted_issue_pr_exclusions AS (
 deleted_agent_runtime_pool_members AS (
     DELETE FROM agent_runtime_pool_member WHERE workspace_id = $1
 ),
+deleted_agent_config_proposals AS (
+    DELETE FROM agent_config_proposal WHERE workspace_id = $1
+),
 deleted_agent_invocation_targets AS (
     DELETE FROM agent_invocation_target
     WHERE agent_id IN (SELECT id FROM ws_agents)
