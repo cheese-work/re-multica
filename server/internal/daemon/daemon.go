@@ -9359,6 +9359,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		defer larkSidecar.Close()
 	}
 	larkSidecar.AnnotateConnectedApps(task.ConnectedApps)
+	// Opt-in task-local propose_agent_update tool (RC-286), on the same path as plugin hooks.
+	if d.cfg.AgentProposalMCP && loadsManagedMcp {
+		proposalConfig, proposalServer, proposalErr := StartTaskAgentProposalMCP(ctx, task, d.cfg.ServerBaseURL, taskLog)
+		if proposalErr != nil {
+			taskLog.Warn("propose_agent_update tool unavailable", "error", proposalErr)
+		}
+		if proposalServer != nil {
+			defer proposalServer.Close()
+		}
+		if merged, mergeErr := mergeTaskRemoteMCPConfig(pluginHookConfig, proposalConfig); len(proposalConfig) > 0 && mergeErr == nil {
+			pluginHookConfig = merged
+		}
+	}
 	if len(pluginHookConfig) > 0 {
 		merged, mergeErr := mergeTaskRemoteMCPConfig(remoteMCPConfig, pluginHookConfig)
 		if mergeErr != nil {
