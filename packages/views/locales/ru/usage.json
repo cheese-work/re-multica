@@ -33,7 +33,11 @@
     "tasks_label": "Запуски · {{days}} дн.",
     "tasks_hint": "{{failed}} с ошибкой",
     "cost_squad_hint": "{{name}} целиком (включая делегированных участников)",
-    "cost_squad_share_hint": "Через Squad {{cost}} ({{pct}}%)"
+    "cost_squad_share_hint": "Через Squad {{cost}} ({{pct}}%)",
+    "cost_per_merged_pr_label": "Стоимость на слитый PR · {{days}} дн.",
+    "runs_per_merged_pr_label": "Запуски на слитый PR · {{days}} дн.",
+    "merged_prs_hint": "Слитые PR: {{merged}}",
+    "no_merged_prs_hint": "Нет слитых PR за этот период"
   },
   "dim": {
     "label": "Интервал",

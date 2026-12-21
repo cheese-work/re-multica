@@ -33,7 +33,11 @@
     "tasks_label": "執行數 · {{days}}天",
     "tasks_hint": "失敗 {{failed}} 個",
     "cost_squad_hint": "{{name}} 整體（含委派成員）",
-    "cost_squad_share_hint": "其中 Squad 觸發 {{cost}}（{{pct}}%）"
+    "cost_squad_share_hint": "其中 Squad 觸發 {{cost}}（{{pct}}%）",
+    "cost_per_merged_pr_label": "每個已合併 PR 的費用 · {{days}}天",
+    "runs_per_merged_pr_label": "每個已合併 PR 的執行數 · {{days}}天",
+    "merged_prs_hint": "已合併 PR：{{merged}}",
+    "no_merged_prs_hint": "此時間範圍內沒有已合併的 PR"
   },
   "dim": {
     "label": "時間區間",

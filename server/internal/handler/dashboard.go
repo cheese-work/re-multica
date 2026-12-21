@@ -798,6 +798,61 @@ func (h *Handler) GetDashboardRunTimeDaily(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// DashboardDeliveryDailyResponse is one date's count of merged pull requests
+// whose linked issue had at least one agent run under the dashboard filters.
+type DashboardDeliveryDailyResponse struct {
+	Date          string `json:"date"`
+	MergedPRCount int32  `json:"merged_pr_count"`
+}
+
+// GetDashboardDeliveryDaily returns per-date merged pull request counts for
+// the workspace, optionally scoped to a project or squad. The Usage page
+// divides its cost and run totals by these counts to show cost and runs per
+// merged PR. Date-bucketed under the viewer's tz with the same N+1 day
+// headroom as the other daily series, so the client trims it with the same
+// cutoff.
+func (h *Handler) GetDashboardDeliveryDaily(w http.ResponseWriter, r *http.Request) {
+	workspaceID := h.resolveWorkspaceID(r)
+	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+		return
+	}
+	projectID, ok := parseProjectIDParam(w, r)
+	if !ok {
+		return
+	}
+	squadScope, squadID, ok := parseSquadScopeParam(w, r)
+	if !ok {
+		return
+	}
+	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
+		return
+	}
+	tz := h.resolveViewingTZ(r)
+	window := h.dashboardCutoff(w, r, workspaceID, tz, 0)
+
+	rows, err := h.Queries.ListDashboardDeliveryDaily(r.Context(), db.ListDashboardDeliveryDailyParams{
+		WorkspaceID: parseUUID(workspaceID),
+		Tz:          tz,
+		Since:       window.since,
+		ProjectID:   projectID,
+		SquadScope:  squadScope,
+		SquadID:     squadID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list merged pull requests")
+		return
+	}
+
+	resp := make([]DashboardDeliveryDailyResponse, len(rows))
+	for i, row := range rows {
+		resp[i] = DashboardDeliveryDailyResponse{
+			Date:          row.Date.Time.Format("2006-01-02"),
+			MergedPRCount: row.MergedPrCount,
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // Failure rollups
 //
 // Both endpoints return EVERY terminal task, not just the failed ones: the

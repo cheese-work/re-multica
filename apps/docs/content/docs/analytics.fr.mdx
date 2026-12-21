@@ -33,6 +33,8 @@ Quatre chiffres en haut :
 
 Le temps d'exécution et le nombre d'exécutions ne comptent que les exécutions réellement démarrées (terminées, en échec ou annulées en cours de route) ; une exécution annulée alors qu'elle attendait encore dans la file n'est pas comptée.
 
+En dessous, **Coût par PR fusionnée** et **Exécutions par PR fusionnée** divisent le Coût et les Exécutions de la période par les pull requests fusionnées sur la même période. Une PR fusionnée compte une seule fois, et seulement si une issue à laquelle elle est liée a eu au moins une exécution d'agent avec les filtres actuels. Sans PR fusionnée sur la période, les deux affichent `—`.
+
 La carte de tendance affiche Tokens, Coût, Temps ou Exécutions sur un même axe temporel, en **Quotidien** ou **Hebdomadaire**. `30d` et `90d` proposent les deux ; `1d` et `7d` sont uniquement quotidiens, `180d` et `365d` uniquement hebdomadaires. Les semaines commencent le lundi, et la semaine en cours, pas encore terminée, est dessinée plus pâle ; au survol, la barre est marquée comme partielle avec le nombre de jours écoulés sur 7.
 
 Le **Classement** liste les tokens, le coût, le temps et les exécutions, triés selon l'une de ces quatre valeurs. Il affiche les 10 premiers ; **Tout afficher** montre le reste. Quand l'espace de travail contient des squads et qu'Attribution est sur **Toute attribution**, basculez entre **Agents** et **Squads** :

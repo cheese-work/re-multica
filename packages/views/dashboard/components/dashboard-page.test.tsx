@@ -29,6 +29,11 @@ const restrictedBucketRef = vi.hoisted(() => ({ current: false }));
 const runtimeMeteredCountRef = vi.hoisted(() => ({
   current: undefined as number | undefined,
 }));
+// Merged-PR buckets GET /api/dashboard/delivery/daily answers with. Empty by
+// default so the other tests keep their exact animated-number count.
+const deliveryRowsRef = vi.hoisted(() => ({
+  current: [] as { date: string; merged_pr_count: number }[],
+}));
 // The plan's enforced dashboard history limit GET /features reports
 // (MUL-9490). Null is no limit, the self-hosted and observed case.
 const historyLimitRef = vi.hoisted(() => ({ current: null as number | null }));
@@ -205,6 +210,8 @@ vi.mock("@tanstack/react-query", async () => {
                       },
                       { date: todayIso(), failure_reason: "timeout", task_count: 1 },
                     ]
+                  : kind === "delivery-daily"
+                    ? deliveryRowsRef.current
                   : kind === "failures-by-agent"
                     ? [
                         { agent_id: "agent-1", failure_reason: "", task_count: 6 },
@@ -420,6 +427,52 @@ describe("DashboardPage — viewing timezone drives the query key", () => {
             .respectMotionPreference === true,
       ),
     ).toBe(true);
+  });
+});
+
+describe("DashboardPage — delivery per merged PR", () => {
+  beforeEach(() => {
+    queryKeys.length = 0;
+    dashboardDataRef.current = true;
+    manyAgentsRef.current = false;
+    restrictedBucketRef.current = false;
+    runtimeMeteredCountRef.current = undefined;
+    tzRef.current = "UTC";
+    cleanup();
+  });
+  afterEach(() => {
+    deliveryRowsRef.current = [];
+  });
+
+  it("divides the window's cost and runs by its merged PRs", () => {
+    // Two buckets inside the window and one before it: the stale bucket must
+    // not inflate the denominator the way the server's N+1 headroom would.
+    deliveryRowsRef.current = [
+      { date: todayIso(), merged_pr_count: 2 },
+      { date: todayIso(), merged_pr_count: 1 },
+      { date: "2000-01-01", merged_pr_count: 50 },
+    ];
+    renderDashboard();
+
+    const costTile = screen.getByText(/Cost per merged PR · 30D/).parentElement as HTMLElement;
+    const runsTile = screen.getByText(/Runs per merged PR · 30D/).parentElement as HTMLElement;
+    // $0.033 of usage and 12 runs over 3 merged PRs.
+    expect(costTile.querySelector("number-flow-react")?.getAttribute("aria-label")).toBe("$0.01");
+    expect(runsTile.querySelector("number-flow-react")?.getAttribute("aria-label")).toBe("4");
+    expect(costTile).toHaveTextContent("Merged PRs: 3");
+    expect(queryKeys.some((k) => k[0] === "dashboard" && k[2] === "delivery-daily")).toBe(true);
+  });
+
+  it("shows a dash instead of dividing by zero when nothing merged", () => {
+    renderDashboard();
+
+    const costTile = screen.getByText(/Cost per merged PR · 30D/).parentElement as HTMLElement;
+    const runsTile = screen.getByText(/Runs per merged PR · 30D/).parentElement as HTMLElement;
+    for (const tile of [costTile, runsTile]) {
+      expect(tile).toHaveTextContent("—");
+      expect(tile).toHaveTextContent("No merged PRs in this range");
+      expect(tile.querySelector("number-flow-react")).toBeNull();
+    }
   });
 });
 

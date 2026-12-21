@@ -33,7 +33,11 @@
     "tasks_label": "Execuções · {{days}}D",
     "tasks_hint": "{{failed}} falharam",
     "cost_squad_hint": "{{name}} no total (incl. membros delegados)",
-    "cost_squad_share_hint": "Acionado por squad {{cost}} ({{pct}}%)"
+    "cost_squad_share_hint": "Acionado por squad {{cost}} ({{pct}}%)",
+    "cost_per_merged_pr_label": "Custo por PR mesclado · {{days}}D",
+    "runs_per_merged_pr_label": "Execuções por PR mesclado · {{days}}D",
+    "merged_prs_hint": "PRs mesclados: {{merged}}",
+    "no_merged_prs_hint": "Nenhum PR mesclado neste período"
   },
   "dim": {
     "label": "Intervalo",

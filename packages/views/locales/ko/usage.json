@@ -33,7 +33,11 @@
     "tasks_label": "실행 · {{days}}일",
     "tasks_hint": "실패 {{failed}}개",
     "cost_squad_hint": "{{name}} 전체(위임 멤버 포함)",
-    "cost_squad_share_hint": "Squad 트리거 {{cost}}({{pct}}%)"
+    "cost_squad_share_hint": "Squad 트리거 {{cost}}({{pct}}%)",
+    "cost_per_merged_pr_label": "병합된 PR당 비용 · {{days}}일",
+    "runs_per_merged_pr_label": "병합된 PR당 실행 · {{days}}일",
+    "merged_prs_hint": "병합된 PR: {{merged}}",
+    "no_merged_prs_hint": "이 기간에 병합된 PR이 없습니다"
   },
   "dim": {
     "label": "간격",
