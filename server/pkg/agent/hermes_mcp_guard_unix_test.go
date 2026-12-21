@@ -87,6 +87,8 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 		echoedRecord  = `2026-12-21 10:41:09,000 [INFO] root: tool output:\n` +
 			`    2026-12-21 10:41:07,004 [WARNING] tools.mcp.manager: Failed to connect to MCP server 'doop_congvc_dev': refused\n`
 		stdoutLoopDown = `RuntimeError: MCP event loop is not running\n`
+		namedLoopDown  = `2026-12-21 10:41:07,004 [WARNING] gateway.session_local_mcp: Editor MCP server 'doop_congvc_dev' drift check failed: MCP event loop is not running\n`
+		namedLoopLog   = `2026-12-21 10:41:07,004 WARNING gateway.session_local_mcp: Editor MCP server 'doop_congvc_dev' drift check failed: MCP event loop is not running\n`
 	)
 
 	cases := []struct {
@@ -109,6 +111,10 @@ func TestHermesBackendFailsTurnWhenManagedMcpFailsToLoad(t *testing.T) {
 		{name: "failure only in the gateway log", mcp: managedMcp, resume: true, failAt: "session/prompt", log: gatewayLoopDown, wantStatus: "failed", wantRejected: true},
 		{name: "failure only on stdout", mcp: managedMcp, resume: true, failAt: "session/prompt", stdout: stdoutLoopDown, wantStatus: "failed", wantRejected: true},
 		{name: "final stderr line without newline", mcp: managedMcp, resume: true, failAt: "session/prompt", stderr: strings.TrimSuffix(connectFailed, `\n`), wantStatus: "failed", wantRejected: true},
+		{name: "named managed loop failure on stderr", mcp: managedMcp, resume: true, failAt: "session/prompt", stderr: namedLoopDown, wantStatus: "failed", wantRejected: true},
+		{name: "named managed loop failure on stdout", mcp: managedMcp, resume: true, failAt: "session/prompt", stdout: namedLoopDown, wantStatus: "failed", wantRejected: true},
+		{name: "named managed loop failure in the gateway log", mcp: managedMcp, resume: true, failAt: "session/prompt", log: namedLoopLog, wantStatus: "failed", wantRejected: true},
+		{name: "indented record echoed on stdout is ignored", mcp: managedMcp, resume: true, failAt: "session/prompt", stdout: echoedRecord, wantStatus: "completed"},
 		{name: "no managed mcp keeps outcome", resume: true, failAt: "session/prompt", stderr: loopDown, wantStatus: "completed"},
 		{name: "healthy managed mcp", mcp: managedMcp, resume: true, wantStatus: "completed"},
 		{name: "unmanaged server failure is ignored", mcp: managedMcp, resume: true, failAt: "session/resume", stderr: otherFailed, wantStatus: "completed"},
