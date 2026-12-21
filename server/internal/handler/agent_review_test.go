@@ -492,7 +492,7 @@ func TestAgentReviewDisabledMakesNoGitHubAppCalls(t *testing.T) {
 			}
 			before := f.gh.calls.Load()
 			body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[]}`, reviewHeadH, reviewBaseB)
-			testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusNotFound)
+			testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(http.StatusForbidden)
 			f.webhook(t, "synchronize", nil)
 			req := httptest.NewRequest(http.MethodDelete, "/api/issues/"+f.issueID+"/pull-requests/"+f.prID, nil)
 			req.Header.Set("X-User-ID", testUserID)

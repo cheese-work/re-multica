@@ -29,12 +29,12 @@ var agentReviewNoWrite sync.Once
 // RecordAgentReviewPass (POST /api/issues/{id}/pull-requests/{prId}/agent-review-pass) stores an
 // active run's PASS for a PR linked to its issue; the reviewer lab comes from the run's runtime.
 func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) {
-	if !featureflags.AgentReviewStatusEnabled(r.Context(), h.FeatureFlags) {
-		writeError(w, http.StatusNotFound, "agent review is disabled")
-		return
-	}
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
+		return
+	}
+	if !featureflags.AgentReviewStatusEnabled(r.Context(), h.FeatureFlags) {
+		writeError(w, http.StatusForbidden, "agent review is disabled")
 		return
 	}
 	if r.Header.Get("X-Actor-Source") != "task_token" {
