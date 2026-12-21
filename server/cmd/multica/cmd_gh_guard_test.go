@@ -39,6 +39,14 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 	if err != nil || code != 3 || got != "pr\ncreate\n--title\nfix(x): y (RC-1) [squash]\n" {
 		t.Fatalf("valid title: code=%d err=%v gh args=%q; want real gh run once with its exit code", code, err, got)
 	}
+	code, err, got = run("pr", "-R", "o/r", "create", "--title", "[merge] fix(x): y (RC-1)")
+	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--title\n[merge] fix(x): y (RC-1)\n" {
+		t.Fatalf("valid title after a repo flag: code=%d err=%v gh args=%q; want one gh run", code, err, got)
+	}
+	code, err, got = run("pr", "create", "--help")
+	if err != nil || code != 3 || got != "pr\ncreate\n--help\n" {
+		t.Fatalf("help: code=%d err=%v gh args=%q; want one gh run", code, err, got)
+	}
 	code, err, got = run("repo", "view")
 	if err != nil || code != 3 || got != "repo\nview\n" {
 		t.Fatalf("other command: code=%d err=%v gh args=%q; want pass-through", code, err, got)
@@ -47,6 +55,11 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "create", "--title", "fix(x): y (RC-1)"},
 		{"pr", "create", "--title", "[squash] fix(x): y [merge]"},
 		{"pr", "edit", "45", "--title", "fix(x): y"},
+		{"-R", "o/r", "pr", "create", "-t", "fix(x): y"},
+		{"pr", "--repo=o/r", "edit", "1", "--title", "fix(x): y"},
+		{"pr", "create", "--title", "fix [squash_merge] [merge]"},
+		{"pr", "create", "--title", "fix [ [merge]"},
+		{"pr", "create", "--title", "[merge] x\nsecond line"},
 	} {
 		code, err, got = run(args...)
 		if err == nil || !strings.Contains(err.Error(), "[squash] or [merge]") || got != "" {
