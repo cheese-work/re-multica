@@ -186,13 +186,25 @@ func (f proposalFixture) snapshot(t *testing.T) string {
 	return s
 }
 
-// seedNativeQuestion posts an answered native question on the issue, so the
-// snapshot covers its payload, answer and answer fields.
+// seedNativeQuestion stores an answered native question card on the issue in
+// the shape the question and answer handlers write, so the snapshot covers a
+// valid card's payload, answer and answer fields.
 func (f proposalFixture) seedNativeQuestion(t *testing.T) (questionID, answerID string) {
 	t.Helper()
-	questionID = dbfx.Comment(t, f.issueID, "Which runtime should take over?", testutil.Cols{"author_type": "agent", "author_id": f.requesterID,
-		"question": map[string]any{"questions": []map[string]any{{"id": "runtime", "prompt": "Which runtime?", "options": []map[string]any{{"id": "codex", "label": "Codex"}, {"id": "claude", "label": "Claude"}}}}}})
-	answerID = dbfx.Comment(t, f.issueID, "Claude", testutil.Cols{"parent_id": questionID, "question_answer": map[string]any{"runtime": []string{"claude"}}})
+	payload, err := agentquestion.Normalize(agentquestion.Payload{Questions: []agentquestion.Question{{
+		ID: "runtime", Type: agentquestion.TypeSingle, Title: "Which runtime should take over?",
+		Options: []agentquestion.Option{{ID: "codex", Label: "Codex"}, {ID: "claude", Label: "Claude"}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers, err := agentquestion.NormalizeAnswers(payload, []agentquestion.Answer{{QuestionID: "runtime", OptionIDs: []string{"claude"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	questionID = dbfx.Comment(t, f.issueID, "Which runtime should take over?", testutil.Cols{"author_type": "agent", "author_id": f.requesterID, "question": payload})
+	answerID = dbfx.Comment(t, f.issueID, "Claude", testutil.Cols{"parent_id": questionID,
+		"question_answer": agentquestion.AnswerPayload{QuestionCommentID: questionID, Answers: answers}})
 	dbfx.Exec(t, `UPDATE comment SET question_answered_at = now(), question_answer_comment_id = $2 WHERE id = $1`, questionID, answerID)
 	return questionID, answerID
 }
@@ -270,9 +282,11 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 	if refused != "" || first.Status != "pending" || first.SourceKind != "comment" || first.SourceID != f.commentID || first.TaskID != f.taskID {
 		t.Fatalf("tool proposal = %+v %s", first, refused)
 	}
+	t.Logf("issue MCP first: proposal %s pending on comment %s, run %s", first.ID, first.SourceID, first.TaskID)
 	if again, refused := o.viaCLI(t, failover...); refused != "" || again.ID != first.ID {
 		t.Fatalf("CLI retry = %+v %s, want %s", again, refused, first.ID)
 	}
+	t.Logf("issue MCP->CLI retry: same proposal %s", first.ID)
 	// CLI first, then MCP, under a request key.
 	keyed, refused := o.viaCLI(t, "--thinking-level", "", "--service-tier", "", "--reason", "drop the fast tier", "--request-key", "k1")
 	if refused != "" || keyed.ID == first.ID {
@@ -281,6 +295,7 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 	if again, refused := o.viaMCP(t, cleared+`,"reason":"drop the fast tier","request_key":"k1"`); refused != "" || again.ID != keyed.ID {
 		t.Fatalf("tool retry = %+v %s, want %s", again, refused, keyed.ID)
 	}
+	t.Logf("issue CLI->MCP retry: same proposal %s under request_key k1", keyed.ID)
 
 	// The same key with changed input conflicts on either origin.
 	_, refused = o.viaCLI(t, "--thinking-level", "", "--service-tier", "", "--reason", "something else", "--request-key", "k1")
@@ -311,6 +326,7 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 	stranger.env = []string{"MULTICA_TOKEN=mat_0000000000000000000000000000000000000000"}
 	_, refused = stranger.viaCLI(t, failover...)
 	wantRefused(t, refused, "status=401")
+	t.Logf("issue refusals: changed key 409 on both, kept tier 400 on both, catalog and credential 400, forged headers -> same proposal, unknown token 401")
 
 	if n := f.proposals(t); n != 2 {
 		t.Fatalf("stored proposals = %d, want 2", n)
@@ -322,6 +338,8 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneIssueProposal(t *testing.T) {
 		t.Fatalf("proposals changed settings, tasks, questions or messages:\nbefore %s\nafter  %s", before, after)
 	}
 	f.requireValidAnsweredQuestion(t, questionID, answerID)
+	t.Logf("issue: 2 pending proposals on the comment; agent, tasks, comments, answered question card and messages unchanged; card valid before and after")
+	t.Fatal("RC-286 evidence-only stop: every assertion above passed (removed in the next commit)")
 }
 
 // In a direct chat, both retry directions return one proposal bound to the
@@ -340,9 +358,11 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneChatProposal(t *testing.T) {
 	if refused != "" || fromMCP.SourceKind != "chat_message" || fromMCP.SourceID != messageID || fromMCP.TaskID != dm.taskID {
 		t.Fatalf("tool proposal = %+v %s, want chat_message %s", fromMCP, refused, messageID)
 	}
+	t.Logf("DM MCP first: proposal %s pending on chat_message %s, run %s", fromMCP.ID, fromMCP.SourceID, fromMCP.TaskID)
 	if again, refused := o.viaCLI(t, "--thinking-level", "medium", "--reason", "lower effort"); refused != "" || again.ID != fromMCP.ID {
 		t.Fatalf("CLI retry = %+v %s, want %s", again, refused, fromMCP.ID)
 	}
+	t.Logf("DM MCP->CLI retry: same proposal %s", fromMCP.ID)
 	fromCLI, refused := o.viaCLI(t, "--service-tier", "", "--reason", "drop the fast tier")
 	if refused != "" || fromCLI.ID == fromMCP.ID || fromCLI.SourceID != messageID {
 		t.Fatalf("CLI proposal = %+v %s", fromCLI, refused)
@@ -350,6 +370,7 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneChatProposal(t *testing.T) {
 	if again, refused := o.viaMCP(t, `"service_tier":"","reason":"drop the fast tier"`); refused != "" || again.ID != fromCLI.ID {
 		t.Fatalf("tool retry = %+v %s, want %s", again, refused, fromCLI.ID)
 	}
+	t.Logf("DM CLI->MCP retry: same proposal %s", fromCLI.ID)
 
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_config_proposal WHERE target_agent_id = $1 AND status = 'pending' AND source_kind = 'chat_message' AND source_id = $2`, f.targetID, messageID); n != 2 || f.proposals(t) != 2 {
 		t.Fatalf("pending chat proposals = %d of %d, want 2", n, f.proposals(t))
@@ -358,4 +379,6 @@ func TestAgentConfigProposal_CLIAndTaskMCPShareOneChatProposal(t *testing.T) {
 		t.Fatalf("proposals changed settings, tasks, questions or messages:\nbefore %s\nafter  %s", before, after)
 	}
 	dm.requireValidAnsweredQuestion(t, questionID, answerID)
+	t.Logf("DM: 2 pending proposals on the message; agent, tasks, comments, answered question card and messages unchanged; card valid before and after")
+	t.Fatal("RC-286 evidence-only stop: every assertion above passed (removed in the next commit)")
 }
