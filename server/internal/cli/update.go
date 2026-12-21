@@ -389,14 +389,9 @@ func UpdateViaDownload(targetVersion string) (string, error) {
 
 // UpdateViaDownloadWithTimeout downloads the latest release binary with a caller-selected timeout.
 func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Duration) (string, error) {
-	// Determine current binary path.
-	exePath, err := selfexec.Resolve()
+	exePath, err := resolveUpdateExecutable()
 	if err != nil {
-		return "", fmt.Errorf("resolve executable path: %w", err)
-	}
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return "", fmt.Errorf("resolve symlink: %w", err)
+		return "", err
 	}
 
 	tag := normalizeReleaseTag(targetVersion)
@@ -447,13 +442,18 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 		// the daemon log.
 		return "", fmt.Errorf("verify download: %w", err)
 	}
+	return installReleaseArchive(exePath, assetName, archiveData)
+}
 
-	// Extract the binary from the archive.
+// installReleaseArchive extracts the multica binary from a verified release
+// archive and atomically replaces exePath with it.
+func installReleaseArchive(exePath, assetName string, archiveData []byte) (string, error) {
 	binaryName := "multica"
 	if runtime.GOOS == "windows" {
 		binaryName = "multica.exe"
 	}
 	var binaryData []byte
+	var err error
 	if runtime.GOOS == "windows" {
 		binaryData, err = extractBinaryFromZip(bytes.NewReader(archiveData), binaryName)
 	} else {

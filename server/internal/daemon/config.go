@@ -696,6 +696,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	if overrides.DisableAutoUpdate {
 		autoUpdateEnabled = false
 	}
+	updateSource, err := parseUpdateSource(os.Getenv("MULTICA_DAEMON_UPDATE_SOURCE"))
+	if err != nil {
+		return Config{}, err
+	}
 	autoUpdateInterval, err := durationFromEnv("MULTICA_DAEMON_AUTO_UPDATE_INTERVAL", DefaultAutoUpdateCheckInterval)
 	if err != nil {
 		return Config{}, err
@@ -749,6 +753,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCTaskTempLegacyTTL:             gcTaskTempLegacyTTL,
 		AutoUpdateEnabled:               autoUpdateEnabled,
 		AutoUpdateCheckInterval:         autoUpdateInterval,
+		UpdateSource:                    updateSource,
 		AutoReloadEnabled:               autoReloadEnabled,
 		HealthPort:                      healthPort,
 		MaxConcurrentTasks:              maxConcurrentTasks,

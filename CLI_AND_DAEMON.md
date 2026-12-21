@@ -49,6 +49,22 @@ The metadata mirror must serve `/repos/multica-ai/multica/releases/latest` and
 `/<tag>/<asset-name>` and preserve the published `checksums.txt` contents.
 When these variables are unset, the GitHub defaults remain unchanged.
 
+A daemon can instead update only from its own server's daemon release mirror.
+The server operator sets `MULTICA_DAEMON_RELEASE_MIRROR_DIR` and
+`MULTICA_DAEMON_RELEASE_SOURCE`. Each daemon then opts in:
+
+```bash
+export MULTICA_DAEMON_UPDATE_SOURCE=server
+export MULTICA_DAEMON_AUTO_UPDATE=true
+```
+
+With `server`, the auto-update check and updates started from the Runtimes page
+read `/api/daemon/releases/manifest` with the daemon token. They install the
+pinned build only after its archive matches the pinned SHA-256. Redirects are
+refused, and Homebrew and public releases are never used. If the mirror is
+unavailable, the update fails and the daemon keeps its current binary.
+`multica update` run by hand still uses the public release path.
+
 ## Quick Start
 
 ```bash
