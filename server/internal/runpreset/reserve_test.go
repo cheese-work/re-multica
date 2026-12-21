@@ -88,12 +88,16 @@ func TestBindAllowsOnlyAnAuthorizedCanaryWithoutEvidence(t *testing.T) {
 	stopped := trusted()
 	stopped.Stopped = true
 	for name, eco := range map[string]*Evidence{
-		"stopped":           stopped,
-		"below floor":       ev(20, 8, 10, 1),
-		"reopens":           ev(20, 9, 10, 2),
-		"foreign cohort":    foreign,
-		"invalid counts":    ev(2, 3, 2, 0),
-		"already measuring": ev(1, 1, 1, 0),
+		"stopped":                        stopped,
+		"below floor":                    ev(20, 8, 10, 1),
+		"reopens":                        ev(20, 9, 10, 2),
+		"foreign cohort":                 foreign,
+		"invalid counts":                 ev(2, 3, 2, 0),
+		"already measuring":              ev(1, 1, 1, 0),
+		"stopped before any decision":    {Cohort: cohort, Stopped: true},
+		"accepted before any decision":   ev(0, 0, 1, 0),
+		"reopened before any decision":   ev(0, 0, 0, 1),
+		"first pass before any decision": ev(0, 1, 0, 0),
 	} {
 		got, err := bind(t, doc(t), []string{"triage"}, eco, true)
 		if name == "already measuring" {
@@ -109,6 +113,23 @@ func TestBindAllowsOnlyAnAuthorizedCanaryWithoutEvidence(t *testing.T) {
 	}
 	if got, err := bind(t, doc(t), []string{"authoring"}, nil, true); err != nil || got.Option.Tier != Balanced || got.Canary {
 		t.Fatalf("canary on standard work: %+v, %v", got, err)
+	}
+	if got, err := bind(t, doc(t), []string{"triage"}, ev(0, 0, 0, 0), true); err != nil || got.Option.Tier != Eco || !got.Canary {
+		t.Fatalf("canary with matching, unstopped, all-zero evidence: %+v, %v", got, err)
+	}
+}
+
+func TestBindCanaryKeepsCatalogDenials(t *testing.T) {
+	// A catalog reason that happens to read like missing evidence is still a denial.
+	collides := func(model, _ string) string {
+		if model == "small" {
+			return "quality_evidence_missing"
+		}
+		return ""
+	}
+	got, err := Bind(doc(t), "w", "a", "r", []string{"triage"}, nil, true, collides)
+	if err != nil || got.Option.Tier != Balanced || got.Canary {
+		t.Fatalf("unsupported Eco model with a canary: %+v, %v", got, err)
 	}
 }
 

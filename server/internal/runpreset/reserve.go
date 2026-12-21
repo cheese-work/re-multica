@@ -43,8 +43,8 @@ type Binding struct {
 // Bind applies the priority criteria: protected work takes Deep, routine work
 // Eco when its cohort evidence clears it, else Balanced, and standard work
 // Balanced. canary separately authorizes one Eco run of an unmeasured cohort;
-// it never overrides failing, stopped or foreign evidence. An unavailable tier
-// is refused, never replaced. A nil supports supports nothing.
+// it never overrides failing, stopped, foreign or catalog-denied Eco. An
+// unavailable tier is refused, never replaced. A nil supports supports nothing.
 func Bind(d Document, workspace, agent, runtime string, markers []string, eco *Evidence, canary bool, supports func(model, effort string) string) (Binding, error) {
 	work, err := Classify(markers)
 	if err != nil {
@@ -63,8 +63,10 @@ func Bind(d Document, workspace, agent, runtime string, markers []string, eco *E
 	case work == Standard:
 	case options[0].State == Available:
 		b.Option, b.Reason = options[0], "routine_eco"
-	case canary && options[0].Reason == "quality_evidence_missing" && options[1].State == Available &&
-		(eco == nil || eco.Cohort == Cohort{workspace, agent, runtime, work, d.Revision, options[0].Source}):
+	// Only the evidence check may hold Eco back: a catalog, server or policy
+	// denial stays. Bootstrap evidence is absent, or matching, unstopped and zero.
+	case canary && options[0].State == Unavailable && options[0].Reason == "quality_evidence_missing" && options[1].State == Available &&
+		(eco == nil || *eco == Evidence{Cohort: Cohort{workspace, agent, runtime, work, d.Revision, options[0].Source}}):
 		b.Option, b.Reason, b.Canary = options[0], "routine_eco_canary", true
 		b.Option.State, b.Option.Reason = Available, ""
 	default:
