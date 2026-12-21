@@ -55,3 +55,9 @@ func TestCheckCommandAllowsOtherCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckCommandAllowsEmptySleepOperand(t *testing.T) {
+	if reason := CheckCommand(`sleep ""`); reason != "" {
+		t.Fatalf("empty operand denied: %s", reason)
+	}
+}

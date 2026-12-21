@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/ciguard"
 )
 
 const (
@@ -201,20 +203,25 @@ func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Wri
 		Subtype    string `json:"subtype"`
 		CallbackID string `json:"callback_id"`
 		Input      struct {
-			Event   string `json:"hook_event_name"`
-			AgentID string `json:"agent_id"`
+			Event     string          `json:"hook_event_name"`
+			AgentID   string          `json:"agent_id"`
+			ToolName  string          `json:"tool_name"`
+			ToolInput json.RawMessage `json:"tool_input"`
 		} `json:"input"`
 	}
 	if json.Unmarshal(msg.Request, &req) != nil || req.Subtype != "hook_callback" {
 		return nil, false
 	}
 	output := map[string]any{}
+	owned := slices.Contains(claudeSupplementEvents, req.Input.Event) && req.CallbackID == "multica-supplement-"+req.Input.Event
+	// Every task loop, subagents included, is refused CI waits. A refused
+	// call leaves pending input for the next hook.
+	denial := owned && req.Input.Event == "PreToolUse" && claudeCIWaitDenial(output, req.Input.ToolName, req.Input.ToolInput)
 	s.mu.Lock()
 	// Hook registrations are inherited by subagents. Only the main loop may
 	// consume instructions addressed to this Multica task.
-	owned := slices.Contains(claudeSupplementEvents, req.Input.Event) && req.CallbackID == "multica-supplement-"+req.Input.Event
 	var delivered []*claudeSupplementInput
-	if owned && req.Input.AgentID == "" && msg.ParentToolUseID == "" && !s.ended && s.ctx.Err() == nil {
+	if owned && !denial && req.Input.AgentID == "" && msg.ParentToolUseID == "" && !s.ended && s.ctx.Err() == nil {
 		s.started = true
 		var texts []string
 		for _, input := range s.pending {
@@ -249,6 +256,22 @@ func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Wri
 		}
 		return err
 	}, true
+}
+
+// claudeCIWaitDenial denies a Bash call in output when it would wait on CI by
+// watching or sleeping. Input it cannot read is allowed.
+func claudeCIWaitDenial(output map[string]any, tool string, input json.RawMessage) bool {
+	var bash struct {
+		Command string `json:"command"`
+	}
+	if tool != "Bash" || json.Unmarshal(input, &bash) != nil {
+		return false
+	}
+	reason := ciguard.CheckCommand(bash.Command)
+	if reason != "" {
+		output["hookSpecificOutput"] = map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+	}
+	return reason != ""
 }
 
 func writeClaudeFrame(w io.Writer, frame any) error {
