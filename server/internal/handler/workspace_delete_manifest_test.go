@@ -58,6 +58,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"chat_message":                       workspaceDelete,
 	"chat_pinned_agent":                  workspaceDelete,
 	"chat_session":                       workspaceDelete,
+	"chat_session_agent_state":           workspaceDelete,
 	"chat_submission_receipt":            workspaceDelete,
 	"chat_wakeup":                        workspaceDelete,
 	"cli_login_code":                     workspaceDeleteKeep, // Account-scoped one-time login codes; account deletion removes them.
@@ -102,6 +103,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_description_revision":         workspaceDelete,
 	"issue_label":                        workspaceDelete,
 	"issue_notify_cursor":                workspaceDelete,
+	"issue_notify_sweep_state":           workspaceDeleteKeep, // Global sweeper scan cursor, not workspace-owned.
 	"issue_property":                     workspaceDelete,
 	"issue_pr_automation":                workspaceDelete,
 	"issue_pull_request":                 workspaceDelete,
@@ -155,6 +157,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"schema_migrations":                  workspaceDeleteKeep,
 	"search_index_change":                workspaceDelete,
 	"search_index_prune_mark":            workspaceDeleteKeep,
+	"secret_finding":                     workspaceDelete,
+	"secret_scan_setting":                workspaceDelete,
 	"seat_capacity_outbox":               workspaceDeleteSettle,
 	"site_counter":                       workspaceDeleteKeep,
 	"skill":                              workspaceDelete,
