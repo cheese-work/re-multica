@@ -846,6 +846,25 @@ func CodexResumeRolloutPresent(codexHome, sessionID string) bool {
 	return len(findCodexRollouts(filepath.Join(codexHome, "sessions"), sessionID)) > 0
 }
 
+// CodexResumeRolloutLastWrite returns the newest modification time across
+// sessionID's rollouts in the task's codex-home sessions dir, which is when the
+// thread last recorded activity. ok is false when no rollout is found.
+func CodexResumeRolloutLastWrite(codexHome, sessionID string) (last time.Time, ok bool) {
+	if codexHome == "" || sessionID == "" {
+		return time.Time{}, false
+	}
+	for _, path := range findCodexRollouts(filepath.Join(codexHome, "sessions"), sessionID) {
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		if !ok || info.ModTime().After(last) {
+			last, ok = info.ModTime(), true
+		}
+	}
+	return last, ok
+}
+
 // exposeResumeRollout links sessionID's rollout(s) out of the shared sessions
 // history into the task-local sessions dir, preserving the relative layout so
 // thread/resume can find it. Covers plain and compressed rollouts in both the

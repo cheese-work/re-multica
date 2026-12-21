@@ -2963,6 +2963,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/agent-runtime", h.GetDashboardAgentRunTime)
 				r.Get("/squad-runtime", h.GetDashboardSquadRunTime)
 				r.Get("/runtime/daily", h.GetDashboardRunTimeDaily)
+				r.Get("/delivery/daily", h.GetDashboardDeliveryDaily)
 				r.Get("/failures/daily", h.GetDashboardFailuresDaily)
 				r.Get("/failures/by-agent", h.GetDashboardFailuresByAgent)
 				r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)

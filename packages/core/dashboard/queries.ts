@@ -24,6 +24,7 @@ type DashboardKeyPart =
   | "agent-runtime"
   | "squad-runtime"
   | "runtime-daily"
+  | "delivery-daily"
   | "failures-daily"
   | "failures-by-agent"
   | "failures-by-squad";
@@ -314,6 +315,26 @@ export function dashboardRunTimeDailyOptions(
   return dashboardOptions(
     "runtime-daily",
     (params) => api.getDashboardRunTimeDaily(params),
+    wsId,
+    days,
+    projectId,
+    tz,
+    historyLimit,
+    squadId,
+  );
+}
+
+export function dashboardDeliveryDailyOptions(
+  wsId: string,
+  days: number,
+  projectId: string | null,
+  tz: string,
+  historyLimit: DashboardHistoryLimitParam,
+  squadId: string | null = null,
+) {
+  return dashboardOptions(
+    "delivery-daily",
+    (params) => api.getDashboardDeliveryDaily(params),
     wsId,
     days,
     projectId,

@@ -106,6 +106,7 @@ export type {
   DashboardAgentRunTime,
   DashboardSquadRunTime,
   DashboardRunTimeDaily,
+  DashboardDeliveryDaily,
   DashboardFailureDaily,
   DashboardFailureByAgent,
   DashboardFailureBySquad,

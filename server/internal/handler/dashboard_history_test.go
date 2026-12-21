@@ -180,7 +180,7 @@ func stubWith(workspaceID uuid.UUID, decision entitlement.Decision) *entitlement
 	return stub
 }
 
-// All six dashboard endpoints, against the database: under enforce none of
+// All seven dashboard endpoints, against the database: under enforce none of
 // them returns a row from before the plan's range, whatever `days` asked for.
 func TestDashboardEndpointsStopAtTheHistoryLimit(t *testing.T) {
 	if testHandler == nil {
@@ -220,6 +220,7 @@ func TestDashboardEndpointsStopAtTheHistoryLimit(t *testing.T) {
 		{"/api/dashboard/usage/by-agent", testHandler.GetDashboardUsageByAgent, countTokens, false},
 		{"/api/dashboard/agent-runtime", testHandler.GetDashboardAgentRunTime, countRows("task_count"), false},
 		{"/api/dashboard/runtime/daily", testHandler.GetDashboardRunTimeDaily, countRows("task_count"), true},
+		{"/api/dashboard/delivery/daily", testHandler.GetDashboardDeliveryDaily, countRows("merged_pr_count"), true},
 		{"/api/dashboard/failures/daily", testHandler.GetDashboardFailuresDaily, countRows("task_count"), true},
 		{"/api/dashboard/failures/by-agent", testHandler.GetDashboardFailuresByAgent, countRows("task_count"), false},
 	}
@@ -244,7 +245,15 @@ func TestDashboardEndpointsStopAtTheHistoryLimit(t *testing.T) {
 			t.Cleanup(func() {
 				testPool.Exec(ctx, `DELETE FROM task_usage_hourly WHERE runtime_id = $1`, runtimeID)
 			})
-			for _, at := range []time.Time{inside, outside} {
+			for i, at := range []time.Time{inside, outside} {
+				prID := dbfx.Insert(t, "github_pull_request", testutil.Cols{
+					"workspace_id": testWorkspaceID, "installation_id": 1,
+					"repo_owner": "history-limit", "repo_name": plan.name, "pr_number": i + 1,
+					"title": "history limit PR", "state": "merged", "html_url": "https://example.test/pr",
+					"merged_at": at, "pr_created_at": at, "pr_updated_at": at,
+				})
+				dbfx.InsertNoID(t, "issue_pull_request", testutil.Cols{"issue_id": issueID, "pull_request_id": prID},
+					"pull_request_id = $1", prID)
 				dbfx.Task(t, agentID, testutil.Cols{
 					"issue_id":       issueID,
 					"runtime_id":     runtimeID,

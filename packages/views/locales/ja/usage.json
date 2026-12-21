@@ -33,7 +33,12 @@
     "tasks_label": "実行 · {{days}}日",
     "tasks_hint": "{{failed}} 件失敗",
     "cost_squad_hint": "{{name}} 全体（委任メンバー含む）",
-    "cost_squad_share_hint": "Squad 経由 {{cost}}（{{pct}}%）"
+    "cost_squad_share_hint": "Squad 経由 {{cost}}（{{pct}}%）",
+    "cost_per_merged_pr_label": "マージ済み PR あたりのコスト · {{days}}日",
+    "runs_per_merged_pr_label": "マージ済み PR あたりの実行 · {{days}}日",
+    "merged_prs_hint": "マージ済み PR: {{merged}}",
+    "no_merged_prs_hint": "この期間にマージ済み PR はありません",
+    "delivery_unavailable_hint": "この数値を読み込めませんでした"
   },
   "dim": {
     "label": "間隔",

@@ -282,6 +282,60 @@ WHERE a.workspace_id = $1
 GROUP BY DATE(atq.completed_at AT TIME ZONE sqlc.arg('tz')::text)
 ORDER BY DATE(atq.completed_at AT TIME ZONE sqlc.arg('tz')::text) DESC;
 
+-- name: ListDashboardDeliveryDaily :many
+-- Daily count of merged pull requests whose linked issue had at least one
+-- agent run under the dashboard filters. The Usage page divides its cost and
+-- run totals by this to show cost and runs per merged PR. Bucketed by
+-- merged_at under @tz like the other daily series, so the client trims the
+-- extra calendar day with the same cutoff.
+--
+-- A PR linked to several issues counts once. GitHub and the other VCS
+-- providers are counted together.
+--
+-- The qualifying run uses exactly the Runs tile's predicates
+-- (ListDashboardAgentRunTime), including its exact N-day @task_since, so a
+-- merge only counts when a run the numerator counts stands behind it: a
+-- never-started cancellation or a run before the window does not. @since
+-- keeps the date-bucketed headroom for the merges themselves.
+WITH merged AS (
+    SELECT ipr.issue_id, pr.id AS pr_id, pr.merged_at
+    FROM github_pull_request pr
+    JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+    WHERE pr.workspace_id = $1
+      AND pr.state = 'merged'
+      AND pr.merged_at >= sqlc.arg('since')::timestamptz
+    UNION ALL
+    SELECT ivpr.issue_id, vpr.id AS pr_id, vpr.merged_at
+    FROM vcs_pull_request vpr
+    JOIN issue_vcs_pull_request ivpr ON ivpr.pull_request_id = vpr.id
+    WHERE vpr.workspace_id = $1
+      AND vpr.state = 'merged'
+      AND vpr.merged_at >= sqlc.arg('since')::timestamptz
+)
+SELECT
+    DATE(m.merged_at AT TIME ZONE sqlc.arg('tz')::text) AS date,
+    COUNT(DISTINCT m.pr_id)::int AS merged_pr_count
+FROM merged m
+JOIN issue i ON i.id = m.issue_id AND i.workspace_id = $1
+WHERE (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue atq
+      JOIN agent a ON a.id = atq.agent_id AND a.workspace_id = $1
+      WHERE atq.issue_id = i.id
+        AND atq.status IN ('completed', 'failed', 'cancelled')
+        AND atq.started_at IS NOT NULL
+        AND atq.completed_at IS NOT NULL
+        AND atq.completed_at >= sqlc.arg('task_since')::timestamptz
+        AND (
+            sqlc.arg('squad_scope')::text = ''
+            OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+            OR (sqlc.arg('squad_scope')::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = sqlc.narg('squad_id')::uuid)
+        )
+  )
+GROUP BY DATE(m.merged_at AT TIME ZONE sqlc.arg('tz')::text)
+ORDER BY DATE(m.merged_at AT TIME ZONE sqlc.arg('tz')::text) DESC;
+
 -- name: ListDashboardAgentRunTime :many
 -- Per-agent total task run time and task count for the workspace, optionally
 -- scoped to a single project. Counts only terminal runs (completed, failed,

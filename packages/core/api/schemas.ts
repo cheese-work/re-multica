@@ -2421,6 +2421,13 @@ const DashboardRunTimeDailySchema = z.object({
 
 export const DashboardRunTimeDailyListSchema = z.array(DashboardRunTimeDailySchema);
 
+const DashboardDeliveryDailySchema = z.object({
+  date: z.string().default(""),
+  merged_pr_count: z.number().default(0),
+}).loose();
+
+export const DashboardDeliveryDailyListSchema = z.array(DashboardDeliveryDailySchema);
+
 // Failure rollups. `failure_reason` is an open string on purpose — it carries
 // the backend's canonical taxonomy, which grows as new classifier rules land
 // (server/pkg/taskfailure). Pinning it to a z.enum would make an installed
