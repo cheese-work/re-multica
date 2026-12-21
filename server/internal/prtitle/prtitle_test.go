@@ -12,7 +12,7 @@ func TestCheck(t *testing.T) {
 	}{
 		{"fix(cli): refuse unmarked titles (RC-1) [squash]", true},
 		{"[merge] feat(daemon): add a guard (RC-2)", true},
-		{"[squash] x", true},
+		{"[squash] fix: x", true},
 		{"fix(cli): refuse unmarked titles (RC-1)", false},
 		{"", false},
 		{"[squash] fix(cli): both (RC-1) [merge]", false},
@@ -36,6 +36,28 @@ func TestCheck(t *testing.T) {
 		{"fix(merge): handle merge conflicts (RC-1) [squash]", true},
 		{"feat: add [beta] merge view (RC-1) [squash]", true},
 		{"[merge] fix(ui): rebase banner copy (RC-1)", true},
+		// Conventional type(scope)!: subject, as commitlint's config-conventional reads it.
+		{"feat(gh-guard)!: drop a flag (RC-1) [squash]", true},
+		{"feat!: drop a flag (RC-1) [squash]", true},
+		{"revert: feat(x): y (RC-1) [squash]", true},
+		{"[merge] chore(sync): upstream v0.17.0 (RC-1)", true},
+		{"build(deps, web): bump vite (RC-1) [squash]", true},
+		// Real titles that reached CI or main without one: doop#205 and doop#89 went
+		// red on commitlint, re-multica#5 and re-multica#17 landed as is.
+		{"probe: pull_request_target policy check (CHE-9850), do not merge [squash]", false},
+		{"spike(flutter-lane): S1b, Dart compiled and hot-reloaded in the viewer's browser with package:dartpad (CHE-7478) [squash]", false},
+		{"[squash] design(rc84): lock approved Option A for S6, S5a and S7 (RC-95)", false},
+		{"sync upstream v0.17.0 into re-multica main (RC-175) [merge]", false},
+		{"[squash] x", false},
+		{"Fix(cli): upper-case type (RC-1) [squash]", false},
+		{"fix:no space (RC-1) [squash]", false},
+		{"fix(): empty scope (RC-1) [squash]", false},
+		{"fix(cli) : space before the colon (RC-1) [squash]", false},
+		{"fix(cli):  two spaces (RC-1) [squash]", false},
+		{"fix(cli): [squash]", false},
+		{"[merge] fix(cli):", false},
+		{"feature(cli): unknown type (RC-1) [squash]", false},
+		{"(RC-1) fix(cli): key first [squash]", false},
 	} {
 		err := Check(tc.title)
 		if (err == nil) != tc.ok {

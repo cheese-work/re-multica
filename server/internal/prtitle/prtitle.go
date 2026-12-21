@@ -1,6 +1,7 @@
-// Package prtitle checks that a PR title has exactly one lowercase [squash] or
-// [merge] as its first or last word, before the daemon's gh shim lets gh
-// reach GitHub, so no target repository needs a workflow file for it.
+// Package prtitle checks that a PR title is a conventional commit header with
+// exactly one lowercase [squash] or [merge] as its first or last word, before
+// the daemon's gh shim lets gh reach GitHub, so no target repository needs a
+// workflow file for it.
 package prtitle
 
 import (
@@ -12,7 +13,7 @@ import (
 	"strings"
 )
 
-const hint = `put exactly one [squash] or [merge] as the first or last word of the PR title, e.g. --title "fix(x): handle y (RC-1) [squash]"`
+const hint = `title the PR "type(scope): subject" (type: feat fix perf refactor docs test chore ci build style revert) with exactly one [squash] or [merge] as its first or last word, e.g. --title "fix(x): handle y (RC-1) [squash]"`
 
 var (
 	placement = regexp.MustCompile(`^(\[(?:squash|merge)\]) +[^ ]|^.+ +(\[(?:squash|merge)\])$`)
@@ -20,6 +21,9 @@ var (
 	marker = regexp.MustCompile(`(?i)\[ *(?:squash|merge|rebase) *\]`)
 	// A strategy word with no letter or digit beside it (`_` separates).
 	strategyWord = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(squash|merge|rebase)(?:[^a-z0-9]|$)`)
+	// commitlint's config-conventional header: a lowercase listed type, an
+	// optional non-empty scope, an optional !, then ": " and a subject.
+	conventional = regexp.MustCompile(`^(?:feat|fix|perf|refactor|docs|test|chore|ci|build|style|revert)(?:\([^()]+\))?!?: \S`)
 )
 
 // Check returns a one-line fix hint unless title names one valid strategy.
@@ -52,6 +56,9 @@ func Check(title string) error {
 	first, last := strings.IndexAny(rest, "[]"), strings.LastIndexAny(rest, "[]")
 	if (atStart && first >= 0 && rest[first] == ']') || (!atStart && last >= 0 && rest[last] == '[') {
 		return fmt.Errorf("PR title merge strategy sits inside an unmatched bracket: %s", hint)
+	}
+	if !conventional.MatchString(strings.TrimLeft(rest, " ")) {
+		return fmt.Errorf("PR title does not start with a conventional type: %s", hint)
 	}
 	return nil
 }

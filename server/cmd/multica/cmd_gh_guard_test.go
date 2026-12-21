@@ -69,6 +69,8 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "--repo=o/r", "edit", "1", "--title", "fix(x): y"},
 		{"pr", "create", "--title", "fix [squash_merge] [merge]"},
 		{"pr", "create", "--title", "fix [ [merge]"},
+		{"pr", "create", "--title", "sync upstream v0.17.0 (RC-1) [merge]"},
+		{"pr", "edit", "45", "--title", "[squash] design(x): y (RC-1)"},
 		{"pr", "create", "--title", "[merge] x\nsecond line"},
 		{"pr", "create", "--help", "--help=false", "-t", "fix(x): y"},
 		{"pr", "edit", "1", "--attach", "-hero.png", "-t", "fix(x): y"},

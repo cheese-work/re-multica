@@ -19,7 +19,8 @@ import (
 // ghGuardCmd backs the daemon's `gh` shim. Before gh contacts GitHub it
 // refuses `gh pr create` on a branch that adds an agent PR rule to the
 // repository's workflows and, with MULTICA_GH_GUARD_TITLES=required (the
-// daemon default), a PR title without exactly one [squash] or [merge].
+// daemon default), a PR title that is not a conventional type(scope): subject
+// header with exactly one [squash] or [merge].
 var ghGuardCmd = &cobra.Command{
 	Use:                "gh-guard -- [gh arguments]",
 	Short:              "Check pull requests against agent rules, then run gh",
