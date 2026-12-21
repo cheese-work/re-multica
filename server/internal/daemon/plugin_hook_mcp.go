@@ -116,12 +116,6 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 	return serveTaskLocalMCP(lifetimeCtx, handler, logger)
 }
 
-// startTaskLocalMCP serves tools under one MCP server name for the task's lifetime.
-func startTaskLocalMCP(lifetimeCtx context.Context, name, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
-	handler, _ := newLocalMCPHandler(name, taskID, tools, invoke, logger)
-	return serveTaskLocalMCP(lifetimeCtx, handler, logger)
-}
-
 // serveTaskLocalMCP mounts one handler on a standalone loopback listener.
 func serveTaskLocalMCP(lifetimeCtx context.Context, handler *pluginHookMCPServer, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
 	if handler == nil {
