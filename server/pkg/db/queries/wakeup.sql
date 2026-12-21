@@ -319,6 +319,24 @@ WHERE issue_id= @issue_id AND disabled_at IS NULL AND system_rule IS NULL;
 -- A departing member's wakeups would keep waking agents on their behalf.
 UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp()
 WHERE workspace_id= @workspace_id AND created_by= @created_by AND disabled_at IS NULL AND system_rule IS NULL;
+-- name: SupersedeStaleMergedWakeups :many
+-- A merge that hands the issue to its new step's handler ends the merged
+-- waits that runs on an earlier step registered: their runs keep that step
+-- and could not move the issue from where the merge put it (RC-308). Their
+-- runs that have not started are cancelled.
+WITH stale AS (
+ UPDATE issue_wakeup w SET enabled=false,next_fire_at=NULL,disabled_at=COALESCE(w.disabled_at,clock_timestamp()),
+  last_error='superseded_by_merge',updated_at=clock_timestamp()
+ FROM agent_task_queue src
+ WHERE w.issue_id= @issue_id AND w.enabled AND w.system_rule IS NULL
+   AND w.condition->>'type'='pull_request' AND w.condition->>'event'='merged'
+   AND src.id=w.source_task_id AND src.issue_id=w.issue_id
+   AND src.workflow_step IS DISTINCT FROM @step::text
+ RETURNING w.id
+)
+UPDATE agent_task_queue t SET status='cancelled',completed_at=now(),error='Merged wakeup superseded by workflow handoff'
+FROM stale WHERE t.issue_id= @issue_id AND t.context->>'wakeup_id'=stale.id::text
+  AND t.status IN ('queued','deferred') AND t.started_at IS NULL RETURNING t.*;
 -- name: CancelUnstartedIssueWakeupTasks :many
 UPDATE agent_task_queue SET status='cancelled',completed_at=now(),error='Issue closed; wakeup disabled'
 WHERE issue_id= @issue_id AND context->>'wakeup_id' IS NOT NULL AND status IN ('queued','deferred') AND started_at IS NULL RETURNING *;

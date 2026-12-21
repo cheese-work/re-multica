@@ -61,9 +61,12 @@ ORDER BY pr_number;
 -- once), is not already in the target, and the linked PRs are still all merged
 -- when the write runs (a PR linked between the decision and this statement
 -- keeps the issue where it is). Repositions and clears a duplicate mark like
--- UpdateIssueStatus does; the target is never cancelled.
+-- UpdateIssueStatus does; the target is never cancelled. A merge that enters
+-- a workflow step hands the issue to that step's handler in the same write.
 UPDATE issue AS i SET
     status = sqlc.arg('target_status')::text,
+    assignee_type = COALESCE(sqlc.narg('handoff_assignee_type')::text, i.assignee_type),
+    assignee_id = COALESCE(sqlc.narg('handoff_assignee_id')::uuid, i.assignee_id),
     duplicate_of_issue_id = NULL,
     position = (
         SELECT COALESCE(MIN(target.position), 0) - 1
