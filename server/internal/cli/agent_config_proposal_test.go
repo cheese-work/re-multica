@@ -108,9 +108,33 @@ func TestParseAgentConfigProposalArgs(t *testing.T) {
 		"null model":      `{"agent_id":"a","reason":"r","model":null}`,
 		"null args":       `{"agent_id":"a","reason":"r","custom_args":null}`,
 		"args not a list": `{"agent_id":"a","reason":"r","custom_args":"[]"}`,
+		"two agents":      `{"agent_id":"a","reason":"r","agent_id":"b"}`,
+		"two models":      `{"agent_id":"a","reason":"r","model":"x","model":""}`,
+		"upper-case key":  `{"agent_id":"a","reason":"r","MODEL":""}`,
+		"mixed-case key":  `{"Agent_ID":"a","reason":"r"}`,
+		"trailing value":  `{"agent_id":"a","reason":"r"} {}`,
 	} {
 		if _, _, err := ParseAgentConfigProposalArgs(json.RawMessage(raw)); err == nil {
 			t.Errorf("%s: %s was accepted", name, raw)
+		}
+	}
+}
+
+// Parse errors are fixed text: a credential-shaped argument name or value
+// never reaches an error, and through it a log or tool result.
+func TestParseAgentConfigProposalArgsNeverEchoesInput(t *testing.T) {
+	const marker = "mat_SYNTHETICMARKER0123456789"
+	for _, raw := range []string{
+		`{"agent_id":"a","reason":"r","` + marker + `":null}`,
+		`{"agent_id":"a","reason":"r","` + marker + `":"x"}`,
+		`{"agent_id":"a","reason":"r","model":"` + marker + `","model":""}`,
+		`{"agent_id":"a","reason":"r","custom_args":"` + marker + `"}`,
+		`{"agent_id":"a","reason":"r"} "` + marker + `"`,
+		`{"agent_id":"a","reason":"` + marker,
+	} {
+		_, _, err := ParseAgentConfigProposalArgs(json.RawMessage(raw))
+		if err == nil || strings.Contains(err.Error(), "SYNTHETICMARKER") {
+			t.Fatalf("%s: err = %v", raw, err)
 		}
 	}
 }

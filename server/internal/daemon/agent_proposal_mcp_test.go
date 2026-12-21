@@ -118,16 +118,30 @@ func TestProposeAgentUpdateToolRefusesUnsafeArguments(t *testing.T) {
 		`{"agent_id":"` + proposalMCPTestAgent + `","reason":"r","model":null}`,
 		`{"agent_id":"` + proposalMCPTestAgent + `","reason":"r","token":"mat_other"}`,
 		`{"agent_id":"` + proposalMCPTestAgent + `","reason":"r","mcp_config":{}}`,
+		// A second agent_id must not retarget the proposal, nor a case variant slip past exact keys.
+		`{"agent_id":"` + proposalMCPTestAgent + `","reason":"r","thinking_level":"","agent_id":"7d0c9e1a-2b3c-4d5e-8f90-a1b2c3d4e5f6"}`,
+		`{"agent_id":"` + proposalMCPTestAgent + `","reason":"r","MODEL":""}`,
+		`{"agent_id":"` + proposalMCPTestAgent + `","reason":"r","model":"gpt-5.5","model":""}`,
+		`{"agent_id":"` + proposalMCPTestAgent + `","reason":"r","mat_SYNTHETICMARKER0123456789":null}`,
 	} {
-		if result := callProposeTool(t, url, args); result["isError"] != true {
-			t.Fatalf("%s: result = %v", args, result)
+		result := callProposeTool(t, url, args)
+		text, _ := json.Marshal(result)
+		if result["isError"] != true || strings.Contains(string(text), "SYNTHETICMARKER") {
+			t.Fatalf("%s: result = %s", args, text)
 		}
 	}
 	if len(*got) != 0 {
 		t.Fatalf("invalid arguments reached the server: %v", *got)
 	}
+	if strings.Contains(logs.String(), "SYNTHETICMARKER") {
+		t.Fatalf("log echoes a refused argument: %s", logs.String())
+	}
 
-	result := callProposeTool(t, url, `{"agent_id":"`+proposalMCPTestAgent+`","reason":"changed","request_key":"k1"}`)
+	// Valid control: one clear reaches the server once, with exactly its fields.
+	result := callProposeTool(t, url, `{"agent_id":"`+proposalMCPTestAgent+`","service_tier":"","reason":"changed","request_key":"k1"}`)
+	if len(*got) != 1 || (*got)[0].body != `{"service_tier":"","reason":"changed","request_key":"k1"}` {
+		t.Fatalf("valid clear sent %v, want one request", *got)
+	}
 	text, _ := json.Marshal(result)
 	if result["isError"] != true || !strings.Contains(string(text), "409") || strings.Contains(string(text), "mat_task_token_123") {
 		t.Fatalf("refusal = %s", text)
