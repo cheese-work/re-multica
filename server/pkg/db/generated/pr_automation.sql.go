@@ -144,6 +144,8 @@ func (q *Queries) ListIssueLinkedPullRequestStates(ctx context.Context, issueID 
 const moveIssueFromPullRequests = `-- name: MoveIssueFromPullRequests :one
 UPDATE issue AS i SET
     status = $3::text,
+    assignee_type = COALESCE($4::text, i.assignee_type),
+    assignee_id = COALESCE($5::uuid, i.assignee_id),
     duplicate_of_issue_id = NULL,
     position = (
         SELECT COALESCE(MIN(target.position), 0) - 1
@@ -156,7 +158,7 @@ UPDATE issue AS i SET
     updated_at = now()
 WHERE i.id = $1
   AND i.workspace_id = $2
-  AND i.status = $4::text
+  AND i.status = $6::text
   AND i.status <> $3::text
   AND EXISTS (
       SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id
@@ -177,10 +179,12 @@ RETURNING i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.
 `
 
 type MoveIssueFromPullRequestsParams struct {
-	ID             pgtype.UUID `json:"id"`
-	WorkspaceID    pgtype.UUID `json:"workspace_id"`
-	TargetStatus   string      `json:"target_status"`
-	ExpectedStatus string      `json:"expected_status"`
+	ID                  pgtype.UUID `json:"id"`
+	WorkspaceID         pgtype.UUID `json:"workspace_id"`
+	TargetStatus        string      `json:"target_status"`
+	HandoffAssigneeType pgtype.Text `json:"handoff_assignee_type"`
+	HandoffAssigneeID   pgtype.UUID `json:"handoff_assignee_id"`
+	ExpectedStatus      string      `json:"expected_status"`
 }
 
 // Conditional status write for the PR merge automation. It lands only if the
@@ -188,12 +192,15 @@ type MoveIssueFromPullRequestsParams struct {
 // once), is not already in the target, and the linked PRs are still all merged
 // when the write runs (a PR linked between the decision and this statement
 // keeps the issue where it is). Repositions and clears a duplicate mark like
-// UpdateIssueStatus does; the target is never cancelled.
+// UpdateIssueStatus does; the target is never cancelled. A merge that enters
+// a workflow step hands the issue to that step's handler in the same write.
 func (q *Queries) MoveIssueFromPullRequests(ctx context.Context, arg MoveIssueFromPullRequestsParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, moveIssueFromPullRequests,
 		arg.ID,
 		arg.WorkspaceID,
 		arg.TargetStatus,
+		arg.HandoffAssigneeType,
+		arg.HandoffAssigneeID,
 		arg.ExpectedStatus,
 	)
 	var i Issue

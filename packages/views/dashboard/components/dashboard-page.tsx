@@ -30,6 +30,7 @@ import {
   dashboardAgentRunTimeOptions,
   dashboardSquadRunTimeOptions,
   dashboardRunTimeDailyOptions,
+  dashboardDeliveryDailyOptions,
   dashboardFailuresDailyOptions,
   dashboardFailuresByAgentOptions,
   dashboardFailuresBySquadOptions,
@@ -102,6 +103,7 @@ const EMPTY_BY_SQUAD: import("@multica/core/types").DashboardUsageBySquad[] = []
 const EMPTY_RUNTIME: import("@multica/core/types").DashboardAgentRunTime[] = [];
 const EMPTY_SQUAD_RUNTIME: import("@multica/core/types").DashboardSquadRunTime[] = [];
 const EMPTY_RUNTIME_DAILY: import("@multica/core/types").DashboardRunTimeDaily[] = [];
+const EMPTY_DELIVERY_DAILY: import("@multica/core/types").DashboardDeliveryDaily[] = [];
 const EMPTY_FAILURE_DAILY: import("@multica/core/types").DashboardFailureDaily[] = [];
 const EMPTY_FAILURE_BY_AGENT: import("@multica/core/types").DashboardFailureByAgent[] =
   [];
@@ -344,6 +346,16 @@ export function DashboardPage() {
       squadFilterParam,
     ),
   );
+  const deliveryDailyQuery = useQuery(
+    dashboardDeliveryDailyOptions(
+      wsId,
+      days,
+      projectId,
+      viewTZ,
+      historyLimit,
+      squadFilterParam,
+    ),
+  );
   const failuresDailyQuery = useQuery(
     dashboardFailuresDailyOptions(
       wsId,
@@ -385,6 +397,7 @@ export function DashboardPage() {
   const runTimeRows = runTimeQuery.data ?? EMPTY_RUNTIME;
   const squadRunTimeRows = squadRunTimeQuery.data ?? EMPTY_SQUAD_RUNTIME;
   const runTimeDailyRows = runTimeDailyQuery.data ?? EMPTY_RUNTIME_DAILY;
+  const deliveryDailyRows = deliveryDailyQuery.data ?? EMPTY_DELIVERY_DAILY;
   const failureDailyRows = failuresDailyQuery.data ?? EMPTY_FAILURE_DAILY;
   const failureByAgentRows = failuresByAgentQuery.data ?? EMPTY_FAILURE_BY_AGENT;
   const failureBySquadRows = failuresBySquadQuery.data ?? EMPTY_FAILURE_BY_SQUAD;
@@ -397,6 +410,7 @@ export function DashboardPage() {
     runTimeQuery.isFetching ||
     squadRunTimeQuery.isFetching ||
     runTimeDailyQuery.isFetching ||
+    deliveryDailyQuery.isFetching ||
     failuresDailyQuery.isFetching ||
     failuresByAgentQuery.isFetching ||
     failuresBySquadQuery.isFetching;
@@ -580,6 +594,33 @@ export function DashboardPage() {
     }
     return { totalSeconds, taskCount, failedCount };
   }, [runTimeRows]);
+
+  // Delivery ratios: the window's cost and runs over the PRs it merged. The
+  // date trim drops the server's extra calendar day, as for the charts; the
+  // run count is the Runs tile's own, so the two tiles never disagree. A
+  // ratio whose inputs did not load is unknown rather than zero, so each one
+  // is gated on its own numerator and the delivery series having succeeded.
+  const mergedPRs = useMemo(
+    () =>
+      deliveryDailyRows
+        .filter((r) => r.date >= dailyCutoffIso)
+        .reduce((sum, r) => sum + r.merged_pr_count, 0),
+    [deliveryDailyRows, dailyCutoffIso],
+  );
+  const deliveryRatio = (numerator: number, loaded: boolean) =>
+    !loaded || !deliveryDailyQuery.isSuccess
+      ? ({ kind: "unavailable" } as const)
+      : mergedPRs <= 0
+        ? ({ kind: "none" } as const)
+        : ({ kind: "value", value: numerator / mergedPRs } as const);
+  const costPerPR = deliveryRatio(totals.cost, dailyQuery.isSuccess);
+  const runsPerPR = deliveryRatio(runTimeTotals.taskCount, runTimeQuery.isSuccess);
+  const deliveryHint = (ratio: ReturnType<typeof deliveryRatio>) =>
+    ratio.kind === "value"
+      ? t(($) => $.kpi.merged_prs_hint, { merged: mergedPRs })
+      : ratio.kind === "none"
+        ? t(($) => $.kpi.no_merged_prs_hint)
+        : t(($) => $.kpi.delivery_unavailable_hint);
 
   const agentRows = useMemo(
     () => mergeAgentDashboardRows(agentTokenRows, runTimeRows),
@@ -788,6 +829,36 @@ export function DashboardPage() {
                     hint={t(($) => $.kpi.tasks_hint, {
                       failed: runTimeTotals.failedCount,
                     })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                  <KpiCard
+                    label={t(($) => $.kpi.cost_per_merged_pr_label, { days })}
+                    value={
+                      costPerPR.kind === "value" ? (
+                        <CurrencyNumberFlow value={costPerPR.value} locales={locales} />
+                      ) : (
+                        "—"
+                      )
+                    }
+                    hint={deliveryHint(costPerPR)}
+                  />
+                  <KpiCard
+                    label={t(($) => $.kpi.runs_per_merged_pr_label, { days })}
+                    value={
+                      runsPerPR.kind === "value" ? (
+                        <NumberFlow
+                          value={runsPerPR.value}
+                          locales={locales}
+                          format={{ maximumFractionDigits: 1 }}
+                          aria-label={runsPerPR.value.toFixed(1).replace(/\.0$/, "")}
+                        />
+                      ) : (
+                        "—"
+                      )
+                    }
+                    hint={deliveryHint(runsPerPR)}
                   />
                 </div>
 
