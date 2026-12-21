@@ -94,7 +94,7 @@ function renderRoot(entry: TimelineEntry) {
 describe("CommentCard — linked GitHub feedback", () => {
   it("names an unlinked author by login everywhere, never as System", () => {
     renderRoot(mirrored({}));
-    expect(screen.getByText("@river-7")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "@river-7" })).toHaveAttribute("href", "https://github.com/river-7");
     expect(screen.getByText("External")).toBeTruthy();
     expect(screen.getByText("Review comment")).toBeTruthy();
     expect(screen.getByRole("group", { name: "Comment by @river-7" })).toBeTruthy();
@@ -110,10 +110,20 @@ describe("CommentCard — linked GitHub feedback", () => {
       actor_id: "user-2",
       actor_source_label: "approved sol-p https://github.com/acme/web/pull/218#pullrequestreview-10",
     }));
-    expect(screen.getByText("Ada")).toBeTruthy();
-    expect(screen.getByText("@sol-p")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "@sol-p" })).toHaveAttribute("href", "https://github.com/sol-p");
     expect(screen.getByText("Approved")).toBeTruthy();
     expect(screen.getByRole("group", { name: "Comment by Ada" })).toBeTruthy();
     expect(screen.queryByText("External")).toBeNull();
+  });
+
+  it.each([
+    ["linked", { actor_type: "member", actor_id: "user-2" }, "Ada"],
+    ["External", {}, "@river-7"],
+  ] as const)("keeps %s source metadata on the author row, not in the body", (_, extra, author) => {
+    const { container } = renderRoot(mirrored(extra));
+    const slot = container.querySelector('[data-slot="comment-github-feedback"]')!;
+    expect(slot.closest('[id^="root-comment-body-"]')).toBeNull();
+    expect(slot.parentElement).toContainElement(screen.getByText(author));
+    expect(slot.parentElement).toContainElement(screen.getByText("Review comment"));
   });
 });

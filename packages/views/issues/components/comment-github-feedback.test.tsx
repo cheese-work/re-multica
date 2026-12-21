@@ -36,8 +36,17 @@ describe("GitHubFeedbackLine", () => {
     ["pr_comment", "PR comment"],
   ])("shows the %s badge and links to the item on GitHub", (kind, label) => {
     const feedback = githubFeedbackOf({ actor_source: "github", actor_source_label: `${kind} sol-p ${review}` })!;
-    renderWithI18n(<GitHubFeedbackLine feedback={feedback} />);
+    renderWithI18n(<GitHubFeedbackLine feedback={feedback} external={false} />);
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "GitHub · web #218" })).toHaveAttribute("href", review);
+    expect(screen.getByRole("link", { name: "@sol-p" })).toHaveAttribute("href", "https://github.com/sol-p");
+    expect(screen.queryByText("External")).toBeNull();
+  });
+
+  it("marks an unlinked author External and links the login on the same host", () => {
+    const feedback = githubFeedbackOf({ actor_source: "github", actor_source_label: "pr_comment river-7 https://ghe.example.com/acme/web/pull/218#issuecomment-3" })!;
+    renderWithI18n(<GitHubFeedbackLine feedback={feedback} external />);
+    expect(screen.getByText("External")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "@river-7" })).toHaveAttribute("href", "https://ghe.example.com/river-7");
   });
 });

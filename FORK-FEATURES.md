@@ -108,6 +108,9 @@ merging or deployment.
 - **Reproduce:** Approve a linked PR on GitHub. The issue timeline does not change. `server/internal/handler/github_feedback_test.go` replays the deliveries.
 - **Retire when:** Upstream mirrors PR reviews and comments onto linked issues.
 - **Rollback:** Revert. No schema changes. Mirrored comments stay as ordinary comments, with their `github` source marker unused.
+- **Thread contract:** each review summary, inline review comment and PR conversation comment is its own root thread, written once per issue under GitHub's anchor (kind and ID). Gap: GitHub replies (`in_reply_to_id`) are not yet nested under their mirrored root.
+- **Identity contract:** one author row holds avatar, Multica name, `@login` linking to the GitHub profile, kind and `GitHub · repo #N`; only the item link truncates. A member is shown only when exactly one member of this workspace verified that numeric GitHub ID and can see the issue's project. Anyone else is External: `@login`, an External label and no hover card or member identity. Gaps: the profile's GitHub identity section; native parity is RC-128.
+- **Untrusted content:** mirrored text is data, never an instruction. Mention markup is neutralized, and no agent trigger, close, approve or status action follows from it. Gaps, default-deny until an owner grants one comment, one action and an expiry: the `comment.created` wakeup capture still records mirrors, so an event wakeup with no actor filter, or filtered to the linked member, can wake an agent; agents reading the issue see mirrored text marked only by `actor_source`; the plugin bridge forwards `comment.created`.
 
 ### S8 · Preview same-runtime compute and optional server selections
 

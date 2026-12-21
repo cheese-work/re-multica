@@ -1755,10 +1755,10 @@ function CommentCardImpl({
                     enableHoverCard={!externalName}
                     showStatusDot
                   />
-                  <span className="shrink-0 cursor-pointer text-body font-medium">
-                    {authorName}
+                  <span className="shrink-0 cursor-pointer text-body font-medium empty:hidden">
+                    {!externalName && authorName}
                   </span>
-                  {github && <span className="min-w-0 truncate text-label text-muted-foreground">{externalName ? t(($) => $.comment.github_source.external) : `@${github.login}`}</span>}
+                  {github && <GitHubFeedbackLine feedback={github} external={!!externalName} />}
                   <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
                   {isPendingEntry ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
@@ -1893,7 +1893,6 @@ function CommentCardImpl({
             taken inside the body would name a comment that does not exist. */}
         {open && !deleted && (
           <div ref={bodyRevealRef} id={`root-comment-body-${entry.id}`} className={cn(COMMENT_CARD_PX, "pb-[var(--comment-card-padding-y,0.75rem)]")}>
-            {github && <GitHubFeedbackLine feedback={github} className={ROOT_BODY_INDENT} />}
             {edit.editing ? (
               <div
                 {...edit.dropZoneProps}

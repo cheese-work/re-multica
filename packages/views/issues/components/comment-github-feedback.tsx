@@ -1,8 +1,8 @@
 "use client";
-
 import type { TimelineEntry } from "@multica/core/types";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
+import { GitHubMark } from "../../settings/components/github-mark";
 
 const KIND_CLASS = {
   approved: "bg-success/10 text-success",
@@ -10,7 +10,6 @@ const KIND_CLASS = {
   review_comment: "bg-warning/10 text-warning",
   pr_comment: "bg-muted text-muted-foreground",
 } as const;
-
 export type GitHubFeedback = { kind: keyof typeof KIND_CLASS; login: string; url: string; repo: string; number: string };
 
 export function githubFeedbackOf(entry: Pick<TimelineEntry, "actor_source" | "actor_source_label">): GitHubFeedback | null {
@@ -24,18 +23,18 @@ export function externalGitHubName(entry: Pick<TimelineEntry, "actor_type" | "ac
   const login = entry.actor_type === "system" ? githubFeedbackOf(entry)?.login : undefined;
   return login ? `@${login}` : null;
 }
-
-export function GitHubFeedbackLine({ feedback, className }: { feedback: GitHubFeedback; className?: string }) {
+// One header row: login (profile link), External when unlinked, kind, then the item link, which shrinks first; phones wrap it within the header and show only its icon.
+export function GitHubFeedbackLine({ feedback, external }: { feedback: GitHubFeedback; external: boolean }) {
   const { t } = useT("issues");
+  const link = "min-w-0 text-label text-muted-foreground hover:text-foreground hover:underline";
   return (
-    <div data-slot="comment-github-feedback" className={cn("flex min-w-0 flex-wrap items-center gap-2 pb-1", className)}>
-      <span className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-caption font-medium", KIND_CLASS[feedback.kind])}>
-        <span aria-hidden className="size-1.5 rounded-full bg-current" />
-        {t(($) => $.comment.github_source[feedback.kind])}
-      </span>
-      <a href={feedback.url} target="_blank" rel="noreferrer noopener" className="min-w-0 truncate text-label text-muted-foreground hover:text-foreground hover:underline">
-        {`GitHub · ${feedback.repo} #${feedback.number}`}
-      </a>
-    </div>
+    <span data-slot="comment-github-feedback" className="flex min-w-0 items-center gap-2 max-sm:flex-wrap max-sm:gap-y-1">
+      <a href={`${new URL(feedback.url).origin}/${encodeURIComponent(feedback.login)}`} target="_blank" rel="noreferrer noopener" className={cn("max-w-40 truncate", link)}>{`@${feedback.login}`}</a>
+      {external && <span className="shrink-0 rounded-sm border px-1.5 text-caption text-muted-foreground">{t(($) => $.comment.github_source.external)}</span>}
+      <span className={cn("inline-flex min-w-0 items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-caption font-medium", KIND_CLASS[feedback.kind])}>
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" /><span className="truncate">{t(($) => $.comment.github_source[feedback.kind])}</span></span>
+      <a href={feedback.url} target="_blank" rel="noreferrer noopener" className={cn(link, "inline-flex min-w-3.5 shrink-[8] items-center gap-1")}>
+        <GitHubMark className="size-3.5 shrink-0" /><span className="truncate max-sm:sr-only">{`GitHub · ${feedback.repo} #${feedback.number}`}</span></a>
+    </span>
   );
 }
