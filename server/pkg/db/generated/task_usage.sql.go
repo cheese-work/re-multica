@@ -246,6 +246,104 @@ func (q *Queries) ListDashboardAgentRunTime(ctx context.Context, arg ListDashboa
 	return items, nil
 }
 
+const listDashboardDeliveryDaily = `-- name: ListDashboardDeliveryDaily :many
+WITH merged AS (
+    SELECT ipr.issue_id, pr.id AS pr_id, pr.merged_at
+    FROM github_pull_request pr
+    JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+    WHERE pr.workspace_id = $1
+      AND pr.state = 'merged'
+      AND pr.merged_at >= $7::timestamptz
+    UNION ALL
+    SELECT ivpr.issue_id, vpr.id AS pr_id, vpr.merged_at
+    FROM vcs_pull_request vpr
+    JOIN issue_vcs_pull_request ivpr ON ivpr.pull_request_id = vpr.id
+    WHERE vpr.workspace_id = $1
+      AND vpr.state = 'merged'
+      AND vpr.merged_at >= $7::timestamptz
+)
+SELECT
+    DATE(m.merged_at AT TIME ZONE $2::text) AS date,
+    COUNT(DISTINCT m.pr_id)::int AS merged_pr_count
+FROM merged m
+JOIN issue i ON i.id = m.issue_id AND i.workspace_id = $1
+WHERE ($3::uuid IS NULL OR i.project_id = $3)
+  AND EXISTS (
+      SELECT 1
+      FROM agent_task_queue atq
+      JOIN agent a ON a.id = atq.agent_id AND a.workspace_id = $1
+      WHERE atq.issue_id = i.id
+        AND atq.status IN ('completed', 'failed', 'cancelled')
+        AND atq.started_at IS NOT NULL
+        AND atq.completed_at IS NOT NULL
+        AND atq.completed_at >= $4::timestamptz
+        AND (
+            $5::text = ''
+            OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+            OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
+        )
+  )
+GROUP BY DATE(m.merged_at AT TIME ZONE $2::text)
+ORDER BY DATE(m.merged_at AT TIME ZONE $2::text) DESC
+`
+
+type ListDashboardDeliveryDailyParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Tz          string             `json:"tz"`
+	ProjectID   pgtype.UUID        `json:"project_id"`
+	TaskSince   pgtype.Timestamptz `json:"task_since"`
+	SquadScope  string             `json:"squad_scope"`
+	SquadID     pgtype.UUID        `json:"squad_id"`
+	Since       pgtype.Timestamptz `json:"since"`
+}
+
+type ListDashboardDeliveryDailyRow struct {
+	Date          pgtype.Date `json:"date"`
+	MergedPrCount int32       `json:"merged_pr_count"`
+}
+
+// Daily count of merged pull requests whose linked issue had at least one
+// agent run under the dashboard filters. The Usage page divides its cost and
+// run totals by this to show cost and runs per merged PR. Bucketed by
+// merged_at under @tz like the other daily series, so the client trims the
+// extra calendar day with the same cutoff.
+//
+// A PR linked to several issues counts once. GitHub and the other VCS
+// providers are counted together.
+//
+// The qualifying run uses exactly the Runs tile's predicates
+// (ListDashboardAgentRunTime), including its exact N-day @task_since, so a
+// merge only counts when a run the numerator counts stands behind it: a
+// never-started cancellation or a run before the window does not. @since
+// keeps the date-bucketed headroom for the merges themselves.
+func (q *Queries) ListDashboardDeliveryDaily(ctx context.Context, arg ListDashboardDeliveryDailyParams) ([]ListDashboardDeliveryDailyRow, error) {
+	rows, err := q.db.Query(ctx, listDashboardDeliveryDaily,
+		arg.WorkspaceID,
+		arg.Tz,
+		arg.ProjectID,
+		arg.TaskSince,
+		arg.SquadScope,
+		arg.SquadID,
+		arg.Since,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDashboardDeliveryDailyRow{}
+	for rows.Next() {
+		var i ListDashboardDeliveryDailyRow
+		if err := rows.Scan(&i.Date, &i.MergedPrCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDashboardFailuresByAgent = `-- name: ListDashboardFailuresByAgent :many
 SELECT
     atq.agent_id,

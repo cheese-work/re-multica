@@ -130,6 +130,7 @@ import type {
   DashboardAgentRunTime,
   DashboardSquadRunTime,
   DashboardRunTimeDaily,
+  DashboardDeliveryDaily,
   DashboardFailureDaily,
   DashboardFailureByAgent,
   DashboardFailureBySquad,
@@ -382,6 +383,7 @@ import {
   DashboardAgentRunTimeListSchema,
   DashboardSquadRunTimeListSchema,
   DashboardRunTimeDailyListSchema,
+  DashboardDeliveryDailyListSchema,
   DashboardFailureDailyListSchema,
   DashboardFailureByAgentListSchema,
   DashboardFailureBySquadListSchema,
@@ -3530,6 +3532,15 @@ export class ApiClient {
       params,
       DashboardRunTimeDailyListSchema,
       "GET /api/dashboard/runtime/daily",
+    );
+  }
+
+  async getDashboardDeliveryDaily(params: DashboardRequestParams): Promise<DashboardDeliveryDaily[]> {
+    return this.fetchDashboardRows(
+      "/api/dashboard/delivery/daily",
+      params,
+      DashboardDeliveryDailyListSchema,
+      "GET /api/dashboard/delivery/daily",
     );
   }
 
