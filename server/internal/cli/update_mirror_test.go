@@ -51,6 +51,12 @@ func sha256Hex(b []byte) string {
 type mirrorServer struct {
 	*httptest.Server
 	unauthenticated atomic.Int32
+	assetHits       atomic.Int32
+}
+
+// launchable is a build whose --version reports version.
+func launchable(version string) []byte {
+	return []byte("#!/bin/sh\necho \"multica " + version + " (commit: test)\"\n")
 }
 
 func newMirrorServer(t *testing.T, archive []byte, pinnedSHA string) *mirrorServer {
@@ -69,6 +75,7 @@ func newMirrorServer(t *testing.T, archive []byte, pinnedSHA string) *mirrorServ
 		case "/api/daemon/releases/manifest":
 			_, _ = w.Write([]byte(manifest))
 		case "/api/daemon/releases/assets/" + name:
+			ms.assetHits.Add(1)
 			_, _ = w.Write(archive)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -110,13 +117,14 @@ func readFile(t *testing.T, path string) string {
 
 func TestUpdateViaMirrorInstallsTheVerifiedBuild(t *testing.T) {
 	exe := withTargetExecutable(t)
-	archive := mirrorTarGz(t, []byte("new-binary"))
+	build := launchable(mirrorTestVersion)
+	archive := mirrorTarGz(t, build)
 	srv := newMirrorServer(t, archive, sha256Hex(archive))
 
 	if _, err := UpdateViaMirror(context.Background(), srv.URL, "daemon-token", "v"+mirrorTestVersion, 10*time.Second); err != nil {
 		t.Fatalf("UpdateViaMirror: %v", err)
 	}
-	if got := readFile(t, exe); got != "new-binary" {
+	if got := readFile(t, exe); got != string(build) {
 		t.Fatalf("executable = %q, want the mirrored build", got)
 	}
 	if n := srv.unauthenticated.Load(); n != 0 {
@@ -218,5 +226,53 @@ func TestIsNewerMirrorVersion(t *testing.T) {
 		if got := IsNewerMirrorVersion(c.latest, c.current); got != c.want {
 			t.Errorf("IsNewerMirrorVersion(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
 		}
+	}
+}
+
+func assertOnlyExecutable(t *testing.T, exe string) {
+	t.Helper()
+	if got := readFile(t, exe); got != "old-binary" {
+		t.Fatalf("executable replaced: %q", got)
+	}
+	entries, err := os.ReadDir(filepath.Dir(exe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("%d files beside the executable; staged builds must be removed", len(entries))
+	}
+}
+
+func TestUpdateViaMirrorProbesTheStagedBuildBeforeActivating(t *testing.T) {
+	for name, build := range map[string][]byte{
+		"unlaunchable":  []byte("correctly hashed, but not an executable"),
+		"wrong version": launchable("0.16.0-20261201-0000"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			exe := withTargetExecutable(t)
+			archive := mirrorTarGz(t, build)
+			srv := newMirrorServer(t, archive, sha256Hex(archive))
+			if _, err := UpdateViaMirror(context.Background(), srv.URL, "daemon-token", "", 10*time.Second); err == nil {
+				t.Fatal("UpdateViaMirror activated a build that failed its probe")
+			}
+			assertOnlyExecutable(t, exe)
+		})
+	}
+}
+
+func TestUpdateViaMirrorRejectsMalformedTargetsBeforeDownloading(t *testing.T) {
+	archive := mirrorTarGz(t, launchable(mirrorTestVersion))
+	for _, target := range []string{"v", " ", "\t", "v" + mirrorTestVersion + " "} {
+		t.Run(fmt.Sprintf("%q", target), func(t *testing.T) {
+			exe := withTargetExecutable(t)
+			srv := newMirrorServer(t, archive, sha256Hex(archive))
+			if _, err := UpdateViaMirror(context.Background(), srv.URL, "daemon-token", target, 10*time.Second); err == nil {
+				t.Fatal("UpdateViaMirror accepted a malformed target")
+			}
+			if n := srv.assetHits.Load(); n != 0 {
+				t.Fatalf("downloaded the asset %d times for a malformed target", n)
+			}
+			assertOnlyExecutable(t, exe)
+		})
 	}
 }
