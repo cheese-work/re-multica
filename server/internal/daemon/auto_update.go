@@ -123,7 +123,7 @@ func (d *Daemon) autoUpdateLoop(ctx context.Context) {
 	switch {
 	case !pullEnabled:
 		d.logger.Info("auto-update: disabled")
-	case !isReleaseVersion(d.cfg.CLIVersion):
+	case !isReleaseVersion(d.cfg.CLIVersion) && !(d.updatesFromMirror() && cli.IsMirrorVersion(d.cfg.CLIVersion)):
 		d.logger.Info("auto-update: skipped (not a release build)", "version", d.cfg.CLIVersion)
 		pullEnabled = false
 	}
@@ -216,15 +216,12 @@ func (d *Daemon) tryAutoUpdate(ctx context.Context) {
 		return
 	}
 
-	release, err := fetchLatestRelease()
+	target, err := d.latestUpdateTarget(ctx)
 	if err != nil {
 		d.logger.Warn("auto-update: fetch latest release failed — will retry", "error", err)
 		return
 	}
-	if release == nil || release.TagName == "" {
-		return
-	}
-	if !isNewerVersion(release.TagName, d.cfg.CLIVersion) {
+	if target == "" || !d.isNewerUpdate(target) {
 		return
 	}
 
@@ -262,15 +259,15 @@ func (d *Daemon) tryAutoUpdate(ctx context.Context) {
 	}()
 
 	d.logger.Info("auto-update: newer release available, upgrading",
-		"current", d.cfg.CLIVersion, "target", release.TagName)
+		"current", d.cfg.CLIVersion, "target", target)
 
-	output, err := d.runUpdateFn(release.TagName)
+	output, err := d.runUpdateFn(target)
 	if err != nil {
 		d.logger.Warn("auto-update: upgrade failed — will retry", "error", err, "output", output)
 		return
 	}
 
-	d.logger.Info("auto-update: upgrade completed, restarting", "target", release.TagName, "output", output)
+	d.logger.Info("auto-update: upgrade completed, restarting", "target", target, "output", output)
 	if !d.triggerRestart() {
 		// The upgrade landed but the handoff target could not be resolved, so
 		// no process exit is coming. Fall through to both deferred restores:

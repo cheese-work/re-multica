@@ -389,14 +389,9 @@ func UpdateViaDownload(targetVersion string) (string, error) {
 
 // UpdateViaDownloadWithTimeout downloads the latest release binary with a caller-selected timeout.
 func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Duration) (string, error) {
-	// Determine current binary path.
-	exePath, err := selfexec.Resolve()
+	exePath, err := resolveUpdateExecutable()
 	if err != nil {
-		return "", fmt.Errorf("resolve executable path: %w", err)
-	}
-	exePath, err = filepath.EvalSymlinks(exePath)
-	if err != nil {
-		return "", fmt.Errorf("resolve symlink: %w", err)
+		return "", err
 	}
 
 	tag := normalizeReleaseTag(targetVersion)
@@ -447,13 +442,18 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 		// the daemon log.
 		return "", fmt.Errorf("verify download: %w", err)
 	}
+	return installReleaseArchive(exePath, assetName, archiveData, nil)
+}
 
-	// Extract the binary from the archive.
+// installReleaseArchive extracts the binary from a verified archive, runs probe
+// (if set) on the staged copy, then atomically replaces exePath with it.
+func installReleaseArchive(exePath, assetName string, archiveData []byte, probe func(string) error) (string, error) {
 	binaryName := "multica"
 	if runtime.GOOS == "windows" {
 		binaryName = "multica.exe"
 	}
 	var binaryData []byte
+	var err error
 	if runtime.GOOS == "windows" {
 		binaryData, err = extractBinaryFromZip(bytes.NewReader(archiveData), binaryName)
 	} else {
@@ -487,6 +487,13 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	if err := os.Chmod(tmpPath, info.Mode()); err != nil {
 		os.Remove(tmpPath)
 		return "", fmt.Errorf("chmod temp file: %w", err)
+	}
+
+	if probe != nil {
+		if err := probe(tmpPath); err != nil {
+			os.Remove(tmpPath)
+			return "", fmt.Errorf("probe staged binary: %w", err)
+		}
 	}
 
 	// Replace the original binary. On Windows this moves the running executable

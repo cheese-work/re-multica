@@ -198,6 +198,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` quando o endpoint — um MinIO interno, por
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` recusa com `429` as requisições além dos limites `RATE_LIMIT_API_*`; `observe` apenas as reporta nas métricas e nos headers `X-RateLimit-*`; `off` os desliga |
 | `RATE_LIMIT_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis, separados por vírgula, autorizados a fornecer `X-Forwarded-For` |
 | `MULTICA_TRUSTED_PROXIES` | vazio | CIDRs de proxies confiáveis para webhooks de automação e conexões em tempo real |
+| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | vazio | Diretório do espelho de versões do daemon: `manifest.json` (versão carimbada fixada, origem `owner/repo`, nome do artefato e `sha256` por alvo) e os artefatos. Sem valor: `/api/daemon/releases/*` respondem `503` |
+| `MULTICA_DAEMON_RELEASE_SOURCE` | vazio | Único `owner/repo` que o manifesto do espelho pode citar. Sem valor: todo manifesto é recusado. O repositório upstream é sempre recusado |
 
 Implantações atrás de um proxy reverso devem listar seus intervalos reais de proxy. Não confie indistintamente em todas as origens, pois clientes podem falsificar IPs encaminhados.
 
@@ -313,6 +315,7 @@ As variáveis abaixo são lidas no computador que executa seus agentes, e não n
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Período de carência após o cancelamento para o app-server do Codex confirmar `turn/interrupt` e emitir `turn/completed`, preservando o uso final de tokens antes do encerramento forçado do processo. Em hosts excepcionalmente lentos, ajuste a partir da latência de interrupção registrada nos logs do daemon |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Define se o daemon verifica e aplica atualizações da CLI automaticamente |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Intervalo de verificação de atualizações |
+| `MULTICA_DAEMON_UPDATE_SOURCE` | vazio | `server` atualiza o daemon apenas pelo espelho do servidor, com verificação SHA-256 e sem recorrer ao Homebrew ou às versões públicas. Vazio mantém as versões públicas |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Define se o daemon reinicia ao detectar um binário `multica` substituído em disco fora de banda (`brew upgrade`, novo download, build local). Independente de `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Diretório raiz para os diretórios de trabalho das execuções |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Somente Linux/macOS. Diretório pai para diretórios temporários privados por execução; deve ser um diretório absoluto existente e gravável, e um valor inválido faz o início da execução falhar em vez de recair em `/tmp`. Escolha um caminho curto — ferramentas filhas podem criar sockets AF_UNIX ali, e `sun_path` é limitado a 108 bytes no Linux e 104 no macOS |

@@ -54,6 +54,9 @@ type Document struct {
 	Required []string        `json:"required"`
 	Base     []Server        `json:"base"`
 	Tiers    map[Tier]Offer  `json:"tiers"`
+	// Launch ceiling for reservations; see CheckLaunch.
+	SandboxMax      string `json:"sandbox_max,omitempty"`
+	CompactLimitMax int    `json:"auto_compact_limit_max,omitempty"`
 }
 
 // DecodeDocument rejects unknown, case-variant and repeated field names at
