@@ -8198,6 +8198,36 @@ func shouldReusePriorWorkdir(task Task, localAssignment *localDirectoryAssignmen
 	return workdir, true
 }
 
+// gateCodexResumeToIdle drops the prior Codex session of an issue run when its
+// rollout has been idle longer than maxIdle (MULTICA_CODEX_RESUME_MAX_IDLE).
+// The provider's prompt cache has expired by then, so resuming re-bills the
+// whole thread as uncached input on the first call, while a fresh thread starts
+// from the brief and re-reads the issue record. The run carries the usual
+// continuity notice. Runs without an issue (chat, doc discussion) keep their
+// resume: there the conversation lives in the session rather than in an issue
+// thread the notice could point to. No-op when maxIdle <= 0
+// (default), for non-Codex providers, or when the rollout cannot be found (the
+// presence gate owns that case).
+func gateCodexResumeToIdle(task *Task, taskCtx *execenv.TaskContextForEnv, provider, codexHome string, maxIdle time.Duration, now time.Time, taskLog *slog.Logger) {
+	if maxIdle <= 0 || provider != "codex" || task.PriorSessionID == "" || task.IssueID == "" || task.ChatSessionID != "" {
+		return
+	}
+	lastWrite, ok := execenv.CodexResumeRolloutLastWrite(codexHome, task.PriorSessionID)
+	if !ok {
+		return
+	}
+	idle := now.Sub(lastWrite)
+	if idle <= maxIdle {
+		return
+	}
+	taskLog.Info("dropping prior codex session: idle past MULTICA_CODEX_RESUME_MAX_IDLE; starting a fresh thread",
+		"session_id", task.PriorSessionID, "idle", idle.Round(time.Second).String(), "max_idle", maxIdle.String())
+	task.PriorSessionID = ""
+	taskCtx.PriorSessionResumed = false
+	task.PriorSessionResumeUnavailable = true
+	taskCtx.PriorSessionResumeUnavailable = true
+}
+
 // gateCodexResumeToRolloutPresence drops the prior Codex session when its
 // rollout is not actually present in the task's CODEX_HOME sessions. A reused
 // workdir keeps PriorSessionID (gateResumeToReachableSession), but Codex session
@@ -10037,6 +10067,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// conversation Codex will silently restart from scratch.
 	if resumeReachable {
 		gateCodexResumeToRolloutPresence(&task, &taskCtx, provider, env.CodexHome, taskLog)
+		gateCodexResumeToIdle(&task, &taskCtx, provider, env.CodexHome, d.cfg.CodexResumeMaxIdle, time.Now(), taskLog)
 	}
 
 	// Build the runtime brief and inject it into the provider-specific
