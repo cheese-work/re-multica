@@ -58,6 +58,17 @@ func TestCheck(t *testing.T) {
 		{"[merge] fix(cli):", false},
 		{"feature(cli): unknown type (RC-1) [squash]", false},
 		{"(RC-1) fix(cli): key first [squash]", false},
+		// Blank scope or subject by Unicode whitespace, and padding before the type.
+		{"fix( ): blank scope (RC-1) [squash]", false},
+		{"fix(\u3000): ideographic scope (RC-1) [squash]", false},
+		{"[squash] fix: \u3000", false},
+		{"fix: \u00a0no-break space first (RC-1) [squash]", false},
+		{"fix: \u3000 [merge]", false},
+		{"  fix: padded (RC-1) [merge]", false},
+		{"\u3000fix: padded (RC-1) [merge]", false},
+		{"[squash]  fix: two spaces after a leading marker (RC-1)", true},
+		{"fix( cli ): padded scope (RC-1) [squash]", true},
+		{"fix: x\u3000y (RC-1) [squash]", true},
 	} {
 		err := Check(tc.title)
 		if (err == nil) != tc.ok {

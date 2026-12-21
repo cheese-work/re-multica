@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const hint = `title the PR "type(scope): subject" (type: feat fix perf refactor docs test chore ci build style revert) with exactly one [squash] or [merge] as its first or last word, e.g. --title "fix(x): handle y (RC-1) [squash]"`
@@ -22,8 +23,9 @@ var (
 	// A strategy word with no letter or digit beside it (`_` separates).
 	strategyWord = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(squash|merge|rebase)(?:[^a-z0-9]|$)`)
 	// commitlint's config-conventional header: a lowercase listed type, an
-	// optional non-empty scope, an optional !, then ": " and a subject.
-	conventional = regexp.MustCompile(`^(?:feat|fix|perf|refactor|docs|test|chore|ci|build|style|revert)(?:\([^()]+\))?!?: \S`)
+	// optional scope, an optional !, then ": " and a subject; Check requires
+	// the scope and the subject's first character to be non-blank.
+	conventional = regexp.MustCompile(`^(?:feat|fix|perf|refactor|docs|test|chore|ci|build|style|revert)(?:\(([^()]*)\))?!?: (.*)$`)
 )
 
 // Check returns a one-line fix hint unless title names one valid strategy.
@@ -57,8 +59,13 @@ func Check(title string) error {
 	if (atStart && first >= 0 && rest[first] == ']') || (!atStart && last >= 0 && rest[last] == '[') {
 		return fmt.Errorf("PR title merge strategy sits inside an unmatched bracket: %s", hint)
 	}
-	if !conventional.MatchString(strings.TrimLeft(rest, " ")) {
-		return fmt.Errorf("PR title does not start with a conventional type: %s", hint)
+	if atStart {
+		rest = strings.TrimLeft(rest, " ") // the spaces after a leading marker
+	}
+	h := conventional.FindStringSubmatchIndex(rest)
+	blankScope := h != nil && h[2] >= 0 && strings.TrimFunc(rest[h[2]:h[3]], unicode.IsSpace) == ""
+	if h == nil || blankScope || h[4] == h[5] || strings.IndexFunc(rest[h[4]:h[5]], unicode.IsSpace) == 0 {
+		return fmt.Errorf("PR title does not start with a conventional type and a non-blank subject: %s", hint)
 	}
 	return nil
 }
