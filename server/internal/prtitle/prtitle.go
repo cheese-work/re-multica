@@ -35,7 +35,7 @@ func Check(title string) error {
 }
 
 // Flags of `gh pr create` and `gh pr edit` that take a value, so a value such
-// as `--body "-t x"` is never read as a title flag.
+// as `--body "-t x"` is never read as another flag.
 var (
 	shortValueFlags = "aBbFHlmprRTt"
 	longValueFlags  = map[string]bool{
@@ -47,23 +47,34 @@ var (
 	}
 )
 
-// CheckGH checks the gh arguments (everything after `gh`). `gh pr create`
-// must set a valid --title; `gh pr edit` is checked only when it sets one.
-// Every other command passes unchanged.
-func CheckGH(args []string) error {
+// PRCommand returns "create" or "edit" when the gh arguments (everything
+// after `gh`) create or edit a pull request, and "" otherwise.
+func PRCommand(args []string) string {
 	if len(args) < 2 || args[0] != "pr" {
+		return ""
+	}
+	switch args[1] {
+	case "create", "new":
+		return "create"
+	case "edit":
+		return "edit"
+	}
+	return ""
+}
+
+// CheckGH checks the gh arguments. `gh pr create` must set a valid --title;
+// `gh pr edit` is checked only when it sets one. Every other command passes.
+func CheckGH(args []string) error {
+	command := PRCommand(args)
+	if command == "" {
 		return nil
 	}
-	create := args[1] == "create" || args[1] == "new"
-	if !create && args[1] != "edit" {
-		return nil
-	}
-	title, hasTitle, err := titleFlag(args[2:])
+	title, hasTitle, err := Flag(args, "title", 't')
 	if err != nil {
 		return err
 	}
 	if !hasTitle {
-		if create {
+		if command == "create" {
 			return errors.New("gh pr create needs --title: " + hint)
 		}
 		return nil
@@ -71,33 +82,38 @@ func CheckGH(args []string) error {
 	return Check(title)
 }
 
-// titleFlag returns the last --title value, matching how gh keeps the last
-// occurrence of a repeated flag.
-func titleFlag(args []string) (title string, found bool, err error) {
+// Flag returns the last value of a value-taking `gh pr create|edit` flag
+// (long name and shorthand), matching how gh keeps the last occurrence of a
+// repeated flag. args are the gh arguments starting with "pr".
+func Flag(args []string, long string, short byte) (value string, found bool, err error) {
+	if len(args) < 2 {
+		return "", false, nil
+	}
+	args = args[2:]
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := func() (string, error) {
 			if i+1 >= len(args) {
-				return "", fmt.Errorf("gh flag %s needs a value: %s", a, hint)
+				return "", fmt.Errorf("gh flag %s needs a value", a)
 			}
 			i++
 			return args[i], nil
 		}
 		switch {
 		case a == "--":
-			return title, found, nil
+			return value, found, nil
 		case strings.HasPrefix(a, "--"):
-			name, value, hasValue := strings.Cut(a[2:], "=")
+			name, v, hasValue := strings.Cut(a[2:], "=")
 			if !longValueFlags[name] {
 				continue
 			}
 			if !hasValue {
-				if value, err = next(); err != nil {
+				if v, err = next(); err != nil {
 					return "", false, err
 				}
 			}
-			if name == "title" {
-				title, found = value, true
+			if name == long {
+				value, found = v, true
 			}
 		case len(a) > 1 && a[0] == '-':
 			// A shorthand cluster such as -dt: boolean letters, then at most
@@ -106,18 +122,18 @@ func titleFlag(args []string) (title string, found bool, err error) {
 				if !strings.ContainsRune(shortValueFlags, rune(a[j])) {
 					continue
 				}
-				value := strings.TrimPrefix(a[j+1:], "=")
+				v := strings.TrimPrefix(a[j+1:], "=")
 				if j+1 == len(a) {
-					if value, err = next(); err != nil {
+					if v, err = next(); err != nil {
 						return "", false, err
 					}
 				}
-				if a[j] == 't' {
-					title, found = value, true
+				if a[j] == short {
+					value, found = v, true
 				}
 				break
 			}
 		}
 	}
-	return title, found, nil
+	return value, found, nil
 }
