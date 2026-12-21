@@ -11,57 +11,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const listUndeployedMergedPullRequests = `-- name: ListUndeployedMergedPullRequests :many
-SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number
-FROM github_pull_request pr
-WHERE pr.workspace_id = $1
-  AND lower(pr.repo_owner) = lower($2::text) AND lower(pr.repo_name) = lower($3::text)
-  AND pr.state = 'merged'
-  AND COALESCE(pr.merged_at, pr.pr_updated_at) > now() - interval '30 days'
-  AND pr.deployments -> $4::text IS NULL
-  AND EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.pull_request_id = pr.id)
-ORDER BY COALESCE(pr.merged_at, pr.pr_updated_at) DESC
+const listStaleDeploymentChecks = `-- name: ListStaleDeploymentChecks :many
+SELECT id, installation_id, repo_owner, repo_name, pr_number, environment, sha, checked_at FROM (
+    SELECT DISTINCT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,
+        COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)::timestamptz AS checked_at
+    FROM issue_wakeup w
+    JOIN issue_pull_request ipr ON ipr.issue_id = w.issue_id
+    JOIN github_pull_request pr ON pr.id = ipr.pull_request_id AND pr.state = 'merged'
+    JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
+        AND st.repo_name = lower(pr.repo_name) AND st.environment = w.condition ->> 'environment'
+    WHERE w.enabled AND w.condition ->> 'type' = 'deployed'
+      AND (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
+) pending
+WHERE pending.checked_at < $1::timestamptz
+ORDER BY pending.checked_at
 LIMIT 50
 `
 
-type ListUndeployedMergedPullRequestsParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	RepoOwner   string      `json:"repo_owner"`
-	RepoName    string      `json:"repo_name"`
-	Environment string      `json:"environment"`
+type ListStaleDeploymentChecksRow struct {
+	ID             pgtype.UUID        `json:"id"`
+	InstallationID int64              `json:"installation_id"`
+	RepoOwner      string             `json:"repo_owner"`
+	RepoName       string             `json:"repo_name"`
+	PrNumber       int32              `json:"pr_number"`
+	Environment    string             `json:"environment"`
+	Sha            string             `json:"sha"`
+	CheckedAt      pgtype.Timestamptz `json:"checked_at"`
 }
 
-type ListUndeployedMergedPullRequestsRow struct {
-	ID             pgtype.UUID `json:"id"`
-	InstallationID int64       `json:"installation_id"`
-	RepoOwner      string      `json:"repo_owner"`
-	RepoName       string      `json:"repo_name"`
-	PrNumber       int32       `json:"pr_number"`
-}
-
-// Recently merged pull requests in one repository, linked to an issue and not
-// yet marked deployed to the environment (RC-308). Bounded so a deployment
-// checks at most a page of them.
-func (q *Queries) ListUndeployedMergedPullRequests(ctx context.Context, arg ListUndeployedMergedPullRequestsParams) ([]ListUndeployedMergedPullRequestsRow, error) {
-	rows, err := q.db.Query(ctx, listUndeployedMergedPullRequests,
-		arg.WorkspaceID,
-		arg.RepoOwner,
-		arg.RepoName,
-		arg.Environment,
-	)
+// Merged pull requests that an enabled deployed wait depends on and whose
+// answer is not for their repository's latest deployment, skipping those
+// checked since the sweep began, least recently checked first.
+func (q *Queries) ListStaleDeploymentChecks(ctx context.Context, sweepStartedAt pgtype.Timestamptz) ([]ListStaleDeploymentChecksRow, error) {
+	rows, err := q.db.Query(ctx, listStaleDeploymentChecks, sweepStartedAt)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListUndeployedMergedPullRequestsRow{}
+	items := []ListStaleDeploymentChecksRow{}
 	for rows.Next() {
-		var i ListUndeployedMergedPullRequestsRow
+		var i ListStaleDeploymentChecksRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.InstallationID,
 			&i.RepoOwner,
 			&i.RepoName,
 			&i.PrNumber,
+			&i.Environment,
+			&i.Sha,
+			&i.CheckedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -73,30 +71,66 @@ func (q *Queries) ListUndeployedMergedPullRequests(ctx context.Context, arg List
 	return items, nil
 }
 
-const markPullRequestDeployed = `-- name: MarkPullRequestDeployed :execrows
+const setPullRequestDeployVerdict = `-- name: SetPullRequestDeployVerdict :exec
 UPDATE github_pull_request
-SET deployments = deployments || jsonb_build_object($1::text,
-    jsonb_build_object('sha', $2::text, 'merge_sha', $3::text, 'at', now()))
-WHERE id = $4 AND deployments -> $1::text IS NULL
+SET deployments = jsonb_set(deployments, ARRAY[$1::text],
+    CASE WHEN $2::text IS NULL THEN COALESCE(deployments -> $1::text, '{}'::jsonb)
+         ELSE jsonb_build_object('sha', $2::text, 'included', $3::boolean, 'merge_sha', $4::text) END
+    || jsonb_build_object('checked_at', $5::timestamptz))
+WHERE id = $6
 `
 
-type MarkPullRequestDeployedParams struct {
-	Environment string      `json:"environment"`
-	DeployedSha string      `json:"deployed_sha"`
-	MergeSha    string      `json:"merge_sha"`
-	ID          pgtype.UUID `json:"id"`
+type SetPullRequestDeployVerdictParams struct {
+	Environment string             `json:"environment"`
+	Sha         pgtype.Text        `json:"sha"`
+	Included    bool               `json:"included"`
+	MergeSha    string             `json:"merge_sha"`
+	CheckedAt   pgtype.Timestamptz `json:"checked_at"`
+	ID          pgtype.UUID        `json:"id"`
 }
 
-// The first deployment that contains the merge wins; later ones change nothing.
-func (q *Queries) MarkPullRequestDeployed(ctx context.Context, arg MarkPullRequestDeployedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markPullRequestDeployed,
+// Whether the deployment at sha contains the merge. Without sha (the check
+// failed) only checked_at moves, so the next sweep retries.
+func (q *Queries) SetPullRequestDeployVerdict(ctx context.Context, arg SetPullRequestDeployVerdictParams) error {
+	_, err := q.db.Exec(ctx, setPullRequestDeployVerdict,
 		arg.Environment,
-		arg.DeployedSha,
+		arg.Sha,
+		arg.Included,
 		arg.MergeSha,
+		arg.CheckedAt,
 		arg.ID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
+}
+
+const upsertDeploymentState = `-- name: UpsertDeploymentState :exec
+INSERT INTO github_deployment_state (workspace_id, repo_owner, repo_name, environment, sha, deployed_at)
+SELECT $1, lower($2::text), lower($3::text), $4::text, $5::text, $6
+WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
+ON CONFLICT (workspace_id, repo_owner, repo_name, environment) DO UPDATE
+SET sha = EXCLUDED.sha, deployed_at = EXCLUDED.deployed_at
+WHERE github_deployment_state.deployed_at <= EXCLUDED.deployed_at
+`
+
+type UpsertDeploymentStateParams struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	RepoOwner   string             `json:"repo_owner"`
+	RepoName    string             `json:"repo_name"`
+	Environment string             `json:"environment"`
+	Sha         string             `json:"sha"`
+	DeployedAt  pgtype.Timestamptz `json:"deployed_at"`
+}
+
+// The latest successful deployment of a repository environment (RC-308). A
+// late delivery of an earlier deployment changes nothing.
+func (q *Queries) UpsertDeploymentState(ctx context.Context, arg UpsertDeploymentStateParams) error {
+	_, err := q.db.Exec(ctx, upsertDeploymentState,
+		arg.WorkspaceID,
+		arg.RepoOwner,
+		arg.RepoName,
+		arg.Environment,
+		arg.Sha,
+		arg.DeployedAt,
+	)
+	return err
 }

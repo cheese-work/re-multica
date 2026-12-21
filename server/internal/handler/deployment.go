@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -16,54 +15,65 @@ import (
 )
 
 // deploymentAncestry reports a merged pull request's merge commit and whether
-// a deployed commit contains it. The "deployed" wakeup condition reads the
-// marks recordDeployment writes from it, so a verifier wakes only once its
-// change is live (RC-308).
+// a deployed commit contains it (RC-308). Deployment records store only each
+// repository environment's latest successful commit; checkDeployments asks
+// this for the pull requests enabled "deployed" waits depend on.
 type deploymentAncestry interface {
 	MergedInto(ctx context.Context, installationID int64, owner, repo string, number int32, deployedSHA string) (mergeSHA string, included bool, err error)
 }
 
-// runDeploymentRecord runs webhook-triggered recording off the request, so
-// GitHub's delivery does not wait on GitHub API calls. Tests run it inline.
-var runDeploymentRecord = func(fn func()) { go fn() }
-
-var errDeployAncestryUnavailable = errors.New("deployment ancestry needs the GitHub App client")
-
 var deployRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 
-// recordDeployment marks the workspace's merged pull requests in owner/repo
-// that the deployed commit contains and returns their numbers.
-func (h *Handler) recordDeployment(ctx context.Context, workspaceID pgtype.UUID, owner, repo, environment, sha string) ([]int32, error) {
+// checkDeployments answers every pull request whose answer does not match its
+// repository's latest deployment, in batches, each at most once per sweep. A
+// failed check only moves the pull request to the back for the next sweep.
+func (h *Handler) checkDeployments(ctx context.Context) error {
 	if h.DeployAncestry == nil {
-		return nil, errDeployAncestryUnavailable
+		return nil
 	}
-	prs, err := h.Queries.ListUndeployedMergedPullRequests(ctx, db.ListUndeployedMergedPullRequestsParams{
-		WorkspaceID: workspaceID, RepoOwner: owner, RepoName: repo, Environment: environment,
+	sweep := pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	for {
+		batch, err := h.Queries.ListStaleDeploymentChecks(ctx, sweep)
+		if err != nil || len(batch) == 0 {
+			return err
+		}
+		for _, c := range batch {
+			merge, included, err := h.DeployAncestry.MergedInto(ctx, c.InstallationID, c.RepoOwner, c.RepoName, c.PrNumber, c.Sha)
+			verdict := db.SetPullRequestDeployVerdictParams{ID: c.ID, Environment: c.Environment, Included: included, MergeSha: merge,
+				CheckedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}}
+			if err != nil {
+				slog.Warn("deployment: ancestry check failed", "err", err, "repo", c.RepoOwner+"/"+c.RepoName, "pr", c.PrNumber)
+			} else {
+				verdict.Sha = pgtype.Text{String: c.Sha, Valid: true}
+			}
+			if err = h.Queries.SetPullRequestDeployVerdict(ctx, verdict); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// RunDeploymentChecks sweeps deployment checks until ctx ends.
+func (h *Handler) RunDeploymentChecks(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		if err := h.checkDeployments(ctx); err != nil {
+			slog.Warn("deployment: sweep failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, owner, repo, environment, sha string, at time.Time) error {
+	return h.Queries.UpsertDeploymentState(ctx, db.UpsertDeploymentStateParams{
+		WorkspaceID: workspaceID, RepoOwner: owner, RepoName: repo, Environment: environment, Sha: sha,
+		DeployedAt: pgtype.Timestamptz{Time: at, Valid: true},
 	})
-	if err != nil {
-		return nil, err
-	}
-	recorded := []int32{}
-	for _, pr := range prs {
-		mergeSHA, included, err := h.DeployAncestry.MergedInto(ctx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber, sha)
-		if err != nil {
-			slog.Warn("deployment: ancestry check failed", "err", err, "repo", owner+"/"+repo, "pr", pr.PrNumber)
-			continue
-		}
-		if !included {
-			continue
-		}
-		n, err := h.Queries.MarkPullRequestDeployed(ctx, db.MarkPullRequestDeployedParams{
-			ID: pr.ID, Environment: environment, DeployedSha: sha, MergeSha: mergeSHA,
-		})
-		if err != nil {
-			return recorded, err
-		}
-		if n > 0 {
-			recorded = append(recorded, pr.PrNumber)
-		}
-	}
-	return recorded, nil
 }
 
 type RecordDeploymentRequest struct {
@@ -72,15 +82,17 @@ type RecordDeploymentRequest struct {
 	SHA         string `json:"sha"`
 }
 
-type RecordDeploymentResponse struct {
-	Recorded []int32 `json:"recorded"`
-}
-
 // RecordDeployment (POST /api/deployments/record) records a successful
-// deployment of repository (owner/name) at sha to environment for CD systems
-// that do not create GitHub Deployments.
+// deployment of repository (owner/name) at sha to environment, for CD systems
+// that do not create GitHub Deployments. Only a workspace owner or admin can
+// attest a deployment; agent task tokens cannot.
 func (h *Handler) RecordDeployment(w http.ResponseWriter, r *http.Request) {
-	wsUUID, ok := parseUUIDOrBadRequest(w, h.resolveWorkspaceID(r), "workspace_id")
+	wsID := h.resolveWorkspaceID(r)
+	if isTaskTokenRequest(r) {
+		writeError(w, http.StatusForbidden, "agents cannot record deployments")
+		return
+	}
+	member, ok := h.requireWorkspaceRole(w, r, wsID, "workspace not found", "owner", "admin")
 	if !ok {
 		return
 	}
@@ -98,23 +110,19 @@ func (h *Handler) RecordDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner, repo, _ := strings.Cut(req.Repository, "/")
-	recorded, err := h.recordDeployment(r.Context(), wsUUID, owner, repo, req.Environment, sha)
-	if errors.Is(err, errDeployAncestryUnavailable) {
-		writeError(w, http.StatusServiceUnavailable, "deployment recording needs the GitHub App to be configured on this server")
-		return
-	}
-	if err != nil {
+	if err := h.saveDeployment(r.Context(), member.WorkspaceID, owner, repo, req.Environment, sha, time.Now()); err != nil {
 		slog.Warn("deployment: record failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "failed to record deployment")
 		return
 	}
-	writeJSON(w, http.StatusOK, RecordDeploymentResponse{Recorded: recorded})
+	writeJSON(w, http.StatusOK, map[string]string{"environment": req.Environment, "sha": sha})
 }
 
 type ghDeploymentStatusPayload struct {
 	DeploymentStatus struct {
-		State       string `json:"state"`
-		Environment string `json:"environment"`
+		State       string    `json:"state"`
+		Environment string    `json:"environment"`
+		CreatedAt   time.Time `json:"created_at"`
 	} `json:"deployment_status"`
 	Deployment struct {
 		SHA string `json:"sha"`
@@ -131,28 +139,24 @@ type ghDeploymentStatusPayload struct {
 }
 
 // handleDeploymentStatusEvent records a successful GitHub deployment in every
-// workspace the installation is connected to.
-func (h *Handler) handleDeploymentStatusEvent(ctx context.Context, body []byte) {
+// workspace the installation is connected to. The signed webhook is the
+// trusted writer; the sweep does the GitHub calls. A failed write returns an
+// error so the delivery fails and can be redelivered.
+func (h *Handler) handleDeploymentStatusEvent(ctx context.Context, body []byte) error {
 	var p ghDeploymentStatusPayload
 	if json.Unmarshal(body, &p) != nil || p.DeploymentStatus.State != "success" || p.Installation.ID == 0 {
-		return
+		return nil
 	}
 	env := strings.ToLower(p.DeploymentStatus.Environment)
 	owner, repo, sha := p.Repository.Owner.Login, p.Repository.Name, p.Deployment.SHA
-	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || sha == "" {
-		return
+	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || sha == "" || p.DeploymentStatus.CreatedAt.IsZero() {
+		return nil
 	}
 	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, p.Installation.ID)
-	if err != nil || len(installs) == 0 {
-		return
-	}
-	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-	runDeploymentRecord(func() {
-		defer cancel()
-		for _, inst := range installs {
-			if _, err := h.recordDeployment(bg, inst.WorkspaceID, owner, repo, env, sha); err != nil {
-				slog.Warn("deployment webhook: record failed", "err", err, "repo", owner+"/"+repo)
-			}
+	for _, inst := range installs {
+		if err == nil {
+			err = h.saveDeployment(ctx, inst.WorkspaceID, owner, repo, env, sha, p.DeploymentStatus.CreatedAt)
 		}
-	})
+	}
+	return err
 }

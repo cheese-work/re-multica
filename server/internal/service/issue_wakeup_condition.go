@@ -436,10 +436,13 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		sort.Strings(keys)
 		return len(keys) > 0, "pr:" + strings.Join(keys, ","), map[string]any{"pull_requests": prs}, nil
 	case "deployed":
-		// Every merged pull request must be in a deployment of the environment;
-		// with several repositories that means a deployment of each.
-		rows, err := tx.Query(ctx, `SELECT pr.id::text,pr.pr_number,COALESCE(pr.deployments->$2::text->>'sha','')
+		// Every merged pull request must be in its repository's latest
+		// deployment of the environment: a rollback undoes an earlier answer.
+		rows, err := tx.Query(ctx, `SELECT pr.id::text,pr.pr_number,COALESCE(st.sha,''),
+				st.sha IS NOT NULL AND pr.deployments->$2::text->>'sha'=st.sha AND COALESCE((pr.deployments->$2::text->>'included')::boolean,false)
 			FROM github_pull_request pr JOIN issue_pull_request ipr ON ipr.pull_request_id=pr.id
+			LEFT JOIN github_deployment_state st ON st.workspace_id=pr.workspace_id AND st.repo_owner=lower(pr.repo_owner)
+				AND st.repo_name=lower(pr.repo_name) AND st.environment=$2::text
 			WHERE ipr.issue_id=$1 AND pr.state='merged' ORDER BY pr.id`, w.IssueID, c.Environment)
 		if err != nil {
 			return false, "", nil, err
@@ -450,11 +453,12 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		for rows.Next() {
 			var id, sha string
 			var number int32
-			if err = rows.Scan(&id, &number, &sha); err != nil {
+			var live bool
+			if err = rows.Scan(&id, &number, &sha, &live); err != nil {
 				rows.Close()
 				return false, "", nil, err
 			}
-			pending = pending || sha == ""
+			pending = pending || !live
 			keys = append(keys, id)
 			prs = append(prs, map[string]any{"number": number, "deployed_sha": sha})
 		}
