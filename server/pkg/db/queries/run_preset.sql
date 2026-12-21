@@ -67,3 +67,47 @@ LEFT JOIN member m ON m.user_id = p.selected_by AND m.workspace_id = p.workspace
     AND m.role IN ('owner', 'admin', 'member', 'guest')
 WHERE p.task_id = $1
 FOR NO KEY UPDATE OF q;
+
+-- name: LockRunPresetCohort :exec
+-- Outcomes, stops and resets of one Eco cohort; readers take it shared.
+SELECT pg_advisory_xact_lock(hashtextextended(@cohort::text, 0));
+
+-- name: LockRunPresetCohortShared :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended(@cohort::text, 0));
+
+-- name: GetRunPresetEcoEvidence :one
+-- One cohort's trusted outcomes. untrusted counts outcomes whose recorder is
+-- no longer a workspace owner or admin.
+SELECT
+    count(*) FILTER (WHERE o.kind = 'decision')::int AS first_decisions,
+    count(*) FILTER (WHERE o.kind = 'decision' AND o.first_pass)::int AS first_pass_accepts,
+    count(*) FILTER (WHERE o.kind = 'accepted')::int AS accepted,
+    count(*) FILTER (WHERE o.kind = 'quality_reopen')::int AS quality_reopens,
+    count(*) FILTER (WHERE m.user_id IS NULL)::int AS untrusted,
+    EXISTS (SELECT 1 FROM run_preset_eco_stop s WHERE s.cohort = @cohort AND s.reset_at IS NULL) AS stopped
+FROM agent_task_run_preset_outcome o
+LEFT JOIN member m ON m.user_id = o.recorded_by AND m.workspace_id = o.workspace_id AND m.role IN ('owner', 'admin')
+WHERE o.cohort = @cohort;
+
+-- name: GetRunPresetOutcomeScope :one
+-- claimed: the task was delivered at least once with its frozen preset.
+SELECT sqlc.embed(p),
+    EXISTS (SELECT 1 FROM agent_task_run_preset_attempt a WHERE a.task_id = p.task_id) AS claimed
+FROM agent_task_run_preset p
+WHERE p.task_id = $1;
+
+-- name: ListRunPresetOutcomeKinds :many
+SELECT kind FROM agent_task_run_preset_outcome WHERE cohort = $1 AND issue_id = $2;
+
+-- name: CreateRunPresetOutcome :exec
+-- A repeated outcome of one logical task writes nothing.
+INSERT INTO agent_task_run_preset_outcome (cohort, issue_id, kind, first_pass, task_id, workspace_id, recorded_by)
+VALUES (@cohort, @issue_id, @kind, @first_pass, @task_id, @workspace_id, @recorded_by)
+ON CONFLICT DO NOTHING;
+
+-- name: CreateRunPresetEcoStop :exec
+INSERT INTO run_preset_eco_stop (cohort, workspace_id, reason) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;
+
+-- name: ResetRunPresetEcoStop :execrows
+UPDATE run_preset_eco_stop SET reset_by = @reset_by, reset_at = now()
+WHERE cohort = @cohort AND reset_at IS NULL;

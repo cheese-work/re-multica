@@ -138,6 +138,51 @@ func (q *Queries) CreateAgentTaskRunPresetAttempt(ctx context.Context, arg Creat
 	return i, err
 }
 
+const createRunPresetEcoStop = `-- name: CreateRunPresetEcoStop :exec
+INSERT INTO run_preset_eco_stop (cohort, workspace_id, reason) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING
+`
+
+type CreateRunPresetEcoStopParams struct {
+	Cohort      string      `json:"cohort"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Reason      string      `json:"reason"`
+}
+
+func (q *Queries) CreateRunPresetEcoStop(ctx context.Context, arg CreateRunPresetEcoStopParams) error {
+	_, err := q.db.Exec(ctx, createRunPresetEcoStop, arg.Cohort, arg.WorkspaceID, arg.Reason)
+	return err
+}
+
+const createRunPresetOutcome = `-- name: CreateRunPresetOutcome :exec
+INSERT INTO agent_task_run_preset_outcome (cohort, issue_id, kind, first_pass, task_id, workspace_id, recorded_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT DO NOTHING
+`
+
+type CreateRunPresetOutcomeParams struct {
+	Cohort      string      `json:"cohort"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	Kind        string      `json:"kind"`
+	FirstPass   bool        `json:"first_pass"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecordedBy  pgtype.UUID `json:"recorded_by"`
+}
+
+// A repeated outcome of one logical task writes nothing.
+func (q *Queries) CreateRunPresetOutcome(ctx context.Context, arg CreateRunPresetOutcomeParams) error {
+	_, err := q.db.Exec(ctx, createRunPresetOutcome,
+		arg.Cohort,
+		arg.IssueID,
+		arg.Kind,
+		arg.FirstPass,
+		arg.TaskID,
+		arg.WorkspaceID,
+		arg.RecordedBy,
+	)
+	return err
+}
+
 const getAgentTaskRunPreset = `-- name: GetAgentTaskRunPreset :one
 SELECT task_id, workspace_id, agent_id, issue_id, runtime_id, work, tier, reason, policy_revision, preset_revision, model, effort, servers, limits, launch_digest, canary_cohort, selected_by, expires_at, created_at, scope_changed_at FROM agent_task_run_preset WHERE task_id = $1
 `
@@ -357,6 +402,115 @@ func (q *Queries) GetRunPresetClaimSnapshot(ctx context.Context, taskID pgtype.U
 		&i.SelectorRole,
 	)
 	return i, err
+}
+
+const getRunPresetEcoEvidence = `-- name: GetRunPresetEcoEvidence :one
+SELECT
+    count(*) FILTER (WHERE o.kind = 'decision')::int AS first_decisions,
+    count(*) FILTER (WHERE o.kind = 'decision' AND o.first_pass)::int AS first_pass_accepts,
+    count(*) FILTER (WHERE o.kind = 'accepted')::int AS accepted,
+    count(*) FILTER (WHERE o.kind = 'quality_reopen')::int AS quality_reopens,
+    count(*) FILTER (WHERE m.user_id IS NULL)::int AS untrusted,
+    EXISTS (SELECT 1 FROM run_preset_eco_stop s WHERE s.cohort = $1 AND s.reset_at IS NULL) AS stopped
+FROM agent_task_run_preset_outcome o
+LEFT JOIN member m ON m.user_id = o.recorded_by AND m.workspace_id = o.workspace_id AND m.role IN ('owner', 'admin')
+WHERE o.cohort = $1
+`
+
+type GetRunPresetEcoEvidenceRow struct {
+	FirstDecisions   int32 `json:"first_decisions"`
+	FirstPassAccepts int32 `json:"first_pass_accepts"`
+	Accepted         int32 `json:"accepted"`
+	QualityReopens   int32 `json:"quality_reopens"`
+	Untrusted        int32 `json:"untrusted"`
+	Stopped          bool  `json:"stopped"`
+}
+
+// One cohort's trusted outcomes. untrusted counts outcomes whose recorder is
+// no longer a workspace owner or admin.
+func (q *Queries) GetRunPresetEcoEvidence(ctx context.Context, cohort string) (GetRunPresetEcoEvidenceRow, error) {
+	row := q.db.QueryRow(ctx, getRunPresetEcoEvidence, cohort)
+	var i GetRunPresetEcoEvidenceRow
+	err := row.Scan(
+		&i.FirstDecisions,
+		&i.FirstPassAccepts,
+		&i.Accepted,
+		&i.QualityReopens,
+		&i.Untrusted,
+		&i.Stopped,
+	)
+	return i, err
+}
+
+const getRunPresetOutcomeScope = `-- name: GetRunPresetOutcomeScope :one
+SELECT p.task_id, p.workspace_id, p.agent_id, p.issue_id, p.runtime_id, p.work, p.tier, p.reason, p.policy_revision, p.preset_revision, p.model, p.effort, p.servers, p.limits, p.launch_digest, p.canary_cohort, p.selected_by, p.expires_at, p.created_at, p.scope_changed_at,
+    EXISTS (SELECT 1 FROM agent_task_run_preset_attempt a WHERE a.task_id = p.task_id) AS claimed
+FROM agent_task_run_preset p
+WHERE p.task_id = $1
+`
+
+type GetRunPresetOutcomeScopeRow struct {
+	AgentTaskRunPreset AgentTaskRunPreset `json:"agent_task_run_preset"`
+	Claimed            bool               `json:"claimed"`
+}
+
+// claimed: the task was delivered at least once with its frozen preset.
+func (q *Queries) GetRunPresetOutcomeScope(ctx context.Context, taskID pgtype.UUID) (GetRunPresetOutcomeScopeRow, error) {
+	row := q.db.QueryRow(ctx, getRunPresetOutcomeScope, taskID)
+	var i GetRunPresetOutcomeScopeRow
+	err := row.Scan(
+		&i.AgentTaskRunPreset.TaskID,
+		&i.AgentTaskRunPreset.WorkspaceID,
+		&i.AgentTaskRunPreset.AgentID,
+		&i.AgentTaskRunPreset.IssueID,
+		&i.AgentTaskRunPreset.RuntimeID,
+		&i.AgentTaskRunPreset.Work,
+		&i.AgentTaskRunPreset.Tier,
+		&i.AgentTaskRunPreset.Reason,
+		&i.AgentTaskRunPreset.PolicyRevision,
+		&i.AgentTaskRunPreset.PresetRevision,
+		&i.AgentTaskRunPreset.Model,
+		&i.AgentTaskRunPreset.Effort,
+		&i.AgentTaskRunPreset.Servers,
+		&i.AgentTaskRunPreset.Limits,
+		&i.AgentTaskRunPreset.LaunchDigest,
+		&i.AgentTaskRunPreset.CanaryCohort,
+		&i.AgentTaskRunPreset.SelectedBy,
+		&i.AgentTaskRunPreset.ExpiresAt,
+		&i.AgentTaskRunPreset.CreatedAt,
+		&i.AgentTaskRunPreset.ScopeChangedAt,
+		&i.Claimed,
+	)
+	return i, err
+}
+
+const listRunPresetOutcomeKinds = `-- name: ListRunPresetOutcomeKinds :many
+SELECT kind FROM agent_task_run_preset_outcome WHERE cohort = $1 AND issue_id = $2
+`
+
+type ListRunPresetOutcomeKindsParams struct {
+	Cohort  string      `json:"cohort"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
+
+func (q *Queries) ListRunPresetOutcomeKinds(ctx context.Context, arg ListRunPresetOutcomeKindsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRunPresetOutcomeKinds, arg.Cohort, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			return nil, err
+		}
+		items = append(items, kind)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockAgentTaskForRunPreset = `-- name: LockAgentTaskForRunPreset :one
@@ -585,4 +739,41 @@ func (q *Queries) LockMemberForRunPreset(ctx context.Context, arg LockMemberForR
 		&i.PinnedAt,
 	)
 	return i, err
+}
+
+const lockRunPresetCohort = `-- name: LockRunPresetCohort :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+// Outcomes, stops and resets of one Eco cohort; readers take it shared.
+func (q *Queries) LockRunPresetCohort(ctx context.Context, cohort string) error {
+	_, err := q.db.Exec(ctx, lockRunPresetCohort, cohort)
+	return err
+}
+
+const lockRunPresetCohortShared = `-- name: LockRunPresetCohortShared :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0))
+`
+
+func (q *Queries) LockRunPresetCohortShared(ctx context.Context, cohort string) error {
+	_, err := q.db.Exec(ctx, lockRunPresetCohortShared, cohort)
+	return err
+}
+
+const resetRunPresetEcoStop = `-- name: ResetRunPresetEcoStop :execrows
+UPDATE run_preset_eco_stop SET reset_by = $1, reset_at = now()
+WHERE cohort = $2 AND reset_at IS NULL
+`
+
+type ResetRunPresetEcoStopParams struct {
+	ResetBy pgtype.UUID `json:"reset_by"`
+	Cohort  string      `json:"cohort"`
+}
+
+func (q *Queries) ResetRunPresetEcoStop(ctx context.Context, arg ResetRunPresetEcoStopParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resetRunPresetEcoStop, arg.ResetBy, arg.Cohort)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

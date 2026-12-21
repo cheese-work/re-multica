@@ -135,35 +135,51 @@ type Cohort struct {
 	Policy, Revision          string
 }
 
+// Key is the cohort's single storage key.
+func (c Cohort) Key() string {
+	return strings.Join([]string{c.Workspace, c.Agent, c.Runtime, string(c.Work), c.Policy, c.Revision}, "|")
+}
+
 // Evidence counts trusted outcomes of one cohort since activation.
-// Stopped stays set until an authorized reset.
+// Stopped stays set until an authorized reset. Untrusted counts outcomes
+// whose recorder lost the authority to record them.
 type Evidence struct {
 	Cohort                           Cohort
 	FirstDecisions, FirstPassAccepts int
 	Accepted, QualityReopens         int
+	Untrusted                        int
 	Stopped                          bool
 }
 
-// ecoBlock returns why Eco may not run, or "" when the evidence clears it.
-// A first-pass rate below 45% or a reopen rate above 10% stops Eco; equality
-// stays eligible. Missing evidence or evidence from another cohort never
-// enables Eco. A first-pass accept is also an accepted task, and every
-// accepted task had a first decision.
-func ecoBlock(c Cohort, e *Evidence) string {
+// Trip reports a first-pass rate below 45% or a reopen rate above 10%, or "".
+// Equality stays within.
+func (e Evidence) Trip() string {
 	switch {
-	case e == nil || e.Cohort != c || e.FirstDecisions == 0:
-		return "quality_evidence_missing"
-	case e.FirstPassAccepts < 0 || e.QualityReopens < 0 || e.FirstPassAccepts > e.FirstDecisions ||
-		e.FirstPassAccepts > e.Accepted || e.Accepted > e.FirstDecisions || e.QualityReopens > e.Accepted:
-		return "quality_evidence_invalid"
-	case e.Stopped:
-		return "quality_stopped"
 	case e.FirstPassAccepts*100 < e.FirstDecisions*45:
 		return "first_pass_below_floor"
 	case e.QualityReopens*10 > e.Accepted:
 		return "reopen_above_ceiling"
 	}
 	return ""
+}
+
+// EcoBlock returns why Eco may not run, or "" when the evidence clears it:
+// see Trip. Missing or untrusted evidence, or evidence from another cohort,
+// never enables Eco. A first-pass accept is also an accepted task, and every
+// accepted task had a first decision.
+func EcoBlock(c Cohort, e *Evidence) string {
+	switch {
+	case e == nil || e.Cohort != c || e.FirstDecisions == 0:
+		return "quality_evidence_missing"
+	case e.FirstPassAccepts < 0 || e.QualityReopens < 0 || e.FirstPassAccepts > e.FirstDecisions ||
+		e.FirstPassAccepts > e.Accepted || e.Accepted > e.FirstDecisions || e.QualityReopens > e.Accepted:
+		return "quality_evidence_invalid"
+	case e.Untrusted != 0:
+		return "quality_evidence_untrusted"
+	case e.Stopped:
+		return "quality_stopped"
+	}
+	return e.Trip()
 }
 
 func lock(work Work, tier Tier) string {
@@ -220,7 +236,7 @@ func Compare(d Document, workspace, agent, runtime string, work Work, eco *Evide
 		} else if opt.Reason = supports(o.Model, o.Effort); opt.Reason != "" {
 			opt.State = Unsupported
 		} else if opt.Servers = r.Servers; tier == Eco {
-			opt.Reason = ecoBlock(Cohort{workspace, agent, runtime, work, d.Revision, o.Revision}, eco)
+			opt.Reason = EcoBlock(Cohort{workspace, agent, runtime, work, d.Revision, o.Revision}, eco)
 		}
 		if opt.Reason == "" {
 			opt.State = Available

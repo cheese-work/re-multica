@@ -567,6 +567,12 @@ deleted_agent_task_run_presets AS (
 deleted_agent_task_run_preset_attempts AS (
     DELETE FROM agent_task_run_preset_attempt WHERE workspace_id = $1
 ),
+deleted_agent_task_run_preset_outcomes AS (
+    DELETE FROM agent_task_run_preset_outcome WHERE workspace_id = $1
+),
+deleted_run_preset_eco_stops AS (
+    DELETE FROM run_preset_eco_stop WHERE workspace_id = $1
+),
 deleted_agent_config_proposals AS (
     DELETE FROM agent_config_proposal WHERE workspace_id = $1
 ),

@@ -60,6 +60,7 @@ merging or deployment.
 | S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 | S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 | S21 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
+| S22 | Stop Eco from trusted outcomes and refuse stopped Eco at claim | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -217,6 +218,13 @@ merging or deployment.
 - **Retire when:** Upstream rechecks a one-task preset at claim on the runtime and batch paths, stores one immutable snapshot per claim generation, reserves a task's budget on its first attempt only, refuses lapsed reservations, switched-off presets and daemons that cannot apply them before launch, never starts reserved work without its attempt, and the commit-placement, rollback, legacy, duplicate-claim, stale-generation, redelivery-budget, cancellation, scope-change, replaced-preset, lost-rights, expiry, opt-in-off, removed-policy and concurrent-issue fixtures pass on it without this code. It builds on S18.
 - **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused, and each task that already holds one is failed before launch at its next claim instead of running on the agent's settings. Reservations and attempts stay as written. The code can then be reverted: the start guard from migration 990004 stays in the database and keeps any reserved task without an attempt for its claim from starting. Migration 990004 down refuses while any attempt or pending reserved task exists, so receipts are kept; it removes the guard and the table only when neither remains. No daemon advertises `run-preset-v1` yet, so no task runs with a preset.
 
+### S22 · Stop Eco from trusted outcomes and refuse stopped Eco at claim
+
+- **Gap:** The base has no record of how cheaper-tier work was judged. A reservation could only take quality evidence from its caller, so nothing proved where the counts came from or who recorded them, nothing kept a cohort stopped once its quality fell, and a task reserved on Eco before the fall was still delivered on Eco.
+- **Reproduce:** At the pin there are no `agent_task_run_preset_outcome` or `run_preset_eco_stop` tables, and `server/internal/service/run_preset_outcome_test.go` fails to build without the patch. With the Eco recheck removed from `RunPresetState`, `TestClaimRefusesPendingEcoOfAStoppedCohort` delivers a stopped cohort's Eco task on the runtime and batch paths. Without the shared cohort lock at claim, `TestRunPresetOutcomeSerializesWithAPendingEcoClaim` delivers Eco before a tripping outcome commits.
+- **Retire when:** Upstream derives per-cohort quality from outcomes recorded by an authorized member, one per logical task, persists a stop from the first decision until an authorized reset, refuses stopped or unverifiable pending Eco at claim, and the boundary, duplicate, rerun, untrusted-recorder, reset-privilege, other-cohort, protected-Deep, serialization and rollback fixtures pass on it without this code. It builds on S21.
+- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and every pending reservation, Eco included, is failed before launch at its next claim. Outcomes, stops, reservations and attempts stay as written. Revert the code; reservations then take no Eco evidence, so routine work binds Balanced unless an admin authorizes the single canary. Migration 990007 down refuses while any outcome or stop exists, so quality history is kept.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -255,12 +263,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 22 | 37 | 59.5% | revisit |
-| PRs | Merged PR to this fork | 3 | 21 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 23 | 38 | 60.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 22 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 22 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 23 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -272,7 +280,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S21), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S21, S22), MCP reads (S11),
   usage analytics (S12), daemon release distribution (S14), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 

@@ -94,6 +94,7 @@ func TestEcoQualityBoundaries(t *testing.T) {
 		{"missing", nil, "quality_evidence_missing"},
 		{"no decisions yet", ev(0, 0, 0, 0), "quality_evidence_missing"},
 		{"stopped", &Evidence{Cohort: cohort, FirstDecisions: 20, FirstPassAccepts: 20, Accepted: 20, Stopped: true}, "quality_stopped"},
+		{"untrusted recorder", &Evidence{Cohort: cohort, FirstDecisions: 20, FirstPassAccepts: 20, Accepted: 20, Untrusted: 1}, "quality_evidence_untrusted"},
 		{"first pass equal to 45%", ev(20, 9, 10, 0), ""},
 		{"first pass below 45%", ev(200, 89, 100, 0), "first_pass_below_floor"},
 		{"reopen equal to 10%", ev(10, 10, 10, 1), ""},
@@ -112,6 +113,9 @@ func TestEcoQualityBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		eco := opts[0]
+		if c.e != nil && c.e.FirstDecisions > 0 && c.e.Untrusted == 0 && !c.e.Stopped && !strings.HasPrefix(c.want, "quality_") && c.e.Trip() != c.want {
+			t.Errorf("%s: Trip = %q, want %q", c.name, c.e.Trip(), c.want)
+		}
 		if eco.Reason != c.want || (c.want == "") != (eco.State == Available) {
 			t.Errorf("%s: %s %s", c.name, eco.State, eco.Reason)
 		}

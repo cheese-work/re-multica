@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,16 +27,15 @@ var (
 	errLaunchUnreadable    = fmt.Errorf("%w: launch_args_unreadable", runpreset.ErrLaunch)
 )
 
-// RunPresetRequest binds one queued issue task. Markers and Evidence must come
-// from trusted classification and outcomes. Canary needs a workspace owner or
-// admin. Supports is the runtime catalog check; nil supports nothing.
+// RunPresetRequest binds one queued issue task. Markers must come from
+// trusted classification; Eco evidence is read from recorded outcomes, see
+// RecordRunPresetOutcome. Canary needs a workspace owner or admin. Supports is the runtime catalog check; nil supports nothing.
 // LaunchArgs is the codec helper that reads the agent's launch arguments.
 type RunPresetRequest struct {
 	LaunchArgs       func(db.Agent) ([]string, error)
 	TaskID, Selector pgtype.UUID
 	ExpectedPolicy   string
 	Markers          []string
-	Evidence         *runpreset.Evidence
 	Canary           bool
 	Supports         func(model, effort string) string
 	ExpiresAt        time.Time
@@ -79,14 +77,18 @@ func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, no
 	} else if !ok || !admin && r.Selector != agent.OwnerID {
 		return none, ErrRunPresetSelector
 	}
-	b, err := runpreset.Bind(d, uuidString(agent.WorkspaceID), uuidString(agent.ID), uuidString(agent.RuntimeID), r.Markers, r.Evidence, r.Canary && admin, r.Supports)
+	eco, err := ecoEvidence(ctx, q, d, agent, r.Markers)
+	if err != nil {
+		return none, err
+	}
+	b, err := runpreset.Bind(d, uuidString(agent.WorkspaceID), uuidString(agent.ID), uuidString(agent.RuntimeID), r.Markers, eco, r.Canary && admin, r.Supports)
 	if err != nil {
 		return none, err
 	}
 	servers, _ := json.Marshal(b.Option.Servers)
 	limits, _ := json.Marshal(b.Option.Limits)
 	c := b.Cohort
-	canary := pgtype.Text{String: strings.Join([]string{c.Workspace, c.Agent, c.Runtime, string(c.Work), c.Policy, c.Revision}, "|"), Valid: b.Canary}
+	canary := pgtype.Text{String: c.Key(), Valid: b.Canary}
 	row, err := q.CreateAgentTaskRunPreset(ctx, db.CreateAgentTaskRunPresetParams{
 		TaskID: task.ID, WorkspaceID: agent.WorkspaceID, AgentID: agent.ID, IssueID: s.Issue.ID, RuntimeID: agent.RuntimeID,
 		Work: string(c.Work), Tier: string(b.Option.Tier), Reason: b.Reason, PolicyRevision: d.Revision,
@@ -154,6 +156,10 @@ func RunPresetState(ctx context.Context, q *db.Queries, taskID pgtype.UUID, now 
 		why = "preset_changed"
 	case launchErr != nil || digest != row.LaunchDigest:
 		why = "launch_changed"
+	// Pending Eco also needs its cohort's current evidence, see ecoClaimState.
+	case row.Tier == string(runpreset.Eco):
+		why, err = ecoClaimState(ctx, q, row)
+		return row, why, err
 	default:
 		why = "active"
 	}

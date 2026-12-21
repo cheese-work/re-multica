@@ -293,6 +293,17 @@ type AgentTaskRunPresetAttempt struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgentTaskRunPresetOutcome struct {
+	Cohort      string             `json:"cohort"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	Kind        string             `json:"kind"`
+	FirstPass   bool               `json:"first_pass"`
+	TaskID      pgtype.UUID        `json:"task_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	RecordedBy  pgtype.UUID        `json:"recorded_by"`
+	RecordedAt  pgtype.Timestamptz `json:"recorded_at"`
+}
+
 type AgentToLabel struct {
 	AgentID   pgtype.UUID        `json:"agent_id"`
 	LabelID   pgtype.UUID        `json:"label_id"`
@@ -2166,6 +2177,16 @@ type RemoteAppOauthClient struct {
 	ClientSecret            []byte             `json:"client_secret"`
 	TokenEndpointAuthMethod string             `json:"token_endpoint_auth_method"`
 	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+}
+
+type RunPresetEcoStop struct {
+	ID          pgtype.UUID        `json:"id"`
+	Cohort      string             `json:"cohort"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Reason      string             `json:"reason"`
+	StoppedAt   pgtype.Timestamptz `json:"stopped_at"`
+	ResetBy     pgtype.UUID        `json:"reset_by"`
+	ResetAt     pgtype.Timestamptz `json:"reset_at"`
 }
 
 type RuntimeProfile struct {

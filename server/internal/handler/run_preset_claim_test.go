@@ -412,3 +412,45 @@ func TestClaimRunPresetRollbackFencesPendingWorkAndKeepsReceipts(t *testing.T) {
 		}
 	})
 }
+
+// A stop committed after an Eco canary was reserved refuses it on both claim
+// paths before launch, keeps the Eco reservation and never rebinds it.
+func TestClaimRefusesPendingEcoOfAStoppedCohort(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	for _, stopped := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unstopped", true: "stopped"}[stopped], func(t *testing.T) {
+			forEachClaimPath(t, func(t *testing.T, batch bool) {
+				runtimeID, taskID, agentID := reserveRunPresetAs(t, testUserID)
+				if _, err := service.ReserveRunPreset(t.Context(), db.New(testPool), service.RunPresetRequest{
+					TaskID: parseUUID(taskID), Selector: parseUUID(testUserID), ExpectedPolicy: "p1", Markers: []string{"triage"}, Canary: true,
+					LaunchArgs: testHandler.agentCustomArgs, Supports: func(string, string) string { return "" }, ExpiresAt: time.Now().Add(time.Hour),
+				}, time.Now()); err != nil {
+					t.Fatalf("reserve canary: %v", err)
+				}
+				cohort := strings.Join([]string{testWorkspaceID, agentID, runtimeID, "routine", "p1", "eco-v1"}, "|")
+				t.Cleanup(func() {
+					testPool.Exec(context.Background(), `DELETE FROM run_preset_eco_stop WHERE cohort = $1`, cohort)
+				})
+				if stopped {
+					dbfx.Exec(t, `INSERT INTO run_preset_eco_stop (cohort, workspace_id, reason)
+					VALUES ($1, $2, 'first_pass_below_floor')`, cohort, testWorkspaceID)
+				}
+				task := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1)
+				status, reason, n := runPresetClaimOutcome(t, taskID)
+				switch {
+				case !stopped && (task == nil || task.RunPreset == nil || task.RunPreset.Tier != "eco" || n != 1):
+					t.Fatalf("unstopped canary: %+v, %d attempts", task, n)
+				case stopped && (task != nil || status != "failed" || reason != "invalid_task_identity" || n != 0):
+					t.Fatalf("stopped canary delivered: %+v, %s %s %d", task, status, reason, n)
+				}
+				var kept int
+				dbfx.QueryRow(t, `SELECT count(*) FROM agent_task_run_preset WHERE task_id = $1 AND tier = 'eco'`, taskID).Scan(&kept)
+				if kept != 1 {
+					t.Fatal("eco reservation was not kept")
+				}
+			})
+		})
+	}
+}
