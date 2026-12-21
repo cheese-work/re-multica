@@ -54,7 +54,6 @@ type ListAgentProvidersByNameRow struct {
 	Provider string `json:"provider"`
 }
 
-// The runtime provider of each active workspace agent with one of these names.
 func (q *Queries) ListAgentProvidersByName(ctx context.Context, arg ListAgentProvidersByNameParams) ([]ListAgentProvidersByNameRow, error) {
 	rows, err := q.db.Query(ctx, listAgentProvidersByName, arg.WorkspaceID, arg.Names)
 	if err != nil {
@@ -98,7 +97,6 @@ type UpsertAgentReviewPassParams struct {
 	Labels          []string    `json:"labels"`
 }
 
-// One PASS per pull request: a newer PASS replaces the earlier one.
 func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentReviewPassParams) (AgentReviewPass, error) {
 	row := q.db.QueryRow(ctx, upsertAgentReviewPass,
 		arg.WorkspaceID,

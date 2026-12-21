@@ -18,6 +18,7 @@
 package ghsnapshot
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -265,6 +267,52 @@ func (c *Client) restGet(ctx context.Context, installationID int64, path string)
 		return nil, errors.New("github REST: response exceeds size limit")
 	}
 	return body, nil
+}
+
+// ErrStatusesNotWritable means the installation has not granted
+// statuses:write, so no commit status was sent.
+var ErrStatusesNotWritable = errors.New("github: installation lacks statuses:write")
+
+// GetJSON decodes a fixed REST API path read with the installation token.
+func (c *Client) GetJSON(ctx context.Context, installationID int64, path string, v any) error {
+	body, err := c.restGet(ctx, installationID, path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
+}
+
+// PostCommitStatus sets one commit status on sha. It sends nothing unless the
+// installation token was granted statuses:write.
+func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, owner, repo, sha, state, statusContext, description string) error {
+	token, err := c.installationToken(ctx, installationID)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	granted := c.tokens[installationID].permissions["statuses"]
+	c.mu.Unlock()
+	if granted != "write" && granted != "admin" {
+		return ErrStatusesNotWritable
+	}
+	body, _ := json.Marshal(map[string]string{"state": state, "context": statusContext, "description": description})
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/statuses/%s", strings.TrimRight(c.apiBase, "/"), url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("github commit status: unexpected status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 func isRateLimited(resp *http.Response, body []byte) bool {

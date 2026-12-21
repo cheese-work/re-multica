@@ -41,6 +41,7 @@ type fakeReviewGitHub struct {
 	files       []string
 	authors     []string
 	failFiles   bool
+	moveHead    bool // the next PR read returns the head, later reads H2
 	posted      []postedReviewStatus
 	statusPosts atomic.Int32
 }
@@ -83,6 +84,9 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		}
 		write(w, map[string]any{"head": map[string]string{"sha": g.head}, "base": map[string]string{"sha": g.base},
 			"labels": labels, "commits": len(g.authors), "changed_files": len(g.files)})
+		if g.moveHead {
+			g.head, g.moveHead = reviewHeadH2, false
+		}
 	})
 	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}/files", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
@@ -283,6 +287,15 @@ func TestAgentReviewNewHeadGetsNoCarriedOverSuccess(t *testing.T) {
 	// An unreadable PR turns the event's head pending instead of keeping a success.
 	f.gh.set(func(g *fakeReviewGitHub) { g.head, g.failFiles = reviewHeadH, true })
 	f.webhook(t, "reopened", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "unreadable")
+}
+
+func TestAgentReviewHeadMovingWhileReadTurnsPending(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.gh.set(func(g *fakeReviewGitHub) { g.moveHead = true })
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "pending" {
+		t.Fatalf("PASS while the head moved = %+v, want pending", out)
+	}
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "unreadable")
 }
 

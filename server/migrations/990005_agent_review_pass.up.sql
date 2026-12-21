@@ -1,5 +1,4 @@
--- The latest independent agent-review PASS for each linked pull request, and the
--- exact head, base and labels it covered (no FKs; app-managed cleanup).
+-- Latest agent-review PASS per pull request and the head, base and labels it covered (no FKs; app-managed cleanup).
 CREATE TABLE IF NOT EXISTS agent_review_pass (
     workspace_id UUID NOT NULL,
     pull_request_id UUID NOT NULL,
