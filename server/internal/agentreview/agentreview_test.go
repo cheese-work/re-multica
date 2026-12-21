@@ -43,7 +43,12 @@ func TestClassifyTier2Boundaries(t *testing.T) {
 		"server/internal/middleware/task_token_workspace.go": "t2-auth-secrets",
 		"server/internal/connectedapps/token.go":             "t2-auth-secrets",
 		"server/internal/lark/http_client_tokenrefresh.go":   "t2-auth-secrets",
-		"server/internal/mcpoauth/service.go":                "t2-auth-secrets",
+		// Review round 2: explicit credential names win over a design context.
+		"packages/ui/AccessToken.tsx":         "t2-auth-secrets",
+		"packages/ui/styles/api-tokens.css":   "t2-auth-secrets",
+		"apps/web/lib/refreshtoken.ts":        "t2-auth-secrets",
+		"design/theme/session_token_store.go": "t2-auth-secrets",
+		"server/internal/mcpoauth/service.go": "t2-auth-secrets",
 	}
 	for path, want := range cases {
 		got := Classify([]string{path}, nil)
@@ -57,7 +62,10 @@ func TestClassifyTier01AndMixed(t *testing.T) {
 	low := []string{"docs/guide.md", "apps/web/components/button.tsx", "server/internal/issueposition/order_test.go",
 		// Design tokens are not credentials.
 		"packages/ui/styles/tokens.css", "scripts/check-ui-radius-tokens.mjs", "apps/mobile/lib/radius-tokens.json",
-		"packages/core/appearance/embed-tokens.ts", "apps/mobile/components/ui/input-tokens.ts"}
+		"packages/core/appearance/embed-tokens.ts", "apps/mobile/components/ui/input-tokens.ts",
+		// Erus design-token module and controls stay Tier 0-1, as in merge-tier v1.0.0.
+		"tokens/src/commonMain/kotlin/erus/tokens/ErusTokens.kt", "tokens/src/commonMain/kotlin/erus/tokens/ColorTokens.kt",
+		"tools/motion-lint/templates/MotionTokens.kt", "design/phase1/approved/ds-components-token-spacing.html"}
 	if got := Classify(low, []string{"enhancement"}); got.Tier != Tier01 || len(got.Matches) != 0 {
 		t.Fatalf("low-risk files: %+v, want Tier 0-1 with no rules", got)
 	}
