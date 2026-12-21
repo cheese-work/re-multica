@@ -6,32 +6,35 @@ import (
 )
 
 func TestCheck(t *testing.T) {
-	const titleCheck = "      - if: ${{ !contains(github.event.pull_request.title, '[squash]') }}"
+	const titleCheck = "      - if: ${{ !contains(github.event.pull_request.title, '[squash]') }}\n"
+	const bodyGrep = "    env:\n      TEXT: ${{ github.event.pull_request.body }}\n    steps:\n      - run: echo \"$TEXT\" | grep -E '\\[(squash|merge)\\]'\n"
 	for _, tc := range []struct {
-		name   string
-		change Change
-		ok     bool
+		name string
+		file File
+		ok   bool
 	}{
-		{"normal product CI", Change{Path: ".github/workflows/ci.yml", New: true, Added: []string{"on: [push, pull_request, merge_group]", "      - run: make test"}}, true},
-		{"matrix of merge methods", Change{Path: ".github/workflows/ci.yml", Added: []string{"        mode: [merge, rebase]"}, Content: "name: CI\njobs:\n  t:\n    strategy:\n      matrix:\n        mode: [merge, rebase]\n"}, true},
-		{"agent title workflow by name", Change{Path: ".github/workflows/pr-title-strategy.yml", New: true}, false},
-		{"title marker check", Change{Path: ".github/workflows/ci.yml", Added: []string{titleCheck}, Content: titleCheck}, false},
-		{"path with a space", Change{Path: ".github/workflows/PR Hygiene.yml", New: true, Added: []string{titleCheck}, Content: titleCheck}, false},
-		{"non-ASCII path", Change{Path: ".github/workflows/tiêu-đề.YAML", New: true, Added: []string{titleCheck}, Content: titleCheck}, false},
-		{"escaped marker regex", Change{Path: ".github/workflows/hygiene.yaml", Added: []string{`        run: echo "$TITLE" | grep -E '\[(squash|merge)\]'`}, Content: "env:\n  TITLE: x\n"}, false},
-		{"jq marker regex", Change{Path: ".github/workflows/h.yml", Added: []string{`test("\\[ *(?:squash|merge|rebase) *\\]")`}, Content: ".title"}, false},
-		{"merge-admission boilerplate", Change{Path: ".github/workflows/gate.yml", Added: []string{"      - uses: ./.github/actions/merge-admission"}}, false},
-		{"composite action", Change{Path: ".github/actions/pr/action.yml", Added: []string{`    - run: test "$PR_TITLE" != "${PR_TITLE%[merge]}"`}, Content: "PR_TITLE"}, false},
-		{"marker outside workflows", Change{Path: "scripts/changelog.test.mjs", New: true, Added: []string{`sectionFor("[squash] fix: A")`}, Content: "title"}, true},
-		{"leaked workflow replaced by plain CI", Change{Path: ".github/workflows/pr-title-strategy.yml", Added: []string{"      - run: make test"}, Content: "name: CI\n"}, true},
-		{"unchanged leak kept while editing another line", Change{Path: ".github/workflows/pr-title-strategy.yml", Added: []string{"    timeout-minutes: 5"}, Content: titleCheck}, true},
+		{"normal product CI", File{Path: ".github/workflows/ci.yml", Head: "on: [push, pull_request, merge_group]\n      - run: make test\n"}, true},
+		{"matrix of merge methods", File{Path: ".github/workflows/ci.yml", InBase: true, Base: "name: CI\n", Head: "name: CI\n        mode: [merge, rebase]\n"}, true},
+		{"single-method matrix next to a title-named target", File{Path: ".github/workflows/ci.yml", Head: "        mode: [merge]\n      - run: make test-title\n"}, true},
+		{"agent title workflow by name", File{Path: ".github/workflows/pr-title-strategy.yml", Head: "on: pull_request\n"}, false},
+		{"title marker check", File{Path: ".github/workflows/ci.yml", InBase: true, Base: "name: CI\n", Head: "name: CI\n" + titleCheck}, false},
+		{"path with a space", File{Path: ".github/workflows/PR Hygiene.yml", Head: titleCheck}, false},
+		{"non-ASCII path", File{Path: ".github/workflows/tiêu-đề.YAML", Head: titleCheck}, false},
+		{"escaped marker regex", File{Path: ".github/workflows/hygiene.yaml", Head: "env:\n  PR_TITLE: x\n" + `        run: echo "$PR_TITLE" | grep -E '\[(squash|merge)\]'`}, false},
+		{"jq marker regex", File{Path: ".github/workflows/h.yml", Head: `gh api "$URL" --jq '{title}' | jq -e '.title | test("\\[ *(?:squash|merge|rebase) *\\]")'`}, false},
+		{"merge-admission boilerplate", File{Path: ".github/workflows/gate.yml", Head: "      - uses: ./.github/actions/merge-admission\n"}, false},
+		{"composite action", File{Path: ".github/actions/pr/action.yml", Head: `    - run: test "$PR_TITLE" != "${PR_TITLE%[merge]}"`}, false},
+		{"marker outside workflows", File{Path: "scripts/changelog.test.mjs", Head: `title: sectionFor("[squash] fix: A")`}, true},
+		{"leaked workflow replaced by plain CI", File{Path: ".github/workflows/pr-title-strategy.yml", InBase: true, Base: "name: PR title strategy\n" + titleCheck, Head: "name: CI\n      - run: make test\n"}, true},
+		{"unchanged leak kept while editing another line", File{Path: ".github/workflows/hygiene.yml", InBase: true, Base: titleCheck, Head: "    timeout-minutes: 5\n" + titleCheck}, true},
+		{"body check switched to the title", File{Path: ".github/workflows/hygiene.yml", InBase: true, Base: bodyGrep, Head: strings.Replace(bodyGrep, "pull_request.body", "pull_request.title", 1)}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := Check([]Change{tc.change})
+			err := Check([]File{tc.file})
 			if (err == nil) != tc.ok {
 				t.Fatalf("Check error = %v, want ok=%v", err, tc.ok)
 			}
-			if err != nil && (strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "Multica") || !strings.Contains(err.Error(), tc.change.Path)) {
+			if err != nil && (strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "Multica") || !strings.Contains(err.Error(), tc.file.Path)) {
 				t.Fatalf("error %q is not a one-line pointer to Multica naming the file", err)
 			}
 		})

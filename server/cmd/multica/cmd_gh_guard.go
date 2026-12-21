@@ -56,12 +56,9 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 			return refuse(err)
 		}
 	}
-	if c, _ := prtitle.ParseGH(args); c.Command == "create" && !c.Help {
-		changes, err := workflowChanges(c)
-		if err == nil {
-			err = repoleak.Check(changes)
-		}
-		if err != nil {
+	// Help does not skip this: a misread help flag must not open a PR.
+	if c, _ := prtitle.ParseGH(args); c.Command == "create" {
+		if err := checkWorkflows(c); err != nil {
 			return refuse(err)
 		}
 	}
@@ -81,60 +78,81 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	return 0, nil
 }
 
-// workflowChanges lists the workflow and action files the PR head adds or
-// modifies since it left the PR base, read from the repository root. Head is
-// --head (a local or origin branch) or HEAD; base is --base or origin/HEAD.
-func workflowChanges(c prtitle.Call) ([]repoleak.Change, error) {
+// checkWorkflows compares the workflow and action files of every head gh may
+// use (the local and origin branch named by --head, else HEAD and its
+// upstream) with their merge base against the PR base: --base, else gh's
+// branch.<head>.gh-merge-base, else origin/HEAD. Git runs from the repo root.
+func checkWorkflows(c prtitle.Call) error {
 	root, err := gitOutput("", "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, errors.New("run gh pr create inside the repository checkout so Multica can check its workflows")
+		return errors.New("run gh pr create inside the repository checkout so Multica can check its workflows")
 	}
 	root = strings.TrimSpace(root)
-	head := "HEAD"
+	branch, _ := gitOutput(root, "symbolic-ref", "--short", "-q", "HEAD")
+	heads := []string{resolveRef(root, "HEAD"), resolveRef(root, "HEAD@{upstream}")}
 	if h, ok := c.Flag("head"); ok {
-		branch := h[strings.LastIndex(h, ":")+1:]
-		if head = resolveRef(root, "refs/heads/"+branch, "refs/remotes/origin/"+branch); head == "" {
-			return nil, fmt.Errorf("--head %s is not a local or origin branch: fetch it so Multica can check its workflows", h)
+		branch = h[strings.LastIndex(h, ":")+1:]
+		heads = []string{resolveRef(root, "refs/heads/"+branch), resolveRef(root, "refs/remotes/origin/"+branch)}
+		if heads[0] == "" && heads[1] == "" {
+			return fmt.Errorf("--head %s is not a local or origin branch: fetch it so Multica can check its workflows", h)
 		}
 	}
+	b, ok := c.Flag("base")
+	if !ok {
+		b, _ = gitOutput(root, "config", "--get", "branch."+strings.TrimSpace(branch)+".gh-merge-base")
+		b, ok = strings.TrimSpace(b), strings.TrimSpace(b) != ""
+	}
 	base := resolveRef(root, "refs/remotes/origin/HEAD")
-	if b, ok := c.Flag("base"); ok {
+	if ok {
 		base = resolveRef(root, "refs/remotes/origin/"+b, "refs/heads/"+b)
 	}
 	if base == "" {
-		return nil, errors.New("cannot tell the PR base branch: pass --base <branch> (fetched from origin) or run `git remote set-head origin --auto`")
+		return errors.New("cannot tell the PR base branch: pass --base <branch> (fetched from origin) or run `git remote set-head origin --auto`")
 	}
-	span := base + "..." + head
-	names, err := gitOutput(root, "diff", "-z", "--name-status", "--no-renames", span, "--", ".github/workflows", ".github/actions")
+	for _, head := range heads {
+		if head == "" {
+			continue
+		}
+		files, err := workflowFiles(root, base, head)
+		if err == nil {
+			err = repoleak.Check(files)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// workflowFiles reads each workflow and action file head adds or modifies
+// since its merge base with base, at both ends. Paths are NUL-delimited.
+func workflowFiles(root, base, head string) ([]repoleak.File, error) {
+	mb, err := gitOutput(root, "merge-base", base, head)
 	if err != nil {
-		return nil, fmt.Errorf("git diff %s: %w", span, err)
+		return nil, fmt.Errorf("no merge base between the PR base and head: %w", err)
 	}
-	var changes []repoleak.Change
+	mb = strings.TrimSpace(mb)
+	names, err := gitOutput(root, "diff", "-z", "--name-status", "--no-renames", mb, head, "--", ".github/workflows", ".github/actions")
+	if err != nil {
+		return nil, fmt.Errorf("git diff: %w", err)
+	}
+	var files []repoleak.File
 	fields := strings.Split(strings.TrimSuffix(names, "\x00"), "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
 		status, file := fields[i], fields[i+1]
 		if status == "D" || !repoleak.Guarded(file) {
 			continue
 		}
-		diff, err := gitOutput(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", span, "--", ":(literal)"+file)
-		if err != nil {
-			return nil, fmt.Errorf("git diff %s: %w", file, err)
+		f := repoleak.File{Path: file, InBase: status != "A"}
+		if f.Head, err = gitOutput(root, "show", head+":"+file); err == nil && f.InBase {
+			f.Base, err = gitOutput(root, "show", mb+":"+file)
 		}
-		content, err := gitOutput(root, "show", head+":"+file)
 		if err != nil {
 			return nil, fmt.Errorf("git show %s: %w", file, err)
 		}
-		change := repoleak.Change{Path: file, New: status == "A", Content: content}
-		if _, hunks, ok := strings.Cut(diff, "\n@@"); ok {
-			for _, line := range strings.Split(hunks, "\n") {
-				if strings.HasPrefix(line, "+") {
-					change.Added = append(change.Added, line[1:])
-				}
-			}
-		}
-		changes = append(changes, change)
+		files = append(files, f)
 	}
-	return changes, nil
+	return files, nil
 }
 
 func resolveRef(root string, refs ...string) string {

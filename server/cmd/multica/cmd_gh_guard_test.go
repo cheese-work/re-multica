@@ -119,7 +119,7 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 		git("commit", "-q", "--allow-empty", "-m", name)
 	}
 	const titleCheck = "on: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ !contains(github.event.pull_request.title, '[squash]') }}\n        run: exit 1\n"
-	const productCI = "name: CI\non: [push, pull_request, merge_group]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        mode: [merge, rebase]\n    steps:\n      - run: make test\n"
+	const productCI = "name: CI\non: [push, pull_request, merge_group]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        mode: [merge, rebase]\n        only: [merge]\n    steps:\n      - run: make test-title\n"
 	leak := map[string]string{".github/workflows/pr-title-strategy.yml": "name: PR title strategy\n" + titleCheck}
 	branch("leak", "main", leak)
 	branch("clean", "main", nil)
@@ -129,8 +129,23 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 	branch("leaky-base", "main", leak)
 	git("update-ref", "refs/remotes/origin/leaky-base", "leaky-base")
 	branch("cleanup", "leaky-base", map[string]string{".github/workflows/pr-title-strategy.yml": productCI})
+	// origin/topic holds the leak, the local topic branch does not.
+	branch("topic", "main", leak)
+	git("update-ref", "refs/remotes/origin/topic", "topic")
+	git("reset", "-q", "--hard", "main")
+	// A branch built on a leaky origin default whose gh merge base is main.
+	branch("extend", "leaky-base", nil)
+	git("config", "branch.extend.gh-merge-base", "main")
+	// A body check switched to read the title.
+	bodyGrep := "on: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    env:\n      TEXT: ${{ github.event.pull_request.body }}\n    steps:\n      - run: echo \"$TEXT\" | grep -E '\\[(squash|merge)\\]'\n"
+	branch("body-base", "main", map[string]string{".github/workflows/hygiene.yml": bodyGrep})
+	git("update-ref", "refs/remotes/origin/body-base", "body-base")
+	branch("activate", "body-base", map[string]string{".github/workflows/hygiene.yml": strings.Replace(bodyGrep, "pull_request.body", "pull_request.title", 1)})
 
 	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "x"}
+	// The default branch already holds the leak for the gh-merge-base case;
+	// every other case names --base or branches from main.
+	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/leaky-base")
 	with := func(extra ...string) []string { return append(append([]string{}, create...), extra...) }
 	for _, tc := range []struct {
 		name, checkout, dir string
@@ -147,7 +162,13 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 		{"clean --head from a leak branch", "leak", "", with("--head", "clean"), ""},
 		{"product CI with a merge-method matrix", "product-ci", "", with("--base", "main"), ""},
 		{"leaked workflow replaced by plain CI", "cleanup", "", with("--base", "leaky-base"), ""},
-		{"help needs no checks", "leak", "", []string{"pr", "create", "--help"}, ""},
+		{"help on a clean branch", "clean", "", []string{"pr", "create", "--help"}, ""},
+		{"help still checks workflows", "leak", "", []string{"pr", "create", "--help"}, "pr-title-strategy.yml"},
+		{"help turned off on a leak branch", "leak", "", with("--help", "--help=false"), "pr-title-strategy.yml"},
+		{"unknown flag value read as -h", "leak", "", with("--attach", "-hero.png"), "pr-title-strategy.yml"},
+		{"--head whose origin branch leaks", "clean", "", with("--head", "topic"), "pr-title-strategy.yml"},
+		{"gh-merge-base config before origin/HEAD", "extend", "", create, "pr-title-strategy.yml"},
+		{"body check switched to the title", "activate", "", with("--base", "body-base"), "hygiene.yml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			git("checkout", "-q", tc.checkout)
