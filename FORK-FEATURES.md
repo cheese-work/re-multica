@@ -51,7 +51,9 @@ merging or deployment.
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
-| S13 | Fork changelog on `/changelog` and build version readback | planned | public | — |
+| S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
+| S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | planned | public | — |
+| S15 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -144,7 +146,21 @@ merging or deployment.
 - **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
 
-### S13 · Fork changelog on `/changelog` and build version readback
+### S13 · Runtime pool per agent: data model and capability-aware selection
+
+- **Gap:** A task is stamped with its agent's single bound runtime at enqueue, and claims fence on that runtime. The base has no way to grant an agent several runtimes, tag them with capabilities or pick a healthy one, so an offline or full runtime stalls the agent's work.
+- **Reproduce:** At the pin there is no `agent_runtime_pool_member` table and no selector. The tests in `server/internal/runtimepool` and `server/internal/service/runtime_pool_test.go` fail to build without the patch.
+- **Retire when:** Upstream selects among several runtimes per agent by capability, liveness and load, and the same failover, exclusivity and cross-workspace fixtures pass on it.
+- **Rollback:** Revert the PR and run migration 863 down, which drops the table. Nothing on the enqueue or claim path reads it, so no task routing changes.
+
+### S14 · Server-hosted pinned daemon release mirror with SHA-256 checks
+
+- **Gap:** The daemon updater in `server/internal/cli/update.go` reads release metadata from a GitHub Releases API at a fixed upstream repository path. The server has no endpoint that pins one daemon build per target with its SHA-256 digest, so a daemon cannot update from the server it already trusts, and nothing refuses an upstream build.
+- **Reproduce:** Request `GET /api/daemon/releases/manifest` with a daemon token. Without the patch it returns 404. `TestManifestListsPinnedVersionTargetsURLAndSHA256` and `TestAssetIsServedOnlyWhenItsSHA256Matches` in `server/internal/daemonmirror` fail without the patch.
+- **Retire when:** Upstream serves pinned daemon builds with digests from its own server, or its updater accepts a configurable release source with the same SHA-256 refusal.
+- **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR` and `MULTICA_DAEMON_RELEASE_SOURCE`. No schema change.
+
+### S15 · Fork changelog on `/changelog` and build version readback
 
 - **Gap:** Upstream `/changelog` lists only upstream releases from the site dictionary, so a fork deployment cannot show which changes are its own, which build is serving, or when an upstream release was taken. `/health` reports only the commit, not the build version. The previous fork carried this as a generated `entries.json` read by `/changelog`; this row ports it in stages.
 - **Reproduce:** At the pin, `/changelog` renders no fork release and no build stamp, and `GET /health` has no `version`. `apps/web/app/(landing)/changelog/page.test.tsx` fails without the patch.
@@ -173,8 +189,10 @@ These units were classified alongside the ledger and stay out of this fork.
 | Member-owned sweep | drop |
 | Agent decision engine | drop |
 
-Two more candidates have no verdict and are not counted: a server-hosted daemon
-release mirror and conditional GitHub requests with a rate-limit floor. Each needs its own approval and a row when it is approved.
+One more candidate has no verdict and is not counted: conditional GitHub
+requests with a rate-limit floor. It needs its own approval and a row when it is
+approved. The server-hosted daemon release mirror was approved and is row S14, and
+the fork changelog is row S15.
 
 ## Architecture C check
 
@@ -187,24 +205,24 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 14 | 29 | 48.3% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 16 | 31 | 51.6% | revisit |
 | PRs | Merged PR to this fork | 3 | 14 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 9 | gap | gap | gap |
-| Clusters | Feature area | 3 | 7 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 10 | gap | gap | gap |
+| Clusters | Feature area | 3 | 8 | gap | gap | gap |
 
-- **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 16 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 9/48 = 18.8%. The previous fork's delta
+- **Tree entries (unverified estimate):** 10/48 = 20.8%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
-  `.github`, `.gitignore`, `Dockerfile.web` and `UPSTREAM_VERSION`.
-- **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
+  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web` and `UPSTREAM_VERSION`.
+- **Clusters:** The eight public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11),
-  usage analytics (S12) and the fork changelog (S13). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution (S14) and the fork changelog (S15). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
