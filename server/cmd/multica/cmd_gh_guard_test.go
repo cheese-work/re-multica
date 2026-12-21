@@ -47,6 +47,10 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 	if err != nil || code != 3 || got != "pr\ncreate\n--help\n" {
 		t.Fatalf("help: code=%d err=%v gh args=%q; want one gh run", code, err, got)
 	}
+	code, err, got = run("pr", "create", "--help=t")
+	if err != nil || code != 3 || got != "pr\ncreate\n--help=t\n" {
+		t.Fatalf("help=t: code=%d err=%v gh args=%q; want one gh run", code, err, got)
+	}
 	code, err, got = run("repo", "view")
 	if err != nil || code != 3 || got != "repo\nview\n" {
 		t.Fatalf("other command: code=%d err=%v gh args=%q; want pass-through", code, err, got)
@@ -65,6 +69,9 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "create", "--attach", "-hero.png", "--fill"},
 		{"pr", "create", "--frobnicate", "-t", "[merge] fix(x): y"},
 		{"pr", "create", "-e", "-t", "[merge] fix(x): y"},
+		{"pr", "create", "--help=0", "--fill"},
+		{"pr", "create", "--help=f", "--fill"},
+		{"pr", "create", "--recover", "false", "-t", "test [merge]"},
 	} {
 		code, err, got = run(args...)
 		if err == nil || !strings.Contains(err.Error(), "[squash] or [merge]") || got != "" {

@@ -94,6 +94,12 @@ func TestCheckGH(t *testing.T) {
 		{"editor writes the title", []string{"pr", "create", "-e", "-t", good}, false},
 		{"web form writes the title", []string{"pr", "create", "--web", "-t", good}, false},
 		{"recover replays a saved title", []string{"pr", "create", "--recover", "f.json", "-t", good}, false},
+		// gh reads help values with strconv.ParseBool: only true waives the title.
+		{"help=0 then fill", []string{"pr", "create", "--help=0", "--fill"}, false},
+		{"help=f then fill", []string{"pr", "create", "--help=f", "--fill"}, false},
+		{"help=T without a title", []string{"pr", "create", "--help=T"}, true},
+		{"recover file named false", []string{"pr", "create", "--recover", "false", "-t", good}, false},
+		{"editor=0 with a title", []string{"pr", "create", "--editor=0", "-t", good}, true},
 		{"bool flag with a value", []string{"pr", "create", "--draft=false", "--dry-run", "-t", good}, true},
 		{"other commands keep their own flags", []string{"repo", "view", "--json", "name"}, true},
 	} {

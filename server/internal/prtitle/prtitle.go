@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -55,8 +56,7 @@ func Check(title string) error {
 	return nil
 }
 
-// gh 2.108 `pr create|edit` flags plus -R/--repo and --help. Value flags take
-// an argument (`--attach -hero.png`); other flags on create/edit are refused.
+// gh 2.108 `pr create|edit` flags, -R/--repo and --help; others are refused.
 var (
 	shortFlags = map[byte]string{'a': "assignee", 'B': "base", 'b': "body", 'F': "body-file", 'H': "head", 'l': "label",
 		'm': "milestone", 'p': "project", 'r': "reviewer", 'R': "repo", 'T': "template", 't': "title",
@@ -135,7 +135,7 @@ func ParseGH(args []string) (Call, error) {
 			words = append(words, a)
 		}
 	}
-	c.Help = c.flags["help"] != "" && !strings.EqualFold(c.flags["help"], "false")
+	c.Help, _ = strconv.ParseBool(c.flags["help"]) // as gh reads it; only true waives
 	if len(words) >= 2 && words[0] == "pr" {
 		switch words[1] {
 		case "create", "new":
@@ -150,15 +150,14 @@ func ParseGH(args []string) (Call, error) {
 	return c, bad
 }
 
-// CheckGH requires a valid --title on pr create (help aside) and refuses
-// titles set by --editor, --web or --recover; a set title is always checked.
+// CheckGH: valid --title on create (help aside), no --editor/--web/--recover.
 func CheckGH(args []string) error {
 	c, err := ParseGH(args)
 	if err != nil || c.Command == "" {
 		return err
 	}
 	for _, f := range []string{"editor", "web", "recover"} {
-		if v, ok := c.Flag(f); ok && c.Command == "create" && !strings.EqualFold(v, "false") {
+		if on, err := strconv.ParseBool(c.flags[f]); c.flags[f] != "" && c.Command == "create" && (f == "recover" || err != nil || on) {
 			return fmt.Errorf("gh pr create --%s sets the title outside --title: %s", f, hint)
 		}
 	}
