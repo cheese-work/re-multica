@@ -111,14 +111,16 @@ export function sectionFor(title, override) {
 // --- revert detection -------------------------------------------------------
 
 const REVERT_TITLE = /^Revert\s+"(.+)"(?:\s*\(#\d+\))?\s*$/i;
-const REVERT_BODY = /Reverts\s+cheese-work\/re-multica#(\d+)/gi;
+// Only a standalone directive line counts, never one quoted in prose, code or a comment.
+const REVERT_LINE = /^\s*Reverts\s+cheese-work\/re-multica#(\d+)\s*$/i;
+const bodyRevertTargets = (body) =>
+  liveLines(typeof body === "string" ? body : "").flatMap((line) => REVERT_LINE.exec(line)?.[1] ?? []).map(Number);
 
-const isRevertPr = (pr) =>
-  REVERT_TITLE.test(bareTitle(pr.title)) || /Reverts\s+cheese-work\/re-multica#\d+/i.test(pr.body ?? "");
+const isRevertPr = (pr) => REVERT_TITLE.test(bareTitle(pr.title)) || bodyRevertTargets(pr.body).length > 0;
 
 // PR numbers a revert PR points at: body line, then the quoted title.
 function revertTargets(pr, prs) {
-  const targets = new Set([...(pr.body ?? "").matchAll(REVERT_BODY)].map((m) => Number(m[1])));
+  const targets = new Set(bodyRevertTargets(pr.body));
   const inner = REVERT_TITLE.exec(bareTitle(pr.title))?.[1];
   if (inner) {
     const numbered = /\(#(\d+)\)\s*$/.exec(inner);

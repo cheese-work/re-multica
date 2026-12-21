@@ -51,7 +51,7 @@ export async function fetchChangelog({
       }, deadlineMs);
     });
     const work = async () => {
-      const prs = [];
+      const byNumber = new Map(); // pages sorted by update time can overlap; first seen wins
       let stop = false;
       for (let pageNumber = 1; !stop; pageNumber += 1) {
         checkDeadline();
@@ -69,14 +69,14 @@ export async function fetchChangelog({
           const updated = Date.parse(pr.updated_at);
           if (Number.isNaN(updated)) throw new Error("GitHub returned an invalid update date");
           if (updated < start) { stop = true; break; }
-          if (pr.merged_at) prs.push({
+          if (pr.merged_at && !byNumber.has(pr.number)) byNumber.set(pr.number, {
             number: pr.number, title: pr.title, body: pr.body, headRef: pr.head?.ref,
             mergeSha: pr.merge_commit_sha, mergedAt: pr.merged_at,
           });
         }
         if (!items.length || !/;\s*rel="next"/.test(response.headers?.get("link") ?? "")) stop = true;
       }
-      const result = generator({ prs, firstParent }, options);
+      const result = generator({ prs: [...byNumber.values()], firstParent }, options);
       checkDeadline();
       writeAtomically(out, serializeEntries(result));
       checkDeadline();

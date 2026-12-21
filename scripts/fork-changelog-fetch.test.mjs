@@ -87,6 +87,16 @@ test("a fetched revert hides a backfilled PR and a fetched revert of that revert
   assert.deepEqual(JSON.parse(readFileSync(restored.out, "utf8")).entries.map((entry) => entry.number), [22]);
 });
 
+// Sorting by update time lets a PR move between pages while paging.
+test("a PR seen on two overlapping pages is generated once", async (context) => {
+  const pages = [page([pr(60), pr(1)], true), page([pr(60), pr(2)])];
+  const data = fixture(context, { fetchImpl: async () => pages.shift() });
+  const result = await fetchChangelog(data.options);
+  assert.deepEqual(result.entries.map((entry) => entry.number), [60, 2, 1]);
+  const ids = JSON.parse(readFileSync(data.out, "utf8")).entries.map((entry) => entry.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
 for (const [name, extra] of [
   ["no token", { token: "", fetchImpl: async () => { throw new Error("must not fetch"); } }],
   ["no repository", { repository: undefined, fetchImpl: async () => { throw new Error("must not fetch"); } }],

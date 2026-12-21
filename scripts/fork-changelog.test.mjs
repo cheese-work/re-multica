@@ -694,3 +694,16 @@ test("a revert of a backfilled PR that is absent from the input hides it; revert
   assert.deepEqual((await run([byBody, again], null, { backfill })).entries.map((e) => e.number), [22]);
   assert.deepEqual((await run([byTitle, again], null, { backfill })).entries.map((e) => e.number), [22]);
 });
+
+test("a revert directive quoted in prose, inline code, a code fence or an HTML comment is not a revert", async () => {
+  const backfill = [{ id: "fork-pr-22", number: 22, mergedAt: "2026-12-20T14:16:43.000Z", date: "2026-12-20", section: "Bug Fixes", text: "Old fix works.", group: "week" }];
+  for (const body of [
+    "Docs: a revert PR body says Reverts cheese-work/re-multica#22 on its own line.\n\nChangelog: Change 40 now works.",
+    "Example: `Reverts cheese-work/re-multica#22`\n\nChangelog: Change 40 now works.",
+    "```\nReverts cheese-work/re-multica#22\n```\n\nChangelog: Change 40 now works.",
+    "<!-- Reverts cheese-work/re-multica#22 -->\n\nChangelog: Change 40 now works.",
+  ]) {
+    const got = await run([pr(40, { body })], null, { backfill });
+    assert.deepEqual(got.entries.map((e) => e.number), [40, 22], body);
+  }
+});
