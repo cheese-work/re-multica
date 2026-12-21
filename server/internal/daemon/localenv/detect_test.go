@@ -347,3 +347,38 @@ func byKind(envs []Environment, kind string) Environment {
 	}
 	return Environment{}
 }
+
+// OwnedPorts names the ports each environment's own processes listen on, so
+// a declared URL pointing at some other server on this machine is never
+// bridged onto the tailnet.
+func TestDetectorRecordsTheListenersEachEnvironmentOwns(t *testing.T) {
+	listeners := []Listener{
+		{PID: 1, Port: 5173, Command: "node", Cwd: "/ws/task-a/workdir/app"},
+		{PID: 10, Port: 41000, Command: "node", Cwd: "/ws/task-a/workdir/web"},
+		{PID: 11, Port: 32785, Command: "postgres", Cwd: "/ws/task-a/workdir/db"},
+		{PID: 12, Port: 6006, Command: "node", Cwd: "/Users/me/own-project"},
+	}
+	d := fakeDetector(&listeners, nil, nil)
+	owner := func(pid int) string {
+		if pid == 10 {
+			return "config:web"
+		}
+		return ""
+	}
+	d.Detect(context.Background(), resolveTaskA, owner)
+	d.Detect(context.Background(), resolveTaskA, owner)
+	owned := d.OwnedPorts()
+	if !owned[Owned{"config:web", 41000}] || owned[Owned{"config:web", 32785}] {
+		t.Fatalf("owned = %v, want config:web on 41000 only", owned)
+	}
+	// The task's own postgres is its own detected server, not config:web's.
+	if !owned[Owned{detectedKey("/ws/task-a", 5173), 5173}] || !owned[Owned{detectedKey("/ws/task-a", 32785), 32785}] || len(owned) != 3 {
+		t.Fatalf("owned = %v, want the two detected servers too and nothing outside a task", owned)
+	}
+
+	listeners = listeners[:1] // the declared environment's server stopped
+	d.Detect(context.Background(), resolveTaskA, owner)
+	if owned := d.OwnedPorts(); owned[Owned{"config:web", 41000}] || len(owned) != 1 {
+		t.Fatalf("owned = %v after config:web's server stopped", owned)
+	}
+}

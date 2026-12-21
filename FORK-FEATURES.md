@@ -56,6 +56,8 @@ merging or deployment.
 | S15 | Read-only Eco, Balanced and Deep comparison for one agent | planned | public | — |
 | S16 | Task-bound agent configuration proposals that change no settings | planned | public | — |
 | S17 | Select one eligible preset for one task and refuse unsafe launch settings | planned | public | — |
+| S18 | Reserve one approved run preset for one queued issue task | planned | public | — |
+| S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -161,6 +163,7 @@ merging or deployment.
 - **Reproduce:** Request `GET /api/daemon/releases/manifest` with a daemon token. Without the patch it returns 404. `TestManifestListsPinnedVersionTargetsURLAndSHA256` and `TestAssetIsServedOnlyWhenItsSHA256Matches` in `server/internal/daemonmirror` fail without the patch. With `MULTICA_DAEMON_UPDATE_SOURCE=server`, `TestTryAutoUpdate_ServerSourceFollowsTheMirrorManifest` and `TestUpdateViaMirrorRefusesAChecksumMismatch` fail without the patch.
 - **Retire when:** Upstream serves pinned daemon builds with digests from its own server, or its updater accepts a configurable release source with the same SHA-256 refusal.
 - **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR`, `MULTICA_DAEMON_RELEASE_SOURCE` and each daemon's `MULTICA_DAEMON_UPDATE_SOURCE`. No schema change.
+- **Status view:** `GET /api/runtimes/mirror` returns the pin for workspace members. The Runtimes page compares each mirror-mode machine with it, and Settings shows a read-only mirror card. `TestSummaryShowsThePinWithoutAssetDetails` and `TestRegisterReportsTheUpdateSource` fail without the patch. Reverting it restores the Update button on those machines.
 
 ### S15 · Read-only Eco, Balanced and Deep comparison for one agent
 
@@ -172,9 +175,9 @@ merging or deployment.
 ### S16 · Task-bound agent configuration proposals that change no settings
 
 - **Gap:** An agent run cannot ask for a runtime, model, effort, service tier or argument change that a person can review. Machine credentials are refused on `custom_args` and `mcp_config` writes, and native issue questions carry only option IDs, so a provider switch with an explicit empty argument list and a cleared tier has no typed, validated form bound to the run and its source.
-- **Reproduce:** With a task token, `POST /api/agents/{id}/config-proposals` returns 404 on vanilla. The tests in `server/internal/handler/agent_config_proposal_test.go` fail without the patch: a Codex to Claude switch must name the model and clear the tier, `[]` differs from omission, a repeated request returns one proposal, credentials are refused, forged, finished and foreign runs are denied, and the agent and its tasks stay unchanged.
+- **Reproduce:** With a task token, `POST /api/agents/{id}/config-proposals` returns 404 on vanilla. The tests in `server/internal/handler/agent_config_proposal_test.go` fail without the patch: a Codex to Claude switch must name the model and clear the tier, `[]` differs from omission, a repeated request returns one proposal, credentials are refused, forged, finished and foreign runs are denied, and the agent and its tasks stay unchanged. A direct-chat run binds to the newest message of its own input and is refused for another agent's or member's chat, and effort and service tier must be listed for the resulting model in the runtime's reported catalog. `multica agent propose-update` has no command on vanilla, and with `MULTICA_AGENT_PROPOSAL_MCP=1` the daemon offers a task-local `propose_agent_update` MCP tool; `agent_config_proposal_origins_test.go` fails without the patch: the CLI and the tool return one proposal for the same change on an issue or a direct chat, and get the same refusals.
 - **Retire when:** Upstream lets an agent run record a typed configuration proposal bound to its source comment or chat message that only a person can apply, and the same tests pass against it.
-- **Rollback:** Revert the PR and run migration 990001 down. The table holds only pending proposals: no agent setting, task or question depends on it, and native questions and manual settings are untouched.
+- **Rollback:** Unset `MULTICA_AGENT_PROPOSAL_MCP` to stop offering the tool, or revert the CLI and tool PR alone; the endpoint and pending proposals stay. Only full retirement of S16 reverts the endpoint PRs and runs migration 990001 down, which drops pending proposals. No agent setting, task or question depends on the table, and native questions and manual settings are untouched.
 
 ### S17 · Select one eligible preset for one task and refuse unsafe launch settings
 
@@ -182,6 +185,20 @@ merging or deployment.
 - **Reproduce:** At the pin, `server/internal/runpreset` has no `Classify`, `Bind` or `CheckLaunch`, and `reserve_test.go` and `launch_test.go` there fail to build without the patch. With a `CheckLaunch` that accepts everything, the over-cap compact limit, overprivileged or unset sandbox, conflicting control, unknown flag or config key (including `windows.sandbox`), profile and extra writable root cases fail.
 - **Retire when:** Upstream selects one per-task preset on the agent's runtime from trusted work markers and quality evidence, and refuses launch settings outside the preset ceiling, and the protected-precedence, Balanced-exit, single-canary, stopped-or-nonzero bootstrap evidence, foreign-cohort, catalog-denial and launch-allowlist fixtures pass on it without this code.
 - **Rollback:** The selection and launch-check functions have no caller, so revert the PR. The S8 and S15 helpers and their tests keep passing, and nothing is stored, claimed or launched differently.
+
+### S18 · Reserve one approved run preset for one queued issue task
+
+- **Gap:** The base can only change an agent's model for every later run. It cannot record, before claim, which approved tier one task should use, the work class and quality cohort that justified it, or when that choice lapses, so a cheaper tier cannot be scoped to one task.
+- **Reproduce:** At the pin there is no `agent_task_run_preset` table, and `server/internal/service/run_preset_reservation_test.go` fails to build without the patch. With the `CheckLaunch` call removed from `ReserveRunPreset`, the overprivileged, conflicting and over-cap launch cases write a reservation.
+- **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the launch-check-before-write, single-canary, duplicate, stale-policy, stale-tier, archived-agent, selector-revocation, scope-change, reassignment, expiry, cancellation and rerun fixtures pass on it without this table. It builds on S17.
+- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migrations 990003 and 990002 down, which drop the issue index, the scope trigger on `issue` and the table. No claim or launch path reads it, so no task runs differently.
+
+### S19 · Fork changelog on `/changelog` and build version readback
+
+- **Gap:** Upstream `/changelog` lists only upstream releases from the site dictionary, so a fork deployment cannot show which changes are its own, which build is serving, or when an upstream release was taken. `/health` reports only the commit, not the build version. The previous fork carried this as a generated `entries.json` read by `/changelog`; this row ports it in stages.
+- **Reproduce:** At the pin, `/changelog` renders no fork release and no build stamp, and `GET /health` has no `version`. `apps/web/app/(landing)/changelog/page.test.tsx` fails without the patch.
+- **Retire when:** Upstream renders deployment-specific release notes from build data, or the fork carries no delta. Remove it with S0 otherwise.
+- **Rollback:** Revert the PRs. `/changelog` shows upstream releases only and `/health` drops `version`. No schema or configuration change; the generated `.fork-changelog/` file is git-ignored.
 
 ## Classified, not carried
 
@@ -205,10 +222,10 @@ These units were classified alongside the ledger and stay out of this fork.
 | Member-owned sweep | drop |
 | Agent decision engine | drop |
 
-Two more candidates have no verdict and are not counted: an automated fork
-changelog, and conditional GitHub requests with a rate-limit floor. Each needs
-its own approval and a row when it is approved. The server-hosted daemon release
-mirror was approved and is row S14.
+One more candidate has no verdict and is not counted: conditional GitHub
+requests with a rate-limit floor. It needs its own approval and a row when it is
+approved. The server-hosted daemon release mirror was approved and is row S14, and
+the fork changelog is row S19.
 
 ## Architecture C check
 
@@ -221,24 +238,24 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 18 | 33 | 54.5% | revisit |
-| PRs | Merged PR to this fork | 3 | 17 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 6 | gap | gap | gap |
-| Clusters | Feature area | 3 | 7 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 20 | 35 | 57.1% | revisit |
+| PRs | Merged PR to this fork | 3 | 18 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 10 | gap | gap | gap |
+| Clusters | Feature area | 3 | 8 | gap | gap | gap |
 
-- **Feature rows:** 18 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 20 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 6/48 = 12.5%. The previous fork's delta
+- **Tree entries (unverified estimate):** 10/48 = 20.8%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
-  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps` and
-  `.env.example`.
-- **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
+  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web` and `UPSTREAM_VERSION`.
+- **Clusters:** The eight public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S15, S16, S17), MCP reads (S11),
-  usage analytics (S12) and daemon release distribution (S14). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S15, S16, S17, S18), MCP reads (S11),
+  usage analytics (S12), daemon release distribution (S14) and the fork changelog (S19). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

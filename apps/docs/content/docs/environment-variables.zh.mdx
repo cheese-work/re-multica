@@ -302,6 +302,8 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全轮询的上限，与 `MULTICA_DAEMON_POLL_INTERVAL` 独立配置；向下抖动后默认实际为 `2m30s`–`2m45s`，旧 Server 或结果不确定的 claim 仍使用普通轮询间隔 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基础心跳间隔。回退到 HTTP 批量发送时，服务端可以延长此间隔，但不能缩短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 单个守护进程的并发运行上限 |
+| `MULTICA_ENV_PUBLIC_HOST` | — | 其他机器访问此 daemon 环境所用的主机，例如 Tailscale MagicDNS 名称。回环地址 URL（`localhost`、`127.0.0.1`）会以此主机上报给侧栏；只接受主机名或 IP，带协议、端口或回环地址时 daemon 拒绝启动 |
+| `MULTICA_ENV_TAILSCALE` | `false` | 设为 `true` 时从 `tailscale status` 获取公开主机，并在环境结束前，从本机的 Tailscale `100.x` 地址（绝不是所有地址）转发只监听回环地址的服务器 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 单次执行的绝对时限；`0` 表示不设置 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭；Codex `clock.sleep`（最长 `12h`）期间的静默不计入，等 sleep 结束或过了它声明的结束时间才开始计时；Claude Code 上报会话状态时，运行中自己启动的非 ambient 后台任务（`run_in_background`、后台 agent、Monitor）还在跑或其结果尚未处理时，运行会保持进行中且没有输出，这段等待计入静默；不上报会话状态时，运行在首个结果处结束，若这类任务仍在跑则运行失败 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 单个工具调用持续静默的上限；只有希望工具比模型有更多余量时才单独设置，`0` 表示工具执行期间永不强制停止。Cursor 的后台 shell 在它启动的进程退出前一直算作执行中；到达这个上限时，守护进程会停止这些进程，并给 Cursor 一段新的 watchdog 预算来产出终态结果。若进程归属或清理无法验证，则回到普通的运行取消策略 |
@@ -320,6 +322,8 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 执行工作目录的根目录 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 仅适用于 Linux/macOS。每次运行的私有临时目录的父目录；必须是现有、可写的绝对路径，无效值会使运行启动失败，不会回退到 `/tmp`。请选择较短的路径——子工具可能会在其中绑定 AF_UNIX socket；Linux 的 `sun_path` 上限为 108 字节，macOS 为 104 字节 |
 | `MULTICA_CA_BUNDLE` | 空 | CLI 和守护进程连接 API 时额外信任的证书颁发机构（CA）PEM 文件，在系统证书库之外追加；适用于会拦截 TLS 的代理环境。Windows 和 macOS 上还会信任 `SSL_CERT_FILE` 指向的 CA 文件。守护进程会把这个变量传进运行。见[故障排查](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
+| `MULTICA_GH_GUARD` | 开启 | 每次执行的 `PATH` 最前都会放一个 `gh` 包装器。在 `gh` 连接 GitHub 之前，如果分支向 `.github/workflows/` 或 `.github/actions/` 添加了智能体 PR 规则（`[squash]`/`[merge]` 标题检查、`pr-title-strategy`、`merge-admission`），它会拒绝 `gh pr create`，因为这类规则应放在 Multica 中，而不是每个仓库里。删除这类规则是允许的；其他 `gh` 命令照常执行。设为 `off` 可不使用包装器。它用于引导智能体，不是安全边界：创建 PR 之后的 `git push`、`gh api` 和绝对路径的 `gh` 可以绕过它 |
+| `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` 包装器会拒绝没有 `--title`（或带有 `--editor`、`--web`、`--recover`）的 `gh pr create`、`gh` 2.108 未为 `pr create`/`pr edit` 定义的任何参数，以及标题不是恰好一个小写 `[squash]` 或 `[merge]` 作为首词或末词的 `gh pr create` 或 `gh pr edit --title`。目标仓库无需任何 workflow 文件。设为 `off` 可取消标题规则；`MULTICA_GH_GUARD=off` 时无效 |
 
 守护进程注入智能体 task 的内部上下文见 [Task 运行时环境](/daemon-runtimes#task-运行时环境)。`MULTICA_REPO_CHECKOUT_MODE` 也属于这类变量：守护进程只在 Linux 和 Windows 的 Codex 运行中把它设为 `isolated`，不需要也无法手动配置。守护进程自身环境里的 `MULTICA_*` 变量不会传进运行，`MULTICA_CA_BUNDLE` 除外。
 

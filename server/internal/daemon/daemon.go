@@ -3264,6 +3264,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"update_source":     d.reportedUpdateSource(),
 		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		"failed_profiles":   failedProfiles,
@@ -3310,6 +3311,7 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 		"device_name":       d.cfg.DeviceName,
 		"cli_version":       d.cfg.CLIVersion,
 		"launched_by":       d.cfg.LaunchedBy,
+		"update_source":     d.reportedUpdateSource(),
 		"cli_tools":         d.snapshotCLITools(ctx),
 		"runtimes":          runtimes,
 		// Deliberately empty: this call carries no profiles, so it must not
@@ -9359,6 +9361,19 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		defer larkSidecar.Close()
 	}
 	larkSidecar.AnnotateConnectedApps(task.ConnectedApps)
+	// Opt-in task-local propose_agent_update tool (RC-286), on the same path as plugin hooks.
+	if d.cfg.AgentProposalMCP && loadsManagedMcp {
+		proposalConfig, proposalServer, proposalErr := StartTaskAgentProposalMCP(ctx, task, d.cfg.ServerBaseURL, taskLog)
+		if proposalErr != nil {
+			taskLog.Warn("propose_agent_update tool unavailable", "error", proposalErr)
+		}
+		if proposalServer != nil {
+			defer proposalServer.Close()
+		}
+		if merged, mergeErr := mergeTaskRemoteMCPConfig(pluginHookConfig, proposalConfig); len(proposalConfig) > 0 && mergeErr == nil {
+			pluginHookConfig = merged
+		}
+	}
 	if len(pluginHookConfig) > 0 {
 		merged, mergeErr := mergeTaskRemoteMCPConfig(remoteMCPConfig, pluginHookConfig)
 		if mergeErr != nil {
@@ -10119,6 +10134,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	if err := configureTaskCLIEnvironment(agentEnv); err != nil {
+		return TaskResult{}, err
+	}
+	if err := configureGHGuard(agentEnv, filepath.Join(taskTempDir, "gh-guard")); err != nil {
 		return TaskResult{}, err
 	}
 	// Point Codex to the per-task CODEX_HOME so it discovers skills natively

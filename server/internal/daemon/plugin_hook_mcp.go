@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,7 @@ const (
 type pluginHookInvoker func(ctx context.Context, taskID, installationID, hookKey string, input json.RawMessage) (json.RawMessage, error)
 
 type pluginHookMCPServer struct {
+	name   string
 	taskID string
 	tools  []PluginHookTool
 	byName map[string]PluginHookTool
@@ -72,6 +74,11 @@ func (set *pluginHookMCPSet) Close() {
 // Returns the MCP config fragment to merge into the agent's, exactly like the
 // Remote MCP broker, so the two arrive at the agent through one path.
 func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
+	return startTaskLocalMCP(lifetimeCtx, "multica-plugins", taskID, tools, invoke, logger)
+}
+
+// startTaskLocalMCP serves tools under one MCP server name for the task's lifetime.
+func startTaskLocalMCP(lifetimeCtx context.Context, name, taskID string, tools []PluginHookTool, invoke pluginHookInvoker, logger *slog.Logger) (json.RawMessage, *pluginHookMCPSet, error) {
 	if len(tools) == 0 || invoke == nil {
 		return nil, nil, nil
 	}
@@ -102,7 +109,7 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 	}
 
 	handler := &pluginHookMCPServer{
-		taskID: taskID, tools: acceptedTools, byName: byName,
+		name: name, taskID: taskID, tools: acceptedTools, byName: byName,
 		invoke: invoke, path: "/" + pathToken, logger: logger,
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
@@ -119,7 +126,7 @@ func startTaskPluginHookMCP(lifetimeCtx context.Context, taskID string, tools []
 	}()
 
 	raw, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		"multica-plugins": map[string]any{
+		name: map[string]any{
 			"type": "http",
 			"url":  "http://" + listener.Addr().String() + handler.path,
 		},
@@ -161,7 +168,7 @@ func (s *pluginHookMCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		writePluginHookMCPResult(w, request.ID, map[string]any{
 			"protocolVersion": pluginHookMCPProtocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "multica-plugins", "version": "1"},
+			"serverInfo":      map[string]any{"name": cmp.Or(s.name, "multica-plugins"), "version": "1"},
 		})
 	case "notifications/initialized":
 		// A notification has no id and takes no reply.

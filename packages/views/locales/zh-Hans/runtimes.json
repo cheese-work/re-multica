@@ -671,5 +671,28 @@
     "group_shared": "团队共享",
     "empty_my_online": "暂无在线的个人运行时",
     "manage_runtimes": "管理运行时"
+  },
+  "mirror": {
+    "title": "守护进程镜像",
+    "installed": "已安装",
+    "last_report": "最近报告",
+    "server_pin": "服务器固定版本",
+    "source": "来源",
+    "targets": "支持的平台",
+    "status": {
+      "up_to_date": "最新",
+      "stale": "过旧",
+      "ahead": "高于固定版本",
+      "unknown": "未知",
+      "offline": "离线"
+    },
+    "state": {
+      "serving": "提供中",
+      "not_configured": "未配置",
+      "unavailable": "不可用"
+    },
+    "stale_hint": "已安装的版本早于服务器固定版本。此处仅显示版本状态。",
+    "unavailable_hint": "无法确认版本。请重新检查或联系服务器运维人员。",
+    "check_again": "重新检查"
   }
 }

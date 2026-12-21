@@ -46,6 +46,7 @@ import { setCurrentWorkspace } from "@multica/core/platform";
 import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
+import { DaemonMirrorSection } from "./daemon-mirror-section";
 import { DeleteWorkspaceDialog } from "./delete-workspace-dialog";
 import { PrivateProjectsSection } from "./private-projects-section";
 import { useT } from "../../i18n";
@@ -491,6 +492,8 @@ export function WorkspaceTab() {
       </SettingsSection>
 
       {membersFetched && isOwner ? <PrivateProjectsSection /> : null}
+
+      <DaemonMirrorSection />
 
       {/* Danger Zone — gated on the member query settling so the owner-only
           Delete button and the sole-owner Leave guidance don't flash in

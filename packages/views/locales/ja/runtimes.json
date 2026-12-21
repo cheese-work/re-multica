@@ -671,5 +671,28 @@
     "group_shared": "ワークスペース共有",
     "empty_my_online": "オンラインの個人ランタイムはありません",
     "manage_runtimes": "ランタイムを管理"
+  },
+  "mirror": {
+    "title": "デーモンミラー",
+    "installed": "インストール済み",
+    "last_report": "最終報告",
+    "server_pin": "サーバーの固定バージョン",
+    "source": "ソース",
+    "targets": "対応ターゲット",
+    "status": {
+      "up_to_date": "最新",
+      "stale": "古い",
+      "ahead": "固定版より新しい",
+      "unknown": "不明",
+      "offline": "オフライン"
+    },
+    "state": {
+      "serving": "配信中",
+      "not_configured": "未設定",
+      "unavailable": "利用不可"
+    },
+    "stale_hint": "インストール済みのビルドはサーバーの固定バージョンより古いです。この画面はバージョンの状態のみを表示します。",
+    "unavailable_hint": "バージョンを確認できません。再確認するか、サーバー管理者に連絡してください。",
+    "check_again": "再確認"
   }
 }

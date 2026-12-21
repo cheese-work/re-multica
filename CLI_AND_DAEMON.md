@@ -67,9 +67,10 @@ keeps its current binary.
 
 Limitations:
 
-- An update started from the Runtimes page requests a public release version.
-  The mirror path accepts only the exact pinned stamped version, so it refuses
-  that request.
+- The Runtimes page shows a mirror-mode machine's installed version against
+  the server pin, with no Update button. Settings > General shows the pin, its
+  source and its targets. To update, restart the daemon or wait for its next
+  auto-update check.
 - `multica update` run by hand still uses the public release path.
 - There is no automatic restore of the previous binary yet if the restarted
   daemon fails to reconnect. Enable this only on daemons you can repair by hand.

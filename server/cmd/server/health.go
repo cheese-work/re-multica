@@ -56,6 +56,7 @@ type cachedReadiness struct {
 type liveResponse struct {
 	Status    string `json:"status"`
 	PID       int    `json:"pid,omitempty"`
+	Version   string `json:"version,omitempty"`
 	Commit    string `json:"commit,omitempty"`
 	StartedAt string `json:"started_at,omitempty"`
 }
@@ -83,7 +84,7 @@ func newServerHealth(pool *pgxpool.Pool) *serverHealth {
 }
 
 func (h *serverHealth) liveHandler(w http.ResponseWriter, _ *http.Request) {
-	resp := liveResponse{Status: "ok", PID: h.pid, Commit: commit}
+	resp := liveResponse{Status: "ok", PID: h.pid, Version: version, Commit: commit}
 	if !h.startedAt.IsZero() {
 		resp.StartedAt = h.startedAt.Format(time.RFC3339)
 	}
