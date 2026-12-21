@@ -396,9 +396,9 @@ func TestEnvironmentBridgePortsAreOwnedRunningLoopbackURLs(t *testing.T) {
 		{Key: "config:noport", URL: "http://localhost", State: localenv.StateRunning},
 		{Key: "detected:gone", URL: "http://localhost:3000", State: localenv.StateRunning},
 	}
-	owned := map[string]map[int]bool{
-		"config:web": {41000: true}, "config:api": {41030: true}, "detected:a": {5173: true},
-		"config:starting": {41010: true}, "config:stopped": {41020: true}, "config:remote": {8080: true},
+	owned := map[localenv.Owned]bool{
+		{Key: "config:web", Port: 41000}: true, {Key: "config:api", Port: 41030}: true, {Key: "detected:a", Port: 5173}: true,
+		{Key: "config:starting", Port: 41010}: true, {Key: "config:stopped", Port: 41020}: true, {Key: "config:remote", Port: 8080}: true,
 	}
 	got := bridgePorts(envs, owned)
 	if fmt.Sprint(got) != "[41000 5173]" {
@@ -433,8 +433,8 @@ func TestEnvironmentPublicAccessFromTailscale(t *testing.T) {
 
 	// The reported address is not on this machine: no bridge.
 	localAddress = func(net.IP) bool { return false }
-	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "devbox.example.ts.net" || bridge != nil {
-		t.Fatalf("address not local = %q, bridge %v; want no bridge", host, bridge)
+	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "" || bridge != nil {
+		t.Fatalf("address not local = %q, bridge %v; want off", host, bridge)
 	}
 	// Tailscale unavailable: no bridge, and no host unless one was given.
 	localAddress = local

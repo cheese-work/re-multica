@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,7 +17,9 @@ import (
 // tailnetRange is where Tailscale assigns node addresses; a bridge listens only there.
 var tailnetRange = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
 
-var hostName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+// numericTail matches a last label browsers parse as an IPv4 part (127.1, 0x7f).
+var hostName, numericTail = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`),
+	regexp.MustCompile(`(^|\.)(0x[0-9a-f]*|[0-9]+)$`)
 
 // ParsePublicHost validates the host other machines reach this daemon at, such as a
 // MagicDNS name: no scheme, port or path, never loopback or unspecified. Empty is off.
@@ -28,14 +29,13 @@ func ParsePublicHost(raw string) (string, error) {
 		return "", nil
 	}
 	ip := net.ParseIP(host)
-	if (ip == nil && (len(host) > 253 || !hostName.MatchString(host))) || isLoopbackHost(host) ||
+	if (ip == nil && (len(host) > 253 || !hostName.MatchString(host) || numericTail.MatchString(host))) || isLoopbackHost(host) ||
 		strings.HasSuffix(host, ".localhost") || (ip != nil && ip.IsUnspecified()) {
 		return "", fmt.Errorf("%q must be a host name or IP address other machines can reach, without scheme or port", raw)
 	}
 	return host, nil
 }
 
-// isLoopbackHost reports whether a URL host names this machine only.
 func isLoopbackHost(host string) bool {
 	ip := net.ParseIP(host)
 	return strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
@@ -58,19 +58,11 @@ func RewriteURL(raw, host string) string {
 	if host == "" || err != nil || u.Host == "" || !isLoopbackHost(u.Hostname()) {
 		return raw
 	}
-	switch {
-	case u.Port() != "":
-		u.Host = net.JoinHostPort(host, u.Port())
-	case strings.Contains(host, ":"):
-		u.Host = "[" + host + "]"
-	default:
-		u.Host = host
-	}
+	u.Host = strings.TrimSuffix(net.JoinHostPort(host, u.Port()), ":")
 	return u.String()
 }
 
-// ParseTailscaleStatus reads `tailscale status --json` into this node's
-// MagicDNS name and its IPv4 tailnet address.
+// ParseTailscaleStatus reads `tailscale status --json` into this node's MagicDNS name and IPv4.
 func ParseTailscaleStatus(data []byte) (string, net.IP, error) {
 	var st struct {
 		BackendState string
@@ -91,9 +83,8 @@ func ParseTailscaleStatus(data []byte) (string, net.IP, error) {
 	return "", nil, errors.New("tailscale reports no MagicDNS name or IPv4 tailnet address for this machine")
 }
 
-// Bridge makes servers that listen on loopback only reachable over the
-// tailnet: for each port it listens on the tailnet address alone, never on
-// every address, and forwards to the same port on localhost.
+// Bridge makes loopback-only servers reachable over the tailnet: per port it listens on
+// the tailnet address alone, never every address, and forwards to localhost.
 type Bridge struct {
 	ip     net.IP
 	mu     sync.Mutex
@@ -152,18 +143,6 @@ func (b *Bridge) Sync(ports []int) {
 		b.fwds[port] = f
 		go f.serve(target)
 	}
-}
-
-// Ports lists the ports currently forwarded.
-func (b *Bridge) Ports() []int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	out := make([]int, 0, len(b.fwds))
-	for p := range b.fwds {
-		out = append(out, p)
-	}
-	sort.Ints(out)
-	return out
 }
 
 // Close stops every forwarder and cuts their connections.

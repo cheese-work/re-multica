@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"net"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -150,7 +151,7 @@ func TestBridgeForwardsALoopbackServerAndClosesWhenItLeaves(t *testing.T) {
 		t.Fatal("the tailnet address answered before any bridge")
 	}
 	b.Sync([]int{port})
-	if got := b.Ports(); len(got) != 1 || got[0] != port {
+	if got := b.ports(); len(got) != 1 || got[0] != port {
 		t.Fatalf("Ports = %v, want [%d]", got, port)
 	}
 	if err := roundTrip(bridged); err != nil {
@@ -168,7 +169,7 @@ func TestBridgeForwardsALoopbackServerAndClosesWhenItLeaves(t *testing.T) {
 		t.Fatalf("after an unchanged sync: %v", err)
 	}
 	b.Sync(nil)
-	if got := b.Ports(); len(got) != 0 {
+	if got := b.ports(); len(got) != 0 {
 		t.Fatalf("Ports after the environment ended = %v", got)
 	}
 	if err := roundTrip(bridged); err == nil {
@@ -185,8 +186,8 @@ func TestBridgeCloseStopsEveryForwarder(t *testing.T) {
 	_, p1 := echoServer(t, "127.0.0.1:0")
 	_, p2 := echoServer(t, "127.0.0.1:0")
 	b.Sync([]int{p1, p2})
-	if len(b.Ports()) != 2 {
-		t.Fatalf("Ports = %v, want two", b.Ports())
+	if len(b.ports()) != 2 {
+		t.Fatalf("Ports = %v, want two", b.ports())
 	}
 	b.Close()
 	for _, p := range []int{p1, p2} {
@@ -195,8 +196,8 @@ func TestBridgeCloseStopsEveryForwarder(t *testing.T) {
 		}
 	}
 	b.Sync([]int{p1}) // a closed bridge opens nothing
-	if len(b.Ports()) != 0 {
-		t.Fatalf("closed bridge reopened %v", b.Ports())
+	if len(b.ports()) != 0 {
+		t.Fatalf("closed bridge reopened %v", b.ports())
 	}
 }
 
@@ -214,10 +215,22 @@ func TestBridgeSkipsPortsItShouldNotClaim(t *testing.T) {
 	_, wildPort := echoServer(t, ":0")
 
 	b.Sync([]int{idlePort, wildPort})
-	if got := b.Ports(); len(got) != 0 {
+	if got := b.ports(); len(got) != 0 {
 		t.Fatalf("Ports = %v, want none", got)
 	}
 	if err := roundTrip(net.JoinHostPort("127.0.0.2", strconv.Itoa(wildPort))); err != nil {
 		t.Fatalf("the wildcard server itself stopped answering: %v", err)
 	}
+}
+
+// ports lists the ports b currently forwards.
+func (b *Bridge) ports() []int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]int, 0, len(b.fwds))
+	for p := range b.fwds {
+		out = append(out, p)
+	}
+	sort.Ints(out)
+	return out
 }

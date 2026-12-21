@@ -368,21 +368,17 @@ func TestDetectorRecordsTheListenersEachEnvironmentOwns(t *testing.T) {
 	d.Detect(context.Background(), resolveTaskA, owner)
 	d.Detect(context.Background(), resolveTaskA, owner)
 	owned := d.OwnedPorts()
-	if !owned["config:web"][41000] || owned["config:web"][32785] || len(owned["config:web"]) != 1 {
-		t.Fatalf("config:web owns %v, want only 41000", owned["config:web"])
+	if !owned[Owned{"config:web", 41000}] || owned[Owned{"config:web", 32785}] {
+		t.Fatalf("owned = %v, want config:web on 41000 only", owned)
 	}
-	if key := detectedKey("/ws/task-a", 5173); !owned[key][5173] || len(owned[key]) != 1 {
-		t.Fatalf("detected server owns %v, want only 5173", owned[key])
-	}
-	for key, ports := range owned {
-		if ports[6006] {
-			t.Fatalf("%s owns a server outside every task", key)
-		}
+	// The task's own postgres is its own detected server, not config:web's.
+	if !owned[Owned{detectedKey("/ws/task-a", 5173), 5173}] || !owned[Owned{detectedKey("/ws/task-a", 32785), 32785}] || len(owned) != 3 {
+		t.Fatalf("owned = %v, want the two detected servers too and nothing outside a task", owned)
 	}
 
 	listeners = listeners[:1] // the declared environment's server stopped
 	d.Detect(context.Background(), resolveTaskA, owner)
-	if owned := d.OwnedPorts(); len(owned["config:web"]) != 0 {
-		t.Fatalf("config:web still owns %v after its server stopped", owned["config:web"])
+	if owned := d.OwnedPorts(); owned[Owned{"config:web", 41000}] || len(owned) != 1 {
+		t.Fatalf("owned = %v after config:web's server stopped", owned)
 	}
 }
