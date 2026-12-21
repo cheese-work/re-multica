@@ -37,7 +37,8 @@
     "cost_per_merged_pr_label": "每个已合并 PR 的费用 · {{days}}天",
     "runs_per_merged_pr_label": "每个已合并 PR 的运行数 · {{days}}天",
     "merged_prs_hint": "已合并 PR：{{merged}}",
-    "no_merged_prs_hint": "此时间范围内没有已合并的 PR"
+    "no_merged_prs_hint": "此时间范围内没有已合并的 PR",
+    "delivery_unavailable_hint": "无法加载此数据"
   },
   "dim": {
     "label": "时间粒度",

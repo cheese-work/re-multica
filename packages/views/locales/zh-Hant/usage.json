@@ -37,7 +37,8 @@
     "cost_per_merged_pr_label": "每個已合併 PR 的費用 · {{days}}天",
     "runs_per_merged_pr_label": "每個已合併 PR 的執行數 · {{days}}天",
     "merged_prs_hint": "已合併 PR：{{merged}}",
-    "no_merged_prs_hint": "此時間範圍內沒有已合併的 PR"
+    "no_merged_prs_hint": "此時間範圍內沒有已合併的 PR",
+    "delivery_unavailable_hint": "無法載入此數據"
   },
   "dim": {
     "label": "時間區間",

@@ -37,7 +37,8 @@
     "cost_per_merged_pr_label": "병합된 PR당 비용 · {{days}}일",
     "runs_per_merged_pr_label": "병합된 PR당 실행 · {{days}}일",
     "merged_prs_hint": "병합된 PR: {{merged}}",
-    "no_merged_prs_hint": "이 기간에 병합된 PR이 없습니다"
+    "no_merged_prs_hint": "이 기간에 병합된 PR이 없습니다",
+    "delivery_unavailable_hint": "이 수치를 불러오지 못했습니다"
   },
   "dim": {
     "label": "간격",

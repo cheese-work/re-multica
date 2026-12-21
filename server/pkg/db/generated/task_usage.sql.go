@@ -253,14 +253,14 @@ WITH merged AS (
     JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
     WHERE pr.workspace_id = $1
       AND pr.state = 'merged'
-      AND pr.merged_at >= $6::timestamptz
+      AND pr.merged_at >= $7::timestamptz
     UNION ALL
     SELECT ivpr.issue_id, vpr.id AS pr_id, vpr.merged_at
     FROM vcs_pull_request vpr
     JOIN issue_vcs_pull_request ivpr ON ivpr.pull_request_id = vpr.id
     WHERE vpr.workspace_id = $1
       AND vpr.state = 'merged'
-      AND vpr.merged_at >= $6::timestamptz
+      AND vpr.merged_at >= $7::timestamptz
 )
 SELECT
     DATE(m.merged_at AT TIME ZONE $2::text) AS date,
@@ -271,11 +271,16 @@ WHERE ($3::uuid IS NULL OR i.project_id = $3)
   AND EXISTS (
       SELECT 1
       FROM agent_task_queue atq
+      JOIN agent a ON a.id = atq.agent_id AND a.workspace_id = $1
       WHERE atq.issue_id = i.id
+        AND atq.status IN ('completed', 'failed', 'cancelled')
+        AND atq.started_at IS NOT NULL
+        AND atq.completed_at IS NOT NULL
+        AND atq.completed_at >= $4::timestamptz
         AND (
-            $4::text = ''
-            OR ($4::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
-            OR ($4::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $5::uuid)
+            $5::text = ''
+            OR ($5::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
+            OR ($5::text = 'squad' AND COALESCE(atq.usage_squad_id, atq.squad_id) = $6::uuid)
         )
   )
 GROUP BY DATE(m.merged_at AT TIME ZONE $2::text)
@@ -286,6 +291,7 @@ type ListDashboardDeliveryDailyParams struct {
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
 	Tz          string             `json:"tz"`
 	ProjectID   pgtype.UUID        `json:"project_id"`
+	TaskSince   pgtype.Timestamptz `json:"task_since"`
 	SquadScope  string             `json:"squad_scope"`
 	SquadID     pgtype.UUID        `json:"squad_id"`
 	Since       pgtype.Timestamptz `json:"since"`
@@ -304,11 +310,18 @@ type ListDashboardDeliveryDailyRow struct {
 //
 // A PR linked to several issues counts once. GitHub and the other VCS
 // providers are counted together.
+//
+// The qualifying run uses exactly the Runs tile's predicates
+// (ListDashboardAgentRunTime), including its exact N-day @task_since, so a
+// merge only counts when a run the numerator counts stands behind it: a
+// never-started cancellation or a run before the window does not. @since
+// keeps the date-bucketed headroom for the merges themselves.
 func (q *Queries) ListDashboardDeliveryDaily(ctx context.Context, arg ListDashboardDeliveryDailyParams) ([]ListDashboardDeliveryDailyRow, error) {
 	rows, err := q.db.Query(ctx, listDashboardDeliveryDaily,
 		arg.WorkspaceID,
 		arg.Tz,
 		arg.ProjectID,
+		arg.TaskSince,
 		arg.SquadScope,
 		arg.SquadID,
 		arg.Since,

@@ -37,7 +37,8 @@
     "cost_per_merged_pr_label": "Coût par PR fusionnée · {{days}} j",
     "runs_per_merged_pr_label": "Exécutions par PR fusionnée · {{days}} j",
     "merged_prs_hint": "PR fusionnées : {{merged}}",
-    "no_merged_prs_hint": "Aucune PR fusionnée sur cette période"
+    "no_merged_prs_hint": "Aucune PR fusionnée sur cette période",
+    "delivery_unavailable_hint": "Impossible de charger ce chiffre"
   },
   "dim": {
     "label": "Intervalle",

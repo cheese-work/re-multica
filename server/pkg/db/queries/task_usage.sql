@@ -283,6 +283,12 @@ ORDER BY DATE(atq.completed_at AT TIME ZONE sqlc.arg('tz')::text) DESC;
 --
 -- A PR linked to several issues counts once. GitHub and the other VCS
 -- providers are counted together.
+--
+-- The qualifying run uses exactly the Runs tile's predicates
+-- (ListDashboardAgentRunTime), including its exact N-day @task_since, so a
+-- merge only counts when a run the numerator counts stands behind it: a
+-- never-started cancellation or a run before the window does not. @since
+-- keeps the date-bucketed headroom for the merges themselves.
 WITH merged AS (
     SELECT ipr.issue_id, pr.id AS pr_id, pr.merged_at
     FROM github_pull_request pr
@@ -307,7 +313,12 @@ WHERE (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('projec
   AND EXISTS (
       SELECT 1
       FROM agent_task_queue atq
+      JOIN agent a ON a.id = atq.agent_id AND a.workspace_id = $1
       WHERE atq.issue_id = i.id
+        AND atq.status IN ('completed', 'failed', 'cancelled')
+        AND atq.started_at IS NOT NULL
+        AND atq.completed_at IS NOT NULL
+        AND atq.completed_at >= sqlc.arg('task_since')::timestamptz
         AND (
             sqlc.arg('squad_scope')::text = ''
             OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)

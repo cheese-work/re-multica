@@ -16,8 +16,9 @@ import (
 //
 // Each excluded row stands for one way the denominator could inflate and make
 // delivery look cheaper than it is: a PR linked to two issues counted twice,
-// an open PR, a PR on an issue no agent ever worked, and a merge outside the
-// window.
+// an open PR, a PR on an issue no agent ever worked, a merge outside the
+// window, and a merge whose only run is not one the Runs tile counts (never
+// started, or finished before the window).
 func TestDashboardDeliveryDailyCountsAgentMergedPRs(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -78,6 +79,26 @@ func TestDashboardDeliveryDailyCountsAgentMergedPRs(t *testing.T) {
 		"completed_at": testutil.Raw("now() - interval '10 minutes'"),
 	})
 	link(secondAgentIssue, counted)
+
+	// Runs the Runs tile does not count must not qualify a merge either.
+	cancelledIssue := dbfx.Issue(t, "delivery never-started issue", testutil.Cols{"project_id": projectID})
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":     cancelledIssue,
+		"runtime_id":   runtimeID,
+		"status":       "cancelled",
+		"started_at":   nil,
+		"completed_at": testutil.Raw("now() - interval '10 minutes'"),
+	})
+	link(cancelledIssue, pr(6, "merged", "now() - interval '5 minutes'"))
+	staleRunIssue := dbfx.Issue(t, "delivery stale-run issue", testutil.Cols{"project_id": projectID})
+	dbfx.Task(t, agentID, testutil.Cols{
+		"issue_id":     staleRunIssue,
+		"runtime_id":   runtimeID,
+		"status":       "completed",
+		"started_at":   testutil.Raw("now() - interval '60 days' - interval '10 minutes'"),
+		"completed_at": testutil.Raw("now() - interval '60 days'"),
+	})
+	link(staleRunIssue, pr(7, "merged", "now() - interval '5 minutes'"))
 
 	link(agentIssue, pr(3, "open", ""))
 	link(humanIssue, pr(4, "merged", "now() - interval '5 minutes'"))

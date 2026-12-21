@@ -597,18 +597,30 @@ export function DashboardPage() {
 
   // Delivery ratios: the window's cost and runs over the PRs it merged. The
   // date trim drops the server's extra calendar day, as for the charts; the
-  // run count is the Runs tile's own, so the two tiles never disagree.
-  const delivery = useMemo(() => {
-    const mergedPRs = deliveryDailyRows
-      .filter((r) => r.date >= dailyCutoffIso)
-      .reduce((sum, r) => sum + r.merged_pr_count, 0);
-    if (mergedPRs <= 0) return null;
-    return {
-      mergedPRs,
-      costPerPR: totals.cost / mergedPRs,
-      runsPerPR: runTimeTotals.taskCount / mergedPRs,
-    };
-  }, [deliveryDailyRows, dailyCutoffIso, totals.cost, runTimeTotals.taskCount]);
+  // run count is the Runs tile's own, so the two tiles never disagree. A
+  // ratio whose inputs did not load is unknown rather than zero, so each one
+  // is gated on its own numerator and the delivery series having succeeded.
+  const mergedPRs = useMemo(
+    () =>
+      deliveryDailyRows
+        .filter((r) => r.date >= dailyCutoffIso)
+        .reduce((sum, r) => sum + r.merged_pr_count, 0),
+    [deliveryDailyRows, dailyCutoffIso],
+  );
+  const deliveryRatio = (numerator: number, loaded: boolean) =>
+    !loaded || !deliveryDailyQuery.isSuccess
+      ? ({ kind: "unavailable" } as const)
+      : mergedPRs <= 0
+        ? ({ kind: "none" } as const)
+        : ({ kind: "value", value: numerator / mergedPRs } as const);
+  const costPerPR = deliveryRatio(totals.cost, dailyQuery.isSuccess);
+  const runsPerPR = deliveryRatio(runTimeTotals.taskCount, runTimeQuery.isSuccess);
+  const deliveryHint = (ratio: ReturnType<typeof deliveryRatio>) =>
+    ratio.kind === "value"
+      ? t(($) => $.kpi.merged_prs_hint, { merged: mergedPRs })
+      : ratio.kind === "none"
+        ? t(($) => $.kpi.no_merged_prs_hint)
+        : t(($) => $.kpi.delivery_unavailable_hint);
 
   const agentRows = useMemo(
     () => mergeAgentDashboardRows(agentTokenRows, runTimeRows),
@@ -824,37 +836,29 @@ export function DashboardPage() {
                   <KpiCard
                     label={t(($) => $.kpi.cost_per_merged_pr_label, { days })}
                     value={
-                      delivery ? (
-                        <CurrencyNumberFlow value={delivery.costPerPR} locales={locales} />
+                      costPerPR.kind === "value" ? (
+                        <CurrencyNumberFlow value={costPerPR.value} locales={locales} />
                       ) : (
                         "—"
                       )
                     }
-                    hint={
-                      delivery
-                        ? t(($) => $.kpi.merged_prs_hint, { merged: delivery.mergedPRs })
-                        : t(($) => $.kpi.no_merged_prs_hint)
-                    }
+                    hint={deliveryHint(costPerPR)}
                   />
                   <KpiCard
                     label={t(($) => $.kpi.runs_per_merged_pr_label, { days })}
                     value={
-                      delivery ? (
+                      runsPerPR.kind === "value" ? (
                         <NumberFlow
-                          value={delivery.runsPerPR}
+                          value={runsPerPR.value}
                           locales={locales}
                           format={{ maximumFractionDigits: 1 }}
-                          aria-label={delivery.runsPerPR.toFixed(1).replace(/\.0$/, "")}
+                          aria-label={runsPerPR.value.toFixed(1).replace(/\.0$/, "")}
                         />
                       ) : (
                         "—"
                       )
                     }
-                    hint={
-                      delivery
-                        ? t(($) => $.kpi.merged_prs_hint, { merged: delivery.mergedPRs })
-                        : t(($) => $.kpi.no_merged_prs_hint)
-                    }
+                    hint={deliveryHint(runsPerPR)}
                   />
                 </div>
 

@@ -808,9 +808,9 @@ type DashboardDeliveryDailyResponse struct {
 // GetDashboardDeliveryDaily returns per-date merged pull request counts for
 // the workspace, optionally scoped to a project or squad. The Usage page
 // divides its cost and run totals by these counts to show cost and runs per
-// merged PR. Date-bucketed under the viewer's tz with the same N+1 day
-// headroom as the other daily series, so the client trims it with the same
-// cutoff.
+// merged PR. Merges are date-bucketed under the viewer's tz with the same
+// N+1 day headroom as the other daily series, so the client trims them with
+// the same cutoff; the qualifying run uses the Runs tile's exact N-day window.
 func (h *Handler) GetDashboardDeliveryDaily(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
@@ -829,11 +829,13 @@ func (h *Handler) GetDashboardDeliveryDaily(w http.ResponseWriter, r *http.Reque
 	}
 	tz := h.resolveViewingTZ(r)
 	window := h.dashboardCutoff(w, r, workspaceID, tz, 0)
+	runWindow := h.dashboardCutoff(w, r, workspaceID, tz, 1)
 
 	rows, err := h.Queries.ListDashboardDeliveryDaily(r.Context(), db.ListDashboardDeliveryDailyParams{
 		WorkspaceID: parseUUID(workspaceID),
 		Tz:          tz,
 		Since:       window.since,
+		TaskSince:   runWindow.since,
 		ProjectID:   projectID,
 		SquadScope:  squadScope,
 		SquadID:     squadID,
