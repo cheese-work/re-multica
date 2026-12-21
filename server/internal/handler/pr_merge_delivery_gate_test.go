@@ -200,3 +200,29 @@ func TestIssueWriteReportsBlockedHandoff(t *testing.T) {
 		t.Fatalf("run_outcome = %+v, want deferred for %s", resp.RunOutcome, ReasonBlockedByIssues)
 	}
 }
+
+// Without a handler on the target step nobody else is woken by the merge, so
+// the earlier step's merged wait is the issue's only follow-up and stays.
+// Disabling it would park the issue silently at the target (RC-308 review).
+func TestPRMergeDeliveryGateKeepsMergedWaitWithoutHandler(t *testing.T) {
+	seedTestCatalog(t)
+	agent := seededReadyAgentID(t)
+	setWorkspacePRMergeStatusForTest(t, "in_review")
+	setDeliveryGateForTest(t, true)
+	plain := createWorkflowTestProject(t, "Merge wait no handoff "+workflowTestSuffix())
+	setProjectWorkflow(t, plain, map[string]any{"workflow_id": createTestWorkflow(t, "Merge wait plain "+workflowTestSuffix(), "in_progress", "in_review").ID}).Want(http.StatusOK)
+	issue := dbfx.Issue(t, "merge keeps only wait", testutil.Cols{"project_id": plain, "status": "in_progress"})
+	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
+	earlier := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": testRuntimeID, "status": "completed", "workflow_step": "in_progress"})
+	wait := mergedWaitForTest(t, issue, agent, parseUUID(earlier))
+
+	mergeLinkedPRs(t, issue)
+
+	if status, assigneeType, _ := issueStatusAndAssignee(t, issue); status != "in_review" || assigneeType != "" {
+		t.Fatalf("status/assignee = %s/%s, want a status-only move to in_review", status, assigneeType)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM issue_wakeup WHERE id = $1 AND enabled AND disabled_at IS NULL AND last_error IS DISTINCT FROM 'superseded_by_merge'`, wait.ID); n != 1 {
+		t.Fatal("the only merged wait was stopped although no handler took the issue")
+	}
+}
