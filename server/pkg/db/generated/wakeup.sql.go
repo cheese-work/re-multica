@@ -426,8 +426,15 @@ SELECT
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own
     -- would be. A wakeup a member registered starts from the issue's status.
+    -- So does a merged or deployed wait under the workspace's delivery gate:
+    -- the merge it waits for moves the issue on by design (RC-308).
     COALESCE(
-        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2),
+        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2
+           AND NOT EXISTS (
+               SELECT 1 FROM issue_wakeup w JOIN workspace ws ON ws.id = w.workspace_id
+               WHERE $22::text = 'issue_wakeup' AND w.id = $23::uuid
+                 AND ws.settings -> 'delivery_gate' = 'true'::jsonb
+                 AND (w.condition ->> 'type' = 'deployed' OR (w.condition ->> 'type' = 'pull_request' AND w.condition ->> 'event' = 'merged')))),
         (SELECT i.status FROM issue i WHERE i.id = $2)
     ),
     COALESCE($24::uuid, gen_random_uuid())
