@@ -57,7 +57,7 @@ const STRIP_INVISIBLE = new RegExp(
 const DASHES = /[\u2010-\u2015\u2212\ufe58\ufe63]/g;
 const PROBE_MARKS = /[\p{Cf}\p{Mn}\p{Me}]/gu;
 const TOKENS = [
-  /ghp_[A-Za-z0-9]{10,}/,
+  /gh[pousr]_[A-Za-z0-9]{10,}/,
   /github_pat_[A-Za-z0-9_]{10,}/,
   /\bsk-[A-Za-z0-9_-]{10,}/,
   /\bAKIA[0-9A-Z]{12,}/,
@@ -125,10 +125,13 @@ export function parseChangelogLine(body) {
   return result("text", cleaned, override ?? null, warnings, overLimit);
 }
 
-const titleType = (title) => /^([a-z]+)(?:\([^)]*\))?!?:/i.exec(title ?? "")?.[1].toLowerCase() ?? null;
+// A `[squash]` or `[merge]` marker may sit at either end of the title (RC-231).
+const bareTitle = (title) => (title ?? "").replace(/^\[(?:squash|merge)\]\s+/i, "").replace(/\s+\[(?:squash|merge)\]$/i, "");
+const titleType = (title) => /^([a-z]+)(?:\([^)]*\))?!?:/i.exec(bareTitle(title))?.[1].toLowerCase() ?? null;
+const sectionOf = (key) => (key && Object.hasOwn(SECTIONS, key) ? SECTIONS[key] : undefined);
 
 export function sectionFor(title, override) {
-  return SECTIONS[override] ?? SECTIONS[titleType(title)] ?? "Improvements";
+  return sectionOf(override) ?? sectionOf(titleType(title)) ?? "Improvements";
 }
 
 // --- revert detection -------------------------------------------------------
@@ -137,16 +140,16 @@ const REVERT_TITLE = /^Revert\s+"(.+)"(?:\s*\(#\d+\))?\s*$/i;
 const REVERT_BODY = /Reverts\s+cheese-work\/re-multica#(\d+)/gi;
 
 const isRevertPr = (pr) =>
-  REVERT_TITLE.test(pr.title ?? "") || /Reverts\s+cheese-work\/re-multica#\d+/i.test(pr.body ?? "");
+  REVERT_TITLE.test(bareTitle(pr.title)) || /Reverts\s+cheese-work\/re-multica#\d+/i.test(pr.body ?? "");
 
 // PR numbers a revert PR points at: body line, then the quoted title.
 function revertTargets(pr, prs) {
   const targets = new Set([...(pr.body ?? "").matchAll(REVERT_BODY)].map((m) => Number(m[1])));
-  const inner = REVERT_TITLE.exec(pr.title ?? "")?.[1];
+  const inner = REVERT_TITLE.exec(bareTitle(pr.title))?.[1];
   if (inner) {
     const numbered = /\(#(\d+)\)\s*$/.exec(inner);
-    const stripped = inner.replace(/\s*\(#\d+\)\s*$/, "");
-    const byTitle = prs.find((p) => p !== pr && (p.title === inner || p.title === stripped));
+    const stripped = bareTitle(inner.replace(/\s*\(#\d+\)\s*$/, ""));
+    const byTitle = prs.find((p) => p !== pr && (p.title === inner || bareTitle(p.title) === stripped));
     if (numbered) targets.add(Number(numbered[1]));
     else if (byTitle) targets.add(byTitle.number);
   }
@@ -295,8 +298,10 @@ export function generateEntries({ prs, firstParent = null }, options = {}) {
     });
   }
   // Backfill entries predate the live rule; a live PR entry of the same number wins.
+  // A backfilled PR that is actively reverted is hidden like a live one.
   const live = new Set(entries.map((e) => e.number));
-  entries.push(...(options.backfill ?? []).filter((e) => !live.has(e.number)));
+  const reverted = new Set(considered.filter((pr) => isReverted(pr.mergeSha)).map((pr) => pr.number));
+  entries.push(...(options.backfill ?? []).filter((e) => !live.has(e.number) && !reverted.has(e.number)));
   entries.sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number);
 
   const byReason = {};

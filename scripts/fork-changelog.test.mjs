@@ -904,3 +904,50 @@ test("none rule: template and AGENTS.md say none is only for internal-only chang
     assert.match(text, /`?Changelog: none`? is only for internal-only changes/i);
   }
 });
+
+// --- review round 1 on the port (RC-232) ---------------------------------------
+
+test("GitHub App, OAuth, user and refresh tokens are hidden and never serialized", async () => {
+  const { parseChangelogLine, serializeEntries } = await load();
+  const token = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6";
+  for (const prefix of ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]) {
+    assert.equal(parseChangelogLine(`Changelog: Rotated ${prefix}${token} today.`).status, "parse-error", prefix);
+  }
+  const result = await run([pr(1, { body: `Changelog: App token ghs_${token} works.` }), pr(2, { body: `Changelog: OAuth gho_${token} works.` })]);
+  assert.deepEqual(result.entries, []);
+  assert.doesNotMatch(serializeEntries(result), /gh[sop]_/);
+});
+
+test("a title type that names an Object.prototype key falls back to Improvements", async () => {
+  const { sectionFor, serializeEntries } = await load();
+  for (const title of ["constructor: A [squash]", "toString: A", "__proto__: A", "hasOwnProperty(x): A"]) {
+    assert.equal(sectionFor(title, null), "Improvements", title);
+  }
+  const result = await run([pr(1, { title: "constructor: A [squash]" })]);
+  assert.equal(JSON.parse(serializeEntries(result)).entries[0].section, "Improvements");
+});
+
+test("a [squash] or [merge] marker at either end of the title does not change the section or hide a revert", async () => {
+  const { sectionFor } = await load();
+  assert.equal(sectionFor("[squash] fix: A", null), "Bug Fixes");
+  assert.equal(sectionFor("[merge] feat(x): A", null), "New Features");
+  assert.equal(sectionFor("perf: A [squash]", null), "Improvements");
+  assert.equal(sectionFor("fix(x): A [merge]", null), "Bug Fixes");
+  const original = pr(10, { title: "fix(x): change 10 [squash]" });
+  const byTitle = await run([original, pr(11, { title: 'Revert "fix(x): change 10 [squash]" [squash]' })]);
+  assert.equal(reasonOf(byTitle, 10), "reverted");
+  assert.equal(reasonOf(byTitle, 11), "reverted");
+  const byNumber = await run([pr(10), pr(11, { title: '[squash] Revert "fix(x): change 10 (#10)"' })]);
+  assert.equal(reasonOf(byNumber, 10), "reverted");
+});
+
+test("a revert of a backfilled PR hides its backfill entry; a revert of that revert restores it", async () => {
+  const backfill = [{ id: "fork-pr-22", number: 22, mergedAt: "2026-12-20T14:16:43.000Z", date: "2026-12-20", section: "Bug Fixes", text: "Old fix works.", group: "week" }];
+  const old = pr(22, { mergedAt: "2026-12-20T14:16:43Z", body: "no line" });
+  const revert = pr(30, { title: "revert(x): undo 22", body: "Reverts cheese-work/re-multica#22\n\nChangelog: none" });
+  const hidden = await run([old, revert], null, { backfill });
+  assert.deepEqual(hidden.entries.map((e) => e.number), []);
+  const again = pr(31, { title: "revert(x): redo 22", body: "Reverts cheese-work/re-multica#30\n\nChangelog: none" });
+  const restored = await run([old, revert, again], null, { backfill });
+  assert.deepEqual(restored.entries.map((e) => e.number), [22]);
+});
