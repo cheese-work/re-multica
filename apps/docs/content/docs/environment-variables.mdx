@@ -198,6 +198,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuses requests past the `RATE_LIMIT_API_*` limits with `429`; `observe` only reports them in metrics and the `X-RateLimit-*` headers; `off` turns them off |
 | `RATE_LIMIT_TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs allowed to provide `X-Forwarded-For` |
 | `MULTICA_TRUSTED_PROXIES` | empty | Trusted proxy CIDRs for automation webhooks and realtime connections |
+| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | empty | Directory holding the daemon release mirror: `manifest.json` (pinned stamped version, source `owner/repo`, per-target asset name and `sha256`) and the assets. Unset: `/api/daemon/releases/*` answer `503` |
+| `MULTICA_DAEMON_RELEASE_SOURCE` | empty | The only `owner/repo` the mirror manifest may name. Unset: every manifest is refused. The upstream repository is always refused |
 
 Deployments behind a reverse proxy must list their real proxy ranges. Do not blanket-trust all sources, or clients can forge forwarded IPs.
 
@@ -313,6 +315,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Grace period after cancellation for Codex app-server to acknowledge `turn/interrupt` and emit `turn/completed`, preserving final token usage before forced process cleanup. On unusually slow hosts, tune this from the interrupt latency recorded in daemon logs |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`; self-hosted `false` | Whether to check for and apply CLI updates automatically |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Update check interval |
+| `MULTICA_DAEMON_UPDATE_SOURCE` | empty | `server` updates the daemon only from the server release mirror, with SHA-256 verification and no Homebrew or public-release fallback. Empty keeps public releases |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | Whether to restart into a `multica` binary replaced on disk out of band (`brew upgrade`, a re-download, a local build). Independent of `MULTICA_DAEMON_AUTO_UPDATE` |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | Root directory for run working directories |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp` (Linux/macOS) | Linux/macOS only. Parent directory for private per-run temp dirs; must be an existing, writable absolute directory, and an invalid value fails run startup instead of falling back to `/tmp`. Pick a short path — child tools may bind AF_UNIX sockets under it, and `sun_path` is limited to 108 bytes on Linux and 104 on macOS |
