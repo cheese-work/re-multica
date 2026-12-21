@@ -53,7 +53,7 @@ func newProposalFixture(t *testing.T) proposalFixture {
 	fast := []ModelServiceTier{{ID: "priority", Name: "Fast"}}
 	for runtime, entries := range map[string][]ModelEntry{
 		f.codexRuntime: {
-			{ID: "gpt-5.5", Label: "gpt-5.5", Thinking: levels("low", "medium", "high"), ServiceTiers: fast},
+			{ID: "gpt-5.5", Label: "gpt-5.5", Thinking: levels("low", "medium", "high"), ServiceTiers: fast, SupportsExplicitStandardServiceTier: true},
 			{ID: "gpt-5.4", Label: "gpt-5.4", Thinking: levels("low", "medium")},
 		},
 		f.codexRuntime2: {{ID: "gpt-5.5", Label: "gpt-5.5"}},
@@ -396,6 +396,8 @@ func TestAgentConfigProposal_RechecksRunUnderSourceLocks(t *testing.T) {
 		"run cancellation":   {cancelRun, func(_ *testing.T, f *proposalFixture) string { return f.taskID }, false, http.StatusForbidden},
 		"chat deletion":      {`DELETE FROM chat_session WHERE id = $1`, chatSession, false, http.StatusConflict},
 		"chat input removal": {`WITH s AS (SELECT id FROM chat_session WHERE id = $1 FOR UPDATE) DELETE FROM chat_message WHERE chat_session_id IN (SELECT id FROM s)`, chatSession, false, http.StatusConflict},
+		"bound message moved": {`WITH s AS (SELECT id FROM chat_session WHERE id = $1 FOR UPDATE) UPDATE chat_message SET task_id = gen_random_uuid()
+			WHERE id = (SELECT id FROM chat_message WHERE chat_session_id IN (SELECT id FROM s) ORDER BY created_at DESC LIMIT 1)`, chatSession, false, http.StatusConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newProposalFixture(t)
@@ -453,6 +455,7 @@ func TestAgentConfigProposal_ChecksEffortAndTierAgainstCatalog(t *testing.T) {
 		"effort without a model":          {`{"model":"","service_tier":"","reason":"r"}`, "thinking_level"},
 		"model without an effort catalog": {`{"runtime_id":"` + f.codexRuntime2 + `","service_tier":"","reason":"r"}`, "thinking_level"},
 		"runtime without a catalog":       {`{"runtime_id":"` + uncataloged + `","model":"","thinking_level":"","service_tier":"priority","reason":"r"}`, "service_tier"},
+		"standard tier without CLI flag":  {`{"runtime_id":"` + f.codexRuntime2 + `","thinking_level":"","service_tier":"default","reason":"r"}`, "service_tier"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if res := f.propose(t, tc.body, http.StatusBadRequest); !strings.Contains(res.Text(), tc.want) {
@@ -470,9 +473,14 @@ func TestAgentConfigProposal_ChecksEffortAndTierAgainstCatalog(t *testing.T) {
 	}
 	f.propose(t, `{"model":"gpt-5.4","thinking_level":"low","service_tier":"","reason":"cheaper model"}`, http.StatusCreated)
 	f.propose(t, `{"runtime_id":"`+uncataloged+`","model":"",`+cleared+`,"reason":"no catalog yet"}`, http.StatusCreated)
+	// Codex standard routing is a CLI capability the catalog flags, not a listed tier.
+	f.propose(t, `{"service_tier":"default","reason":"standard routing"}`, http.StatusCreated)
 	if after := f.settings(t); after != before {
 		t.Fatalf("proposal changed settings or runs:\nbefore %s\nafter  %s", before, after)
 	}
+	dbfx.Exec(t, `UPDATE agent SET service_tier = 'default' WHERE id = $1`, f.targetID)
+	f.propose(t, `{"thinking_level":"low","reason":"keep standard routing"}`, http.StatusCreated)
+	f.propose(t, `{"runtime_id":"`+f.codexRuntime2+`","thinking_level":"","reason":"keep standard routing"}`, http.StatusBadRequest)
 }
 
 // A direct-chat run binds its proposal to the newest message of its own input,
@@ -556,6 +564,21 @@ func TestAgentConfigProposal_DeniesForeignOrMissingChatSources(t *testing.T) {
 			dbfx.Exec(t, `UPDATE chat_message SET wakeup_id = gen_random_uuid() WHERE id = $1`, message)
 			return id
 		},
+		"earlier wakeup message": func(t *testing.T) string {
+			id, message := own(t)
+			dbfx.Exec(t, `UPDATE chat_message SET wakeup_id = gen_random_uuid() WHERE task_id = $1 AND id <> $2`, id, message)
+			return id
+		},
+		"earlier channel message": func(t *testing.T) string {
+			id, message := own(t)
+			dbfx.Exec(t, `UPDATE chat_message SET channel_ingested = true WHERE task_id = $1 AND id <> $2`, id, message)
+			return id
+		},
+		"sealed channel turn": func(t *testing.T) string {
+			id, _ := own(t)
+			dbfx.Exec(t, `UPDATE chat_message SET channel_ingested = true WHERE task_id = $1`, id)
+			return id
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := f
@@ -565,5 +588,84 @@ func TestAgentConfigProposal_DeniesForeignOrMissingChatSources(t *testing.T) {
 	}
 	if n := f.proposals(t); n != 0 {
 		t.Fatalf("denied chat sources stored %d proposals", n)
+	}
+	// A member's own message in a session that is also linked to a channel still binds.
+	linked := dbfx.ChatSession(t, f.requesterID)
+	dbfx.Insert(t, "channel_chat_session_binding", testutil.Cols{"chat_session_id": linked, "installation_id": uuid.NewString(),
+		"channel_type": "slack", "channel_chat_id": "proposal-" + suffix, "chat_type": "p2p"})
+	control := f
+	var message string
+	control.taskID, message = f.chatRun(t, linked)
+	if got, _ := proposalChanges(t, control.propose(t, `{`+cleared+`,"reason":"drop the fast tier"}`, http.StatusCreated)); got.SourceID != message {
+		t.Fatalf("channel-linked DM bound to %s, want %s", got.SourceID, message)
+	}
+}
+
+// Undelivered guidance can still move to another turn, so a chat proposal binds
+// only to delivered input and rechecks that binding under the session lock and
+// on retry.
+func TestAgentConfigProposal_BindsOnlyDeliveredChatInput(t *testing.T) {
+	f := newProposalFixture(t)
+	session := dbfx.ChatSession(t, f.requesterID)
+	dm := f
+	var input string
+	dm.taskID, input = f.chatRun(t, session)
+	guidance := func(status, at string) string {
+		id := chatMessage(t, session, dm.taskID, "guidance "+status, at)
+		dbfx.InsertNoID(t, "chat_task_supplement", testutil.Cols{"task_id": dm.taskID, "message_id": id, "chat_session_id": session,
+			"workspace_id": testWorkspaceID, "author_id": testUserID, "status": status}, "message_id = $1", id)
+		return id
+	}
+	guidance("pending", `now() + interval '1 minute'`)
+	body := `{"thinking_level":"medium","reason":"lower effort","request_key":"g"}`
+
+	// The failed steer moves to a new turn while the proposal waits for the session.
+	ctx := context.Background()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `WITH s AS (SELECT id FROM chat_session WHERE id = $1 FOR UPDATE),
+		moved AS (UPDATE chat_task_supplement SET status = 'requeued' WHERE chat_session_id IN (SELECT id FROM s) AND status = 'pending' RETURNING message_id)
+		UPDATE chat_message SET task_id = gen_random_uuid() WHERE id IN (SELECT message_id FROM moved)`, session); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		testHandler.CreateAgentConfigProposal(w, dm.request(body))
+		done <- w
+	}()
+	select {
+	case w := <-done:
+		t.Fatalf("proposal finished while the session was held: %d %s", w.Code, w.Body.String())
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w := <-done
+	var saved AgentConfigProposalResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil || w.Code != http.StatusCreated || saved.SourceID != input {
+		t.Fatalf("proposal after the steer moved = %d %s, want 201 bound to %s", w.Code, w.Body.String(), input)
+	}
+
+	// A retry returns the saved proposal while its message stays in the run's
+	// input, even after newer guidance is delivered, which a new proposal binds to.
+	for range 2 {
+		if got, _ := proposalChanges(t, dm.propose(t, body, http.StatusOK)); got.ID != saved.ID {
+			t.Fatalf("retry returned %s, want %s", got.ID, saved.ID)
+		}
+		guidance("delivered", `now() + interval '2 minutes'`)
+	}
+	if got, _ := proposalChanges(t, dm.propose(t, `{"thinking_level":"low","reason":"lower still"}`, http.StatusCreated)); got.SourceID == input {
+		t.Fatalf("a new proposal ignored delivered guidance and bound to %s", got.SourceID)
+	}
+	// Once the bound message leaves the run's input, the retry no longer belongs to this run.
+	dbfx.Exec(t, `UPDATE chat_message SET task_id = gen_random_uuid() WHERE id = $1`, input)
+	dm.propose(t, body, http.StatusConflict)
+	if n := f.proposals(t); n != 2 {
+		t.Fatalf("stored proposals = %d, want 2", n)
 	}
 }
