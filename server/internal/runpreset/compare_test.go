@@ -32,9 +32,14 @@ func doc(t *testing.T) Document {
 
 func supportsAll(string, string) string { return "" }
 
-func trusted() *Evidence {
-	return &Evidence{Revision: "eco-v1", FirstDecisions: 20, FirstPassAccepts: 9, Accepted: 10, QualityReopens: 1}
+// cohort is the only population whose outcomes may clear Eco in these tests.
+var cohort = Cohort{Workspace: "w", Agent: "a", Runtime: "r", Work: Routine, Policy: "p1", Revision: "eco-v1"}
+
+func ev(decisions, firstPass, accepted, reopens int) *Evidence {
+	return &Evidence{Cohort: cohort, FirstDecisions: decisions, FirstPassAccepts: firstPass, Accepted: accepted, QualityReopens: reopens}
 }
+
+func trusted() *Evidence { return ev(20, 9, 10, 1) }
 
 func states(opts []Option) string {
 	var out []string
@@ -87,16 +92,16 @@ func TestEcoQualityBoundaries(t *testing.T) {
 		want string
 	}{
 		{"missing", nil, "quality_evidence_missing"},
-		{"stale revision", &Evidence{Revision: "eco-v0", FirstDecisions: 20, FirstPassAccepts: 20, Accepted: 20}, "quality_evidence_missing"},
-		{"no decisions yet", &Evidence{Revision: "eco-v1"}, "quality_evidence_missing"},
-		{"stopped", &Evidence{Revision: "eco-v1", FirstDecisions: 20, FirstPassAccepts: 20, Accepted: 20, Stopped: true}, "quality_stopped"},
-		{"first pass equal to 45%", &Evidence{Revision: "eco-v1", FirstDecisions: 20, FirstPassAccepts: 9, Accepted: 10}, ""},
-		{"first pass below 45%", &Evidence{Revision: "eco-v1", FirstDecisions: 200, FirstPassAccepts: 89, Accepted: 10}, "first_pass_below_floor"},
-		{"reopen equal to 10%", &Evidence{Revision: "eco-v1", FirstDecisions: 10, FirstPassAccepts: 10, Accepted: 10, QualityReopens: 1}, ""},
-		{"reopen above 10%", &Evidence{Revision: "eco-v1", FirstDecisions: 100, FirstPassAccepts: 100, Accepted: 100, QualityReopens: 11}, "reopen_above_ceiling"},
-		{"negative", &Evidence{Revision: "eco-v1", FirstDecisions: 10, FirstPassAccepts: 10, Accepted: 10, QualityReopens: -1}, "quality_evidence_invalid"},
-		{"accepts exceed decisions", &Evidence{Revision: "eco-v1", FirstDecisions: 1, FirstPassAccepts: 2, Accepted: 2}, "quality_evidence_invalid"},
-		{"reopens exceed accepted", &Evidence{Revision: "eco-v1", FirstDecisions: 1, FirstPassAccepts: 1, Accepted: 1, QualityReopens: 2}, "quality_evidence_invalid"},
+		{"no decisions yet", ev(0, 0, 0, 0), "quality_evidence_missing"},
+		{"stopped", &Evidence{Cohort: cohort, FirstDecisions: 20, FirstPassAccepts: 20, Accepted: 20, Stopped: true}, "quality_stopped"},
+		{"first pass equal to 45%", ev(20, 9, 10, 0), ""},
+		{"first pass below 45%", ev(200, 89, 100, 0), "first_pass_below_floor"},
+		{"reopen equal to 10%", ev(10, 10, 10, 1), ""},
+		{"reopen above 10%", ev(100, 100, 100, 11), "reopen_above_ceiling"},
+		{"negative", ev(10, 10, 10, -1), "quality_evidence_invalid"},
+		{"accepts exceed decisions", ev(1, 2, 2, 0), "quality_evidence_invalid"},
+		{"first-pass accept without an accepted task", ev(1, 1, 0, 0), "quality_evidence_invalid"},
+		{"reopens exceed accepted", ev(1, 1, 1, 2), "quality_evidence_invalid"},
 	}
 	for _, c := range cases {
 		opts, err := Compare(doc(t), "w", "a", "r", Routine, c.e, supportsAll)
@@ -109,6 +114,26 @@ func TestEcoQualityBoundaries(t *testing.T) {
 		}
 		if opts[1].State != Available {
 			t.Errorf("%s: Balanced must stay the routine exit, got %s", c.name, opts[1].State)
+		}
+	}
+}
+
+// Outcomes from any other workspace, agent, runtime, work class, policy or
+// Eco revision never clear Eco, even when they would pass the floor.
+func TestEcoEvidenceMustMatchItsCohort(t *testing.T) {
+	for _, change := range []func(*Cohort){
+		func(c *Cohort) { c.Workspace = "other" },
+		func(c *Cohort) { c.Agent = "other" },
+		func(c *Cohort) { c.Runtime = "other" },
+		func(c *Cohort) { c.Work = Standard },
+		func(c *Cohort) { c.Policy = "p0" },
+		func(c *Cohort) { c.Revision = "eco-v0" },
+	} {
+		e := ev(20, 20, 20, 0)
+		change(&e.Cohort)
+		opts, err := Compare(doc(t), "w", "a", "r", Routine, e, supportsAll)
+		if err != nil || opts[0].State != Unavailable || opts[0].Reason != "quality_evidence_missing" {
+			t.Errorf("%+v: %s", e.Cohort, states(opts))
 		}
 	}
 }
@@ -128,7 +153,7 @@ func TestCompareRuntimeAndCatalogFailClosed(t *testing.T) {
 		return ""
 	}
 	opts, _ = Compare(doc(t), "w", "a", "r", Routine, trusted(), support)
-	if states(opts) != "eco:available: balanced:unsupported:effort_unsupported deep:unsupported:model_unsupported" {
+	if states(opts) != "eco:unavailable:balanced_exit_unavailable balanced:unsupported:effort_unsupported deep:unsupported:model_unsupported" {
 		t.Error(states(opts))
 	}
 	if opts[2].Model != "large" || opts[2].Servers != nil {
@@ -154,7 +179,7 @@ func TestCompareForeignOrInvalidPolicy(t *testing.T) {
 	delete(d.Tiers, Balanced)
 	d.Tiers[Deep] = Offer{Revision: "deep-v1", Model: "large", Effort: "high", Servers: Change{Remove: []string{"a"}}}
 	opts, _ := Compare(d, "w", "a", "r", Routine, trusted(), supportsAll)
-	if states(opts) != "eco:available: balanced:unavailable:not_offered deep:unavailable:server_policy" {
+	if states(opts) != "eco:unavailable:balanced_exit_unavailable balanced:unavailable:not_offered deep:unavailable:server_policy" {
 		t.Error(states(opts))
 	}
 	d.Tiers["turbo"] = Offer{Revision: "x", Model: "m", Effort: "e"}

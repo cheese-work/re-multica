@@ -155,9 +155,9 @@ merging or deployment.
 ### S14 · Read-only Eco, Balanced and Deep comparison for one agent
 
 - **Gap:** The base shows only an agent's single model and effort. It cannot compare approved tiers on the agent's own runtime, say which tier a work class may use, or explain why a tier is locked, unsupported or stopped, without changing the agent.
-- **Reproduce:** At the pin, `GET /api/agents/{id}/run-presets?work=routine` answers 404 for every agent, and the agent's Routing settings show no comparison. `TestPreviewAgentRunPresets` and `server/internal/runpreset/compare_test.go` fail to build without the patch.
-- **Retire when:** Upstream previews per-run presets on the agent's runtime with field sources, limits and denial reasons, and the work-class, quality-floor, catalog, foreign-tenant and rights fixtures pass on it without this endpoint.
-- **Rollback:** Remove the agent's entry under `run_presets` in workspace settings to hide the comparison, then revert. The endpoint reads only, so nothing is stored, selected or dispatched.
+- **Reproduce:** At the pin, `GET /api/agents/{id}/run-presets?work=routine` answers 404 for every agent, and the agent's General settings show no comparison. `TestPreviewAgentRunPresets` and `server/internal/runpreset/compare_test.go` fail to build without the patch.
+- **Retire when:** Upstream previews per-run presets on the agent's runtime with field sources, limits and denial reasons, and the work-class, quality-floor, evidence-cohort, Balanced-exit, catalog, foreign-tenant and rights fixtures pass on it without this endpoint.
+- **Rollback:** The comparison library has no caller until the endpoint lands, so reverting it alone leaves the S8 helper and its tests passing. Once the endpoint and Web view land, first remove the agent's entry under `run_presets` in workspace settings, which returns the endpoint to 404 and hides the section, then revert. The endpoint reads only, so nothing is stored, selected or dispatched.
 
 ## Classified, not carried
 

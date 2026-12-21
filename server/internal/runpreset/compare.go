@@ -65,10 +65,17 @@ func DecodeDocument(data []byte) (Document, error) {
 	return d, nil
 }
 
-// Evidence counts trusted outcomes of one Eco revision since activation.
+// Cohort identifies the only population whose outcomes may clear Eco.
+type Cohort struct {
+	Workspace, Agent, Runtime string
+	Work                      Work
+	Policy, Revision          string
+}
+
+// Evidence counts trusted outcomes of one cohort since activation.
 // Stopped stays set until an authorized reset.
 type Evidence struct {
-	Revision                         string
+	Cohort                           Cohort
 	FirstDecisions, FirstPassAccepts int
 	Accepted, QualityReopens         int
 	Stopped                          bool
@@ -76,13 +83,14 @@ type Evidence struct {
 
 // ecoBlock returns why Eco may not run, or "" when the evidence clears it.
 // A first-pass rate below 45% or a reopen rate above 10% stops Eco; equality
-// stays eligible. Missing or stale evidence never enables Eco.
-func ecoBlock(revision string, e *Evidence) string {
+// stays eligible. Missing evidence or evidence from another cohort never
+// enables Eco. A first-pass accept is also an accepted task.
+func ecoBlock(c Cohort, e *Evidence) string {
 	switch {
-	case e == nil || e.Revision != revision || e.FirstDecisions == 0:
+	case e == nil || e.Cohort != c || e.FirstDecisions == 0:
 		return "quality_evidence_missing"
 	case e.FirstPassAccepts < 0 || e.QualityReopens < 0 || e.FirstPassAccepts > e.FirstDecisions ||
-		e.Accepted < 0 || e.QualityReopens > e.Accepted:
+		e.FirstPassAccepts > e.Accepted || e.QualityReopens > e.Accepted:
 		return "quality_evidence_invalid"
 	case e.Stopped:
 		return "quality_stopped"
@@ -148,12 +156,16 @@ func Compare(d Document, workspace, agent, runtime string, work Work, eco *Evide
 		} else if opt.Reason = supports(o.Model, o.Effort); opt.Reason != "" {
 			opt.State = Unsupported
 		} else if opt.Servers = r.Servers; tier == Eco {
-			opt.Reason = ecoBlock(o.Revision, eco)
+			opt.Reason = ecoBlock(Cohort{workspace, agent, runtime, work, d.Revision, o.Revision}, eco)
 		}
 		if opt.Reason == "" {
 			opt.State = Available
 		}
 		options = append(options, opt)
+	}
+	// Eco needs a usable, preauthorized Balanced exit for subsequent work.
+	if options[0].State == Available && options[1].State != Available {
+		options[0].State, options[0].Reason = Unavailable, "balanced_exit_unavailable"
 	}
 	return options, nil
 }
