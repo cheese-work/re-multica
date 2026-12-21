@@ -256,6 +256,7 @@ type AgentTaskRunPreset struct {
 	SelectedBy     pgtype.UUID        `json:"selected_by"`
 	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ScopeChangedAt pgtype.Timestamptz `json:"scope_changed_at"`
 }
 
 type AgentToLabel struct {

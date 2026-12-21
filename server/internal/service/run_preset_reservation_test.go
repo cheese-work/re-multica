@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/runpreset"
@@ -336,8 +337,26 @@ func TestRunPresetStateLapsesOnExpiryCancelReassignmentRerunAndRollback(t *testi
 	if state := f.state(t, task); state != "reassigned" {
 		t.Fatalf("reassigned: %s", state)
 	}
-	// Assigning back does not revive it, and a rerun is a new task with no reservation.
+	// Assigning back while the task is still queued does not revive it.
 	f.exec(t, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, issue, f.agent.ID)
+	if state := f.state(t, task); state != "scope_changed" {
+		t.Fatalf("assigned back: %s", state)
+	}
+	// Nor does closing and reopening the issue.
+	closed := reserve()
+	closedIssue := f.taskIssue[len(f.taskIssue)-1]
+	f.exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, closedIssue)
+	f.exec(t, `UPDATE issue SET status = 'todo' WHERE id = $1`, closedIssue)
+	if state := f.state(t, closed); state != "scope_changed" {
+		t.Fatalf("closed and reopened: %s", state)
+	}
+	// An unrelated edit keeps it active.
+	kept := reserve()
+	f.exec(t, `UPDATE issue SET title = 'renamed' WHERE id = $1`, f.taskIssue[len(f.taskIssue)-1])
+	if state := f.state(t, kept); state != "active" {
+		t.Fatalf("title edit: %s", state)
+	}
+	// A rerun is a new task with no reservation.
 	f.exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, task)
 	if state := f.state(t, task); state != "task_completed" {
 		t.Fatalf("completed: %s", state)
@@ -372,20 +391,101 @@ func TestRunPresetStateLapsesOnExpiryCancelReassignmentRerunAndRollback(t *testi
 	}
 }
 
+func TestRunPresetStateLapsesOnStalePresetArchiveOrLostAuthority(t *testing.T) {
+	f := rolledBack(t)
+	reserve := func(r RunPresetRequest) pgtype.UUID {
+		if _, err := ReserveRunPreset(t.Context(), f.q, r, f.now); err != nil {
+			t.Fatal(err)
+		}
+		return r.TaskID
+	}
+	task := reserve(f.request(f.task(t), "authoring"))
+	// Replacing the Balanced revision under the same policy revision.
+	f.exec(t, `UPDATE workspace SET settings = jsonb_set(settings, '{run_presets,`+uuidString(f.agent.ID)+`,tiers,balanced,revision}', '"balanced-v2"') WHERE id = $1`, f.workspace)
+	if state := f.state(t, task); state != "preset_changed" {
+		t.Fatalf("tier revision replaced: %s", state)
+	}
+	f.settings(t, true, true)
+	if state := f.state(t, task); state != "active" {
+		t.Fatalf("control after restoring the policy: %s", state)
+	}
+	f.exec(t, `UPDATE agent SET archived_at = now() WHERE id = $1`, f.agent.ID)
+	if state := f.state(t, task); state != "agent_archived" {
+		t.Fatalf("archived agent: %s", state)
+	}
+	f.exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.agent.ID)
+	// The workspace owner selected a canary; demoting them revokes it, and
+	// removing an agent owner's membership revokes their selection.
+	r := f.request(f.task(t), "triage")
+	r.Canary = true
+	canary := reserve(r)
+	f.exec(t, `UPDATE agent SET owner_id = $2 WHERE id = $1`, f.agent.ID, f.member)
+	r = f.request(f.task(t), "authoring")
+	r.Selector = f.member
+	byOwner := reserve(r)
+	f.exec(t, `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, f.workspace, f.owner)
+	if state := f.state(t, canary); state != "selector_revoked" {
+		t.Fatalf("demoted canary selector: %s", state)
+	}
+	if state := f.state(t, byOwner); state != "active" {
+		t.Fatalf("agent owner control: %s", state)
+	}
+	f.exec(t, `DELETE FROM member WHERE workspace_id = $1 AND user_id = $2`, f.workspace, f.member)
+	if state := f.state(t, byOwner); state != "selector_revoked" {
+		t.Fatalf("agent owner left the workspace: %s", state)
+	}
+}
+
+// A demotion racing the reservation either waits for it, and then revokes it
+// on read, or commits first and refuses it.
+func TestReserveRunPresetSerializesWithSelectorDemotion(t *testing.T) {
+	pool := sharedTestPool(t)
+	f := newRunPresetFixture(t, pool)
+	t.Cleanup(func() { cleanupRunPresetFixture(pool, f) })
+	demoted := make(chan error, 1)
+	r := f.request(f.task(t), "triage")
+	r.Canary = true
+	var once sync.Once
+	r.Supports = func(string, string) string {
+		// Compare checks every tier; demote once, from a second connection.
+		once.Do(func() {
+			go func() {
+				_, err := pool.Exec(context.Background(), `UPDATE member SET role = 'member' WHERE workspace_id = $1 AND user_id = $2`, f.workspace, f.owner)
+				demoted <- err
+			}()
+			select {
+			case err := <-demoted:
+				t.Errorf("demotion committed while the reservation held the selector: %v", err)
+				demoted <- err
+			case <-time.After(200 * time.Millisecond):
+			}
+		})
+		return ""
+	}
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		_, err := ReserveRunPreset(t.Context(), db.New(tx), r, f.now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-demoted; err != nil {
+		t.Fatal(err)
+	}
+	f.q = db.New(pool)
+	if state := f.state(t, r.TaskID); state != "selector_revoked" {
+		t.Fatalf("canary after demotion: %s", state)
+	}
+	r = f.request(f.task(t), "triage")
+	r.Canary = true
+	if got, err := ReserveRunPreset(t.Context(), f.q, r, f.now); err == nil && got.CanaryCohort.Valid {
+		t.Fatalf("demoted selector reserved a canary: %+v", got)
+	}
+}
+
 func TestReserveRunPresetConcurrentDuplicatesBindOnce(t *testing.T) {
 	pool := sharedTestPool(t)
 	f := newRunPresetFixture(t, pool)
-	t.Cleanup(func() {
-		ctx := context.Background()
-		_ = db.New(pool).DeleteWorkspaceLeafData(ctx, f.workspace)
-		pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, f.agent.ID)
-		pool.Exec(ctx, `DELETE FROM issue WHERE workspace_id = $1`, f.workspace)
-		pool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, f.agent.ID)
-		pool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, f.runtime)
-		pool.Exec(ctx, `DELETE FROM member WHERE workspace_id = $1`, f.workspace)
-		pool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, f.workspace)
-		pool.Exec(ctx, `DELETE FROM "user" WHERE id IN ($1, $2)`, f.owner, f.member)
-	})
+	t.Cleanup(func() { cleanupRunPresetFixture(pool, f) })
 	task := f.task(t)
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
@@ -417,5 +517,46 @@ func TestReserveRunPresetConcurrentDuplicatesBindOnce(t *testing.T) {
 	}
 	if _, err := db.New(pool).GetAgentTaskRunPreset(t.Context(), task); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("reservation survived workspace teardown: %v", err)
+	}
+}
+
+func cleanupRunPresetFixture(pool *pgxpool.Pool, f *runPresetFixture) {
+	ctx := context.Background()
+	_ = db.New(pool).DeleteWorkspaceLeafData(ctx, f.workspace)
+	pool.Exec(ctx, `DELETE FROM agent_task_queue WHERE agent_id = $1`, f.agent.ID)
+	pool.Exec(ctx, `DELETE FROM issue WHERE workspace_id = $1`, f.workspace)
+	pool.Exec(ctx, `DELETE FROM agent WHERE id = $1`, f.agent.ID)
+	pool.Exec(ctx, `DELETE FROM agent_runtime WHERE id = $1`, f.runtime)
+	pool.Exec(ctx, `DELETE FROM member WHERE workspace_id = $1`, f.workspace)
+	pool.Exec(ctx, `DELETE FROM workspace WHERE id = $1`, f.workspace)
+	pool.Exec(ctx, `DELETE FROM "user" WHERE id IN ($1, $2)`, f.owner, f.member)
+}
+
+// While another transaction writes the issue, a reservation refuses at once
+// instead of waiting, so it cannot join a lock cycle with claim.
+func TestReserveRunPresetRefusesWithoutWaitingWhileTheIssueIsWritten(t *testing.T) {
+	pool := sharedTestPool(t)
+	f := newRunPresetFixture(t, pool)
+	t.Cleanup(func() { cleanupRunPresetFixture(pool, f) })
+	task := f.task(t)
+	writer, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec(t.Context(), `UPDATE issue SET title = 'editing' WHERE id = $1`, f.taskIssue[0]); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		_, err := ReserveRunPreset(ctx, db.New(tx), f.request(task, "triage"), f.now)
+		return err
+	})
+	_ = writer.Rollback(context.Background())
+	if !errors.Is(err, ErrRunPresetTask) {
+		t.Fatalf("busy issue: %v, want ErrRunPresetTask", err)
+	}
+	if _, err := ReserveRunPreset(t.Context(), f.q, f.request(task, "triage"), f.now); err != nil {
+		t.Fatalf("after the writer finished: %v", err)
 	}
 }

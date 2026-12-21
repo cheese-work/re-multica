@@ -53,6 +53,11 @@ func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, no
 	} else if err != nil {
 		return none, fmt.Errorf("lock task: %w", err)
 	}
+	if s.Issue, err = q.LockIssueForRunPreset(ctx, s.Issue.ID); errors.Is(err, pgx.ErrNoRows) {
+		return none, ErrRunPresetTask // the issue is being written; retry
+	} else if err != nil {
+		return none, fmt.Errorf("lock issue: %w", err)
+	}
 	task, agent := s.AgentTaskQueue, s.Agent
 	if task.Status != "queued" || task.RuntimeID != agent.RuntimeID || !r.ExpiresAt.After(now) || agent.ArchivedAt.Valid ||
 		lapsed(ctx, q, s) != "" {
@@ -68,12 +73,10 @@ func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, no
 	if err != nil {
 		return none, err
 	}
-	m, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: r.Selector, WorkspaceID: agent.WorkspaceID})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return none, fmt.Errorf("get selector: %w", err)
-	}
-	admin := err == nil && (m.Role == "owner" || m.Role == "admin")
-	if err != nil || !admin && r.Selector != agent.OwnerID {
+	admin, ok, err := selectorRights(q.LockMemberForRunPreset(ctx, db.LockMemberForRunPresetParams{UserID: r.Selector, WorkspaceID: agent.WorkspaceID}))
+	if err != nil {
+		return none, err
+	} else if !ok || !admin && r.Selector != agent.OwnerID {
 		return none, ErrRunPresetSelector
 	}
 	b, err := runpreset.Bind(d, uuidString(agent.WorkspaceID), uuidString(agent.ID), uuidString(agent.RuntimeID), r.Markers, r.Evidence, r.Canary && admin, r.Supports)
@@ -117,7 +120,10 @@ func RunPresetState(ctx context.Context, q *db.Queries, taskID pgtype.UUID, now 
 	task, why := s.AgentTaskQueue, lapsed(ctx, q, s)
 	d, err := runPresetPolicy(ctx, q, s.Agent)
 	digest, launchErr := launchDigest(d, s.Agent, launchArgs)
+	admin, member, memberErr := selectorRights(q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: row.SelectedBy, WorkspaceID: row.WorkspaceID}))
 	switch {
+	case memberErr != nil:
+		return row, "", memberErr
 	case err != nil && !errors.Is(err, ErrRunPresetDisabled) && !errors.Is(err, runpreset.ErrPolicy):
 		return row, "", err
 	case task.Status == "cancelled":
@@ -129,16 +135,35 @@ func RunPresetState(ctx context.Context, q *db.Queries, taskID pgtype.UUID, now 
 	case task.AgentID != row.AgentID || task.RuntimeID != row.RuntimeID:
 		why = "reassigned"
 	case why != "":
+	case row.ScopeChangedAt.Valid:
+		why = "scope_changed"
+	case s.Agent.ArchivedAt.Valid:
+		why = "agent_archived"
+	case !member || !admin && (row.CanaryCohort.Valid || row.SelectedBy != s.Agent.OwnerID):
+		why = "selector_revoked"
 	case errors.Is(err, ErrRunPresetDisabled):
 		why = "disabled"
 	case err != nil || d.Revision != row.PolicyRevision:
 		why = "policy_changed"
+	case d.Tiers[runpreset.Tier(row.Tier)].Revision != row.PresetRevision:
+		why = "preset_changed"
 	case launchErr != nil || digest != row.LaunchDigest:
 		why = "launch_changed"
 	default:
 		why = "active"
 	}
 	return row, why, nil
+}
+
+// selectorRights reads a membership lookup: whether the user is a workspace
+// owner or admin, and whether they are a member at all.
+func selectorRights(m db.Member, err error) (admin, member bool, _ error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	} else if err != nil {
+		return false, false, fmt.Errorf("get selector: %w", err)
+	}
+	return m.Role == "owner" || m.Role == "admin", true, nil
 }
 
 func lapsed(ctx context.Context, q *db.Queries, s db.LockAgentTaskForRunPresetRow) string {

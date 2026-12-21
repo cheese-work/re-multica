@@ -7,6 +7,17 @@ JOIN issue i ON i.id = q.issue_id AND i.workspace_id = a.workspace_id
 WHERE q.id = $1 AND q.chat_session_id IS NULL
 FOR NO KEY UPDATE OF q;
 
+-- name: LockIssueForRunPreset :one
+-- SHARE blocks assignee and status changes until commit. SKIP LOCKED never
+-- waits, so no lock order with claim forms; a busy issue cannot reserve.
+SELECT * FROM issue WHERE id = $1 FOR SHARE SKIP LOCKED;
+
+-- name: LockMemberForRunPreset :one
+-- Holds the selector's role until commit. Unknown roles are no membership.
+SELECT * FROM member
+WHERE user_id = $1 AND workspace_id = $2 AND role IN ('owner', 'admin', 'member', 'guest')
+FOR SHARE;
+
 -- name: CreateAgentTaskRunPreset :one
 -- No row on a task or canary conflict, leaving the transaction usable.
 INSERT INTO agent_task_run_preset (

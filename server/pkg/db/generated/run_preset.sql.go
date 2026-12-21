@@ -22,7 +22,7 @@ INSERT INTO agent_task_run_preset (
     $15, $16, $17, $18
 )
 ON CONFLICT DO NOTHING
-RETURNING task_id, workspace_id, agent_id, issue_id, runtime_id, work, tier, reason, policy_revision, preset_revision, model, effort, servers, limits, launch_digest, canary_cohort, selected_by, expires_at, created_at
+RETURNING task_id, workspace_id, agent_id, issue_id, runtime_id, work, tier, reason, policy_revision, preset_revision, model, effort, servers, limits, launch_digest, canary_cohort, selected_by, expires_at, created_at, scope_changed_at
 `
 
 type CreateAgentTaskRunPresetParams struct {
@@ -89,12 +89,13 @@ func (q *Queries) CreateAgentTaskRunPreset(ctx context.Context, arg CreateAgentT
 		&i.SelectedBy,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.ScopeChangedAt,
 	)
 	return i, err
 }
 
 const getAgentTaskRunPreset = `-- name: GetAgentTaskRunPreset :one
-SELECT task_id, workspace_id, agent_id, issue_id, runtime_id, work, tier, reason, policy_revision, preset_revision, model, effort, servers, limits, launch_digest, canary_cohort, selected_by, expires_at, created_at FROM agent_task_run_preset WHERE task_id = $1
+SELECT task_id, workspace_id, agent_id, issue_id, runtime_id, work, tier, reason, policy_revision, preset_revision, model, effort, servers, limits, launch_digest, canary_cohort, selected_by, expires_at, created_at, scope_changed_at FROM agent_task_run_preset WHERE task_id = $1
 `
 
 func (q *Queries) GetAgentTaskRunPreset(ctx context.Context, taskID pgtype.UUID) (AgentTaskRunPreset, error) {
@@ -120,6 +121,7 @@ func (q *Queries) GetAgentTaskRunPreset(ctx context.Context, taskID pgtype.UUID)
 		&i.SelectedBy,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.ScopeChangedAt,
 	)
 	return i, err
 }
@@ -276,6 +278,78 @@ func (q *Queries) LockAgentTaskForRunPreset(ctx context.Context, id pgtype.UUID)
 		&i.Issue.DuplicateOfIssueID,
 		&i.Issue.RequesterUserID,
 		&i.Issue.DescriptionRevision,
+	)
+	return i, err
+}
+
+const lockIssueForRunPreset = `-- name: LockIssueForRunPreset :one
+SELECT id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision FROM issue WHERE id = $1 FOR SHARE SKIP LOCKED
+`
+
+// SHARE blocks assignee and status changes until commit. SKIP LOCKED never
+// waits, so no lock order with claim forms; a busy issue cannot reserve.
+func (q *Queries) LockIssueForRunPreset(ctx context.Context, id pgtype.UUID) (Issue, error) {
+	row := q.db.QueryRow(ctx, lockIssueForRunPreset, id)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
+const lockMemberForRunPreset = `-- name: LockMemberForRunPreset :one
+SELECT id, workspace_id, user_id, role, created_at, pinned_at FROM member
+WHERE user_id = $1 AND workspace_id = $2 AND role IN ('owner', 'admin', 'member', 'guest')
+FOR SHARE
+`
+
+type LockMemberForRunPresetParams struct {
+	UserID      pgtype.UUID `json:"user_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Holds the selector's role until commit. Unknown roles are no membership.
+func (q *Queries) LockMemberForRunPreset(ctx context.Context, arg LockMemberForRunPresetParams) (Member, error) {
+	row := q.db.QueryRow(ctx, lockMemberForRunPreset, arg.UserID, arg.WorkspaceID)
+	var i Member
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.UserID,
+		&i.Role,
+		&i.CreatedAt,
+		&i.PinnedAt,
 	)
 	return i, err
 }
