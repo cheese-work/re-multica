@@ -45,7 +45,7 @@ type RunPresetRequest struct {
 
 // ReserveRunPreset locks the task and writes one immutable reservation in q's
 // transaction. It needs the workspace opt-in `run_preset_reservations` and the
-// agent's policy under `run_presets`. Claim does not read it yet.
+// agent's policy under `run_presets`. FreezeRunPreset applies it at claim.
 func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, now time.Time) (none db.AgentTaskRunPreset, err error) {
 	s, err := q.LockAgentTaskForRunPreset(ctx, r.TaskID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -103,8 +103,8 @@ func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, no
 	return row, err
 }
 
-// RunPresetState reports "active" while a task's reservation holds, or why it
-// lapsed; pgx.ErrNoRows without one. It locks the task like ReserveRunPreset.
+// RunPresetState reports "active" while a task's reservation holds, queued or
+// claimed but not started, or why it lapsed; pgx.ErrNoRows without one. It locks the task like ReserveRunPreset.
 // launchArgs is the codec helper ReserveRunPreset received.
 func RunPresetState(ctx context.Context, q *db.Queries, taskID pgtype.UUID, now time.Time, launchArgs func(db.Agent) ([]string, error)) (db.AgentTaskRunPreset, string, error) {
 	row, err := q.GetAgentTaskRunPreset(ctx, taskID)
@@ -128,7 +128,9 @@ func RunPresetState(ctx context.Context, q *db.Queries, taskID pgtype.UUID, now 
 		return row, "", err
 	case task.Status == "cancelled":
 		why = "cancelled"
-	case task.Status != "queued":
+	// A claimed task that has not started still holds its reservation, so
+	// claim can recheck it; see FreezeRunPreset.
+	case task.Status != "queued" && (task.Status != "dispatched" || task.StartedAt.Valid):
 		why = "task_" + task.Status
 	case !now.Before(row.ExpiresAt.Time):
 		why = "expired"

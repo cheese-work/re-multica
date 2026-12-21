@@ -94,6 +94,47 @@ func (q *Queries) CreateAgentTaskRunPreset(ctx context.Context, arg CreateAgentT
 	return i, err
 }
 
+const createAgentTaskRunPresetAttempt = `-- name: CreateAgentTaskRunPresetAttempt :one
+INSERT INTO agent_task_run_preset_attempt (
+    task_id, dispatched_at, workspace_id, runtime_id, tier, model, effort,
+    servers, limits, launch_digest, policy_revision, preset_revision
+)
+SELECT p.task_id, $1, p.workspace_id, p.runtime_id, p.tier, p.model, p.effort,
+    p.servers, p.limits, p.launch_digest, p.policy_revision, p.preset_revision
+FROM agent_task_run_preset p
+WHERE p.task_id = $2
+ON CONFLICT DO NOTHING
+RETURNING task_id, dispatched_at, workspace_id, runtime_id, tier, model, effort, servers, limits, launch_digest, policy_revision, preset_revision, created_at
+`
+
+type CreateAgentTaskRunPresetAttemptParams struct {
+	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
+	TaskID       pgtype.UUID        `json:"task_id"`
+}
+
+// Copies the task's reservation for one claim generation. No row when that
+// generation already has one.
+func (q *Queries) CreateAgentTaskRunPresetAttempt(ctx context.Context, arg CreateAgentTaskRunPresetAttemptParams) (AgentTaskRunPresetAttempt, error) {
+	row := q.db.QueryRow(ctx, createAgentTaskRunPresetAttempt, arg.DispatchedAt, arg.TaskID)
+	var i AgentTaskRunPresetAttempt
+	err := row.Scan(
+		&i.TaskID,
+		&i.DispatchedAt,
+		&i.WorkspaceID,
+		&i.RuntimeID,
+		&i.Tier,
+		&i.Model,
+		&i.Effort,
+		&i.Servers,
+		&i.Limits,
+		&i.LaunchDigest,
+		&i.PolicyRevision,
+		&i.PresetRevision,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getAgentTaskRunPreset = `-- name: GetAgentTaskRunPreset :one
 SELECT task_id, workspace_id, agent_id, issue_id, runtime_id, work, tier, reason, policy_revision, preset_revision, model, effort, servers, limits, launch_digest, canary_cohort, selected_by, expires_at, created_at, scope_changed_at FROM agent_task_run_preset WHERE task_id = $1
 `

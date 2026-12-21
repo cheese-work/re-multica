@@ -401,12 +401,30 @@ type TaskCancellationActor struct {
 	Name string `json:"name,omitempty"`
 }
 
+// RunPresetReceipt is one claim attempt's copy of its task's run preset
+// reservation. Attempt is the claim generation it was frozen for.
+type RunPresetReceipt struct {
+	Attempt        time.Time       `json:"attempt"`
+	Tier           string          `json:"tier"`
+	Model          string          `json:"model"`
+	Effort         string          `json:"effort"`
+	Servers        json.RawMessage `json:"servers"`
+	Limits         json.RawMessage `json:"limits"`
+	LaunchDigest   string          `json:"launch_digest"`
+	PolicyRevision string          `json:"policy_revision"`
+	PresetRevision string          `json:"preset_revision"`
+}
+
 type AgentTaskResponse struct {
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
+
+	// RunPreset is this claim attempt's frozen run preset; see
+	// service.FreezeRunPreset. Only sent to a daemon with run-preset-v1.
+	RunPreset *RunPresetReceipt `json:"run_preset,omitempty"`
 
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`

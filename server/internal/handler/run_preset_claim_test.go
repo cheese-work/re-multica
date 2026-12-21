@@ -1,0 +1,179 @@
+package handler
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+const runPresetClaimPolicy = `{
+  "revision": "p1", "runtime_id": %q, "sandbox_max": "danger-full-access",
+  "servers": {}, "required": [], "base": [],
+  "tiers": {
+    "eco": {"revision": "eco-v1", "model": "small", "effort": "low", "servers": {}},
+    "balanced": {"revision": "balanced-v1", "model": "normal", "effort": "medium", "servers": {}, "timeout_seconds": 600},
+    "deep": {"revision": "deep-v1", "model": "large", "effort": "high", "servers": {}}
+  }
+}`
+
+// reservedRunPresetTask opts the test workspace in for one new agent and
+// returns its runtime and a queued task holding a reservation for the given
+// work markers, made through the reviewed RC-153 path. No markers leaves the
+// task unreserved.
+func reservedRunPresetTask(t *testing.T, markers ...string) (runtimeID, taskID string) {
+	t.Helper()
+	ctx := t.Context()
+	runtimeID = dbfx.Runtime(t, "Preset claim rt")
+	agentID := dbfx.Agent(t, fmt.Sprintf("Preset claim agent %d", time.Now().UnixNano()), runtimeID)
+	issueID := dbfx.Issue(t, "Preset claim issue", testutil.Cols{"assignee_type": "agent", "assignee_id": agentID})
+	taskID = seedQueuedIssueTask(t, ctx, agentID, runtimeID, issueID)
+
+	var before []byte
+	dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&before)
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `UPDATE workspace SET settings = $2 WHERE id = $1`, testWorkspaceID, before)
+		testPool.Exec(ctx, `DELETE FROM agent_task_run_preset_attempt WHERE task_id = $1`, taskID)
+		testPool.Exec(ctx, `DELETE FROM agent_task_run_preset WHERE task_id = $1`, taskID)
+	})
+	patch := fmt.Sprintf(`{"run_preset_reservations": true, "run_presets": {%q: %s}}`, agentID, fmt.Sprintf(runPresetClaimPolicy, runtimeID))
+	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id = $1`, testWorkspaceID, patch)
+	if len(markers) == 0 {
+		return runtimeID, taskID
+	}
+	if _, err := service.ReserveRunPreset(ctx, db.New(testPool), service.RunPresetRequest{
+		TaskID: parseUUID(taskID), Selector: parseUUID(testUserID), ExpectedPolicy: "p1", Markers: markers,
+		LaunchArgs: testHandler.agentCustomArgs, Supports: func(string, string) string { return "" },
+		ExpiresAt: time.Now().Add(time.Hour),
+	}, time.Now()); err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	return runtimeID, taskID
+}
+
+func claimRunPresetTask(t *testing.T, batch bool, runtimeID, capabilities string) *AgentTaskResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	if batch {
+		testHandler.ClaimTasksByRuntime(w, batchClaimRequest(testWorkspaceID, []string{runtimeID}, 1, capabilities))
+	} else {
+		req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil), "runtimeId", runtimeID)
+		if capabilities != "" {
+			req.Header.Set("X-Client-Capabilities", capabilities)
+		}
+		testHandler.ClaimTaskByRuntime(w, req)
+	}
+	if w.Code != http.StatusOK {
+		t.Fatalf("claim: %d %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Task  *AgentTaskResponse  `json:"task"`
+		Tasks []AgentTaskResponse `json:"tasks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode claim: %v", err)
+	}
+	if batch && len(resp.Tasks) > 0 {
+		return &resp.Tasks[0]
+	}
+	return resp.Task
+}
+
+func runPresetClaimOutcome(t *testing.T, taskID string) (status, reason string, attempts int) {
+	t.Helper()
+	dbfx.QueryRow(t, `SELECT status, COALESCE(failure_reason, ''),
+		(SELECT count(*) FROM agent_task_run_preset_attempt WHERE task_id = q.id)
+		FROM agent_task_queue q WHERE id = $1`, taskID).Scan(&status, &reason, &attempts)
+	return status, reason, attempts
+}
+
+func forEachClaimPath(t *testing.T, run func(t *testing.T, batch bool)) {
+	for _, batch := range []bool{false, true} {
+		t.Run(map[bool]string{false: "runtime", true: "batch"}[batch], func(t *testing.T) { run(t, batch) })
+	}
+}
+
+// A capable daemon gets the reserved tier as a receipt that matches the
+// attempt the claim stored.
+func TestClaimFreezesTheReservedRunPreset(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	forEachClaimPath(t, func(t *testing.T, batch bool) {
+		runtimeID, taskID := reservedRunPresetTask(t, "security")
+		task := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1)
+		if task == nil || task.ID != taskID || task.RunPreset == nil {
+			t.Fatalf("claim = %+v", task)
+		}
+		got := *task.RunPreset
+		if got.Tier != "deep" || got.Model != "large" || got.Effort != "high" || got.PolicyRevision != "p1" || got.PresetRevision != "deep-v1" {
+			t.Fatalf("receipt = %+v", got)
+		}
+		var stored db.AgentTaskRunPresetAttempt
+		dbfx.QueryRow(t, `SELECT tier, launch_digest, dispatched_at FROM agent_task_run_preset_attempt WHERE task_id = $1`, taskID).
+			Scan(&stored.Tier, &stored.LaunchDigest, &stored.DispatchedAt)
+		if stored.Tier != got.Tier || stored.LaunchDigest != got.LaunchDigest || !stored.DispatchedAt.Time.Equal(got.Attempt) {
+			t.Fatalf("stored attempt %+v != receipt %+v", stored, got)
+		}
+	})
+}
+
+// A daemon that does not advertise run-preset-v1 never receives the task.
+func TestClaimRefusesARunPresetTheDaemonCannotApply(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	forEachClaimPath(t, func(t *testing.T, batch bool) {
+		runtimeID, taskID := reservedRunPresetTask(t, "authoring")
+		if task := claimRunPresetTask(t, batch, runtimeID, ""); task != nil {
+			t.Fatalf("unsupported daemon received %+v", task)
+		}
+		if status, reason, n := runPresetClaimOutcome(t, taskID); status != "failed" || reason != "agent_error.runtime_version_unsupported" || n != 0 {
+			t.Fatalf("outcome = %s %s %d", status, reason, n)
+		}
+	})
+}
+
+// A reservation that lapsed before claim, here by a change of issue scope,
+// fails the task before launch instead of running another tier.
+func TestClaimRefusesALapsedRunPreset(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	forEachClaimPath(t, func(t *testing.T, batch bool) {
+		runtimeID, taskID := reservedRunPresetTask(t, "authoring")
+		dbfx.Exec(t, `UPDATE issue SET status = 'in_review' WHERE id = (SELECT issue_id FROM agent_task_queue WHERE id = $1)`, taskID)
+		if task := claimRunPresetTask(t, batch, runtimeID, protocol.DaemonCapabilityRunPresetV1); task != nil {
+			t.Fatalf("lapsed preset delivered %+v", task)
+		}
+		if status, reason, n := runPresetClaimOutcome(t, taskID); status != "failed" || reason != "invalid_task_identity" || n != 0 {
+			t.Fatalf("outcome = %s %s %d", status, reason, n)
+		}
+	})
+}
+
+// Unreserved tasks claim exactly as before, with or without the capability.
+func TestClaimWithoutRunPresetIsUnchanged(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	forEachClaimPath(t, func(t *testing.T, batch bool) {
+		for _, capabilities := range []string{"", protocol.DaemonCapabilityRunPresetV1} {
+			runtimeID, taskID := reservedRunPresetTask(t)
+			task := claimRunPresetTask(t, batch, runtimeID, capabilities)
+			if task == nil || task.ID != taskID || task.RunPreset != nil {
+				t.Fatalf("legacy claim = %+v", task)
+			}
+			if status, _, n := runPresetClaimOutcome(t, taskID); status != "dispatched" || n != 0 {
+				t.Fatalf("legacy outcome = %s %d", status, n)
+			}
+		}
+	})
+}
