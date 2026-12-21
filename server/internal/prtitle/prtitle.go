@@ -73,7 +73,7 @@ var (
 // Call is a parsed gh command line (the arguments after `gh`).
 type Call struct {
 	Command string // "create" (gh pr create|new), "edit" (gh pr edit) or ""
-	Help    bool   // -h/--help: gh prints usage and contacts nobody
+	Help    bool   // last -h/--help value; waives only the missing-title rule
 	flags   map[string]string
 }
 
@@ -105,8 +105,8 @@ func ParseGH(args []string) (Call, error) {
 		case a == "--":
 			words = append(words, args[i+1:]...)
 			i = len(args)
-		case a == "--help":
-			c.Help = true
+		case a == "--help" || strings.HasPrefix(a, "--help="):
+			c.Help = a == "--help" || strings.EqualFold(a, "--help=true")
 		case strings.HasPrefix(a, "--"):
 			name, v, hasValue := strings.Cut(a[2:], "=")
 			if longValueFlags[name] {
@@ -149,17 +149,17 @@ func ParseGH(args []string) (Call, error) {
 	return c, nil
 }
 
-// CheckGH checks the gh arguments. `gh pr create` must set a valid --title;
-// `gh pr edit` is checked only when it sets one; help and every other
-// command pass.
+// CheckGH checks the gh arguments. `gh pr create` must set a valid --title
+// unless it asks for help; a title set on create or edit is always checked,
+// so a misread help flag cannot skip it. Other commands pass.
 func CheckGH(args []string) error {
 	c, err := ParseGH(args)
-	if err != nil || c.Command == "" || c.Help {
+	if err != nil || c.Command == "" {
 		return err
 	}
 	title, ok := c.Flag("title")
 	if !ok {
-		if c.Command == "create" {
+		if c.Command == "create" && !c.Help {
 			return errors.New("gh pr create needs --title: " + hint)
 		}
 		return nil

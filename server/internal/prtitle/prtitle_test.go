@@ -79,6 +79,11 @@ func TestCheckGH(t *testing.T) {
 		{"repo flag before pr, valid title", []string{"pr", "-R", "o/r", "create", "--title", good}, true},
 		{"create help", []string{"pr", "create", "--help"}, true},
 		{"create -h", []string{"pr", "create", "-h"}, true},
+		// Help never waives a title that is set, so a misread help flag cannot skip the check.
+		{"help turned off again", []string{"pr", "create", "--help", "--help=false", "-t", bad}, false},
+		{"unknown flag value read as -h", []string{"pr", "edit", "1", "--attach", "-hero.png", "-t", bad}, false},
+		{"help with an unmarked title", []string{"pr", "edit", "1", "--help", "-t", bad}, false},
+		{"help turned off without a title", []string{"pr", "create", "--help", "--help=false"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := CheckGH(tc.args); (err == nil) != tc.ok {
