@@ -8,17 +8,18 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// githubFeedbackSource marks a comment mirrored from a linked PR; only this webhook sets it.
-// Label: "<kind> <login> <item URL>"; the fragment is GitHub's anchor (source kind and ID).
+// githubFeedbackSource marks a comment mirrored from a linked PR (label "<kind> <login> <item URL#GitHub anchor>").
 const githubFeedbackSource = "github"
 
 type ghFeedbackItem struct {
@@ -31,7 +32,6 @@ type ghFeedbackItem struct {
 		Login, Type string
 	}
 }
-
 type ghFeedbackPayload struct {
 	Action          string
 	Review, Comment *ghFeedbackItem
@@ -47,8 +47,7 @@ type ghFeedbackPayload struct {
 	Installation struct{ ID int64 }
 }
 
-// parseGitHubFeedback returns a nil item for edits, deletions, dismissals, bots (our App included),
-// plain-issue comments and empty "commented" reviews, whose inline comments arrive as their own events.
+// parseGitHubFeedback skips edits, deletions, dismissals, bots, plain-issue comments and empty "commented" reviews.
 func parseGitHubFeedback(event string, p *ghFeedbackPayload) (kind string, pr int32, anchor string, item *ghFeedbackItem) {
 	switch {
 	case event == "pull_request_review" && p.Action == "submitted" && p.Review != nil && p.PullRequest != nil:
@@ -95,7 +94,8 @@ func (h *Handler) handleGitHubFeedbackEvent(ctx context.Context, event string, b
 	content = fieldlimit.TruncateCommentContent(content)
 	for _, inst := range insts {
 		ws, err := h.Queries.GetWorkspace(ctx, inst.WorkspaceID)
-		if err != nil || !githubFeaturesEnabled(ws) {
+		// Off by default: mirrored text is untrusted and still reaches agent reads, wakeups and plugins.
+		if err != nil || !githubFeaturesEnabled(ws) || !h.FeatureFlags.IsEnabled(featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: uuidToString(ws.ID)}), featureflags.GitHubPRFeedback, false) {
 			continue
 		}
 		pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: ws.ID, RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: number})
@@ -128,8 +128,7 @@ func (h *Handler) handleGitHubFeedbackEvent(ctx context.Context, event string, b
 	}
 }
 
-// createGitHubFeedbackComment writes once per issue and item at GitHub's time (capped at now), skipping triggers;
-// a member who cannot see the issue's project is External there, so is never subscribed to it.
+// createGitHubFeedbackComment writes once per issue and item at GitHub's time (capped at now), skipping triggers.
 func (h *Handler) createGitHubFeedbackComment(ctx context.Context, anchor string, at pgtype.Timestamptz, hidden projectaccess.Hidden, params db.CreateCommentParams) error {
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: params.IssueID, WorkspaceID: params.WorkspaceID})
 	if err != nil {

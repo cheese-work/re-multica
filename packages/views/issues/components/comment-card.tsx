@@ -1737,7 +1737,7 @@ function CommentCardImpl({
                   : "pt-[var(--comment-card-padding-y,0.75rem)] pb-2",
             )}
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 max-sm:flex-wrap">
               {deleted ? (
                 // The thread's root was deleted; its replies still hang off it.
                 <span className="min-w-0 truncate text-body italic text-muted-foreground">

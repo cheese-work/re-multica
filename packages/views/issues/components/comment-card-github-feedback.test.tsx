@@ -116,6 +116,12 @@ describe("CommentCard — linked GitHub feedback", () => {
     expect(screen.queryByText("External")).toBeNull();
   });
 
+  it("renders a malformed source URL as an ordinary comment instead of throwing", () => {
+    const { container } = renderRoot(mirrored({ actor_source_label: "review_comment river-7 https://github.com:abc/acme/api/pull/91#discussion_r11" }));
+    expect(screen.getByText("Does this include saved searches?")).toBeTruthy();
+    expect(container.querySelector('[data-slot="comment-github-feedback"]')).toBeNull();
+  });
+
   it.each([
     ["linked", { actor_type: "member", actor_id: "user-2" }, "Ada"],
     ["External", {}, "@river-7"],
