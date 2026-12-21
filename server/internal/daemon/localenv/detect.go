@@ -47,6 +47,13 @@ type Detector struct {
 	cdp         map[[2]int]bool
 	procChecks  map[int]*recheck
 	probeChecks map[[2]int]*recheck
+	owned       map[Owned]bool
+}
+
+// Owned is a port an environment's own processes listen on.
+type Owned struct {
+	Key  string
+	Port int
 }
 
 // recheck paces repeated lookups of an answer that may still change: every
@@ -128,9 +135,11 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	now := d.now()
 	found := make(map[string]Environment)
 	debugPorts := make(map[string][]int)
+	owned := make(map[Owned]bool)
 	for _, c := range candidates {
 		proc := procs[c.PID]
 		if c.owner != "" {
+			owned[Owned{c.owner, c.Port}] = true
 			if _, dup := found[c.owner]; proc.App != "" && !dup {
 				found[c.owner] = Environment{
 					Key: c.owner, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceConfig, Kind: KindApp,
@@ -160,6 +169,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 			continue
 		}
 		key := detectedKey(c.task.RootDir, c.Port)
+		owned[Owned{key, c.Port}] = true
 		if _, dup := found[key]; dup {
 			continue
 		}
@@ -182,6 +192,7 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.owned = owned
 	out := make([]Environment, 0, len(found))
 	for key, env := range found {
 		s := d.seen[key]
@@ -202,6 +213,13 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 	}
 	sortEnvironments(out)
 	return out, nil
+}
+
+// OwnedPorts returns the ports environments listened on at the last scan; scans replace the map.
+func (d *Detector) OwnedPorts() map[Owned]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.owned
 }
 
 // processes returns what each pid is, asking about pids not seen in an

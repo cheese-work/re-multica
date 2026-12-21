@@ -42,7 +42,7 @@ merging or deployment.
 | S1 | Reconcile PR lifecycle from the existing REST snapshot | delivered | public | #3 |
 | S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
-| S4b | Workspace-scoped review verification for the current PR head | planned | public | — |
+| S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
 | S6 | Highlight mentions of the current user and `@all` | planned | public | — |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
@@ -51,7 +51,15 @@ merging or deployment.
 | S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
-| S13 | Stage only signed, approved daemon releases without installing them | planned | public | — |
+| S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
+| S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | planned | public | — |
+| S15 | Read-only Eco, Balanced and Deep comparison for one agent | planned | public | — |
+| S16 | Task-bound agent configuration proposals that change no settings | planned | public | — |
+| S17 | Select one eligible preset for one task and refuse unsafe launch settings | planned | public | — |
+| S18 | Reserve one approved run preset for one queued issue task | planned | public | — |
+| S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
+| S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
+| S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -81,12 +89,12 @@ merging or deployment.
 - **Retire when:** Upstream ships an equivalent check, or the plugin route from S4a-1 can carry it.
 - **Rollback:** First turn the rule off in workspace configuration, then revert. S4a-1 keeps working.
 
-### S4b · Workspace-scoped review verification for the current PR head
+### S4b · Workspace-scoped review verification and an `agent-review` status for the current PR head
 
-- **Gap:** No API proves that an independent review exists for a PR's current head. CI therefore cannot verify a reviewer without trusted access to the workspace.
-- **Reproduce:** Ask the server to verify the review for a PR head. No endpoint exists, so the request returns 404.
-- **Retire when:** Upstream ships a review-provenance API or check.
-- **Rollback:** Revert. The endpoint returns 404 again and the check stops posting. Remove ruleset requirements first.
+- **Gap:** No API proves that an independent review exists for a PR's current head. CI therefore cannot verify a reviewer without trusted access to the workspace, and no single status can gate native auto-merge on review provenance and change risk. The server has no merge-tier classifier and no rule that binds a PASS to one head, base and label set.
+- **Reproduce:** Ask the server to verify the review for a PR head. No endpoint exists, so the request returns 404. At the pin, `server/internal/agentreview` does not exist and its tests fail to build: a PASS must turn pending after a base retarget or label change at the same head, a `tier-2` label or Tier 2 path must fail, and a reviewer from an author's model lab or an unknown lab must fail.
+- **Retire when:** Upstream ships a review-provenance API or check, and the `agentreview` fixtures pass against it without this code.
+- **Rollback:** First remove `agent-review` from any ruleset that requires it, so open PRs are not blocked. Then revert. The endpoint returns 404 again and the status stops posting. The decision package alone has no caller and reverts cleanly.
 
 ### S5a · Refuse a done-category status while a closing PR is open
 
@@ -144,7 +152,65 @@ merging or deployment.
 - **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
 
-### S13 · Stage only signed, approved daemon releases without installing them
+### S13 · Runtime pool per agent: data model and capability-aware selection
+
+- **Gap:** A task is stamped with its agent's single bound runtime at enqueue, and claims fence on that runtime. The base has no way to grant an agent several runtimes, tag them with capabilities or pick a healthy one, so an offline or full runtime stalls the agent's work.
+- **Reproduce:** At the pin there is no `agent_runtime_pool_member` table and no selector. The tests in `server/internal/runtimepool` and `server/internal/service/runtime_pool_test.go` fail to build without the patch.
+- **Retire when:** Upstream selects among several runtimes per agent by capability, liveness and load, and the same failover, exclusivity and cross-workspace fixtures pass on it.
+- **Rollback:** Revert the PR and run migration 863 down, which drops the table. Nothing on the enqueue or claim path reads it, so no task routing changes.
+
+### S14 · Server-hosted pinned daemon release mirror with SHA-256 checks
+
+- **Gap:** The daemon updater in `server/internal/cli/update.go` reads release metadata from a GitHub Releases API at a fixed upstream repository path. The server has no endpoint that pins one daemon build per target with its SHA-256 digest, so a daemon cannot update from the server it already trusts, and nothing refuses an upstream build. The daemon's auto-update check and server-triggered update only know Homebrew and that public API, and `IsReleaseVersion` rejects stamped builds such as `0.17.0-20261221-0011`.
+- **Reproduce:** Request `GET /api/daemon/releases/manifest` with a daemon token. Without the patch it returns 404. `TestManifestListsPinnedVersionTargetsURLAndSHA256` and `TestAssetIsServedOnlyWhenItsSHA256Matches` in `server/internal/daemonmirror` fail without the patch. With `MULTICA_DAEMON_UPDATE_SOURCE=server`, `TestTryAutoUpdate_ServerSourceFollowsTheMirrorManifest` and `TestUpdateViaMirrorRefusesAChecksumMismatch` fail without the patch.
+- **Retire when:** Upstream serves pinned daemon builds with digests from its own server, or its updater accepts a configurable release source with the same SHA-256 refusal.
+- **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR`, `MULTICA_DAEMON_RELEASE_SOURCE` and each daemon's `MULTICA_DAEMON_UPDATE_SOURCE`. No schema change.
+- **Status view:** `GET /api/runtimes/mirror` returns the pin for workspace members. The Runtimes page compares each mirror-mode machine with it, and Settings shows a read-only mirror card. `TestSummaryShowsThePinWithoutAssetDetails` and `TestRegisterReportsTheUpdateSource` fail without the patch. Reverting it restores the Update button on those machines.
+
+### S15 · Read-only Eco, Balanced and Deep comparison for one agent
+
+- **Gap:** The base shows only an agent's single model and effort. It cannot compare approved tiers on the agent's own runtime, say which tier a work class may use, or explain why a tier is locked, unsupported or stopped, without changing the agent.
+- **Reproduce:** At the pin, `GET /api/agents/{id}/run-presets?work=routine` answers 404 for every agent, and the agent's General settings show no comparison. `TestPreviewAgentRunPresets` and `server/internal/runpreset/compare_test.go` fail to build without the patch.
+- **Retire when:** Upstream previews per-run presets on the agent's runtime with field sources, limits and denial reasons, and the work-class, quality-floor, evidence-cohort, Balanced-exit, catalog, foreign-tenant and rights fixtures pass on it without this endpoint.
+- **Rollback:** The comparison library has no caller until the endpoint lands, so reverting it alone leaves the S8 helper and its tests passing. Once the endpoint and Web view land, first remove the agent's entry under `run_presets` in workspace settings, which returns the endpoint to 404 and hides the section, then revert. The endpoint reads only, so nothing is stored, selected or dispatched.
+
+### S16 · Task-bound agent configuration proposals that change no settings
+
+- **Gap:** An agent run cannot ask for a runtime, model, effort, service tier or argument change that a person can review. Machine credentials are refused on `custom_args` and `mcp_config` writes, and native issue questions carry only option IDs, so a provider switch with an explicit empty argument list and a cleared tier has no typed, validated form bound to the run and its source.
+- **Reproduce:** With a task token, `POST /api/agents/{id}/config-proposals` returns 404 on vanilla. The tests in `server/internal/handler/agent_config_proposal_test.go` fail without the patch: a Codex to Claude switch must name the model and clear the tier, `[]` differs from omission, a repeated request returns one proposal, credentials are refused, forged, finished and foreign runs are denied, and the agent and its tasks stay unchanged. A direct-chat run binds to the newest message of its own input and is refused for another agent's or member's chat, and effort and service tier must be listed for the resulting model in the runtime's reported catalog. `multica agent propose-update` has no command on vanilla, and with `MULTICA_AGENT_PROPOSAL_MCP=1` the daemon offers a task-local `propose_agent_update` MCP tool; `agent_config_proposal_origins_test.go` fails without the patch: the CLI and the tool return one proposal for the same change on an issue or a direct chat, and get the same refusals.
+- **Retire when:** Upstream lets an agent run record a typed configuration proposal bound to its source comment or chat message that only a person can apply, and the same tests pass against it.
+- **Rollback:** Unset `MULTICA_AGENT_PROPOSAL_MCP` to stop offering the tool, or revert the CLI and tool PR alone; the endpoint and pending proposals stay. Only full retirement of S16 reverts the endpoint PRs and runs migration 990001 down, which drops pending proposals. No agent setting, task or question depends on the table, and native questions and manual settings are untouched.
+
+### S17 · Select one eligible preset for one task and refuse unsafe launch settings
+
+- **Gap:** The base cannot choose, for one task, the single approved tier its work class allows on the agent's own runtime, with the quality cohort and reason behind it. It also cannot tell whether the agent's stored sandbox and compact limit stay within a preset's ceiling, so a cheaper tier could not be scoped safely.
+- **Reproduce:** At the pin, `server/internal/runpreset` has no `Classify`, `Bind` or `CheckLaunch`, and `reserve_test.go` and `launch_test.go` there fail to build without the patch. With a `CheckLaunch` that accepts everything, the over-cap compact limit, overprivileged or unset sandbox, conflicting control, unknown flag or config key (including `windows.sandbox`), profile and extra writable root cases fail.
+- **Retire when:** Upstream selects one per-task preset on the agent's runtime from trusted work markers and quality evidence, and refuses launch settings outside the preset ceiling, and the protected-precedence, Balanced-exit, single-canary, stopped-or-nonzero bootstrap evidence, foreign-cohort, catalog-denial and launch-allowlist fixtures pass on it without this code.
+- **Rollback:** The selection and launch-check functions have no caller, so revert the PR. The S8 and S15 helpers and their tests keep passing, and nothing is stored, claimed or launched differently.
+
+### S18 · Reserve one approved run preset for one queued issue task
+
+- **Gap:** The base can only change an agent's model for every later run. It cannot record, before claim, which approved tier one task should use, the work class and quality cohort that justified it, or when that choice lapses, so a cheaper tier cannot be scoped to one task.
+- **Reproduce:** At the pin there is no `agent_task_run_preset` table, and `server/internal/service/run_preset_reservation_test.go` fails to build without the patch. With the `CheckLaunch` call removed from `ReserveRunPreset`, the overprivileged, conflicting and over-cap launch cases write a reservation.
+- **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the launch-check-before-write, single-canary, duplicate, stale-policy, stale-tier, archived-agent, selector-revocation, scope-change, reassignment, expiry, cancellation and rerun fixtures pass on it without this table. It builds on S17.
+- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migrations 990003 and 990002 down, which drop the issue index, the scope trigger on `issue` and the table. No claim or launch path reads it, so no task runs differently.
+
+### S19 · Fork changelog on `/changelog` and build version readback
+
+- **Gap:** Upstream `/changelog` lists only upstream releases from the site dictionary, so a fork deployment cannot show which changes are its own, which build is serving, or when an upstream release was taken. `/health` reports only the commit, not the build version. The previous fork carried this as a generated `entries.json` read by `/changelog`; this row ports it in stages.
+- **Reproduce:** At the pin, `/changelog` renders no fork release and no build stamp, and `GET /health` has no `version`. `apps/web/app/(landing)/changelog/page.test.tsx` fails without the patch.
+- **Retire when:** Upstream renders deployment-specific release notes from build data, or the fork carries no delta. Remove it with S0 otherwise.
+- **Rollback:** Revert the PRs. `/changelog` shows upstream releases only and `/health` drops `version`. No schema or configuration change; the generated `.fork-changelog/` file is git-ignored.
+
+### S20 · Gated qualification build of server, web and CLI from one commit
+
+- **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
+- **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
+- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs` and `deploy/cd/cli.Dockerfile`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
+- **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
+- **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
+
+### S21 · Stage only signed, approved daemon releases without installing them
 
 - **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
 - **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. With the tests from this change and a stub `Stage`, `go test ./internal/daemon/releasechannel` fails every case.
@@ -173,9 +239,10 @@ These units were classified alongside the ledger and stay out of this fork.
 | Member-owned sweep | drop |
 | Agent decision engine | drop |
 
-Three more candidates have no verdict and are not counted: a server-hosted daemon
-release mirror, an automated fork changelog, and conditional GitHub requests with
-a rate-limit floor. Each needs its own approval and a row when it is approved.
+One more candidate has no verdict and is not counted: conditional GitHub
+requests with a rate-limit floor. It needs its own approval and a row when it is
+approved. The server-hosted daemon release mirror was approved and is row S14, and
+the fork changelog is row S19.
 
 ## Architecture C check
 
@@ -188,23 +255,25 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 14 | 29 | 48.3% | revisit |
-| PRs | Merged PR to this fork | 3 | 14 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 5 | gap | gap | gap |
-| Clusters | Feature area | 3 | 7 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 22 | 37 | 59.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 21 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
+| Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 14 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 22 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 5/48 = 10.4%. The previous fork's delta
+- **Tree entries (unverified estimate):** 11/48 = 22.9%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
-  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages` and `apps`.
-- **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
+  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
+  `deploy`.
+- **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8), MCP reads (S11),
-  usage analytics (S12) and daemon self-update (S13). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18), MCP reads (S11),
+  usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

@@ -43,6 +43,7 @@ on:
       - "pnpm-workspace.yaml"
       - "turbo.json"
       - ".github/workflows/mobile-verify.yml"
+  merge_group:
 
 # The job reads the repository and writes nothing with the job token.
 permissions:
@@ -56,6 +57,9 @@ concurrency:
 
 jobs:
   mobile:
+    # This fork ships no native apps (RC-251). The workflow also stays
+    # disabled in Actions; this guard covers every trigger if it is re-enabled.
+    if: github.repository == 'multica-ai/multica'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
