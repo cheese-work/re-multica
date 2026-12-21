@@ -264,9 +264,8 @@ func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, pinned.Name, time.Time{}, snap)
 }
 
-// ServeSummary answers GET /api/runtimes/mirror for workspace members: the
-// pinned version, source and targets, or why there is none. It never returns
-// digests, file names or the mirror directory.
+// ServeSummary answers GET /api/runtimes/mirror: the pinned version, source and targets,
+// or why there is none. It never returns digests, file names or the mirror directory.
 func (m *Mirror) ServeSummary(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"state": "not_configured"}
 	if manifest, err := LoadManifest(m.dir, m.source); err == nil {
@@ -285,8 +284,7 @@ func (m *Mirror) ServeSummary(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// ReportedUpdateSource keeps only the update sources a daemon may report:
-// "server" (this mirror) or "release" (public releases).
+// ReportedUpdateSource keeps only "server" (this mirror) or "release" (public releases).
 func ReportedUpdateSource(raw string) string {
 	if raw == "server" || raw == "release" {
 		return raw

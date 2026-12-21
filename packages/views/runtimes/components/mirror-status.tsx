@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import {
@@ -16,7 +17,6 @@ const TONE: Partial<Record<MirrorMachineStatus, string>> = {
   stale: "bg-warning/10 text-warning",
 };
 
-/** Status of a mirror-mode machine against a served pin, else null (RC-231). */
 export function machineMirrorStatus(
   machine: RuntimeMachine,
   mirror: DaemonMirrorSummary | undefined,
@@ -42,9 +42,10 @@ export function MirrorStatusBadge({ status }: { status: MirrorMachineStatus }) {
   );
 }
 
-export function MachineMirrorBadge({ machine }: { machine: RuntimeMachine }) {
+/** Runtimes list: the version status in place of the health label, else the fallback. */
+export function MachineMirrorBadge({ machine, fallback }: { machine: RuntimeMachine; fallback: ReactNode }) {
   const { status } = useMachineMirror(machine);
-  return status ? <MirrorStatusBadge status={status} /> : null;
+  return status ? <MirrorStatusBadge status={status} /> : fallback;
 }
 
 /** Machine detail: installed build against the server pin. Status only, no update action. */
@@ -55,9 +56,9 @@ export function MachineMirrorStatus({ machine }: { machine: RuntimeMachine }) {
   const pin =
     mirror?.state === "serving" ? mirror.version : mirror && t(($) => $.mirror.state[mirror.state]);
   return (
-    <div className="grid gap-2">
-      <div className="flex items-start gap-6">
-        <div className="min-w-0 flex-1">
+    <div className="grid grid-cols-1 gap-2">
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+        <div className="min-w-0 flex-1 basis-40">
           <div className="text-muted-foreground">
             {machine.health === "online"
               ? t(($) => $.mirror.installed)
@@ -65,7 +66,7 @@ export function MachineMirrorStatus({ machine }: { machine: RuntimeMachine }) {
           </div>
           <div className="truncate font-mono">{machine.cliVersion ?? "—"}</div>
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-40">
           <div className="text-muted-foreground">{t(($) => $.mirror.server_pin)}</div>
           <div className="truncate font-mono">{pin ?? "—"}</div>
         </div>

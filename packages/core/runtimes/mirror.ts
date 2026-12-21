@@ -23,16 +23,9 @@ function parseVersion(v: string | null): [number, number, number, string] | null
   return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""];
 }
 
-/**
- * Compares a machine's installed daemon with the server pin. Anything that
- * cannot be read on either side is "unknown", never "up_to_date". A stamped
- * pin outranks the plain release with the same base, as the daemon decides.
- */
-export function mirrorMachineStatus(
-  installed: string | null,
-  pin: string,
-  online: boolean,
-): MirrorMachineStatus {
+// Installed daemon vs the server pin. Unreadable on either side is "unknown", never
+// "up_to_date"; a stamp outranks the plain release with the same base, as the daemon decides.
+export function mirrorMachineStatus(installed: string | null, pin: string, online: boolean): MirrorMachineStatus {
   if (!online) return "offline";
   const have = parseVersion(installed);
   const want = parseVersion(pin);

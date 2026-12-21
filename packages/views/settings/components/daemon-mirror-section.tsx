@@ -7,11 +7,6 @@ import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { SettingsCard, SettingsRow, SettingsSection } from "./settings-layout";
 
-const TONE: Record<string, string> = {
-  serving: "bg-success/10 text-success",
-  unavailable: "bg-destructive/10 text-destructive",
-};
-
 /** Read-only summary of the server's pinned daemon build (RC-231). */
 export function DaemonMirrorSection() {
   const { t } = useT("runtimes");
@@ -24,7 +19,11 @@ export function DaemonMirrorSection() {
     <SettingsSection
       title={t(($) => $.mirror.title)}
       action={
-        <Badge variant="secondary" className={cn(TONE[state])} role="status">
+        <Badge
+          variant="secondary"
+          role="status"
+          className={cn(state === "serving" ? "bg-success/10 text-success" : state === "unavailable" && "bg-destructive/10 text-destructive")}
+        >
           {t(($) => $.mirror.state[state])}
         </Badge>
       }
