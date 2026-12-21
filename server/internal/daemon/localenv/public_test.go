@@ -27,6 +27,8 @@ func TestParsePublicHost(t *testing.T) {
 	for _, bad := range []string{
 		"http://devbox.example.ts.net", "devbox.example.ts.net:8080", "devbox/path", "dev box",
 		"localhost", "app.localhost", "127.0.0.1", "::1", "0.0.0.0", "::", "-bad.example", "a..b",
+		// Browsers read a host whose last label is numeric as an IPv4 address.
+		"127.1", "0", "2130706433", "0x7f.1", "devbox.0x10", "devbox.123",
 	} {
 		if got, err := ParsePublicHost(bad); err == nil {
 			t.Errorf("ParsePublicHost(%q) = %q, want an error", bad, got)
