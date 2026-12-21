@@ -1,25 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { parse, stringify } from "yaml";
-import { channels, isNewer, promoteRelease, validateRelease } from "./promote-release.mjs";
+import { parse } from "yaml";
+import { isNewer, promoteRelease, validateRelease } from "./promote-release.mjs";
 
 function fixture(tag = "v0.10.0") {
   const version = tag.slice(1);
   const assets = [];
-  const metadata = new Map();
   const add = (name) => { const asset = { id: assets.length + 1, name, size: 123, state: "uploaded" }; assets.push(asset); return asset; };
-  for (const [name, platform, arch, ext] of channels) {
-    add(name);
-    const cpu = platform === "linux" && arch === "x64" ? "x86_64" : arch;
-    const file = add(`multica-desktop-${version}-${platform}-${cpu}.${ext}`);
-    const files = [{ url: file.name, size: file.size, sha512: "hash" }];
-    if (platform === "linux") {
-      const rpm = add(`multica-desktop-${version}-linux-${arch === "x64" ? "x86_64" : "aarch64"}.rpm`);
-      files.push({ url: rpm.name, size: rpm.size, sha512: "hash" });
-    }
-    metadata.set(name, stringify({ version, files }));
-  }
   for (const os of ["darwin", "linux", "windows"]) {
     for (const arch of ["amd64", "arm64"]) {
       const ext = os === "windows" ? "zip" : "tar.gz";
@@ -31,9 +19,8 @@ function fixture(tag = "v0.10.0") {
   const calls = [];
   const release = { id: 42, tag_name: tag, draft: false, prerelease: false };
   const options = { tag, getRelease: async () => release, getAssets: async () => assets,
-    readMetadata: async (asset) => metadata.get(asset.name), getLatest: async () => "v0.9.0",
-    promote: async (tag) => { calls.push(tag); } };
-  return { tag, assets, metadata, release, calls, options };
+    getLatest: async () => "v0.9.0", promote: async (tag) => { calls.push(tag); } };
+  return { tag, assets, release, calls, options };
 }
 
 test("every missing upload keeps Latest unchanged and can be retried", async () => {
@@ -62,28 +49,16 @@ test("upload completion works in either platform order", async () => {
   }
 });
 
-test("bad metadata and incomplete assets cannot promote", async () => {
-  for (const mutate of [
-    (m) => { m.version = "0.9.0"; },
-    (m) => { m.files = []; },
-    (m) => { m.files[0].url = "missing.zip"; },
-    (m) => { m.files[0].url = "https://example.com/other.zip"; },
-    (m) => { m.files[0].url = "multica-desktop-0.10.0-mac-x64.zip"; },
-    (m) => { m.files[0].size++; },
-    (m) => { delete m.files[0].size; },
-  ]) {
+test("incomplete uploads cannot promote and no native installer is required", async () => {
+  for (const change of [{ state: "starter" }, { size: 0 }, { size: undefined }]) {
     const f = fixture();
-    const metadata = parse(f.metadata.get("latest-mac.yml"));
-    mutate(metadata);
-    f.metadata.set("latest-mac.yml", stringify(metadata));
+    Object.assign(f.assets[0], change);
     assert.equal((await promoteRelease(f.options)).status, "waiting");
     assert.deepEqual(f.calls, []);
   }
   const f = fixture();
-  f.metadata.set("latest-mac.yml", "files: [\n");
-  assert.equal((await promoteRelease(f.options)).status, "waiting");
-  f.assets[0].state = "starter";
-  assert.equal((await promoteRelease(f.options)).status, "waiting");
+  assert.ok(f.assets.every((asset) => !/desktop|^latest.*\.yml$/.test(asset.name)));
+  assert.deepEqual(await validateRelease(f.tag, f.release, f.assets), []);
 });
 
 test("semantic version ordering prevents a late older release and repeated promotion", async () => {
@@ -102,7 +77,7 @@ test("semantic version ordering prevents a late older release and repeated promo
 });
 
 test("API failures and unpublished releases fail closed", async () => {
-  for (const key of ["getRelease", "getAssets", "readMetadata", "getLatest", "promote"]) {
+  for (const key of ["getRelease", "getAssets", "getLatest", "promote"]) {
     const f = fixture();
     f.options[key] = async () => { throw new Error("API unavailable"); };
     await assert.rejects(promoteRelease(f.options), /API unavailable/);
@@ -110,7 +85,7 @@ test("API failures and unpublished releases fail closed", async () => {
   for (const change of [{ draft: true }, { prerelease: true }, { tag_name: "v0.9.0" }]) {
     const f = fixture();
     Object.assign(f.release, change);
-    await assert.rejects(validateRelease(f.tag, f.release, f.assets, f.options.readMetadata), /published stable/);
+    await assert.rejects(validateRelease(f.tag, f.release, f.assets), /published stable/);
   }
 });
 
@@ -125,7 +100,7 @@ test("promotion is serialized across tags and both upload paths use the gate", (
   assert.ok(gate.steps.some((s) => s.uses?.startsWith("actions/checkout@") && s.with.ref === "main"));
   assert.equal(gate["continue-on-error"], undefined);
   const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
-  assert.ok(release.jobs.promote.needs.includes("desktop"));
+  assert.ok(release.jobs.promote.needs.includes("release"));
   assert.ok(release.jobs.promote.needs.includes("verify"));
   assert.equal(release.jobs.promote.uses, "./.github/workflows/promote-release.yml");
   const goreleaser = parse(readFileSync(new URL("../.goreleaser.yml", import.meta.url), "utf8"));

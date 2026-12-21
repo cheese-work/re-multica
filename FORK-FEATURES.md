@@ -55,6 +55,7 @@ merging or deployment.
 | S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | planned | public | — |
 | S15 | Read-only Eco, Balanced and Deep comparison for one agent | planned | public | — |
 | S16 | Reserve one approved run preset for one queued issue task | planned | public | — |
+| S17 | Select one eligible preset for one task and refuse unsafe launch settings | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -156,10 +157,10 @@ merging or deployment.
 
 ### S14 · Server-hosted pinned daemon release mirror with SHA-256 checks
 
-- **Gap:** The daemon updater in `server/internal/cli/update.go` reads release metadata from a GitHub Releases API at a fixed upstream repository path. The server has no endpoint that pins one daemon build per target with its SHA-256 digest, so a daemon cannot update from the server it already trusts, and nothing refuses an upstream build.
-- **Reproduce:** Request `GET /api/daemon/releases/manifest` with a daemon token. Without the patch it returns 404. `TestManifestListsPinnedVersionTargetsURLAndSHA256` and `TestAssetIsServedOnlyWhenItsSHA256Matches` in `server/internal/daemonmirror` fail without the patch.
+- **Gap:** The daemon updater in `server/internal/cli/update.go` reads release metadata from a GitHub Releases API at a fixed upstream repository path. The server has no endpoint that pins one daemon build per target with its SHA-256 digest, so a daemon cannot update from the server it already trusts, and nothing refuses an upstream build. The daemon's auto-update check and server-triggered update only know Homebrew and that public API, and `IsReleaseVersion` rejects stamped builds such as `0.17.0-20261221-0011`.
+- **Reproduce:** Request `GET /api/daemon/releases/manifest` with a daemon token. Without the patch it returns 404. `TestManifestListsPinnedVersionTargetsURLAndSHA256` and `TestAssetIsServedOnlyWhenItsSHA256Matches` in `server/internal/daemonmirror` fail without the patch. With `MULTICA_DAEMON_UPDATE_SOURCE=server`, `TestTryAutoUpdate_ServerSourceFollowsTheMirrorManifest` and `TestUpdateViaMirrorRefusesAChecksumMismatch` fail without the patch.
 - **Retire when:** Upstream serves pinned daemon builds with digests from its own server, or its updater accepts a configurable release source with the same SHA-256 refusal.
-- **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR` and `MULTICA_DAEMON_RELEASE_SOURCE`. No schema change.
+- **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR`, `MULTICA_DAEMON_RELEASE_SOURCE` and each daemon's `MULTICA_DAEMON_UPDATE_SOURCE`. No schema change.
 
 ### S15 · Read-only Eco, Balanced and Deep comparison for one agent
 
@@ -171,9 +172,16 @@ merging or deployment.
 ### S16 · Reserve one approved run preset for one queued issue task
 
 - **Gap:** The base can only change an agent's model for every later run. It cannot record, before claim, which approved tier one task should use, the work class and quality cohort that justified it, or when that choice lapses, so a cheaper tier cannot be scoped to one task.
-- **Reproduce:** At the pin there is no `agent_task_run_preset` table. `server/internal/runpreset/reserve_test.go` and `server/internal/service/run_preset_reservation_test.go` fail to build without the patch.
-- **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the classification, launch-ceiling, canary, duplicate, stale-policy, reassignment, expiry, cancellation and rerun fixtures pass on it without this table.
+- **Reproduce:** At the pin there is no `agent_task_run_preset` table, and `server/internal/service/run_preset_reservation_test.go` fails to build without the patch. With the `CheckLaunch` call removed from `ReserveRunPreset`, the overprivileged, conflicting and over-cap launch cases write a reservation.
+- **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the launch-check-before-write, single-canary, duplicate, stale-policy, reassignment, expiry, cancellation and rerun fixtures pass on it without this table. It builds on S17.
 - **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migration 864 down, which drops the table. No claim or launch path reads it, so no task runs differently.
+
+### S17 · Select one eligible preset for one task and refuse unsafe launch settings
+
+- **Gap:** The base cannot choose, for one task, the single approved tier its work class allows on the agent's own runtime, with the quality cohort and reason behind it. It also cannot tell whether the agent's stored sandbox and compact limit stay within a preset's ceiling, so a cheaper tier could not be scoped safely.
+- **Reproduce:** At the pin, `server/internal/runpreset` has no `Classify`, `Bind` or `CheckLaunch`, and `reserve_test.go` and `launch_test.go` there fail to build without the patch. With a `CheckLaunch` that accepts everything, the over-cap compact limit, overprivileged or unset sandbox, conflicting control, unknown flag or config key (including `windows.sandbox`), profile and extra writable root cases fail.
+- **Retire when:** Upstream selects one per-task preset on the agent's runtime from trusted work markers and quality evidence, and refuses launch settings outside the preset ceiling, and the protected-precedence, Balanced-exit, single-canary, stopped-or-nonzero bootstrap evidence, foreign-cohort, catalog-denial and launch-allowlist fixtures pass on it without this code.
+- **Rollback:** The selection and launch-check functions have no caller, so revert the PR. The S8 and S15 helpers and their tests keep passing, and nothing is stored, claimed or launched differently.
 
 ## Classified, not carried
 
@@ -213,12 +221,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 17 | 32 | 53.1% | revisit |
-| PRs | Merged PR to this fork | 3 | 16 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 18 | 33 | 54.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 17 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 6 | gap | gap | gap |
 | Clusters | Feature area | 3 | 7 | gap | gap | gap |
 
-- **Feature rows:** 17 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 18 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -229,7 +237,7 @@ from the two tables above and requires `gap` for every other group.
   `.env.example`.
 - **Clusters:** The seven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S15, S16), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S15, S16, S17), MCP reads (S11),
   usage analytics (S12) and daemon release distribution (S14). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
