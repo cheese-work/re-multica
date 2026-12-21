@@ -10,7 +10,12 @@ import { pathToFileURL } from "node:url";
 const MARKER_RE = /(^|\s)\[(squash|merge)\](?=\s|$)/g;
 // Anything else in brackets that names a strategy: wrong case, padding,
 // an unknown strategy, a nested or lone bracket.
-const MALFORMED_RE = /\[[^[\]]*\b(squash|merge|rebase)\b[^[\]]*\]?|\b(squash|merge|rebase)\b[^[\]]*\]/i;
+// Underscores separate words here too, so `[squash_merge]` is caught like `[squash-merge]`.
+const MALFORMED_RE =
+  /\[[^[\]]*(?<![a-z0-9])(squash|merge|rebase)(?![a-z0-9])[^[\]]*\]?|(?<![a-z0-9])(squash|merge|rebase)(?![a-z0-9])[^[\]]*\]/i;
+// A marker an unmatched bracket opens before or closes after, as in `fix [ [merge]`.
+// The title holds no control characters by then, so NUL stands in for each marker.
+const ENCLOSED_RE = /\[[^[\]\0]*\0|\0[^[\]\0]*\]/;
 const hasControl = (text) => [...text].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
 
 export function evaluateTitleStrategy(title) {
@@ -29,6 +34,8 @@ export function evaluateTitleStrategy(title) {
       code: "malformed-strategy",
       message: `"${malformed[0].trim()}" is not a strategy marker; write exactly [squash] or [merge].`,
     });
+  } else if (ENCLOSED_RE.test(title.replace(MARKER_RE, "$1\0"))) {
+    errors.push({ code: "malformed-strategy", message: "A strategy marker sits inside an unmatched bracket." });
   }
   const kinds = [...new Set(markers)];
   const trimmed = title.trim();
@@ -38,7 +45,7 @@ export function evaluateTitleStrategy(title) {
     errors.push({ code: "duplicate-strategy", message: `Title repeats [${kinds[0]}] ${markers.length} times.` });
   } else if (markers.length === 1 && !trimmed.startsWith(`[${kinds[0]}]`) && !trimmed.endsWith(`[${kinds[0]}]`)) {
     errors.push({ code: "strategy-misplaced", message: `[${kinds[0]}] must start or end the title.` });
-  } else if (markers.length === 0 && !malformed) {
+  } else if (markers.length === 0 && !errors.length) {
     errors.push({ code: "missing-strategy", message: "Title must start or end with [squash] or [merge]." });
   }
   return errors.length ? { ok: false, strategy: null, errors } : { ok: true, strategy: kinds[0], errors };
@@ -49,6 +56,7 @@ function readTitle(argv) {
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag !== "--pr" && flag !== "--title") throw new Error(`Unknown flag: ${flag}`);
+    if (flag in opts) throw new Error(`Repeated flag: ${flag}`);
     if (i + 1 >= argv.length) throw new Error(`Missing value for ${flag}`);
     opts[flag] = argv[++i];
   }

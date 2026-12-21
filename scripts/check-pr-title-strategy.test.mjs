@@ -60,6 +60,15 @@ test("look-alike markers are malformed, even beside a valid one", () => {
     assert.ok(codes(title).includes("malformed-strategy"), `${title} -> ${codes(title)}`);
   }
   assert.deepEqual(codes("feat: x [Merge] [squash]"), ["malformed-strategy"]);
+  assert.deepEqual(codes("fix [squash_merge] [merge]"), ["malformed-strategy"]);
+  assert.deepEqual(codes("fix [squash-merge] [merge]"), ["malformed-strategy"]);
+});
+
+test("a marker inside an unmatched bracket is malformed", () => {
+  for (const title of ["fix [ [merge]", "[squash] ] fix", "fix ( [merge] ]"]) {
+    assert.ok(codes(title).includes("malformed-strategy"), `${title} -> ${codes(title)}`);
+  }
+  assert.equal(evaluateTitleStrategy("[WIP] fix [a] b [merge]").ok, true);
 });
 
 test("unusable titles fail closed", () => {
@@ -89,6 +98,8 @@ test("CLI exits 0 pass, 1 rejected title, 2 unusable input", (t) => {
     ["--bogus", "x"],
     ["--title"],
     ["--title", "a [squash]", "--pr", "x.json"],
+    ["--title", "fix", "--title", "fix [squash]"],
+    ["--pr", join(dir, "absent.json"), "--pr", file("ok2.json", JSON.stringify({ title: "a [squash]" }))],
     ["--pr", join(dir, "absent.json")],
     ["--pr", file("bad.json", "{not json")],
     ["--pr", file("array.json", "[]")],
