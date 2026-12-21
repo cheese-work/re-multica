@@ -916,6 +916,9 @@ type Daemon struct {
 	// taskSlotWait is the brief semaphore wait before the capacity backoff.
 	// New sets the production default; tests shorten it to reach that branch.
 	taskSlotWait time.Duration
+	// taskSlots is the live task slot limiter; see slotLimiter.
+	taskSlotsOnce sync.Once
+	taskSlots     *taskSlotLimiter
 	// taskSupplementSignals carries content-free server hints to the exact
 	// negotiated task. The two intervals are production defaults in New and
 	// independently overridable by focused tests.
@@ -6105,7 +6108,7 @@ func (d *Daemon) restartTargetBinary() (string, error) {
 // per-request timeout (WS) / the client's timeout (HTTP fallback), and the
 // server-side batch claim is index-backed + short.
 func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) error {
-	sem := newTaskSlotSemaphore(d.cfg.MaxConcurrentTasks)
+	sem := d.slotLimiter()
 	var taskWG sync.WaitGroup // tracks in-flight handleTask goroutines
 
 	runtimeSetCh, unsub := d.runtimeSet.Subscribe()
@@ -6163,10 +6166,10 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 // pollerCtx is cancelled on shutdown. parentCtx is the daemon root ctx passed to
 // handleTask so an in-flight task is not killed just because the poll loop is
 // stopping mid-flight.
-func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan int, wakeup chan struct{}, taskWG *sync.WaitGroup) {
+func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskSlotLimiter, wakeup chan struct{}, taskWG *sync.WaitGroup) {
 	releaseSlots := func(slots []int) {
 		for _, sl := range slots {
-			sem <- sl
+			sem.put(sl)
 		}
 	}
 
@@ -6202,7 +6205,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			}
 			continue
 		}
-		slots := append([]int{slot}, drainAvailableSlots(sem, d.cfg.MaxConcurrentTasks-1)...)
+		slots := append([]int{slot}, drainAvailableSlots(sem, sem.currentLimit()-1)...)
 
 		// Auto-update barrier: refuse to claim while an update prepares to roll
 		// the process (paired with the re-check in tryAutoUpdate).
@@ -6485,14 +6488,14 @@ func signalPollerWakeup(wakeup chan<- struct{}) {
 
 // drainAvailableSlots non-blockingly pulls up to max additional slots from the
 // semaphore, returning immediately when none are free.
-func drainAvailableSlots(sem chan int, max int) []int {
+func drainAvailableSlots(sem *taskSlotLimiter, max int) []int {
 	if max <= 0 {
 		return nil
 	}
 	var slots []int
 	for len(slots) < max {
 		select {
-		case s := <-sem:
+		case s := <-sem.ch:
 			slots = append(slots, s)
 		default:
 			return slots
@@ -6508,9 +6511,9 @@ func capacityBackoff(pollInterval time.Duration) time.Duration {
 	return pollInterval
 }
 
-func waitForTaskSlot(ctx context.Context, sem chan int, wakeup <-chan struct{}, wait time.Duration) (slot int, acquired, woke bool, err error) {
+func waitForTaskSlot(ctx context.Context, sem *taskSlotLimiter, wakeup <-chan struct{}, wait time.Duration) (slot int, acquired, woke bool, err error) {
 	select {
-	case slot = <-sem:
+	case slot = <-sem.ch:
 		return slot, true, false, nil
 	case <-ctx.Done():
 		return 0, false, false, ctx.Err()
@@ -6524,7 +6527,7 @@ func waitForTaskSlot(ctx context.Context, sem chan int, wakeup <-chan struct{}, 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
-	case slot = <-sem:
+	case slot = <-sem.ch:
 		return slot, true, false, nil
 	case <-wakeup:
 		return 0, false, true, nil
@@ -6533,17 +6536,6 @@ func waitForTaskSlot(ctx context.Context, sem chan int, wakeup <-chan struct{}, 
 	case <-timer.C:
 		return 0, false, false, nil
 	}
-}
-
-// newTaskSlotSemaphore returns a buffered channel pre-populated with stable
-// slot indices [0, n). Receive to acquire a slot, send the same slot back to
-// release. Used by pollLoop to expose MULTICA_TASK_SLOT to spawned tasks.
-func newTaskSlotSemaphore(maxConcurrentTasks int) chan int {
-	sem := make(chan int, maxConcurrentTasks)
-	for i := 0; i < maxConcurrentTasks; i++ {
-		sem <- i
-	}
-	return sem
 }
 
 // shouldInterruptAgent decides whether the running agent should be cancelled

@@ -634,6 +634,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `logs` | View daemon logs | `--follow`, `--lines` |
 | | `disk-usage` | View local disk usage | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Reclaim disk space from daemon workspaces and repo caches (unavailable inside a daemon-managed task) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` or `json`) |
+| | `concurrency <max-tasks>` | Change the running daemon's max concurrent tasks (1–100) without a restart and save it to the profile; running tasks are not stopped, a lower limit applies as they finish (unavailable inside a daemon-managed task) | — |
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs. Unavailable for instances of an existing custom profile. |
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (JSON array); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` clears) |

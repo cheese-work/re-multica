@@ -625,6 +625,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `logs` | Ver logs do daemon | `--follow`, `--lines` |
 | | `disk-usage` | Ver uso de disco local | `--by-workspace`, `--by-task`, `--top` |
 | | `gc` | Liberar espaço em disco dos workspaces e caches do daemon (indisponível dentro de uma tarefa gerenciada pelo daemon) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` ou `json`) |
+| | `concurrency <max-tasks>` | Alterar o máximo de tarefas simultâneas do daemon em execução (1–100) sem reiniciar e salvar no perfil; tarefas em execução não são interrompidas, um limite menor vale à medida que terminam (indisponível dentro de uma tarefa gerenciada pelo daemon) | — |
 | | `autostart enable/disable/status` | Registrar ou remover início automático no login para o perfil atual | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | Ver e gerenciar runtimes | `usage`: `--days` (padrão 90, máx. 365); `update`: `--target-version` (obrigatório), `--wait`; `delete`: `--cascade` desvincula os agentes, preserva seus dados e cancela suas execuções. A opção não está disponível para instâncias de um perfil personalizado existente. |
 | | `profile list/create/update/delete` | Gerenciar perfis personalizados de runtime | `create`: `--display-name`, `--command-name` (ambos obrigatórios), `--runtime-type` (ou o antigo `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (array JSON); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` remove) |
