@@ -100,3 +100,40 @@ func TestLoadUpdateSource(t *testing.T) {
 		t.Error("parseUpdateSource accepted an unknown source")
 	}
 }
+
+// The server can only tell mirror-mode machines apart when the daemon says
+// where it updates from, on every register path.
+func TestRegisterReportsTheUpdateSource(t *testing.T) {
+	for source, want := range map[string]string{UpdateSourceServer: "server", "": "release"} {
+		t.Run(want, func(t *testing.T) {
+			fx := newBatchFixture(t)
+			d := fx.daemon
+			d.cfg.UpdateSource = source
+			agents := map[string]AgentEntry{"claude": {Path: "/fake/claude"}}
+			d.cfg.Agents = agents
+			fx.setWorkspaces(WorkspaceInfo{ID: "ws-1", Name: "one"})
+			stubAgentProbe(t, agents)
+			if err := d.syncWorkspacesFromAPI(context.Background(), false); err != nil {
+				t.Fatalf("syncWorkspacesFromAPI: %v", err)
+			}
+			err := d.withWorkspaceRegisterLock("ws-1", func() error {
+				_, err := d.registerBuiltinRuntimesForWorkspaceLocked(context.Background(), "ws-1",
+					[]map[string]string{{"name": "Claude", "type": "claude", "version": "9.9.9", "status": "online"}})
+				return err
+			})
+			if err != nil {
+				t.Fatalf("registerBuiltinRuntimesForWorkspaceLocked: %v", err)
+			}
+			fx.mu.Lock()
+			defer fx.mu.Unlock()
+			if len(fx.registered) < 2 {
+				t.Fatalf("register calls = %d, want the profile and the built-in path", len(fx.registered))
+			}
+			for i, call := range fx.registered {
+				if call.updateSource != want {
+					t.Errorf("register call %d reported update_source %q, want %q", i, call.updateSource, want)
+				}
+			}
+		})
+	}
+}
