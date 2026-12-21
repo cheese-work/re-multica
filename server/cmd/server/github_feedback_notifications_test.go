@@ -15,10 +15,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 func postGitHubWebhook(t *testing.T, url, secret, event string, payload map[string]any) {
@@ -40,15 +42,17 @@ func postGitHubWebhook(t *testing.T, url, secret, event string, payload map[stri
 }
 
 // feedbackServer serves the real router with the subscriber and notification
-// listeners main.go registers, and links one open PR (acme/<repo>#5, App
-// installation base) to every issue given.
+// listeners main.go registers, with mirroring on, and links one open PR
+// (acme/<repo>#5, App installation base) to every issue given.
 func feedbackServer(t *testing.T, base int64, issueIDs ...string) (url, secret string, repo map[string]any) {
 	t.Helper()
 	ctx := context.Background()
 	queries := db.New(testPool)
 	hub := realtime.NewHub()
 	go hub.Run()
-	router, _ := NewRouterWithOptions(testPool, hub, newNotificationBus(t, queries), analytics.NoopClient{}, nil, RouterOptions{})
+	flags := featureflag.NewStaticProvider()
+	flags.Set(featureflags.GitHubPRFeedback, featureflag.Rule{Default: true})
+	router, _ := NewRouterWithOptions(testPool, hub, newNotificationBus(t, queries), analytics.NoopClient{}, nil, RouterOptions{FeatureFlags: featureflag.NewService(flags)})
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	secret = "gh-feedback-notify-secret"

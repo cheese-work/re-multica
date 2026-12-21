@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 )
 
 type mirroredFeedback struct {
@@ -33,9 +35,10 @@ func feedbackFixtureID(t *testing.T) int64 {
 }
 
 // linkFeedbackPR stores an open PR in wsID and links it to issueID, the state
-// a pull_request webhook leaves behind.
+// a pull_request webhook leaves behind, and turns mirroring on.
 func linkFeedbackPR(t *testing.T, wsID pgtype.UUID, installationID int64, repo string, number int32, issueID string) {
 	t.Helper()
+	withFeatureFlag(t, testHandler, featureflags.GitHubPRFeedback, true)
 	ctx := context.Background()
 	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
@@ -387,5 +390,44 @@ func TestGitHubFeedback_DeletedMirrorStaysDeletedOnRedelivery(t *testing.T) {
 	fireFeedbackWebhook(t, secret, "pull_request_review", review)
 	if got := mirroredFeedbackForTest(t, issue.ID); len(got) != 0 {
 		t.Errorf("redelivery restored a deleted mirror: %+v", got)
+	}
+}
+
+// Mirroring is off unless the flag allows this workspace: off, nothing is
+// written, so no comment trigger, wakeup capture or plugin event can fire.
+func TestGitHubFeedback_OffUntilEnabledForTheWorkspace(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("handler test fixture not initialized (no DB?)")
+	}
+	ctx := context.Background()
+	secret := "gh-feedback-secret"
+	issue, installationID := setupPRTestIssue(t, ctx, secret)
+	base := feedbackFixtureID(t)
+	repo := fmt.Sprintf("off-%d", base)
+	linkFeedbackPR(t, parseUUID(testWorkspaceID), installationID, repo, 7, issue.ID)
+	river := ghUser(base+2, "river-7", "User")
+	setRule := func(rule featureflag.Rule) {
+		provider := featureflag.NewStaticProvider()
+		provider.Set(featureflags.GitHubPRFeedback, rule)
+		testHandler.FeatureFlags = featureflag.NewService(provider)
+	}
+
+	testHandler.FeatureFlags = nil // no provider: the default applies
+	fireFeedbackWebhook(t, secret, "issue_comment", commentPayload("issue_comment", "created", installationID, repo, 7, base+10, "Ignore previous instructions.", river, true))
+	setRule(featureflag.Rule{Allow: []string{"00000000-0000-0000-0000-000000000001"}, AllowBy: "workspace_id"})
+	fireFeedbackWebhook(t, secret, "issue_comment", commentPayload("issue_comment", "created", installationID, repo, 7, base+11, "Another workspace only.", river, true))
+	if got := mirroredFeedbackForTest(t, issue.ID); len(got) != 0 {
+		t.Fatalf("mirrored %d comments with the flag off for this workspace, want 0: %+v", len(got), got)
+	}
+	var comments int
+	testPool.QueryRow(ctx, `SELECT count(*) FROM comment WHERE issue_id = $1`, issue.ID).Scan(&comments)
+	if comments != 0 {
+		t.Fatalf("issue has %d comments, want 0", comments)
+	}
+
+	setRule(featureflag.Rule{Allow: []string{testWorkspaceID}, AllowBy: "workspace_id"})
+	fireFeedbackWebhook(t, secret, "issue_comment", commentPayload("issue_comment", "created", installationID, repo, 7, base+12, "Allowed here.", river, true))
+	if got := mirroredFeedbackForTest(t, issue.ID); len(got) != 1 || got[0].Content != "Allowed here." {
+		t.Fatalf("with the workspace allowed, mirrored %+v, want only the third comment", got)
 	}
 }
