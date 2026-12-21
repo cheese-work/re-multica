@@ -1333,6 +1333,14 @@ export interface DashboardRunTimeDaily {
   cancelled_count: number;
 }
 
+// One (date) bucket of merged pull requests whose linked issue had at least
+// one agent run under the dashboard filters. The Usage page divides its cost
+// and run totals by the windowed sum to show cost and runs per merged PR.
+export interface DashboardDeliveryDaily {
+  date: string;
+  merged_pr_count: number;
+}
+
 // One (date, failure_reason) bucket of terminal-task counts for the workspace
 // dashboard's Errors metric.
 //

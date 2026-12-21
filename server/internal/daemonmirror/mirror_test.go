@@ -316,3 +316,70 @@ func TestOverlappingDownloadsEachGetTheVerifiedAsset(t *testing.T) {
 	}
 	assertNoSnapshotsLeft(t, tmp)
 }
+
+func summaryOf(t *testing.T, m *Mirror) map[string]any {
+	t.Helper()
+	rec := get(t, m.ServeSummary, "/api/runtimes/mirror")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// Members read the pin, source and targets, never digests, file names or paths.
+func TestSummaryShowsThePinWithoutAssetDetails(t *testing.T) {
+	asset := []byte("fork daemon build")
+	manifest := `{"version":"` + testVersion + `","source":"example/fork","assets":[` +
+		`{"os":"linux","arch":"arm64","name":"b.tar.gz","sha256":"` + digest(asset) + `"},` +
+		`{"os":"darwin","arch":"arm64","name":"a.tar.gz","sha256":"` + digest(asset) + `"}]}`
+	dir := writeMirror(t, manifest, nil)
+
+	got := summaryOf(t, New(dir, testSource))
+	want := map[string]any{"state": "serving", "version": testVersion, "source": "example/fork",
+		"targets": []any{"darwin/arm64", "linux/arm64"}}
+	if b, _ := json.Marshal(got); string(b) != string(must(json.Marshal(want))) {
+		t.Fatalf("summary = %s", b)
+	}
+}
+
+func must(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// An unset mirror and a broken one are different answers, and neither
+// carries a version the UI could mistake for a pin.
+func TestSummaryTellsUnsetFromUnavailable(t *testing.T) {
+	broken := writeMirror(t, manifestJSON("multica-ai/multica", testVersion, digest([]byte("x"))), nil)
+	for name, c := range map[string]struct {
+		m     *Mirror
+		state string
+	}{
+		"unset":          {New("", ""), "not_configured"},
+		"no directory":   {New("", testSource), "not_configured"},
+		"no source":      {New(broken, ""), "unavailable"},
+		"upstream pin":   {New(broken, testSource), "unavailable"},
+		"missing folder": {New(filepath.Join(t.TempDir(), "gone"), testSource), "unavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := summaryOf(t, c.m)
+			if len(got) != 1 || got["state"] != c.state {
+				t.Fatalf("summary = %v, want only state %q", got, c.state)
+			}
+		})
+	}
+}
+
+func TestReportedUpdateSourceKeepsOnlyKnownSources(t *testing.T) {
+	for raw, want := range map[string]string{"server": "server", "release": "release", "": "", "Server": "", "github": ""} {
+		if got := ReportedUpdateSource(raw); got != want {
+			t.Errorf("ReportedUpdateSource(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

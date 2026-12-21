@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -149,9 +150,12 @@ type Config struct {
 	Profile                        string                // profile name (empty = default)
 	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot                 string                // base path for execution envs (default: ~/multica_workspaces)
+	EnvPublicHost                  string                // MULTICA_ENV_PUBLIC_HOST: host other machines reach environments at; loopback URLs are reported with it (default: off)
+	EnvTailscale                   bool                  // MULTICA_ENV_TAILSCALE: take the public host from Tailscale and bridge loopback-only servers onto the tailnet address (default: off)
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
+	AgentProposalMCP               bool                  // serve the task-local propose_agent_update MCP tool (MULTICA_AGENT_PROPOSAL_MCP=1; default off)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
 	GCTTL                          time.Duration         // clean dirs whose issue is done/cancelled and updated_at < now()-TTL (default: 24h)
 	GCCompletedTaskTTL             time.Duration         // fully clean inactive issue-task envs; local_directory envs expire only codex-home, preserving daemon logs/output and externally stored sessions (default: 14d; 0 disables)
@@ -172,6 +176,7 @@ type Config struct {
 	GCTaskTempLegacyTTL            time.Duration         // reclaim a per-task temp dir (<temp base>/multica-task-*) that carries no execution lock — i.e. left by a daemon predating the lock — once nothing inside it has been touched for this long. Dirs that DO carry the lock are reclaimed on liveness, never on age, so this knob does not apply to them. Neither does it reclaim a dir holding no task content — an old empty leftover, or a shell left by a daemon that died between creating the dir and publishing its lock — because holding no content is exactly what a dir currently being published looks like (default: 0, disabled — see DefaultGCTaskTempLegacyTTL)
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
+	UpdateSource                   string                // "" = public releases; UpdateSourceServer = only the server's daemon release mirror
 	AutoReloadEnabled              bool                  // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
 	PollInterval                   time.Duration
 	WSClaimPollInterval            time.Duration // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
@@ -187,6 +192,11 @@ type Config struct {
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
 	CodexHooksEnvOverride           bool
+	// CodexResumeMaxIdle (MULTICA_CODEX_RESUME_MAX_IDLE) starts an issue run on a
+	// fresh Codex thread instead of resuming one whose rollout has been idle
+	// longer than this. A resume that old has lost its prompt cache, so its first
+	// call re-bills the whole history as uncached input. 0 (default) = off.
+	CodexResumeMaxIdle time.Duration
 	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
 	// for app-server to acknowledge turn/interrupt and emit turn/completed.
 	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
@@ -487,6 +497,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// inactivity rather than first-turn no-progress, which disables the
 	// transient model-catalog startup retry (GH #3291). Warn unless the semantic
 	// timeout is set strictly above the first-turn timeout.
+	codexResumeMaxIdle, err := durationFromEnv("MULTICA_CODEX_RESUME_MAX_IDLE", 0)
+	if err != nil {
+		return Config{}, err
+	}
 	if codexFirstTurnNoProgressTimeout > 0 {
 		effectiveSemanticTimeout := codexSemanticInactivityTimeout
 		if effectiveSemanticTimeout <= 0 {
@@ -681,6 +695,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	}
 	repoCachePartialClone := boolFromEnv("MULTICA_REPO_PARTIAL_CLONE", DefaultRepoCachePartialClone)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
+	envPublicHost, err := localenv.ParsePublicHost(os.Getenv("MULTICA_ENV_PUBLIC_HOST"))
+	if err != nil {
+		return Config{}, fmt.Errorf("MULTICA_ENV_PUBLIC_HOST: %w", err)
+	}
+	envTailscale := boolFromEnv("MULTICA_ENV_TAILSCALE", false)
 
 	// Auto-update config: default -> env override -> CLI override.
 	//
@@ -694,6 +713,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	autoUpdateEnabled := boolFromEnv("MULTICA_DAEMON_AUTO_UPDATE", isOfficialCloudServer(serverBaseURL))
 	if overrides.DisableAutoUpdate {
 		autoUpdateEnabled = false
+	}
+	updateSource, err := parseUpdateSource(os.Getenv("MULTICA_DAEMON_UPDATE_SOURCE"))
+	if err != nil {
+		return Config{}, err
 	}
 	autoUpdateInterval, err := durationFromEnv("MULTICA_DAEMON_AUTO_UPDATE_INTERVAL", DefaultAutoUpdateCheckInterval)
 	if err != nil {
@@ -727,7 +750,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		Profile:                         profile,
 		Agents:                          agents,
 		WorkspacesRoot:                  workspacesRoot,
+		EnvPublicHost:                   envPublicHost,
+		EnvTailscale:                    envTailscale,
 		GCEnabled:                       gcEnabled,
+		AgentProposalMCP:                os.Getenv("MULTICA_AGENT_PROPOSAL_MCP") == "1",
 		GCInterval:                      gcInterval,
 		GCTTL:                           gcTTL,
 		GCCompletedTaskTTL:              gcCompletedTaskTTL,
@@ -748,6 +774,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		GCTaskTempLegacyTTL:             gcTaskTempLegacyTTL,
 		AutoUpdateEnabled:               autoUpdateEnabled,
 		AutoUpdateCheckInterval:         autoUpdateInterval,
+		UpdateSource:                    updateSource,
 		AutoReloadEnabled:               autoReloadEnabled,
 		HealthPort:                      healthPort,
 		MaxConcurrentTasks:              maxConcurrentTasks,
@@ -759,6 +786,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AgentTimeout:                    agentTimeout,
 		CodexSemanticInactivityTimeout:  codexSemanticInactivityTimeout,
 		CodexFirstTurnNoProgressTimeout: codexFirstTurnNoProgressTimeout,
+		CodexResumeMaxIdle:              codexResumeMaxIdle,
 		CodexHandshakeTimeout:           codexHandshakeTimeout,
 		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,
