@@ -253,6 +253,29 @@ type AgentTaskQueue struct {
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
 }
 
+type AgentTaskRunPreset struct {
+	TaskID         pgtype.UUID        `json:"task_id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	AgentID        pgtype.UUID        `json:"agent_id"`
+	IssueID        pgtype.UUID        `json:"issue_id"`
+	RuntimeID      pgtype.UUID        `json:"runtime_id"`
+	Work           string             `json:"work"`
+	Tier           string             `json:"tier"`
+	Reason         string             `json:"reason"`
+	PolicyRevision string             `json:"policy_revision"`
+	PresetRevision string             `json:"preset_revision"`
+	Model          string             `json:"model"`
+	Effort         string             `json:"effort"`
+	Servers        []byte             `json:"servers"`
+	Limits         []byte             `json:"limits"`
+	LaunchDigest   string             `json:"launch_digest"`
+	CanaryCohort   pgtype.Text        `json:"canary_cohort"`
+	SelectedBy     pgtype.UUID        `json:"selected_by"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ScopeChangedAt pgtype.Timestamptz `json:"scope_changed_at"`
+}
+
 type AgentToLabel struct {
 	AgentID   pgtype.UUID        `json:"agent_id"`
 	LabelID   pgtype.UUID        `json:"label_id"`
