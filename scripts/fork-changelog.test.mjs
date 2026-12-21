@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 // Fork changelog line contract and generator rules. The module is imported inside each
 // test so a missing or partial implementation fails per behaviour.
 const load = () => import("./fork-changelog.mjs");
+const SCRIPT = new URL("./fork-changelog.mjs", import.meta.url).pathname;
 
 const sha = (n) => String(n).padStart(40, "0");
 function pr(n, over = {}) {
@@ -81,7 +86,7 @@ test("blank values and <placeholders> count as missing, none is explicit", async
 });
 
 test("text over 140 code points is kept whole and flagged, never cut", async () => {
-  const { parseChangelogLine } = await load();
+  const { parseChangelogLine, evaluatePr, formatCheck } = await load();
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"; // one grapheme, 5 code points
   const long = parseChangelogLine(`Changelog: ${"a".repeat(138)}${family}`);
   assert.equal(long.status, "text");
@@ -93,6 +98,12 @@ test("text over 140 code points is kept whole and flagged, never cut", async () 
   assert.equal(exact.text.length, 140);
   assert.notEqual(exact.overLimit, true);
   assert.equal(parseChangelogLine(`Changelog: ${"\u{1F600}".repeat(150)}`).overLimit, true);
+
+  // the PR check fails the PR, whatever its type, so the author shortens the line
+  for (const title of ["feat: x", "fix: x", "docs: x"]) {
+    const check = formatCheck(evaluatePr({ number: 1, title, body: `Changelog: ${"c".repeat(141)}`, headRef: "h" }));
+    assert.equal(check.failing, true, title);
+  }
 
 });
 
@@ -158,7 +169,7 @@ test("section follows the title type, the override wins, other types go to Impro
   assert.equal(sectionFor("docs: y", "feat"), "New Features");
 });
 
-// --- single PR evaluation --------------------------------------------------
+// --- single PR evaluation and the check text --------------------------------
 
 test("evaluatePr gives an entry or a hide reason, never a throw", async () => {
   const { evaluatePr } = await load();
@@ -178,6 +189,37 @@ test("evaluatePr gives an entry or a hide reason, never a throw", async () => {
     assert.deepEqual([got.kind, got.reason], ["hidden", reason], JSON.stringify(over));
   }
   assert.equal(evaluatePr(pr(3, { body: null })).reason, "missing");
+});
+
+test("formatCheck prints the exact Entry and Hidden lines", async () => {
+  const { evaluatePr, formatCheck } = await load();
+  const entry = formatCheck(evaluatePr(pr(1, { title: "fix: a", body: "Changelog: Works now." })));
+  assert.equal(entry.line, 'Entry: [Bug Fixes] "Works now."');
+  assert.equal(entry.failing, false);
+
+  const hidden = formatCheck(evaluatePr(pr(1, { title: "chore: a", body: "" })));
+  assert.equal(hidden.line, 'Hidden: missing — add "Changelog: <sentence>" to publish');
+  assert.equal(hidden.failing, false, "a chore PR may stay hidden");
+});
+
+test("feat, fix and perf PRs without a valid line fail the check; none and syncs pass", async () => {
+  const { evaluatePr, formatCheck } = await load();
+  const check = (over) => formatCheck(evaluatePr(pr(1, over)));
+  for (const type of ["feat", "fix", "perf"]) {
+    assert.equal(check({ title: `${type}(a): b`, body: "" }).failing, true, `${type} missing`);
+    assert.equal(check({ title: `${type}(a): b`, body: "Changelog: <placeholder>" }).failing, true);
+    assert.equal(check({ title: `${type}(a): b`, body: "Changelog: tok ghp_" + "a".repeat(30) }).failing, true);
+    assert.equal(check({ title: `${type}(a): b`, body: "Changelog: none" }).failing, false);
+    assert.equal(check({ title: `${type}(a): b`, body: "Changelog: Works." }).failing, false);
+  }
+  assert.equal(check({ title: "feat: b", body: "", headRef: "upstream-sync/x" }).failing, false);
+  assert.equal(check({ title: "docs: b", body: "" }).failing, false);
+});
+
+test("warnings reach the check output", async () => {
+  const { evaluatePr, formatCheck } = await load();
+  const got = formatCheck(evaluatePr(pr(1, { body: `Changelog: ${"x".repeat(200)}` })));
+  assert.ok(got.warnings.some((w) => /over 140/.test(w)), got.warnings.join("|"));
 });
 
 // --- generator --------------------------------------------------------------
@@ -378,12 +420,13 @@ test("F1: a zero-width joiner outside an emoji sequence is stripped", async () =
 });
 
 test("F2: a <placeholder> anywhere in the sentence counts as missing", async () => {
-  const { parseChangelogLine } = await load();
+  const { parseChangelogLine, evaluatePr, formatCheck } = await load();
   const got = parseChangelogLine("Changelog: Fixed the <page name> layout.");
   assert.equal(got.status, "missing");
   assert.ok(got.warnings.some((w) => /placeholder/i.test(w)), got.warnings.join("|"));
   assert.equal(parseChangelogLine("Changelog: Fixed <this> and more").status, "missing");
   assert.equal(parseChangelogLine("Changelog: Two is less than three, 2 < 3 and 4 > 3.").status, "text");
+  assert.equal(formatCheck(evaluatePr(pr(1, { title: "fix: x", body: "Changelog: Fixed the <page name> layout." }))).failing, true);
 });
 
 test("F3: nested or mixed fence delimiters do not close a fence early", async () => {
@@ -632,5 +675,232 @@ test("the committed backfill file is well formed and ends before the live start 
     assert.equal(parsed.status, "text", `#${e.number}`);
     assert.equal(parsed.text, e.text, `#${e.number} text changes when parsed`);
     assert.deepEqual(parsed.warnings, [], `#${e.number}`);
+  }
+});
+
+// --- CLI: local preview and PR check -----------------------------------------
+
+function cli(args, env = {}) {
+  return spawnSync(process.execPath, [SCRIPT, ...args], {
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, ...env },
+  });
+}
+const tmp = () => mkdtempSync(join(tmpdir(), "fork-changelog-"));
+
+test("preview: --fixture and --out write the known entries with no credentials", () => {
+  const out = join(tmp(), "preview.json");
+  const fixture = new URL("./fixtures/fork-changelog-preview.json", import.meta.url).pathname;
+  const res = cli(["--fixture", fixture, "--out", out]);
+  assert.equal(res.status, 0, res.stderr);
+  const written = JSON.parse(readFileSync(out, "utf8"));
+  assert.equal(written.entries.length, 4);
+  assert.equal(written.entries.find((e) => e.id === "fork-pr-1").text, "Issue lists now open instantly in large workspaces.");
+});
+
+test("preview: a bad fixture exits non-zero and leaves no output file", () => {
+  const dir = tmp();
+  const bad = join(dir, "bad.json");
+  writeFileSync(bad, "{not json");
+  const out = join(dir, "out.json");
+  const res = cli(["--fixture", bad, "--out", out]);
+  assert.notEqual(res.status, 0);
+  assert.equal(existsSync(out), false);
+});
+
+test("the script header documents both modes", () => {
+  const head = readFileSync(SCRIPT, "utf8").split("\n").slice(0, 30).join("\n");
+  assert.match(head, /--fixture/);
+  assert.match(head, /--out/);
+  assert.match(head, /--event/);
+});
+
+
+test("preview: --backfill adds the backfill entries to the fixture entries", () => {
+  const out = join(tmp(), "preview.json");
+  const fixture = new URL("./fixtures/fork-changelog-preview.json", import.meta.url).pathname;
+  const backfill = new URL("./fork-changelog-backfill.json", import.meta.url).pathname;
+  const res = cli(["--fixture", fixture, "--out", out, "--backfill", backfill]);
+  assert.equal(res.status, 0, res.stderr);
+  const { entries } = JSON.parse(readFileSync(out, "utf8"));
+  assert.equal(entries.length, JSON.parse(readFileSync(backfill, "utf8")).entries.length + 4);
+  assert.equal(entries.find((e) => e.number === 1).text, "Issue lists now open instantly in large workspaces.");
+});
+
+function checkEvent(prOver, state = "open") {
+  const dir = tmp();
+  const event = join(dir, "event.json");
+  const summary = join(dir, "summary.md");
+  writeFileSync(
+    event,
+    JSON.stringify({
+      pull_request: {
+        number: 5,
+        state,
+        title: prOver.title,
+        body: prOver.body,
+        head: { ref: prOver.headRef ?? "agent/x/5" },
+      },
+    }),
+  );
+  writeFileSync(summary, "");
+  const res = cli(["--event", event], { GITHUB_STEP_SUMMARY: summary });
+  return { res, summary: readFileSync(summary, "utf8") };
+}
+
+test("PR check: writes the Entry line to the job summary and passes", () => {
+  const { res, summary } = checkEvent({ title: "fix(a): b", body: "Changelog: It works." });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(summary, /Entry: \[Bug Fixes\] "It works\."/);
+});
+
+test("PR check: a feat PR without a line writes Hidden and fails", () => {
+  const { res, summary } = checkEvent({ title: "feat(a): b", body: "nothing" });
+  assert.equal(res.status, 1);
+  assert.match(summary, /Hidden: missing — add "Changelog: <sentence>" to publish/);
+});
+
+test("the Changelog error says an edit does not re-run the check, and an over-limit line shows its length", () => {
+  const rerun = /Editing the description does not re-run this check; push a commit or mark the PR ready for review\./;
+  const missing = checkEvent({ title: "feat(a): b", body: "nothing" });
+  assert.equal(missing.res.status, 1);
+  assert.match(missing.res.stdout, /::error::This PR has no valid Changelog line/);
+  assert.match(missing.res.stdout, rerun);
+
+  const long = checkEvent({ title: "fix(a): b", body: `Changelog: ${"z".repeat(150)}` });
+  assert.equal(long.res.status, 1);
+  assert.match(long.res.stdout, /::error::[^\n]*150 characters[^\n]*140/);
+  assert.match(long.res.stdout, rerun);
+
+  // the measured length counts code points, as the 140 cap does
+  const emoji = checkEvent({ title: "docs: b", body: `Changelog: ${"\u{1F600}".repeat(145)}` });
+  assert.match(emoji.res.stdout, /::error::[^\n]*145 characters/);
+
+  // a passing line prints no error
+  const ok = checkEvent({ title: "fix(a): b", body: "Changelog: It works." });
+  assert.equal(ok.res.status, 0);
+  assert.doesNotMatch(ok.res.stdout, /::error::/);
+});
+
+test("PR check: an over-limit line fails with an annotation, a closed PR is skipped, a sync head passes", () => {
+  const warn = checkEvent({ title: "fix(a): b", body: `Changelog: ${"y".repeat(200)}` });
+  assert.equal(warn.res.status, 1);
+  assert.match(warn.res.stdout, /::warning::.*over 140/);
+  assert.match(warn.res.stdout, /::error::/);
+
+  const closed = checkEvent({ title: "feat(a): b", body: "" }, "closed");
+  assert.equal(closed.res.status, 0);
+  assert.equal(closed.summary.includes("Hidden"), false);
+
+  const sync = checkEvent({ title: "feat: merge upstream", body: null, headRef: "upstream-sync/1" });
+  assert.equal(sync.res.status, 0);
+  assert.match(sync.summary, /Hidden: upstream-sync/);
+});
+
+test("PR check job (pr-guards): GitHub-hosted, no secrets, skips closed PRs, trusted checkout", () => {
+  const raw = readFileSync(new URL("../.github/workflows/pr-guards.yml", import.meta.url), "utf8");
+  const wf = raw.replace(/^\s*#.*$/gm, "");
+  const job = wf.slice(wf.indexOf("\n  changelog-line:"));
+  assert.match(wf, /^permissions: \{\}$/m);
+  assert.match(job, /runs-on: \$\{\{ vars\.RUNNER_PR_CHANGELOG_CHECK \|\| 'ubuntu-24\.04' \}\}/);
+  assert.doesNotMatch(wf, /self-hosted/);
+  assert.deepEqual(wf.match(/secrets\.\w+/g), ["secrets.GITHUB_TOKEN"], "only the read-only workflow token");
+  assert.match(job, /pull-requests: read/);
+  assert.match(job, /GH_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
+  assert.match(job, /pulls\/\$\{?PR_NUMBER\}?\/files/);
+  assert.match(job, /fork-changelog\.mjs --event "\$GITHUB_EVENT_PATH" --files/);
+  for (const type of ["opened", "synchronize", "reopened"]) assert.match(wf, new RegExp(type));
+  assert.doesNotMatch(wf, /types: \[[^\]]*edited/); // a body edit does not re-run the check
+  assert.match(wf, /pull_request_target:/);
+  assert.match(job, /ref: \$\{\{ github\.workflow_sha \}\}/);
+  assert.match(job, /state != 'closed'/);
+  assert.match(job, /fork-changelog\.mjs --event/);
+});
+
+// --- `Changelog: none` on a user-facing feat/fix/perf PR fails ------------------
+
+const NONE_WARNING = /could not read the changed files/i;
+
+function noneCheck(title, files) {
+  const dir = tmp();
+  const event = join(dir, "event.json");
+  writeFileSync(
+    event,
+    JSON.stringify({ pull_request: { number: 5, state: "open", title, body: "Changelog: none", head: { ref: "agent/x/5" } } }),
+  );
+  const args = ["--event", event];
+  if (files !== undefined) {
+    const list = join(dir, "files.txt");
+    writeFileSync(list, files.map((f) => `${f}\n`).join(""));
+    args.push("--files", list);
+  }
+  return cli(args, {});
+}
+
+test("none rule: a fix PR with none that touches packages/views fails and names the rule and the file", () => {
+  const res = noneCheck("fix(settings): b", ["packages/views/settings/a.tsx", "scripts/x.mjs"]);
+  assert.equal(res.status, 1);
+  assert.match(res.stdout, /::error::This `fix` PR changes user-facing code\. Write one sentence a user understands in `Changelog:`, or use a non-user-facing type \(for example `ci`, `test`, `chore`\)\./);
+  assert.match(res.stdout, /packages\/views\/settings\/a\.tsx/);
+  assert.doesNotMatch(res.stdout, /scripts\/x\.mjs/, "internal-only files are not listed");
+});
+
+test("none rule: a feat PR with none that touches only internal paths passes", () => {
+  const res = noneCheck("feat(ci): b", [".github/workflows/a.yml", "a/b.test.ts", "README.md", "docs/x.mdx".replace(".mdx", ".md"), "server/x_test.go", "e2e/a.ts", "pkg/__tests__/a.ts", "scripts/a.mjs", "fixtures/a.json", "a/b.spec.tsx"]);
+  assert.equal(res.status, 0, res.stdout);
+});
+
+test("none rule: a ci or chore PR with none passes even with user-facing files", () => {
+  for (const type of ["ci", "chore", "test", "docs", "refactor"]) {
+    assert.equal(noneCheck(`${type}: b`, ["packages/views/a.tsx"]).status, 0, type);
+  }
+});
+
+test("none rule: an unreadable file list warns and passes", () => {
+  for (const files of [undefined]) {
+    const res = noneCheck("fix: b", files);
+    assert.equal(res.status, 0);
+    assert.match(res.stdout, NONE_WARNING);
+  }
+  const dir = tmp();
+  const event = join(dir, "event.json");
+  writeFileSync(event, JSON.stringify({ pull_request: { number: 5, state: "open", title: "fix: b", body: "Changelog: none", head: { ref: "h" } } }));
+  const res = cli(["--event", event, "--files", join(dir, "missing.txt")], {});
+  assert.equal(res.status, 0);
+  assert.match(res.stdout, /::warning::.*could not read the changed files/i);
+});
+
+test("none rule: the failure message lists at most 5 user-facing files", () => {
+  const files = Array.from({ length: 8 }, (_, i) => `apps/web/f${i}.tsx`);
+  const res = noneCheck("perf: b", files);
+  assert.equal(res.status, 1);
+  const listed = res.stdout.match(/apps\/web\/f\d\.tsx/g) ?? [];
+  assert.equal(new Set(listed).size, 5);
+  assert.match(res.stdout, /and 3 more/);
+});
+
+test("none rule: a file name with CR or LF cannot forge workflow annotations", () => {
+  const res = noneCheck("fix: b", ["packages/views/a\r::error::forged.tsx", "packages/views/b\n::warning::forged2.tsx"]);
+  assert.equal(res.status, 1);
+  assert.doesNotMatch(res.stdout, /\r/, "no raw CR in the output");
+  const commands = res.stdout.split("\n").filter((line) => line.startsWith("::"));
+  assert.equal(commands.length, 1, `only the real error command: ${JSON.stringify(commands)}`);
+  assert.match(commands[0], /^::error::/);
+  assert.match(commands[0], /%0D::error::forged\.tsx/);
+});
+
+test("none rule: a real sentence on a user-facing PR still passes and the files are not required", () => {
+  const dir = tmp();
+  const event = join(dir, "event.json");
+  writeFileSync(event, JSON.stringify({ pull_request: { number: 5, state: "open", title: "fix: b", body: "Changelog: It works.", head: { ref: "h" } } }));
+  const res = cli(["--event", event], {});
+  assert.equal(res.status, 0);
+  assert.doesNotMatch(res.stdout, NONE_WARNING);
+});
+
+test("none rule: template and AGENTS.md say none is only for internal-only changes", () => {
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  for (const text of [read(".github/PULL_REQUEST_TEMPLATE.md"), read("AGENTS.md")]) {
+    assert.match(text, /`?Changelog: none`? is only for internal-only changes/i);
   }
 });
