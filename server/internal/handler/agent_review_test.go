@@ -32,6 +32,14 @@ const (
 
 type postedReviewStatus struct{ SHA, State, Context, Description string }
 
+// AgentReviewPassResponse is the PASS endpoint's reply.
+type AgentReviewPassResponse struct {
+	ReviewerLab string `json:"reviewer_lab"`
+	State       string `json:"state"`
+	Description string `json:"description"`
+	Posted      bool   `json:"posted"`
+}
+
 // fakeReviewGitHub serves one PR, its files and commits, and records statuses.
 type fakeReviewGitHub struct {
 	mu          sync.Mutex

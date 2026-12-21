@@ -612,6 +612,9 @@ func (h *Handler) UnlinkIssuePullRequest(w http.ResponseWriter, r *http.Request)
 	}
 	if rows > 0 {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_unlinked", pr.activityDetails())
+		if row, err := h.Queries.GetGitHubPullRequestByID(r.Context(), pr.ID); err == nil && pr.github {
+			h.evaluateAgentReview(r.Context(), row, row.HeadSha) // clears an agent-review success
+		}
 		// Removing the last unmerged PR can leave only merged ones behind.
 		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
 	}

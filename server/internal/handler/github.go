@@ -1701,8 +1701,7 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	for _, inst := range insts {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
 	}
-	// A PR with an agent-review PASS gets a new status whenever head, base or labels change.
-	if agentReviewRecheck(&p) {
+	if slices.Contains([]string{"synchronize", "labeled", "unlabeled", "reopened", "edited"}, p.Action) {
 		for _, inst := range insts {
 			pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: inst.WorkspaceID,
 				RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: p.PullRequest.Number})
