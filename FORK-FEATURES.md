@@ -163,6 +163,7 @@ merging or deployment.
 - **Reproduce:** Request `GET /api/daemon/releases/manifest` with a daemon token. Without the patch it returns 404. `TestManifestListsPinnedVersionTargetsURLAndSHA256` and `TestAssetIsServedOnlyWhenItsSHA256Matches` in `server/internal/daemonmirror` fail without the patch. With `MULTICA_DAEMON_UPDATE_SOURCE=server`, `TestTryAutoUpdate_ServerSourceFollowsTheMirrorManifest` and `TestUpdateViaMirrorRefusesAChecksumMismatch` fail without the patch.
 - **Retire when:** Upstream serves pinned daemon builds with digests from its own server, or its updater accepts a configurable release source with the same SHA-256 refusal.
 - **Rollback:** Revert the PR. Both endpoints return 404 again and daemons keep their current update source. Unset `MULTICA_DAEMON_RELEASE_MIRROR_DIR`, `MULTICA_DAEMON_RELEASE_SOURCE` and each daemon's `MULTICA_DAEMON_UPDATE_SOURCE`. No schema change.
+- **Status view:** `GET /api/runtimes/mirror` returns the pin for workspace members. The Runtimes page compares each mirror-mode machine with it, and Settings shows a read-only mirror card. `TestSummaryShowsThePinWithoutAssetDetails` and `TestRegisterReportsTheUpdateSource` fail without the patch. Reverting it restores the Update button on those machines.
 
 ### S15 · Read-only Eco, Balanced and Deep comparison for one agent
 

@@ -31,6 +31,7 @@ import type {
 } from "../types/doc";
 import type { ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
+import { DaemonMirrorSummarySchema, type DaemonMirrorSummary } from "../runtimes/mirror";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup, SystemWakeup, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
 import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
@@ -3412,6 +3413,12 @@ export class ApiClient {
       { rate_limits: null },
       { endpoint: "GET /api/runtimes/:id/rate-limits" },
     );
+  }
+
+  async getDaemonMirror(): Promise<DaemonMirrorSummary> {
+    const raw = await this.fetch<unknown>("/api/runtimes/mirror");
+    const opts = { endpoint: "GET /api/runtimes/mirror" };
+    return parseWithFallback(raw, DaemonMirrorSummarySchema, { state: "unavailable" }, opts);
   }
 
   async listRuntimeRateLimits(): Promise<WorkspaceRuntimeRateLimitsResponse> {

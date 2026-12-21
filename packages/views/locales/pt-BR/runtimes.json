@@ -688,5 +688,28 @@
     "group_shared": "Compartilhados no espaço",
     "empty_my_online": "Nenhum ambiente pessoal online",
     "manage_runtimes": "Gerenciar ambientes"
+  },
+  "mirror": {
+    "title": "Espelho do daemon",
+    "installed": "Instalada",
+    "last_report": "Último relatório",
+    "server_pin": "Versão fixada no servidor",
+    "source": "Origem",
+    "targets": "Plataformas compatíveis",
+    "status": {
+      "up_to_date": "Atualizada",
+      "stale": "Desatualizada",
+      "ahead": "À frente da versão fixada",
+      "unknown": "Desconhecida",
+      "offline": "Offline"
+    },
+    "state": {
+      "serving": "Ativo",
+      "not_configured": "Não configurado",
+      "unavailable": "Indisponível"
+    },
+    "stale_hint": "A build instalada é mais antiga que a versão fixada no servidor. Esta tela só mostra o status da versão.",
+    "unavailable_hint": "Nenhuma versão pode ser confirmada. Verifique novamente ou fale com quem opera o servidor.",
+    "check_again": "Verificar novamente"
   }
 }

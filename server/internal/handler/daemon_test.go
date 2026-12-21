@@ -853,6 +853,44 @@ func TestDaemonRegister_RecordsRuntimeProfileRegistrationFailure(t *testing.T) {
 	}
 }
 
+// RC-231: the runtime row records where the daemon updates from, so the web
+// UI compares only mirror-mode machines with the server pin. Unknown values
+// are dropped rather than stored.
+func TestDaemonRegister_RecordsReportedUpdateSource(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	for raw, want := range map[string]any{"server": "server", "release": "release", "github": nil} {
+		t.Run(raw, func(t *testing.T) {
+			daemonID := "test-daemon-update-source-" + raw
+			req := newDaemonTokenRequest("POST", "/api/daemon/register", map[string]any{
+				"workspace_id":  testWorkspaceID,
+				"daemon_id":     daemonID,
+				"device_name":   "test-device",
+				"update_source": raw,
+				"runtimes": []map[string]any{
+					{"name": "test-runtime", "type": "claude", "version": "1.0.0", "status": "online"},
+				},
+			}, testWorkspaceID, daemonID)
+			testutil.Call(t, testHandler.DaemonRegister, req).Want(http.StatusOK)
+			t.Cleanup(func() {
+				testPool.Exec(context.Background(), `DELETE FROM agent_runtime WHERE daemon_id = $1`, daemonID)
+			})
+
+			var metadata []byte
+			dbfx.QueryRow(t, `SELECT metadata FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`,
+				testWorkspaceID, daemonID).Scan(&metadata)
+			var meta map[string]any
+			if err := json.Unmarshal(metadata, &meta); err != nil {
+				t.Fatalf("unmarshal metadata: %v", err)
+			}
+			if meta["update_source"] != want {
+				t.Fatalf("update_source = %#v, want %#v", meta["update_source"], want)
+			}
+		})
+	}
+}
+
 func TestDaemonRegister_WithDaemonToken_WorkspaceMismatch(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")

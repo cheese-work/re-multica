@@ -671,5 +671,28 @@
     "group_shared": "工作區共享",
     "empty_my_online": "目前沒有線上的個人執行環境",
     "manage_runtimes": "管理執行環境"
+  },
+  "mirror": {
+    "title": "守護程序鏡像",
+    "installed": "已安裝",
+    "last_report": "最近回報",
+    "server_pin": "伺服器固定版本",
+    "source": "來源",
+    "targets": "支援的平台",
+    "status": {
+      "up_to_date": "最新",
+      "stale": "過舊",
+      "ahead": "高於固定版本",
+      "unknown": "未知",
+      "offline": "離線"
+    },
+    "state": {
+      "serving": "提供中",
+      "not_configured": "未設定",
+      "unavailable": "無法使用"
+    },
+    "stale_hint": "已安裝的版本早於伺服器固定版本。此處僅顯示版本狀態。",
+    "unavailable_hint": "無法確認版本。請重新檢查或聯絡伺服器管理員。",
+    "check_again": "重新檢查"
   }
 }

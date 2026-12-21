@@ -688,5 +688,28 @@
     "group_shared": "Shared with workspace",
     "empty_my_online": "No online personal runtimes",
     "manage_runtimes": "Manage runtimes"
+  },
+  "mirror": {
+    "title": "Daemon mirror",
+    "installed": "Installed",
+    "last_report": "Last report",
+    "server_pin": "Server pin",
+    "source": "Source",
+    "targets": "Supported targets",
+    "status": {
+      "up_to_date": "Up to date",
+      "stale": "Stale",
+      "ahead": "Ahead of pin",
+      "unknown": "Unknown",
+      "offline": "Offline"
+    },
+    "state": {
+      "serving": "Serving",
+      "not_configured": "Not configured",
+      "unavailable": "Unavailable"
+    },
+    "stale_hint": "The installed build is older than the server pin. This view only reports version status.",
+    "unavailable_hint": "No version can be confirmed. Check again or contact the server operator.",
+    "check_again": "Check again"
   }
 }
