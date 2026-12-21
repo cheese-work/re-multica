@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/runpreset"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -29,8 +30,10 @@ var (
 
 // RunPresetRequest binds one queued issue task. Markers and Evidence must come
 // from trusted classification and outcomes. Canary needs a workspace owner or
-// admin. Supports is the runtime catalog check; nil supports nothing.
+// admin. Supports is the runtime catalog check; nil supports nothing. Secrets
+// opens sealed launch arguments; without it they cannot be checked.
 type RunPresetRequest struct {
+	Secrets          *agentsecret.Codec
 	TaskID, Selector pgtype.UUID
 	ExpectedPolicy   string
 	Markers          []string
@@ -60,6 +63,13 @@ func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, no
 		return none, err
 	} else if d.Revision != r.ExpectedPolicy {
 		return none, ErrRunPresetStale
+	}
+	var args []string
+	raw, err := r.Secrets.Read(agentsecret.FieldAgentCustomArgs, agent.WorkspaceID, agent.CustomArgs, agent.CustomArgsSealed)
+	if err != nil || len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
+		return none, fmt.Errorf("%w: launch_args_unreadable", runpreset.ErrLaunch)
+	} else if _, _, err := d.CheckLaunch(args); err != nil {
+		return none, err
 	}
 	m, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: r.Selector, WorkspaceID: agent.WorkspaceID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

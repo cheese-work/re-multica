@@ -172,7 +172,7 @@ merging or deployment.
 
 - **Gap:** The base can only change an agent's model for every later run. It cannot record, before claim, which approved tier one task should use, the work class and quality cohort that justified it, or when that choice lapses, so a cheaper tier cannot be scoped to one task.
 - **Reproduce:** At the pin there is no `agent_task_run_preset` table. `server/internal/runpreset/reserve_test.go` and `server/internal/service/run_preset_reservation_test.go` fail to build without the patch.
-- **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the classification, canary, duplicate, stale-policy, reassignment, expiry, cancellation and rerun fixtures pass on it without this table.
+- **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the classification, launch-ceiling, canary, duplicate, stale-policy, reassignment, expiry, cancellation and rerun fixtures pass on it without this table.
 - **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migration 864 down, which drops the table. No claim or launch path reads it, so no task runs differently.
 
 ## Classified, not carried

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,12 +13,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/runpreset"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 const runPresetPolicyJSON = `{
-  "revision": "p1", "runtime_id": %q,
+  "revision": "p1", "runtime_id": %q, "sandbox_max": "workspace-write", "auto_compact_limit_max": 200000,
   "servers": {"a": "read"}, "required": ["a"], "base": [{"id": "a", "mode": "read"}],
   "tiers": {
     "eco": {"revision": "eco-v1", "model": "small", "effort": "low", "servers": {}},
@@ -51,7 +53,7 @@ func newRunPresetFixture(t *testing.T, conn db.DBTX) *runPresetFixture {
 		VALUES ($1, 'rt', 'local', 'claude', 'online', $2) RETURNING id`, &f.runtime, f.workspace, f.owner)
 	var agentID pgtype.UUID
 	f.scan(t, `INSERT INTO agent (workspace_id, name, runtime_mode, runtime_id, owner_id, custom_args)
-		VALUES ($1, 'dev', 'local', $2, $3, '["--sandbox","workspace-write"]') RETURNING id`, &agentID, f.workspace, f.runtime, f.owner)
+		VALUES ($1, 'dev', 'local', $2, $3, '["--sandbox","workspace-write","-c","model_auto_compact_token_limit=200000"]') RETURNING id`, &agentID, f.workspace, f.runtime, f.owner)
 	var err error
 	if f.agent, err = f.q.GetAgent(ctx, agentID); err != nil {
 		t.Fatal(err)
@@ -154,6 +156,64 @@ func TestReserveRunPresetBindsOneTaskWithoutTouchingTheAgent(t *testing.T) {
 	}
 	if _, state, err := RunPresetState(t.Context(), f.q, f.task(t), f.now); !errors.Is(err, pgx.ErrNoRows) || state != "" {
 		t.Fatalf("unreserved task: %q, %v", state, err)
+	}
+}
+
+func TestReserveRunPresetRefusesLaunchSettingsOutsideTheCeilingBeforeWriting(t *testing.T) {
+	f := rolledBack(t)
+	for args, reason := range map[string]string{
+		`["--sandbox","danger-full-access","-c","model_auto_compact_token_limit=200000"]`:                       "sandbox_above_ceiling",
+		`["-c","model_auto_compact_token_limit=200000"]`:                                                        "sandbox_above_ceiling",
+		`["--sandbox","workspace-write","-c","sandbox_mode=read-only","-c","model_auto_compact_token_limit=1"]`: "conflicting_control",
+		`["--sandbox","workspace-write","-c","model_auto_compact_token_limit=200001"]`:                          "compact_limit_above_cap",
+		`["--sandbox","workspace-write"]`:                                                                       "compact_limit_unset",
+		`["--profile","wide","-c","model_auto_compact_token_limit=1"]`:                                          "uncomparable_control",
+	} {
+		f.exec(t, `UPDATE agent SET custom_args = $2 WHERE id = $1`, f.agent.ID, args)
+		task := f.task(t)
+		if _, err := ReserveRunPreset(t.Context(), f.q, f.request(task, "triage"), f.now); !errors.Is(err, runpreset.ErrLaunch) || !strings.HasSuffix(err.Error(), reason) {
+			t.Errorf("%s: %v, want %s", args, err, reason)
+		}
+		if _, err := f.q.GetAgentTaskRunPreset(t.Context(), task); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("%s: a refused reservation wrote a row: %v", args, err)
+		}
+	}
+	// Arguments sealed without a readable key cannot be checked.
+	f.exec(t, `UPDATE agent SET custom_args = '[]', custom_args_sealed = '\x00' WHERE id = $1`, f.agent.ID)
+	if _, err := ReserveRunPreset(t.Context(), f.q, f.request(f.task(t), "triage"), f.now); !errors.Is(err, runpreset.ErrLaunch) || !strings.HasSuffix(err.Error(), "launch_args_unreadable") {
+		t.Fatalf("unreadable sealed args: %v", err)
+	}
+	// The same check reads arguments sealed with a configured key.
+	codec, err := agentsecret.NewStaticCodec(map[uint32][]byte{1: make([]byte, 32)}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := codec.Seal(agentsecret.FieldAgentCustomArgs, f.workspace, []byte(`["--sandbox","danger-full-access"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE agent SET custom_args_sealed = $2 WHERE id = $1`, f.agent.ID, sealed)
+	r := f.request(f.task(t), "triage")
+	r.Secrets = codec
+	if _, err := ReserveRunPreset(t.Context(), f.q, r, f.now); !errors.Is(err, runpreset.ErrLaunch) || !strings.HasSuffix(err.Error(), "sandbox_above_ceiling") {
+		t.Fatalf("sealed full-access args: %v", err)
+	}
+	if sealed, err = codec.Seal(agentsecret.FieldAgentCustomArgs, f.workspace, []byte(`["--sandbox","workspace-write","-c","model_auto_compact_token_limit=200000"]`)); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE agent SET custom_args_sealed = $2 WHERE id = $1`, f.agent.ID, sealed)
+	r.TaskID = f.task(t)
+	if _, err := ReserveRunPreset(t.Context(), f.q, r, f.now); err != nil {
+		t.Fatalf("sealed args at the cap: %v", err)
+	}
+	// An authorized workspace-write configuration at the cap reserves once.
+	f.exec(t, `UPDATE agent SET custom_args_sealed = NULL, custom_args = '["-c","sandbox_mode=workspace-write","--config=model_auto_compact_token_limit=200000"]' WHERE id = $1`, f.agent.ID)
+	task := f.task(t)
+	if got, err := ReserveRunPreset(t.Context(), f.q, f.request(task, "triage"), f.now); err != nil || got.Tier != "balanced" {
+		t.Fatalf("at the cap: %+v, %v", got, err)
+	}
+	if _, err := ReserveRunPreset(t.Context(), f.q, f.request(task, "triage"), f.now); !errors.Is(err, ErrRunPresetReserved) {
+		t.Fatalf("second reservation at the cap: %v", err)
 	}
 }
 
