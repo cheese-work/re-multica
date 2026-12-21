@@ -1,0 +1,169 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/runpreset"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+var (
+	ErrRunPresetDisabled   = errors.New("run preset reservations are not enabled for this agent")
+	ErrRunPresetTask       = errors.New("task cannot reserve a run preset")
+	ErrRunPresetSelector   = errors.New("selector may not reserve a run preset for this agent")
+	ErrRunPresetStale      = errors.New("run preset policy changed since it was previewed")
+	ErrRunPresetReserved   = errors.New("task already has a run preset")
+	ErrRunPresetCanaryUsed = errors.New("eco canary already used for this cohort")
+)
+
+// RunPresetRequest binds one queued issue task. Markers and Evidence must come
+// from trusted classification and outcomes. Canary needs a workspace owner or
+// admin. Supports is the runtime catalog check; nil supports nothing.
+type RunPresetRequest struct {
+	TaskID, Selector pgtype.UUID
+	ExpectedPolicy   string
+	Markers          []string
+	Evidence         *runpreset.Evidence
+	Canary           bool
+	Supports         func(model, effort string) string
+	ExpiresAt        time.Time
+}
+
+// ReserveRunPreset locks the task and writes one immutable reservation in q's
+// transaction. It needs the workspace opt-in `run_preset_reservations` and the
+// agent's policy under `run_presets`. Claim does not read it yet.
+func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, now time.Time) (none db.AgentTaskRunPreset, err error) {
+	s, err := q.LockAgentTaskForRunPreset(ctx, r.TaskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return none, ErrRunPresetTask
+	} else if err != nil {
+		return none, fmt.Errorf("lock task: %w", err)
+	}
+	task, agent := s.AgentTaskQueue, s.Agent
+	if task.Status != "queued" || task.RuntimeID != agent.RuntimeID || !r.ExpiresAt.After(now) || agent.ArchivedAt.Valid ||
+		lapsed(ctx, q, s) != "" {
+		return none, ErrRunPresetTask
+	}
+	d, err := runPresetPolicy(ctx, q, agent)
+	if err != nil {
+		return none, err
+	} else if d.Revision != r.ExpectedPolicy {
+		return none, ErrRunPresetStale
+	}
+	m, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: r.Selector, WorkspaceID: agent.WorkspaceID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return none, fmt.Errorf("get selector: %w", err)
+	}
+	admin := err == nil && (m.Role == "owner" || m.Role == "admin")
+	if err != nil || !admin && r.Selector != agent.OwnerID {
+		return none, ErrRunPresetSelector
+	}
+	b, err := runpreset.Bind(d, uuidString(agent.WorkspaceID), uuidString(agent.ID), uuidString(agent.RuntimeID), r.Markers, r.Evidence, r.Canary && admin, r.Supports)
+	if err != nil {
+		return none, err
+	}
+	servers, _ := json.Marshal(b.Option.Servers)
+	limits, _ := json.Marshal(b.Option.Limits)
+	c := b.Cohort
+	canary := pgtype.Text{String: strings.Join([]string{c.Workspace, c.Agent, c.Runtime, string(c.Work), c.Policy, c.Revision}, "|"), Valid: b.Canary}
+	row, err := q.CreateAgentTaskRunPreset(ctx, db.CreateAgentTaskRunPresetParams{
+		TaskID: task.ID, WorkspaceID: agent.WorkspaceID, AgentID: agent.ID, IssueID: s.Issue.ID, RuntimeID: agent.RuntimeID,
+		Work: string(c.Work), Tier: string(b.Option.Tier), Reason: b.Reason, PolicyRevision: d.Revision,
+		PresetRevision: c.Revision, Model: b.Option.Model, Effort: b.Option.Effort, Servers: servers, Limits: limits,
+		LaunchDigest: launchDigest(agent), CanaryCohort: canary, SelectedBy: r.Selector,
+		ExpiresAt: pgtype.Timestamptz{Time: r.ExpiresAt, Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.GetAgentTaskRunPreset(ctx, task.ID); err == nil {
+			return none, ErrRunPresetReserved
+		}
+		return none, ErrRunPresetCanaryUsed
+	}
+	return row, err
+}
+
+// RunPresetState reports "active" while a task's reservation holds, or why it
+// lapsed; pgx.ErrNoRows without one. It locks the task like ReserveRunPreset.
+func RunPresetState(ctx context.Context, q *db.Queries, taskID pgtype.UUID, now time.Time) (db.AgentTaskRunPreset, string, error) {
+	row, err := q.GetAgentTaskRunPreset(ctx, taskID)
+	if err != nil {
+		return row, "", err
+	}
+	s, err := q.LockAgentTaskForRunPreset(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return row, "task_deleted", nil
+	} else if err != nil {
+		return row, "", err
+	}
+	task, why := s.AgentTaskQueue, lapsed(ctx, q, s)
+	d, err := runPresetPolicy(ctx, q, s.Agent)
+	switch {
+	case err != nil && !errors.Is(err, ErrRunPresetDisabled) && !errors.Is(err, runpreset.ErrPolicy):
+		return row, "", err
+	case task.Status == "cancelled":
+		why = "cancelled"
+	case task.Status != "queued":
+		why = "task_" + task.Status
+	case !now.Before(row.ExpiresAt.Time):
+		why = "expired"
+	case task.AgentID != row.AgentID || task.RuntimeID != row.RuntimeID:
+		why = "reassigned"
+	case why != "":
+	case errors.Is(err, ErrRunPresetDisabled):
+		why = "disabled"
+	case err != nil || d.Revision != row.PolicyRevision:
+		why = "policy_changed"
+	case launchDigest(s.Agent) != row.LaunchDigest:
+		why = "launch_changed"
+	default:
+		why = "active"
+	}
+	return row, why, nil
+}
+
+func lapsed(ctx context.Context, q *db.Queries, s db.LockAgentTaskForRunPresetRow) string {
+	if s.Issue.AssigneeType.String != "agent" || s.Issue.AssigneeID != s.Agent.ID {
+		return "reassigned"
+	} else if issuestatus.IsTerminal(ctx, q, s.Issue.WorkspaceID, s.Issue.Status) {
+		return "issue_closed"
+	}
+	return ""
+}
+
+func runPresetPolicy(ctx context.Context, q *db.Queries, agent db.Agent) (runpreset.Document, error) {
+	ws, err := q.GetWorkspace(ctx, agent.WorkspaceID)
+	if err != nil {
+		return runpreset.Document{}, fmt.Errorf("get workspace: %w", err)
+	}
+	var s struct {
+		Enabled    bool                       `json:"run_preset_reservations"`
+		RunPresets map[string]json.RawMessage `json:"run_presets"`
+	}
+	_ = json.Unmarshal(ws.Settings, &s)
+	raw, ok := s.RunPresets[uuidString(agent.ID)]
+	if !s.Enabled || !ok {
+		return runpreset.Document{}, ErrRunPresetDisabled
+	}
+	return runpreset.DecodeDocument(raw)
+}
+
+// launchDigest pins the stored launch arguments and runtime configuration,
+// which carry the sandbox and compact limits. Any edit, even a reseal, lapses.
+func launchDigest(a db.Agent) string {
+	h := sha256.New()
+	for _, part := range [][]byte{a.RuntimeID.Bytes[:], a.CustomArgs, a.CustomArgsSealed, a.RuntimeConfig} {
+		fmt.Fprintf(h, "%d:%s", len(part), part)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

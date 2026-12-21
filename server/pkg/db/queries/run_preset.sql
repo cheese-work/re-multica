@@ -1,0 +1,25 @@
+-- name: LockAgentTaskForRunPreset :one
+-- NO KEY UPDATE on the task alone serializes with claim's status update.
+SELECT sqlc.embed(q), sqlc.embed(a), sqlc.embed(i)
+FROM agent_task_queue q
+JOIN agent a ON a.id = q.agent_id
+JOIN issue i ON i.id = q.issue_id AND i.workspace_id = a.workspace_id
+WHERE q.id = $1 AND q.chat_session_id IS NULL
+FOR NO KEY UPDATE OF q;
+
+-- name: CreateAgentTaskRunPreset :one
+-- No row on a task or canary conflict, leaving the transaction usable.
+INSERT INTO agent_task_run_preset (
+    task_id, workspace_id, agent_id, issue_id, runtime_id, work, tier, reason,
+    policy_revision, preset_revision, model, effort, servers, limits,
+    launch_digest, canary_cohort, selected_by, expires_at
+) VALUES (
+    @task_id, @workspace_id, @agent_id, @issue_id, @runtime_id, @work, @tier, @reason,
+    @policy_revision, @preset_revision, @model, @effort, @servers, @limits,
+    @launch_digest, sqlc.narg('canary_cohort'), @selected_by, @expires_at
+)
+ON CONFLICT DO NOTHING
+RETURNING *;
+
+-- name: GetAgentTaskRunPreset :one
+SELECT * FROM agent_task_run_preset WHERE task_id = $1;

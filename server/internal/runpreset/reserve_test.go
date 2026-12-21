@@ -111,3 +111,14 @@ func TestBindAllowsOnlyAnAuthorizedCanaryWithoutEvidence(t *testing.T) {
 		t.Fatalf("canary on standard work: %+v, %v", got, err)
 	}
 }
+
+func TestBindFailsClosedWithoutCatalogOrValidPolicy(t *testing.T) {
+	if _, err := Bind(doc(t), "w", "a", "r", []string{"authoring"}, nil, false, nil); !errors.Is(err, ErrDenied) {
+		t.Fatalf("no catalog: %v, want ErrDenied", err)
+	}
+	d := doc(t)
+	d.Tiers["turbo"] = Offer{}
+	if _, err := bind(t, d, []string{"authoring"}, nil, false); !errors.Is(err, ErrPolicy) {
+		t.Fatalf("unknown tier: %v, want ErrPolicy", err)
+	}
+}
