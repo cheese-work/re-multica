@@ -1,0 +1,141 @@
+package handler
+
+import (
+	"net/http"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+)
+
+type strandedWaitList struct {
+	Issues []struct {
+		ID         string `json:"id"`
+		Identifier string `json:"identifier"`
+		Status     string `json:"status"`
+		IdleSince  string `json:"idle_since"`
+	} `json:"issues"`
+}
+
+func listStrandedWaits(t *testing.T, query string) strandedWaitList {
+	t.Helper()
+	var out strandedWaitList
+	testutil.Call(t, testHandler.ListStrandedWaitIssues, newRequest("GET", "/api/issues/stranded"+query, nil)).Want(http.StatusOK).JSON(&out)
+	return out
+}
+
+// RC-312: GET /api/issues/stranded lists the issues parked in a wait status
+// that nothing will wake: no open typed blocker, no wakeup that can still
+// fire, no pending run, and no activity for the idle window. It only reads.
+func TestListStrandedWaitIssues(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	agent := dbfx.Agent(t, "stranded wait agent", testRuntimeID)
+	issue := func(name, status string) string {
+		return dbfx.Issue(t, "stranded wait "+name, testutil.Cols{"status": status})
+	}
+	wakeup := func(issueID string, enabled bool, rule any) {
+		dbfx.Insert(t, "issue_wakeup", testutil.Cols{
+			"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": issueID, "agent_id": agent, "created_by": testUserID,
+			"instruction": "check", "kind": "event", "mode": "continuous",
+			"event_types": []string{"comment.created"}, "enabled": enabled, "system_rule": rule,
+		})
+	}
+	blockedBy := func(issueID, blockerID string) {
+		dbfx.InsertNoID(t, "issue_blocker", testutil.Cols{
+			"workspace_id": testWorkspaceID, "issue_id": issueID, "blocker_issue_id": blockerID,
+			"created_by_type": "member", "created_by_id": testUserID,
+		}, "issue_id = $1", issueID)
+	}
+	task := func(issueID, status string) {
+		dbfx.Task(t, agent, testutil.Cols{"issue_id": issueID, "runtime_id": testRuntimeID, "status": status})
+	}
+
+	// want maps each idle fixture to whether the report must list it.
+	want := map[string]bool{}
+	idle := func(name, status string, reported bool) string {
+		id := issue(name, status)
+		want[id] = reported
+		return id
+	}
+	idle("blocked", "blocked", true)
+	idle("pilot accept", "pilot_accept", true)
+	idle("merged", "merged", true)
+	idle("in progress", "in_progress", false)
+
+	openBlocker := idle("open blocker", "blocked", false)
+	blockedBy(openBlocker, issue("open prerequisite", "todo"))
+	doneBlocker := idle("done blocker", "blocked", true)
+	blockedBy(doneBlocker, issue("done prerequisite", "done"))
+
+	wakeup(idle("live wakeup", "blocked", false), true, nil)
+	wakeup(idle("disabled wakeup", "blocked", true), false, nil)
+	wakeup(idle("spent blockers rule", "blocked", true), true, "blockers_done")
+	parent := idle("open child", "blocked", false)
+	wakeup(parent, true, "child_done")
+	dbfx.Issue(t, "stranded wait child", testutil.Cols{"status": "todo", "parent_issue_id": parent})
+
+	task(idle("queued run", "merged", false), "queued")
+	task(idle("finished run", "merged", true), "completed")
+
+	recent := issue("recent", "blocked")
+	want[recent] = false
+
+	ids := make([]string, 0, len(want))
+	for id := range want {
+		ids = append(ids, id)
+	}
+	// Age every fixture after its edges exist, so no insert can refresh it.
+	dbfx.Exec(t, `UPDATE issue SET updated_at = now() - interval '7 hours', last_activity_at = now() - interval '7 hours'
+		WHERE id = ANY($1::uuid[]) AND id <> $2`, ids, recent)
+	dbfx.Exec(t, `UPDATE issue SET updated_at = now() - interval '1 hour', last_activity_at = now() - interval '1 hour' WHERE id = $1`, recent)
+
+	snapshot := func() string {
+		var s string
+		dbfx.QueryRow(t, `SELECT (SELECT count(*) FROM agent_task_queue WHERE issue_id = ANY($1::uuid[]))::text || '/' ||
+			(SELECT string_agg(updated_at::text || status, ',' ORDER BY id) FROM issue WHERE id = ANY($1::uuid[]))`, ids).Scan(&s)
+		return s
+	}
+	before := snapshot()
+
+	reported := func(list strandedWaitList) []string {
+		var got []string
+		for _, row := range list.Issues {
+			if _, mine := want[row.ID]; mine {
+				got = append(got, row.ID)
+				if !strings.Contains(row.Identifier, "-") || row.IdleSince == "" {
+					t.Fatalf("row %s lacks identifier or idle_since: %+v", row.ID, row)
+				}
+			}
+		}
+		sort.Strings(got)
+		return got
+	}
+	var expected []string
+	for id, ok := range want {
+		if ok {
+			expected = append(expected, id)
+		}
+	}
+	sort.Strings(expected)
+
+	if got := reported(listStrandedWaits(t, "")); strings.Join(got, ",") != strings.Join(expected, ",") {
+		t.Fatalf("default report listed\n%v\nwant\n%v", got, expected)
+	}
+	if got := reported(listStrandedWaits(t, "?status=pilot_accept")); len(got) != 1 {
+		t.Fatalf("status filter listed %d fixtures, want only pilot_accept", len(got))
+	}
+	if got := reported(listStrandedWaits(t, "?idle=8h")); len(got) != 0 {
+		t.Fatalf("an 8h window listed %d issues idle for 7h", len(got))
+	}
+	if got := reported(listStrandedWaits(t, "?idle=30m")); len(got) != len(expected)+1 {
+		t.Fatalf("a 30m window listed %d fixtures, want %d plus the recent one", len(got), len(expected))
+	}
+	testutil.Call(t, testHandler.ListStrandedWaitIssues, newRequest("GET", "/api/issues/stranded?idle=soon", nil)).Want(http.StatusBadRequest)
+
+	if after := snapshot(); after != before {
+		t.Fatalf("the report wrote: before %s, after %s", before, after)
+	}
+}
