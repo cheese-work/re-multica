@@ -59,6 +59,7 @@ merging or deployment.
 | S18 | Reserve one approved run preset for one queued issue task | planned | public | — |
 | S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 | S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
+| S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -208,6 +209,14 @@ merging or deployment.
 - **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs` and `deploy/cd/cli.Dockerfile`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
+
+### S23 · Run a workflow step on the run preset tier it names
+
+- **Gap:** A workflow step can name a handler and instructions but not the compute its run uses. Every run of an agent uses the agent's one stored model and thinking level, so a routine step and a protected step cost the same unless the workspace keeps several copies of the agent. The stored `run_presets` policy (S17) has no caller that applies a tier.
+- **Reproduce:** At the pin, `PUT /api/issue-workflows/{id}/handoffs/{status}` drops `preset`, and a claimed run of a step-bound task carries the agent's own model. `server/internal/runpreset/step_test.go`, `server/internal/issueworkflow/preset_test.go` and `TestWorkflowStepPresetPicksTheRunModel` fail without the patch.
+- **Scope:** A step that runs an agent stores `preset` (`eco`, `balanced`, `deep`). At claim, a task bound to that step gets the tier `BindWork` picks for the step's work class on the agent's own runtime, when the workspace sets `run_preset_steps`, the agent has a policy, the runtime catalog lists the model and level, and the task has no reservation. Only model and thinking level change. `multica workflow handoff set --preset` sets it.
+- **Retire when:** Upstream lets a workflow step choose a per-run model tier on the handler's own runtime, and the step, work-class and opt-in fixtures pass on it without this code.
+- **Rollback:** Set `run_preset_steps` to false; claims use the agent's own settings again. Then revert the PR. Stored `preset` fields are ignored.
 
 ## Classified, not carried
 
