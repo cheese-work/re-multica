@@ -159,7 +159,7 @@ WITH work AS (
           SELECT 1 FROM issue_status s
           WHERE s.workspace_id = blocker.workspace_id
             AND s.key = blocker.status
-            AND s.category IN ('done', 'closed')
+            AND (s.category IN ('done', 'closed') OR COALESCE(s.releases_blockers, s.key = 'merged'))
       )
       AND bt.status IN ('running', 'waiting_local_directory', 'queued', 'dispatched', 'deferred')
 ),
@@ -223,7 +223,7 @@ def AS MATERIALIZED (
                   SELECT 1 FROM issue_status s
                   WHERE s.workspace_id = blocker.workspace_id
                     AND s.key = blocker.status
-                    AND s.category IN ('done', 'closed')
+                    AND (s.category IN ('done', 'closed') OR COALESCE(s.releases_blockers, s.key = 'merged'))
               )
               AND bw.enabled
               AND bw.system_rule IS NULL
