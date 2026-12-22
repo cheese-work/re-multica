@@ -140,9 +140,6 @@ type autostartSpec struct {
 	Exe     string
 	Args    []string
 	PathEnv string
-	// KillModeProcess keeps tasks and a successor alive when the daemon
-	// process exits (rolling drain). Opt-in via rollingDrainEnv.
-	KillModeProcess bool
 }
 
 // Platform seams. Each build defines the platform* functions; they are
@@ -493,8 +490,6 @@ func autostartSpecFor(profile string) (autostartSpec, error) {
 		Exe:     cli.StableSelfExecutable(exe),
 		Args:    autostartArgs(profile),
 		PathEnv: os.Getenv("PATH"),
-
-		KillModeProcess: os.Getenv(rollingDrainEnv) == "1",
 	}, nil
 }
 
@@ -791,9 +786,6 @@ func systemdUnitContent(spec autostartSpec) string {
 	b.WriteString("ExecStart=" + strings.Join(exec, " ") + "\n")
 	if spec.PathEnv != "" {
 		b.WriteString(`Environment="PATH=` + systemdEscapeEnvValue(spec.PathEnv) + "\"\n")
-	}
-	if spec.KillModeProcess {
-		b.WriteString("KillMode=process\n")
 	}
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=10\n")

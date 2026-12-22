@@ -1,15 +1,9 @@
 package daemon
 
-// Rolling drain (RC-188). `multica daemon drain` turns the running daemon into
-// a drain-only predecessor: it stops claiming, keeps heartbeating and reporting
-// for the tasks it already owns, hands the profile lock to a successor and
-// exits once those tasks and their terminal reports are settled. Nothing is
-// killed and nothing is migrated. The successor claims immediately, so a long
-// task never delays new work.
-//
-// The pair shares one host capacity through a small ledger of the
-// predecessor's held task IDs: the successor leaves that many slots free and
-// never asks the server to redeliver a task the predecessor still holds.
+// Rolling drain (RC-188): a drain-only predecessor stops claiming, keeps
+// reporting for its tasks, hands the profile lock to a successor and exits once
+// they settle. Nothing is killed or migrated. A ledger of its held task IDs
+// lets the successor leave those slots free and skip redelivering them.
 
 import (
 	"encoding/json"
@@ -23,10 +17,9 @@ import (
 	"time"
 )
 
-// DrainOptions connects the drain to the CLI layer that owns the profile lock.
+// DrainOptions connects the drain to the layer that owns the profile lock.
 type DrainOptions struct {
-	// Release gives up the profile lock so a successor can start. It also
-	// refuses a supervisor that would kill the successor with this process.
+	// Release gives up the profile lock; it refuses an unsafe supervisor.
 	Release func() error
 	// Reacquire takes the lock back; it fails once a successor holds it.
 	Reacquire func() error
@@ -103,7 +96,7 @@ func (d *Daemon) BeginDrain() DrainResult {
 	d.draining.Store(true)
 	d.claimMu.Unlock()
 
-	// Ledger first, lock second: the successor can only start after both.
+	// Ledger first, lock second.
 	if err := d.writeDrainLedger(); err != nil {
 		d.endDrainLocked()
 		return d.drainResult("refused", "write drain ledger: "+err.Error())
@@ -118,8 +111,8 @@ func (d *Daemon) BeginDrain() DrainResult {
 	return d.drainResult("draining", "")
 }
 
-// CancelDrain restores claiming after a failed handoff. It fails once the
-// successor owns the profile or this daemon has started to exit.
+// CancelDrain restores claiming after a failed handoff; it fails once a
+// successor owns the profile or this daemon is exiting.
 func (d *Daemon) CancelDrain() DrainResult {
 	d.drainMu.Lock()
 	defer d.drainMu.Unlock()
@@ -150,8 +143,7 @@ func (d *Daemon) endDrainLocked() {
 	signalPollerWakeup(d.pollerWakeup)
 }
 
-// drainUntilSettled keeps the ledger current and exits the daemon, without
-// cancelling anything, once no task, held ID or terminal report is left.
+// drainUntilSettled keeps the ledger current and exits once nothing is left.
 func (d *Daemon) drainUntilSettled(stop <-chan struct{}) {
 	t := time.NewTicker(drainPollInterval)
 	defer t.Stop()

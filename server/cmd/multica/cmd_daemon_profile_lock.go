@@ -17,10 +17,6 @@ var daemonProfileLockWait = 5 * time.Second
 // A fallback port no longer acts as the profile's single-instance guard.
 // Keep this OS lock for the daemon's entire lifetime. A successor spawned by
 // self-update may wait briefly for its predecessor to release it.
-func daemonLockPath(profile string) string {
-	return filepath.Join(daemonDirForProfile(profile), "daemon.lock")
-}
-
 func acquireDaemonProfileLock(profile string, handoff bool) (*os.File, error) {
 	dir := daemonDirForProfile(profile)
 	if dir == "" {
