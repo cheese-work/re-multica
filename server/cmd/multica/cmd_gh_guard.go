@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/prtitle"
 	"github.com/multica-ai/multica/server/internal/repoleak"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -57,14 +58,7 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	}
 	c := exec.Command(gh, args...)
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
-	if err := c.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode(), nil
-		}
-		return 0, err
-	}
-	return 0, nil
+	return runExitCode(c)
 }
 
 // checkGHRules applies the agent PR rules to gh arguments before gh contacts
@@ -74,6 +68,9 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 func checkGHRules(args []string, getenv func(string) string) error {
 	refuse := func(err error) error {
 		return fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
+	}
+	if reason := ciguard.CheckArgs(append([]string{"gh"}, args...)); reason != "" {
+		return refuse(errors.New(reason))
 	}
 	if strings.EqualFold(getenv("MULTICA_GH_GUARD_TITLES"), "required") {
 		if err := prtitle.CheckGH(args); err != nil {
@@ -211,9 +208,14 @@ func gitOutput(dir string, args ...string) (string, error) {
 
 // findRealGH skips guardDir, which holds the shim that called us.
 func findRealGH(pathList, guardDir string) (string, error) {
-	name := "gh"
+	return findRealTool("gh", pathList, guardDir)
+}
+
+// findRealTool returns the first executable name on PATH outside the guard
+// directory, so a shim never runs itself again.
+func findRealTool(name, pathList, guardDir string) (string, error) {
 	if runtime.GOOS == "windows" {
-		name = "gh.exe"
+		name += ".exe"
 	}
 	guard, _ := os.Stat(guardDir)
 	for _, dir := range filepath.SplitList(pathList) {
@@ -228,5 +230,5 @@ func findRealGH(pathList, guardDir string) (string, error) {
 			return path, nil
 		}
 	}
-	return "", errors.New("gh not found on PATH outside the Multica gh guard")
+	return "", fmt.Errorf("%s not found on PATH outside the Multica gh guard", name)
 }

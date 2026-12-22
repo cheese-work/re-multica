@@ -55,6 +55,12 @@ func configureGHGuard(env map[string]string, dir string) error {
 	}
 	if runtime.GOOS == "windows" {
 		shims["gh.cmd"] = "@\"" + strings.ReplaceAll(cli, "%", "%%") + "\" gh-guard -- %*\r\n"
+	} else {
+		// RC-330: every runtime's shell meets `multica wait-guard` before a
+		// long sleep, a sleeping poll loop or watch starts.
+		for _, name := range []string{"sleep", "watch"} {
+			shims[name] = "#!/bin/sh\nexec '" + strings.ReplaceAll(cli, "'", `'\''`) + "' wait-guard -- " + name + " \"$@\"\n"
+		}
 	}
 	for name, body := range shims {
 		if err := writeGHGuardShim(filepath.Join(dir, name), body); err != nil {

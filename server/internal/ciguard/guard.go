@@ -19,19 +19,33 @@ var (
 	assignment       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	inlineCode       = regexp.MustCompile("`([^`]+)`")
 	negation         = regexp.MustCompile(`(?i)\b(never|not|no|don't|avoid)\b`)
+	shells           = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
 	sleepUnits       = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
-	commandPrefixes  = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
+	commandPrefixes  = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true, "eval": true}
 )
 
 // CheckCommand returns why a shell command must not run in a task, or "" to
-// allow it. It refuses `gh run watch`, `gh pr checks --watch` and a foreground
-// sleep of SleepLimitSeconds or more. Anything it cannot read is allowed.
+// allow it. It refuses `gh run watch`, `gh pr checks --watch`, `watch`, a
+// foreground sleep of SleepLimitSeconds or more, and a while, until or for
+// loop that sleeps between checks, in the background too. Anything it cannot
+// read is allowed.
 func CheckCommand(command string, background bool) string {
-	if wait := findWait(command, background); wait != "" {
-		return fmt.Sprintf("Multica task runs must not wait on CI inside a tool call (%s). Check once with `gh pr checks <pr>` without --watch. "+
-			"If checks are still running, end the turn with an event-driven wakeup: `multica issue wakeup create <issue> --until-pr checks ...` starts a new run when they finish.", wait)
+	return refusal(findWait(command, background))
+}
+
+// CheckArgs is CheckCommand for one command already split into argv, such as
+// the arguments a PATH shim receives. It does no shell splitting.
+func CheckArgs(argv []string) string {
+	return refusal(waitIn(argv, false))
+}
+
+func refusal(wait string) string {
+	if wait == "" {
+		return ""
 	}
-	return ""
+	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, for example `gh pr checks <pr>` without --watch. "+
+		"If the work is not finished, register an event-driven wakeup and end the turn: `multica issue wakeup create <issue> --until-pr checks|merged|conflicts`, "+
+		"`--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`). The wakeup starts a new run when the event happens.", wait)
 }
 
 // Finding is one Markdown line that teaches agents to wait on CI.
@@ -71,17 +85,47 @@ func LintPolling(markdown string) []Finding {
 	return findings
 }
 
-// findWait names the first CI wait in command; allowSleep skips sleeps.
+// findWait names the first wait in command; allowSleep skips single sleeps.
 func findWait(command string, allowSleep bool) string {
+	loops := 0
 	for _, segment := range commandSeparator.Split(command, -1) {
 		words := commandWords(segment)
-		if !allowSleep && len(words) > 0 && filepath.Base(words[0]) == "sleep" {
-			if s, ok := sleepSeconds(words[1:]); ok && s >= SleepLimitSeconds {
-				return strings.Join(words, " ")
-			}
-		}
-		if len(words) < 3 || filepath.Base(words[0]) != "gh" {
+		if len(words) == 0 {
 			continue
+		}
+		switch words[0] {
+		case "while", "until", "for", "select":
+			loops++
+			words = commandWords(strings.Join(words[1:], " "))
+		case "done":
+			loops = max(loops-1, 0)
+			continue
+		}
+		if loops > 0 && len(words) > 0 && filepath.Base(words[0]) == "sleep" {
+			return "a shell loop that sleeps between checks"
+		}
+		if wait := waitIn(words, allowSleep); wait != "" {
+			return wait
+		}
+	}
+	return ""
+}
+
+// waitIn matches one simple command's words.
+func waitIn(words []string, allowSleep bool) string {
+	if len(words) == 0 {
+		return ""
+	}
+	switch filepath.Base(words[0]) {
+	case "sleep":
+		if s, ok := sleepSeconds(words[1:]); ok && s >= SleepLimitSeconds && !allowSleep {
+			return strings.Join(words, " ")
+		}
+	case "watch":
+		return "watch"
+	case "gh":
+		if len(words) < 3 {
+			return ""
 		}
 		switch sub := words[1] + " " + words[2]; {
 		case sub == "run watch":
@@ -104,7 +148,7 @@ func commandWords(segment string) []string {
 		switch w := words[0]; {
 		case commandPrefixes[w] || assignment.MatchString(w):
 			words = words[1:]
-		case len(words) > 1 && (w == "timeout" || (w == "bash" || w == "sh") && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c")):
+		case len(words) > 1 && (w == "timeout" || shells[filepath.Base(w)] && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c")):
 			words = words[2:]
 		default:
 			return words
