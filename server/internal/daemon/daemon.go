@@ -881,6 +881,16 @@ type Daemon struct {
 	pauseClaims    bool // when true, the batch poller skips claiming
 	claimsInFlight int  // pollers that have decided to claim but haven't yet handed the task off to handleTask
 
+	// Rolling drain (RC-188); see drain.go. drainMu serializes begin, cancel
+	// and the final exit decision; draining is read without it.
+	drainMu      sync.Mutex
+	drainOpts    DrainOptions
+	drainStop    chan struct{}
+	drainExiting bool
+	draining     atomic.Bool
+	drainPID     int
+	pollerWakeup chan struct{} // set by pollLoop so a cancelled drain wakes the poller
+
 	activeEnvRootsMu    sync.Mutex
 	activeEnvRootsCond  *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
 	activeEnvRoots      map[string]int  // env root guard key -> reference count (handles reuse paths marked twice)
@@ -2473,6 +2483,12 @@ func (d *Daemon) RestartBinary() string {
 
 // deregisterRuntimes notifies the server that all runtimes are going offline.
 func (d *Daemon) deregisterRuntimes() {
+	if d.draining.Load() {
+		// The successor has registered these same runtimes; leaving them
+		// registered is what keeps them online across the handoff.
+		d.logger.Info("drained: keeping runtimes registered for the successor")
+		return
+	}
 	runtimeIDs := d.allRuntimeIDs()
 	if len(runtimeIDs) == 0 {
 		d.logger.Debug("deregister: no runtimes to deregister")
@@ -6239,6 +6255,7 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 	defer unsub()
 
 	wakeup := make(chan struct{}, 1)
+	d.pollerWakeup = wakeup
 	nudge := func() {
 		signalPollerWakeup(wakeup)
 	}
@@ -6332,6 +6349,20 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			continue
 		}
 		slots := append([]int{slot}, drainAvailableSlots(sem, d.cfg.MaxConcurrentTasks-1)...)
+
+		// A drain-only predecessor on this host still owns some capacity: leave
+		// its slots free so the pair never exceeds the host limit (RC-188).
+		if reserved := len(d.drainPeerTasks()); reserved > 0 {
+			if reserved >= len(slots) {
+				releaseSlots(slots)
+				if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+					return
+				}
+				continue
+			}
+			releaseSlots(slots[len(slots)-reserved:])
+			slots = slots[:len(slots)-reserved]
+		}
 
 		// Auto-update barrier: refuse to claim while an update prepares to roll
 		// the process (paired with the re-check in tryAutoUpdate).
