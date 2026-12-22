@@ -256,12 +256,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 21 | 36 | 58.3% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 22 | 37 | 59.5% | revisit |
 | PRs | Merged PR to this fork | 3 | 20 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 21 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 22 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -273,7 +273,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S23), MCP reads (S11),
   usage analytics (S12), daemon release distribution (S14), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
