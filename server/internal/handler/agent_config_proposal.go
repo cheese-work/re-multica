@@ -95,36 +95,49 @@ func (h *Handler) CreateAgentConfigProposal(w http.ResponseWriter, r *http.Reque
 	digest := sha256Hex(string(input))
 	p := db.CreateAgentConfigProposalParams{WorkspaceID: target.WorkspaceID, TargetAgentID: target.ID, RequesterAgentID: task.AgentID,
 		TaskID: task.ID, SourceKind: sourceKind, SourceID: sourceID, RequestKey: cmp.Or(req.RequestKey, "auto:"+digest),
-		InputDigest: digest, Changes: changes, Reason: req.Reason}
+		InputDigest: digest, Changes: changes, Reason: req.Reason, TargetKind: "agent"}
 	// A retry gets its saved proposal back even if the agent has changed since.
-	row, err := h.Queries.GetAgentConfigProposalByRequestKey(r.Context(), db.GetAgentConfigProposalByRequestKeyParams{
-		WorkspaceID: p.WorkspaceID, TaskID: p.TaskID, RequestKey: p.RequestKey})
-	code := http.StatusOK
-	if err == nil {
-		// A retry returns its proposal only while the bound source still belongs to this run.
-		if _, kind, id, st, _ := h.agentConfigProposalSource(r, h.Queries, h.DB, target.WorkspaceID, row.SourceID); st != 0 || kind != row.SourceKind || id != row.SourceID {
-			writeError(w, http.StatusConflict, "this proposal's source no longer belongs to this run")
-			return
-		}
-	} else {
-		var storedArgs []string
-		if storedArgs, status, msg = h.validateAgentConfigProposal(r, target, req.proposedAgentConfig); status == 0 {
+	row, code, ok := h.proposeOnce(w, r, p, func(p *db.CreateAgentConfigProposalParams) (int, string) {
+		storedArgs, status, msg := h.validateAgentConfigProposal(r, target, req.proposedAgentConfig)
+		if status == 0 {
 			before, _ := json.Marshal([]any{uuidToString(target.ID), uuidToString(target.OwnerID), target.UpdatedAt.Time.UTC().Format(time.RFC3339Nano),
 				uuidToString(target.RuntimeID), target.Model.String, target.ThinkingLevel.String, target.ServiceTier.String, storedArgs})
 			p.BeforeHash = sha256Hex(string(before))
-			row, code, status, msg = h.saveAgentConfigProposal(r, p)
 		}
-		if status != 0 {
-			writeError(w, status, msg)
-			return
-		}
-	}
-	if row.InputDigest != digest {
-		writeError(w, http.StatusConflict, "request_key was already used for a different proposal in this run")
+		return status, msg
+	})
+	if !ok {
 		return
 	}
 	writeJSON(w, code, AgentConfigProposalResponse{ID: uuidToString(row.ID), Status: row.Status, TaskID: uuidToString(row.TaskID),
 		SourceKind: row.SourceKind, SourceID: uuidToString(row.SourceID), Changes: row.Changes})
+}
+
+// proposeOnce returns the run's proposal saved under p.RequestKey while its
+// source still belongs to the run; otherwise prepare validates and completes p
+// and it is saved. A key reused for other input is a conflict. On failure it
+// writes the error and returns false.
+func (h *Handler) proposeOnce(w http.ResponseWriter, r *http.Request, p db.CreateAgentConfigProposalParams,
+	prepare func(*db.CreateAgentConfigProposalParams) (int, string)) (db.AgentConfigProposal, int, bool) {
+	row, err := h.Queries.GetAgentConfigProposalByRequestKey(r.Context(), db.GetAgentConfigProposalByRequestKeyParams{
+		WorkspaceID: p.WorkspaceID, TaskID: p.TaskID, RequestKey: p.RequestKey})
+	code, status, msg := http.StatusOK, 0, ""
+	if err == nil {
+		// A retry returns its proposal only while the bound source still belongs to this run.
+		if _, kind, id, st, _ := h.agentConfigProposalSource(r, h.Queries, h.DB, p.WorkspaceID, row.SourceID); st != 0 || kind != row.SourceKind || id != row.SourceID {
+			status, msg = http.StatusConflict, "this proposal's source no longer belongs to this run"
+		}
+	} else if status, msg = prepare(&p); status == 0 {
+		row, code, status, msg = h.saveAgentConfigProposal(r, p)
+	}
+	if status == 0 && row.InputDigest != p.InputDigest {
+		status, msg = http.StatusConflict, "request_key was already used for a different proposal in this run"
+	}
+	if status != 0 {
+		writeError(w, status, msg)
+		return row, 0, false
+	}
+	return row, code, true
 }
 
 // saveAgentConfigProposal rechecks the run while holding the workspace, then the
@@ -213,15 +226,17 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 		return req, errors.New("custom_args can only be cleared with []; no approved argument list exists to propose")
 	}
 	for _, v := range []*string{&req.Reason, &req.RequestKey, c.RuntimeID, c.Model, c.ThinkingLevel, c.ServiceTier} {
-		if v == nil {
-			continue
-		}
-		if _, masked := agentsecret.MaskArgs(append(strings.Fields(*v), proposalWordBreak.Split(*v, -1)...)); masked ||
-			platformCredential.MatchString(*v) || strings.Contains(*v, agentsecret.ArgMask) {
+		if v != nil && proposalHasCredential(*v) {
 			return req, errors.New("proposals must not contain credentials")
 		}
 	}
 	return req, nil
+}
+
+// proposalHasCredential reports whether prose holds a credential-shaped word or a mask.
+func proposalHasCredential(v string) bool {
+	_, masked := agentsecret.MaskArgs(append(strings.Fields(v), proposalWordBreak.Split(v, -1)...))
+	return masked || platformCredential.MatchString(v) || strings.Contains(v, agentsecret.ArgMask)
 }
 
 // agentConfigProposalSource reads the active run and its source from server

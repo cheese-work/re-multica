@@ -1,8 +1,8 @@
 -- name: CreateAgentConfigProposal :one
 INSERT INTO agent_config_proposal (
     workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id,
-    request_key, input_digest, changes, reason, before_hash
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    request_key, input_digest, changes, reason, before_hash, target_kind
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (workspace_id, task_id, request_key) DO NOTHING
 RETURNING *;
 

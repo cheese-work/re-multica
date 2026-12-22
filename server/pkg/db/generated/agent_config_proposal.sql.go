@@ -14,10 +14,10 @@ import (
 const createAgentConfigProposal = `-- name: CreateAgentConfigProposal :one
 INSERT INTO agent_config_proposal (
     workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id,
-    request_key, input_digest, changes, reason, before_hash
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    request_key, input_digest, changes, reason, before_hash, target_kind
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (workspace_id, task_id, request_key) DO NOTHING
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, target_kind
 `
 
 type CreateAgentConfigProposalParams struct {
@@ -32,6 +32,7 @@ type CreateAgentConfigProposalParams struct {
 	Changes          []byte      `json:"changes"`
 	Reason           string      `json:"reason"`
 	BeforeHash       string      `json:"before_hash"`
+	TargetKind       string      `json:"target_kind"`
 }
 
 func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgentConfigProposalParams) (AgentConfigProposal, error) {
@@ -47,6 +48,7 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 		arg.Changes,
 		arg.Reason,
 		arg.BeforeHash,
+		arg.TargetKind,
 	)
 	var i AgentConfigProposal
 	err := row.Scan(
@@ -64,12 +66,13 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 		&i.BeforeHash,
 		&i.Status,
 		&i.CreatedAt,
+		&i.TargetKind,
 	)
 	return i, err
 }
 
 const getAgentConfigProposalByRequestKey = `-- name: GetAgentConfigProposalByRequestKey :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, target_kind FROM agent_config_proposal
 WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3
 `
 
@@ -97,6 +100,7 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 		&i.BeforeHash,
 		&i.Status,
 		&i.CreatedAt,
+		&i.TargetKind,
 	)
 	return i, err
 }

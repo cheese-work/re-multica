@@ -2135,6 +2135,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/member-limit", h.GetMemberLimit)
 					r.Get("/guest-limit", h.GetGuestLimit)
 					r.Get("/storage-usage", h.GetStorageUsage)
+					// An agent run proposes a settings patch; nothing changes until a person applies it.
+					r.Post("/settings-proposals", h.CreateWorkspaceSettingsProposal)
 					r.Get("/app-call-usage", h.GetAppCallUsage)
 					r.With(handler.RequireHumanActor).Post("/leave", h.LeaveWorkspace)
 					r.Get("/invitations", h.ListWorkspaceInvitations)
