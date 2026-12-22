@@ -93,6 +93,19 @@ func TestLabForProvider(t *testing.T) {
 	}
 }
 
+// A model's lab comes from its family prefix; anything else is unknown, so a
+// run preset tier cannot move an agent across labs unnoticed (RC-331).
+func TestLabForModel(t *testing.T) {
+	for model, lab := range map[string]string{
+		"claude-opus-5-5": "anthropic", "Claude-Sonnet-5-5": "anthropic", "gpt-6-luna": "openai", "gpt-6.3-astra": "openai",
+		"gemini-3-pro": "google", "helium": "", "gpt": "", "": "", "my-claude-proxy": "",
+	} {
+		if got := LabForModel(model); got != lab {
+			t.Errorf("LabForModel(%q) = %q, want %q", model, got, lab)
+		}
+	}
+}
+
 const (
 	headH = "1111111111111111111111111111111111111111"
 	baseB = "2222222222222222222222222222222222222222"

@@ -10,13 +10,13 @@ import (
 )
 
 // stepPresetPolicy offers three tiers on one runtime. The agent itself runs
-// "frontier" at "max", which no tier uses.
+// "gpt-frontier" at "max", which no tier uses.
 func stepPresetPolicy(runtimeID string) string {
 	return `{"revision": "p1", "runtime_id": "` + runtimeID + `", "servers": {}, "required": [], "base": [],
 	  "tiers": {
-	    "eco": {"revision": "eco-v1", "model": "small", "effort": "low", "servers": {}},
-	    "balanced": {"revision": "balanced-v1", "model": "normal", "effort": "medium", "servers": {}},
-	    "deep": {"revision": "deep-v1", "model": "large", "effort": "high", "servers": {}}
+	    "eco": {"revision": "eco-v1", "model": "gpt-small", "effort": "low", "servers": {}},
+	    "balanced": {"revision": "balanced-v1", "model": "gpt-normal", "effort": "medium", "servers": {}},
+	    "deep": {"revision": "deep-v1", "model": "gpt-large", "effort": "high", "servers": {}}
 	  }}`
 }
 
@@ -43,12 +43,12 @@ func claimStepRun(t *testing.T, fx squadBriefingClaimFixture, issueID, status st
 func TestWorkflowStepPresetPicksTheRunModel(t *testing.T) {
 	seedTestCatalog(t)
 	fx := newSquadBriefingClaimFixture(t, t.Context(), "Step preset")
-	dbfx.Exec(t, `UPDATE agent SET model='frontier', thinking_level='max' WHERE id=$1`, fx.AgentID)
+	dbfx.Exec(t, `UPDATE agent SET model='gpt-frontier', thinking_level='max' WHERE id=$1`, fx.AgentID)
 	cache := withModelListStores(t)
 	if err := cache.Put(t.Context(), fx.RuntimeID, []ModelEntry{
-		{ID: "frontier", Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "max"}}}},
-		{ID: "normal", Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "medium"}}}},
-		{ID: "large", Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "high"}}}},
+		{ID: "gpt-frontier", Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "max"}}}},
+		{ID: "gpt-normal", Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "medium"}}}},
+		{ID: "gpt-large", Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "high"}}}},
 	}, nil, true); err != nil {
 		t.Fatal(err)
 	}
@@ -69,14 +69,14 @@ func TestWorkflowStepPresetPicksTheRunModel(t *testing.T) {
 		}).Want(http.StatusOK)
 	}
 
-	if got := claimStepRun(t, fx, fx.IssueID, "in_progress"); got.Model != "frontier" || got.ThinkingLevel != "max" {
+	if got := claimStepRun(t, fx, fx.IssueID, "in_progress"); got.Model != "gpt-frontier" || got.ThinkingLevel != "max" {
 		t.Fatalf("without the opt-in: %s/%s, want the agent's frontier/max", got.Model, got.ThinkingLevel)
 	}
 	dbfx.Exec(t, `UPDATE workspace SET settings = settings || '{"run_preset_steps": true}'::jsonb WHERE id=$1`, testWorkspaceID)
-	if got := claimStepRun(t, fx, fx.IssueID, "in_review"); got.Model != "large" || got.ThinkingLevel != "high" {
+	if got := claimStepRun(t, fx, fx.IssueID, "in_review"); got.Model != "gpt-large" || got.ThinkingLevel != "high" {
 		t.Fatalf("deep step: %s/%s, want large/high", got.Model, got.ThinkingLevel)
 	}
-	if got := claimStepRun(t, fx, fx.IssueID, "in_progress"); got.Model != "normal" || got.ThinkingLevel != "medium" {
+	if got := claimStepRun(t, fx, fx.IssueID, "in_progress"); got.Model != "gpt-normal" || got.ThinkingLevel != "medium" {
 		t.Fatalf("eco step without quality evidence: %s/%s, want Balanced normal/medium", got.Model, got.ThinkingLevel)
 	}
 }
@@ -91,5 +91,26 @@ func TestWorkflowStepPresetSurvivesOlderClients(t *testing.T) {
 	empty := ""
 	if got := payloadToStep("in_progress", IssueWorkflowStepPayload{Preset: &empty}, prev); got.Preset != "" {
 		t.Fatalf("explicit empty preset = %q, want it cleared", got.Preset)
+	}
+}
+
+// A tier may only keep the agent in its own model lab, so cross-lab review
+// stays independent: an OpenAI-lab reviewer never reviews work an
+// Anthropic-lab author ran on an OpenAI model (RC-331). Unknown labs refuse.
+func TestStepPresetStaysInTheAgentsLab(t *testing.T) {
+	for _, tc := range []struct {
+		agentModel, provider, tierModel string
+		want                            bool
+	}{
+		{"gpt-6.3-astra", "codex", "gpt-6-luna", true},
+		{"", "codex", "gpt-6.1-sol", true},
+		{"claude-opus-5-5", "claude", "gpt-6-luna", false},
+		{"gpt-6.3-astra", "codex", "claude-opus-5-5", false},
+		{"gpt-6.3-astra", "codex", "helium", false},
+		{"", "hermes", "gpt-6-luna", false},
+	} {
+		if got := sameLabTier(tc.agentModel, tc.provider, tc.tierModel); got != tc.want {
+			t.Errorf("sameLabTier(%q, %q, %q) = %v, want %v", tc.agentModel, tc.provider, tc.tierModel, got, tc.want)
+		}
 	}
 }
