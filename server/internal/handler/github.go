@@ -1791,9 +1791,8 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	}
 	if featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) && slices.Contains([]string{"synchronize", "labeled", "unlabeled", "reopened", "edited"}, p.Action) {
 		for _, inst := range insts {
-			pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: inst.WorkspaceID,
-				RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: p.PullRequest.Number})
-			if err == nil {
+			if pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: inst.WorkspaceID,
+				RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: p.PullRequest.Number}); err == nil {
 				h.evaluateAgentReview(ctx, pr, p.PullRequest.Head.SHA)
 			}
 		}

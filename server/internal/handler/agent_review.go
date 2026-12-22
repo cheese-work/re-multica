@@ -10,11 +10,8 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"sync"
-	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
@@ -23,8 +20,6 @@ import (
 )
 
 var agentReviewSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
-
-var agentReviewNoWrite sync.Once
 
 // RecordAgentReviewPass (POST /api/issues/{id}/pull-requests/{prId}/agent-review-pass) stores an
 // active run's PASS for a PR linked to its issue; the reviewer lab comes from the run's runtime.
@@ -85,7 +80,7 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 }
 
 // evaluateAgentReview posts the agent-review status on the head of a PR with a PASS, one PR at a time; callers check
-// the flag. An unlinked PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending and retries.
+// the flag. An unlinked PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending until the next event.
 func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullRequest, fallbackHead string) (agentreview.Decision, bool) {
 	d := agentreview.Decision{State: agentreview.StatePending, Description: "Pull request state unreadable; no decision"}
 	client := h.PRRefresh.Client()
@@ -102,7 +97,7 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 	if errors.Join(err, perr, lerr, berr) != nil || !client.Enabled() {
 		return d, false
 	}
-	head, unlinked, readFailed := fallbackHead, !slices.Contains(linked, pass.IssueID), false
+	head, unlinked := fallbackHead, !slices.Contains(linked, pass.IssueID)
 	switch {
 	case unlinked:
 		d.Description = "PASS issue unlinked from this pull request; review again"
@@ -110,12 +105,12 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 		d.Description = "GitHub App bound to several workspaces; no decision"
 	default:
 		state, err := h.readAgentReviewPR(ctx, client, pr)
-		if readFailed = err != nil; readFailed {
+		if err != nil {
 			slog.Warn("agent-review: read pull request failed", "pr_id", uuidToString(pr.ID), "err", err)
 			break
 		}
-		labels := append([]string{}, pass.Labels...) // NOT NULL column: nil can only mean empty
-		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, Labels: labels, ReviewerLab: pass.ReviewerLab}), state.HeadSHA
+		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, Labels: append([]string{}, pass.Labels...), // nil means empty
+			ReviewerLab: pass.ReviewerLab}), state.HeadSHA
 	}
 	if !agentReviewSHA.MatchString(head) {
 		return d, false
@@ -124,45 +119,17 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 	path := fmt.Sprintf("/repos/%s/%s/statuses/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), head)
 	switch err = client.PostCommitStatus(ctx, pr.InstallationID, path, d.State, agentreview.Context, desc); {
 	case errors.Is(err, ghsnapshot.ErrStatusesNotWritable):
-		agentReviewNoWrite.Do(func() { slog.Warn("agent-review: GitHub App lacks statuses:write; posting no status") })
+		slog.Debug("agent-review: GitHub App lacks statuses:write; posting no status")
 	case err != nil:
 		slog.Warn("agent-review: post status failed", "pr_id", uuidToString(pr.ID), "err", err)
 	}
-	retry := (err != nil && !errors.Is(err, ghsnapshot.ErrStatusesNotWritable)) || readFailed
 	if unlinked && err == nil {
 		err = q.DeleteAgentReviewPass(ctx, db.DeleteAgentReviewPassParams{WorkspaceID: pr.WorkspaceID, PullRequestID: pr.ID})
-	} else if serr := q.SetAgentReviewPassRetry(ctx, db.SetAgentReviewPassRetryParams{WorkspaceID: pr.WorkspaceID, PullRequestID: pr.ID,
-		RetryAt: pgtype.Timestamptz{Time: time.Now().Add(time.Minute), Valid: retry}}); serr != nil {
-		err = serr
 	}
 	if cerr := tx.Commit(ctx); cerr != nil && err == nil {
 		slog.Warn("agent-review: save evaluation failed", "pr_id", uuidToString(pr.ID), "err", cerr)
 	}
 	return d, err == nil
-}
-
-// RunAgentReviewRetries re-evaluates, every minute, PRs whose last read or status post failed.
-func (h *Handler) RunAgentReviewRetries(ctx context.Context) {
-	for ticker := time.NewTicker(time.Minute); ctx.Err() == nil; {
-		select {
-		case <-ctx.Done():
-		case now := <-ticker.C:
-			h.retryAgentReviews(ctx, now)
-		}
-	}
-}
-
-func (h *Handler) retryAgentReviews(ctx context.Context, now time.Time) {
-	if !featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) {
-		return
-	}
-	rows, err := h.Queries.ListDueAgentReviewPullRequests(ctx, pgtype.Timestamptz{Time: now, Valid: true})
-	if err != nil {
-		slog.Warn("agent-review: list retries failed", "err", err)
-	}
-	for _, row := range rows {
-		h.evaluateAgentReview(ctx, row.GithubPullRequest, row.GithubPullRequest.HeadSha)
-	}
 }
 
 // readAgentReviewPR reads head, base, labels (null stays unknown), every changed path and author labs;

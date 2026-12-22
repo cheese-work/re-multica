@@ -55,7 +55,6 @@ type fakeReviewGitHub struct {
 	moveHead    bool // the next PR read returns the head, later reads H2
 	labelLater  bool // the next PR read returns the labels, later reads add tier-2
 	nullLabels  bool // the PR read returns "labels": null
-	failStatus  int  // the next failStatus status posts answer 503
 	posted      []postedReviewStatus
 	statusPosts atomic.Int32
 	calls       atomic.Int32 // every request, token mints included
@@ -143,12 +142,6 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		g.mu.Lock()
-		if g.failStatus > 0 {
-			g.failStatus--
-			g.mu.Unlock()
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
 		g.statusPosts.Add(1)
 		g.posted = append(g.posted, postedReviewStatus{SHA: r.PathValue("sha"), State: body["state"], Context: body["context"], Description: body["description"]})
 		g.mu.Unlock()
@@ -449,21 +442,6 @@ func TestAgentReviewUnlinkClearsSuccess(t *testing.T) {
 	}
 }
 
-func TestAgentReviewFailedPostIsRetriedOnFreshState(t *testing.T) {
-	f := newAgentReviewFixture(t, "codex")
-	f.recordPass(t, reviewHeadH, reviewBaseB)
-	f.gh.set(func(g *fakeReviewGitHub) { g.labels, g.failStatus = []string{"tier-2"}, 1 })
-	f.webhook(t, "labeled", nil)
-	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai") // GitHub refused the failure
-	testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
-	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "t2-label")
-	var due int
-	testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_review_pass WHERE pull_request_id = $1 AND retry_at IS NOT NULL`, f.prID).Scan(&due)
-	if due != 0 {
-		t.Fatalf("retry still scheduled after a successful post")
-	}
-}
-
 func TestAgentReviewSharedInstallationWithholdsSuccess(t *testing.T) {
 	f := newAgentReviewFixture(t, "codex")
 	if _, err := testHandler.Queries.CreateGitHubInstallation(context.Background(), db.CreateGitHubInstallationParams{WorkspaceID: parseUUID(dbfx.Workspace(t, "Shared install", "agent-review-shared-"+uuid.NewString()[:8])),
@@ -477,9 +455,9 @@ func TestAgentReviewSharedInstallationWithholdsSuccess(t *testing.T) {
 }
 
 // Only an explicit boolean FF_AGENT_REVIEW_STATUS turns agent review on. Unset, off, or any
-// other value refuses PASS recording and skips webhooks, unlink and a retry queued while it
-// was on, without one GitHub App call, even when an unstarted author task would pass.
-// FF_AGENT_REVIEW_STATUS=true then runs the queued retry.
+// other value refuses PASS recording and skips webhooks and unlink without one GitHub App
+// call, even when an unstarted author task would pass. FF_AGENT_REVIEW_STATUS=true then
+// evaluates the stored PASS on the next webhook.
 func TestAgentReviewDisabledMakesNoGitHubAppCalls(t *testing.T) {
 	useEnvFlags := func(t *testing.T, value string, set bool) {
 		t.Setenv("FF_AGENT_REVIEW_STATUS", value)
@@ -498,8 +476,7 @@ func TestAgentReviewDisabledMakesNoGitHubAppCalls(t *testing.T) {
 		t.Run("value="+value, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")
 			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'queued', started_at = NULL WHERE id = $1`, f.authorTaskID)
-			f.gh.set(func(g *fakeReviewGitHub) { g.failStatus = 1 })
-			f.recordPass(t, reviewHeadH, reviewBaseB) // the 503 queues a retry
+			f.recordPass(t, reviewHeadH, reviewBaseB)
 			useEnvFlags(t, value, value != "")
 			before := f.gh.calls.Load()
 			body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[]}`, reviewHeadH, reviewBaseB)
@@ -509,12 +486,11 @@ func TestAgentReviewDisabledMakesNoGitHubAppCalls(t *testing.T) {
 			req.Header.Set("X-User-ID", testUserID)
 			req.Header.Set("X-Workspace-ID", testWorkspaceID)
 			testutil.Call(t, testHandler.UnlinkIssuePullRequest, withURLParams(req, "id", f.issueID, "prId", f.prID)).Want(http.StatusOK)
-			testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
 			if n := f.gh.calls.Load() - before; n != 0 {
 				t.Fatalf("FF_AGENT_REVIEW_STATUS=%q made %d GitHub App calls", value, n)
 			}
 			useEnvFlags(t, "true", true) // control
-			testHandler.retryAgentReviews(context.Background(), time.Now().Add(time.Hour))
+			f.webhook(t, "synchronize", nil)
 			wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "unlinked")
 		})
 	}
