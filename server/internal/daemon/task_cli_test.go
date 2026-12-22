@@ -160,3 +160,33 @@ func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
 		}
 	}
 }
+
+// RC-330: the guard directory also routes sleep and watch through the CLI, so
+// every runtime's shell meets the wait guard before a poll starts.
+func TestConfigureGHGuardRoutesWaitsThroughTheCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shims only")
+	}
+	t.Setenv(ghGuardEnv, "")
+	root := t.TempDir()
+	cliPath := filepath.Join(root, "multica")
+	writeTestExecutable(t, cliPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"))
+	env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": "/usr/bin" + string(os.PathListSeparator) + "/bin"}
+	if err := configureGHGuard(env, filepath.Join(root, "gh-guard")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"sleep 30", "wait-guard\n--\nsleep\n30\n"},
+		{"watch -n 5 date", "wait-guard\n--\nwatch\n-n\n5\ndate\n"},
+	} {
+		command, want := tc.command, tc.want
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+		cmd.Env = []string{"PATH=" + env["PATH"]}
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil || string(out) != want {
+			t.Errorf("%s through the shim: err=%v output=%q, want %q", command, err, out, want)
+		}
+	}
+}

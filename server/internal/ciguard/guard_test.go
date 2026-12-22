@@ -61,3 +61,59 @@ func TestCheckCommandAllowsEmptySleepOperand(t *testing.T) {
 		t.Fatalf("empty operand denied: %s", reason)
 	}
 }
+
+// RC-330: every runtime is refused poll loops and `watch`, not only CI waits,
+// and the refusal says how to yield with a wakeup instead.
+func TestCheckCommandDeniesPollLoopsAndWatch(t *testing.T) {
+	for _, command := range []string{
+		"while true; do gh pr checks 1; sleep 5; done",
+		"until curl -sf http://127.0.0.1:8080/health; do sleep 2; done",
+		"for i in $(seq 30); do kubectl get pods; sleep 10; done",
+		"while ! podman ps\ndo\n  sleep 1\ndone",
+		"bash -lc 'while true; do gh run view 1; sleep 3; done'",
+		"/bin/bash -c 'until gh pr view 1; do sleep $DELAY; done'",
+		"timeout 600 bash -c 'while true; do curl -s x; sleep 3; done'",
+		"eval 'until test -f done.txt; do sleep 1; done'",
+		"watch -n 5 gh pr checks 1",
+		"/usr/bin/watch kubectl get pods",
+	} {
+		reason := CheckCommand(command)
+		if reason == "" {
+			t.Errorf("CheckCommand(%q) allowed a poll", command)
+			continue
+		}
+		for _, want := range []string{"multica issue wakeup create", "--until-pr", "--until-children-done", "--after", "multica chat wakeup create", "end the turn"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("CheckCommand(%q) reason lacks %q: %s", command, want, reason)
+			}
+		}
+	}
+}
+
+func TestCheckCommandAllowsLoopsThatDoNotSleep(t *testing.T) {
+	for _, command := range []string{
+		"for f in a.go b.go; do gofmt -l $f; done",
+		"while read line; do echo $line; done < list.txt",
+		"for i in 1 2; do echo $i; done; sleep 5",
+		`echo "while true; do sleep 5; done"`,
+		"npm run watch",
+		"gh pr checks 7",
+	} {
+		if reason := CheckCommand(command); reason != "" {
+			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
+		}
+	}
+}
+
+func TestCheckArgsReadsOneCommandWithoutShellSplitting(t *testing.T) {
+	for _, argv := range [][]string{{"sleep", "30"}, {"watch", "date"}, {"gh", "run", "watch", "1"}, {"gh", "pr", "checks", "1", "--watch"}} {
+		if CheckArgs(argv) == "" {
+			t.Errorf("CheckArgs(%q) allowed a wait", argv)
+		}
+	}
+	for _, argv := range [][]string{{"sleep", "5"}, {"gh", "pr", "create", "--title", "fix; sleep 30"}, {"gh", "pr", "checks", "1"}, nil} {
+		if reason := CheckArgs(argv); reason != "" {
+			t.Errorf("CheckArgs(%q) denied: %s", argv, reason)
+		}
+	}
+}
