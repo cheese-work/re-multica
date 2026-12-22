@@ -1,0 +1,208 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// Transition evidence gate (RC-343). With the workspace's
+// transition_evidence_gate on, every write that moves an issue into a decision
+// or acceptance status goes through one server check: linked pull requests
+// must carry a checks snapshot for their current head that passed, and a
+// decision declares its kind. A refused write changes nothing. Off (the
+// default), transitions behave as before.
+
+const gateTestHead = "1111111111111111111111111111111111111111"
+
+func setTransitionGateForTest(t *testing.T, gate any) {
+	t.Helper()
+	var previous []byte
+	dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings = $1 WHERE id = $2`, previous, testWorkspaceID)
+	})
+	raw, _ := json.Marshal(gate)
+	dbfx.Exec(t, `UPDATE workspace SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object('transition_evidence_gate', $2::jsonb) WHERE id = $1`, testWorkspaceID, string(raw))
+}
+
+func gateOn(t *testing.T) { setTransitionGateForTest(t, map[string]any{"enabled": true}) }
+
+// linkCandidatePRForTest links a PR in state whose head is gateTestHead and
+// whose checks snapshot was taken on snapshotHead with the given rollup.
+func linkCandidatePRForTest(t *testing.T, issueID, state, snapshotHead, rollup string) {
+	t.Helper()
+	ctx := context.Background()
+	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	repo := "gate-" + workflowTestSuffix()
+	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{
+		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: 1, RepoOwner: "acme", RepoName: repo,
+		PrNumber: 7, Title: "candidate", State: state, HtmlUrl: "https://github.com/acme/" + repo + "/pull/7",
+		PrCreatedAt: now, PrUpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("upsert pr: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM issue_pull_request WHERE pull_request_id = $1`, pr.ID)
+		testPool.Exec(bg, `DELETE FROM github_pull_request WHERE id = $1`, pr.ID)
+	})
+	dbfx.Exec(t, `UPDATE github_pull_request SET head_sha = $2, snapshot_head_sha = $3, checks_rollup_state = NULLIF($4, '') WHERE id = $1`, pr.ID, gateTestHead, snapshotHead, rollup)
+	if _, err := testHandler.Queries.LinkIssueToPullRequest(ctx, db.LinkIssueToPullRequestParams{IssueID: parseUUID(issueID), PullRequestID: pr.ID}); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+}
+
+func issueRevisionForTest(t *testing.T, issueID string) (rev int64) {
+	t.Helper()
+	dbfx.QueryRow(t, `SELECT revision FROM issue WHERE id = $1`, issueID).Scan(&rev)
+	return rev
+}
+
+func wantGateRefusal(t *testing.T, resp *testutil.Response, code string) {
+	t.Helper()
+	if resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (%s): %s", resp.Code, code, resp.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(resp.Body.Bytes(), &body)
+	if hint, _ := body["hint"].(string); body["code"] != code || strings.TrimSpace(hint) == "" {
+		t.Fatalf("refusal = %v, want code %s with a fix hint", body, code)
+	}
+}
+
+func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
+	seedTestCatalog(t)
+	createTestCustomStatus(t, "pilot_accept", "started")
+	agent := seededReadyAgentID(t)
+	project := createWorkflowTestProject(t, "Gate handoff "+workflowTestSuffix())
+	setColumnHandoff(t, project, "pilot_accept", handToAgent(agent, "Accept the delivery.")).Want(http.StatusOK)
+	gateOn(t)
+
+	cases := []struct{ name, snapshot, rollup, code string }{
+		{"stale snapshot", "2222222222222222222222222222222222222222", "SUCCESS", "candidate_stale"},
+		{"no snapshot", "", "", "candidate_unknown"},
+		{"checks not green", gateTestHead, "PENDING", "candidate_checks_not_green"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := dbfx.Issue(t, "gate "+tc.name, testutil.Cols{"project_id": project, "status": "in_progress"})
+			linkCandidatePRForTest(t, issue, "open", tc.snapshot, tc.rollup)
+			before := issueRevisionForTest(t, issue)
+			wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}), tc.code)
+			status, assigneeType, _ := issueStatusAndAssignee(t, issue)
+			if status != "in_progress" || assigneeType != "" || issueRevisionForTest(t, issue) != before {
+				t.Fatalf("refused write changed the issue: status=%s assignee=%s", status, assigneeType)
+			}
+			if n := len(issueTasksForTest(t, issue)); n != 0 {
+				t.Fatalf("refused write queued %d runs", n)
+			}
+		})
+	}
+
+	t.Run("matching green candidate is accepted and hands off", func(t *testing.T) {
+		issue := dbfx.Issue(t, "gate valid", testutil.Cols{"project_id": project, "status": "in_progress"})
+		linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+		updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}).Want(http.StatusOK)
+		if status, assigneeType, _ := issueStatusAndAssignee(t, issue); status != "pilot_accept" || assigneeType != "agent" {
+			t.Fatalf("status/assignee = %s/%s, want pilot_accept handed to the agent", status, assigneeType)
+		}
+	})
+
+	t.Run("batch writes skip the refused issue", func(t *testing.T) {
+		issue := dbfx.Issue(t, "gate batch", testutil.Cols{"project_id": project, "status": "in_progress"})
+		linkCandidatePRForTest(t, issue, "open", "", "")
+		req := newRequest(http.MethodPost, "/api/issues/batch?workspace_id="+testWorkspaceID, map[string]any{
+			"issue_ids": []string{issue}, "updates": map[string]any{"status": "pilot_accept"},
+		})
+		testutil.Call(t, testHandler.BatchUpdateIssues, req)
+		if status, _, _ := issueStatusAndAssignee(t, issue); status != "in_progress" {
+			t.Fatalf("batch moved the issue to %s past the gate", status)
+		}
+	})
+}
+
+func TestTransitionGateDecisionKinds(t *testing.T) {
+	seedTestCatalog(t)
+	createTestCustomStatus(t, "cheese_decision", "started")
+	gateOn(t)
+	decide := func(t *testing.T, kind string) (*testutil.Response, string) {
+		issue := dbfx.Issue(t, "gate decision "+kind, testutil.Cols{"status": "in_progress"})
+		linkCandidatePRForTest(t, issue, "open", "", "")
+		body := map[string]any{"status": "cheese_decision"}
+		if kind != "" {
+			body["decision_kind"] = kind
+		}
+		return updateIssueForTest(t, issue, body), issue
+	}
+
+	t.Run("a decision without a kind is refused", func(t *testing.T) {
+		resp, _ := decide(t, "")
+		wantGateRefusal(t, resp, "decision_kind_required")
+	})
+	t.Run("an unknown kind is refused", func(t *testing.T) {
+		resp, _ := decide(t, "ship_it")
+		resp.Want(http.StatusBadRequest)
+	})
+	for _, kind := range []string{"gate1_design", "risk"} {
+		t.Run(kind+" needs no pull request evidence", func(t *testing.T) {
+			resp, issue := decide(t, kind)
+			resp.Want(http.StatusOK)
+			if status, _, _ := issueStatusAndAssignee(t, issue); status != "cheese_decision" {
+				t.Fatalf("status = %s, want cheese_decision", status)
+			}
+		})
+	}
+	t.Run("gate2_preview needs a current candidate", func(t *testing.T) {
+		resp, _ := decide(t, "gate2_preview")
+		wantGateRefusal(t, resp, "candidate_unknown")
+	})
+	t.Run("gate2_preview without any pull request is refused", func(t *testing.T) {
+		issue := dbfx.Issue(t, "gate decision no pr", testutil.Cols{"status": "in_progress"})
+		wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": "cheese_decision", "decision_kind": "gate2_preview"}), "candidate_missing")
+	})
+	t.Run("creating an issue in a decision status is refused", func(t *testing.T) {
+		req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{"title": "gate create", "status": "cheese_decision"})
+		wantGateRefusal(t, testutil.Call(t, testHandler.CreateIssue, req), "decision_kind_required")
+	})
+}
+
+func TestTransitionGateCoversPRAutoComplete(t *testing.T) {
+	seedTestCatalog(t)
+	setWorkspacePRMergeStatusForTest(t, "done")
+	gateOn(t)
+	issue := dbfx.Issue(t, "gate auto-complete", testutil.Cols{"status": "in_review"})
+	linkCandidatePRForTest(t, issue, "merged", "2222222222222222222222222222222222222222", "SUCCESS")
+	testHandler.maybeAutoCompleteIssue(context.Background(), parseUUID(testWorkspaceID), parseUUID(issue), nil)
+	if status, _, _ := issueStatusAndAssignee(t, issue); status != "in_review" {
+		t.Fatalf("merge automation moved the issue to %s on a stale candidate", status)
+	}
+}
+
+func TestTransitionGateOffKeepsExistingBehavior(t *testing.T) {
+	seedTestCatalog(t)
+	createTestCustomStatus(t, "cheese_decision", "started")
+	gateOn(t)
+	// Rollback: turning the setting off restores the previous behavior.
+	setTransitionGateForTest(t, map[string]any{"enabled": false})
+	issue := dbfx.Issue(t, "gate off", testutil.Cols{"status": "in_progress"})
+	linkCandidatePRForTest(t, issue, "open", "", "")
+	updateIssueForTest(t, issue, map[string]any{"status": "cheese_decision"}).Want(http.StatusOK)
+	updateIssueForTest(t, issue, map[string]any{"status": "done"}).Want(http.StatusOK)
+
+	setWorkspacePRMergeStatusForTest(t, "done")
+	merged := dbfx.Issue(t, "gate off auto-complete", testutil.Cols{"status": "in_review"})
+	linkCandidatePRForTest(t, merged, "merged", "", "")
+	testHandler.maybeAutoCompleteIssue(context.Background(), parseUUID(testWorkspaceID), parseUUID(merged), nil)
+	if status, _, _ := issueStatusAndAssignee(t, merged); status != "done" {
+		t.Fatalf("gate off: merge automation left the issue in %s", status)
+	}
+}

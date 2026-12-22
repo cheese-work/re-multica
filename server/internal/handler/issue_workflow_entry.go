@@ -12,6 +12,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -40,14 +41,28 @@ type workflowHandoff struct {
 	project db.Project
 }
 
-// applyIssueWorkflow enforces prev's (possibly new) project workflow on one
+// applyIssueWorkflow applies the workflow rules below, then runs the shared
+// transition check (RC-343) on the status the write would land on. It writes
+// nothing, so a refusal leaves the issue, its assignee and its runs as they are.
+func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
+	hand, err := h.applyIssueWorkflowRules(ctx, prev, params, statusExplicit, assigneeTouched, enterOnMove, run)
+	if err == nil && params.Status.Valid {
+		err = transitiongate.Check(ctx, h.Queries, prev.WorkspaceID, prev.ID, prev.Status, params.Status.String, transitiongate.DecisionKindFrom(ctx))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return hand, nil
+}
+
+// applyIssueWorkflowRules enforces prev's (possibly new) project workflow on one
 // prospective update and may rewrite params: the status of an issue moving
 // into the project, and the assignee when the write enters a handoff step.
 // enterOnMove makes a project move enter the step the issue lands on.
 // run is the calling agent's run on this issue (nil for members): it may only
 // move the issue from the step it works on. It returns the handoff that write
 // triggers, or nil.
-func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
+func (h *Handler) applyIssueWorkflowRules(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
 	def, project, err := issueworkflow.ForProject(ctx, h.Queries, prev.WorkspaceID, params.ProjectID)
 	if err != nil {
 		return nil, err
@@ -169,6 +184,9 @@ func workflowHandoffPayload(issue db.Issue, hand *workflowHandoff, note string, 
 // writeIssueWorkflowError answers a workflow rejection. It reports false when
 // err is not one, so the caller can fall through to its generic 500.
 func writeIssueWorkflowError(w http.ResponseWriter, err error) bool {
+	if writeTransitionGateError(w, err) {
+		return true
+	}
 	var notIn *issueworkflow.NotInWorkflowError
 	if errors.As(err, &notIn) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
@@ -460,4 +478,29 @@ func (h *Handler) stepHandlerName(ctx context.Context, issue db.Issue, project d
 		return name + " (issue creator)"
 	}
 	return name
+}
+
+// writeTransitionGateError answers a transition gate refusal with 422, its
+// code and the fix hint (RC-343).
+func writeTransitionGateError(w http.ResponseWriter, err error) bool {
+	var refused *transitiongate.Rejection
+	if !errors.As(err, &refused) {
+		return false
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+		"error": refused.Error(), "code": refused.Code, "target_status": refused.Status,
+		"pull_request": refused.PullRequest, "hint": refused.Hint,
+	})
+	return true
+}
+
+// withDecisionKind validates a request's declared decision_kind and carries it
+// to the transition check. It answers 400 and returns nil for an unknown kind.
+func withDecisionKind(w http.ResponseWriter, r *http.Request, raw string) *http.Request {
+	kind, err := transitiongate.ParseDecisionKind(raw)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return nil
+	}
+	return r.WithContext(transitiongate.WithDecisionKind(r.Context(), kind))
 }
