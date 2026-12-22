@@ -131,7 +131,6 @@ func (d *Daemon) CancelDrain() DrainResult {
 	return d.drainResult("resumed", "")
 }
 
-// endDrainLocked clears the drain state and reopens claiming.
 func (d *Daemon) endDrainLocked() {
 	d.claimMu.Lock()
 	d.pauseClaims = false
