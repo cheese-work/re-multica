@@ -170,3 +170,54 @@ func TestMergeAgentClaudeSettingsIsRepeatableAndKeepsManagedFileOnError(t *testi
 		}
 	}
 }
+
+func TestClaudeRefusesLaunchWhenAgentSettingsCannotMerge(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is POSIX-only")
+	}
+	for _, tc := range []struct {
+		name       string
+		customArgs []string
+		readOnly   bool
+	}{
+		{name: "unreadable path", customArgs: []string{"--settings", "missing-agent.json"}},
+		{name: "invalid inline JSON", customArgs: []string{`--settings={"permissions":`}},
+		{name: "managed file not writable", customArgs: []string{"--settings", `{"env":{"AGENT_FLAG":"kept"}}`}, readOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.readOnly && os.Geteuid() == 0 {
+				t.Skip("root can write a read-only file")
+			}
+			dir := t.TempDir()
+			started := filepath.Join(dir, "started")
+			fakePath := filepath.Join(dir, "claude")
+			writeTestExecutable(t, fakePath, []byte("#!/bin/sh\ntouch '"+started+"'\nIFS= read -r _\n"+
+				"printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"done\"}'\n"))
+			backend, err := New("claude", Config{ExecutablePath: fakePath, Env: map[string]string{"IS_SANDBOX": "1"}, Logger: slog.Default()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			managed, want := writeManagedClaudeSettings(t)
+			if tc.readOnly {
+				if err := os.Chmod(managed, 0o400); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			session, err := backend.Execute(ctx, "prompt-ignored", ExecOptions{Cwd: dir, Timeout: 5 * time.Second, ClaudeSettingsPath: managed, CustomArgs: tc.customArgs})
+			if err == nil {
+				for range session.Messages {
+				}
+				<-session.Result
+				t.Fatal("Execute launched claude although the agent's --settings could not be merged")
+			}
+			if _, statErr := os.Stat(started); statErr == nil {
+				t.Fatal("fake claude started")
+			}
+			if got, _ := os.ReadFile(managed); string(got) != string(want) {
+				t.Fatalf("managed settings changed: %s", got)
+			}
+		})
+	}
+}

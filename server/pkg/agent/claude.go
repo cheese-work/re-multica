@@ -81,9 +81,10 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	}
 	if opts.ClaudeSettingsPath != "" {
 		// Before the warm fingerprint hashes the file: it must hold the agent's
-		// own settings, since buildClaudeArgs drops their --settings flags.
+		// own settings, since buildClaudeArgs drops their --settings flags. A
+		// failed merge would launch without them, so refuse the launch.
 		if err := mergeAgentClaudeSettings(opts.ClaudeSettingsPath, opts.Cwd, opts.ExtraArgs, opts.CustomArgs); err != nil {
-			b.cfg.Logger.Warn("claude: agent --settings not merged into the managed settings file", "error", err)
+			return nil, fmt.Errorf("claude: merge agent --settings into the managed settings file: %w", err)
 		}
 	}
 
