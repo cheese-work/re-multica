@@ -27,6 +27,8 @@ type issueFixture struct {
 	thread      []map[string]any // root, then replies oldest first
 	rootCap     int              // thread summaries per backend window; 0 for all
 	source      map[string]any   // a large issue field, when set
+	prs         map[string]any   // GET /api/issues/{id}/pull-requests, when set
+	prReads     int
 	rootReads   []int
 	tails       []int // tail of every thread read, in order
 }
@@ -108,6 +110,14 @@ func (f *issueFixture) service(t *testing.T) *Service {
 		f.tails = append(f.tails, tail)
 		replies := f.window(w, q, f.thread[1:], tail)
 		writeJSON(w, append([]map[string]any{f.thread[0]}, replies...))
+	})
+	r.Get("/api/issues/{id}/pull-requests", func(w http.ResponseWriter, req *http.Request) {
+		f.prReads++
+		if f.prs == nil {
+			http.NotFound(w, req)
+			return
+		}
+		writeJSON(w, f.prs)
 	})
 	r.Get("/api/issues/{id}/comments/{commentId}", func(w http.ResponseWriter, req *http.Request) {
 		want := chi.URLParam(req, "commentId")
@@ -711,5 +721,60 @@ func TestGetIssueBoundsSummaryReadsAcrossByteCuts(t *testing.T) {
 	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "cursor": old})
 	if ids := listIDs(t, page, "comment_threads"); len(ids) != 29 || ids[28] != commentID(29) {
 		t.Fatalf("old cursor returned %v", ids)
+	}
+}
+
+// A merged PR that leaves the issue where it is must say why on get_issue:
+// the agent reading the issue sees the linked PRs and the merge decision
+// with the PRs it waits on, instead of a silent stall (RC-334).
+func TestGetIssueReportsLinkedPRsAndAutoComplete(t *testing.T) {
+	f := &issueFixture{prs: map[string]any{
+		"auto_complete": map[string]any{
+			"state": "waiting", "target_status": "merged", "issue_disabled": false,
+			"workspace_enabled": true, "pull_request_ids": []any{"pr-2"},
+		},
+		"pull_requests": []any{
+			map[string]any{"id": "pr-1", "repo_owner": "acme", "repo_name": "app", "number": 125, "state": "merged",
+				"title": "feat: one", "html_url": "https://github.com/acme/app/pull/125", "additions": 8881, "checks_rollup": "success"},
+			map[string]any{"id": "pr-2", "repo_owner": "acme", "repo_name": "app", "number": 126, "state": "open",
+				"title": "feat: two", "html_url": "https://github.com/acme/app/pull/126", "additions": 3, "checks_rollup": "pending"},
+		},
+	}}
+	svc := f.service(t)
+	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "include_comments": false})
+	got, _ := json.Marshal(map[string]any{"linked_prs": page["linked_prs"], "pr_auto_complete": page["pr_auto_complete"]})
+	want := `{"linked_prs":[{"number":125,"repo":"acme/app","state":"merged","title":"feat: one","url":"https://github.com/acme/app/pull/125"},` +
+		`{"number":126,"repo":"acme/app","state":"open","title":"feat: two","url":"https://github.com/acme/app/pull/126"}],` +
+		`"pr_auto_complete":{"blocking_prs":["acme/app#126"],"issue_disabled":false,"state":"waiting","target_status":"merged"}}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+
+	// A cursor page continues a list; it does not repeat the PR read.
+	f.threads = []map[string]any{fixtureComment(1, nil, "a")}
+	reads := f.prReads
+	first := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42"})
+	if _, ok := first["pr_auto_complete"]; !ok || f.prReads != reads+1 {
+		t.Fatalf("first page: pr_auto_complete present = %v, reads = %d", ok, f.prReads-reads)
+	}
+	page = mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "cursor": issueCursor{After: commentID(1)}.encode()})
+	if _, ok := page["linked_prs"]; ok || f.prReads != reads+1 {
+		t.Fatalf("cursor page read or returned PRs")
+	}
+}
+
+// A backend without the PR endpoint, or a failed PR read, leaves the issue
+// readable and the PR fields out.
+func TestGetIssueWithoutPullRequestEndpoint(t *testing.T) {
+	f := &issueFixture{}
+	page := mustGetIssue(t, f.service(t), map[string]any{"issue": "ACM-42", "include_comments": false})
+	if _, ok := page["linked_prs"]; ok {
+		t.Fatal("linked_prs reported without a PR read")
+	}
+	if _, ok := page["pr_auto_complete"]; ok {
+		t.Fatal("pr_auto_complete reported without a PR read")
+	}
+	if page["issue"] == nil {
+		t.Fatal("issue missing")
 	}
 }
