@@ -45,7 +45,7 @@ type RunPresetRequest struct {
 
 // ReserveRunPreset locks the task and writes one immutable reservation in q's
 // transaction. It needs the workspace opt-in `run_preset_reservations` and the
-// agent's policy under `run_presets`. Claim does not read it yet.
+// agent's policy under `run_presets`. FreezeRunPreset applies it at claim.
 func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, now time.Time) (none db.AgentTaskRunPreset, err error) {
 	s, err := q.LockAgentTaskForRunPreset(ctx, r.TaskID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -103,32 +103,37 @@ func ReserveRunPreset(ctx context.Context, q *db.Queries, r RunPresetRequest, no
 	return row, err
 }
 
-// RunPresetState reports "active" while a task's reservation holds, or why it
-// lapsed; pgx.ErrNoRows without one. It locks the task like ReserveRunPreset.
-// launchArgs is the codec helper ReserveRunPreset received.
+// RunPresetState reports "active" while a task's reservation holds, queued or
+// claimed but not started, or why it lapsed; pgx.ErrNoRows without one. It locks the task like ReserveRunPreset,
+// and reads scope, policy and selector in one statement so that a concurrent
+// commit is never seen half applied. launchArgs is the codec helper
+// ReserveRunPreset received.
 func RunPresetState(ctx context.Context, q *db.Queries, taskID pgtype.UUID, now time.Time, launchArgs func(db.Agent) ([]string, error)) (db.AgentTaskRunPreset, string, error) {
 	row, err := q.GetAgentTaskRunPreset(ctx, taskID)
 	if err != nil {
 		return row, "", err
 	}
-	s, err := q.LockAgentTaskForRunPreset(ctx, taskID)
+	snap, err := q.GetRunPresetClaimSnapshot(ctx, taskID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, "task_deleted", nil
 	} else if err != nil {
 		return row, "", err
 	}
+	row = snap.AgentTaskRunPreset
+	s := db.LockAgentTaskForRunPresetRow{AgentTaskQueue: snap.AgentTaskQueue, Agent: snap.Agent, Issue: snap.Issue}
 	task, why := s.AgentTaskQueue, lapsed(ctx, q, s)
-	d, err := runPresetPolicy(ctx, q, s.Agent)
+	d, err := policyFromSettings(snap.WorkspaceSettings, s.Agent)
 	digest, launchErr := launchDigest(d, s.Agent, launchArgs)
-	admin, member, memberErr := selectorRights(q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: row.SelectedBy, WorkspaceID: row.WorkspaceID}))
+	role := snap.SelectorRole
+	admin, member := role.String == "owner" || role.String == "admin", role.Valid
 	switch {
-	case memberErr != nil:
-		return row, "", memberErr
 	case err != nil && !errors.Is(err, ErrRunPresetDisabled) && !errors.Is(err, runpreset.ErrPolicy):
 		return row, "", err
 	case task.Status == "cancelled":
 		why = "cancelled"
-	case task.Status != "queued":
+	// A claimed task that has not started still holds its reservation, so
+	// claim can recheck it; see FreezeRunPreset.
+	case task.Status != "queued" && (task.Status != "dispatched" || task.StartedAt.Valid):
 		why = "task_" + task.Status
 	case !now.Before(row.ExpiresAt.Time):
 		why = "expired"
@@ -180,11 +185,16 @@ func runPresetPolicy(ctx context.Context, q *db.Queries, agent db.Agent) (runpre
 	if err != nil {
 		return runpreset.Document{}, fmt.Errorf("get workspace: %w", err)
 	}
+	return policyFromSettings(ws.Settings, agent)
+}
+
+// policyFromSettings reads the agent's policy from workspace settings.
+func policyFromSettings(settings []byte, agent db.Agent) (runpreset.Document, error) {
 	var s struct {
 		Enabled    bool                       `json:"run_preset_reservations"`
 		RunPresets map[string]json.RawMessage `json:"run_presets"`
 	}
-	_ = json.Unmarshal(ws.Settings, &s)
+	_ = json.Unmarshal(settings, &s)
 	raw, ok := s.RunPresets[uuidString(agent.ID)]
 	if !s.Enabled || !ok {
 		return runpreset.Document{}, ErrRunPresetDisabled
