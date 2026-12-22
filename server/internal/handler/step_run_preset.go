@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
+	"fmt"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -16,31 +16,32 @@ import (
 )
 
 // applyStepRunPreset gives a run that a workflow step started the model and
-// thinking level of the tier the step names (RC-331). It needs the workspace
-// opt-in run_preset_steps and the agent's policy under run_presets. The tier
-// is bound by runpreset.BindWork on the agent's own runtime, so an Eco step
-// without cleared quality evidence runs Balanced and only a Deep step runs
-// Deep, and the runtime's reported catalog must list the model and level.
-// The tier's model must be in the agent's own lab, so cross-lab review stays
-// independent.
-// Otherwise, or when the task has a reserved preset, the agent's own
-// settings stay. Best effort, like the workflow brief.
-func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent, runtime db.AgentRuntime, out *TaskAgentData) {
+// thinking level of the tier the step names (RC-331). It applies when the
+// workspace opts in with run_preset_steps and the agent has a policy under
+// run_presets; otherwise, or when the task has a reserved preset, the agent's
+// own settings stay. The tier is bound by runpreset.BindWork on the agent's
+// own runtime, so an Eco step without cleared quality evidence runs Balanced
+// and only a Deep step runs Deep. The runtime's reported catalog must list
+// the model and level, and the model must be in the agent's own lab so
+// cross-lab review stays independent. A tier that fails any of these returns
+// why as denied: the run never falls back to the agent's own model. err is a
+// read failure, for redelivery.
+func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent, runtime db.AgentRuntime, out *TaskAgentData) (denied string, err error) {
 	if out == nil || !task.WorkflowStep.Valid {
-		return
+		return "", nil
 	}
 	def, _, err := issueworkflow.ForProject(ctx, h.Queries, issue.WorkspaceID, issue.ProjectID)
 	if err != nil || def == nil {
-		return
+		return "", readErr("workflow", err)
 	}
 	step, _ := def.Step(task.WorkflowStep.String)
 	work, ok := runpreset.StepWork(runpreset.Tier(step.Preset))
 	if !ok {
-		return
+		return "", nil
 	}
 	ws, err := h.Queries.GetWorkspace(ctx, issue.WorkspaceID)
 	if err != nil {
-		return
+		return "", readErr("workspace", err)
 	}
 	var settings struct {
 		Enabled    bool                       `json:"run_preset_steps"`
@@ -49,10 +50,12 @@ func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueu
 	_ = json.Unmarshal(ws.Settings, &settings)
 	raw, ok := settings.RunPresets[uuidToString(agent.ID)]
 	if !settings.Enabled || !ok {
-		return
+		return "", nil
 	}
-	if _, err := h.Queries.GetAgentTaskRunPreset(ctx, task.ID); !errors.Is(err, pgx.ErrNoRows) {
-		return // a reservation, or an unreadable one, is never overridden
+	if _, err := h.Queries.GetAgentTaskRunPreset(ctx, task.ID); err == nil {
+		return "", nil // the reservation decides
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", readErr("run preset reservation", err)
 	}
 	var models []ModelEntry
 	if catalog, _ := h.currentModelCatalog(ctx, uuidToString(runtime.ID), runtime.Provider); catalog != nil {
@@ -67,15 +70,23 @@ func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueu
 		err = errors.New("tier model is outside the agent's model lab")
 	}
 	if err != nil {
-		slog.Info("task claim: step run preset not applied; agent settings kept",
-			"task_id", uuidToString(task.ID), "step", step.StatusKey, "preset", step.Preset, "error", err)
-		return
+		return step.Preset + ": " + err.Error(), nil
 	}
 	out.Model, out.ThinkingLevel = b.Option.Model, b.Option.Effort
 	i := slices.IndexFunc(models, func(m ModelEntry) bool { return m.ID == out.Model })
 	if i < 0 || !slices.ContainsFunc(models[i].ServiceTiers, func(t ModelServiceTier) bool { return t.ID == out.ServiceTier }) {
 		out.ServiceTier = ""
 	}
+	return "", nil
+}
+
+// readErr reports a failed read without wrapping pgx.ErrNoRows, so the claim
+// keeps the task for redelivery instead of cancelling it.
+func readErr(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("read %s: %v", what, err)
 }
 
 // catalogSupports reports why a runtime's reported models cannot run a model

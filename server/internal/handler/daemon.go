@@ -3947,7 +3947,13 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		legacyRuntimeRules := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusRulesV1)
 		stepCommands := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusMapV1)
 		projectWorkflow := h.claimProjectWorkflow(r.Context(), issue, task, legacyRuntimeRules, stepCommands)
-		h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, resp.Agent)
+		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, resp.Agent); err != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "step run preset", task.WorkflowStep.String)
+		} else if denied != "" {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task,
+				"This workflow step's run preset cannot run on this agent ("+denied+"). Offer the tier in the agent's run_presets policy or change the step's preset, then rerun.",
+				taskfailure.ReasonAgentMissingConfig, "error_step_run_preset_denied", http.StatusConflict, "step run preset denied")
+		}
 		leaderWorkflow := leaderNoWorkflow
 		if projectWorkflow != nil {
 			leaderWorkflow = leaderWorkflowCurrentDaemon
