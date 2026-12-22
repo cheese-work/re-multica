@@ -217,6 +217,17 @@ multica issue timeline MUL-123 --since 2026-08-19T00:00:00Z
 
 `--activity-only` drops comments and keeps every activity record; `--action` returns only the given actions, is repeatable, and implies `--activity-only`. The server caps how far back it reads; when the result is truncated, a warning goes to stderr, and durations should not be inferred from it.
 
+### Stranded waits
+
+`issue stranded` lists issues parked in a wait status (`blocked`, `pilot_accept` or `merged` by default) that nothing will wake: no open blocker, no wakeup that can still fire, no pending run, and no activity for the idle window (6 hours by default). It only reads, so a scheduler or a daily digest can call it without starting a run:
+
+```bash
+multica issue stranded
+multica issue stranded --idle 24h --status blocked --output json
+```
+
+`--status` takes other status keys, and `--idle` takes a duration such as `24h`.
+
 ### Reading long comment threads
 
 On an issue with many comments, reading them one by one costs an agent a lot of tokens. Scan the threads first, then open the one you need:

@@ -217,6 +217,17 @@ multica issue timeline MUL-123 --since 2026-08-19T00:00:00Z
 
 `--activity-only` retire les commentaires et garde tous les enregistrements d'activité ; `--action` ne renvoie que les actions indiquées, peut être répété et implique `--activity-only`. Le serveur limite l'historique qu'il lit ; si le résultat est tronqué, un avertissement s'affiche sur stderr, et il ne faut pas en déduire de durée.
 
+### Attentes bloquées
+
+`issue stranded` liste les tickets garés dans un statut d'attente (`blocked`, `pilot_accept` ou `merged` par défaut) que rien ne réveillera : aucun bloqueur ouvert, aucun réveil encore actif, aucune exécution en attente et aucune activité pendant la fenêtre d'inactivité (6 heures par défaut). La commande ne fait que lire : un planificateur ou un résumé quotidien peut l'appeler sans lancer d'exécution :
+
+```bash
+multica issue stranded
+multica issue stranded --idle 24h --status blocked --output json
+```
+
+`--status` accepte d'autres clés de statut, et `--idle` une durée comme `24h`.
+
 ### Lire de longs fils de commentaires
 
 Sur une tâche très commentée, tout lire un par un coûte beaucoup de tokens à un agent. Parcourez d'abord les fils, puis ouvrez celui qui vous intéresse :

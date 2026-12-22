@@ -935,3 +935,38 @@ SET assignee_type = 'agent',
 WHERE id = @id::uuid
   AND workspace_id = @workspace_id::uuid
 RETURNING *;
+
+-- name: ListStrandedWaitIssues :many
+-- RC-312: issues parked in a wait status that nothing will wake. Each row has
+-- no open typed blocker, no wakeup that can still fire, no pending run, and no
+-- issue activity since idle_before. blockers_done is covered by the blocker
+-- check; child_done counts only while a child is still open. Read only.
+SELECT i.id, i.number, i.title, i.status, i.assignee_type, i.assignee_id,
+       GREATEST(i.updated_at, COALESCE(i.last_activity_at, i.updated_at))::timestamptz AS idle_since
+FROM issue i
+WHERE i.workspace_id = @workspace_id
+  AND i.status = ANY(@statuses::text[])
+  AND GREATEST(i.updated_at, COALESCE(i.last_activity_at, i.updated_at)) < @idle_before::timestamptz
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+  AND NOT issue_has_open_blockers(i.workspace_id, i.id)
+  AND NOT EXISTS (
+      SELECT 1 FROM issue_wakeup w
+      WHERE w.issue_id = i.id AND w.workspace_id = i.workspace_id
+        AND w.enabled AND w.paused_reason IS NULL
+        AND (w.system_rule IS NULL OR (w.system_rule = 'child_done' AND EXISTS (
+            SELECT 1 FROM issue c
+            WHERE c.workspace_id = i.workspace_id AND c.parent_issue_id = i.id
+              AND c.status NOT IN ('done', 'cancelled')
+              AND NOT EXISTS (
+                  SELECT 1 FROM issue_status s
+                  WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
+              )
+        )))
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM agent_task_queue t
+      WHERE t.issue_id = i.id
+        AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+  )
+ORDER BY idle_since, i.number
+LIMIT 200;
