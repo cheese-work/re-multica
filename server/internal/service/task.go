@@ -1558,10 +1558,11 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		HeadSha: headSha,
 	}
 	if workflowHandoff {
-		if err := s.admitAlone(ctx, admit); err != nil {
-			return db.AgentTaskQueue{}, err
+		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams, admitWith(ctx, admit, &declined))
+		if err == nil && declined != nil {
+			s.publishAdmission(ctx, declined)
+			return db.AgentTaskQueue{}, declined
 		}
-		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams)
 		if err != nil {
 			if errors.Is(err, ErrDuplicatePendingTask) {
 				return db.AgentTaskQueue{}, ErrDuplicatePendingTask
@@ -1824,9 +1825,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 			return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
 		})
 	} else if workflowHandoff {
-		if err = s.admitAlone(ctx, admit); err == nil {
-			task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params)
-		}
+		task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params, admitWith(ctx, admit, &declined))
 	} else {
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
 			if ok, err := admitInsert(ctx, q, admit, &declined); !ok {
@@ -8106,31 +8105,42 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// The recovery run continues the coordinator's run, so it keeps that
 		// run's squad usage attribution.
 		usageSquadID := s.resolveInheritedSquadID(ctx, target.issue, target.agent.ID, squadID, target.source.ID)
-		if err := s.admitAlone(ctx, admitRequest{IssueID: target.issue.ID, AgentID: target.agent.ID}); err != nil {
-			return delegatedFailureRecoveryCovered, err
-		}
-		task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
-			ID:                   dbid.NewV7(),
-			AgentID:              target.agent.ID,
-			RuntimeID:            target.agent.RuntimeID,
-			IssueID:              target.issue.ID,
-			Priority:             priorityToInt(target.issue.Priority),
-			TriggerCommentID:     target.comment.ID,
-			TriggerSummary:       s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
-			IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
-			SquadID:              squadID,
-			UsageSquadID:         usageSquadID,
-			OriginatorUserID:     originator,
-			AccountableUserID:    accountable,
-			RuntimeMcpOverlay:    overlay.Overlay,
-			RuntimeConnectedApps: overlay.ConnectedApps,
-			OriginatorSource:     pgtype.Text{String: string(source), Valid: true},
-			DelegatedFromTaskID:  target.failed.ID,
-			RuleVersionID:        ruleVersionID,
-			TriggerEvidenceKind:  pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
-			TriggerEvidenceRefID: target.failed.ID,
-			HeadSha:              headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
+		// The cap check and the insert share one transaction.
+		var declined error
+		var task db.AgentTaskQueue
+		err = s.runInTx(ctx, func(q *db.Queries) error {
+			if ok, err := admitInsert(ctx, q, admitRequest{IssueID: target.issue.ID, AgentID: target.agent.ID}, &declined); !ok {
+				return err
+			}
+			var cerr error
+			task, cerr = q.CreateAgentTask(ctx, db.CreateAgentTaskParams{
+				ID:                   dbid.NewV7(),
+				AgentID:              target.agent.ID,
+				RuntimeID:            target.agent.RuntimeID,
+				IssueID:              target.issue.ID,
+				Priority:             priorityToInt(target.issue.Priority),
+				TriggerCommentID:     target.comment.ID,
+				TriggerSummary:       s.buildCommentTriggerSummary(ctx, target.issue.WorkspaceID, target.comment.ID),
+				IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
+				SquadID:              squadID,
+				UsageSquadID:         usageSquadID,
+				OriginatorUserID:     originator,
+				AccountableUserID:    accountable,
+				RuntimeMcpOverlay:    overlay.Overlay,
+				RuntimeConnectedApps: overlay.ConnectedApps,
+				OriginatorSource:     pgtype.Text{String: string(source), Valid: true},
+				DelegatedFromTaskID:  target.failed.ID,
+				RuleVersionID:        ruleVersionID,
+				TriggerEvidenceKind:  pgtype.Text{String: string(attribution.EvidenceDelegatedFailure), Valid: true},
+				TriggerEvidenceRefID: target.failed.ID,
+				HeadSha:              headShaText(s.ResolveIssueReviewSHA(ctx, target.issue.ID)),
+			})
+			return cerr
 		})
+		if err == nil && declined != nil {
+			s.publishAdmission(ctx, declined)
+			return delegatedFailureRecoveryCovered, declined
+		}
 		if err == nil {
 			slog.Info("delegated failure recovery task enqueued",
 				"failed_task_id", util.UUIDToString(target.failed.ID),

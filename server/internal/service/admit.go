@@ -178,15 +178,13 @@ func admitInsert(ctx context.Context, q *db.Queries, req admitRequest, declined 
 	return err == nil, err
 }
 
-// admitAlone admits a run whose insert has its own transaction (workflow
-// handoffs, which their handoff lock already serializes).
-func (s *TaskService) admitAlone(ctx context.Context, req admitRequest) error {
-	var declined error
-	if err := s.runInTx(ctx, func(q *db.Queries) error { _, err := admitInsert(ctx, q, req, &declined); return err }); err != nil {
-		return err
-	}
-	s.publishAdmission(ctx, declined)
-	return declined
+// admitFunc applies admission inside an insert transaction. It reports false
+// with a nil error on a decline, which the caller keeps itself.
+type admitFunc func(q *db.Queries) (bool, error)
+
+// admitWith returns an admitFunc for req that records a decline in *declined.
+func admitWith(ctx context.Context, req admitRequest, declined *error) admitFunc {
+	return func(q *db.Queries) (bool, error) { return admitInsert(ctx, q, req, declined) }
 }
 
 // blockOnRunCap moves the issue to Blocked and records why, as a typed
