@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,5 +144,29 @@ func TestClaudeManagedSettingsUnchangedWithoutAgentSettings(t *testing.T) {
 	_, data := runClaudeWithSettings(t, ExecOptions{Cwd: t.TempDir(), ClaudeSettingsPath: managed, CustomArgs: []string{"--max-turns", "7"}})
 	if string(data) != string(want) {
 		t.Fatalf("managed settings changed without agent settings:\ngot  %s\nwant %s", data, want)
+	}
+}
+
+func TestMergeAgentClaudeSettingsIsRepeatableAndKeepsManagedFileOnError(t *testing.T) {
+	managed, _ := writeManagedClaudeSettings(t)
+	agentArgs := []string{"--settings", `{"permissions":{"deny":["Read(.env)"]}}`}
+	if err := mergeAgentClaudeSettings(managed, "", agentArgs); err != nil {
+		t.Fatal(err)
+	}
+	once, _ := os.ReadFile(managed)
+	if err := mergeAgentClaudeSettings(managed, "", agentArgs); err != nil {
+		t.Fatal(err)
+	}
+	if twice, _ := os.ReadFile(managed); string(twice) != string(once) {
+		t.Fatalf("second merge changed the file:\nonce  %s\ntwice %s", once, twice)
+	}
+	for _, bad := range []string{"--settings=missing.json", `--settings={"env":"secret-value"`} {
+		err := mergeAgentClaudeSettings(managed, t.TempDir(), []string{bad})
+		if err == nil || strings.Contains(err.Error(), "secret-value") {
+			t.Fatalf("merge(%q) error = %v, want an error that does not quote the value", bad, err)
+		}
+		if after, _ := os.ReadFile(managed); string(after) != string(once) {
+			t.Fatalf("failed merge rewrote the managed file: %s", after)
+		}
 	}
 }
