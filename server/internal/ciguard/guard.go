@@ -1,5 +1,5 @@
 // Package ciguard keeps agent task runs from spending tokens on CI: it trims
-// CI logs and refuses, or finds in skills, commands that watch or sleep on CI.
+// CI logs and refuses commands that watch or sleep on CI.
 package ciguard
 
 import (
@@ -21,8 +21,6 @@ const TimeoutLimitSeconds = 60
 var (
 	assignment      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	heredoc         = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?(\w+)`)
-	inlineCode      = regexp.MustCompile("`([^`]+)`")
-	negation        = regexp.MustCompile(`(?i)\b(never|not|no|don't|avoid)\b`)
 	shells          = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
 	waitWords       = map[string]bool{"wait": true, "--wait": true, "--watch": true, "--follow": true}
 	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
@@ -53,43 +51,6 @@ func refusal(wait string) string {
 	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, for example `gh pr checks <pr>` without --watch. "+
 		"If the work is not finished, register an event-driven wakeup and end the turn: `multica issue wakeup create <issue> --until-pr checks|merged|conflicts`, "+
 		"`--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`). The wakeup starts a new run when the event happens.", wait)
-}
-
-// Finding is one Markdown line that teaches agents to wait on CI.
-type Finding struct {
-	Line   int
-	Reason string
-}
-
-// LintPolling returns the lines of a Markdown skill whose code waits on CI as
-// CheckCommand refuses. Every line of fenced code counts. Inline code counts
-// unless its line says not to run it ("never", "do not", ...).
-func LintPolling(markdown string) []Finding {
-	var findings []Finding
-	fenced := false
-	for i, line := range strings.Split(markdown, "\n") {
-		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		code := []string{line}
-		if !fenced {
-			if negation.MatchString(line) {
-				continue
-			}
-			code = nil
-			for _, m := range inlineCode.FindAllStringSubmatch(line, -1) {
-				code = append(code, m[1])
-			}
-		}
-		for _, c := range code {
-			if wait := findWait(c, 0); wait != "" {
-				findings = append(findings, Finding{i + 1, "teaches an agent to wait on CI (" + wait + "); use `multica issue wakeup create --until-pr` instead"})
-				break
-			}
-		}
-	}
-	return findings
 }
 
 // findWait names the first wait in command inside `timeout` seconds.
