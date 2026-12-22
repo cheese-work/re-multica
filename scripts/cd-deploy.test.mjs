@@ -139,26 +139,30 @@ function history() {
   mkdirSync(join(dir, "server/migrations"), { recursive: true });
   const commit = (file, msg) => (writeFileSync(join(dir, file), msg), git(dir, "add", "."), git(dir, "commit", "-qm", msg), git(dir, "rev-parse", "HEAD"));
   const base = commit("0.txt", "base");
-  const live = commit("a.txt", "live");
+  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); -- long enough for rename detection");
   const plain = commit("b.txt", "plain");
   const migrating = commit("server/migrations/990100_x.up.sql", "migration");
   git(dir, "checkout", "-q", "-b", "side", base);
   const side = commit("c.txt", "side");
+  git(dir, "checkout", "-q", "-b", "renumbered", live);
+  git(dir, "mv", "server/migrations/990050_y.up.sql", "server/migrations/990200_y.up.sql");
+  git(dir, "commit", "-qm", "renumber");
+  const renamed = git(dir, "rev-parse", "HEAD");
   git(dir, "checkout", "-q", "main");
-  return { dir, live, plain, migrating, side };
+  return { dir, live, plain, migrating, side, renamed };
 }
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ marker = "clear", backup = true, broken = [] } = {}) {
+function e5({ marker = "clear", backup = true, broken = [], exited = [], unready = [] } = {}) {
   const h = history();
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
-  writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", `STATE_DIR=${join(state, "cd")}`,
+  writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
     "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
-  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side };
-  const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [] };
+  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed };
+  const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], onSleep: () => {} };
   const lastJob = { run: "100", attempt: "1", runner: "e5-1" };
   if (marker) {
     mkdirSync(join(state, "cd"), { recursive: true });
@@ -169,7 +173,8 @@ function e5({ marker = "clear", backup = true, broken = [] } = {}) {
     host.calls.push([cmd, ...args].join(" "));
     if (cmd === "/opt/e5/podman" && args[0] === "inspect") {
       const r = host.running[args[1]];
-      return { status: 0, stdout: `${r.replace(/@.*/, ":sha-tag")}|${r.split("@")[1]}\n` };
+      // An exited container keeps its image digest, as podman reports it.
+      return { status: 0, stdout: `${r.replace(/@.*/, ":sha-tag")}|${r.split("@")[1]}|${exited.includes(r.split("@")[1]) ? "exited" : "running"}\n` };
     }
     if (cmd === "/opt/e5/compose") {
       const y = readFileSync(args[1], "utf8");
@@ -178,11 +183,12 @@ function e5({ marker = "clear", backup = true, broken = [] } = {}) {
     }
     return { status: 0, stdout: "", stderr: "" };
   };
-  const fetchImpl = async () => {
+  const fetchImpl = async (url) => {
     const d = host.running.be.split("@")[1];
+    if (url.endsWith("/readyz")) return unready.includes(d) ? { ok: false, status: 503 } : { ok: true, json: async () => ({ status: "ok" }) };
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
-  const deps = { run, fetchImpl, sleep: async () => {}, log: () => {} };
+  const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: () => {} };
   const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, deps);
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
   return { h, host, go, read, state };
@@ -289,4 +295,44 @@ test("every action the deploy workflow uses is pinned in actions.lock", { skip: 
   const lock = readFileSync(repoFile(".github/workflows/actions.lock"), "utf8").split("\n    '.github/workflows/cd-deploy.yml':\n")[1]?.split(/\n    '/)[0] ?? "";
   const used = [...new Set([...workflow().matchAll(/uses: (\S+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(used, [...lock.matchAll(/- '(\S+)'/g)].map((m) => m[1]).sort());
+});
+
+// ---- review findings on the first head: each case fails without its guard; the healthy control is the deploy test above ----
+
+test("a stopped container is not a healthy deployment, even though its image digest still reads back", async () => {
+  const { h, go, read } = e5({ exited: [dg("2")] });
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "2") }), /web none.*rolled back to/s);
+  assert.equal(read().state, "suspended");
+  const drift = e5({ exited: [dg("a")] });
+  await assert.rejects(drift.go({ sha: drift.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: .*backend unreadable/);
+});
+
+test("a container that stops during the observation window fails the cutover and restores the predecessor", async () => {
+  const exited = [];
+  const { h, host, go, read } = e5({ exited });
+  let sleeps = 0;
+  host.onSleep = () => { if (++sleeps === 2) exited.push(dg("1")); };
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /observation window.*rolled back to/s);
+  assert.deepEqual(host.running, { be: ref("backend", "a"), fe: ref("web", "a") });
+  assert.equal(read().state, "suspended");
+});
+
+test("a renumbered migration still counts as a new migration: backup first, no rollback", async () => {
+  const { h, host, go, read } = e5({ broken: [dg("6")] });
+  await assert.rejects(go({ sha: h.renamed, backend: ref("backend", "6"), web: ref("web", "6") }), /rollback blocked: .* adds migrations server\/migrations\/990200_y\.up\.sql/);
+  assert.ok(host.calls.includes("/opt/e5/backup"));
+  assert.equal(host.calls.filter((c) => c.startsWith("/opt/e5/compose")).length, 1);
+  assert.equal(read().state, "suspended");
+  const noBackup = e5({ backup: false });
+  await assert.rejects(noBackup.go({ sha: noBackup.h.renamed, backend: ref("backend", "6"), web: ref("web", "6") }), /BACKUP/);
+});
+
+test("a live but unready E5 (database or migrations) is not a healthy deployment", async () => {
+  const { h, go, read } = e5({ unready: [dg("1")] });
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /commit none \(unhealthy\).*rolled back to/s);
+  assert.equal(read().state, "suspended");
+  const late = e5();
+  const flaky = e5({ unready: [dg("a")], marker: null });
+  await assert.rejects(flaky.go({ sha: flaky.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), /cannot adopt/);
+  assert.equal(await late.go({ sha: late.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
 });

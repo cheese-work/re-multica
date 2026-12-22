@@ -80,7 +80,7 @@ export function admit(ev, run, { sha, repository }) {
   return { backend: ref("backend"), web: ref("web"), version: ev.version };
 }
 
-const HOST_KEYS = ["COMPOSE", "HEALTH_URL", "STATE_DIR", "BACKEND_CONTAINER", "WEB_CONTAINER"];
+const HOST_KEYS = ["COMPOSE", "HEALTH_URL", "READY_URL", "STATE_DIR", "BACKEND_CONTAINER", "WEB_CONTAINER"];
 const seconds = (v, d) => (/^\d+$/.test(v ?? "") ? Number(v) : d);
 
 // Cuts E5 over to the candidate's pinned digests and reads it back; on failure restores the
@@ -105,13 +105,14 @@ export async function cutover(o, deps = {}) {
   };
   const job = { run: o.run, attempt: o.attempt, runner: o.runner };
   const running = (c) => {
-    const r = run(podman, ["inspect", c, "--format", "{{.ImageName}}|{{.ImageDigest}}"], { encoding: "utf8", timeout: 60_000 });
-    const [name = "", digest = ""] = r.status === 0 ? r.stdout.trim().split("|") : [];
-    return name && digest ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
+    const r = run(podman, ["inspect", c, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000 });
+    const [name = "", digest = "", status = ""] = r.status === 0 ? r.stdout.trim().split("|") : [];
+    return name && digest && status === "running" ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
   };
   const live = async () => {
-    const res = await fetchImpl(cfg.HEALTH_URL, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
-    const h = res?.ok ? await res.json().catch(() => ({})) : {};
+    const get = (url) => fetchImpl(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+    const [res, ready] = await Promise.all([get(cfg.HEALTH_URL), get(cfg.READY_URL)]);
+    const h = res?.ok && ready?.ok ? await res.json().catch(() => ({})) : {};
     return { sha: h.status === "ok" ? (h.commit ?? "") : "", backend: running(cfg.BACKEND_CONTAINER), web: running(cfg.WEB_CONTAINER) };
   };
   const same = (a, b) => a.sha === b.sha && a.backend === b.backend && a.web === b.web;
@@ -134,7 +135,7 @@ export async function cutover(o, deps = {}) {
   }
   if (o.sha === m.sha) return (log(`E5 already runs ${o.sha}; nothing to deploy`), "current");
   if (run("git", ["merge-base", "--is-ancestor", m.sha, o.sha], { encoding: "utf8" }).status !== 0) fail([`stale candidate: ${o.sha} does not descend from the live ${m.sha}`]);
-  const migrations = exec("git", ["diff", "--name-only", "--diff-filter=A", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter((f) => f.endsWith(".up.sql"));
+  const migrations = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=A", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter((f) => f.endsWith(".up.sql"));
   const target = pick(o);
   const previous = pick(m);
   log(JSON.stringify({ from: previous, to: target, migrations, rollback: migrations.length ? "blocked by new migrations" : "by digest" }));
