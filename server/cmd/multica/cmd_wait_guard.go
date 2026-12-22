@@ -17,14 +17,10 @@ import (
 	"github.com/multica-ai/multica/server/internal/ciguard"
 )
 
-// waitGuardCmd backs the daemon's sleep, watch and timeout shims, which sit
-// beside the gh shim on every task PATH whatever the agent runtime. In a task
-// it refuses `watch`, a sleep of ciguard.SleepLimitSeconds or more, a timeout
-// of ciguard.TimeoutLimitSeconds or more around a wait, and a sleep inside a
-// poll loop of the shell that ran it. That shell is stopped too, so the loop
-// cannot spin on refused sleeps. Everything else runs the real command. A
-// command run by absolute path skips the shim: this steers agents to wakeups,
-// it is not a sandbox.
+// waitGuardCmd backs the task PATH sleep, watch and timeout shims on every
+// runtime. It refuses what ciguard.CheckArgs refuses, and a sleep inside a poll
+// loop of the calling shell, which it stops so the loop cannot spin. Absolute
+// paths skip the shim: this steers agents to wakeups, it is not a sandbox.
 var waitGuardCmd = &cobra.Command{
 	Use:                "wait-guard -- sleep|watch|timeout [arguments]",
 	Short:              "Refuse polling waits in task runs, then run the real command",
@@ -47,8 +43,7 @@ func init() {
 	rootCmd.AddCommand(waitGuardCmd)
 }
 
-// waitGuard returns the exit code of the real command, or 2 when it refused
-// the wait. Without MULTICA_GH_GUARD_DIR (no task) it refuses nothing.
+// waitGuard returns the real command's exit code, or 2 for a refused wait.
 func waitGuard(args []string, getenv func(string) string, parentCommand func() string, stopParent func(), stdout, stderr io.Writer) (int, error) {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -105,8 +100,7 @@ func isShellCommand(command string) bool {
 	return false
 }
 
-// processCommandLine returns a process's arguments joined by spaces, or ""
-// when they cannot be read, so the guard fails open.
+// processCommandLine returns a process's arguments, or "" (fail open).
 func processCommandLine(pid int) string {
 	if pid <= 0 {
 		return ""

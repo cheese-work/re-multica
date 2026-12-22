@@ -49,19 +49,7 @@ func configureGHGuard(env map[string]string, dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create gh guard: %w", err)
 	}
-	// A POSIX script for shells, Git Bash included; gh.cmd for Windows shells.
-	shims := map[string]string{
-		"gh": "#!/bin/sh\nexec '" + strings.ReplaceAll(cli, "'", `'\''`) + "' gh-guard -- \"$@\"\n",
-	}
-	if runtime.GOOS == "windows" {
-		shims["gh.cmd"] = "@\"" + strings.ReplaceAll(cli, "%", "%%") + "\" gh-guard -- %*\r\n"
-	} else {
-		// RC-330: every runtime's shell meets `multica wait-guard` before a
-		// long sleep, a sleeping poll loop, watch or a long timeout wait starts.
-		for _, name := range []string{"sleep", "watch", "timeout"} {
-			shims[name] = "#!/bin/sh\nexec '" + strings.ReplaceAll(cli, "'", `'\''`) + "' wait-guard -- " + name + " \"$@\"\n"
-		}
-	}
+	shims := guardShims(cli, runtime.GOOS)
 	for name, body := range shims {
 		if err := writeGHGuardShim(filepath.Join(dir, name), body); err != nil {
 			return err
@@ -73,6 +61,20 @@ func configureGHGuard(env map[string]string, dir string) error {
 	env[ghGuardDirEnv] = dir
 	env["PATH"] = dir + string(os.PathListSeparator) + env["PATH"]
 	return nil
+}
+
+// guardShims returns POSIX shims (Git Bash included; RC-330 adds the wait
+// guard) and gh.cmd for Windows shells.
+func guardShims(cli, goos string) map[string]string {
+	posix := "#!/bin/sh\nexec '" + strings.ReplaceAll(cli, "'", `'\''`) + "' "
+	shims := map[string]string{"gh": posix + "gh-guard -- \"$@\"\n"}
+	for _, name := range []string{"sleep", "watch", "timeout"} {
+		shims[name] = posix + "wait-guard -- " + name + " \"$@\"\n"
+	}
+	if goos == "windows" {
+		shims["gh.cmd"] = "@\"" + strings.ReplaceAll(cli, "%", "%%") + "\" gh-guard -- %*\r\n"
+	}
+	return shims
 }
 
 // writeGHGuardShim publishes one shim through a rename, and leaves an
