@@ -70,6 +70,9 @@ func TestCheckCommandBackgroundAllowsOnlySleep(t *testing.T) {
 	for _, command := range []string{"gh run watch 1", "gh pr checks 2 --watch"} {
 		if CheckCommand(command, true) == "" {
 			t.Errorf("background %q allowed", command)
+		}
+	}
+}
 
 // RC-330: every runtime is refused poll loops and `watch`, not only CI waits,
 // and the refusal says how to yield with a wakeup instead.
