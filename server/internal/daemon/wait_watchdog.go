@@ -24,32 +24,63 @@ const pollingGrace = time.Minute
 const waitInstead = "register an event-driven wakeup and end the turn: `multica issue wakeup create <issue> --until-pr checks|merged|conflicts`, `--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`)"
 
 var (
-	psSleep = regexp.MustCompile(`(?i)\bstart-sleep\b(?:\s+-(milliseconds|m|seconds|s))?\s+([0-9.]+)`)
-	psLoop  = regexp.MustCompile(`(?i)\b(while|until|do|for|foreach)\b`)
+	psSleep  = regexp.MustCompile(`(?i)(?:^|[\s;{(|&])(?:start-sleep|sleep)\b([^;|}\n)]*)`)
+	psThread = regexp.MustCompile(`(?i)\]::sleep\(\s*([^)]*)\)`)
+	psLoop   = regexp.MustCompile(`(?i)\b(while|until|do|for|foreach)\b|\|\s*%\s*\{`)
 )
 
-// pollingCommand returns why a tool command polls, or "".
+// pollingCommand returns why a tool command polls, or "". Inside a PowerShell
+// loop any sleep polls; outside one, a sleep of SleepLimitSeconds or more.
 func pollingCommand(command string) string {
 	if reason := ciguard.CheckCommand(command); reason != "" {
 		return reason
 	}
-	what := ""
-	for _, m := range psSleep.FindAllStringSubmatch(command, -1) {
-		seconds, _ := strconv.ParseFloat(m[2], 64)
-		if unit := strings.ToLower(m[1]); unit == "m" || unit == "milliseconds" {
-			seconds /= 1000
-		}
-		switch {
-		case psLoop.MatchString(command):
-			what = "a PowerShell loop that sleeps between checks"
-		case seconds >= 20:
-			what = "a long Start-Sleep"
+	sleeps := psSleep.FindAllStringSubmatch(command, -1)
+	for _, m := range psThread.FindAllStringSubmatch(command, -1) {
+		sleeps = append(sleeps, []string{m[0], "-Milliseconds " + m[1]})
+	}
+	long := false
+	for _, m := range sleeps {
+		if seconds, ok := psSleepSeconds(m[1]); ok && seconds >= ciguard.SleepLimitSeconds {
+			long = true
 		}
 	}
-	if what == "" {
+	what := "a long Start-Sleep"
+	switch {
+	case len(sleeps) > 0 && psLoop.MatchString(command):
+		what = "a PowerShell loop that sleeps between checks"
+	case !long:
 		return ""
 	}
 	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, then %s.", what, waitInstead)
+}
+
+// psSleepSeconds reads Start-Sleep's arguments, -Seconds:N and parameter
+// prefixes too. ok is false for a duration it cannot read, such as $delay.
+func psSleepSeconds(args string) (seconds float64, ok bool) {
+	unit, value := 1.0, ""
+	fields := strings.Fields(args)
+	for i := 0; i < len(fields); i++ {
+		name, inline, hasInline := strings.Cut(strings.ToLower(fields[i]), ":")
+		if !strings.HasPrefix(name, "-") || len(name) < 2 {
+			value = fields[i]
+			continue
+		}
+		switch name = name[1:]; {
+		case name == "ms" || strings.HasPrefix("milliseconds", name):
+			unit = 0.001
+		case strings.HasPrefix("duration", name):
+			return 0, false
+		case !strings.HasPrefix("seconds", name):
+			continue // a switch such as -Verbose
+		}
+		if value = inline; !hasInline && i+1 < len(fields) {
+			i++
+			value = fields[i]
+		}
+	}
+	n, err := strconv.ParseFloat(strings.Trim(value, `"'`), 64)
+	return n * unit, err == nil && n >= 0
 }
 
 type pollingCall struct {
