@@ -1165,3 +1165,15 @@ WHERE issue_id = @issue_id
   AND question IS NOT NULL
   AND question_answered_at IS NULL
   AND deleted_at IS NULL;
+
+-- name: GetOldestOpenQuestionOnIssue :one
+-- The question that parked the issue (RC-345): its payload records the status
+-- to go back to, and a later card asked while the issue waits copies it.
+SELECT question FROM comment
+WHERE issue_id = @issue_id
+  AND workspace_id = @workspace_id
+  AND question IS NOT NULL
+  AND question_answered_at IS NULL
+  AND deleted_at IS NULL
+ORDER BY created_at, id
+LIMIT 1;

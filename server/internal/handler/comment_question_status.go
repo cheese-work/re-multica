@@ -29,7 +29,7 @@ func statusDefined(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, 
 
 // questionParksIssue reports whether a new question moves issue to
 // cheese_decision: the workspace defines it, the issue is not there already
-// and has not ended.
+// and has not ended. issue must be the locked row.
 func questionParksIssue(ctx context.Context, q *db.Queries, issue db.Issue) bool {
 	if issue.Status == cheeseDecisionStatus || !statusDefined(ctx, q, issue.WorkspaceID, cheeseDecisionStatus) {
 		return false
@@ -52,6 +52,42 @@ func withQuestionPriorStatus(encoded []byte, prior string) []byte {
 	return encoded
 }
 
+// questionParking is what a new question did to its issue.
+type questionParking struct {
+	payload []byte   // the question as stored, with the status to go back to
+	prev    db.Issue // the locked issue before the question
+	parked  db.Issue // the issue after it
+	moved   bool     // the question moved the issue to cheese_decision
+}
+
+// parkForQuestion runs first in the transaction that saves a question. It
+// locks the issue and decides on that row, not on one read before the
+// transaction, so a status a person set in the meantime is never overwritten.
+// A question that parks the issue records the status it left; one asked while
+// the issue already waits copies it from the card that parked it, so the
+// original status survives whichever card is answered last.
+func parkForQuestion(ctx context.Context, q *db.Queries, issue db.Issue, payload []byte, source pgtype.UUID) (questionParking, error) {
+	locked, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
+		return questionParking{payload: payload}, err
+	}
+	out := questionParking{payload: payload, prev: locked, parked: locked}
+	switch {
+	case locked.Status == cheeseDecisionStatus:
+		if open, err := q.GetOldestOpenQuestionOnIssue(ctx, db.GetOldestOpenQuestionOnIssueParams{IssueID: locked.ID, WorkspaceID: locked.WorkspaceID}); err == nil {
+			var p agentquestion.Payload
+			if json.Unmarshal(open, &p) == nil && p.PriorStatus != "" {
+				out.payload = withQuestionPriorStatus(payload, p.PriorStatus)
+			}
+		}
+	case questionParksIssue(ctx, q, locked):
+		out.payload = withQuestionPriorStatus(payload, locked.Status)
+		out.parked, err = moveIssueStatus(ctx, q, locked, cheeseDecisionStatus, source)
+		out.moved = err == nil
+	}
+	return out, err
+}
+
 func moveIssueStatus(ctx context.Context, q *db.Queries, issue db.Issue, status string, source pgtype.UUID) (db.Issue, error) {
 	return q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: issue.ID, Status: status, WorkspaceID: issue.WorkspaceID, SourceTaskID: source})
 }
@@ -63,7 +99,7 @@ func moveIssueStatus(ctx context.Context, q *db.Queries, issue db.Issue, status 
 // become in_progress, because the agent resumes work. The second result is
 // false when the issue was left alone.
 func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue, question db.Comment) (db.Issue, bool, error) {
-	current, err := q.GetIssue(ctx, issue.ID)
+	current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 	if err != nil || current.Status != cheeseDecisionStatus {
 		return current, false, err
 	}

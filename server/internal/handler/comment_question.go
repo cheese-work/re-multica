@@ -340,14 +340,31 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 // parkIssueAgain puts an issue back in cheese_decision after its answer was
 // withdrawn and the question reopened.
 func (h *Handler) parkIssueAgain(ctx context.Context, r *http.Request, issue db.Issue, actorType, actorID string) {
-	parked, err := wakeupWrite(h, r.WithContext(ctx), func(q *db.Queries) (db.Issue, error) {
-		return moveIssueStatus(ctx, q, issue, cheeseDecisionStatus, pgtype.UUID{})
+	type parked struct {
+		issue db.Issue
+		moved bool
+	}
+	result, err := wakeupWrite(h, r.WithContext(ctx), func(q *db.Queries) (parked, error) {
+		// issue is what the answer left. If a person moved it since, or the
+		// question was answered again, that decision stands.
+		current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+		if err != nil || current.Status != issue.Status || current.Revision != issue.Revision {
+			return parked{}, err
+		}
+		open, err := q.CountOpenQuestionsOnIssue(ctx, db.CountOpenQuestionsOnIssueParams{IssueID: current.ID, WorkspaceID: current.WorkspaceID})
+		if err != nil || open == 0 {
+			return parked{}, err
+		}
+		moved, err := moveIssueStatus(ctx, q, current, cheeseDecisionStatus, pgtype.UUID{})
+		return parked{issue: moved, moved: err == nil}, err
 	})
 	if err != nil {
 		slog.Warn("answer question: park issue again failed", "issue_id", uuidToString(issue.ID), "error", err)
 		return
 	}
-	h.publishQuestionStatus(ctx, issue, parked, actorType, actorID)
+	if result.moved {
+		h.publishQuestionStatus(ctx, issue, result.issue, actorType, actorID)
+	}
 }
 
 // questionStartTimeout bounds starting the asking agent after an answer
