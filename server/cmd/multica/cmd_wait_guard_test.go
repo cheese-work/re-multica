@@ -39,6 +39,7 @@ func TestWaitGuardRefusesLongSleepsWatchAndPollLoops(t *testing.T) {
 	writeGHFixture(t, filepath.Join(guardDir, "sleep"), "#!/bin/sh\necho shim-recursed\nexit 99\n")
 	writeGHFixture(t, filepath.Join(realDir, "sleep"), "#!/bin/sh\necho real-sleep \"$@\"\nexit 4\n")
 	writeGHFixture(t, filepath.Join(realDir, "watch"), "#!/bin/sh\necho real-watch\n")
+	writeGHFixture(t, filepath.Join(realDir, "timeout"), "#!/bin/sh\necho real-timeout \"$@\"\n")
 	env := map[string]string{"PATH": guardDir + string(os.PathListSeparator) + realDir, "MULTICA_GH_GUARD_DIR": guardDir}
 
 	for _, tc := range []struct {
@@ -50,6 +51,7 @@ func TestWaitGuardRefusesLongSleepsWatchAndPollLoops(t *testing.T) {
 		{"watch", "", []string{"--", "watch", "-n", "5", "gh", "pr", "checks", "1"}, 0},
 		{"poll loop in the agent's shell", "/bin/bash -c while true; do gh pr checks 1; sleep 5; done", []string{"--", "sleep", "5"}, 1},
 		{"login shell loop", "-bash -lc until curl -sf x; do sleep 2; done", []string{"--", "sleep", "2"}, 1},
+		{"long timeout around a wait", "", []string{"--", "timeout", "120", "kubectl", "wait", "pod/web"}, 0},
 	} {
 		p := &fakeWaitParent{command: tc.parent}
 		code, stdout, stderr := p.guard(t, env, tc.args...)
@@ -68,6 +70,11 @@ func TestWaitGuardRefusesLongSleepsWatchAndPollLoops(t *testing.T) {
 		if code != 4 || stdout != "real-sleep 5\n" || p.killed != 0 {
 			t.Errorf("%s: code=%d stdout=%q killed=%d; want the real sleep once with its exit code", tc.name, code, stdout, p.killed)
 		}
+	}
+
+	// A timeout around ordinary work runs the real timeout.
+	if code, stdout, _ := (&fakeWaitParent{}).guard(t, env, "--", "timeout", "600", "go", "test"); code != 0 || stdout != "real-timeout 600 go test\n" {
+		t.Errorf("timeout around a build: code=%d stdout=%q; want the real timeout", code, stdout)
 	}
 
 	// Outside a task (no guard marker or shim on PATH) nothing is refused.

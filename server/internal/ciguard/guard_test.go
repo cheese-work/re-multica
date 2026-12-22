@@ -133,3 +133,54 @@ func TestCheckArgsReadsOneCommandWithoutShellSplitting(t *testing.T) {
 		}
 	}
 }
+
+// RC-330: a timeout of a minute or more around a wait only bounds how long the
+// run holds its slot; it is refused like the wait itself.
+func TestCheckCommandDeniesLongTimeoutWaits(t *testing.T) {
+	for _, command := range []string{
+		"timeout 600 kubectl wait --for=condition=ready pod/web",
+		"timeout 5m kubectl rollout status deploy/web",
+		"timeout 120 bash -c 'until curl -sf http://127.0.0.1/health; do :; done'",
+		"timeout 300 tail -f deploy.log",
+		"timeout -k 5 900 docker wait web",
+		"timeout 90 sleep 10",
+		"timeout 1h podman wait --condition=healthy db",
+		"timeout 60 gh run view 1 --exit-status --wait",
+	} {
+		reason := CheckCommand(command, false)
+		if reason == "" {
+			t.Errorf("CheckCommand(%q) allowed a long timeout wait", command)
+			continue
+		}
+		for _, want := range []string{"multica issue wakeup create", "--until-pr", "--until-children-done", "--after", "multica chat wakeup create"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("CheckCommand(%q) reason lacks %q: %s", command, want, reason)
+			}
+		}
+	}
+	for _, command := range []string{
+		"timeout 600 go test ./...",
+		"timeout 900 make build",
+		"timeout 30 kubectl wait --for=condition=ready pod/web",
+		"timeout 59 sleep 10",
+		"timeout 120 bash -c 'for f in a b; do gofmt -l $f; done'",
+	} {
+		if reason := CheckCommand(command, false); reason != "" {
+			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
+		}
+	}
+}
+
+func TestCheckArgsDeniesLongTimeoutWaits(t *testing.T) {
+	for _, argv := range [][]string{
+		{"timeout", "600", "kubectl", "wait", "pod/web"},
+		{"timeout", "600", "bash", "-c", "while true; do curl -s x; done"},
+	} {
+		if CheckArgs(argv) == "" {
+			t.Errorf("CheckArgs(%q) allowed a long timeout wait", argv)
+		}
+	}
+	if reason := CheckArgs([]string{"timeout", "600", "go", "test", "./..."}); reason != "" {
+		t.Errorf("timeout around a build denied: %s", reason)
+	}
+}

@@ -178,6 +178,7 @@ func TestConfigureGHGuardRoutesWaitsThroughTheCLI(t *testing.T) {
 	for _, tc := range []struct{ command, want string }{
 		{"sleep 30", "wait-guard\n--\nsleep\n30\n"},
 		{"watch -n 5 date", "wait-guard\n--\nwatch\n-n\n5\ndate\n"},
+		{"timeout 120 kubectl wait pod/web", "wait-guard\n--\ntimeout\n120\nkubectl\nwait\npod/web\n"},
 	} {
 		command, want := tc.command, tc.want
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
