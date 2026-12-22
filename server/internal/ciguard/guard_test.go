@@ -23,7 +23,7 @@ func TestCheckCommandDeniesCIWaits(t *testing.T) {
 		"bash -c 'sleep 60'",
 		"echo start\nsleep 45",
 	} {
-		reason := CheckCommand(command)
+		reason := CheckCommand(command, false)
 		if reason == "" {
 			t.Errorf("CheckCommand(%q) allowed a CI wait", command)
 			continue
@@ -50,17 +50,26 @@ func TestCheckCommandAllowsOtherCommands(t *testing.T) {
 		"npm run watch",
 		"{not json or shell",
 	} {
-		if reason := CheckCommand(command); reason != "" {
+		if reason := CheckCommand(command, false); reason != "" {
 			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
 		}
 	}
 }
 
 func TestCheckCommandAllowsEmptySleepOperand(t *testing.T) {
-	if reason := CheckCommand(`sleep ""`); reason != "" {
+	if reason := CheckCommand(`sleep ""`, false); reason != "" {
 		t.Fatalf("empty operand denied: %s", reason)
 	}
 }
+
+// A background sleep holds no turn open; a background watch still waits on CI.
+func TestCheckCommandBackgroundAllowsOnlySleep(t *testing.T) {
+	if reason := CheckCommand("sleep 30; echo BGDONE", true); reason != "" {
+		t.Errorf("background sleep denied: %s", reason)
+	}
+	for _, command := range []string{"gh run watch 1", "gh pr checks 2 --watch"} {
+		if CheckCommand(command, true) == "" {
+			t.Errorf("background %q allowed", command)
 
 // RC-330: every runtime is refused poll loops and `watch`, not only CI waits,
 // and the refusal says how to yield with a wakeup instead.
@@ -77,7 +86,11 @@ func TestCheckCommandDeniesPollLoopsAndWatch(t *testing.T) {
 		"watch -n 5 gh pr checks 1",
 		"/usr/bin/watch kubectl get pods",
 	} {
-		reason := CheckCommand(command)
+		// A poll loop or watch run in the background still polls.
+		if CheckCommand(command, true) == "" {
+			t.Errorf("background CheckCommand(%q) allowed a poll", command)
+		}
+		reason := CheckCommand(command, false)
 		if reason == "" {
 			t.Errorf("CheckCommand(%q) allowed a poll", command)
 			continue
@@ -99,7 +112,7 @@ func TestCheckCommandAllowsLoopsThatDoNotSleep(t *testing.T) {
 		"npm run watch",
 		"gh pr checks 7",
 	} {
-		if reason := CheckCommand(command); reason != "" {
+		if reason := CheckCommand(command, false); reason != "" {
 			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
 		}
 	}

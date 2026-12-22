@@ -259,15 +259,16 @@ func (s *claudeSupplementSession) prepareHook(msg claudeSDKMessage) (func(io.Wri
 }
 
 // claudeCIWaitDenial denies a Bash call in output when it would wait on CI by
-// watching or sleeping. Input it cannot read is allowed.
+// watching, or by sleeping in the foreground. Input it cannot read is allowed.
 func claudeCIWaitDenial(output map[string]any, tool string, input json.RawMessage) bool {
 	var bash struct {
-		Command string `json:"command"`
+		Command    string `json:"command"`
+		Background bool   `json:"run_in_background"`
 	}
 	if tool != "Bash" || json.Unmarshal(input, &bash) != nil {
 		return false
 	}
-	reason := ciguard.CheckCommand(bash.Command)
+	reason := ciguard.CheckCommand(bash.Command, bash.Background)
 	if reason != "" {
 		output["hookSpecificOutput"] = map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
 	}
