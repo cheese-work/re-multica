@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/runpreset"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -20,6 +21,8 @@ import (
 // is bound by runpreset.BindWork on the agent's own runtime, so an Eco step
 // without cleared quality evidence runs Balanced and only a Deep step runs
 // Deep, and the runtime's reported catalog must list the model and level.
+// The tier's model must be in the agent's own lab, so cross-lab review stays
+// independent.
 // Otherwise, or when the task has a reserved preset, the agent's own
 // settings stay. Best effort, like the workflow brief.
 func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent, runtime db.AgentRuntime, out *TaskAgentData) {
@@ -60,6 +63,9 @@ func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueu
 	if err == nil {
 		b, err = runpreset.BindWork(d, uuidToString(agent.WorkspaceID), uuidToString(agent.ID), uuidToString(agent.RuntimeID), work, nil, false, catalogSupports(models))
 	}
+	if err == nil && !sameLabTier(agent.Model.String, runtime.Provider, b.Option.Model) {
+		err = errors.New("tier model is outside the agent's model lab")
+	}
 	if err != nil {
 		slog.Info("task claim: step run preset not applied; agent settings kept",
 			"task_id", uuidToString(task.ID), "step", step.StatusKey, "preset", step.Preset, "error", err)
@@ -86,4 +92,15 @@ func catalogSupports(models []ModelEntry) func(model, effort string) string {
 		}
 		return ""
 	}
+}
+
+// sameLabTier reports whether a tier's model is in the agent's own lab: its
+// model's lab, or its runtime provider's lab when it sets no model. Unknown
+// labs never match.
+func sameLabTier(agentModel, provider, tierModel string) bool {
+	home := agentreview.LabForModel(agentModel)
+	if agentModel == "" {
+		home = agentreview.LabForProvider(provider)
+	}
+	return home != "" && agentreview.LabForModel(tierModel) == home
 }
