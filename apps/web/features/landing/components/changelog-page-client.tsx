@@ -12,6 +12,15 @@ import { Container, Eyebrow } from "../site/primitives";
 import { PageHero, SitePage } from "../site/site-page";
 import { useLocale } from "../i18n";
 import type { Locale } from "../i18n/types";
+import {
+  type ChangelogRelease as Release,
+  type ForkChangelog,
+  forkCategoryLabels,
+  forkStatusMessage,
+  mergeChangelogReleases,
+  releaseVersionLabel,
+  unavailableFork,
+} from "./fork-changelog";
 
 type ParsedDate = { year: number; month: number; day: number };
 
@@ -58,16 +67,6 @@ export function fullDateLabel(dateStr: string, locale: Locale) {
   }).format(date);
 }
 
-type Release = {
-  version: string;
-  date: string;
-  title: string;
-  changes: string[];
-  features?: string[];
-  improvements?: string[];
-  fixes?: string[];
-};
-
 type MonthGroup = {
   key: string;
   year: number;
@@ -94,11 +93,11 @@ export function anchorId(version: string) {
   return `release-${version.replace(/\./g, "-")}`;
 }
 
-function ChangeList({ items }: { items: string[] }) {
+function ChangeList({ items, itemKeys }: { items: string[]; itemKeys?: string[] }) {
   return (
     <ul className="mt-3 flex flex-col gap-2.5">
-      {items.map((change) => (
-        <li key={change} className="flex items-start gap-3 text-site-body text-site-ink-secondary">
+      {items.map((change, index) => (
+        <li key={itemKeys?.[index] ?? `${index}:${change}`} className="flex items-start gap-3 text-site-body text-site-ink-secondary">
           <span aria-hidden className="mt-[0.6em] size-1 shrink-0 rounded-full bg-site-line-strong" />
           {change}
         </li>
@@ -107,20 +106,19 @@ function ChangeList({ items }: { items: string[] }) {
   );
 }
 
-function ChangeGroup({ label, items }: { label: string; items?: string[] }) {
+function ChangeGroup({ label, items, itemKeys }: { label: string; items?: string[]; itemKeys?: string[] }) {
   if (!items || items.length === 0) return null;
   return (
     <div>
       <Eyebrow>{label}</Eyebrow>
-      <ChangeList items={items} />
+      <ChangeList items={items} itemKeys={itemKeys} />
     </div>
   );
 }
 
-export function ChangelogPageClient() {
+export function ChangelogPageClient({ fork = unavailableFork, buildStamp = "dev" }: { fork?: ForkChangelog; buildStamp?: string }) {
   const { t, locale } = useLocale();
-  const categoryLabels = t.changelog.categories;
-  const entries = t.changelog.entries;
+  const entries = useMemo(() => mergeChangelogReleases(t.changelog.entries, fork), [t.changelog.entries, fork]);
   const groups = useMemo(() => groupByMonth(entries), [entries]);
 
   const [activeVersion, setActiveVersion] = useState<string>(
@@ -215,7 +213,7 @@ export function ChangelogPageClient() {
                             )}
                           >
                             <span className="w-5 text-right">{parseDate(release.date).day}</span>
-                            <span>v{release.version}</span>
+                            <span>{releaseVersionLabel(release)}</span>
                           </a>
                         </li>
                       );
@@ -228,7 +226,14 @@ export function ChangelogPageClient() {
         </aside>
 
         <div className="min-w-0 border-t border-site-line">
+          <div className="max-w-[46rem] pt-6">
+            <p className="text-site-small text-site-muted">{buildStamp}</p>
+            {forkStatusMessage(fork.status) && (
+              <p className="mt-2 text-site-body text-site-ink-secondary">{forkStatusMessage(fork.status)}</p>
+            )}
+          </div>
           {entries.map((release) => {
+            const categoryLabels = release.version.startsWith("fork-") ? forkCategoryLabels : t.changelog.categories;
             const hasCategorized = release.features || release.improvements || release.fixes;
             return (
               <section
@@ -238,7 +243,7 @@ export function ChangelogPageClient() {
                 className="scroll-mt-28 border-b border-site-line py-site-block"
               >
                 <p className="flex items-baseline gap-3 text-site-small tabular-nums">
-                  <span className="text-site-ink">v{release.version}</span>
+                  <span className="text-site-ink">{releaseVersionLabel(release)}</span>
                   <span className="text-site-muted">{fullDateLabel(release.date, locale)}</span>
                 </p>
                 <h2 className="mt-3 max-w-[46rem] font-site-display text-site-title text-site-ink text-balance">
@@ -246,9 +251,9 @@ export function ChangelogPageClient() {
                 </h2>
                 {hasCategorized ? (
                   <div className="mt-6 flex max-w-[46rem] flex-col gap-6">
-                    <ChangeGroup label={categoryLabels.features} items={release.features} />
-                    <ChangeGroup label={categoryLabels.improvements} items={release.improvements} />
-                    <ChangeGroup label={categoryLabels.fixes} items={release.fixes} />
+                    <ChangeGroup label={categoryLabels.features} items={release.features} itemKeys={release.changeKeys?.features} />
+                    <ChangeGroup label={categoryLabels.improvements} items={release.improvements} itemKeys={release.changeKeys?.improvements} />
+                    <ChangeGroup label={categoryLabels.fixes} items={release.fixes} itemKeys={release.changeKeys?.fixes} />
                   </div>
                 ) : (
                   <div className="mt-6 max-w-[46rem]">

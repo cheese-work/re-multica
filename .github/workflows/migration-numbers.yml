@@ -12,7 +12,9 @@ on:
     paths:
       - "server/migrations/**"
       - "scripts/check-migration-numbers.mjs"
+      - "scripts/check-fork-migration-range.mjs"
       - ".github/workflows/migration-numbers.yml"
+  merge_group:
   push:
     branches: [main]
     paths:
@@ -20,16 +22,17 @@ on:
   workflow_dispatch:
 
 # A newer main supersedes an older sweep: it re-checks every open PR anyway.
+# Merge queue runs get unique groups and never cancel each other or a sweep.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || 'open-prs' }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'merge_group' && github.run_id || github.event.pull_request.number || 'open-prs' }}
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
 
 permissions:
   contents: read
 
 jobs:
   pull-request:
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -41,11 +44,18 @@ jobs:
 
       - name: Check against the latest main
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/check-migration-numbers.mjs --base origin/main --head "$HEAD_SHA"
 
+      - name: Keep fork migrations out of upstream's number range
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --filter=blob:none https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+          node scripts/check-fork-migration-range.mjs --base origin/main --head "$HEAD_SHA" --upstream upstream/main
+
   open-prs:
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

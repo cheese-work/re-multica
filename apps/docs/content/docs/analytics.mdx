@@ -33,6 +33,8 @@ Four figures sit at the top:
 
 Run time and Runs count only runs that actually started executing (completed, failed, or cancelled mid-run); a run cancelled while still queued is left out.
 
+Below them, **Cost per merged PR** and **Runs per merged PR** divide the range's Cost and Runs by the pull requests merged in the same range. A merged PR counts once, and only when an issue it is linked to had at least one agent run under the current filters. With no merged PRs in the range, both show `—`.
+
 The trend card plots Tokens, Cost, Time, or Runs on one time axis, at a **Daily** or **Weekly** grain. `30d` and `90d` offer both; `1d` and `7d` are daily only, `180d` and `365d` weekly only. Weeks start on Monday, and the current, unfinished week is drawn lighter; hovering it marks the bar as partial and says how many of its 7 days have passed.
 
 The **Leaderboard** lists tokens, cost, run time, and runs, ranked by whichever of the four you pick. It shows the top 10; **Show all** reveals the rest. When the workspace has squads and Attribution is set to **All attribution**, switch between **Agents** and **Squads**:

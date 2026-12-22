@@ -1,6 +1,7 @@
 import { CLI_TOOL_LARK_CLI, resolveRuntimeCLIToolStatus } from "@multica/core/runtimes";
 import type { AgentRuntime } from "@multica/core/types";
 import { MachineLarkCLIRow } from "../../apps/components/lark-cli-readiness";
+import { MachineMirrorStatus } from "./mirror-status";
 import type { RuntimeMachine } from "./runtime-machines";
 import { UpdateSection } from "./update-section";
 
@@ -78,12 +79,17 @@ export function MachineCliSection({
 
   return (
     <div>
-      <UpdateSection
-        runtimeId={updateRuntime?.id ?? null}
-        currentVersion={machine.cliVersion}
-        isOnline={updateRuntime?.status === "online"}
-        launchedBy={machine.launchedBy}
-      />
+      {machine.updateSource === "server" ? (
+        // Mirror-mode daemons refuse public-release targets: status only (RC-231).
+        <MachineMirrorStatus machine={machine} />
+      ) : (
+        <UpdateSection
+          runtimeId={updateRuntime?.id ?? null}
+          currentVersion={machine.cliVersion}
+          isOnline={updateRuntime?.status === "online"}
+          launchedBy={machine.launchedBy}
+        />
+      )}
       {larkCLITool && (
         <MachineLarkCLIRow
           runtimeId={updateRuntime?.id ?? null}

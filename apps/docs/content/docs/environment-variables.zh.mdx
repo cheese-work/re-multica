@@ -250,9 +250,9 @@ collab 只能运行单个实例：每篇打开的文档状态都保存在该进�
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | Base64 编码的 32 字节密钥，加密微信机器人凭据和扫码状态 |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | 流式回复中展示的工具步骤：`auto`（默认，私聊显示细节，群聊只显示工作类型）、`off`、`summary` 或 `detail`（开启 **限制查看工具详情** 的智能体仍不显示工具参数） |
 | 自托管 Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 集成开关，compose 默认开启 |
-| 自托管 Git | `MULTICA_VCS_SECRET_KEY` | base64 编码的 32 字节加密密钥（`openssl rand -base64 32`）；未配置时该功能整体不可用 |
+| 自托管 Git | `MULTICA_VCS_SECRET_KEY` | [Git 连接](/vcs-integration)和 Webhook 使用的 32 字节密钥，以 Base64 编码（`openssl rand -base64 32`）。缺少有效密钥时，集成入口仍可显示，但**连接**按钮不可用。 |
 | 密钥轮换 | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | 可选的旧版 base64 编码 32 字节密钥，用于不停机轮换 `MULTICA_<NAME>_SECRET_KEY`（支持 `LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）。服务端使用新密钥加密，并同时解密新旧两把密钥的密文 |
-| 主题商店 | `MULTICA_THEME_REGISTRY_URL` | 改用其他仓库的 `index.json`，比如官方仓库的 fork；见 [主题与外观](/themes#自托管) |
+| 主题商店 | `MULTICA_THEME_REGISTRY_URL` | 主题源 `index.json` 的完整 HTTP 或 HTTPS 地址。留空使用官方主题源，地址格式无效会关闭商店。见 [主题与外观](/themes#自托管) |
 
 如需在不中断已有连接的情况下轮换集成密钥，先将新密钥写入 `MULTICA_<NAME>_SECRET_KEY`、旧密钥写入 `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` 并部署，随后运行 `server/cmd/rekey_secrets` 重新加密存量数据（步骤见 `server/cmd/rekey_secrets/README.md`），待校验命令以退出码 0 完成后再移除 `*_PREVIOUS`。
 
@@ -280,7 +280,7 @@ DeepSeek 官方 API 无需额外配置。DeepSeek 模型默认开启思考模式
 
 有两个功能会使用这一层，它们都会把聊天内容发送到你配置的 endpoint：
 
-- **对话标题自动生成** —— 发送新对话中用户的第一条消息，原文发送。附件不会包含在内。
+- **对话标题自动生成** —— 发送新对话中用户的第一条消息；超过 2000 个字符时，只发送开头和结尾各 1000 个字符。附件不会包含在内。
 - **后续提问建议**（智能体回复下方的按钮）—— 发送对话末尾的内容：最多 6 条消息，其中被追问的那条回复上限 3000 字符，更早的每条上限 800 字符。
 
 API key 与 base URL 都为空时，这一层关闭，不会发出任何上游请求——上面两个功能都不再发送内容。如果你的政策不允许这一层把聊天内容发到部署之外，这就是受支持的配置方式：对话继续使用客户端根据第一条消息生成的标题，后续提问按钮不再出现，其余功能不受影响。
@@ -302,12 +302,15 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全轮询的上限，与 `MULTICA_DAEMON_POLL_INTERVAL` 独立配置；向下抖动后默认实际为 `2m30s`–`2m45s`，旧 Server 或结果不确定的 claim 仍使用普通轮询间隔 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基础心跳间隔。回退到 HTTP 批量发送时，服务端可以延长此间隔，但不能缩短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 单个守护进程的并发运行上限 |
+| `MULTICA_ENV_PUBLIC_HOST` | — | 其他机器访问此 daemon 环境所用的主机，例如 Tailscale MagicDNS 名称。回环地址 URL（`localhost`、`127.0.0.1`）会以此主机上报给侧栏；只接受主机名或 IP，带协议、端口或回环地址时 daemon 拒绝启动 |
+| `MULTICA_ENV_TAILSCALE` | `false` | 设为 `true` 时从 `tailscale status` 获取公开主机，并在环境结束前，从本机的 Tailscale `100.x` 地址（绝不是所有地址）转发只监听回环地址的服务器 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 单次执行的绝对时限；`0` 表示不设置 |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭；Codex `clock.sleep`（最长 `12h`）期间的静默不计入，等 sleep 结束或过了它声明的结束时间才开始计时；Claude Code 上报会话状态时，运行中自己启动的非 ambient 后台任务（`run_in_background`、后台 agent、Monitor）还在跑或其结果尚未处理时，运行会保持进行中且没有输出，这段等待计入静默；不上报会话状态时，运行在首个结果处结束，若这类任务仍在跑则运行失败 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | 同 `MULTICA_AGENT_IDLE_WATCHDOG` | 单个工具调用持续静默的上限；只有希望工具比模型有更多余量时才单独设置，`0` 表示工具执行期间永不强制停止。Cursor 的后台 shell 在它启动的进程退出前一直算作执行中；到达这个上限时，守护进程会停止这些进程，并给 Cursor 一段新的 watchdog 预算来产出终态结果。若进程归属或清理无法验证，则回到普通的运行取消策略 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 专用静默阈值 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 与 tool 预算中较大的值；守护进程的 watchdog 关闭时为 `10m` | Codex 语义静默阈值。Codex 的计时器无法判断是否正在执行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 为 `0` 且未设置此变量时，Codex 使用自己的默认值 `10m`。Codex `clock.sleep`（最长 `12h`）期间会等到声明的结束时间再加最多 `1m`，且从 sleep 开始起至少等满此阈值。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 显式覆盖 Codex 首轮无进展上限；`0` 保持默认值。实际首轮等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和总执行超时限制——需将 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 设为严格大于此值（并留出余量），否则等待会被截断至该值，且会跳过模型目录启动重试。设为相等还不够：语义计时器先启动，两者相等时仍可能丢失该重试 |
+| `MULTICA_CODEX_RESUME_MAX_IDLE` | `0` | 仅限 Codex。若会话闲置超过此时长（例如 `1h`），Issue 执行改为开新线程而不恢复，因为这么久的恢复已失去提示缓存，会把整段历史重新计为未缓存输入。该次执行会带上常规的会话连续性提示并重新阅读 Issue。聊天与文档讨论执行始终恢复。`0` 保留所有恢复 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`；`thread/start`、`thread/resume`：`60s` | Codex app-server 启动握手上限；显式设置后会统一覆盖两类预算 |
 | `MULTICA_CODEX_MEMORY` | 关闭 | 设为 `1`、`true`、`yes` 或 `on` 时，在守护进程管理的 Codex 运行中保留 Codex 原生记忆；默认按运行关闭，见 [Codex 原生记忆与子智能体](/daemon-runtimes#codex-memory) |
 | `MULTICA_CODEX_MULTI_AGENT` | 关闭 | 取值同上，保留 Codex 原生子智能体。父线程结束时运行即判为结束，子智能体未交回的结果会丢失 |

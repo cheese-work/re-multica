@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -261,6 +262,34 @@ func (m *Mirror) ServeAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeContent(w, r, pinned.Name, time.Time{}, snap)
+}
+
+// ServeSummary answers GET /api/runtimes/mirror: the pinned version, source and targets,
+// or why there is none. It never returns digests, file names or the mirror directory.
+func (m *Mirror) ServeSummary(w http.ResponseWriter, r *http.Request) {
+	resp := map[string]any{"state": "not_configured"}
+	if manifest, err := LoadManifest(m.dir, m.source); err == nil {
+		targets := make([]string, 0, len(manifest.Assets))
+		for _, a := range manifest.Assets {
+			targets = append(targets, a.OS+"/"+a.Arch)
+		}
+		sort.Strings(targets)
+		resp = map[string]any{"state": "serving", "version": manifest.Version, "source": manifest.Source, "targets": targets}
+	} else if !errors.Is(err, errNotConfigured) {
+		slog.Warn("daemon release mirror summary unavailable", "error", err)
+		resp["state"] = "unavailable"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// ReportedUpdateSource keeps only "server" (this mirror) or "release" (public releases).
+func ReportedUpdateSource(raw string) string {
+	if raw == "server" || raw == "release" {
+		return raw
+	}
+	return ""
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

@@ -241,8 +241,56 @@ jobs:
           docker buildx imagetools inspect \
             ghcr.io/${{ github.repository_owner }}/multica-backend:${{ steps.meta.outputs.version }}
 
+  # Optional: the web image builds without it and /changelog then shows the fork
+  # section as unavailable.
+  fork-changelog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      FORK_CHANGELOG_START: "2026-12-21"
+    steps:
+      - name: Checkout without persisted credentials
+        uses: actions/checkout@v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Fetch bounded first-parent history and fork entries
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! timeout 180 git fetch --shallow-since="${FORK_CHANGELOG_START}T00:00:00+07:00" origin "$GITHUB_SHA"; then
+            echo '::warning::Fork entries unavailable for this build: history fetch failed'
+            echo 'Fork entries unavailable for this build.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node scripts/fork-changelog-fetch.mjs --sha "$GITHUB_SHA" --out apps/web/.fork-changelog/entries.json
+
+      - name: Upload fork entries when available
+        if: ${{ hashFiles('apps/web/.fork-changelog/entries.json') != '' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: fork-changelog-${{ github.sha }}
+          path: apps/web/.fork-changelog/entries.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 30
+
   docker-web-build:
-    needs: verify
+    needs: [verify, fork-changelog]
+    if: ${{ always() && !cancelled() && needs.verify.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -262,6 +310,21 @@ jobs:
         uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
+
+      - name: Download optional fork entries
+        id: fork-entries
+        uses: actions/download-artifact@v4.3.0
+        continue-on-error: true
+        with:
+          name: fork-changelog-${{ github.sha }}
+          path: apps/web/.fork-changelog
+
+      - name: Discard incomplete optional artifact
+        if: ${{ steps.fork-entries.outcome != 'success' }}
+        shell: bash
+        run: |
+          rm -f apps/web/.fork-changelog/entries.json
+          echo 'Fork entries unavailable for this build.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compute web image labels
         id: meta
