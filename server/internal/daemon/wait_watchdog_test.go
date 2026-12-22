@@ -20,6 +20,23 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		"Start-Sleep -Milliseconds 25000",
 		"while ($true) { gh pr checks 1; Start-Sleep 5 }",
 		"do { Start-Sleep -s 2 } until (Test-Path done.txt)",
+		// Inside a loop any sleep polls, whatever its duration or form.
+		"while ($true) { Start-Sleep -Seconds $delay; gh pr checks 1 }",
+		"while ($true) { gh pr checks 1; Start-Sleep -Milliseconds $ms }",
+		"do { Start-Sleep -s $d } until (Test-Path done.txt)",
+		"for ($i = 0; $i -lt 30; $i++) { Start-Sleep $n }",
+		"foreach ($i in 1..30) { Start-Sleep -Seconds ($base * 2) }",
+		"while (-not (Test-Path x)) { Start-Sleep -Duration (New-TimeSpan -Seconds 5) }",
+		"1..30 | % { gh pr checks 1; Start-Sleep 5 }",
+		"1..30 | ForEach-Object { sleep 5 }",
+		"while (-not (Test-Path x)) { [System.Threading.Thread]::Sleep(500) }",
+		// Outside a loop, every way to write a long sleep.
+		"Start-Sleep -Seconds:30",
+		"Start-Sleep -Sec 45",
+		"Start-Sleep -m 25000",
+		"Start-Sleep -ms 25000",
+		"sleep -s 30",
+		"[Threading.Thread]::Sleep(30000)",
 	} {
 		reason := pollingCommand(command)
 		if reason == "" {
@@ -30,7 +47,11 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 			t.Errorf("pollingCommand(%q) reason lacks the wakeup hint: %s", command, reason)
 		}
 	}
-	for _, command := range []string{"", "Start-Sleep 5", "Start-Sleep -Milliseconds 500", "go test ./...", "Get-ChildItem | ForEach-Object { $_.Name }", "gh pr checks 1"} {
+	for _, command := range []string{
+		"", "Start-Sleep 5", "Start-Sleep -Milliseconds 500", "go test ./...", "Get-ChildItem | ForEach-Object { $_.Name }", "gh pr checks 1",
+		// Like CheckCommand, a duration it cannot read is allowed outside a loop.
+		"Start-Sleep -Seconds $delay", "Start-Sleep -Seconds:5", "Start-Sleep -Milliseconds 500 -Verbose", "[Threading.Thread]::Sleep(500)",
+	} {
 		if reason := pollingCommand(command); reason != "" {
 			t.Errorf("pollingCommand(%q) = %q, want no poll", command, reason)
 		}
