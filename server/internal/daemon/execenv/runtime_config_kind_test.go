@@ -442,7 +442,7 @@ func TestBackgroundTaskSafetySlimHardPins(t *testing.T) {
 		"NOT your delivery acceptance criteria",
 		"CI running: <PR link>",
 		"The one exception",
-		"register one `multica issue wakeup create <issue> --until-pr checks` and report the result from the run it starts",
+		"ONE foreground blocking call (`gh pr checks <pr> --watch`)",
 		"persistent service handoff",
 		"running service itself is the requested deliverable",
 		"durable logs",

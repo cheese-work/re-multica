@@ -191,3 +191,19 @@ func TestConfigureGHGuardRoutesWaitsThroughTheCLI(t *testing.T) {
 		}
 	}
 }
+
+// RC-330 review: Windows tasks get the POSIX wait shims too, so Git Bash (the
+// shell Claude Code and other runtimes use there) meets the wait guard.
+func TestGuardShimsCoverWaitsOnEveryOS(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		shims := guardShims("/opt/multica", goos)
+		for _, name := range []string{"sleep", "watch", "timeout"} {
+			if want := "#!/bin/sh\nexec '/opt/multica' wait-guard -- " + name + " \"$@\"\n"; shims[name] != want {
+				t.Errorf("%s: %s shim = %q, want %q", goos, name, shims[name], want)
+			}
+		}
+		if _, ok := shims["gh.cmd"]; ok != (goos == "windows") {
+			t.Errorf("%s: gh.cmd present = %v", goos, ok)
+		}
+	}
+}
