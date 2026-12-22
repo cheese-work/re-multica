@@ -1413,6 +1413,7 @@ func TestInjectRuntimeConfigBackgroundTaskSafetyProviderAgnostic(t *testing.T) {
 				"GitHub Actions after a successful push",
 				"NOT your delivery acceptance criteria",
 				"CI running: <PR link>",
+				"The one exception",
 				"check once with `gh pr checks <pr>`",
 				"create one checks wakeup (`multica issue wakeup create <issue> --until-pr checks`)",
 				"persistent service handoff",
