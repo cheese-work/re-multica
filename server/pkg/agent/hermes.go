@@ -446,6 +446,9 @@ type hermesBackend struct {
 }
 
 var (
+	// hermesMcpLogPollInterval is how often a turn reads the Hermes log files
+	// for a managed MCP failure.
+	hermesMcpLogPollInterval    = 250 * time.Millisecond
 	hermesReaderDrainGrace      = 2 * time.Second
 	hermesNotificationQuietTime = 250 * time.Millisecond
 )
@@ -544,7 +547,10 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// Surface a launch-time dependency reinstall (otherwise only visible at
 	// Debug through the forwarder above); see hermes_depsync.go / GH #9390.
 	depSync := newHermesDepSyncWatcher(b.cfg.Logger, b.cfg.Env["HERMES_HOME"])
-	stderrSink := io.MultiWriter(newLogWriter(b.cfg.Logger, "[hermes:stderr] "), providerErr, depSync)
+	// Opt-in: fails the turn when managed MCP servers do not load (RC-285).
+	mcpGuard := newHermesMcpGuard(mcpServers, b.cfg.Env)
+	stderrFeed, stdoutFeed := mcpGuard.feed(), mcpGuard.feed()
+	stderrSink := io.MultiWriter(newLogWriter(b.cfg.Logger, "[hermes:stderr] "), providerErr, depSync, stderrFeed)
 	stderrDone := make(chan struct{})
 	go func() {
 		defer close(stderrDone)
@@ -571,6 +577,11 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	// tool call — which is what separates a dead-session refusal from a model
 	// that genuinely refused the request. See hermesResumeSessionLost.
 	var turnActivity atomic.Int64
+	// toolStarted is set by the first accepted tool_call start frame, before
+	// any deferred MessageToolUse is emitted. After it, a
+	// managed MCP failure no longer stops the turn: re-running work that
+	// already acted is not safe.
+	var toolStarted atomic.Bool
 
 	promptDone := make(chan hermesPromptResult, 1)
 	activity := make(chan struct{}, 1)
@@ -610,7 +621,8 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			default:
 			}
 		},
-		onUsage: opts.OnUsage,
+		onUsage:         opts.OnUsage,
+		onToolCallStart: func() { toolStarted.Store(true) },
 	}
 	supplements.client = c
 
@@ -620,9 +632,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		defer close(readerDone)
 		scanner := newAgentStreamScanner(stdout)
 		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
+			raw := scanner.Text()
+			line := strings.TrimSpace(raw)
 			if line == "" {
 				continue
+			}
+			if !strings.HasPrefix(line, "{") {
+				// Untrimmed: indentation marks a quoted record.
+				_, _ = stdoutFeed.Write([]byte(raw + "\n"))
 			}
 			c.handleLine(line)
 		}
@@ -717,6 +734,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// whole session/new request.
 		var mcpDropNotice string
 		mcpServers, mcpDropNotice = filterACPMcpServersForTurn(mcpServers, extractACPMcpCapabilities(initResult), "hermes", b.cfg)
+		mcpGuard.setServers(mcpServers)
 
 		// 2. Create or resume a session.
 		cwd := opts.Cwd
@@ -892,6 +910,41 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		applyACPEffortOption(runCtx, c.request, "hermes", b.cfg.Logger,
 			sessionID, sessionResult, opts.ThinkingLevel, effortStateIsCurrent)
 
+		// Managed MCP servers that already failed during session setup stop
+		// the run before the prompt and before the session is pinned. A
+		// failure seen later stops the turn as soon as it is seen, as long as
+		// no tool call has started (RC-285).
+		mcpGuard.pollLogs()
+		if mcpError, failed := mcpGuard.failure(); failed {
+			resCh <- Result{
+				Status:         "failed",
+				Error:          mcpError,
+				DurationMs:     time.Since(startTime).Milliseconds(),
+				ResumeRejected: opts.ResumeSessionID != "",
+			}
+			return
+		}
+		var mcpStopped atomic.Bool
+		mcpGuardDone := make(chan struct{})
+		go func() {
+			ticker := time.NewTicker(hermesMcpLogPollInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-mcpGuard.tripped():
+					if !toolStarted.Load() {
+						mcpStopped.Store(true)
+						cancel()
+					}
+					return
+				case <-ticker.C:
+					mcpGuard.pollLogs()
+				case <-mcpGuardDone:
+					return
+				}
+			}
+		}()
+
 		// 4. Send the prompt and wait for PromptResponse.
 		//
 		// Do NOT prepend opts.SystemPrompt here. Hermes ACP loads project/context
@@ -926,6 +979,7 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			}
 		})
 		supplements.stop()
+		close(mcpGuardDone)
 		if err != nil {
 			// If the request itself failed (not just context cancelled),
 			// check if the context was cancelled/timed out.
@@ -1019,6 +1073,9 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// Flush any partial stderr line that arrived without a trailing '\n'
 		// before the pipe closed (P1 from multica#5785 review Aug 10).
 		providerErr.Finalize()
+		stderrFeed.finalize()
+		stdoutFeed.finalize()
+		mcpGuard.finalizeLogs()
 		streamingCurrentTurn.Store(false)
 
 		finalOutput, providerErrorOutput := deliverable.result()
@@ -1068,6 +1125,22 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		// session/prompt also answers successfully for a refused or capped turn;
 		// fail it here unless a more specific check above already explained it.
 		finalStatus, finalError = failACPRunOnStopReason("hermes", finalStatus, finalError, promptStopReason)
+
+		// Managed MCP servers that failed to load before any tool call fail
+		// the run rather than letting it finish without their tools. The
+		// session is not kept: on a resume it is reported rejected, so the
+		// daemon retries once in a fresh session (RC-285).
+		if mcpError, failed := mcpGuard.failure(); failed && (mcpStopped.Load() || !toolStarted.Load()) {
+			b.cfg.Logger.Warn("hermes managed MCP servers failed to load; failing the run and dropping its session",
+				"backend", "hermes",
+				"session_id", sessionID,
+				"resumed", opts.ResumeSessionID != "",
+			)
+			finalStatus = "failed"
+			finalError = mcpError
+			sessionID = ""
+			resumeRejected = opts.ResumeSessionID != ""
+		}
 
 		// A poisoned session history (400 "assistant must not be empty") is
 		// unresumable: every resume replays the identical body and reproduces
@@ -1207,6 +1280,9 @@ type hermesClient struct {
 	// onUsage mirrors the run's cumulative usage to the daemon while the turn is
 	// live (agent.ExecOptions.OnUsage). Nil means the caller does not meter live.
 	onUsage func(map[string]TokenUsage)
+	// onToolCallStart runs for every accepted tool_call start frame, before
+	// any deferred MessageToolUse emission.
+	onToolCallStart func()
 	// usageModel is the model id the terminal usage map is keyed by, captured
 	// once the session handshake settles so a mid-run snapshot lands on the same
 	// (provider, model) row the terminal report writes instead of a second one.
@@ -2117,6 +2193,9 @@ func (c *hermesClient) handleToolCallStart(data json.RawMessage) {
 	}
 	if err := json.Unmarshal(data, &msg); err != nil {
 		return
+	}
+	if c.onToolCallStart != nil {
+		c.onToolCallStart()
 	}
 
 	toolName := hermesToolNameFromTitle(msg.Title, msg.Kind)
