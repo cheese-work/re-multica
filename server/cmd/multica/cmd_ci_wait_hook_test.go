@@ -85,16 +85,24 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
-	run := func(taskRoot string) string {
-		cmd := exec.Command(bin, "ci-wait-hook")
-		cmd.Env = append(os.Environ(), cli.TaskConfigRootEnv+"="+taskRoot)
-		cmd.Stdin = strings.NewReader(bashHookInput("gh run watch 42"))
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no POSIX shell to run the hook command the way Claude Code does")
+	}
+	// Run the exact command string the managed settings file registers, through
+	// a shell, with MULTICA_CLI_PATH pointing at the built binary.
+	run := func(taskRoot, command string) string {
+		cmd := exec.Command(sh, "-c", `"$MULTICA_CLI_PATH" ci-wait-hook`)
+		cmd.Env = append(os.Environ(), "MULTICA_CLI_PATH="+bin, cli.TaskConfigRootEnv+"="+taskRoot)
+		cmd.Stdin = strings.NewReader(bashHookInput(command))
 		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("ci-wait-hook exited with %v", err)
+			t.Fatalf("hook command exited with %v", err)
 		}
 		return string(out)
 	}
-	assertHookDenies(t, run(t.TempDir()), true)
-	assertHookDenies(t, run(""), false)
+	assertHookDenies(t, run(t.TempDir(), "gh run watch 42"), true)
+	assertHookDenies(t, run(t.TempDir(), "gh -R cheese-work/re-multica pr checks 66 --watch"), true)
+	assertHookDenies(t, run(t.TempDir(), "gh -R cheese-work/re-multica pr checks 66"), false)
+	assertHookDenies(t, run("", "gh run watch 42"), false)
 }
