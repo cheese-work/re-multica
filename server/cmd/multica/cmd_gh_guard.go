@@ -14,11 +14,14 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/prtitle"
 	"github.com/multica-ai/multica/server/internal/repoleak"
+	"github.com/multica-ai/multica/server/internal/upstreampr"
 )
 
 // ghGuardCmd backs the daemon's `gh` shim. Before gh contacts GitHub it
-// refuses `gh pr create` on a branch that adds an agent PR rule to the
-// repository's workflows and, with MULTICA_GH_GUARD_TITLES=required (the
+// refuses a PR into an upstream whose agent fork is one of the task's
+// repositories (MULTICA_GH_GUARD_REPOS, set by the daemon), `gh pr create`
+// on a branch that adds an agent PR rule to the repository's workflows and,
+// with MULTICA_GH_GUARD_TITLES=required (the
 // daemon default), a PR title that is not a conventional type(scope): subject
 // header with exactly one [squash] or [merge].
 var ghGuardCmd = &cobra.Command{
@@ -50,6 +53,15 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	}
 	refuse := func(err error) (int, error) {
 		return 0, fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
+	}
+	if repos := getenv("MULTICA_GH_GUARD_REPOS"); repos != "" {
+		target := upstreampr.Target(args, getenv, func() string {
+			config, _ := gitOutput("", "config", "--get-regexp", `^remote\..*\.(url|gh-resolved)$`)
+			return upstreampr.BaseRemote(config)
+		})
+		if err := upstreampr.Check(target, strings.Split(repos, "\n")); err != nil {
+			return refuse(err)
+		}
 	}
 	if strings.EqualFold(getenv("MULTICA_GH_GUARD_TITLES"), "required") {
 		if err := prtitle.CheckGH(args); err != nil {

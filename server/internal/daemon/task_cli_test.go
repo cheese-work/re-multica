@@ -115,7 +115,7 @@ func TestConfigureGHGuardOptOut(t *testing.T) {
 	t.Setenv(prTitleStrategyEnv, "required")
 	env := map[string]string{"MULTICA_CLI_PATH": "/opt/multica/multica", "PATH": "/opt/multica"}
 	dir := filepath.Join(t.TempDir(), "gh-guard")
-	if err := configureGHGuard(env, dir); err != nil {
+	if err := configureGHGuard(env, dir, ""); err != nil {
 		t.Fatal(err)
 	}
 	if env["PATH"] != "/opt/multica" || env[ghGuardDirEnv] != "" || env[ghGuardTitlesEnv] != "" {
@@ -144,7 +144,7 @@ func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
 		t.Setenv(prTitleStrategyEnv, tc.titles)
 		env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": inherited}
 		dir := filepath.Join(root, "gh-guard"+tc.titles)
-		if err := configureGHGuard(env, dir); err != nil {
+		if err := configureGHGuard(env, dir, ""); err != nil {
 			t.Fatal(err)
 		}
 		if env[ghGuardDirEnv] != dir || env["PATH"] != dir+string(os.PathListSeparator)+inherited || env[ghGuardTitlesEnv] != tc.want {
@@ -158,5 +158,24 @@ func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
 		if want := "gh-guard\n--\npr\ncreate\n--title\nfix(x): y [squash]\n"; err != nil || string(out) != want {
 			t.Fatalf("gh through the shim: err=%v output=%q, want %q", err, out, want)
 		}
+	}
+}
+
+// The guard refuses PRs into an upstream by its -fork sibling among the
+// task's workspace repos and project github_repo resources.
+func TestConfigureGHGuardPassesTaskReposToTheGuard(t *testing.T) {
+	t.Setenv(ghGuardEnv, "")
+	repos := []RepoData{{URL: "https://github.com/acme/app-fork"}, {URL: ""}}
+	resources := []ProjectResourceData{
+		{ResourceType: "github_repo", ResourceRef: []byte(`{"url":"https://github.com/acme/tool"}`)},
+		{ResourceType: "doc", ResourceRef: []byte(`{"url":"https://example.com/x"}`)},
+		{ResourceType: "github_repo", ResourceRef: []byte(`not json`)},
+	}
+	env := map[string]string{"MULTICA_CLI_PATH": "/opt/multica/multica", "PATH": "/usr/bin"}
+	if err := configureGHGuard(env, filepath.Join(t.TempDir(), "gh-guard"), ghGuardRepos(repos, resources)); err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://github.com/acme/app-fork\nhttps://github.com/acme/tool"; env[ghGuardReposEnv] != want {
+		t.Fatalf("%s = %q, want %q", ghGuardReposEnv, env[ghGuardReposEnv], want)
 	}
 }
