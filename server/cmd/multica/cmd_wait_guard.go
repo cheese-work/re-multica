@@ -17,15 +17,16 @@ import (
 	"github.com/multica-ai/multica/server/internal/ciguard"
 )
 
-// waitGuardCmd backs the daemon's sleep and watch shims, which sit beside the
-// gh shim on every task PATH whatever the agent runtime. In a task it refuses
-// `watch`, a sleep of ciguard.SleepLimitSeconds or more, and a sleep inside a
+// waitGuardCmd backs the daemon's sleep, watch and timeout shims, which sit
+// beside the gh shim on every task PATH whatever the agent runtime. In a task
+// it refuses `watch`, a sleep of ciguard.SleepLimitSeconds or more, a timeout
+// of ciguard.TimeoutLimitSeconds or more around a wait, and a sleep inside a
 // poll loop of the shell that ran it. That shell is stopped too, so the loop
 // cannot spin on refused sleeps. Everything else runs the real command. A
 // command run by absolute path skips the shim: this steers agents to wakeups,
 // it is not a sandbox.
 var waitGuardCmd = &cobra.Command{
-	Use:                "wait-guard -- sleep|watch [arguments]",
+	Use:                "wait-guard -- sleep|watch|timeout [arguments]",
 	Short:              "Refuse polling waits in task runs, then run the real command",
 	Hidden:             true,
 	DisableFlagParsing: true,

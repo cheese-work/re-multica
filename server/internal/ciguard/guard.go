@@ -14,28 +14,38 @@ import (
 // SleepLimitSeconds is the shortest sleep CheckCommand refuses.
 const SleepLimitSeconds = 20
 
+// TimeoutLimitSeconds is the shortest `timeout` CheckCommand refuses around a
+// wait: it only bounds how long the run holds its concurrency slot.
+const TimeoutLimitSeconds = 60
+
 var (
 	commandSeparator = regexp.MustCompile("[;&|\n()`]")
 	assignment       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	inlineCode       = regexp.MustCompile("`([^`]+)`")
 	negation         = regexp.MustCompile(`(?i)\b(never|not|no|don't|avoid)\b`)
 	shells           = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
+	waitWords        = map[string]bool{"wait": true, "--wait": true, "--watch": true, "--follow": true}
 	sleepUnits       = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 	commandPrefixes  = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true, "eval": true}
 )
 
 // CheckCommand returns why a shell command must not run in a task, or "" to
 // allow it. It refuses `gh run watch`, `gh pr checks --watch`, `watch`, a
-// foreground sleep of SleepLimitSeconds or more, and a while, until or for
-// loop that sleeps between checks, in the background too. Anything it cannot
-// read is allowed.
+// foreground sleep of SleepLimitSeconds or more, a while, until or for loop
+// that sleeps between checks (in the background too), and a timeout of
+// TimeoutLimitSeconds or more around a wait or a while or until loop.
+// Anything it cannot read is allowed.
 func CheckCommand(command string, background bool) string {
 	return refusal(findWait(command, background))
 }
 
 // CheckArgs is CheckCommand for one command already split into argv, such as
-// the arguments a PATH shim receives. It does no shell splitting.
+// the arguments a PATH shim receives. It does no shell splitting, except of
+// the command a `timeout` runs, which is usually a shell script.
 func CheckArgs(argv []string) string {
+	if len(argv) > 0 && filepath.Base(argv[0]) == "timeout" {
+		return refusal(findWait(strings.Join(argv, " "), false))
+	}
 	return refusal(waitIn(argv, false))
 }
 
@@ -89,14 +99,18 @@ func LintPolling(markdown string) []Finding {
 func findWait(command string, allowSleep bool) string {
 	loops := 0
 	for _, segment := range commandSeparator.Split(command, -1) {
-		words := commandWords(segment)
+		words, limit := commandWords(segment)
 		if len(words) == 0 {
 			continue
 		}
+		long := limit >= TimeoutLimitSeconds
 		switch words[0] {
 		case "while", "until", "for", "select":
+			if long && words[0] != "for" {
+				return "a long timeout around a poll loop"
+			}
 			loops++
-			words = commandWords(strings.Join(words[1:], " "))
+			words, _ = commandWords(strings.Join(words[1:], " "))
 		case "done":
 			loops = max(loops-1, 0)
 			continue
@@ -107,8 +121,18 @@ func findWait(command string, allowSleep bool) string {
 		if wait := waitIn(words, allowSleep); wait != "" {
 			return wait
 		}
+		if long && len(words) > 0 && isWait(words) {
+			return "a long timeout around " + strings.Join(words, " ")
+		}
 	}
 	return ""
+}
+
+// isWait reports whether a command blocks until something else happens.
+func isWait(words []string) bool {
+	base := filepath.Base(words[0])
+	return base == "sleep" || base == "watch" || base == "tail" && (slices.Contains(words, "-f") || slices.Contains(words, "-F")) ||
+		slices.Contains(words, "rollout") && slices.Contains(words, "status") || slices.ContainsFunc(words[1:], func(w string) bool { return waitWords[w] })
 }
 
 // waitIn matches one simple command's words.
@@ -138,9 +162,10 @@ func waitIn(words []string, allowSleep bool) string {
 }
 
 // commandWords splits one simple command into unquoted words and drops
-// leading assignments and wrappers such as `timeout 60` or `bash -c`.
-func commandWords(segment string) []string {
-	words := strings.Fields(segment)
+// leading assignments and wrappers such as `timeout 60` or `bash -c`. It also
+// returns the longest timeout it dropped, in seconds.
+func commandWords(segment string) (words []string, timeout float64) {
+	words = strings.Fields(segment)
 	for i := range words {
 		words[i] = strings.Trim(words[i], `"'`)
 	}
@@ -148,13 +173,29 @@ func commandWords(segment string) []string {
 		switch w := words[0]; {
 		case commandPrefixes[w] || assignment.MatchString(w):
 			words = words[1:]
-		case len(words) > 1 && (w == "timeout" || shells[filepath.Base(w)] && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c")):
+		case filepath.Base(w) == "timeout" && len(words) > 1:
+			// timeout [-k DURATION] [-s SIGNAL] [--flags] DURATION COMMAND
+			words = words[1:]
+			for len(words) > 1 && strings.HasPrefix(words[0], "-") {
+				if words[0] == "-k" || words[0] == "-s" || words[0] == "--kill-after" || words[0] == "--signal" {
+					words = words[1:]
+				}
+				words = words[1:]
+			}
+			if len(words) == 0 {
+				return nil, timeout
+			}
+			if s, ok := sleepSeconds(words[:1]); ok {
+				timeout = max(timeout, s)
+			}
+			words = words[1:]
+		case len(words) > 1 && shells[filepath.Base(w)] && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c"):
 			words = words[2:]
 		default:
-			return words
+			return words, timeout
 		}
 	}
-	return nil
+	return nil, timeout
 }
 
 // sleepSeconds adds up sleep's operands as GNU sleep does, "infinity" too. ok

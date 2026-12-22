@@ -184,3 +184,10 @@ func TestCheckArgsDeniesLongTimeoutWaits(t *testing.T) {
 		t.Errorf("timeout around a build denied: %s", reason)
 	}
 }
+
+func TestCheckCommandToleratesBareLoopsAndTimeouts(t *testing.T) {
+	for _, command := range []string{"timeout 120 bash -c 'for'", "timeout -k", "timeout 600", "while", "timeout -k 5"} {
+		_ = CheckCommand(command, false)
+		_ = CheckArgs(strings.Fields(command))
+	}
+}
