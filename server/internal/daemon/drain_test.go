@@ -28,9 +28,6 @@ type drainFixture struct {
 
 func newDrainDaemon(t *testing.T, root string, max int) *drainFixture {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("rolling drain needs POSIX process signalling")
-	}
 	f := &drainFixture{claims: make(chan int, 64)}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -50,14 +47,24 @@ func newDrainDaemon(t *testing.T, root string, max int) *drainFixture {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	f.d = New(Config{
-		ServerBaseURL: srv.URL, WorkspacesRoot: root, DaemonID: "daemon-drain", Profile: "p",
+	f.d = newDrainDaemonOn(t, f, root, max, srv.URL)
+	return f
+}
+
+func newDrainDaemonOn(t *testing.T, f *drainFixture, root string, max int, url string) *Daemon {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("rolling drain needs POSIX process signalling")
+	}
+	d := New(Config{
+		ServerBaseURL: url, WorkspacesRoot: root, DaemonID: "daemon-drain", Profile: "p",
 		PollInterval: 20 * time.Millisecond, HeartbeatInterval: time.Hour, MaxConcurrentTasks: max,
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	f.d.workspaces["ws-1"] = &workspaceState{workspaceID: "ws-1", runtimeIDs: []string{"rt-1"}}
-	f.d.runtimeIndex["rt-1"] = Runtime{ID: "rt-1"}
-	f.d.cancelFunc = func() { f.cancelled.Add(1) }
-	f.d.EnableDrain(DrainOptions{
+	d.workspaces["ws-1"] = &workspaceState{workspaceID: "ws-1", runtimeIDs: []string{"rt-1"}}
+	d.runtimeIndex["rt-1"] = Runtime{ID: "rt-1", Provider: "codex"}
+	d.cancelPollInterval = time.Hour
+	d.cancelFunc = func() { f.cancelled.Add(1) }
+	d.EnableDrain(DrainOptions{
 		Release: func() error { f.released.Add(1); return nil },
 		Reacquire: func() error {
 			if e := f.reacquire.Load(); e != nil {
@@ -66,7 +73,7 @@ func newDrainDaemon(t *testing.T, root string, max int) *drainFixture {
 			return nil
 		},
 	})
-	return f
+	return d
 }
 
 func waitDrain(t *testing.T, what string, ok func() bool) {
@@ -247,4 +254,113 @@ func TestDrainLedgerOfDeadOrOwnProcessReservesNothing(t *testing.T) {
 			t.Fatalf("ledger %q reserved %v", body, got)
 		}
 	}
+}
+
+// Overlap receipt: a long task keeps running on the draining daemon while the
+// successor claims and finishes a second task on the spare slot, and the old
+// task's terminal report still reaches the server before the old daemon exits.
+func TestRollingDrainOverlapKeepsOldTaskAndStartsNewOne(t *testing.T) {
+	var mu sync.Mutex
+	queue := []string{"long", "second"}
+	maxSeen := map[string][]int{}
+	var events []string
+	// One shared queue behind two listeners, so each daemon's claims are told apart.
+	serve := func(label string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, "/tasks/claim") {
+				var body struct {
+					MaxTasks int `json:"max_tasks"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				mu.Lock()
+				defer mu.Unlock()
+				maxSeen[label] = append(maxSeen[label], body.MaxTasks)
+				if len(queue) == 0 || body.MaxTasks < 1 {
+					w.Write([]byte(`{"tasks":[]}`))
+					return
+				}
+				id := queue[0]
+				queue = queue[1:]
+				w.Write([]byte(`{"tasks":[{"id":"` + id + `","runtime_id":"rt-1","issue_id":"i-` + id + `","agent":{"name":"a"}}]}`))
+				return
+			}
+			if strings.Contains(r.URL.Path, "/complete") || strings.Contains(r.URL.Path, "/fail") {
+				mu.Lock()
+				events = append(events, "report:"+r.URL.Path)
+				mu.Unlock()
+			}
+			w.Write([]byte(`{}`))
+		}))
+	}
+	oldSrv, newSrv := serve("old"), serve("new")
+	defer oldSrv.Close()
+	defer newSrv.Close()
+	seen := func(sub string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range events {
+			if strings.Contains(e, sub) {
+				return true
+			}
+		}
+		return false
+	}
+
+	root := t.TempDir()
+	oldF, newF := &drainFixture{}, &drainFixture{}
+	oldD := newDrainDaemonOn(t, oldF, root, 2, oldSrv.URL)
+	newD := newDrainDaemonOn(t, newF, root, 2, newSrv.URL)
+	oldD.drainPID = os.Getppid()
+	newD.cfg.ServerBaseURL = oldD.cfg.ServerBaseURL // one daemon identity, so one ledger path
+
+	releaseLong := make(chan struct{})
+	oldD.runner = taskRunnerFunc(func(ctx context.Context, task Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
+		<-releaseLong
+		return TaskResult{Status: "completed"}, nil
+	})
+	newD.runner = taskRunnerFunc(func(ctx context.Context, task Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
+		return TaskResult{Status: "completed"}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var oldWG, newWG sync.WaitGroup
+	go oldD.runBatchPoller(ctx, ctx, newTaskSlotSemaphore(2), make(chan struct{}, 1), &oldWG)
+	waitDrain(t, "old daemon to run the long task", func() bool { return oldD.activeTasks.Load() == 1 })
+
+	if res := oldD.BeginDrain(); res.Status != "draining" || res.ActiveTasks != 1 {
+		t.Fatalf("BeginDrain = %+v", res)
+	}
+	mu.Lock()
+	claimsAtDrain := len(maxSeen["old"])
+	mu.Unlock()
+	go newD.runBatchPoller(ctx, ctx, newTaskSlotSemaphore(2), make(chan struct{}, 1), &newWG)
+	waitDrain(t, "successor to finish the second task", func() bool { return seen("/second/") })
+
+	if oldD.activeTasks.Load() != 1 || oldF.cancelled.Load() != 0 || seen("/long/") {
+		t.Fatal("the long task must still be running on the old daemon")
+	}
+	mu.Lock()
+	if got := maxSeen["new"]; len(got) == 0 || got[0] != 1 {
+		t.Fatalf("successor claim sizes = %v, want 1 spare slot first", got)
+	}
+	oldClaims := len(maxSeen["old"])
+	mu.Unlock()
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	if len(maxSeen["old"]) != oldClaims || oldClaims != claimsAtDrain {
+		t.Fatalf("old daemon claims = %v, want no claim after the drain", maxSeen["old"])
+	}
+	mu.Unlock()
+
+	close(releaseLong)
+	waitDrain(t, "terminal report of the long task", func() bool { return seen("/long/") })
+	waitDrain(t, "old daemon to exit once settled", func() bool { return oldF.cancelled.Load() == 1 })
+	if oldF.deregs.Load() != 0 {
+		t.Fatal("old daemon must not deregister shared runtimes")
+	}
+	cancel()
+	oldWG.Wait()
+	newWG.Wait()
 }
