@@ -62,6 +62,7 @@ merging or deployment.
 | S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
 | S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
 | S23 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
+| S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -234,6 +235,14 @@ merging or deployment.
 - **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
 - **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
 
+### S24 · Owner-gated deployment of a qualified commit by digest, with readback and rollback
+
+- **Gap:** Upstream ships images and leaves deployment to the operator. Nothing deploys a commit only after an owner approved it, only by the image digests a trusted qualification run recorded, never building on the target host, and then reads the target back and restores the predecessor when it fails. Nothing notices a deployment made outside the runner.
+- **Reproduce:** At the pin, no workflow deploys. `node --test scripts/cd-deploy.test.mjs` fails 16 of 19 cases against a stub that admits everything.
+- **Scope:** `.github/workflows/cd-deploy.yml` and `scripts/cd-deploy.mjs`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. A run every 12 hours deploys main's head only when an owner merged its pull request; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` run of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
+- **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
+- **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -272,12 +281,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 24 | 39 | 61.5% | revisit |
-| PRs | Merged PR to this fork | 3 | 22 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 25 | 40 | 62.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 24 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 25 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -290,7 +299,7 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22), MCP reads (S11),
-  usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19), build qualification (S20) and run admission (S23). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S23). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

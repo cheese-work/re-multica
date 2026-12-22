@@ -14,41 +14,113 @@ import (
 // SleepLimitSeconds is the shortest sleep CheckCommand refuses.
 const SleepLimitSeconds = 20
 
+// TimeoutLimitSeconds is the shortest `timeout` CheckCommand refuses around a
+// wait: it only bounds how long the run holds its concurrency slot.
+const TimeoutLimitSeconds = 60
+
 var (
 	assignment      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	heredoc         = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?(\w+)`)
+	shells          = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
+	waitWords       = map[string]bool{"wait": true, "--wait": true, "--watch": true, "--follow": true}
 	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 	commandPrefixes = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
 )
 
 // CheckCommand returns why a shell command must not run in a task, or "" to
-// allow it. It refuses `gh run watch`, `gh pr checks --watch` and a sleep of
-// SleepLimitSeconds or more. Anything it cannot read is allowed.
+// allow it. It refuses `gh run watch`, `gh pr checks --watch`, `watch`, a
+// sleep of SleepLimitSeconds or more, a while, until or for loop that sleeps
+// between checks, and a timeout of TimeoutLimitSeconds or more around a wait
+// or a while or until loop. Anything it cannot read is allowed.
 func CheckCommand(command string) string {
-	if wait := findWait(command); wait != "" {
-		return fmt.Sprintf("Multica task runs must not wait on CI inside a tool call (%s). Check once with `gh pr checks <pr>` without --watch. "+
-			"If checks are still running, end the turn with an event-driven wakeup: `multica issue wakeup create <issue> --until-pr checks ...` starts a new run when they finish.", wait)
+	return refusal(findWait(command, 0))
+}
+
+// CheckArgs is CheckCommand for a PATH shim's argv; it splits only a timeout's.
+func CheckArgs(argv []string) string {
+	if len(argv) > 0 && filepath.Base(argv[0]) == "timeout" {
+		return refusal(findWait(strings.Join(argv, " "), 0))
+	}
+	return refusal(waitIn(argv))
+}
+
+func refusal(wait string) string {
+	if wait == "" {
+		return ""
+	}
+	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, for example `gh pr checks <pr>` without --watch. "+
+		"If the work is not finished, register an event-driven wakeup and end the turn: `multica issue wakeup create <issue> --until-pr checks|merged|conflicts`, "+
+		"`--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`). The wakeup starts a new run when the event happens.", wait)
+}
+
+// findWait names the first wait in command inside `timeout` seconds.
+func findWait(command string, timeout float64) string {
+	loops := 0
+	for _, segment := range segments(command) {
+		words, limit := commandWords(segment)
+		limit = max(limit, timeout)
+		if len(words) > 1 && words[0] == "eval" { // a quoted script, as for sh -c
+			words = append([]string{"sh", "-c"}, words[1:]...)
+		}
+		if len(words) > 2 && shells[filepath.Base(words[0])] && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
+			// segments adds an empty last piece; an unquoted script goes on in the next.
+			script := strings.Join(words[2:], " ")
+			if len(segments(script)) > 2 {
+				if wait := findWait(script, limit); wait != "" {
+					return wait
+				}
+				continue
+			}
+			words, _ = commandWords(script)
+		}
+		if len(words) == 0 {
+			continue
+		}
+		long := limit >= TimeoutLimitSeconds
+		switch words[0] {
+		case "while", "until", "for", "select":
+			if long && words[0] != "for" {
+				return "a long timeout around a poll loop"
+			}
+			loops++
+			words, _ = commandWords(strings.Join(words[1:], " "))
+		case "done":
+			loops = max(loops-1, 0)
+			continue
+		}
+		if loops > 0 && len(words) > 0 && filepath.Base(words[0]) == "sleep" {
+			return "a shell loop that sleeps between checks"
+		}
+		if wait := waitIn(words); wait != "" {
+			return wait
+		}
+		if long && len(words) > 0 && isWait(words) {
+			return "a long timeout around " + strings.Join(words, " ")
+		}
 	}
 	return ""
 }
 
-func findWait(command string) string {
-	for _, segment := range segments(command) {
-		words := commandWords(segment)
-		if len(words) > 2 && (words[0] == "bash" || words[0] == "sh") && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
-			if wait := findWait(strings.Join(words[2:], " ")); wait != "" {
-				return wait
-			}
-			continue
+// isWait reports whether a command blocks until something else happens.
+func isWait(words []string) bool {
+	base := filepath.Base(words[0])
+	return base == "sleep" || base == "watch" || base == "tail" && (slices.Contains(words, "-f") || slices.Contains(words, "-F")) ||
+		slices.Contains(words, "rollout") && slices.Contains(words, "status") || slices.ContainsFunc(words[1:], func(w string) bool { return waitWords[w] })
+}
+
+// waitIn matches one simple command's words.
+func waitIn(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	switch filepath.Base(words[0]) {
+	case "sleep":
+		if s, ok := sleepSeconds(words[1:]); ok && s >= SleepLimitSeconds {
+			return strings.Join(words, " ")
 		}
-		if len(words) > 0 && filepath.Base(words[0]) == "sleep" {
-			if s, ok := sleepSeconds(words[1:]); ok && s >= SleepLimitSeconds {
-				return strings.Join(words, " ")
-			}
-		}
-		if len(words) == 0 || filepath.Base(words[0]) != "gh" {
-			continue
-		}
+	case "watch":
+		return "watch"
+	case "gh":
 		var sub []string // gh's subcommand words, past flags such as -R owner/repo
 		for i := 1; i < len(words) && len(sub) < 2; i++ {
 			if words[i] == "-R" || words[i] == "--repo" {
@@ -100,8 +172,8 @@ func segments(command string) []string {
 
 // commandWords splits one simple command into unquoted words and drops
 // leading assignments and wrappers such as `timeout 60`.
-func commandWords(segment string) []string {
-	words := strings.Fields(segment)
+func commandWords(segment string) (words []string, timeout float64) {
+	words = strings.Fields(segment)
 	for i := range words {
 		words[i] = strings.Trim(words[i], `"'`)
 	}
@@ -109,13 +181,25 @@ func commandWords(segment string) []string {
 		switch w := words[0]; {
 		case commandPrefixes[w] || assignment.MatchString(w):
 			words = words[1:]
-		case w == "timeout" && len(words) > 1:
-			words = words[2:]
+		case filepath.Base(w) == "timeout" && len(words) > 1:
+			// timeout [-k DURATION] [-s SIGNAL] [--flags] DURATION COMMAND
+			for words = words[1:]; len(words) > 1 && strings.HasPrefix(words[0], "-"); words = words[1:] {
+				if words[0] == "-k" || words[0] == "-s" || words[0] == "--kill-after" || words[0] == "--signal" {
+					words = words[1:]
+				}
+			}
+			if len(words) == 0 {
+				return nil, timeout
+			}
+			if s, ok := sleepSeconds(words[:1]); ok {
+				timeout = max(timeout, s)
+			}
+			words = words[1:]
 		default:
-			return words
+			return words, timeout
 		}
 	}
-	return nil
+	return nil, timeout
 }
 
 // sleepSeconds adds up sleep's operands as GNU sleep does, "infinity" too. ok

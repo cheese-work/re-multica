@@ -1008,6 +1008,8 @@
       "agent_fallback_message": "智能体未能生成有效回复",
       "codex_resume_oversized": "会话过大，无法恢复",
       "idle_watchdog": "智能体长时间无活动，运行已停止",
+      "stalled_tool": "智能体已停止：工具调用长时间无响应",
+      "polling_timeout": "智能体已停止：工具调用持续轮询，而没有使用唤醒",
       "local_directory_error": "本地目录出错",
       "local_directory_missing": "项目的本地文件夹已不存在",
       "cancelled": "系统已取消",

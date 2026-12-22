@@ -55,6 +55,8 @@ export const FAILURE_REASON_I18N_KEYS = {
   codex_semantic_inactivity: "codex_semantic_inactivity",
   codex_resume_oversized: "codex_resume_oversized",
   idle_watchdog: "idle_watchdog",
+  stalled_tool: "stalled_tool",
+  polling_timeout: "polling_timeout",
   local_directory_error: "local_directory_error",
   local_directory_missing: "local_directory_missing",
   cancelled: "cancelled",
