@@ -272,3 +272,23 @@ func TestTransitionGateOffKeepsExistingBehavior(t *testing.T) {
 		t.Fatalf("gate off: merge automation left the issue in %s", status)
 	}
 }
+
+// A typo in the setting is refused, so it cannot leave the gate silently off;
+// the valid shape, including turning it off again, is accepted.
+func TestTransitionGateSettingIsValidated(t *testing.T) {
+	var previous []byte
+	dbfx.QueryRow(t, `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings = $1 WHERE id = $2`, previous, testWorkspaceID)
+	})
+	patch := func(gate any) *testutil.Response {
+		req := newRequest(http.MethodPatch, "/api/workspaces/"+testWorkspaceID, map[string]any{
+			"settings": map[string]any{"transition_evidence_gate": gate},
+		})
+		return testutil.Call(t, testHandler.UpdateWorkspace, withURLParam(req, "id", testWorkspaceID))
+	}
+	patch(map[string]any{"enable": true}).Want(http.StatusBadRequest)
+	patch("on").Want(http.StatusBadRequest)
+	patch(map[string]any{"enabled": true, "acceptance_statuses": []string{"done"}}).Want(http.StatusOK)
+	patch(map[string]any{"enabled": false}).Want(http.StatusOK)
+}
