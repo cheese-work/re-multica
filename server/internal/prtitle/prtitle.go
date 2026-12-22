@@ -157,7 +157,8 @@ func CheckGH(args []string) error {
 		return err
 	}
 	for _, f := range []string{"editor", "web", "recover"} {
-		if on, err := strconv.ParseBool(c.flags[f]); c.flags[f] != "" && c.Command == "create" && (f == "recover" || err != nil || on) {
+		v, set := c.flags[f]
+		if on, err := strconv.ParseBool(v); set && c.Command == "create" && (f == "recover" || err != nil || on) {
 			return fmt.Errorf("gh pr create --%s sets the title outside --title: %s", f, hint)
 		}
 	}
