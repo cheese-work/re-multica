@@ -60,6 +60,7 @@ merging or deployment.
 | S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 | S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 | S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
+| S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -193,7 +194,7 @@ merging or deployment.
 - **Gap:** The base can only change an agent's model for every later run. It cannot record, before claim, which approved tier one task should use, the work class and quality cohort that justified it, or when that choice lapses, so a cheaper tier cannot be scoped to one task.
 - **Reproduce:** At the pin there is no `agent_task_run_preset` table, and `server/internal/service/run_preset_reservation_test.go` fails to build without the patch. With the `CheckLaunch` call removed from `ReserveRunPreset`, the overprivileged, conflicting and over-cap launch cases write a reservation.
 - **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the launch-check-before-write, single-canary, duplicate, stale-policy, stale-tier, archived-agent, selector-revocation, scope-change, reassignment, expiry, cancellation and rerun fixtures pass on it without this table. It builds on S17.
-- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migrations 990003 and 990002 down, which drop the issue index, the scope trigger on `issue` and the table. No claim or launch path reads it, so no task runs differently.
+- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migrations 990003 and 990002 down, which drop the issue index, the scope trigger on `issue` and the table. Revert S22 first; without it no claim or launch path reads the table, so no task runs differently.
 
 ### S19 · Fork changelog on `/changelog` and build version readback
 
@@ -216,6 +217,13 @@ merging or deployment.
 - **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. With the tests from this change and a stub `Stage`, `go test ./internal/daemon/releasechannel` fails every case.
 - **Retire when:** Upstream verifies a signed, expiring release policy with generation replay protection, pins and quarantine, and stages the approved binary without installing it, so the same tests pass against upstream code.
 - **Rollback:** Revert the PR. The package has no callers, so no runtime path, schema or configuration changes. Delete any `channel-state.json` and `*.staged` files an administrator created in the private state directory.
+
+### S22 · Freeze a reserved run preset at claim and refuse lapsed or unsupported claims
+
+- **Gap:** The base claim hands a task to any daemon with the agent's current settings. It cannot recheck a task's preset reservation when the task is claimed against one consistent read of scope, policy and selector, pin it to that claim attempt so a redelivery or retry cannot change the tier or reserve its budget again, refuse a daemon that cannot apply it, or keep reserved work from starting on other settings once the check is gone.
+- **Reproduce:** At the pin there is no `agent_task_run_preset_attempt` table, and `server/internal/service/run_preset_claim_test.go` and `server/internal/handler/run_preset_claim_test.go` fail to build without the patch. With the `FreezeRunPreset` call removed from `finalizeClaimDelivery`, both claim paths deliver a reserved task to a daemon without `run-preset-v1`, deliver a lapsed reservation, and deliver a reserved task on the agent's own settings once run presets are switched off or the agent's policy is removed. With scope, policy and selector read in separate statements, a commit placed between them by `TestClaimRunPresetNeverMixesPolicyAndSelectorAcrossACommit` delivers a task that neither state allows. Without the start guard, `TestRunPresetAttemptRollbackFencesPendingWorkAndKeepsReceipts` starts a reserved task that has no attempt.
+- **Retire when:** Upstream rechecks a one-task preset at claim on the runtime and batch paths, stores one immutable snapshot per claim generation, reserves a task's budget on its first attempt only, refuses lapsed reservations, switched-off presets and daemons that cannot apply them before launch, never starts reserved work without its attempt, and the commit-placement, rollback, legacy, duplicate-claim, stale-generation, redelivery-budget, cancellation, scope-change, replaced-preset, lost-rights, expiry, opt-in-off, removed-policy and concurrent-issue fixtures pass on it without this code. It builds on S18.
+- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused, and each task that already holds one is failed before launch at its next claim instead of running on the agent's settings. Reservations and attempts stay as written. The code can then be reverted: the start guard from migration 990004 stays in the database and keeps any reserved task without an attempt for its claim from starting. Migration 990004 down refuses while any attempt or pending reserved task exists, so receipts are kept; it removes the guard and the table only when neither remains. No daemon advertises `run-preset-v1` yet, so no task runs with a preset.
 
 ## Classified, not carried
 
@@ -255,12 +263,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 22 | 37 | 59.5% | revisit |
-| PRs | Merged PR to this fork | 3 | 21 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 23 | 38 | 60.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 22 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 22 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 23 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -272,7 +280,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22), MCP reads (S11),
   usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 

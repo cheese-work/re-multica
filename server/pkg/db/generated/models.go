@@ -276,6 +276,23 @@ type AgentTaskRunPreset struct {
 	ScopeChangedAt pgtype.Timestamptz `json:"scope_changed_at"`
 }
 
+type AgentTaskRunPresetAttempt struct {
+	TaskID         pgtype.UUID        `json:"task_id"`
+	DispatchedAt   pgtype.Timestamptz `json:"dispatched_at"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	RuntimeID      pgtype.UUID        `json:"runtime_id"`
+	Tier           string             `json:"tier"`
+	Model          string             `json:"model"`
+	Effort         string             `json:"effort"`
+	Servers        []byte             `json:"servers"`
+	Limits         []byte             `json:"limits"`
+	LaunchDigest   string             `json:"launch_digest"`
+	PolicyRevision string             `json:"policy_revision"`
+	PresetRevision string             `json:"preset_revision"`
+	ConsumesBudget bool               `json:"consumes_budget"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
 type AgentToLabel struct {
 	AgentID   pgtype.UUID        `json:"agent_id"`
 	LabelID   pgtype.UUID        `json:"label_id"`

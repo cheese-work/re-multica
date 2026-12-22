@@ -41,6 +41,11 @@ const (
 	// DaemonCapabilityForceRecheckV1 requests presence-aware batch claim
 	// acknowledgements on both HTTP and WebSocket.
 	DaemonCapabilityForceRecheckV1 = "force-recheck-v1"
+	// DaemonCapabilityRunPresetV1 advertises that the daemon applies a claim's
+	// run_preset receipt at launch. A task with an active run preset
+	// reservation is refused before launch to any daemon without it. No daemon
+	// advertises it until launch applies the receipt (RC-154).
+	DaemonCapabilityRunPresetV1 = "run-preset-v1"
 
 	// DaemonCapabilityPlatformSkillV1 advertises that the daemon's runtime
 	// brief names the merged `multica-platform` skill instead of the
