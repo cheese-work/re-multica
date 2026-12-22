@@ -187,8 +187,8 @@ type ExecOptions struct {
 	// selected by Model. Other backends ignore this field.
 	OpenclawModelOverride string
 	// ClaudeSettingsPath is a daemon-owned, task-local settings file passed
-	// through Claude Code's --settings flag. It currently carries restrictive
-	// runtime-skill overrides only; other providers ignore it.
+	// through Claude Code's --settings flag. It carries the CI wait hook and any
+	// restrictive runtime-skill overrides; other providers ignore it.
 	ClaudeSettingsPath string
 	// ClaudeMcpOverlayOnly means McpConfig adds Connected Apps to an
 	// otherwise unmanaged run. Claude should still load its native sources.
