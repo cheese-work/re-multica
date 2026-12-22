@@ -61,6 +61,7 @@ merging or deployment.
 | S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 | S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
 | S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
+| S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
@@ -226,6 +227,15 @@ merging or deployment.
 - **Retire when:** Upstream rechecks a one-task preset at claim on the runtime and batch paths, stores one immutable snapshot per claim generation, reserves a task's budget on its first attempt only, refuses lapsed reservations, switched-off presets and daemons that cannot apply them before launch, never starts reserved work without its attempt, and the commit-placement, rollback, legacy, duplicate-claim, stale-generation, redelivery-budget, cancellation, scope-change, replaced-preset, lost-rights, expiry, opt-in-off, removed-policy and concurrent-issue fixtures pass on it without this code. It builds on S18.
 - **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused, and each task that already holds one is failed before launch at its next claim instead of running on the agent's settings. Reservations and attempts stay as written. The code can then be reverted: the start guard from migration 990004 stays in the database and keeps any reserved task without an attempt for its claim from starting. Migration 990004 down refuses while any attempt or pending reserved task exists, so receipts are kept; it removes the guard and the table only when neither remains. No daemon advertises `run-preset-v1` yet, so no task runs with a preset.
 
+
+### S23 · Run a workflow step on the run preset tier it names
+
+- **Gap:** A workflow step can name a handler and instructions but not the compute its run uses. Every run of an agent uses the agent's one stored model and thinking level, so a routine step and a protected step cost the same unless the workspace keeps several copies of the agent. The stored `run_presets` policy (S17) has no caller that applies a tier.
+- **Reproduce:** At the pin, `PUT /api/issue-workflows/{id}/handoffs/{status}` drops `preset`, and a claimed run of a step-bound task carries the agent's own model. `server/internal/runpreset/step_test.go`, `server/internal/issueworkflow/preset_test.go` and `TestWorkflowStepPresetPicksTheRunModel` fail without the patch.
+- **Scope:** A step that runs an agent stores `preset` (`eco`, `balanced`, `deep`). At claim, a task bound to that step gets the tier `BindWork` picks for the step's work class on the agent's own runtime, when the workspace sets `run_preset_steps`, the agent has a policy, the runtime catalog lists the model and level, the model is in the agent's own lab (`agentreview.LabForModel`), and the task has no reservation. Only model and thinking level change. `multica workflow handoff set --preset` sets it.
+- **Retire when:** Upstream lets a workflow step choose a per-run model tier on the handler's own runtime, and the step, work-class and opt-in fixtures pass on it without this code.
+- **Rollback:** Set `run_preset_steps` to false; claims use the agent's own settings again. Then revert the PR. Stored `preset` fields are ignored.
+
 ### S24 · Owner-gated deployment of a qualified commit by digest, with readback and rollback
 
 - **Gap:** Upstream ships images and leaves deployment to the operator. Nothing deploys a commit only after an owner approved it, only by the image digests a trusted qualification run recorded, never building on the target host, and then reads the target back and restores the predecessor when it fails. Nothing notices a deployment made outside the runner.
@@ -272,12 +282,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 24 | 39 | 61.5% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 25 | 40 | 62.5% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 24 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 25 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -289,7 +299,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23), MCP reads (S11),
   usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
