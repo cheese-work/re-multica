@@ -27,6 +27,8 @@ type issueFixture struct {
 	thread      []map[string]any // root, then replies oldest first
 	rootCap     int              // thread summaries per backend window; 0 for all
 	source      map[string]any   // a large issue field, when set
+	prs         map[string]any   // GET /api/issues/{id}/pull-requests, when set
+	prReads     int
 	rootReads   []int
 	tails       []int // tail of every thread read, in order
 }
@@ -108,6 +110,14 @@ func (f *issueFixture) service(t *testing.T) *Service {
 		f.tails = append(f.tails, tail)
 		replies := f.window(w, q, f.thread[1:], tail)
 		writeJSON(w, append([]map[string]any{f.thread[0]}, replies...))
+	})
+	r.Get("/api/issues/{id}/pull-requests", func(w http.ResponseWriter, req *http.Request) {
+		f.prReads++
+		if f.prs == nil {
+			http.NotFound(w, req)
+			return
+		}
+		writeJSON(w, f.prs)
 	})
 	r.Get("/api/issues/{id}/comments/{commentId}", func(w http.ResponseWriter, req *http.Request) {
 		want := chi.URLParam(req, "commentId")
@@ -711,5 +721,115 @@ func TestGetIssueBoundsSummaryReadsAcrossByteCuts(t *testing.T) {
 	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "cursor": old})
 	if ids := listIDs(t, page, "comment_threads"); len(ids) != 29 || ids[28] != commentID(29) {
 		t.Fatalf("old cursor returned %v", ids)
+	}
+}
+
+// A merged PR that leaves the issue where it is must say why on get_issue:
+// the agent reading the issue sees the linked PRs and the merge decision
+// with the PRs it waits on, instead of a silent stall (RC-334).
+func TestGetIssueReportsLinkedPRsAndAutoComplete(t *testing.T) {
+	f := &issueFixture{prs: map[string]any{
+		"auto_complete": map[string]any{
+			"state": "waiting", "target_status": "merged", "issue_disabled": false,
+			"workspace_enabled": true, "pull_request_ids": []any{"pr-2"},
+		},
+		"pull_requests": []any{
+			map[string]any{"id": "pr-1", "repo_owner": "acme", "repo_name": "app", "number": 125, "state": "merged",
+				"title": "feat: one", "html_url": "https://github.com/acme/app/pull/125", "additions": 8881, "checks_rollup": "success"},
+			map[string]any{"id": "pr-2", "repo_owner": "acme", "repo_name": "app", "number": 126, "state": "open",
+				"title": "feat: two", "html_url": "https://github.com/acme/app/pull/126", "additions": 3, "checks_rollup": "pending"},
+		},
+	}}
+	svc := f.service(t)
+	page := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "include_comments": false})
+	got, _ := json.Marshal(map[string]any{"linked_prs": page["linked_prs"], "pr_auto_complete": page["pr_auto_complete"]})
+	// The PR the merge waits on is listed first.
+	want := `{"linked_prs":[{"number":126,"repo":"acme/app","state":"open","title":"feat: two","url":"https://github.com/acme/app/pull/126"},` +
+		`{"number":125,"repo":"acme/app","state":"merged","title":"feat: one","url":"https://github.com/acme/app/pull/125"}],` +
+		`"pr_auto_complete":{"blocking_prs":["acme/app#126"],"issue_disabled":false,"state":"waiting","target_status":"merged"}}`
+	if string(got) != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if _, ok := page["linked_prs_omitted"]; ok {
+		t.Fatal("linked_prs_omitted reported for a short list")
+	}
+
+	// A cursor page continues a list; it does not repeat the PR read.
+	f.threads = []map[string]any{fixtureComment(1, nil, "a")}
+	reads := f.prReads
+	first := mustGetIssue(t, svc, map[string]any{"issue": "ACM-42"})
+	if _, ok := first["pr_auto_complete"]; !ok || f.prReads != reads+1 {
+		t.Fatalf("first page: pr_auto_complete present = %v, reads = %d", ok, f.prReads-reads)
+	}
+	page = mustGetIssue(t, svc, map[string]any{"issue": "ACM-42", "cursor": issueCursor{After: commentID(1)}.encode()})
+	if _, ok := page["linked_prs"]; ok || f.prReads != reads+1 {
+		t.Fatalf("cursor page read or returned PRs")
+	}
+}
+
+// A backend without the PR endpoint, or a failed PR read, leaves the issue
+// readable and the PR fields out.
+func TestGetIssueWithoutPullRequestEndpoint(t *testing.T) {
+	f := &issueFixture{}
+	page := mustGetIssue(t, f.service(t), map[string]any{"issue": "ACM-42", "include_comments": false})
+	if _, ok := page["linked_prs"]; ok {
+		t.Fatal("linked_prs reported without a PR read")
+	}
+	if _, ok := page["pr_auto_complete"]; ok {
+		t.Fatal("pr_auto_complete reported without a PR read")
+	}
+	if page["issue"] == nil {
+		t.Fatal("issue missing")
+	}
+}
+
+// A long PR history must not push the issue read over the result cap: the PR
+// list keeps the PRs the merge waits on first, then the rest up to a bound,
+// and counts what it leaves out (RC-334).
+func TestGetIssueBoundsLinkedPRs(t *testing.T) {
+	var prs []any
+	var waitingOn []any
+	for i := range 200 {
+		state := "merged"
+		if i >= 50 {
+			state = "open"
+			waitingOn = append(waitingOn, fmt.Sprintf("pr-%d", i))
+		}
+		prs = append(prs, map[string]any{"id": fmt.Sprintf("pr-%d", i), "repo_owner": "acme", "repo_name": "app", "number": i + 1,
+			"state": state, "title": strings.Repeat("t", 200), "html_url": fmt.Sprintf("https://github.com/acme/app/pull/%d", i+1)})
+	}
+	f := &issueFixture{prs: map[string]any{
+		"auto_complete": map[string]any{"state": "waiting", "target_status": "merged", "pull_request_ids": waitingOn},
+		"pull_requests": prs,
+	}}
+	for i := range 3 {
+		f.threads = append(f.threads, fixtureComment(i, nil, "c"))
+	}
+	svc := f.service(t)
+	for _, args := range []map[string]any{
+		{"issue": "ACM-42", "include_comments": false},
+		{"issue": "ACM-42"},
+	} {
+		page := mustGetIssue(t, svc, args)
+		listed, _ := page["linked_prs"].([]any)
+		if len(listed) != maxLinkedPRs || page["linked_prs_omitted"] != float64(200-maxLinkedPRs) {
+			t.Fatalf("%v: %d linked_prs, omitted %v", args, len(listed), page["linked_prs_omitted"])
+		}
+		// Every PR kept is one the merge waits on: they come first.
+		for _, v := range listed {
+			if v.(map[string]any)["state"] != "open" {
+				t.Fatalf("%v: kept %v ahead of a blocking PR", args, v)
+			}
+		}
+		ac, _ := page["pr_auto_complete"].(map[string]any)
+		blocking, _ := ac["blocking_prs"].([]any)
+		if len(blocking) != maxLinkedPRs || ac["blocking_prs_omitted"] != float64(150-maxLinkedPRs) {
+			t.Fatalf("%v: %d blocking_prs, omitted %v", args, len(blocking), ac["blocking_prs_omitted"])
+		}
+		if args["include_comments"] == nil {
+			if ids := listIDs(t, page, "comment_threads"); len(ids) != 3 {
+				t.Fatalf("comment threads = %v", ids)
+			}
+		}
 	}
 }

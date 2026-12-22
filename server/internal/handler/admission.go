@@ -69,7 +69,7 @@ const (
 	ReasonAlreadyActive         = dispatch.ReasonAlreadyActive
 	ReasonSelfTriggerSuppressed = dispatch.ReasonSelfTriggerSuppressed
 	ReasonIssueInTriage         = dispatch.ReasonIssueInTriage
-	ReasonBlockedByIssues       = dispatch.ReasonBlockedByIssues
+	ReasonOpenBlockers          = dispatch.ReasonOpenBlockers
 	ReasonProjectAccessBlocked  = dispatch.ReasonProjectAccessBlocked
 	ReasonHandedToLeader        = dispatch.ReasonHandedToLeader
 	ReasonInternalError         = dispatch.ReasonInternalError
@@ -144,7 +144,7 @@ func dispatchBlockedFallbackMessage(code DispatchReasonCode) string {
 		return "the issue is in Triage and has no owner to run yet; accept it out of Triage first"
 	case ReasonProjectAccessBlocked:
 		return "the agent's owner is not a member of this private project"
-	case ReasonBlockedByIssues:
+	case ReasonOpenBlockers:
 		return "the issue is waiting for its blockers; its assignee starts when they end"
 	default:
 		return "the run was blocked"

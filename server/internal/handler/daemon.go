@@ -2777,7 +2777,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			WorkspaceID: parseUUID(resp.WorkspaceID),
 			UserID:      rt.OwnerID,
 			ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true},
-		}, deliveredCommentIDs, commentBackedTask, issueSnapshot, daemonTokens...)
+		}, deliveredCommentIDs, commentBackedTask, issueSnapshot, requestHasClientCapability(r, protocol.DaemonCapabilityRunPresetV1), daemonTokens...)
 		if ferr != nil {
 			slog.Error("batch claim: finalize task claim failed; requeueing claim",
 				"task_id", uuidToString(task.ID), "error", ferr)
@@ -2997,6 +2997,7 @@ func (h *Handler) finalizeClaimDelivery(
 	deliveredCommentIDs []pgtype.UUID,
 	recordCommentReceipt bool,
 	issueSnapshot []byte,
+	runPresetCapable bool,
 	daemonTokens ...db.CreateDaemonTokenParams,
 ) (receipt []pgtype.UUID, deliveryFailure *claimBuildFailure, err error) {
 	var agentOwnerID pgtype.UUID
@@ -3044,7 +3045,19 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireTaskStartersAreMembers(ctx, qtx, task, agent.WorkspaceID); err != nil {
 			return err
 		}
+		attempt, perr := service.FreezeRunPreset(ctx, qtx, *task, runPresetCapable, time.Now(), h.agentCustomArgs)
+		if perr != nil {
+			return perr
+		}
 		if response != nil {
+			response.RunPreset = nil
+			if attempt != nil {
+				response.RunPreset = &RunPresetReceipt{
+					Attempt: attempt.DispatchedAt.Time, ConsumesBudget: attempt.ConsumesBudget, Tier: attempt.Tier, Model: attempt.Model, Effort: attempt.Effort,
+					Servers: attempt.Servers, Limits: attempt.Limits, LaunchDigest: attempt.LaunchDigest,
+					PolicyRevision: attempt.PolicyRevision, PresetRevision: attempt.PresetRevision,
+				}
+			}
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 			response.RuntimeMode = locked.RuntimeMode
 		}
@@ -3082,6 +3095,14 @@ func (h *Handler) finalizeClaimDelivery(
 	switch authzErr.Reason {
 	case "error_task_starter_not_member":
 		return nil, h.cancelClaimedTaskBeforeLaunch(ctx, task, authzErr.Reason, authzErr.Detail), nil
+	case "error_run_preset_lapsed":
+		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
+			"The run preset reserved for this task no longer applies ("+authzErr.Detail+"). Select a preset again to rerun it.",
+			taskfailure.ReasonInvalidTaskIdentity, authzErr.Reason, http.StatusConflict, "run preset lapsed before task delivery"), nil
+	case "error_run_preset_unsupported":
+		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
+			"This agent's runtime cannot apply the run preset reserved for this task. Update the Multica CLI on that machine, then rerun it.",
+			taskfailure.ReasonAgentRuntimeVersionUnsupported, authzErr.Reason, http.StatusConflict, "daemon does not support run presets"), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -5376,7 +5397,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: parseUUID(resp.WorkspaceID),
 		UserID:      runtime.OwnerID,
 		ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true},
-	}, deliveredCommentIDs, commentBackedTask, issueSnapshot, daemonTokens...)
+	}, deliveredCommentIDs, commentBackedTask, issueSnapshot, requestHasClientCapability(r, protocol.DaemonCapabilityRunPresetV1), daemonTokens...)
 	if ferr != nil {
 		outcome = "error_claim_finalize"
 		slog.Error("task claim: failed to finalize token and comment delivery receipt",

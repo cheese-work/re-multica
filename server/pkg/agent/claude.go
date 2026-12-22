@@ -79,6 +79,14 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	if _, err := exec.LookPath(execPath); err != nil {
 		return nil, fmt.Errorf("claude executable not found at %q: %w", execPath, err)
 	}
+	if opts.ClaudeSettingsPath != "" {
+		// Before the warm fingerprint hashes the file: it must hold the agent's
+		// own settings, since buildClaudeArgs drops their --settings flags. A
+		// failed merge would launch without them, so refuse the launch.
+		if err := mergeAgentClaudeSettings(opts.ClaudeSettingsPath, opts.Cwd, opts.ExtraArgs, opts.CustomArgs); err != nil {
+			return nil, fmt.Errorf("claude: merge agent --settings into the managed settings file: %w", err)
+		}
+	}
 
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
@@ -1908,9 +1916,9 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	}
 	blockedArgs := claudeBlockedArgs
 	if opts.ClaudeSettingsPath != "" {
-		// The daemon-owned --settings file is the enforcement layer for disabled
-		// inherited skills. Drop competing per-agent/default flags only while that
-		// policy is active, then append the managed file last.
+		// The daemon-owned --settings file enforces the CI wait hook and disabled
+		// inherited skills. Execute has merged per-agent/default --settings into
+		// it, so drop those flags and append the managed file last.
 		blockedArgs = make(map[string]blockedArgMode, len(claudeBlockedArgs)+1)
 		for key, mode := range claudeBlockedArgs {
 			blockedArgs[key] = mode
