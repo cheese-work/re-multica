@@ -1908,9 +1908,9 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	}
 	blockedArgs := claudeBlockedArgs
 	if opts.ClaudeSettingsPath != "" {
-		// The daemon-owned --settings file is the enforcement layer for disabled
-		// inherited skills. Drop competing per-agent/default flags only while that
-		// policy is active, then append the managed file last.
+		// The daemon-owned --settings file enforces the CI wait hook and disabled
+		// inherited skills. Drop competing per-agent/default flags whenever the
+		// daemon provides one, then append the managed file last.
 		blockedArgs = make(map[string]blockedArgMode, len(claudeBlockedArgs)+1)
 		for key, mode := range claudeBlockedArgs {
 			blockedArgs[key] = mode

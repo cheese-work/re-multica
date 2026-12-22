@@ -22,6 +22,7 @@ func TestLintPollingFlagsTaughtWaits(t *testing.T) {
 		"gh pr checks 5",
 		"```",
 		"Then `sleep 5` and retry once.",
+		"Or `gh -R owner/repo pr checks 5 --watch` for another repository.",
 	}, "\n")
 	var lines []int
 	for _, f := range LintPolling(text) {
@@ -30,7 +31,7 @@ func TestLintPollingFlagsTaughtWaits(t *testing.T) {
 			t.Errorf("line %d has no reason", f.Line)
 		}
 	}
-	if want := []int{5, 8}; !reflect.DeepEqual(lines, want) {
+	if want := []int{5, 8, 12}; !reflect.DeepEqual(lines, want) {
 		t.Fatalf("flagged lines %v, want %v", lines, want)
 	}
 }
