@@ -1522,6 +1522,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
 	}
 	originatorUserID := attr.UserID
+	if err := s.admitTaskRun(ctx, issue, admitRequest{IssueID: issue.ID, AgentID: issue.AssigneeID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, HumanAction: attr.HumanAction}); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
@@ -1758,6 +1761,9 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
 	}
 	originatorUserID := attr.UserID
+	if err := s.admitTaskRun(ctx, issue, admitRequest{IssueID: issue.ID, AgentID: agentID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, HumanAction: attr.HumanAction}); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
@@ -6230,7 +6236,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// 'running' — so both a Triage issue and an unreadable status skip the
 		// retry instead of returning, exactly as the ErrNoRows case below does.
 		if createRetry {
-			if gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived); gerr != nil {
+			gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived)
+			if gerr == nil {
+				gerr = admitIssueRun(ctx, qtx, admitRequest{IssueID: t.IssueID, AgentID: t.AgentID})
+			}
+			if gerr != nil {
 				slog.Info("fail task auto-retry skipped: issue does not run",
 					"task_id", util.UUIDToString(taskID),
 					"issue_id", util.UUIDToString(t.IssueID),
@@ -6797,6 +6807,12 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 			slog.Info("task auto-retry skipped: issue is in triage",
 				"parent_task_id", util.UUIDToString(parent.ID),
 				"issue_id", util.UUIDToString(parent.IssueID))
+			return nil, nil
+		}
+		return nil, err
+	}
+	if err := admitIssueRun(ctx, qtx, admitRequest{IssueID: parent.IssueID, AgentID: parent.AgentID}); err != nil {
+		if _, declined := AdmissionReason(err); declined {
 			return nil, nil
 		}
 		return nil, err

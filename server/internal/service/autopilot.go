@@ -801,6 +801,9 @@ func dispatchFailReasonCode(err error) dispatch.ReasonCode {
 	if errors.Is(err, ErrAttributionFailClosed) {
 		return dispatch.ReasonAttributionBlocked
 	}
+	if reason, ok := AdmissionReason(err); ok {
+		return reason
+	}
 	return dispatch.ReasonInternalError
 }
 

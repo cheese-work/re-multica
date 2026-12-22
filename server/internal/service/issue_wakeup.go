@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1293,10 +1294,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		return commit()
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
-	manual := true
+	manual, clock := true, true
 	for _, r := range receipts {
 		ids = append(ids, r.ID)
 		manual = manual && r.EventType == wakeupManualEventType
+		clock = clock && (r.EventType == "time.due" || r.EventType == wakeupTimeoutEventType)
 	}
 	if w.Mode == "once" {
 		enabled = false
@@ -1310,7 +1312,17 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if err != nil {
 			return err
 		}
-		if self {
+		// Run admission (RC-329) settles a declined firing the same way as an
+		// acknowledged one: its inputs are consumed and no run starts.
+		var reason dispatch.ReasonCode
+		if !self {
+			admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, HumanMention: manual, ClockWakeup: clock})
+			var declined bool
+			if reason, declined = AdmissionReason(admitErr); admitErr != nil && !declined {
+				return admitErr
+			}
+		}
+		if self || reason != "" {
 			// An acknowledged event leaves the rule waiting for its first run.
 			// An acknowledged condition has already been satisfied.
 			if w.Kind == "event" && w.Mode == "once" && len(w.Condition) == 0 && !timedOut {
@@ -1329,6 +1341,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
 			details["outcome"] = wakeupOutcomeAcknowledged
+			if reason != "" {
+				// Shown as acknowledged: no run started. The reason is for audit.
+				details["admission"] = string(reason)
+			}
 			delete(details, "task_id")
 			if err = note(wakeupActivityTriggered, details); err != nil {
 				return err

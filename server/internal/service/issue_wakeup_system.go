@@ -756,6 +756,19 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
 	}
+	admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID})
+	if reason, declined := AdmissionReason(admitErr); declined {
+		facts["outcome"], facts["reason"] = "none", string(reason)
+		if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+			return err
+		}
+		if err = note(wakeupActivityTriggered, facts); err != nil {
+			return err
+		}
+		return commit()
+	} else if admitErr != nil {
+		return admitErr
+	}
 	overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
 	if err != nil {
 		return err
