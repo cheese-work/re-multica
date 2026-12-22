@@ -73,6 +73,8 @@ func TestListStrandedWaitIssues(t *testing.T) {
 	wakeup(idle("live wakeup", "blocked", false), true, nil)
 	wakeup(idle("disabled wakeup", "blocked", true), false, nil)
 	wakeup(idle("spent blockers rule", "blocked", true), true, "blockers_done")
+	armedRule := idle("armed blockers rule", "blocked", false)
+	wakeup(armedRule, true, "blockers_done")
 	parent := idle("open child", "blocked", false)
 	wakeup(parent, true, "child_done")
 	dbfx.Issue(t, "stranded wait child", testutil.Cols{"status": "todo", "parent_issue_id": parent})
@@ -91,6 +93,10 @@ func TestListStrandedWaitIssues(t *testing.T) {
 	dbfx.Exec(t, `UPDATE issue SET updated_at = now() - interval '7 hours', last_activity_at = now() - interval '7 hours'
 		WHERE id = ANY($1::uuid[]) AND id <> $2`, ids, recent)
 	dbfx.Exec(t, `UPDATE issue SET updated_at = now() - interval '1 hour', last_activity_at = now() - interval '1 hour' WHERE id = $1`, recent)
+	// A delivered or parked system rule has no next fire time; a blocker
+	// change arms it again. Only the armed control keeps one.
+	dbfx.Exec(t, `UPDATE issue_wakeup SET next_fire_at = NULL WHERE issue_id = ANY($1::uuid[]) AND system_rule IS NOT NULL`, ids)
+	dbfx.Exec(t, `UPDATE issue_wakeup SET next_fire_at = now() WHERE issue_id = $1`, armedRule)
 
 	snapshot := func() string {
 		var s string
@@ -137,5 +143,32 @@ func TestListStrandedWaitIssues(t *testing.T) {
 
 	if after := snapshot(); after != before {
 		t.Fatalf("the report wrote: before %s, after %s", before, after)
+	}
+}
+
+// RC-312: the report has no row cap, so a large backlog is never cut off.
+func TestListStrandedWaitIssuesReturnsEveryRow(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	const n = 201
+	mine := map[string]bool{}
+	for i := 0; i < n; i++ {
+		mine[dbfx.Issue(t, "stranded wait backlog", testutil.Cols{"status": "stranded_backlog"})] = true
+	}
+	ids := make([]string, 0, n)
+	for id := range mine {
+		ids = append(ids, id)
+	}
+	dbfx.Exec(t, `UPDATE issue SET updated_at = now() - interval '7 hours', last_activity_at = now() - interval '7 hours' WHERE id = ANY($1::uuid[])`, ids)
+
+	got := 0
+	for _, row := range listStrandedWaits(t, "?status=stranded_backlog").Issues {
+		if mine[row.ID] {
+			got++
+		}
+	}
+	if got != n {
+		t.Fatalf("report listed %d of %d stranded issues", got, n)
 	}
 }
