@@ -31,13 +31,6 @@ func cleanRuntimeSkillKey(key string) (string, bool) {
 
 func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv, workspaceSkills []SkillContextForEnv) (string, error) {
 	path := filepath.Join(envRoot, claudeRuntimeSkillSettingsFile)
-	if len(disabled) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return "", err
-		}
-		return "", nil
-	}
-
 	overrides := make(map[string]string)
 	deny := make([]string, 0, len(disabled)*2)
 	seenDeny := make(map[string]struct{}, len(disabled)*2)
@@ -71,17 +64,14 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		addDeny("Skill(" + invocationName + ")")
 		addDeny("Skill(" + invocationName + " *)")
 	}
-	if len(overrides) == 0 && len(deny) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return "", err
-		}
-		return "", nil
-	}
-	payload := map[string]any{
-		"skillOverrides": overrides,
-		"permissions": map[string]any{
-			"deny": deny,
-		},
+	// Every task run gets the CI wait guard (`multica ci-wait-hook`). It acts
+	// only where MULTICA_TASK_CONFIG_ROOT is set and allows what it cannot read.
+	payload := map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{
+		"matcher": "Bash", "hooks": []any{map[string]any{"type": "command", "command": `"$MULTICA_CLI_PATH" ci-wait-hook`}},
+	}}}}
+	if len(overrides) > 0 || len(deny) > 0 {
+		payload["skillOverrides"] = overrides
+		payload["permissions"] = map[string]any{"deny": deny}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
