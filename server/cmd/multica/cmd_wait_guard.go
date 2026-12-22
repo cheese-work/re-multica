@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,7 +55,7 @@ func waitGuard(args []string, getenv func(string) string, parentCommand func() s
 		reason := ciguard.CheckArgs(args)
 		stop := false
 		if parent := strings.TrimPrefix(parentCommand(), "-"); reason == "" && filepath.Base(args[0]) == "sleep" && isShellCommand(parent) {
-			reason = ciguard.CheckCommand(parent, false)
+			reason = ciguard.CheckCommand(parent)
 			stop = reason != ""
 		}
 		if reason != "" {
@@ -107,9 +106,6 @@ func processCommandLine(pid int) string {
 	}
 	if data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline"); err == nil {
 		return strings.TrimSpace(strings.ReplaceAll(string(data), "\x00", " "))
-	}
-	if runtime.GOOS == "windows" {
-		return ""
 	}
 	out, err := exec.Command("ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {

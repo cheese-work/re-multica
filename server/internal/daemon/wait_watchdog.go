@@ -30,7 +30,7 @@ var (
 
 // pollingCommand returns why a tool command polls, or "".
 func pollingCommand(command string) string {
-	if reason := ciguard.CheckCommand(command, false); reason != "" {
+	if reason := ciguard.CheckCommand(command); reason != "" {
 		return reason
 	}
 	what := ""
