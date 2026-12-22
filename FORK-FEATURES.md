@@ -59,6 +59,7 @@ merging or deployment.
 | S18 | Reserve one approved run preset for one queued issue task | planned | public | — |
 | S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 | S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
+| S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -209,6 +210,13 @@ merging or deployment.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
+### S21 · Stage only signed, approved daemon releases without installing them
+
+- **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
+- **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. With the tests from this change and a stub `Stage`, `go test ./internal/daemon/releasechannel` fails every case.
+- **Retire when:** Upstream verifies a signed, expiring release policy with generation replay protection, pins and quarantine, and stages the approved binary without installing it, so the same tests pass against upstream code.
+- **Rollback:** Revert the PR. The package has no callers, so no runtime path, schema or configuration changes. Delete any `channel-state.json` and `*.staged` files an administrator created in the private state directory.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -247,12 +255,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 21 | 36 | 58.3% | revisit |
-| PRs | Merged PR to this fork | 3 | 20 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 22 | 37 | 59.5% | revisit |
+| PRs | Merged PR to this fork | 3 | 21 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 21 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 22 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -265,7 +273,7 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18), MCP reads (S11),
-  usage analytics (S12), daemon release distribution (S14), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
