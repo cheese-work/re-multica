@@ -1,0 +1,96 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/cli"
+)
+
+func runCIWaitHook(t *testing.T, stdin string) string {
+	t.Helper()
+	var out bytes.Buffer
+	ciWaitHookCmd.SetIn(strings.NewReader(stdin))
+	ciWaitHookCmd.SetOut(&out)
+	t.Cleanup(func() { ciWaitHookCmd.SetIn(nil); ciWaitHookCmd.SetOut(nil) })
+	if err := ciWaitHookCmd.RunE(ciWaitHookCmd, nil); err != nil {
+		t.Fatalf("hook failed for %s: %v", stdin, err)
+	}
+	return out.String()
+}
+
+func bashHookInput(command string) string {
+	data, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	return string(data)
+}
+
+func assertHookDenies(t *testing.T, out string, deny bool) {
+	t.Helper()
+	var reply struct {
+		Hook struct {
+			Decision string `json:"permissionDecision"`
+			Reason   string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if !deny {
+		if strings.TrimSpace(out) != "" {
+			t.Fatalf("hook answered %q, want no output (allow)", out)
+		}
+		return
+	}
+	if err := json.Unmarshal([]byte(out), &reply); err != nil || reply.Hook.Decision != "deny" || !strings.Contains(reply.Hook.Reason, "--until-pr") {
+		t.Fatalf("hook answered %q, want a deny pointing to an until-pr wakeup", out)
+	}
+}
+
+func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	for _, tc := range []struct {
+		stdin string
+		deny  bool
+	}{
+		{bashHookInput("gh pr checks 66 --watch"), true},
+		{bashHookInput("gh -R cheese-work/re-multica pr checks 66 --watch"), true},
+		{bashHookInput("sleep 30; echo BGDONE"), true},
+		{bashHookInput("gh pr checks 66"), false},
+		{bashHookInput("sleep 5"), false},
+		{`{"tool_name":"Read","tool_input":{"command":"sleep 60"}}`, false},
+		{`{"tool_name":"Bash","tool_input":{"command":60}}`, false},
+		{`not json`, false},
+	} {
+		assertHookDenies(t, runCIWaitHook(t, tc.stdin), tc.deny)
+	}
+	// An interactive session has no task config root: the hook stays out.
+	t.Setenv(cli.TaskConfigRootEnv, "")
+	assertHookDenies(t, runCIWaitHook(t, bashHookInput("gh run watch 1")), false)
+}
+
+// The daemon runs the hook as `"$MULTICA_CLI_PATH" ci-wait-hook`; exercise the
+// built binary the same way.
+func TestCIWaitHookBuiltBinary(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "multica")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	run := func(taskRoot string) string {
+		cmd := exec.Command(bin, "ci-wait-hook")
+		cmd.Env = append(os.Environ(), cli.TaskConfigRootEnv+"="+taskRoot)
+		cmd.Stdin = strings.NewReader(bashHookInput("gh run watch 42"))
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("ci-wait-hook exited with %v", err)
+		}
+		return string(out)
+	}
+	assertHookDenies(t, run(t.TempDir()), true)
+	assertHookDenies(t, run(""), false)
+}
