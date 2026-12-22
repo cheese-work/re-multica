@@ -81,6 +81,9 @@ func TestCheckCommandDeniesPollLoopsAndWatch(t *testing.T) {
 		"/bin/bash -c 'until gh pr view 1; do sleep $DELAY; done'",
 		"timeout 600 bash -c 'while true; do curl -s x; sleep 3; done'",
 		"eval 'until test -f done.txt; do sleep 1; done'",
+		// A shell's /proc cmdline drops the quotes: the loop goes on past its script.
+		"/bin/bash -c while true; do gh pr checks 1; sleep 5; done",
+		"bash -lc until curl -sf x; do sleep 2; done",
 		"watch -n 5 gh pr checks 1",
 		"/usr/bin/watch kubectl get pods",
 	} {
