@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -56,4 +57,46 @@ func TestRepositorySkillsDoNotTeachPolling(t *testing.T) {
 			t.Fatalf("walk %s: %v", root, err)
 		}
 	}
+}
+
+var (
+	inlineCode = regexp.MustCompile("`([^`]+)`")
+	negation   = regexp.MustCompile(`(?i)\b(never|not|no|don't|avoid)\b`)
+)
+
+// Finding is one Markdown line that teaches agents to wait on CI.
+type Finding struct {
+	Line   int
+	Reason string
+}
+
+// LintPolling returns the lines of a Markdown skill whose code waits on CI as
+// CheckCommand refuses. Every line of fenced code counts. Inline code counts
+// unless its line says not to run it ("never", "do not", ...).
+func LintPolling(markdown string) []Finding {
+	var findings []Finding
+	fenced := false
+	for i, line := range strings.Split(markdown, "\n") {
+		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		code := []string{line}
+		if !fenced {
+			if negation.MatchString(line) {
+				continue
+			}
+			code = nil
+			for _, m := range inlineCode.FindAllStringSubmatch(line, -1) {
+				code = append(code, m[1])
+			}
+		}
+		for _, c := range code {
+			if wait := findWait(c); wait != "" {
+				findings = append(findings, Finding{i + 1, "teaches an agent to wait on CI (" + wait + "); use `multica issue wakeup create --until-pr` instead"})
+				break
+			}
+		}
+	}
+	return findings
 }

@@ -1,5 +1,5 @@
 // Package ciguard keeps agent task runs from spending tokens on CI: it trims
-// CI logs and refuses, or finds in skills, commands that watch or sleep on CI.
+// CI logs and refuses commands that watch or sleep on CI.
 package ciguard
 
 import (
@@ -17,8 +17,6 @@ const SleepLimitSeconds = 20
 var (
 	assignment      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	heredoc         = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?(\w+)`)
-	inlineCode      = regexp.MustCompile("`([^`]+)`")
-	negation        = regexp.MustCompile(`(?i)\b(never|not|no|don't|avoid)\b`)
 	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 	commandPrefixes = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
 )
@@ -32,43 +30,6 @@ func CheckCommand(command string) string {
 			"If checks are still running, end the turn with an event-driven wakeup: `multica issue wakeup create <issue> --until-pr checks ...` starts a new run when they finish.", wait)
 	}
 	return ""
-}
-
-// Finding is one Markdown line that teaches agents to wait on CI.
-type Finding struct {
-	Line   int
-	Reason string
-}
-
-// LintPolling returns the lines of a Markdown skill whose code waits on CI as
-// CheckCommand refuses. Every line of fenced code counts. Inline code counts
-// unless its line says not to run it ("never", "do not", ...).
-func LintPolling(markdown string) []Finding {
-	var findings []Finding
-	fenced := false
-	for i, line := range strings.Split(markdown, "\n") {
-		if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		code := []string{line}
-		if !fenced {
-			if negation.MatchString(line) {
-				continue
-			}
-			code = nil
-			for _, m := range inlineCode.FindAllStringSubmatch(line, -1) {
-				code = append(code, m[1])
-			}
-		}
-		for _, c := range code {
-			if wait := findWait(c); wait != "" {
-				findings = append(findings, Finding{i + 1, "teaches an agent to wait on CI (" + wait + "); use `multica issue wakeup create --until-pr` instead"})
-				break
-			}
-		}
-	}
-	return findings
 }
 
 func findWait(command string) string {
