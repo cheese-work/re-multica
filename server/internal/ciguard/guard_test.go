@@ -23,7 +23,7 @@ func TestCheckCommandDeniesCIWaits(t *testing.T) {
 		"bash -c 'sleep 60'",
 		"echo start\nsleep 45",
 	} {
-		reason := CheckCommand(command)
+		reason := CheckCommand(command, false)
 		if reason == "" {
 			t.Errorf("CheckCommand(%q) allowed a CI wait", command)
 			continue
@@ -50,14 +50,26 @@ func TestCheckCommandAllowsOtherCommands(t *testing.T) {
 		"npm run watch",
 		"{not json or shell",
 	} {
-		if reason := CheckCommand(command); reason != "" {
+		if reason := CheckCommand(command, false); reason != "" {
 			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
 		}
 	}
 }
 
 func TestCheckCommandAllowsEmptySleepOperand(t *testing.T) {
-	if reason := CheckCommand(`sleep ""`); reason != "" {
+	if reason := CheckCommand(`sleep ""`, false); reason != "" {
 		t.Fatalf("empty operand denied: %s", reason)
+	}
+}
+
+// A background sleep holds no turn open; a background watch still waits on CI.
+func TestCheckCommandBackgroundAllowsOnlySleep(t *testing.T) {
+	if reason := CheckCommand("sleep 30; echo BGDONE", true); reason != "" {
+		t.Errorf("background sleep denied: %s", reason)
+	}
+	for _, command := range []string{"gh run watch 1", "gh pr checks 2 --watch"} {
+		if CheckCommand(command, true) == "" {
+			t.Errorf("background %q allowed", command)
+		}
 	}
 }

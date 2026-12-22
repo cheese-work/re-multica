@@ -12,8 +12,7 @@ import (
 // DefaultMaxChars is the default length of a CI log summary.
 const DefaultMaxChars = 3000
 
-// Long lines keep 240 characters, the tail up to 20 lines, and the header
-// line gets 100 characters of the budget.
+// Line length cap, tail line cap, header budget and block separator.
 const maxLineChars, maxTailLines, headerChars, separator = 240, 20, 100, "\n...\n"
 
 var errorMarker = regexp.MustCompile(`FAIL|Error|Exception|panic:|FAILURE:|AssertionError|--- FAIL:`)

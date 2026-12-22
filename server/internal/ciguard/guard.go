@@ -24,10 +24,10 @@ var (
 )
 
 // CheckCommand returns why a shell command must not run in a task, or "" to
-// allow it. It refuses `gh run watch`, `gh pr checks --watch` and a sleep of
-// SleepLimitSeconds or more. Anything it cannot read is allowed.
-func CheckCommand(command string) string {
-	if wait := findWait(command); wait != "" {
+// allow it. It refuses `gh run watch`, `gh pr checks --watch` and a foreground
+// sleep of SleepLimitSeconds or more. Anything it cannot read is allowed.
+func CheckCommand(command string, background bool) string {
+	if wait := findWait(command, background); wait != "" {
 		return fmt.Sprintf("Multica task runs must not wait on CI inside a tool call (%s). Check once with `gh pr checks <pr>` without --watch. "+
 			"If checks are still running, end the turn with an event-driven wakeup: `multica issue wakeup create <issue> --until-pr checks ...` starts a new run when they finish.", wait)
 	}
@@ -62,7 +62,7 @@ func LintPolling(markdown string) []Finding {
 			}
 		}
 		for _, c := range code {
-			if wait := findWait(c); wait != "" {
+			if wait := findWait(c, false); wait != "" {
 				findings = append(findings, Finding{i + 1, "teaches an agent to wait on CI (" + wait + "); use `multica issue wakeup create --until-pr` instead"})
 				break
 			}
@@ -71,10 +71,11 @@ func LintPolling(markdown string) []Finding {
 	return findings
 }
 
-func findWait(command string) string {
+// findWait names the first CI wait in command; allowSleep skips sleeps.
+func findWait(command string, allowSleep bool) string {
 	for _, segment := range commandSeparator.Split(command, -1) {
 		words := commandWords(segment)
-		if len(words) > 0 && filepath.Base(words[0]) == "sleep" {
+		if !allowSleep && len(words) > 0 && filepath.Base(words[0]) == "sleep" {
 			if s, ok := sleepSeconds(words[1:]); ok && s >= SleepLimitSeconds {
 				return strings.Join(words, " ")
 			}

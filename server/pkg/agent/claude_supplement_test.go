@@ -908,6 +908,8 @@ func TestClaudeHookDeniesCIWatchAndLongSleep(t *testing.T) {
 		{"", "Bash", map[string]any{"command": "sleep 20"}, true},
 		{"child-agent", "Bash", map[string]any{"command": "sleep 120"}, true},
 		{"", "Bash", map[string]any{"command": "gh pr checks 12"}, false},
+		{"", "Bash", map[string]any{"command": "sleep 30; echo BGDONE", "run_in_background": true}, false},
+		{"", "Bash", map[string]any{"command": "gh run watch 7", "run_in_background": true}, true},
 		{"", "Bash", map[string]any{"command": "sleep 5"}, false},
 		{"", "Read", map[string]any{"command": "sleep 60"}, false},
 		{"", "Bash", map[string]any{"command": 60}, false},
