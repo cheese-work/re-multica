@@ -2030,7 +2030,7 @@ WHERE i.workspace_id = $1
       SELECT 1 FROM issue_wakeup w
       WHERE w.issue_id = i.id AND w.workspace_id = i.workspace_id
         AND w.enabled AND w.paused_reason IS NULL
-        AND (w.system_rule IS NULL OR (w.system_rule = 'child_done' AND EXISTS (
+        AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
             SELECT 1 FROM issue c
             WHERE c.workspace_id = i.workspace_id AND c.parent_issue_id = i.id
               AND c.status NOT IN ('done', 'cancelled')
@@ -2046,7 +2046,6 @@ WHERE i.workspace_id = $1
         AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   )
 ORDER BY idle_since, i.number
-LIMIT 200
 `
 
 type ListStrandedWaitIssuesParams struct {
@@ -2068,8 +2067,9 @@ type ListStrandedWaitIssuesRow struct {
 
 // RC-312: issues parked in a wait status that nothing will wake. Each row has
 // no open typed blocker, no wakeup that can still fire, no pending run, and no
-// issue activity since idle_before. blockers_done is covered by the blocker
-// check; child_done counts only while a child is still open. Read only.
+// issue activity since idle_before. A system rule counts while it has a next
+// fire time (pending delivery); child_done also counts while a child is still
+// open. No row cap, so a backlog is never cut off. Read only.
 func (q *Queries) ListStrandedWaitIssues(ctx context.Context, arg ListStrandedWaitIssuesParams) ([]ListStrandedWaitIssuesRow, error) {
 	rows, err := q.db.Query(ctx, listStrandedWaitIssues,
 		arg.WorkspaceID,
