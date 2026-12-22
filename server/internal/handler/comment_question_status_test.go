@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -122,5 +125,116 @@ func TestAgentQuestionStatusSurvivesOtherWrites(t *testing.T) {
 	answerExportQuestion(t, third.ID).Want(http.StatusCreated)
 	if got := issueStatusOf(t, f.issueID); got != "in_review" {
 		t.Fatalf("an answer overwrote a status someone else set: %q", got)
+	}
+}
+
+// A person cancels the issue while the question's transaction waits for the
+// issue row: the question is saved and the cancellation stands. The decision
+// to park is made on the locked row, not on the read that came before.
+func TestAgentQuestionDoesNotReviveAnIssueCancelledMeanwhile(t *testing.T) {
+	defineCheeseDecision(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
+
+	ctx := context.Background()
+	cancelTx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancelTx.Rollback(ctx)
+	// The cancellation holds the issue row, uncommitted.
+	if _, err := cancelTx.Exec(ctx, `UPDATE issue SET status = 'cancelled' WHERE id = $1`, f.issueID); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", exportQuestionBody(f.triggerID), f.agentID, f.taskID)
+		testHandler.CreateComment(rec, withURLParam(req, "id", f.issueID))
+	}()
+	// The question has read the issue as in_progress and now waits for the lock.
+	deadline := time.Now().Add(10 * time.Second)
+	for dbfx.Count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the question never waited for the issue row")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := cancelTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("question status %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := issueStatusOf(t, f.issueID); got != "cancelled" {
+		t.Fatalf("the question revived a cancelled issue: %q", got)
+	}
+}
+
+// When the answer's agent cannot start, the answer is withdrawn and the issue
+// waits again, but only if nobody moved it since the answer restored it.
+func TestParkIssueAgainKeepsADecisionMadeMeanwhile(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change string
+		want   string
+	}{
+		{"untouched", ``, "cheese_decision"},
+		{"cancelled", `UPDATE issue SET status = 'cancelled' WHERE id = $1`, "cancelled"},
+		{"moved to review", `UPDATE issue SET status = 'in_review' WHERE id = $1`, "in_review"},
+		{"changed since", `UPDATE issue SET revision = revision + 1 WHERE id = $1`, "in_progress"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defineCheeseDecision(t)
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+			dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
+			question := askExportQuestion(t, f)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+			answerExportQuestion(t, question.ID).Want(http.StatusCreated)
+			restored, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+			if err != nil || restored.Status != "in_progress" {
+				t.Fatalf("restored issue %q, %v", restored.Status, err)
+			}
+			// The withdrawal reopened the question.
+			dbfx.Exec(t, `UPDATE comment SET question_answered_at = NULL, question_answer_comment_id = NULL WHERE id = $1`, question.ID)
+			if tc.change != "" {
+				dbfx.Exec(t, tc.change, f.issueID)
+			}
+
+			req := newRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-answer", nil)
+			testHandler.parkIssueAgain(context.Background(), req, restored, "member", testUserID)
+			if got := issueStatusOf(t, f.issueID); got != tc.want {
+				t.Fatalf("issue is %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Two cards on a blocked issue: whichever is answered last, the issue goes
+// back to blocked, not to in_progress.
+func TestTwoQuestionsRestoreTheOriginalStatusInEitherOrder(t *testing.T) {
+	for _, order := range [][2]int{{0, 1}, {1, 0}} {
+		t.Run(fmt.Sprintf("answer %d then %d", order[0], order[1]), func(t *testing.T) {
+			defineCheeseDecision(t)
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+			dbfx.Exec(t, `UPDATE issue SET status = 'blocked' WHERE id = $1`, f.issueID)
+			cards := []CommentResponse{askExportQuestion(t, f), askExportQuestion(t, f)}
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+			answerExportQuestion(t, cards[order[0]].ID).Want(http.StatusCreated)
+			if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+				t.Fatalf("one card is open, issue is %q", got)
+			}
+			answerExportQuestion(t, cards[order[1]].ID).Want(http.StatusCreated)
+			if got := issueStatusOf(t, f.issueID); got != "blocked" {
+				t.Fatalf("both answered, issue is %q, want blocked", got)
+			}
+		})
 	}
 }
