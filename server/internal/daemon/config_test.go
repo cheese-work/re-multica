@@ -849,16 +849,25 @@ func TestLoadConfig_ToolWatchdogDefaultsToIdleWatchdog(t *testing.T) {
 	if cfg.AgentIdleWatchdog != DefaultAgentIdleWatchdog {
 		t.Fatalf("AgentIdleWatchdog = %s, want default %s", cfg.AgentIdleWatchdog, DefaultAgentIdleWatchdog)
 	}
-	if cfg.AgentToolWatchdog != cfg.AgentIdleWatchdog {
-		t.Fatalf("AgentToolWatchdog = %s, want it to track AgentIdleWatchdog %s", cfg.AgentToolWatchdog, cfg.AgentIdleWatchdog)
+	// RC-330: one silent tool call may hold a concurrency slot for at most
+	// DefaultAgentToolWatchdog unless the operator raises it explicitly.
+	if cfg.AgentToolWatchdog != DefaultAgentToolWatchdog || DefaultAgentToolWatchdog != 30*time.Minute {
+		t.Fatalf("AgentToolWatchdog = %s, want the %s per-tool ceiling", cfg.AgentToolWatchdog, DefaultAgentToolWatchdog)
 	}
 
-	// Raising only the idle budget must carry the tool budget with it.
+	// Raising only the idle budget keeps the per-tool ceiling.
 	t.Setenv("MULTICA_AGENT_IDLE_WATCHDOG", "6h")
 	cfg = load(t)
-	if cfg.AgentIdleWatchdog != 6*time.Hour || cfg.AgentToolWatchdog != 6*time.Hour {
-		t.Fatalf("idle=%s tool=%s, want both 6h", cfg.AgentIdleWatchdog, cfg.AgentToolWatchdog)
+	if cfg.AgentIdleWatchdog != 6*time.Hour || cfg.AgentToolWatchdog != DefaultAgentToolWatchdog {
+		t.Fatalf("idle=%s tool=%s, want 6h and the %s ceiling", cfg.AgentIdleWatchdog, cfg.AgentToolWatchdog, DefaultAgentToolWatchdog)
 	}
+
+	// A shorter idle budget still lowers the tool budget with it.
+	t.Setenv("MULTICA_AGENT_IDLE_WATCHDOG", "10m")
+	if cfg = load(t); cfg.AgentToolWatchdog != 10*time.Minute {
+		t.Fatalf("tool=%s, want 10m from the shorter idle budget", cfg.AgentToolWatchdog)
+	}
+	t.Setenv("MULTICA_AGENT_IDLE_WATCHDOG", "6h")
 
 	// An explicit tool override still wins, so "tools may run longer than the
 	// model may think" stays expressible.

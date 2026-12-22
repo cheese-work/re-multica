@@ -865,6 +865,8 @@
       "agent_fallback_message": "エージェントが有効な返信を生成できませんでした",
       "codex_resume_oversized": "セッションが大きすぎて再開できません",
       "idle_watchdog": "エージェントが長時間応答しなかったため停止しました",
+      "stalled_tool": "エージェントを停止しました：ツール呼び出しの無応答が長すぎました",
+      "polling_timeout": "エージェントを停止しました：ツール呼び出しがウェイクアップを使わずにポーリングを続けました",
       "local_directory_error": "ローカルディレクトリエラー",
       "local_directory_missing": "プロジェクトのローカルフォルダが見つかりません",
       "cancelled": "システムによってキャンセルされました",

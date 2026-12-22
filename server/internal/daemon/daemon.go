@@ -11411,7 +11411,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			SessionID:     result.SessionID,
 			WorkDir:       env.WorkDir,
 			EnvRoot:       env.RootDir,
-			FailureReason: "idle_watchdog",
+			FailureReason: watchdogFailureReason(comment),
 			Usage:         usageEntries,
 		}, nil
 	case "cancelled":
@@ -12022,6 +12022,43 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		taskLog.Debug("idle watchdog armed", "window", idleWindow)
 		go d.runIdleWatchdog(watchdogCtx, idleWindow, d.cfg.AgentToolWatchdog, &lastActivityAt, session.SleepActivity, watchdogToolCount, &idleWatchdogFired, &idleWatchdogThreshold, agentCancel, session.Messages, session.InterruptBackgroundTools, terminalObserved, taskLog)
 	}
+	// RC-330: stop a polling tool call, warn before a silence stop and ask for
+	// a checkpoint before the task timeout. Its stop rides the idle watchdog's
+	// classification, so the run ends at once and frees its slot.
+	polls := &pollingCalls{}
+	var pollingStop atomic.Value
+	if idleWindow > 0 || opts.Timeout > 0 {
+		steer := func(text string) {
+			if opts.EnableTaskSupplement && session.Supplement != nil && session.SupplementReady != nil && session.SupplementReady() {
+				go func() {
+					if err := session.Supplement(agentCtx, text); err != nil {
+						taskLog.Debug("wait watchdog steer failed", "error", err)
+					}
+				}()
+			}
+		}
+		stop := func(reason string) {
+			taskLog.Warn("wait watchdog stopping a polling run", "reason", reason)
+			pollingStop.Store(reason)
+			idleWatchdogFired.Store(true)
+			agentCancel()
+		}
+		w := &waitWatchdog{idle: idleWindow, tool: d.cfg.AgentToolWatchdog, timeout: opts.Timeout, started: awakeclock.Now(), lastActivity: func() time.Duration { return time.Duration(lastActivityAt.Load()) }, toolsInFlight: watchdogToolCount, polls: polls, steer: steer, stop: stop}
+		go w.run(watchdogCtx, awakeclock.Now)
+	}
+	// watchdogError tags a watchdog stop with its rule for runTask.
+	watchdogError := func(backend string) string {
+		if reason, _ := pollingStop.Load().(string); reason != "" {
+			return reason
+		}
+		if backend == "" {
+			backend = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
+		}
+		if watchdogToolCount() > 0 {
+			return "stalled_tool: " + backend
+		}
+		return backend
+	}
 
 	// drainFinished closes after the drain goroutine has flushed the last
 	// message batch, so the result hand-off below can wait for the transcript
@@ -12243,6 +12280,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 						}()
 					}
 				case agent.MessageToolUse:
+					polls.observe(msg, awakeclock.Now())
 					n := toolCount.Add(1)
 					inFlightTools.Add(1)
 					taskLog.Info(fmt.Sprintf("tool #%d: %s", n, msg.Tool))
@@ -12272,6 +12310,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 					mu.Unlock()
 					flushFirstVisible()
 				case agent.MessageToolResult:
+					polls.observe(msg, awakeclock.Now())
 					// Decrement only when the count would stay >= 0. A stray
 					// tool_result with no matching tool_use (backend bug or
 					// reconnect mid-stream) shouldn't push the counter
@@ -12447,9 +12486,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			// disposition through a dedicated failure_reason, not the
 			// generic "agent_error" bucket the aborted path falls into.
 			result.Status = "idle_watchdog"
-			if result.Error == "" {
-				result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
-			}
+			result.Error = watchdogError(result.Error)
 		}
 		return result, toolCount.Load(), nil
 	case <-drainCtx.Done():
@@ -12488,9 +12525,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				// Re-tag it so runTask routes the disposition through the
 				// dedicated liveness failure_reason.
 				result.Status = "idle_watchdog"
-				if result.Error == "" {
-					result.Error = idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load()))
-				}
+				result.Error = watchdogError(result.Error)
 				return result, toolCount.Load(), nil
 			}
 			if session.CleanupRequired {
@@ -12498,7 +12533,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			}
 			return agent.Result{
 				Status: "idle_watchdog",
-				Error:  idleWatchdogReason(time.Duration(idleWatchdogThreshold.Load())),
+				Error:  watchdogError(""),
 			}, toolCount.Load(), nil
 		}
 		// Distinguish external cancellation (e.g. server-initiated cancel

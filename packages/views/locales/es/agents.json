@@ -1013,6 +1013,8 @@
       "agent_fallback_message": "El agente no pudo generar una respuesta válida",
       "codex_resume_oversized": "Sesión demasiado grande para reanudar",
       "idle_watchdog": "El agente se detuvo por inactividad",
+      "stalled_tool": "El agente se detuvo: una llamada a herramienta estuvo en silencio demasiado tiempo",
+      "polling_timeout": "El agente se detuvo: una llamada a herramienta siguió sondeando en lugar de usar una activación",
       "local_directory_error": "Error de directorio local",
       "local_directory_missing": "La carpeta local del proyecto ya no existe",
       "cancelled": "Cancelada por el sistema",

@@ -865,6 +865,8 @@
       "agent_fallback_message": "에이전트가 유효한 응답을 생성하지 못함",
       "codex_resume_oversized": "세션이 너무 커서 재개할 수 없음",
       "idle_watchdog": "에이전트가 장시간 응답하지 않아 중지됨",
+      "stalled_tool": "에이전트 중지: 도구 호출이 너무 오래 응답하지 않음",
+      "polling_timeout": "에이전트 중지: 도구 호출이 웨이크업 대신 계속 폴링함",
       "local_directory_error": "로컬 디렉터리 오류",
       "local_directory_missing": "프로젝트의 로컬 폴더가 더 이상 없음",
       "cancelled": "시스템에서 취소함",
