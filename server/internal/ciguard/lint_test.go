@@ -92,7 +92,7 @@ func LintPolling(markdown string) []Finding {
 			}
 		}
 		for _, c := range code {
-			if wait := findWait(c); wait != "" {
+			if wait := findWait(c, 0); wait != "" {
 				findings = append(findings, Finding{i + 1, "teaches an agent to wait on CI (" + wait + "); use `multica issue wakeup create --until-pr` instead"})
 				break
 			}

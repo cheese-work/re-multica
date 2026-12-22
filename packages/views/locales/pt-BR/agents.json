@@ -1038,6 +1038,8 @@
       "agent_fallback_message": "O agente não conseguiu gerar uma resposta válida",
       "codex_resume_oversized": "Sessão grande demais para retomar",
       "idle_watchdog": "Agente interrompido por inatividade",
+      "stalled_tool": "Agente interrompido: uma chamada de ferramenta ficou em silêncio por tempo demais",
+      "polling_timeout": "Agente interrompido: uma chamada de ferramenta continuou consultando em vez de usar uma retomada",
       "local_directory_error": "Erro no diretório local",
       "local_directory_missing": "A pasta local do projeto não existe mais",
       "cancelled": "Cancelada pelo sistema",

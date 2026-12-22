@@ -160,3 +160,50 @@ func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
 		}
 	}
 }
+
+// RC-330: the guard directory also routes sleep and watch through the CLI, so
+// every runtime's shell meets the wait guard before a poll starts.
+func TestConfigureGHGuardRoutesWaitsThroughTheCLI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shims only")
+	}
+	t.Setenv(ghGuardEnv, "")
+	root := t.TempDir()
+	cliPath := filepath.Join(root, "multica")
+	writeTestExecutable(t, cliPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"))
+	env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": "/usr/bin" + string(os.PathListSeparator) + "/bin"}
+	if err := configureGHGuard(env, filepath.Join(root, "gh-guard")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ command, want string }{
+		{"sleep 30", "wait-guard\n--\nsleep\n30\n"},
+		{"watch -n 5 date", "wait-guard\n--\nwatch\n-n\n5\ndate\n"},
+		{"timeout 120 kubectl wait pod/web", "wait-guard\n--\ntimeout\n120\nkubectl\nwait\npod/web\n"},
+	} {
+		command, want := tc.command, tc.want
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+		cmd.Env = []string{"PATH=" + env["PATH"]}
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil || string(out) != want {
+			t.Errorf("%s through the shim: err=%v output=%q, want %q", command, err, out, want)
+		}
+	}
+}
+
+// RC-330 review: Windows tasks get the POSIX wait shims too, so Git Bash (the
+// shell Claude Code and other runtimes use there) meets the wait guard.
+func TestGuardShimsCoverWaitsOnEveryOS(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		shims := guardShims("/opt/multica", goos)
+		for _, name := range []string{"sleep", "watch", "timeout"} {
+			if want := "#!/bin/sh\nexec '/opt/multica' wait-guard -- " + name + " \"$@\"\n"; shims[name] != want {
+				t.Errorf("%s: %s shim = %q, want %q", goos, name, shims[name], want)
+			}
+		}
+		if _, ok := shims["gh.cmd"]; ok != (goos == "windows") {
+			t.Errorf("%s: gh.cmd present = %v", goos, ok)
+		}
+	}
+}

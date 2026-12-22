@@ -217,6 +217,17 @@ multica issue timeline MUL-123 --since 2026-08-19T00:00:00Z
 
 `--activity-only` omite comentários e mantém todos os registros de atividade; `--action` retorna apenas as ações informadas, pode ser repetida e implica `--activity-only`. O servidor limita quão longe no histórico ele lê; quando o resultado é truncado, um aviso vai para stderr, e durações não devem ser inferidas a partir dele.
 
+### Esperas paradas
+
+`issue stranded` lista as issues paradas em um status de espera (`blocked`, `pilot_accept` ou `merged` por padrão) que nada vai acordar: nenhum bloqueador aberto, nenhum wakeup que ainda possa disparar, nenhuma execução pendente e nenhuma atividade na janela de inatividade (6 horas por padrão). O comando só lê, então um agendador ou um resumo diário pode chamá-lo sem iniciar uma execução:
+
+```bash
+multica issue stranded
+multica issue stranded --idle 24h --status blocked --output json
+```
+
+`--status` aceita outras chaves de status, e `--idle` aceita uma duração como `24h`.
+
 ### Lendo tópicos longos de comentários
 
 Em uma tarefa com muitos comentários, ler um por um consome muitos tokens de um agente. Examine os tópicos primeiro e abra apenas o necessário:

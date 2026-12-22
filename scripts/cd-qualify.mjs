@@ -20,7 +20,7 @@ const absent = (ref, err = "") => new RegExp(`^(ERROR: )?${ref.replace(/[.*+?^${
 const list = (v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-class GateError extends Error {}
+export class GateError extends Error {}
 const fail = (errors) => { if (errors.length) throw new GateError(errors.join("\n")); };
 
 // Decides which commit to qualify: the pushed commit of protected main, or by manual run

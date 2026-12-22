@@ -217,6 +217,17 @@ multica issue timeline MUL-123 --since 2026-08-19T00:00:00Z
 
 `--activity-only` 去掉评论，保留全部活动记录；`--action` 只返回指定的动作，可重复，并隐含 `--activity-only`。服务器读取的历史有上限，被截断时 stderr 会打印警告，这时不要据此推算停留时长。
 
+### 被搁置的等待
+
+`issue stranded` 列出停在等待状态（默认为 `blocked`、`pilot_accept` 或 `merged`）且不会被任何东西唤醒的 issue：没有未完成的阻塞项、没有仍可触发的唤醒、没有待处理的运行，且在空闲时间窗（默认 6 小时）内没有任何活动。它只读取，因此调度器或每日摘要可以调用它而不启动运行：
+
+```bash
+multica issue stranded
+multica issue stranded --idle 24h --status blocked --output json
+```
+
+`--status` 可指定其他状态键，`--idle` 可指定如 `24h` 的时长。
+
 ### 读长评论线程
 
 评论多的任务，智能体逐条读取很费 token。先扫一遍线程，再展开需要的那一个：

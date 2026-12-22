@@ -1038,6 +1038,8 @@
       "agent_fallback_message": "Agent couldn't produce a valid reply",
       "codex_resume_oversized": "Session too large to resume",
       "idle_watchdog": "Agent stopped after inactivity",
+      "stalled_tool": "Agent stopped: a tool call was silent too long",
+      "polling_timeout": "Agent stopped: a tool call kept polling instead of using a wakeup",
       "local_directory_error": "Local directory error",
       "local_directory_missing": "Project's local folder no longer exists",
       "cancelled": "Cancelled by the system",
