@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -18,15 +19,18 @@ import (
 func (f admitFixture) slowInsertTrigger(t *testing.T, issueID, agentID string) {
 	t.Helper()
 	name := "rc329_slow_" + strings.ReplaceAll(agentID, "-", "")[:16]
-	f.exec(t, fmt.Sprintf(`CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $f$
+	ctx := context.Background()
+	if err := testutil.ExecDDL(ctx, f.pool, fmt.Sprintf(`
+		CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $f$
 		BEGIN
 			IF NEW.issue_id = '%[2]s' AND NEW.agent_id = '%[3]s' THEN PERFORM pg_sleep(0.6); END IF;
 			RETURN NEW;
-		END $f$`, name, issueID, agentID))
-	f.exec(t, fmt.Sprintf(`CREATE TRIGGER %[1]s BEFORE INSERT ON agent_task_queue FOR EACH ROW EXECUTE FUNCTION %[1]s()`, name))
+		END $f$;
+		CREATE TRIGGER %[1]s BEFORE INSERT ON agent_task_queue FOR EACH ROW EXECUTE FUNCTION %[1]s()`, name, issueID, agentID)); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		f.pool.Exec(context.Background(), fmt.Sprintf(`DROP TRIGGER IF EXISTS %[1]s ON agent_task_queue`, name))
-		f.pool.Exec(context.Background(), fmt.Sprintf(`DROP FUNCTION IF EXISTS %[1]s()`, name))
+		testutil.ExecDDL(context.Background(), f.pool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %[1]s ON agent_task_queue; DROP FUNCTION IF EXISTS %[1]s()`, name))
 	})
 }
 
