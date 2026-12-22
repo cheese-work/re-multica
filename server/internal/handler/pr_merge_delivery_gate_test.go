@@ -196,8 +196,8 @@ func TestIssueWriteReportsBlockedHandoff(t *testing.T) {
 
 	var resp IssueResponse
 	updateIssueForTest(t, issue.ID, map[string]any{"status": "in_review"}).Want(http.StatusOK).JSON(&resp)
-	if resp.RunOutcome == nil || resp.RunOutcome.ReasonCode != ReasonBlockedByIssues || resp.RunOutcome.Status != DispatchDeferred {
-		t.Fatalf("run_outcome = %+v, want deferred for %s", resp.RunOutcome, ReasonBlockedByIssues)
+	if resp.RunOutcome == nil || resp.RunOutcome.ReasonCode != ReasonOpenBlockers || resp.RunOutcome.Status != DispatchDeferred {
+		t.Fatalf("run_outcome = %+v, want deferred for %s", resp.RunOutcome, ReasonOpenBlockers)
 	}
 }
 
