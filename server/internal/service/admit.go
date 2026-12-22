@@ -15,34 +15,41 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
-// Run admission (RC-329) is one gate in front of the issue run queue, beside
-// the Triage door. A workspace opts in with a settings.dispatch object, and
-// each limit in it is off until set. A person who names an agent (@mention,
-// or "wake now") is never refused: that cost is one the person chose.
+// Run admission (RC-329) is one gate in front of the run queue, beside the
+// Triage door. A workspace opts in with a settings.dispatch object. A person
+// who names an agent (@mention, or "wake now") is never refused.
 
 // DispatchPolicy is a workspace's settings.dispatch object.
 type DispatchPolicy struct {
 	Paused       bool       `json:"paused"`
 	PausedReason string     `json:"paused_reason,omitempty"`
 	PausedUntil  *time.Time `json:"paused_until,omitempty"`
-	RunCap7d     int        `json:"run_cap_7d,omitempty"`
-	WIPCap       int        `json:"wip_cap,omitempty"`
+	RunCap7d     int        `json:"run_cap_7d,omitempty"` // 0: off
+	WIPCap       *int       `json:"wip_cap,omitempty"`    // unset: 3, 0: off
+}
+
+func (p DispatchPolicy) wipCap() int {
+	if p.WIPCap == nil {
+		return 3
+	}
+	return *p.WIPCap
 }
 
 // AdmitFacts is everything Admit decides on.
 type AdmitFacts struct {
-	Policy            *DispatchPolicy // nil: the workspace is not gated
-	Now               time.Time
-	HumanMention      bool // a person named the agent
-	HumanAction       bool // a person's own action caused the run
-	ClockWakeup       bool // an issue wakeup fired by time alone
-	InputSinceLastRun bool // the issue or a comment changed after the agent's last completed run
-	HeadAnswered      bool // the agent completed a run on the current pull request head
-	Runs7d            int  // runs created on the issue in the last 7 days
-	Unstarted         bool
-	OwnerStarted      int // other started issues the agent holds
+	Policy         *DispatchPolicy // nil: the workspace is not gated
+	Now            time.Time
+	HumanMention   bool // a person named the agent
+	ReviewRequest  bool // another agent named the agent
+	ClockWakeup    bool // an issue wakeup fired by time alone
+	InputUnchanged bool // the input fingerprint equals the agent's last completed run's
+	HeadAnswered   bool // the agent already answered the current pull request head
+	Runs7d         int  // runs created on the issue in the last 7 days
+	Unstarted      bool
+	OwnerStarted   int // other started issues the agent holds
 }
 
 // Admit returns "" when the run may be queued, else why it is declined.
@@ -53,13 +60,13 @@ func Admit(f AdmitFacts) dispatch.ReasonCode {
 		return ""
 	case p.Paused && (p.PausedUntil == nil || f.Now.Before(*p.PausedUntil)):
 		return dispatch.ReasonDispatchPaused
-	case f.ClockWakeup && !f.InputSinceLastRun:
+	case f.ClockWakeup && f.InputUnchanged:
 		return dispatch.ReasonUnchanged
-	case f.HeadAnswered && !f.HumanAction:
+	case f.ReviewRequest && f.HeadAnswered:
 		return dispatch.ReasonHeadAnswered
 	case p.RunCap7d > 0 && f.Runs7d >= p.RunCap7d:
 		return dispatch.ReasonRunCap
-	case p.WIPCap > 0 && f.Unstarted && f.OwnerStarted >= p.WIPCap:
+	case p.wipCap() > 0 && f.Unstarted && f.OwnerStarted >= p.wipCap():
 		return dispatch.ReasonWIPFull
 	}
 	return ""
@@ -76,14 +83,19 @@ func ParseDispatchPolicy(settings []byte) (*DispatchPolicy, error) {
 			return nil, fmt.Errorf("settings.dispatch: %w", err)
 		}
 	}
-	if p := s.Dispatch; p != nil && (p.RunCap7d < 0 || p.WIPCap < 0) {
+	if p := s.Dispatch; p != nil && (p.RunCap7d < 0 || p.wipCap() < 0) {
 		return nil, errors.New("settings.dispatch: caps must not be negative")
 	}
 	return s.Dispatch, nil
 }
 
 // RunNotAdmittedError is returned by an enqueue that run admission declined.
-type RunNotAdmittedError struct{ Reason dispatch.ReasonCode }
+// Blocked is the issue a run cap moved to Blocked, for the caller to publish.
+type RunNotAdmittedError struct {
+	Reason            dispatch.ReasonCode
+	Blocked           *db.Issue
+	BlockedFromStatus string
+}
 
 func (e *RunNotAdmittedError) Error() string { return "run not admitted: " + string(e.Reason) }
 
@@ -97,56 +109,135 @@ func AdmissionReason(err error) (dispatch.ReasonCode, bool) {
 }
 
 type admitRequest struct {
-	IssueID, AgentID                       pgtype.UUID
-	HeadSHA                                string
-	HumanMention, HumanAction, ClockWakeup bool
+	IssueID, AgentID pgtype.UUID
+	HeadSHA          string
+	Instruction      string // a wakeup's instruction, part of its input
+	HumanMention     bool
+	ReviewRequest    bool
+	ClockWakeup      bool
 }
 
-// admitIssueRun applies Admit to one issue run. q is the caller's handle, so a
-// transaction reads its own writes. As at the Triage door, a read error
-// refuses: a run that cannot be shown to be allowed must not start.
-func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) error {
-	row, err := q.GetRunAdmissionFacts(ctx, db.GetRunAdmissionFactsParams{IssueID: req.IssueID, AgentID: req.AgentID, HeadSha: req.HeadSHA})
-	if errors.Is(err, pgx.ErrNoRows) { // no issue, or an issue-less run
-		return nil
+// admitIssueRun applies Admit to one issue run inside the caller's insert
+// transaction q. In a gated workspace it first takes the issue and agent
+// admission locks, so the check and the insert are serialized. A run cap moves
+// the issue to Blocked in the same transaction. It returns the run's input
+// fingerprint for the task context. A read error refuses, as at the Triage door.
+func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string, error) {
+	params := db.GetRunAdmissionFactsParams{IssueID: req.IssueID, AgentID: req.AgentID, HeadSha: req.HeadSHA, Instruction: req.Instruction}
+	row, err := q.GetRunAdmissionFacts(ctx, params)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
+		return "", nil
+	}
+	if err == nil {
+		if err = q.LockRunAdmission(ctx, db.LockRunAdmissionParams{IssueID: req.IssueID, AgentID: req.AgentID}); err == nil {
+			row, err = q.GetRunAdmissionFacts(ctx, params)
+		}
 	}
 	policy, perr := ParseDispatchPolicy(row.Settings)
 	if err = errors.Join(err, perr); err != nil {
-		return fmt.Errorf("run admission: %w", err)
+		return "", fmt.Errorf("run admission: %w", err)
 	}
 	reason := Admit(AdmitFacts{
 		Policy: policy, Now: time.Now(),
-		HumanMention: req.HumanMention, HumanAction: req.HumanAction, ClockWakeup: req.ClockWakeup,
-		InputSinceLastRun: !row.LastCompletedAt.Valid || (row.LastInputAt.Valid && row.LastInputAt.Time.After(row.LastCompletedAt.Time)),
-		HeadAnswered:      row.HeadAnswered, Runs7d: int(row.Runs7d),
+		HumanMention: req.HumanMention, ReviewRequest: req.ReviewRequest, ClockWakeup: req.ClockWakeup,
+		InputUnchanged: row.LastFingerprint != "" && row.LastFingerprint == row.InputFingerprint,
+		HeadAnswered:   row.HeadAnswered, Runs7d: int(row.Runs7d),
 		Unstarted: row.StatusCategory == issuestatus.CategoryUnstarted, OwnerStarted: int(row.OwnerStarted),
 	})
 	if reason == "" {
-		return nil
+		return row.InputFingerprint, nil
 	}
 	obsmetrics.RunAdmissionDeclined.WithLabelValues(string(reason)).Inc()
 	slog.Info("run not admitted", "issue_id", util.UUIDToString(req.IssueID), "agent_id", util.UUIDToString(req.AgentID), "reason", reason)
-	return &RunNotAdmittedError{Reason: reason}
+	declined := &RunNotAdmittedError{Reason: reason}
+	if reason == dispatch.ReasonRunCap && row.StatusCategory != issuestatus.CategoryDone && row.StatusCategory != issuestatus.CategoryClosed {
+		if err := blockOnRunCap(ctx, q, req.IssueID, declined); err != nil {
+			return "", err
+		}
+	}
+	return "", declined
 }
 
-// admitTaskRun is admitIssueRun for TaskService enqueues. An issue that hits
-// the run cap moves to Blocked, so it stops drawing runs until a person acts.
-func (s *TaskService) admitTaskRun(ctx context.Context, issue db.Issue, req admitRequest) error {
-	err := admitIssueRun(ctx, s.Queries, req)
-	if reason, _ := AdmissionReason(err); reason != dispatch.ReasonRunCap || issue.Status == issuestatus.Blocked {
+// requestedByAgent reports whether an agent asked for a "wake now" receipt.
+func requestedByAgent(payload []byte) bool {
+	var p struct {
+		Agent string `json:"requested_by_agent"`
+	}
+	return json.Unmarshal(payload, &p) == nil && p.Agent != ""
+}
+
+// admitInsert applies admission inside an insert transaction q. A decline is
+// kept in *declined and reported as false with a nil error, so the caller
+// commits without a row and keeps a run cap's Blocked move.
+func admitInsert(ctx context.Context, q *db.Queries, req admitRequest, declined *error) (bool, error) {
+	_, err := admitIssueRun(ctx, q, req)
+	if _, ok := AdmissionReason(err); ok {
+		*declined = err
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// admitAlone admits a run whose insert has its own transaction (workflow
+// handoffs, which their handoff lock already serializes).
+func (s *TaskService) admitAlone(ctx context.Context, req admitRequest) error {
+	var declined error
+	if err := s.runInTx(ctx, func(q *db.Queries) error { _, err := admitInsert(ctx, q, req, &declined); return err }); err != nil {
 		return err
 	}
-	updated, uerr := s.Queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: issue.ID, Status: issuestatus.Blocked, WorkspaceID: issue.WorkspaceID})
-	if uerr != nil {
-		slog.Warn("run cap: move issue to blocked failed", "issue_id", util.UUIDToString(issue.ID), "error", uerr)
+	s.publishAdmission(ctx, declined)
+	return declined
+}
+
+// blockOnRunCap moves the issue to Blocked and records why, as a typed
+// status_changed activity.
+func blockOnRunCap(ctx context.Context, q *db.Queries, issueID pgtype.UUID, declined *RunNotAdmittedError) error {
+	issue, err := q.GetIssue(ctx, issueID)
+	if err != nil || issue.Status == issuestatus.Blocked {
 		return err
 	}
-	s.broadcastIssueUpdated(ctx, updated, issue.Status)
-	return err
+	updated, err := q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: issue.ID, Status: issuestatus.Blocked, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
+		return err
+	}
+	details, _ := json.Marshal(map[string]any{"from": issue.Status, "to": issuestatus.Blocked, "source": "run_admission", "reason": declined.Reason})
+	if _, err = q.CreateActivity(ctx, db.CreateActivityParams{ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+		ActorType: util.StrToText("system"), Action: "status_changed", Details: details}); err != nil {
+		return err
+	}
+	declined.Blocked, declined.BlockedFromStatus = &updated, issue.Status
+	return nil
+}
+
+// publishAdmission publishes a run-cap status change after its transaction
+// committed.
+func (s *TaskService) publishAdmission(ctx context.Context, err error) {
+	var na *RunNotAdmittedError
+	if errors.As(err, &na) && na.Blocked != nil {
+		s.broadcastIssueUpdated(ctx, *na.Blocked, na.BlockedFromStatus)
+	}
+}
+
+// admitWorkspaceRun refuses an issue-less derived run while the workspace is
+// paused.
+func admitWorkspaceRun(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID) error {
+	ws, err := q.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return fmt.Errorf("run admission: %w", err)
+	}
+	policy, err := ParseDispatchPolicy(ws.Settings)
+	if err != nil {
+		return fmt.Errorf("run admission: %w", err)
+	}
+	if reason := Admit(AdmitFacts{Policy: policy, Now: time.Now()}); reason != "" {
+		obsmetrics.RunAdmissionDeclined.WithLabelValues(string(reason)).Inc()
+		return &RunNotAdmittedError{Reason: reason}
+	}
+	return nil
 }
 
 // PullNextTodo frees a WIP slot: when an agent's issue closes, the agent's
-// oldest todo issue without a live run is enqueued, still through admission.
+// oldest todo issue without a pending run is enqueued, still through admission.
 func (s *TaskService) PullNextTodo(ctx context.Context, closedIssueID pgtype.UUID) {
 	closed, err := s.Queries.GetIssue(ctx, closedIssueID)
 	if err != nil || closed.AssigneeType.String != "agent" {

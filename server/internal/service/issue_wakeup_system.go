@@ -756,7 +756,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
 	}
-	admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID})
+	_, admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID})
 	if reason, declined := AdmissionReason(admitErr); declined {
 		facts["outcome"], facts["reason"] = "none", string(reason)
 		if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
@@ -765,7 +765,10 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 		if err = note(wakeupActivityTriggered, facts); err != nil {
 			return err
 		}
-		return commit()
+		if err = commit(); err == nil {
+			s.Tasks.publishAdmission(ctx, admitErr)
+		}
+		return err
 	} else if admitErr != nil {
 		return admitErr
 	}

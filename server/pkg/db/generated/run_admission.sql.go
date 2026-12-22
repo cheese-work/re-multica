@@ -15,7 +15,9 @@ const getNextTodoIssueForAgent = `-- name: GetNextTodoIssueForAgent :one
 SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision FROM issue i JOIN workspace w ON w.id = i.workspace_id
 WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND i.assignee_id = $2
   AND i.status = 'todo' AND jsonb_typeof(w.settings->'dispatch') = 'object'
-  AND NOT EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = i.id AND q.status IN ('queued', 'dispatched', 'running'))
+  AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 3) > 0
+  AND NOT EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = i.id
+      AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))
 ORDER BY i.created_at, i.id LIMIT 1
 `
 
@@ -24,7 +26,7 @@ type GetNextTodoIssueForAgentParams struct {
 	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
-// The agent's oldest todo issue with no live run in a gated workspace (RC-329).
+// The agent's oldest todo issue with no pending run, when its workspace has a WIP cap (RC-329).
 func (q *Queries) GetNextTodoIssueForAgent(ctx context.Context, arg GetNextTodoIssueForAgentParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, getNextTodoIssueForAgent, arg.WorkspaceID, arg.AgentID)
 	var i Issue
@@ -67,57 +69,86 @@ func (q *Queries) GetNextTodoIssueForAgent(ctx context.Context, arg GetNextTodoI
 
 const getRunAdmissionFacts = `-- name: GetRunAdmissionFacts :one
 WITH t AS (
-    SELECT i.id, i.workspace_id, i.status, i.updated_at, w.settings,
-           jsonb_typeof(w.settings->'dispatch') = 'object' AS gated
-    FROM issue i JOIN workspace w ON w.id = i.workspace_id WHERE i.id = $3
+    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, w.settings, COALESCE(jsonb_typeof(w.settings->'dispatch') = 'object', false) AS gated
+    FROM issue i JOIN workspace w ON w.id = i.workspace_id WHERE i.id = $4
+), last_run AS (
+    SELECT q.context FROM agent_task_queue q, t
+    WHERE t.gated AND q.issue_id = t.id AND q.agent_id = $2 AND q.status = 'completed'
+    ORDER BY q.completed_at DESC LIMIT 1
 )
-SELECT t.settings,
+SELECT t.settings, t.gated::boolean AS gated,
     COALESCE(st.category, CASE WHEN t.status IN ('backlog', 'todo') THEN 'unstarted' END, '')::text AS status_category,
     (CASE WHEN t.gated THEN (SELECT count(*) FROM agent_task_queue q
         WHERE q.issue_id = t.id AND q.created_at > now() - interval '7 days') ELSE 0 END)::int AS runs_7d,
-    (CASE WHEN t.gated THEN (SELECT max(q.completed_at) FROM agent_task_queue q
-        WHERE q.issue_id = t.id AND q.agent_id = $1 AND q.status = 'completed') END)::timestamptz AS last_completed_at,
-    (CASE WHEN t.gated THEN GREATEST(t.updated_at,
-        (SELECT max(c.updated_at) FROM comment c WHERE c.issue_id = t.id)) END)::timestamptz AS last_input_at,
-    (t.gated AND $2::text <> '' AND EXISTS (SELECT 1 FROM agent_task_queue q
-        WHERE q.issue_id = t.id AND q.agent_id = $1 AND q.status = 'completed'
-          AND q.context->>'head_sha' = $2::text))::boolean AS head_answered,
+    -- What a run reads: the issue, other actors' comments and the trigger's instruction.
+    (CASE WHEN t.gated THEN md5(concat_ws(E'\x1f', t.title, t.description, t.status, t.priority, t.assignee_type, t.assignee_id,
+        $1::text, (SELECT string_agg(c.id::text || '@' || c.updated_at::text, ',' ORDER BY c.id) FROM comment c
+        WHERE c.issue_id = t.id AND NOT (c.author_type = 'agent' AND c.author_id = $2)))) ELSE '' END)::text AS input_fingerprint,
+    COALESCE((SELECT context->>'input_fingerprint' FROM last_run), '')::text AS last_fingerprint,
+    -- Answered: a completed run of this agent on the head that posted a comment.
+    (t.gated AND $3::text <> '' AND EXISTS (SELECT 1 FROM agent_task_queue q JOIN comment c ON c.source_task_id = q.id
+        WHERE q.issue_id = t.id AND q.agent_id = $2 AND q.status = 'completed'
+          AND q.context->>'head_sha' = $3::text))::boolean AS head_answered,
     (CASE WHEN t.gated THEN (SELECT count(*) FROM issue o
         LEFT JOIN issue_status os ON os.workspace_id = o.workspace_id AND os.key = o.status
-        WHERE o.workspace_id = t.workspace_id AND o.assignee_type = 'agent' AND o.assignee_id = $1 AND o.id <> t.id
+        WHERE o.workspace_id = t.workspace_id AND o.assignee_type = 'agent' AND o.assignee_id = $2 AND o.id <> t.id
           AND COALESCE(os.category, CASE WHEN o.status IN ('in_progress', 'in_review', 'blocked') THEN 'started' END) = 'started'
     ) ELSE 0 END)::int AS owner_started
 FROM t LEFT JOIN issue_status st ON st.workspace_id = t.workspace_id AND st.key = t.status
 `
 
 type GetRunAdmissionFactsParams struct {
-	AgentID pgtype.UUID `json:"agent_id"`
-	HeadSha string      `json:"head_sha"`
-	IssueID pgtype.UUID `json:"issue_id"`
+	Instruction string      `json:"instruction"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	HeadSha     string      `json:"head_sha"`
+	IssueID     pgtype.UUID `json:"issue_id"`
 }
 
 type GetRunAdmissionFactsRow struct {
-	Settings        []byte             `json:"settings"`
-	StatusCategory  string             `json:"status_category"`
-	Runs7d          int32              `json:"runs_7d"`
-	LastCompletedAt pgtype.Timestamptz `json:"last_completed_at"`
-	LastInputAt     pgtype.Timestamptz `json:"last_input_at"`
-	HeadAnswered    bool               `json:"head_answered"`
-	OwnerStarted    int32              `json:"owner_started"`
+	Settings         []byte `json:"settings"`
+	Gated            bool   `json:"gated"`
+	StatusCategory   string `json:"status_category"`
+	Runs7d           int32  `json:"runs_7d"`
+	InputFingerprint string `json:"input_fingerprint"`
+	LastFingerprint  string `json:"last_fingerprint"`
+	HeadAnswered     bool   `json:"head_answered"`
+	OwnerStarted     int32  `json:"owner_started"`
 }
 
 // Run admission inputs (RC-329). Counts run only for a gated workspace.
 func (q *Queries) GetRunAdmissionFacts(ctx context.Context, arg GetRunAdmissionFactsParams) (GetRunAdmissionFactsRow, error) {
-	row := q.db.QueryRow(ctx, getRunAdmissionFacts, arg.AgentID, arg.HeadSha, arg.IssueID)
+	row := q.db.QueryRow(ctx, getRunAdmissionFacts,
+		arg.Instruction,
+		arg.AgentID,
+		arg.HeadSha,
+		arg.IssueID,
+	)
 	var i GetRunAdmissionFactsRow
 	err := row.Scan(
 		&i.Settings,
+		&i.Gated,
 		&i.StatusCategory,
 		&i.Runs7d,
-		&i.LastCompletedAt,
-		&i.LastInputAt,
+		&i.InputFingerprint,
+		&i.LastFingerprint,
 		&i.HeadAnswered,
 		&i.OwnerStarted,
 	)
 	return i, err
+}
+
+const lockRunAdmission = `-- name: LockRunAdmission :exec
+SELECT pg_advisory_xact_lock(hashtextextended('run-admission:issue:' || $1::uuid::text, 0)),
+       pg_advisory_xact_lock(hashtextextended('run-admission:agent:' || $2::uuid::text, 0))
+`
+
+type LockRunAdmissionParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+}
+
+// Serializes admission and insert per issue (run cap), then per agent (WIP).
+func (q *Queries) LockRunAdmission(ctx context.Context, arg LockRunAdmissionParams) error {
+	_, err := q.db.Exec(ctx, lockRunAdmission, arg.IssueID, arg.AgentID)
+	return err
 }

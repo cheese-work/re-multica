@@ -1522,9 +1522,8 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
 	}
 	originatorUserID := attr.UserID
-	if err := s.admitTaskRun(ctx, issue, admitRequest{IssueID: issue.ID, AgentID: issue.AssigneeID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, HumanAction: attr.HumanAction}); err != nil {
-		return db.AgentTaskQueue{}, err
-	}
+	admit := admitRequest{IssueID: issue.ID, AgentID: issue.AssigneeID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction}
+	var declined error
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
@@ -1559,6 +1558,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		HeadSha: headSha,
 	}
 	if workflowHandoff {
+		if err := s.admitAlone(ctx, admit); err != nil {
+			return db.AgentTaskQueue{}, err
+		}
 		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams)
 		if err != nil {
 			if errors.Is(err, ErrDuplicatePendingTask) {
@@ -1587,6 +1589,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+			if ok, err := admitInsert(ctx, q, admit, &declined); !ok {
+				return err
+			}
 			createParams.HeadSha = head
 			var writeErr error
 			if task, writeErr = q.CreateAgentTask(ctx, createParams); writeErr != nil {
@@ -1596,6 +1601,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		})
 	} else {
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
+			if ok, err := admitInsert(ctx, q, admit, &declined); !ok {
+				return db.AgentTaskQueue{}, err
+			}
 			if fireAt.Valid {
 				return q.CreateDeferredChannelIssueTask(ctx, db.CreateDeferredChannelIssueTaskParams{
 					ID:                   dbid.NewV7(),
@@ -1626,6 +1634,10 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 			}
 			return q.CreateAgentTask(ctx, createParams)
 		})
+	}
+	if err == nil && declined != nil {
+		s.publishAdmission(ctx, declined)
+		return db.AgentTaskQueue{}, declined
 	}
 	if err != nil {
 		// A concurrent enqueue for the same (issue, agent) won the race and the
@@ -1761,9 +1773,8 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
 	}
 	originatorUserID := attr.UserID
-	if err := s.admitTaskRun(ctx, issue, admitRequest{IssueID: issue.ID, AgentID: agentID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, HumanAction: attr.HumanAction}); err != nil {
-		return db.AgentTaskQueue{}, err
-	}
+	admit := admitRequest{IssueID: issue.ID, AgentID: agentID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, ReviewRequest: origin == OriginNamed && !attr.HumanAction}
+	var declined error
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, err
@@ -1802,6 +1813,9 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+			if ok, err := admitInsert(ctx, q, admit, &declined); !ok {
+				return err
+			}
 			params.HeadSha = head
 			var writeErr error
 			if task, writeErr = q.CreateAgentTask(ctx, params); writeErr != nil {
@@ -1810,11 +1824,23 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 			return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)
 		})
 	} else if workflowHandoff {
-		task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params)
+		if err = s.admitAlone(ctx, admit); err == nil {
+			task, err = s.createWorkflowSquadHandoffTask(ctx, issue, params)
+		}
 	} else {
 		task, err = s.createIssueTaskWithBlockerRelease(ctx, origin, func(q *db.Queries) (db.AgentTaskQueue, error) {
+			if ok, err := admitInsert(ctx, q, admit, &declined); !ok {
+				return db.AgentTaskQueue{}, err
+			}
 			return q.CreateAgentTask(ctx, params)
 		})
+	}
+	if err == nil && declined != nil {
+		s.publishAdmission(ctx, declined)
+		return db.AgentTaskQueue{}, declined
+	}
+	if _, ok := AdmissionReason(err); ok {
+		return db.AgentTaskQueue{}, err
 	}
 	if err != nil {
 		// A concurrent enqueue for the same (issue, agent) won the race and the
@@ -6060,6 +6086,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	var task db.AgentTaskQueue
 	var retried *db.AgentTaskQueue
 	var chatSupplements ChatSupplementSettlement
+	var retryDeclined error // a run cap Blocked move, published after commit
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
@@ -6238,7 +6265,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		if createRetry {
 			gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived)
 			if gerr == nil {
-				gerr = admitIssueRun(ctx, qtx, admitRequest{IssueID: t.IssueID, AgentID: t.AgentID})
+				if _, gerr = admitIssueRun(ctx, qtx, admitRequest{IssueID: t.IssueID, AgentID: t.AgentID}); gerr != nil {
+					retryDeclined = gerr
+				}
 			}
 			if gerr != nil {
 				slog.Info("fail task auto-retry skipped: issue does not run",
@@ -6387,6 +6416,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	slog.Warn("task failed", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID), "error", errMsg, "failure_reason", failureReason)
 	s.captureTaskFailed(ctx, task)
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
+	s.publishAdmission(ctx, retryDeclined)
 
 	// The auto-retry child (if any) was created inside the transaction above so
 	// no newer chat task could jump ahead of it. Surface it now: broadcast
@@ -6811,11 +6841,16 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 		return nil, err
 	}
-	if err := admitIssueRun(ctx, qtx, admitRequest{IssueID: parent.IssueID, AgentID: parent.AgentID}); err != nil {
-		if _, declined := AdmissionReason(err); declined {
-			return nil, nil
+	if _, err := admitIssueRun(ctx, qtx, admitRequest{IssueID: parent.IssueID, AgentID: parent.AgentID}); err != nil {
+		if _, declined := AdmissionReason(err); !declined {
+			return nil, err
 		}
-		return nil, err
+		// Commit so a run cap's Blocked move is kept.
+		if cerr := tx.Commit(ctx); cerr != nil {
+			return nil, fmt.Errorf("task auto-retry: commit admission: %w", cerr)
+		}
+		s.publishAdmission(ctx, err)
+		return nil, nil
 	}
 	var child db.AgentTaskQueue
 	_, err = qtx.LockAgentForTaskEnqueue(ctx, parent.AgentID)
@@ -8071,6 +8106,9 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// The recovery run continues the coordinator's run, so it keeps that
 		// run's squad usage attribution.
 		usageSquadID := s.resolveInheritedSquadID(ctx, target.issue, target.agent.ID, squadID, target.source.ID)
+		if err := s.admitAlone(ctx, admitRequest{IssueID: target.issue.ID, AgentID: target.agent.ID}); err != nil {
+			return delegatedFailureRecoveryCovered, err
+		}
 		task, err := s.Queries.CreateAgentTask(ctx, db.CreateAgentTaskParams{
 			ID:                   dbid.NewV7(),
 			AgentID:              target.agent.ID,

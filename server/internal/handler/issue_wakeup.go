@@ -448,8 +448,12 @@ func (h *Handler) TriggerIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var requestingAgent pgtype.UUID
+	if actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID)); actorType == "agent" {
+		requestingAgent = parseUUID(actorID)
+	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
-	if err := svc.Trigger(r.Context(), issue.ID, id, member); err != nil {
+	if err := svc.Trigger(r.Context(), issue.ID, id, member, requestingAgent); err != nil {
 		wakeupError(w, err)
 		return
 	}

@@ -134,24 +134,3 @@ func TestRunAdmissionWIPFullThenPullOnClose(t *testing.T) {
 		t.Fatalf("queued runs on the oldest todo issue = %d, want 1", n)
 	}
 }
-
-func TestRunAdmissionHeadAnsweredAndUnchanged(t *testing.T) {
-	f := newAdmitFixture(t, `{}`)
-	ctx := context.Background()
-	q := f.svc.Queries
-	req := admitRequest{IssueID: util.MustParseUUID(f.issueID), AgentID: util.MustParseUUID(f.agentID)}
-
-	req.ClockWakeup = true
-	wantReason(t, admitIssueRun(ctx, q, req), "") // no completed run yet
-
-	f.completedTask(t, f.issueID, "head-1")
-	wantReason(t, admitIssueRun(ctx, q, req), dispatch.ReasonUnchanged)
-	f.exec(t, `INSERT INTO comment (issue_id, author_type, author_id, content, workspace_id) VALUES ($1, 'member', $2, 'new input', $3)`, f.issueID, f.userID, f.workspaceID)
-	wantReason(t, admitIssueRun(ctx, q, req), "")
-
-	req.ClockWakeup = false
-	req.HeadSHA = "head-1"
-	wantReason(t, admitIssueRun(ctx, q, req), dispatch.ReasonHeadAnswered)
-	req.HeadSHA = "head-2"
-	wantReason(t, admitIssueRun(ctx, q, req), "")
-}

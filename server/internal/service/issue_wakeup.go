@@ -1294,10 +1294,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		return commit()
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
-	manual, clock := true, true
+	manual, clock, fingerprint := true, true, ""
 	for _, r := range receipts {
 		ids = append(ids, r.ID)
-		manual = manual && r.EventType == wakeupManualEventType
+		// "Wake now" is a person's request only when no agent asked for it.
+		manual = manual && r.EventType == wakeupManualEventType && !requestedByAgent(r.Payload)
 		clock = clock && (r.EventType == "time.due" || r.EventType == wakeupTimeoutEventType)
 	}
 	if w.Mode == "once" {
@@ -1315,8 +1316,9 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		// Run admission (RC-329) settles a declined firing the same way as an
 		// acknowledged one: its inputs are consumed and no run starts.
 		var reason dispatch.ReasonCode
+		var admitErr error
 		if !self {
-			admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, HumanMention: manual, ClockWakeup: clock})
+			fingerprint, admitErr = admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, Instruction: w.Instruction, HumanMention: manual, ClockWakeup: clock})
 			var declined bool
 			if reason, declined = AdmissionReason(admitErr); admitErr != nil && !declined {
 				return admitErr
@@ -1349,7 +1351,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if err = note(wakeupActivityTriggered, details); err != nil {
 				return err
 			}
-			return commit()
+			if err = commit(); err == nil {
+				s.Tasks.publishAdmission(ctx, admitErr)
+			}
+			return err
 		}
 		waiting, err := hasWaitingRun(ctx, q, issue.ID, w.AgentID, w.CreatedBy)
 		if err != nil {
@@ -1435,7 +1440,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				}
 			}
 		}
-		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain})
+		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain}
+		if fingerprint != "" {
+			wakeupContext["input_fingerprint"] = fingerprint // compared by the next clock firing (RC-329)
+		}
+		contextJSON, _ := json.Marshal(wakeupContext)
 		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: agent.RuntimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: leaderSquadID.Valid, Valid: true}, SquadID: leaderSquadID, UsageSquadID: usageSquadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 	}
 	if err != nil {
