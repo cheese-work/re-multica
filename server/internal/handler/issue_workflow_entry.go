@@ -41,9 +41,8 @@ type workflowHandoff struct {
 	project db.Project
 }
 
-// applyIssueWorkflow applies the workflow rules below, then runs the shared
-// transition check (RC-343) on the status the write would land on. It writes
-// nothing, so a refusal leaves the issue, its assignee and its runs as they are.
+// applyIssueWorkflow applies the workflow rules, then the shared transition
+// check (RC-343) on the status the write would land on. It writes nothing.
 func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
 	hand, err := h.applyIssueWorkflowRules(ctx, prev, params, statusExplicit, assigneeTouched, enterOnMove, run)
 	if err == nil && params.Status.Valid {
@@ -480,22 +479,19 @@ func (h *Handler) stepHandlerName(ctx context.Context, issue db.Issue, project d
 	return name
 }
 
-// writeTransitionGateError answers a transition gate refusal with 422, its
-// code and the fix hint (RC-343).
+// writeTransitionGateError answers a transition gate refusal with 422 (RC-343).
 func writeTransitionGateError(w http.ResponseWriter, err error) bool {
-	var refused *transitiongate.Rejection
-	if !errors.As(err, &refused) {
+	var r *transitiongate.Rejection
+	if !errors.As(err, &r) {
 		return false
 	}
-	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-		"error": refused.Error(), "code": refused.Code, "target_status": refused.Status,
-		"pull_request": refused.PullRequest, "hint": refused.Hint,
-	})
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": r.Error(), "code": r.Code,
+		"target_status": r.Status, "pull_request": r.PullRequest, "hint": r.Hint})
 	return true
 }
 
-// withDecisionKind validates a request's declared decision_kind and carries it
-// to the transition check. It answers 400 and returns nil for an unknown kind.
+// withDecisionKind validates a declared decision_kind and carries it to the
+// transition check. It answers 400 and returns nil for an unknown kind.
 func withDecisionKind(w http.ResponseWriter, r *http.Request, raw string) *http.Request {
 	kind, err := transitiongate.ParseDecisionKind(raw)
 	if err != nil {

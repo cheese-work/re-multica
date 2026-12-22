@@ -282,7 +282,6 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 			return
 		}
 	} else if err = transitiongate.Check(ctx, h.Queries, issue.WorkspaceID, issue.ID, issue.Status, d.Target, ""); err != nil {
-		// applyIssueWorkflow runs the same check when the delivery gate is on.
 		slog.Warn("pr auto-complete: transition refused", "err", err, "issue_id", uuidToString(issueID))
 		return
 	}

@@ -245,7 +245,6 @@ func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts Iss
 	if err := fieldlimit.CheckIssueDescription(p.Description.String, ""); err != nil {
 		return IssueCreateResult{}, err
 	}
-	// Creating into a gated status is a transition too (RC-343).
 	if err := transitiongate.Check(ctx, s.Queries, p.WorkspaceID, pgtype.UUID{}, "", p.Status, transitiongate.DecisionKindFrom(ctx)); err != nil {
 		return IssueCreateResult{}, err
 	}

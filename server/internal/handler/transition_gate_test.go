@@ -61,6 +61,28 @@ func linkCandidatePRForTest(t *testing.T, issueID, state, snapshotHead, rollup s
 	}
 }
 
+// linkVCSCandidateForTest links a self-hosted PR whose head is gateTestHead.
+// Commit statuses are stored per sha, so statusSHA decides whether they belong
+// to the current head; states are the normalized state of each status row.
+func linkVCSCandidateForTest(t *testing.T, issueID, statusSHA string, states ...string) {
+	t.Helper()
+	var conn, prID string
+	dbfx.QueryRow(t, `SELECT gen_random_uuid()::text`).Scan(&conn)
+	dbfx.QueryRow(t, `INSERT INTO vcs_pull_request (workspace_id, connection_id, provider, repo_owner, repo_name, pr_number, title, state, html_url, head_sha, pr_created_at, pr_updated_at)
+		VALUES ($1, $2, 'forgejo', 'acme', $3, 7, 'candidate', 'open', $4, $5, now(), now()) RETURNING id`,
+		testWorkspaceID, conn, "vcs-"+workflowTestSuffix(), "https://git.example.test/acme/vcs/pulls/7", gateTestHead).Scan(&prID)
+	dbfx.Exec(t, `INSERT INTO issue_vcs_pull_request (issue_id, pull_request_id) VALUES ($1, $2)`, issueID, prID)
+	for i, state := range states {
+		dbfx.Exec(t, `INSERT INTO vcs_commit_status (connection_id, sha, context, state) VALUES ($1, $2, $3, $4)`, conn, statusSHA, "ci/"+string(rune('a'+i)), state)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		testPool.Exec(bg, `DELETE FROM issue_vcs_pull_request WHERE pull_request_id = $1`, prID)
+		testPool.Exec(bg, `DELETE FROM vcs_pull_request WHERE id = $1`, prID)
+		testPool.Exec(bg, `DELETE FROM vcs_commit_status WHERE connection_id = $1`, conn)
+	})
+}
+
 func issueRevisionForTest(t *testing.T, issueID string) (rev int64) {
 	t.Helper()
 	dbfx.QueryRow(t, `SELECT revision FROM issue WHERE id = $1`, issueID).Scan(&rev)
@@ -127,6 +149,50 @@ func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
 		if status, _, _ := issueStatusAndAssignee(t, issue); status != "in_progress" {
 			t.Fatalf("batch moved the issue to %s past the gate", status)
 		}
+	})
+}
+
+// Acceptance must have a candidate: an issue with no linked pull request, or
+// only a self-hosted one without current passing statuses, is refused.
+func TestTransitionGateAcceptanceNeedsACandidate(t *testing.T) {
+	seedTestCatalog(t)
+	createTestCustomStatus(t, "pilot_accept", "started")
+	gateOn(t)
+	otherSHA := "2222222222222222222222222222222222222222"
+	cases := []struct {
+		name, code string
+		link       func(t *testing.T, issue string)
+	}{
+		{"no linked pull request", "candidate_missing", func(*testing.T, string) {}},
+		{"only a closed pull request", "candidate_missing", func(t *testing.T, i string) { linkCandidatePRForTest(t, i, "closed", gateTestHead, "SUCCESS") }},
+		{"self-hosted without statuses", "candidate_unknown", func(t *testing.T, i string) { linkVCSCandidateForTest(t, i, gateTestHead) }},
+		{"self-hosted statuses on an old head", "candidate_unknown", func(t *testing.T, i string) { linkVCSCandidateForTest(t, i, otherSHA, "passed") }},
+		{"self-hosted failing status", "candidate_checks_not_green", func(t *testing.T, i string) { linkVCSCandidateForTest(t, i, gateTestHead, "passed", "failed") }},
+		{"self-hosted pending status", "candidate_checks_not_green", func(t *testing.T, i string) { linkVCSCandidateForTest(t, i, gateTestHead, "pending") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := dbfx.Issue(t, "gate accept "+tc.name, testutil.Cols{"status": "in_progress"})
+			tc.link(t, issue)
+			before := issueRevisionForTest(t, issue)
+			for _, target := range []string{"pilot_accept", "done"} {
+				wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": target}), tc.code)
+			}
+			if status, _, _ := issueStatusAndAssignee(t, issue); status != "in_progress" || issueRevisionForTest(t, issue) != before {
+				t.Fatalf("refused write changed the issue: status=%s", status)
+			}
+		})
+	}
+	t.Run("self-hosted with passing statuses on the current head is accepted", func(t *testing.T) {
+		issue := dbfx.Issue(t, "gate accept vcs", testutil.Cols{"status": "in_progress"})
+		linkVCSCandidateForTest(t, issue, gateTestHead, "passed", "passed")
+		updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}).Want(http.StatusOK)
+	})
+	t.Run("a green GitHub candidate next to a stale self-hosted one is refused", func(t *testing.T) {
+		issue := dbfx.Issue(t, "gate accept mixed", testutil.Cols{"status": "in_progress"})
+		linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+		linkVCSCandidateForTest(t, issue, otherSHA, "passed")
+		wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}), "candidate_unknown")
 	})
 }
 
