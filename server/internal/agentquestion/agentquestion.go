@@ -71,6 +71,10 @@ type Question struct {
 type Payload struct {
 	Text      string     `json:"text,omitempty"`
 	Questions []Question `json:"questions"`
+	// PriorStatus is the issue status the card moved the issue out of into
+	// cheese_decision. Only the server sets it, after Normalize, which drops
+	// it from anything an agent sends (RC-345).
+	PriorStatus string `json:"prior_status,omitempty"`
 }
 
 // Answer is a member's answer to one question.

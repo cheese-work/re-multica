@@ -1155,3 +1155,13 @@ FROM comment c
 LEFT JOIN "user" u ON c.author_type = 'member' AND u.id = c.author_id
 LEFT JOIN agent a ON c.author_type = 'agent' AND a.id = c.author_id AND a.workspace_id = c.workspace_id
 WHERE c.workspace_id = @workspace_id AND c.id = ANY(@ids::uuid[]) AND c.deleted_at IS NULL;
+
+-- name: CountOpenQuestionsOnIssue :one
+-- Questions on the issue still waiting for an answer (RC-345): the issue
+-- leaves cheese_decision only when this reaches zero.
+SELECT count(*) FROM comment
+WHERE issue_id = @issue_id
+  AND workspace_id = @workspace_id
+  AND question IS NOT NULL
+  AND question_answered_at IS NULL
+  AND deleted_at IS NULL;

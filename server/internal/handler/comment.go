@@ -1959,6 +1959,12 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
+	// A question waits on a person: the issue moves to cheese_decision with
+	// the comment (RC-345).
+	parkForQuestion := questionJSON != nil && questionParksIssue(r.Context(), h.Queries, issue)
+	if parkForQuestion {
+		questionJSON = withQuestionPriorStatus(questionJSON, issue.Status)
+	}
 	if h.refuseGuestMention(w, r, uuidToString(issue.WorkspaceID), userID, authorType, req.Content) {
 		return
 	}
@@ -2127,6 +2133,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		Question:           scanned.Question,
 	}
 	var created db.CreateCommentRow
+	var parked db.Issue
 	var err error
 	if len(attachmentIDs) > 0 {
 		// A comment and the attachments it was posted with are one visible
@@ -2166,6 +2173,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			created, err = qtx.CreateComment(r.Context(), createParams)
 		}
+		if err == nil && parkForQuestion {
+			parked, err = moveIssueStatus(r.Context(), qtx, issue, cheeseDecisionStatus, sourceTaskID)
+		}
 		if err == nil {
 			var missing pgtype.UUID
 			missing, err = lockCommentAttachments(r.Context(), qtx, issue.WorkspaceID, issue.ID, attachmentIDs, unboundIDs)
@@ -2192,7 +2202,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
 				return db.CreateCommentRow{}, err
 			}
-			return q.CreateComment(r.Context(), createParams)
+			row, err := q.CreateComment(r.Context(), createParams)
+			if err == nil && parkForQuestion {
+				parked, err = moveIssueStatus(r.Context(), q, issue, cheeseDecisionStatus, sourceTaskID)
+			}
+			return row, err
 		})
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {
@@ -2242,6 +2256,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	service.AddCommentIssueTouch(createdPayload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, createdPayload)
+	if parkForQuestion {
+		h.publishQuestionStatus(r.Context(), issue, parked, authorType, authorID)
+	}
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
 	// so the reply is visible regardless of the unresolve outcome. Shared with

@@ -189,6 +189,8 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	type written struct {
 		question db.Comment
 		answer   db.CreateCommentRow
+		issue    db.Issue // the issue as the transaction left it
+		moved    bool     // it left cheese_decision (RC-345)
 	}
 	// CreateComment takes the issue row first and the conditional update takes
 	// the question row second, keeping the issue -> comment lock order every
@@ -218,7 +220,11 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return written{}, err
 		}
-		return written{question: marked, answer: created}, nil
+		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, issue, marked)
+		if err != nil {
+			return written{}, err
+		}
+		return written{question: marked, answer: created, issue: current, moved: moved}, nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Answered or deleted between the read above and this write.
@@ -240,6 +246,12 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 
 	answer := result.answer.Comment()
+	prevIssue := issue
+	if result.moved {
+		// The agent starts against the status it resumes in, not the one that
+		// parked it.
+		issue = result.issue
+	}
 
 	// The answer is committed. From here the work must finish even if the
 	// client goes away, so it runs on contexts detached from the request.
@@ -275,6 +287,10 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
 		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer); {
 		case err == nil:
+			if result.moved {
+				// The question is open again, so the issue waits again.
+				h.parkIssueAgain(ctx, r, issue, actorType, actorID)
+			}
 			writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
 			return
 		case errors.Is(err, errAnswerTaken):
@@ -296,6 +312,9 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 
 	questionResp, answerResp := h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)
+	if result.moved {
+		h.publishQuestionStatus(ctx, prevIssue, issue, actorType, actorID)
+	}
 
 	var root *db.Comment
 	if rootRow, err := h.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
@@ -316,6 +335,19 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		Answer:       answerResp,
 		AgentStarted: started,
 	})
+}
+
+// parkIssueAgain puts an issue back in cheese_decision after its answer was
+// withdrawn and the question reopened.
+func (h *Handler) parkIssueAgain(ctx context.Context, r *http.Request, issue db.Issue, actorType, actorID string) {
+	parked, err := wakeupWrite(h, r.WithContext(ctx), func(q *db.Queries) (db.Issue, error) {
+		return moveIssueStatus(ctx, q, issue, cheeseDecisionStatus, pgtype.UUID{})
+	})
+	if err != nil {
+		slog.Warn("answer question: park issue again failed", "issue_id", uuidToString(issue.ID), "error", err)
+		return
+	}
+	h.publishQuestionStatus(ctx, issue, parked, actorType, actorID)
 }
 
 // questionStartTimeout bounds starting the asking agent after an answer
