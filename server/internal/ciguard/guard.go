@@ -102,9 +102,9 @@ func findWait(command string, timeout float64) string {
 			words = append([]string{"sh", "-c"}, words[1:]...)
 		}
 		if len(words) > 2 && shells[filepath.Base(words[0])] && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
-			// A quoted script is one segment; an unquoted one goes on in the next.
+			// segments adds an empty last piece; an unquoted script goes on in the next.
 			script := strings.Join(words[2:], " ")
-			if len(segments(script)) > 1 {
+			if len(segments(script)) > 2 {
 				if wait := findWait(script, limit); wait != "" {
 					return wait
 				}
