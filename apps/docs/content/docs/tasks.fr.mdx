@@ -95,7 +95,7 @@ Les erreurs renvoyées par l'agent lui-même ne sont généralement pas relancé
 
 Le mode **Exécution seule** d'une automatisation ne relance pas automatiquement, pour éviter tout chevauchement avec la prochaine exécution planifiée. Le mode **Créer une tâche** produit des exécutions de tâche ordinaires, donc les défaillances d'infrastructure sont toujours relancées selon les règles ci-dessus. Les deux modes affichent leur résultat final dans l'historique des exécutions de l'automatisation.
 
-Lorsqu'une tâche n'a aucune autre exécution active et aucune nouvelle relance en attente, un échec fait repasser une tâche `in_progress` à `todo`.
+Lorsqu'une tâche n'a aucune autre exécution active et aucune nouvelle relance en attente, un échec fait repasser une tâche `in_progress` à `todo`. Exception : après une panne passagère sans relance automatique restante, la tâche passe à `blocked`, avec un commentaire indiquant la raison de l'échec et la prochaine étape. Une tâche qui attend encore un réveil, une réponse à une question ou la levée d'un blocage conserve son statut.
 
 ## Référence des motifs d'échec
 

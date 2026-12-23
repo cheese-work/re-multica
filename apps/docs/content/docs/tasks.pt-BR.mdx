@@ -95,7 +95,7 @@ Erros retornados pelo próprio agente geralmente não são repetidos automaticam
 
 O modo **apenas executar** de uma Automação não faz nova tentativa automática, para evitar sobreposição com o próximo disparo agendado. O modo **criar tarefa** produz execuções normais de tarefa, portanto falhas de infraestrutura continuam sendo repetidas segundo as regras acima. Ambos os modos mostram o resultado final no histórico de execuções da Automação.
 
-Quando uma tarefa não tem nenhuma outra execução ativa nem uma nova tentativa aguardando para rodar, uma falha move a tarefa de `in_progress` de volta para `todo`.
+Quando uma tarefa não tem nenhuma outra execução ativa nem uma nova tentativa aguardando para rodar, uma falha move a tarefa de `in_progress` de volta para `todo`. A exceção é uma falha transitória sem nenhuma nova tentativa automática restante: a tarefa vai para `blocked`, com um comentário informando o motivo da falha e o próximo passo. Uma tarefa que ainda aguarda um despertar, uma pergunta sem resposta ou um bloqueio em aberto mantém o status.
 
 ## Referência de motivos de falha [#failure-reason-reference]
 
