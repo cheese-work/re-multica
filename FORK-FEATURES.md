@@ -63,6 +63,8 @@ merging or deployment.
 | S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
 | S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
+| S26 | Block an in-progress issue when its transient retries run out | planned | public | — |
+| S27 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -244,6 +246,22 @@ merging or deployment.
 - **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
 - **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
 
+### S26 · Block an in-progress issue when its transient retries run out
+
+- **Gap:** When a run keeps failing on a timeout, a provider network error or a lost runtime connection until no retry is left, the sweeper moves the in-progress issue back to `todo` with only a comment, and the daemon report path leaves it `in_progress` with nothing running. Either way the work stops without saying so.
+- **Reproduce:** At the pin, `server/internal/service/exhausted_retry_block_test.go` fails: the issue ends as `todo` or `in_progress`, not `blocked`.
+- **Scope:** Only exhausted transient failures of an issue run on an effectively `in_progress` issue. An issue with an unfinished run, an enabled wakeup, an unanswered question or an open blocker keeps its status. The system comment names the failure class, the attempt count and the next action.
+- **Retire when:** Upstream marks an issue with exhausted transient retries as blocked, or another state that needs attention, and the fixtures pass on it without this code.
+- **Rollback:** Revert the PR. Issues already set to `blocked` keep that status until someone moves them.
+
+### S27 · Cap the handoff note an issue write can queue at 4,000 bytes
+
+- **Gap:** The `handoff_note` of an issue update has no size limit and is replayed into the run prompt on every resume.
+- **Reproduce:** At the pin, `server/internal/handler/handoff_note_cap_test.go` fails: a note above 4,000 bytes is accepted and stored whole.
+- **Scope:** A member's note above 4,000 UTF-8 bytes is refused with 400, so it is never cut. An agent's note is shortened from the middle on rune boundaries, keeping its start and end. Notes the server composes for wakeups and app decisions keep their own budgets.
+- **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
+- **Rollback:** Revert the PR. Stored notes are unchanged either way.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -282,12 +300,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 25 | 40 | 62.5% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 27 | 42 | 64.3% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 9 | gap | gap | gap |
+| Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 25 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 27 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -297,9 +315,9 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
   `deploy`.
-- **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S27), run failure recovery (S26), MCP reads (S11),
   usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
