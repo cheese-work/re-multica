@@ -219,6 +219,17 @@ describe("failureReasonLabel", () => {
     );
   });
 
+  // RC-330: the daemon stops a stalled tool call or a polling tool call with
+  // its own reason, so the run page says which rule stopped it.
+  it("names stalled-tool and polling stops", () => {
+    expect(failureReasonLabel("stalled_tool", enT)).toBe(
+      "Agent stopped: a tool call was silent too long",
+    );
+    expect(failureReasonLabel("polling_timeout", enT)).toBe(
+      "Agent stopped: a tool call kept polling instead of using a wakeup",
+    );
+  });
+
   // MUL-9665: a project's linked folder that was deleted used to read as the
   // generic "Local directory error", which never said the folder was gone.
   it("names a deleted project folder instead of a generic local directory error", () => {

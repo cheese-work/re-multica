@@ -86,7 +86,7 @@ func TestPreparationHelperReturnsAllocatedSkillNames(t *testing.T) {
 			}
 			for _, kind := range []TaskContextForEnv{
 				{IssueID: task.IssueID}, {ChatSessionID: "chat"},
-				{AutopilotRunID: "autopilot"}, {QuickCreatePrompt: "create"},
+				{AutopilotRunID: "autopilot"},
 			} {
 				kind.AgentSkills = prepared.AgentSkills
 				brief := buildMetaSkillContent(params.Provider, kind)
@@ -512,6 +512,11 @@ func TestReuseKeepsClaudeSkillPolicyFailureBestEffort(t *testing.T) {
 
 	userSkill := filepath.Join(env.WorkDir, ".claude", "skills", "review", "SKILL.md")
 	mustWrite(t, userSkill, "User-owned skill.")
+	// Every Claude task already has a settings file; a directory in its place
+	// makes the refresh fail.
+	if err := os.Remove(filepath.Join(env.RootDir, claudeRuntimeSkillSettingsFile)); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(filepath.Join(env.RootDir, claudeRuntimeSkillSettingsFile), 0o755); err != nil {
 		t.Fatal(err)
 	}

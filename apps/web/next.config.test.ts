@@ -26,3 +26,63 @@ describe("image optimization paths", () => {
     },
   );
 });
+
+describe("NEXT_SKIP_TYPECHECK", () => {
+  it("keeps Next.js build typechecking enabled by default", () => {
+    expect(nextConfig.typescript?.ignoreBuildErrors).toBeUndefined();
+  });
+
+  it("enables typescript.ignoreBuildErrors only when NEXT_SKIP_TYPECHECK=1", async () => {
+    const prev = process.env.NEXT_SKIP_TYPECHECK;
+    try {
+      process.env.NEXT_SKIP_TYPECHECK = "1";
+      vi.resetModules();
+      const { default: skippedConfig } = await import("./next.config");
+      expect(skippedConfig.typescript?.ignoreBuildErrors).toBe(true);
+
+      process.env.NEXT_SKIP_TYPECHECK = "0";
+      vi.resetModules();
+      const { default: strictConfig } = await import("./next.config");
+      expect(strictConfig.typescript?.ignoreBuildErrors).toBeUndefined();
+    } finally {
+      if (prev === undefined) {
+        delete process.env.NEXT_SKIP_TYPECHECK;
+      } else {
+        process.env.NEXT_SKIP_TYPECHECK = prev;
+      }
+      vi.resetModules();
+    }
+  });
+});
+
+describe("build worker cap (NEXT_BUILD_CPUS)", () => {
+  it("caps experimental.cpus to 2 by default and enables memory optimizations", () => {
+    expect(nextConfig.experimental?.cpus).toBe(2);
+    expect(nextConfig.experimental?.webpackMemoryOptimizations).toBe(true);
+    expect(nextConfig.experimental?.webpackBuildWorker).toBe(true);
+  });
+
+  it("honors positive integer NEXT_BUILD_CPUS and falls back to 2 on invalid values", async () => {
+    const prev = process.env.NEXT_BUILD_CPUS;
+    try {
+      process.env.NEXT_BUILD_CPUS = "4";
+      vi.resetModules();
+      const { default: customConfig } = await import("./next.config");
+      expect(customConfig.experimental?.cpus).toBe(4);
+
+      for (const bad of ["0", "-2", "4.5", "2abc", ""]) {
+        process.env.NEXT_BUILD_CPUS = bad;
+        vi.resetModules();
+        const { default: fallbackConfig } = await import("./next.config");
+        expect(fallbackConfig.experimental?.cpus).toBe(2);
+      }
+    } finally {
+      if (prev === undefined) {
+        delete process.env.NEXT_BUILD_CPUS;
+      } else {
+        process.env.NEXT_BUILD_CPUS = prev;
+      }
+      vi.resetModules();
+    }
+  });
+});

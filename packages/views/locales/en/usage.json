@@ -33,7 +33,12 @@
     "tasks_label": "Runs · {{days}}D",
     "tasks_hint": "{{failed}} failed",
     "cost_squad_hint": "{{name}} overall (incl. delegated members)",
-    "cost_squad_share_hint": "Squad-triggered {{cost}} ({{pct}}%)"
+    "cost_squad_share_hint": "Squad-triggered {{cost}} ({{pct}}%)",
+    "cost_per_merged_pr_label": "Cost per merged PR · {{days}}D",
+    "runs_per_merged_pr_label": "Runs per merged PR · {{days}}D",
+    "merged_prs_hint": "Merged PRs: {{merged}}",
+    "no_merged_prs_hint": "No merged PRs in this range",
+    "delivery_unavailable_hint": "Couldn't load this figure"
   },
   "dim": {
     "label": "Interval",

@@ -45,6 +45,9 @@ func issueRunOutcomeNote(o *issueRunOutcome, noStart bool) string {
 		if o.ReasonCode == "already_active" {
 			return "no new run started: the assignee's active run on this issue covers it"
 		}
+		if o.ReasonCode == "open_blockers" {
+			return "no run started: the issue waits on open blockers and starts once they finish"
+		}
 		return "no run started: the issue is in a parked status and runs once it moves to an active status"
 	}
 	return "no run started: " + blockedRunReason(o.ReasonCode)

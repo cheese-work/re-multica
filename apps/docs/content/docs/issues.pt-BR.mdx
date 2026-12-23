@@ -25,6 +25,8 @@ Uma tarefa é a unidade básica do Multica para organizar trabalho: um recurso, 
 
 As descrições de tarefa usam o mesmo editor por blocos dos [documentos do espaço de trabalho](/workspace-docs): digite `/` para inserir títulos, listas, destaques, blocos recolhíveis, blocos de código (com seletor de linguagem pesquisável), diagramas Mermaid, tabelas ou arquivos; use as alças de bloco na página da tarefa ou `⌥↑` / `⌥↓` (`Alt+↑` / `Alt+↓`) para reordenar blocos; arraste as bordas das imagens para redimensionar e adicionar legendas; e digite `#` para vincular outra tarefa rapidamente. O menu de blocos `/` também funciona no diálogo de criação manual.
 
+Na web e no Desktop, abra a data de início, o prazo ou uma propriedade personalizada de data. Digite `fri` acima do calendário, confira a prévia e pressione `Enter`. O comando **Definir prazo** na paleta aceita a mesma entrada. Esses campos guardam apenas o dia. Para acordar um agente em um horário específico, use um [despertar de tarefa](/issue-wakeups#create).
+
 ![Detalhes da tarefa: descrição, discussão, propriedades à direita e log de execução](/images/docs/quickstart-run-result.webp)
 
 ## Criar uma tarefa
@@ -39,7 +41,7 @@ Descreva o trabalho, escolha um agente ou squad em **Criado por** e clique em **
 
 <IssueDraftDemo />
 
-- O agente reformula seu pedido com fidelidade e não adiciona requisitos ou critérios de aceitação que você não informou.
+- Por padrão, o agente preserva o texto original do seu pedido, sem buscar links externos nem adicionar requisitos ou critérios de aceitação que você não informou.
 - Se o pedido citar um responsável ("passe isso para Lei Li"), o agente atribui a tarefa a essa pessoa. Caso contrário, o responsável será quem você escolheu em **Criado por**: o próprio agente, ou o squad caso tenha escolhido um. Novas tarefas começam em `todo` (A fazer), então, quando o responsável é um agente, ele começa a trabalhar na tarefa assim que ela existe.
 - O projeto, a prioridade e a data de vencimento definidos na caixa são usados exatamente como informados; o agente não infere valores diferentes a partir do texto. Projeto aparece por padrão, e prioridade e data de vencimento ficam no menu **⋯**. Escolha quais campos sempre aparecem em **Configurações → Preferências → Campos exibidos ao criar tarefas**.
 - Com **Criar outra** ativado, a caixa permanece aberta após cada envio para que você escreva a próxima tarefa.
@@ -137,6 +139,8 @@ Arquivos enviados por membros e agentes em comentários são reunidos na seção
 
 Enviar novamente um arquivo com o mesmo nome e tipo adiciona uma nova versão do mesmo entregável. A seção o lista uma única vez com sua versão (por exemplo, `v2`), e cada cartão de arquivo nos comentários indica qual versão ele representa. No visualizador, clique no número da versão para alternar para uma anterior e em **Mostrar nos comentários** para ir direto ao comentário que fez o envio.
 
+Abra um arquivo Markdown ou PDF na descrição, em um comentário ou nas **Entregas** para ler na barra lateral direita. O status e o responsável continuam disponíveis no cabeçalho. Arraste a divisória para ajustar a largura. Use o botão da barra lateral ou `Cmd/Ctrl + /` para ocultar e restaurar a barra inteira. A seta de voltar restaura o layout anterior. Se a barra estava fechada, use **×**. Em janelas estreitas, o documento abre em tela cheia.
+
 <DeliverablesDemo />
 
 ## Projetos e subtarefas [#projects-and-sub-issues]
@@ -207,8 +211,9 @@ A seção **Relações** na barra lateral da tarefa agrupa bloqueios não conclu
 Escolha **Aguardar outra tarefa** para adicionar um bloqueio que precisa terminar antes de esta tarefa começar, ou **Bloquear outra tarefa** para fazer outra tarefa aguardar esta. Subtarefas em uma etapa posterior também listam irmãs não concluídas de etapas anteriores. Bloqueios de etapa acompanham as etapas da tarefa pai, então não têm botão de remover: a linha oferece **Alterar etapa**, que mostra a etapa da outra tarefa e muda a etapa desta. Em telas sensíveis ao toque, esses botões da linha ficam sempre visíveis. Criar um ciclo ou bloquear uma tarefa em si mesma é recusado.
 
 - Adicionar bloqueios não altera o status da tarefa — use o status manual `blocked` (Bloqueado) quando o trabalho estiver travado por falta de informações ou por uma condição externa.
+- A execução de um agente só pode mover uma tarefa para `blocked` quando algo que a plataforma acompanha a mantém ali: um bloqueio não concluído, um despertar `--until-*` ativo na tarefa ou uma pergunta sem resposta. Caso contrário, a mudança é recusada com uma dica para adicionar um deles antes. Membros ainda podem mover qualquer tarefa para `blocked`.
 - Enquanto houver bloqueios não concluídos, atribuir um agente ou squad (ou tirar a tarefa de um status estacionado) não inicia uma execução. @-menções diretas e respostas em comentários continuam executando normalmente.
-- Assim que todos os bloqueios chegarem a um status `done` ou `closed` (incluindo `cancelled`) ou forem removidos, o agente ou squad responsável começa automaticamente, e um membro responsável recebe na caixa de entrada a notificação **Tarefas aguardadas concluídas**. Se a tarefa estiver em um status estacionado, nada começa até que ela saia desse status.
+- Assim que todos os bloqueios chegarem a um status `done` ou `closed` (incluindo `cancelled`) ou um status personalizado `merged`, ou forem removidos, o agente ou squad responsável começa automaticamente, e um membro responsável recebe na caixa de entrada a notificação **Tarefas aguardadas concluídas**. Se a tarefa estiver em um status estacionado, nada começa até que ela saia desse status.
 - Tarefas não concluídas com bloqueios abertos mostram uma bandeira vermelha e a contagem em listas, quadros e tabelas; passe o mouse sobre a bandeira para ver os bloqueios e se o responsável começará automaticamente ou será notificado. Use o filtro **Relações → Bloqueada** (ou `multica issue list --blocked`) para encontrar tarefas em espera; tarefas já concluídas ficam de fora. Bloqueios em projetos privados ou projetos que um convidado não pode ver são contados como pré-requisitos restritos, sem revelar seus títulos.
 
 ### Marcar como duplicada

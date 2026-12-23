@@ -33,6 +33,8 @@ Quatro indicadores ficam no topo:
 
 Tempo de execução e Execuções contam apenas execuções que efetivamente começaram a rodar (concluídas, com falha ou canceladas durante a execução); uma execução cancelada enquanto ainda estava na fila fica de fora.
 
+Abaixo deles, **Custo por PR mesclado** e **Execuções por PR mesclado** dividem o Custo e as Execuções do período pelos pull requests mesclados no mesmo período. Um PR mesclado conta uma única vez, e só quando uma issue vinculada a ele teve pelo menos uma execução de agente com os filtros atuais. Sem PRs mesclados no período, ambos mostram `—`.
+
 O cartão de tendência plota Tokens, Custo, Tempo ou Execuções em um único eixo temporal, em granularidade **Diária** ou **Semanal**. `30d` e `90d` oferecem ambas; `1d` e `7d` são apenas diárias, e `180d` e `365d` apenas semanais. As semanas começam na segunda-feira, e a semana atual inacabada aparece em tom mais claro; passar o mouse sobre ela marca a barra como parcial e informa quantos dos 7 dias já se passaram.
 
 O **Ranking** lista tokens, custo, tempo de execução e execuções, ordenados pelo critério escolhido entre os quatro. Ele exibe os 10 primeiros; **Mostrar tudo** revela o restante. Quando o espaço de trabalho tem squads e Atribuição está em **Todas as atribuições**, alterne entre **Agentes** e **Squads**:

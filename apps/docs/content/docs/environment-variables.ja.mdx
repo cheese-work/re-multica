@@ -250,9 +250,9 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | WeChat | `MULTICA_WEIXIN_SECRET_KEY` | WeChat の認証情報と QR 状態を暗号化する Base64 エンコードの 32 バイトキー |
 | Telegram | `MULTICA_TELEGRAM_TOOL_PROGRESS` | ストリーミング返信に表示するツールのステップ。`auto`（既定。DM では詳細、グループでは作業の種類のみ）、`off`、`summary`、`detail`（**ツールの詳細を制限** がオンのエージェントではツールの引数を表示しません） |
 | セルフホスト Git | `MULTICA_VCS_INTEGRATION_ENABLED` | Forgejo/Gitea/GitLab 連携のスイッチ。compose ではデフォルトで有効 |
-| セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | base64 エンコードされた 32 バイトの暗号化キー（`openssl rand -base64 32`）。未設定の場合、この機能全体が利用できません |
+| セルフホスト Git | `MULTICA_VCS_SECRET_KEY` | [Git 連携](/vcs-integration)と Webhook 用の Base64 エンコードされた 32 バイトの鍵（`openssl rand -base64 32`）。有効な鍵がないと、連携が表示されても **Connect** は無効です。 |
 | キーローテーション | `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` | `MULTICA_<NAME>_SECRET_KEY`（`LARK`、`SLACK`、`DINGTALK`、`WECOM`、`WEIXIN`、`TELEGRAM`、`VCS`）を無停止でローテーションするための旧 32 バイト base64 キー（任意）。サーバーは現在のキーで暗号化し、新旧どちらのキーの暗号文も復号できます |
-| テーマストア | `MULTICA_THEME_REGISTRY_URL` | 公式レジストリの fork など、別のレジストリの `index.json`。[テーマと外観](/themes#セルフホスト)を参照 |
+| テーマストア | `MULTICA_THEME_REGISTRY_URL` | レジストリの `index.json` の絶対 URL（HTTP または HTTPS）。空欄なら公式レジストリを使い、形式が不正な場合はストアが無効になります。[テーマと外観](/themes#セルフホスト)を参照 |
 
 既存の接続を壊さずに連携キーをローテーションするには、新しいキーを `MULTICA_<NAME>_SECRET_KEY`、古いキーを `MULTICA_<NAME>_SECRET_KEY_PREVIOUS` に設定してデプロイし、`server/cmd/rekey_secrets` で既存データを再暗号化（手順は `server/cmd/rekey_secrets/README.md`）した後、検証実行が終了コード 0 になってから `*_PREVIOUS` を削除してください。
 
@@ -302,12 +302,15 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 正常な WebSocket での claim 安全ポーリング上限。`MULTICA_DAEMON_POLL_INTERVAL` とは独立して設定され、下方向のジッターにより既定値は実際には `2m30s`–`2m45s` となり、旧 Server または結果が不確実な claim では通常のポーリング間隔を維持します |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | ハートビートの基本間隔。HTTP のバッチ送信に切り替わった場合、サーバーは間隔を延長できますが、短縮はできません |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | デーモン 1 つあたりの同時実行上限 |
+| `MULTICA_ENV_PUBLIC_HOST` | — | 他のマシンがこのデーモンの環境にアクセスするホスト（Tailscale の MagicDNS 名など）。ループバック URL（`localhost`、`127.0.0.1`）はこのホストに置き換えてサイドバーへ報告されます。ホスト名か IP のみで、スキーム・ポート・ループバック値ではデーモンは起動しません |
+| `MULTICA_ENV_TAILSCALE` | `false` | `true` にすると `tailscale status` から公開ホストを取得し、ループバックだけで待ち受けるサーバーをマシンの Tailscale `100.x` アドレス（全アドレスではない）から環境が終わるまで転送します |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 1 回の実行の絶対時間上限。`0` は上限なし |
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 出力もツール実行もない状態の静穏上限。`0` で watchdog 全体を無効化。Codex の `clock.sleep`（最大 `12h`）中の静穏は数えず、sleep の終了か宣言された終了時刻を過ぎてから計測を始めます。Claude Code がセッション状態を報告する場合、実行は、自身が起動した ambient でないバックグラウンドタスク（`run_in_background`、バックグラウンドエージェント、Monitor）が動いている間、またはその結果がまだ処理されていない間は出力なしで続き、この待ち時間は静穏として数えます。セッション状態を報告しない場合、実行は最初の結果で終わり、そのようなタスクがまだ動いていれば失敗します |
-| `MULTICA_AGENT_TOOL_WATCHDOG` | `MULTICA_AGENT_IDLE_WATCHDOG` と同じ | 単一のツール呼び出しが静穏なままでいられる上限。モデルより長い余裕をツールに与えたい場合のみ設定し、`0` はツール実行中に強制停止しません。Cursor のバックグラウンドシェルは、起動したプロセスが終了するまで実行中として扱われます。この上限に達すると、デーモンはそれらのプロセスを停止し、Cursor が最終結果を出すための新しい watchdog 予算を与えます。プロセスの所有権やクリーンアップを検証できない場合は、通常の実行キャンセル方針に従います |
+| `MULTICA_AGENT_TOOL_WATCHDOG` | `30m`（`MULTICA_AGENT_IDLE_WATCHDOG` の方が短ければその値） | 単一のツール呼び出しが静穏なままでいられる上限。実際のビルドでより長い静穏ステップが必要な場合のみ引き上げ、`0` はツール実行中に強制停止しません。Cursor のバックグラウンドシェルは、起動したプロセスが終了するまで実行中として扱われます。この上限に達すると、デーモンはそれらのプロセスを停止し、Cursor が最終結果を出すための新しい watchdog 予算を与えます。プロセスの所有権やクリーンアップを検証できない場合は、通常の実行キャンセル方針に従います |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 専用の静穏しきい値 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle と tool の予算のうち大きい方。デーモンの watchdog が無効なら `10m` | Codex のセマンティック静穏しきい値。Codex のタイマーはツールの実行中かどうかを判別できません。`MULTICA_AGENT_IDLE_WATCHDOG` が `0` でこの変数が未設定の場合、Codex は既定値の `10m` を使います。Codex の `clock.sleep`（最大 `12h`）中は、宣言された終了時刻に最大 `1m` を足した時点まで待ち、sleep 開始から少なくともこのしきい値は待ちます。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 初回ターンの無進捗上限を明示的に上書き；`0` はデフォルトを維持。実効の初回ターン待機は依然として `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` と全体の実行タイムアウトに制限される——`MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` をこの値より厳密に大きく（余裕を持たせて）設定すること。さもないと待機はその値で打ち切られ、モデルカタログの起動リトライがスキップされる。同値では不十分：セマンティックタイマーが先に起動するため、同値の場合でもリトライが失われることがある |
+| `MULTICA_CODEX_RESUME_MAX_IDLE` | `0` | Codex のみ。セッションがこの時間（例：`1h`）より長くアイドルだった場合、Issue の実行は再開せず新しいスレッドで開始する。それほど古い再開はプロンプトキャッシュを失っており、履歴全体を非キャッシュ入力として再課金するため。実行には通常のセッション継続性の通知が付き、Issue を読み直す。チャットとドキュメントディスカッションの実行は常に再開する。`0` はすべての再開を維持 |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`、`thread/start`・`thread/resume`：`60s` | Codex app-server 起動ハンドシェイクの上限。明示的な値は両方の予算を一括で上書きします |
 | `MULTICA_CODEX_MEMORY` | オフ | `1`、`true`、`yes`、`on` のいずれかにすると、デーモンが管理する Codex の実行で Codex ネイティブのメモリを残します。既定では実行ごとにオフになります。[Codex のネイティブメモリとサブエージェント](/daemon-runtimes#codex-memory)を参照 |
 | `MULTICA_CODEX_MULTI_AGENT` | オフ | 値は同上。Codex ネイティブのサブエージェントを残します。親スレッドが終わった時点で実行は終了扱いになり、サブエージェントがまだ返していない結果は失われます |
@@ -320,7 +323,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 実行用作業ディレクトリのルート |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | Linux/macOS 専用。作業ごとのプライベート一時ディレクトリの親ディレクトリ。既存かつ書き込み可能な絶対パスである必要があり、無効な値の場合は `/tmp` にフォールバックせず作業の開始に失敗します。短いパスを選んでください。子ツールがその配下に AF_UNIX ソケットを作成する場合があり、`sun_path` の上限は Linux で 108 バイト、macOS で 104 バイトです |
 | `MULTICA_CA_BUNDLE` | 空 | CLI とデーモンが API 接続でシステムの証明書ストアに加えて信頼する認証局（CA）の PEM ファイル。TLS を傍受するプロキシの背後で使います。Windows と macOS では `SSL_CERT_FILE` が指す CA ファイルも信頼します。デーモンはこの変数を実行に引き継ぎます。[トラブルシューティング](/troubleshooting#x509-certificate-signed-by-unknown-authority)を参照 |
-| `MULTICA_GH_GUARD` | オン | 各実行の `PATH` の先頭に `gh` ラッパーを置きます。`gh` が GitHub に接続する前に、ブランチが `.github/workflows/` または `.github/actions/` にエージェントの PR ルール（`[squash]`/`[merge]` のタイトルチェック、`pr-title-strategy`、`merge-admission`）を追加している場合は `gh pr create` を拒否します。こうしたルールは各リポジトリではなく Multica に置くものだからです。ルールの削除は許可され、その他の `gh` コマンドはそのまま実行されます。`off` にするとラッパーなしで実行します。エージェントを導くためのものでセキュリティ境界ではありません。PR 作成後の `git push`、`gh api`、絶対パスの `gh` は回避できます |
+| `MULTICA_GH_GUARD` | オン | 各実行の `PATH` の先頭に `gh` ラッパーを置きます。`gh` が GitHub に接続する前に、ブランチが `.github/workflows/` または `.github/actions/` にエージェントの PR ルール（`[squash]`/`[merge]` のタイトルチェック、`pr-title-strategy`、`merge-admission`）を追加している場合は `gh pr create` を拒否します。こうしたルールは各リポジトリではなく Multica に置くものだからです。ルールの削除は許可され、その他の `gh` コマンドはそのまま実行されます。また `gh run watch` と `gh pr checks --watch` を拒否し、Linux と macOS では `sleep`、`watch`、`timeout` のラッパーも置きます。これらは `watch`、20 秒以上の sleep、待機を 60 秒以上の `timeout` で包むコマンド、シェルのポーリングループ内の sleep を拒否し（そのループのシェルは停止します）、代わりに `multica issue wakeup create` を案内します。`off` にするとラッパーなしで実行します。エージェントを導くためのものでセキュリティ境界ではありません。PR 作成後の `git push`、`gh api`、絶対パスの `gh` は回避できます |
 | `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` ラッパーは、`--title` のない（または `--editor`、`--web`、`--recover` 付きの）`gh pr create`、`gh` 2.108 が `pr create`/`pr edit` に定義していないフラグ、そしてタイトルが慣例的な `type(scope): subject` ヘッダー（type は `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` のいずれか）で始まらない、または先頭か末尾の語がちょうど 1 つの小文字の `[squash]` または `[merge]` でない `gh pr create` や `gh pr edit --title` を拒否します。対象リポジトリに workflow ファイルは不要です。`off` にするとタイトルルールを外します。`MULTICA_GH_GUARD=off` のときは効果がありません |
 
 デーモンがエージェント作業に注入する内部コンテキストについては、[作業ランタイム環境](/daemon-runtimes#作業ランタイム環境)を参照してください。`MULTICA_REPO_CHECKOUT_MODE` もその一つです。デーモンは Linux と Windows の Codex 実行でだけ `isolated` を設定し、手動では設定できません。デーモン自身の環境にある `MULTICA_*` 変数は、`MULTICA_CA_BUNDLE` を除き実行に引き継がれません。

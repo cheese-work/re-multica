@@ -12,8 +12,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/prtitle"
 	"github.com/multica-ai/multica/server/internal/repoleak"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // ghGuardCmd backs the daemon's `gh` shim. Before gh contacts GitHub it
@@ -48,8 +50,28 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	refuse := func(err error) (int, error) {
-		return 0, fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
+	if err := checkGHRules(args, getenv); err != nil {
+		return 0, err
+	}
+	gh, err := findRealGH(getenv("PATH"), getenv("MULTICA_GH_GUARD_DIR"))
+	if err != nil {
+		return 0, err
+	}
+	c := exec.Command(gh, args...)
+	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
+	return runExitCode(c)
+}
+
+// checkGHRules applies the agent PR rules to gh arguments before gh contacts
+// GitHub: with MULTICA_GH_GUARD_TITLES=required, exactly one [squash] or
+// [merge] in a PR title, and on `gh pr create`, no agent PR rule added to the
+// repository's workflows.
+func checkGHRules(args []string, getenv func(string) string) error {
+	refuse := func(err error) error {
+		return fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
+	}
+	if reason := ciguard.CheckArgs(append([]string{"gh"}, args...)); reason != "" {
+		return refuse(errors.New(reason))
 	}
 	if strings.EqualFold(getenv("MULTICA_GH_GUARD_TITLES"), "required") {
 		if err := prtitle.CheckGH(args); err != nil {
@@ -62,20 +84,34 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 			return refuse(err)
 		}
 	}
-	gh, err := findRealGH(getenv("PATH"), getenv("MULTICA_GH_GUARD_DIR"))
-	if err != nil {
-		return 0, err
+	return nil
+}
+
+// checkManagedGH applies the same rules on the managed gh entry points
+// (`multica gh`, `multica repo gh-proxy` behind MULTICA_GH_PATH, and the warm
+// gh relay), which run gh without the PATH shim. The daemon marks a task whose
+// gh guard is on with MULTICA_GH_GUARD_DIR; without it (MULTICA_GH_GUARD=off on
+// the daemon, or no task) the entry points behave as before.
+func checkManagedGH(args []string, getenv func(string) string) error {
+	if strings.TrimSpace(getenv("MULTICA_GH_GUARD_DIR")) == "" {
+		return nil
 	}
-	c := exec.Command(gh, args...)
-	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
-	if err := c.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode(), nil
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	return checkGHRules(args, getenv)
+}
+
+// runGHRelayHelper is the warm gh relay (`multica __multica-gh-relay <gh>
+// args...`) with the agent PR rules checked before the token is read.
+func runGHRelayHelper(args []string, stderr io.Writer) int {
+	if len(args) > 1 {
+		if err := checkManagedGH(args[1:], os.Getenv); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
 		}
-		return 0, err
 	}
-	return 0, nil
+	return agent.RunGHRelay(args)
 }
 
 // checkWorkflows compares the workflow and action files of every head gh may
@@ -173,9 +209,14 @@ func gitOutput(dir string, args ...string) (string, error) {
 
 // findRealGH skips guardDir, which holds the shim that called us.
 func findRealGH(pathList, guardDir string) (string, error) {
-	name := "gh"
+	return findRealTool("gh", pathList, guardDir)
+}
+
+// findRealTool returns the first executable name on PATH outside the guard
+// directory, so a shim never runs itself again.
+func findRealTool(name, pathList, guardDir string) (string, error) {
 	if runtime.GOOS == "windows" {
-		name = "gh.exe"
+		name += ".exe"
 	}
 	guard, _ := os.Stat(guardDir)
 	for _, dir := range filepath.SplitList(pathList) {
@@ -190,5 +231,5 @@ func findRealGH(pathList, guardDir string) (string, error) {
 			return path, nil
 		}
 	}
-	return "", errors.New("gh not found on PATH outside the Multica gh guard")
+	return "", fmt.Errorf("%s not found on PATH outside the Multica gh guard", name)
 }
