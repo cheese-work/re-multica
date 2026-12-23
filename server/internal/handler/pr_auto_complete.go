@@ -274,7 +274,7 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		return
 	}
 	// Every workflow lists done, so it needs no CheckStatus.
-	if deliveryGateOn(ws) && h.deliveryClass(ctx, workspaceID, d.PRs) == ghsnapshot.DeliveryNone {
+	if d.Target != issuestatus.Done && deliveryGateOn(ws) && h.deliveryClass(ctx, workspaceID, d.PRs) == ghsnapshot.DeliveryNone {
 		// A pull request linked while classifying was not classified.
 		if now, err := h.Queries.ListIssueLinkedPullRequestStates(ctx, issue.ID); err == nil && len(now) == len(d.PRs) {
 			d.Target = issuestatus.Done

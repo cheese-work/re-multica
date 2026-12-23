@@ -95,3 +95,13 @@ func TestDeliveryClassIgnoredWithTheGateOff(t *testing.T) {
 		t.Fatalf("classified %d pull requests with the gate off", d.ancestry.classified)
 	}
 }
+
+// With Done as the merge status there is nothing to decide.
+func TestDeliveryClassNotReadWhenMergeAlreadyMeansDone(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	setWorkspacePRMergeStatusForTest(t, "done")
+	d.expect(d.merge(d.repo("docs", "none")), "done", 0)
+	if d.ancestry.classified != 0 {
+		t.Fatalf("classified %d pull requests for a merge to done", d.ancestry.classified)
+	}
+}
