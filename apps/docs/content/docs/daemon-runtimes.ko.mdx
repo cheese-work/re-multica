@@ -194,7 +194,9 @@ cd ~/.multica/cursor-mcp-auth/<agent-id>/user-login/workdir && CURSOR_DATA_DIR=~
 
 Claude Code 작업에서 10,000자를 넘는 Bash, Grep, WebFetch, 백그라운드 작업, MCP 도구 결과는 모델 컨텍스트에 그대로 들어가지 않습니다. 데몬은 알려진 형식의 비밀 값을 가리고, 텍스트를 작업 전용 비공개 디렉터리에 저장한 뒤, 앞부분과 뒷부분 각 1,500자를 핸들과 함께 에이전트에 전달합니다. 나머지는 `multica tool-output read <handle>`로 읽습니다. 핸들은 만든 작업 안에서만 유효하며, 저장한 텍스트는 작업의 임시 디렉터리와 함께 삭제됩니다.
 
-Read 도구의 결과와 실패한 도구 호출의 결과는 그대로 전달됩니다.
+Claude Code에서는 Read 도구의 결과와 실패한 도구 호출의 결과가 그대로 전달됩니다.
+
+데몬이 관리하는 MCP 서버(연결된 앱, 원격 MCP, 플러그인 훅)의 결과는 오류 결과를 포함해 모든 런타임에서 같은 방식으로 제한됩니다.
 
 ## 정리와 보존 [#cleanup]
 

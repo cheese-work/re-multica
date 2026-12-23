@@ -194,7 +194,9 @@ The login applies from the agent's next run, which collects it from the login fo
 
 In a Claude Code task, a Bash, Grep, WebFetch, background task or MCP tool result above 10,000 characters is not put into the model context whole. The daemon redacts known secret formats, saves the text in a private directory of the task, and gives the agent the first and last 1,500 characters with a handle. The agent reads more with `multica tool-output read <handle>`. A handle works only in the task that created it, and the saved text is deleted with the task's temporary directory.
 
-Results of the Read tool and of failed tool calls are delivered unchanged.
+In Claude Code, results of the Read tool and of failed tool calls are delivered unchanged.
+
+Results from MCP servers that the daemon manages (connected apps, remote MCP, plugin hooks) are bounded the same way for every runtime, including error results.
 
 ## Cleanup and retention [#cleanup]
 

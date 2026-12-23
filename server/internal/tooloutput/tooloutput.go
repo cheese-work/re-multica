@@ -4,8 +4,10 @@
 package tooloutput
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -60,7 +62,7 @@ func Bound(dir, status string, value any) (any, bool) {
 	return value, false
 }
 
-func boundBlocks(dir, status string, blocks []any) ([]any, bool) {
+func boundBlocks(dir, status string, blocks []any, extra ...string) ([]any, bool) {
 	var texts []string
 	var kept []any
 	for _, block := range blocks {
@@ -70,7 +72,7 @@ func boundBlocks(dir, status string, blocks []any) ([]any, bool) {
 			kept = append(kept, block)
 		}
 	}
-	text := strings.Join(texts, "\n")
+	text := strings.Join(append(texts, extra...), "\n")
 	if utf8.RuneCountInString(text) <= Threshold {
 		return blocks, false
 	}
@@ -89,6 +91,47 @@ func blockText(block any) (string, bool) {
 		return text, ok
 	}
 	return "", false
+}
+
+// BoundMCPResponse bounds one JSON-RPC tools/call response. Anything it does
+// not recognize is returned unchanged.
+func BoundMCPResponse(dir string, body []byte) ([]byte, bool) {
+	var message map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if decoder.Decode(&message) != nil {
+		return body, false
+	}
+	result, _ := message["result"].(map[string]any)
+	if result == nil {
+		return body, false
+	}
+	status := "success"
+	if result["isError"] == true {
+		status = "error"
+	}
+	// A large structured copy would reach the model beside the preview, so it
+	// is spooled with the text.
+	var structured []string
+	if value, ok := result["structuredContent"]; ok {
+		if data, err := json.Marshal(value); err == nil && utf8.RuneCount(data) > Threshold {
+			structured = append(structured, string(data))
+		}
+	}
+	content, _ := result["content"].([]any)
+	bounded, changed := boundBlocks(dir, status, content, structured...)
+	if !changed {
+		return body, false
+	}
+	result["content"] = bounded
+	if len(structured) > 0 {
+		delete(result, "structuredContent")
+	}
+	out, err := json.Marshal(message)
+	if err != nil {
+		return body, false
+	}
+	return out, true
 }
 
 func preview(dir, status, text string) string {
