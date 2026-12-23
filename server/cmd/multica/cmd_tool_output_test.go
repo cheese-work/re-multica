@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/tooloutput"
+)
+
+func runToolSpoolHook(t *testing.T, stdin string) string {
+	t.Helper()
+	var out bytes.Buffer
+	toolSpoolHookCmd.SetIn(strings.NewReader(stdin))
+	toolSpoolHookCmd.SetOut(&out)
+	t.Cleanup(func() { toolSpoolHookCmd.SetIn(nil); toolSpoolHookCmd.SetOut(nil) })
+	if err := toolSpoolHookCmd.RunE(toolSpoolHookCmd, nil); err != nil {
+		t.Fatalf("hook failed: %v", err)
+	}
+	return out.String()
+}
+
+func runToolOutputRead(t *testing.T, handle string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	toolOutputReadCmd.SetOut(&out)
+	t.Cleanup(func() { toolOutputReadCmd.SetOut(nil) })
+	err := toolOutputReadCmd.RunE(toolOutputReadCmd, []string{handle})
+	return out.String(), err
+}
+
+func TestToolSpoolHookReplacesLongOutput(t *testing.T) {
+	const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	stdin, err := json.Marshal(map[string]any{
+		"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": map[string]any{"command": "cat build.log"},
+		"tool_response": map[string]any{"stdout": "begin " + token + " " + strings.Repeat("x", 20000) + " end", "stderr": "", "interrupted": false, "isImage": false},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An interactive session has no spool directory: the hook stays out.
+	t.Setenv(tooloutput.DirEnv, "")
+	if out := runToolSpoolHook(t, string(stdin)); out != "" {
+		t.Fatalf("hook answered %q outside a task", out)
+	}
+
+	dir := filepath.Join(t.TempDir(), "tool-output")
+	t.Setenv(tooloutput.DirEnv, dir)
+	var reply struct {
+		Hook struct {
+			Event  string `json:"hookEventName"`
+			Output struct {
+				Stdout      string `json:"stdout"`
+				Stderr      string `json:"stderr"`
+				Interrupted *bool  `json:"interrupted"`
+				IsImage     *bool  `json:"isImage"`
+			} `json:"updatedToolOutput"`
+		} `json:"hookSpecificOutput"`
+	}
+	out := runToolSpoolHook(t, string(stdin))
+	if err := json.Unmarshal([]byte(out), &reply); err != nil || reply.Hook.Event != "PostToolUse" {
+		t.Fatalf("hook answered %q: %v", out, err)
+	}
+	got := reply.Hook.Output
+	if got.Interrupted == nil || got.IsImage == nil {
+		t.Fatalf("the Bash output shape was not kept: %s", out)
+	}
+	if strings.Contains(out, token) || len(got.Stdout) > 3600 || !strings.Contains(got.Stdout, "Status: success") {
+		t.Fatalf("stdout = %q", got.Stdout)
+	}
+
+	_, rest, ok := strings.Cut(got.Stdout, "tool-output read ")
+	if !ok {
+		t.Fatalf("no read handle in %q", got.Stdout)
+	}
+	handle, _, _ := strings.Cut(rest, " ")
+	text, err := runToolOutputRead(t, handle)
+	if err != nil || !strings.HasPrefix(text, "begin [REDACTED GITHUB TOKEN] xxx") || !strings.Contains(text, "more characters") {
+		t.Fatalf("read = %.80q, %v", text, err)
+	}
+
+	// Another task's directory does not hold the handle.
+	t.Setenv(tooloutput.DirEnv, filepath.Join(t.TempDir(), "tool-output"))
+	if text, err := runToolOutputRead(t, handle); err == nil {
+		t.Fatalf("another task read %.80q", text)
+	}
+
+	for _, ignored := range []string{`not json`, `{"tool_name":"Bash","tool_response":{"stdout":"short"}}`} {
+		if out := runToolSpoolHook(t, ignored); out != "" {
+			t.Fatalf("hook answered %q for %s", out, ignored)
+		}
+	}
+}
+
+// Above its own limit Claude Code hands the hook only the head of the output
+// and saves the rest to a file. The spool takes the whole file, and the reply
+// drops the pointer to that unredacted copy.
+func TestToolSpoolHookReadsPersistedBashOutput(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tool-output")
+	t.Setenv(tooloutput.DirEnv, dir)
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	full := strings.Repeat("x", 50000) + " the real end"
+	if err := os.WriteFile(saved, []byte(full), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := json.Marshal(map[string]any{"tool_name": "Bash", "tool_response": map[string]any{
+		"stdout": full[:30000], "stderr": "", "persistedOutputPath": saved, "persistedOutputSize": len(full),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runToolSpoolHook(t, string(stdin))
+	if !strings.Contains(out, "the real end") || strings.Contains(out, "persistedOutput") || len(out) > 4000 {
+		t.Fatalf("hook answered %d bytes: %.200q", len(out), out)
+	}
+}

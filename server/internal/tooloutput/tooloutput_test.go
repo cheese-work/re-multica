@@ -1,0 +1,122 @@
+package tooloutput
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+const fakeToken = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+
+func decode(t *testing.T, raw string) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func quoted(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func handleIn(t *testing.T, preview string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(preview, "tool-output read ")
+	if !ok {
+		t.Fatalf("preview has no read handle: %q", preview)
+	}
+	handle, _, _ := strings.Cut(rest, " ")
+	return handle
+}
+
+// Bash-shaped output keeps its shape; the long stream is redacted, saved
+// privately and replaced by its two ends.
+func TestBoundSpoolsLongStreams(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tool-output")
+	long := "FIRST " + fakeToken + "\n" + strings.Repeat("界", 12000) + "\nLAST"
+	got, changed := Bound(dir, "success", decode(t, `{"stdout":`+quoted(t, long)+`,"stderr":"warn","interrupted":false}`))
+	if !changed {
+		t.Fatal("long stdout was not bounded")
+	}
+	m := got.(map[string]any)
+	preview := m["stdout"].(string)
+	if m["stderr"] != "warn" || m["interrupted"] != false {
+		t.Fatalf("other fields changed: %v", m)
+	}
+	if n := utf8.RuneCountInString(preview); n > 3600 || !strings.Contains(preview, "FIRST ") || !strings.Contains(preview, "LAST") || !strings.Contains(preview, "Status: success") {
+		t.Fatalf("preview (%d chars): %q", n, preview)
+	}
+	if strings.Contains(preview, fakeToken) {
+		t.Fatal("preview holds the secret")
+	}
+
+	handle := handleIn(t, preview)
+	info, err := os.Stat(filepath.Join(dir, handle))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("spool file: %v, %v", info, err)
+	}
+	saved, err := os.ReadFile(filepath.Join(dir, handle))
+	if err != nil || strings.Contains(string(saved), fakeToken) || !strings.Contains(string(saved), "[REDACTED GITHUB TOKEN]") {
+		t.Fatalf("spool file is not redacted: %v", err)
+	}
+	text, total, err := Read(dir, handle, 0, 6)
+	if err != nil || text != "FIRST " || total != utf8.RuneCountInString(string(saved)) {
+		t.Fatalf("read = %q, %d, %v", text, total, err)
+	}
+	if text, _, err = Read(dir, handle, total-4, 100); err != nil || text != "LAST" {
+		t.Fatalf("read tail = %q, %v", text, err)
+	}
+	if text, _, err = Read(dir, handle, 0, 1<<20); err != nil || utf8.RuneCountInString(text) != MaxReadRunes {
+		t.Fatalf("one read returned %d chars, %v", utf8.RuneCountInString(text), err)
+	}
+
+	// Another task has its own directory, and a handle never names a path.
+	for _, bad := range []struct{ dir, handle string }{
+		{filepath.Join(t.TempDir(), "tool-output"), handle},
+		{dir, "../tool-output/" + handle},
+		{"", handle},
+	} {
+		if text, _, err := Read(bad.dir, bad.handle, 0, 10); err == nil {
+			t.Fatalf("Read(%q, %q) returned %q", bad.dir, bad.handle, text)
+		}
+	}
+}
+
+func TestBoundLeavesShortOutputAlone(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tool-output")
+	raw := `{"stdout":` + quoted(t, strings.Repeat("a", Threshold)) + `,"stderr":""}`
+	if _, changed := Bound(dir, "success", decode(t, raw)); changed {
+		t.Fatal("output at the threshold changed")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("nothing should be spooled")
+	}
+}
+
+// MCP content blocks count as one response; binary blocks pass through.
+func TestBoundMergesLongContentBlocks(t *testing.T) {
+	dir := t.TempDir()
+	half := quoted(t, strings.Repeat("a", 6000))
+	image := `{"type":"image","data":` + quoted(t, strings.Repeat("A", 20000)) + `,"mimeType":"image/png"}`
+	got, changed := Bound(dir, "success", decode(t, `[{"type":"text","text":`+half+`},`+image+`,{"type":"resource","resource":{"uri":"x","text":`+half+`}}]`))
+	blocks, ok := got.([]any)
+	if !changed || !ok || len(blocks) != 2 {
+		t.Fatalf("blocks = %v, changed %v", len(blocks), changed)
+	}
+	if text := blocks[0].(map[string]any)["text"].(string); len(text) > 3600 || handleIn(t, text) == "" {
+		t.Fatalf("text block: %d bytes", len(text))
+	}
+	if data := blocks[1].(map[string]any)["data"].(string); len(data) != 20000 {
+		t.Fatal("image data changed")
+	}
+}

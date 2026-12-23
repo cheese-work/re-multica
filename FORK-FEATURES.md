@@ -65,6 +65,7 @@ merging or deployment.
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
 | S26 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S27 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S28 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -262,6 +263,14 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
+### S28 · Keep large tool output out of the model context and read it back by handle
+
+- **Gap:** A large tool result enters the model context whole, with any secret it prints, and is paid for again on every later turn.
+- **Reproduce:** At the pin, `server/internal/daemon/execenv/runtime_skill_policy_test.go` fails: task settings carry no hook that bounds tool output.
+- **Scope:** In Claude Code task runs, a Bash, Grep, WebFetch, TaskOutput or MCP result above 10,000 characters is redacted, saved in the task's temp directory and replaced by its first and last 1,500 characters and a handle. `multica tool-output read` returns ranges and finds only the current task's handles. Read results and failed tool calls are unchanged.
+- **Retire when:** Upstream or the runtime bounds and redacts large tool results before model delivery, with a range read.
+- **Rollback:** Revert the PR. Spooled files are removed with their task directories.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -300,12 +309,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 27 | 42 | 64.3% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 28 | 43 | 65.1% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 27 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 28 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -317,7 +326,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S27), run failure recovery (S26), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S27, S28), run failure recovery (S26), MCP reads (S11),
   usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 

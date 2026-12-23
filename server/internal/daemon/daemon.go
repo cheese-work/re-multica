@@ -35,6 +35,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/selfexec"
+	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
@@ -228,6 +229,7 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+		tooloutput.DirEnv:      toolOutputDir(tempDir),
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -270,6 +272,15 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		}
 	}
 	return env
+}
+
+// toolOutputDir is where a task spools large tool output. It sits in the task
+// temp directory, so it is private to the task and removed with it.
+func toolOutputDir(tempDir string) string {
+	if tempDir == "" {
+		return ""
+	}
+	return filepath.Join(tempDir, "tool-output")
 }
 
 // taskRunner executes a single agent task and returns the result.
