@@ -181,17 +181,24 @@ func TestAgentQuestionDoesNotReviveAnIssueCancelledMeanwhile(t *testing.T) {
 // answer was accepted, so the agent cannot start.
 func archiveAgentOnAnswer(t *testing.T, questionID, agentID string) {
 	t.Helper()
-	dbfx.Exec(t, fmt.Sprintf(`
+	ctx := context.Background()
+	if err := testutil.ExecDDL(ctx, testPool, fmt.Sprintf(`
 		CREATE OR REPLACE FUNCTION archive_agent_q345() RETURNS trigger AS $f$
 		BEGIN
 			IF NEW.parent_id = '%s' THEN UPDATE agent SET archived_at = now() WHERE id = '%s'; END IF;
 			RETURN NEW;
-		END $f$ LANGUAGE plpgsql`, questionID, agentID))
-	dbfx.Exec(t, `CREATE TRIGGER archive_agent_q345 AFTER INSERT ON comment FOR EACH ROW EXECUTE FUNCTION archive_agent_q345()`)
-	t.Cleanup(func() {
-		testPool.Exec(context.Background(), `DROP TRIGGER IF EXISTS archive_agent_q345 ON comment`)
-		testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS archive_agent_q345()`)
-	})
+		END $f$ LANGUAGE plpgsql;
+		DROP TRIGGER IF EXISTS archive_agent_q345 ON comment;
+		CREATE TRIGGER archive_agent_q345 AFTER INSERT ON comment FOR EACH ROW EXECUTE FUNCTION archive_agent_q345()`, questionID, agentID)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dropArchiveAgentTrigger)
+}
+
+func dropArchiveAgentTrigger() {
+	_ = testutil.ExecDDL(context.Background(), testPool, `
+		DROP TRIGGER IF EXISTS archive_agent_q345 ON comment;
+		DROP FUNCTION IF EXISTS archive_agent_q345()`)
 }
 
 // The asking agent cannot start: the answer is withdrawn, the question opens
@@ -217,7 +224,7 @@ func TestFailedStartParksTheIssueAgain(t *testing.T) {
 	}
 
 	// The card is still answerable once the agent is back.
-	dbfx.Exec(t, `DROP TRIGGER archive_agent_q345 ON comment`)
+	dropArchiveAgentTrigger()
 	dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.agentID)
 	answerExportQuestion(t, question.ID).Want(http.StatusCreated)
 	if got := issueStatusOf(t, f.issueID); got != "blocked" {
