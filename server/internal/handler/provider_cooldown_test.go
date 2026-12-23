@@ -143,6 +143,7 @@ func TestProviderCooldown_ScheduleAndExhaustion(t *testing.T) {
 	for name, errMsg := range map[string]string{
 		"429": `API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`,
 		"503": `unexpected status 503 Service Unavailable: upstream is down`,
+		"503-code": `API error (attempt 3): request failed: unexpected status code 503`,
 		"529": `API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
