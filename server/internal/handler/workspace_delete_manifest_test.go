@@ -31,6 +31,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_skill":                        workspaceDelete,
 	"agent_task_queue":                   workspaceDelete,
 	"agent_task_run_preset":              workspaceDelete,
+	"agent_task_run_preset_attempt":      workspaceDelete,
 	"agent_to_label":                     workspaceDelete,
 	"attachment":                         workspaceDelete,
 	"autopilot":                          workspaceDelete,

@@ -117,7 +117,7 @@ func (q *Queries) HasOpenIssueBlockers(ctx context.Context, arg HasOpenIssueBloc
 
 const listIssueBlockers = `-- name: ListIssueBlockers :many
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM (SELECT DISTINCT unnest($1::uuid[])) AS t(issue_id)
 CROSS JOIN LATERAL (
  SELECT e.workspace_id, e.issue_id, e.blocker_issue_id, e.via FROM effective_issue_blocker e
@@ -185,7 +185,7 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 
 const listIssueBlockersForIssue = `-- name: ListIssueBlockersForIssue :many
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = $1 AND b.issue_id = $2

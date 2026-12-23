@@ -1008,6 +1008,8 @@
       "agent_fallback_message": "AI 代理未能產生有效回覆",
       "codex_resume_oversized": "會話過大，無法恢復",
       "idle_watchdog": "AI 代理長時間無活動，執行已停止",
+      "stalled_tool": "AI 代理已停止：工具呼叫長時間無回應",
+      "polling_timeout": "AI 代理已停止：工具呼叫持續輪詢，而沒有使用喚醒",
       "local_directory_error": "本地目錄出錯",
       "local_directory_missing": "專案的本地資料夾已不存在",
       "cancelled": "系統已取消",

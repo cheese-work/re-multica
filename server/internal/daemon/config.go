@@ -64,6 +64,10 @@ const (
 	//
 	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
 	DefaultAgentIdleWatchdog                    = 2 * time.Hour
+	// DefaultAgentToolWatchdog caps one silent tool call (RC-330): a run that
+	// waits inside a tool holds a concurrency slot, so the tool budget is
+	// min(idle, 30m) unless MULTICA_AGENT_TOOL_WATCHDOG raises it.
+	DefaultAgentToolWatchdog                    = 30 * time.Minute
 	DefaultRuntimeName                          = "Local Agent"
 	DefaultWorkspaceBootstrapSyncInterval       = 30 * time.Second
 	DefaultWorkspaceLegacySyncInterval          = 5 * time.Minute
@@ -205,7 +209,7 @@ type Config struct {
 	CodexThreadHandshakeTimeout time.Duration
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
-	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
+	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to min(AgentIdleWatchdog, 30m) (RC-330)
 	ClaudeArgs                  []string
 	CodexArgs                   []string
 	CodebuddyArgs               []string
@@ -417,6 +421,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
+	// RC-330 caps that default at DefaultAgentToolWatchdog (30m), so a run that
+	// waits inside one tool call frees its slot; the rest of this note predates it.
+	//
 	// The in-flight-tool budget defaults to the idle budget: the tool window
 	// only ever existed because 30 min was too short for a real build/install/
 	// test, and now that the idle budget is sized for the longest legitimate
@@ -441,7 +448,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// tool that never returns already has: such a run is bounded only by
 	// MULTICA_AGENT_TIMEOUT, which is itself 0 by default. Operators who want a
 	// stalled background shell bounded must leave this non-zero.
-	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", agentIdleWatchdog)
+	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", min(agentIdleWatchdog, DefaultAgentToolWatchdog))
 	if err != nil {
 		return Config{}, err
 	}
