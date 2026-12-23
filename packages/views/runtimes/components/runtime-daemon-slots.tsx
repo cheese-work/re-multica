@@ -24,6 +24,16 @@ function useCapWarning(runtime: AgentRuntime): string | null {
   return t(($) => $.detail.daemon_cap_warning, { cap, max });
 }
 
+/**
+ * The runtime that stands for its machine in the machine list: the limit is
+ * shared, so the highest cap decides whether to warn.
+ */
+export function machineSlotsRuntime(runtimes: AgentRuntime[]): AgentRuntime | undefined {
+  return runtimes
+    .filter((runtime) => runtime.daemon_slots)
+    .sort((a, b) => (b.max_concurrent_tasks ?? 0) - (a.max_concurrent_tasks ?? 0))[0];
+}
+
 /** Runtime list cell: tasks running on the machine against its limit. */
 export function DaemonSlotsCell({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");

@@ -90,6 +90,7 @@ import { QODER_RUNTIME_LOCATOR } from "./qoder-detail-page";
 import { RemoteRuntimeDialog } from "./remote-runtime-dialog";
 import { ConnectRemoteDialog } from "./connect-remote-dialog";
 import { ProviderLogo } from "./provider-logo";
+import { DaemonSlotsCell, machineSlotsRuntime } from "./runtime-daemon-slots";
 import { RuntimeList, buildWorkloadIndex } from "./runtime-list";
 import { RuntimesIntro } from "./runtimes-intro";
 import {
@@ -342,6 +343,7 @@ export function RuntimesPage({
     onQoder: openQoder,
   };
 
+  const showSlots = visibleMachines.some((machine) => machineSlotsRuntime(machine.runtimes));
   const columns = useMemo<CollectionColumn<RuntimeRow>[]>(
     () => [
       {
@@ -386,6 +388,21 @@ export function RuntimesPage({
         width: 112,
         cell: (row) => <RuntimeWorkloadCell row={row} />,
       },
+      ...(showSlots
+        ? [
+            {
+              key: "slots",
+              header: t(($) => $.list.col_slots),
+              width: 128,
+              cell: (row: RuntimeRow) => {
+                if (row.kind === "qoder") return <CollectionEmptyValue />;
+                if (row.kind !== "machine") return null;
+                const runtime = machineSlotsRuntime(row.machine.runtimes);
+                return runtime ? <DaemonSlotsCell runtime={runtime} /> : <CollectionEmptyValue />;
+              },
+            },
+          ]
+        : []),
       {
         key: "status",
         header: t(($) => $.page.columns.status),
@@ -394,7 +411,7 @@ export function RuntimesPage({
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
     ],
-    [t, currentUserId, members, bootstrapping],
+    [t, currentUserId, members, bootstrapping, showSlots],
   );
 
   const machineRows: RuntimeRow[] = visibleMachines.map((machine) => ({
