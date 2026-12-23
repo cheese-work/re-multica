@@ -285,11 +285,18 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	if !started {
 		slog.Warn("answer question: asking agent not started; withdrawing the answer", append(logger.RequestAttrs(r),
 			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
-		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer); {
+		// The question is open again after the withdrawal, so the issue waits
+		// again: in the withdrawal's own transaction, and only if it is still
+		// as this answer left it.
+		var reparked parkedAgain
+		var guards []commentDeleteGuard
+		if result.moved {
+			guards = append(guards, reparkGuard(ctx, issue, &reparked))
+		}
+		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer, guards...); {
 		case err == nil:
-			if result.moved {
-				// The question is open again, so the issue waits again.
-				h.parkIssueAgain(ctx, r, issue, actorType, actorID)
+			if reparked.moved {
+				h.publishQuestionStatus(ctx, issue, reparked.issue, actorType, actorID)
 			}
 			writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
 			return
@@ -335,36 +342,6 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		Answer:       answerResp,
 		AgentStarted: started,
 	})
-}
-
-// parkIssueAgain puts an issue back in cheese_decision after its answer was
-// withdrawn and the question reopened.
-func (h *Handler) parkIssueAgain(ctx context.Context, r *http.Request, issue db.Issue, actorType, actorID string) {
-	type parked struct {
-		issue db.Issue
-		moved bool
-	}
-	result, err := wakeupWrite(h, r.WithContext(ctx), func(q *db.Queries) (parked, error) {
-		// issue is what the answer left. If a person moved it since, or the
-		// question was answered again, that decision stands.
-		current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
-		if err != nil || current.Status != issue.Status || current.Revision != issue.Revision {
-			return parked{}, err
-		}
-		open, err := q.CountOpenQuestionsOnIssue(ctx, db.CountOpenQuestionsOnIssueParams{IssueID: current.ID, WorkspaceID: current.WorkspaceID})
-		if err != nil || open == 0 {
-			return parked{}, err
-		}
-		moved, err := moveIssueStatus(ctx, q, current, cheeseDecisionStatus, pgtype.UUID{})
-		return parked{issue: moved, moved: err == nil}, err
-	})
-	if err != nil {
-		slog.Warn("answer question: park issue again failed", "issue_id", uuidToString(issue.ID), "error", err)
-		return
-	}
-	if result.moved {
-		h.publishQuestionStatus(ctx, issue, result.issue, actorType, actorID)
-	}
 }
 
 // questionStartTimeout bounds starting the asking agent after an answer
@@ -424,8 +401,8 @@ var errAnswerTaken = errors.New("a run has taken the answer")
 // returned. A run cannot take the answer after that check, because linking a
 // task to the answer waits for the row lock and then finds it gone. A
 // transient store error is retried.
-func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, agent db.Agent, answer db.Comment) error {
-	taken := func(qtx *db.Queries, target db.Comment) error {
+func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, agent db.Agent, answer db.Comment, extra ...commentDeleteGuard) error {
+	guards := append([]commentDeleteGuard{func(qtx *db.Queries, target db.Comment) error {
 		taken, err := answerTakenByRun(ctx, qtx, issue, agent, target.ID)
 		if err != nil {
 			return err
@@ -434,7 +411,7 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			return errAnswerTaken
 		}
 		return nil
-	}
+	}}, extra...)
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -444,7 +421,7 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, taken)
+		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, guards...)
 		if err == nil || errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

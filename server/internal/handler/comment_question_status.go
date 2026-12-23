@@ -133,3 +133,27 @@ func (h *Handler) publishQuestionStatus(ctx context.Context, prev, updated db.Is
 		"source":         "agent_question",
 	})
 }
+
+// parkedAgain is what reparkGuard did to the issue.
+type parkedAgain struct {
+	issue db.Issue
+	moved bool
+}
+
+// reparkGuard puts the issue back in cheese_decision inside the transaction
+// that withdraws a failed answer, which reopens its question. issue is what
+// the answer left. The guard runs with the issue and the answer locked and
+// before the delete bumps the revision, so a status or revision that differs
+// means a person changed the issue since, and that change stands.
+func reparkGuard(ctx context.Context, issue db.Issue, out *parkedAgain) commentDeleteGuard {
+	return func(qtx *db.Queries, _ db.Comment) error {
+		*out = parkedAgain{}
+		current, err := qtx.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+		if err != nil || current.Status != issue.Status || current.Revision != issue.Revision {
+			return err
+		}
+		moved, err := moveIssueStatus(ctx, qtx, current, cheeseDecisionStatus, pgtype.UUID{})
+		*out = parkedAgain{issue: moved, moved: err == nil}
+		return err
+	}
+}

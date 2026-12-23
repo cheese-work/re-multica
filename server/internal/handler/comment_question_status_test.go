@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // defineCheeseDecision defines the workspace's cheese_decision status for the
@@ -175,18 +176,67 @@ func TestAgentQuestionDoesNotReviveAnIssueCancelledMeanwhile(t *testing.T) {
 	}
 }
 
-// When the answer's agent cannot start, the answer is withdrawn and the issue
-// waits again, but only if nobody moved it since the answer restored it.
-func TestParkIssueAgainKeepsADecisionMadeMeanwhile(t *testing.T) {
+// archiveAgentOnAnswer archives the asking agent in the same statement that
+// saves the answer to questionID, as if it lost its runtime a moment after the
+// answer was accepted, so the agent cannot start.
+func archiveAgentOnAnswer(t *testing.T, questionID, agentID string) {
+	t.Helper()
+	dbfx.Exec(t, fmt.Sprintf(`
+		CREATE OR REPLACE FUNCTION archive_agent_q345() RETURNS trigger AS $f$
+		BEGIN
+			IF NEW.parent_id = '%s' THEN UPDATE agent SET archived_at = now() WHERE id = '%s'; END IF;
+			RETURN NEW;
+		END $f$ LANGUAGE plpgsql`, questionID, agentID))
+	dbfx.Exec(t, `CREATE TRIGGER archive_agent_q345 AFTER INSERT ON comment FOR EACH ROW EXECUTE FUNCTION archive_agent_q345()`)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DROP TRIGGER IF EXISTS archive_agent_q345 ON comment`)
+		testPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS archive_agent_q345()`)
+	})
+}
+
+// The asking agent cannot start: the answer is withdrawn, the question opens
+// again and the issue waits in cheese_decision again. The withdrawal bumps the
+// issue's revision itself, which must not count as someone else's change.
+func TestFailedStartParksTheIssueAgain(t *testing.T) {
+	defineCheeseDecision(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Exec(t, `UPDATE issue SET status = 'blocked' WHERE id = $1`, f.issueID)
+	question := askExportQuestion(t, f)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	archiveAgentOnAnswer(t, question.ID, f.agentID)
+
+	answerExportQuestion(t, question.ID).Want(http.StatusServiceUnavailable)
+	if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+		t.Fatalf("the question is open again, issue is %q", got)
+	}
+	var answered bool
+	dbfx.QueryRow(t, `SELECT question_answered_at IS NOT NULL FROM comment WHERE id = $1`, question.ID).Scan(&answered)
+	if answered {
+		t.Fatal("the withdrawn answer must reopen the question")
+	}
+
+	// The card is still answerable once the agent is back.
+	dbfx.Exec(t, `DROP TRIGGER archive_agent_q345 ON comment`)
+	dbfx.Exec(t, `UPDATE agent SET archived_at = NULL WHERE id = $1`, f.agentID)
+	answerExportQuestion(t, question.ID).Want(http.StatusCreated)
+	if got := issueStatusOf(t, f.issueID); got != "blocked" {
+		t.Fatalf("after the retry the issue is %q, want blocked", got)
+	}
+}
+
+// The withdrawal re-parks only an issue nobody changed since the answer
+// restored it; a person's cancel, move or edit stands.
+func TestWithdrawalKeepsAChangeMadeAfterTheAnswer(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change string
 		want   string
 	}{
 		{"untouched", ``, "cheese_decision"},
-		{"cancelled", `UPDATE issue SET status = 'cancelled' WHERE id = $1`, "cancelled"},
-		{"moved to review", `UPDATE issue SET status = 'in_review' WHERE id = $1`, "in_review"},
-		{"changed since", `UPDATE issue SET revision = revision + 1 WHERE id = $1`, "in_progress"},
+		{"cancelled", `UPDATE issue SET status = 'cancelled', revision = revision + 1 WHERE id = $1`, "cancelled"},
+		{"moved to review", `UPDATE issue SET status = 'in_review', revision = revision + 1 WHERE id = $1`, "in_review"},
+		{"edited", `UPDATE issue SET revision = revision + 1 WHERE id = $1`, "in_progress"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defineCheeseDecision(t)
@@ -195,19 +245,24 @@ func TestParkIssueAgainKeepsADecisionMadeMeanwhile(t *testing.T) {
 			dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
 			question := askExportQuestion(t, f)
 			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
-			answerExportQuestion(t, question.ID).Want(http.StatusCreated)
-			restored, err := testHandler.Queries.GetIssue(context.Background(), parseUUID(f.issueID))
+			var answered AnswerCommentQuestionResponse
+			answerExportQuestion(t, question.ID).Want(http.StatusCreated).JSON(&answered)
+			ctx := context.Background()
+			restored, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.issueID))
 			if err != nil || restored.Status != "in_progress" {
 				t.Fatalf("restored issue %q, %v", restored.Status, err)
 			}
-			// The withdrawal reopened the question.
-			dbfx.Exec(t, `UPDATE comment SET question_answered_at = NULL, question_answer_comment_id = NULL WHERE id = $1`, question.ID)
+			// No run took the answer, as when the start failed.
+			dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
 			if tc.change != "" {
 				dbfx.Exec(t, tc.change, f.issueID)
 			}
 
-			req := newRequest(http.MethodPost, "/api/comments/"+question.ID+"/question-answer", nil)
-			testHandler.parkIssueAgain(context.Background(), req, restored, "member", testUserID)
+			var again parkedAgain
+			answer := db.Comment{ID: parseUUID(answered.Answer.ID)}
+			if err := testHandler.withdrawQuestionAnswer(ctx, restored, questionAgent(t, f.agentID), answer, reparkGuard(ctx, restored, &again)); err != nil {
+				t.Fatalf("withdraw: %v", err)
+			}
 			if got := issueStatusOf(t, f.issueID); got != tc.want {
 				t.Fatalf("issue is %q, want %q", got, tc.want)
 			}
