@@ -764,7 +764,7 @@ func TestNewTaskSlotSemaphoreReturnsStableSlotIndexes(t *testing.T) {
 	seen := make(map[int]bool)
 	for i := 0; i < 4; i++ {
 		select {
-		case slot := <-sem:
+		case slot := <-sem.ch:
 			if slot < 0 || slot > 3 {
 				t.Fatalf("slot out of range: %d", slot)
 			}
@@ -778,14 +778,14 @@ func TestNewTaskSlotSemaphoreReturnsStableSlotIndexes(t *testing.T) {
 	}
 
 	select {
-	case slot := <-sem:
+	case slot := <-sem.ch:
 		t.Fatalf("expected semaphore to be empty, got slot %d", slot)
 	default:
 	}
 
-	sem <- 2
+	sem.put(2)
 	select {
-	case slot := <-sem:
+	case slot := <-sem.ch:
 		if slot != 2 {
 			t.Fatalf("expected released slot 2, got %d", slot)
 		}

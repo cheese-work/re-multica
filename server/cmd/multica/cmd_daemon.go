@@ -168,6 +168,7 @@ func init() {
 	daemonCmd.AddCommand(daemonLogsCmd)
 	daemonCmd.AddCommand(daemonDiskUsageCmd)
 	daemonCmd.AddCommand(daemonGCCmd)
+	daemonCmd.AddCommand(daemonConcurrencyCmd)
 	daemonCmd.AddCommand(daemonEnsureLarkCLICmd)
 }
 
@@ -1773,6 +1774,9 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	// Answers "why is a daemon running that I never started?" — the reporter's
 	// ask in #6694. Only rendered when the daemon names a manager, so a
 	// standalone daemon and an older one that cannot say both stay unchanged.
+	if limit, ok := health["max_concurrent_tasks"].(float64); ok && limit > 0 {
+		rows = append(rows, row{"Task slots", fmt.Sprintf("%v active / %v max", health["active_task_count"], limit)})
+	}
 	if managed, ok := health["launched_by"].(string); ok && managed != "" {
 		rows = append(rows, row{"Managed by", describeDaemonManager(managed)})
 	}
