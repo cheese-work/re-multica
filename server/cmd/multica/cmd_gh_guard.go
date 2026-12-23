@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -22,7 +23,8 @@ import (
 // refuses `gh pr create` on a branch that adds an agent PR rule to the
 // repository's workflows and, with MULTICA_GH_GUARD_TITLES=required (the
 // daemon default), a PR title that is not a conventional type(scope): subject
-// header with exactly one [squash] or [merge].
+// header with exactly one [squash] or [merge]. It also refuses `gh pr create`
+// for an issue's PR whose body has no close-intent line (checkCloseIntent).
 var ghGuardCmd = &cobra.Command{
 	Use:                "gh-guard -- [gh arguments]",
 	Short:              "Check pull requests against agent rules, then run gh",
@@ -64,8 +66,8 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 
 // checkGHRules applies the agent PR rules to gh arguments before gh contacts
 // GitHub: with MULTICA_GH_GUARD_TITLES=required, exactly one [squash] or
-// [merge] in a PR title, and on `gh pr create`, no agent PR rule added to the
-// repository's workflows.
+// [merge] in a PR title, and on `gh pr create`, a close-intent line for the
+// PR's issue and no agent PR rule added to the repository's workflows.
 func checkGHRules(args []string, getenv func(string) string) error {
 	refuse := func(err error) error {
 		return fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
@@ -80,6 +82,9 @@ func checkGHRules(args []string, getenv func(string) string) error {
 	}
 	// Help does not skip this: a misread help flag must not open a PR.
 	if c, _ := prtitle.ParseGH(args); c.Command == "create" {
+		if err := checkCloseIntent(c, getenv); err != nil {
+			return refuse(err)
+		}
 		if err := checkWorkflows(c); err != nil {
 			return refuse(err)
 		}
@@ -112,6 +117,60 @@ func runGHRelayHelper(args []string, stderr io.Writer) int {
 		}
 	}
 	return agent.RunGHRelay(args)
+}
+
+var (
+	parenthesized = regexp.MustCompile(`\(([^()]*)\)`)
+	issueKey      = regexp.MustCompile(`\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b`)
+	htmlComment   = regexp.MustCompile(`(?s)<!--.*?-->`)
+)
+
+// checkCloseIntent applies to a PR for an issue: one named by
+// MULTICA_ISSUE_IDENTIFIER or by a key in parentheses in the title. Its body
+// needs a line that starts with Closes, Fixes, Resolves or, for partial work,
+// Part of, followed by one of those IDs.
+func checkCloseIntent(c prtitle.Call, getenv func(string) string) error {
+	title, titled := c.Flag("title")
+	if c.Help && !titled {
+		return nil
+	}
+	var ids []string
+	if id := strings.TrimSpace(getenv("MULTICA_ISSUE_IDENTIFIER")); id != "" {
+		ids = append(ids, id)
+	}
+	for _, group := range parenthesized.FindAllStringSubmatch(title, -1) {
+		ids = append(ids, issueKey.FindAllString(group[1], -1)...)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	body, err := prBody(c)
+	if err == nil {
+		body = htmlComment.ReplaceAllString(body, "")
+		for _, id := range ids {
+			line := `(?im)^[ \t]*(?:[-*][ \t]+)?(?:closes|fixes|resolves|part of):?[ \t]+` + regexp.QuoteMeta(id) + `\b`
+			if regexp.MustCompile(line).MatchString(body) {
+				return nil
+			}
+		}
+		err = errors.New("PR body has no close-intent line for " + ids[0])
+	}
+	return fmt.Errorf(`%w: pass --body or --body-file <path> with "Closes %s" on its own line, or "Part of %s" if this PR is only part of the issue`, err, ids[0], ids[0])
+}
+
+// prBody returns the body gh would send: --body-file wins over --body. Only a
+// regular file is read, so the check never drains a stream gh still needs.
+func prBody(c prtitle.Call) (string, error) {
+	file, _ := c.Flag("body-file")
+	if file == "" {
+		body, _ := c.Flag("body")
+		return body, nil
+	}
+	if info, err := os.Stat(file); file == "-" || err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("Multica cannot check the PR body in --body-file %q, which is not a readable regular file", file)
+	}
+	b, err := os.ReadFile(file)
+	return string(b), err
 }
 
 // checkWorkflows compares the workflow and action files of every head gh may
