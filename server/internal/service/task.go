@@ -44,6 +44,8 @@ type TaskService struct {
 	// only feeds self-host telemetry. Off unless the server enables telemetry
 	// at startup, so DO_NOT_TRACK stops collection, not just delivery.
 	RecordMemberActivity bool
+	// Now is the clock that stamps a deferred retry's fire_at. Nil is time.Now.
+	Now func() time.Time
 
 	Queries   *db.Queries
 	TxStarter TxStarter
@@ -6031,7 +6033,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			// (provider_network's final attempt waits ~5s); a zero delay leaves
 			// fire_at NULL so the child is created immediately-claimable.
 			if delay := retryDelayForAttempt(schedule, parent.Attempt); delay > 0 {
-				retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
+				retryFireAt = pgtype.Timestamptz{Time: s.now().Add(delay), Valid: true}
 			}
 			if agent, aerr := s.Queries.GetAgent(ctx, parent.AgentID); aerr != nil {
 				// Best-effort: a missing overlay is not retry-fatal — the child
@@ -6521,6 +6523,13 @@ const (
 
 var providerCooldownDelays = [providerCooldownMaxAttempts - 1]time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute}
 
+func (s *TaskService) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
 // retrySchedule names the schedule a failure retries on: its own reason, or the
 // shared cooldown when the error text proves a transient provider rejection.
 func retrySchedule(reason, errMsg string) string {
@@ -6769,7 +6778,7 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	// child's max_attempts so the retry chain stays self-consistent.
 	var retryFireAt pgtype.Timestamptz
 	if delay := retryDelayForAttempt(schedule, parent.Attempt); delay > 0 {
-		retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
+		retryFireAt = pgtype.Timestamptz{Time: s.now().Add(delay), Valid: true}
 	}
 	// Same advisory slot check as FailTask's path, for the same reason: skip the
 	// work when a successor is already visible. Losing the race is handled by

@@ -23,7 +23,7 @@ type cooldownFixture struct {
 func newCooldownFixture(t *testing.T, name string) cooldownFixture {
 	t.Helper()
 	if testHandler == nil || testPool == nil {
-		t.Skip("database not available")
+		t.Fatal("database required: these are acceptance tests")
 	}
 	f := cooldownFixture{runtimeID: dbfx.Runtime(t, "cooldown-rt-"+name)}
 	f.agentID = dbfx.Agent(t, "cooldown-agent-"+name, f.runtimeID)
