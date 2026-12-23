@@ -889,7 +889,9 @@ type Daemon struct {
 	drainExiting bool
 	draining     atomic.Bool
 	drainPID     int
-	pollerWakeup chan struct{} // set by pollLoop so a cancelled drain wakes the poller
+	// drainWatching: a goroutine is watching a live predecessor.
+	drainWatching atomic.Bool
+	pollerWakeup  chan struct{} // set by pollLoop so a cancelled drain wakes the poller
 
 	activeEnvRootsMu    sync.Mutex
 	activeEnvRootsCond  *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
@@ -2217,7 +2219,7 @@ func (d *Daemon) reregisterWorkspaceAfterRuntimeGone(ctx context.Context, worksp
 	// because its surviving runtime IDs may still be actively executing
 	// tasks for the user (MUL-3332).
 	for _, rid := range newIDs {
-		if err := d.client.RecoverOrphans(ctx, rid); err != nil {
+		if err := d.recoverOrphans(ctx, rid); err != nil {
 			d.logger.Warn("recover-orphans after re-register failed",
 				"runtime_id", rid, "error", err)
 		}
@@ -5162,7 +5164,7 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		// at in_progress until the slow heartbeat sweeper or the in-flight
 		// task timeout (2.5h) kicks in.
 		for _, rid := range runtimeIDs {
-			if err := d.client.RecoverOrphans(ctx, rid); err != nil {
+			if err := d.recoverOrphans(ctx, rid); err != nil {
 				d.logger.Warn("recover-orphans failed", "runtime_id", rid, "error", err)
 			}
 		}
