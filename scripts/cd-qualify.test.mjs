@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -444,4 +444,104 @@ test("every action the workflow uses is pinned in actions.lock", { skip: workflo
   const pinned = [...lock.matchAll(/- '([^']+)'/g)].map((m) => m[1]).sort();
   const used = [...new Set([...readFileSync(WORKFLOW, "utf8").matchAll(/uses: (\S+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(used, pinned);
+});
+
+function extractWorkflowBlock(startPattern, endPattern) {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  const start = wf.search(startPattern);
+  assert.notEqual(start, -1, `workflow lacks ${startPattern}`);
+  const tail = wf.slice(start);
+  const end = endPattern ? tail.search(endPattern) : -1;
+  return (end === -1 ? tail : tail.slice(0, end)).trim();
+}
+
+function replayBuilderAndCleanup({ dockerEnv = {}, failBuildxCreate = false } = {}) {
+  const setupStep = extractWorkflowBlock(/^ *export DOCKER_CONFIG="\$RUNNER_TEMP\/docker-config"/m, /\n\n      - name: Build or reuse/);
+  const cleanupStep = extractWorkflowBlock(/^ *if \[ -d "\$DOCKER_CONFIG" \]; then docker buildx rm/m, null);
+  const dir = mkdtempSync(join(tmpdir(), "cd-qualify-builder-"));
+  const bin = join(dir, "bin");
+  const runnerTemp = join(dir, "runner-temp");
+  const home = join(dir, "home");
+  const logFile = join(dir, "docker.log");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(runnerTemp, { recursive: true });
+  mkdirSync(home, { recursive: true });
+  const stub = join(bin, "docker");
+  writeFileSync(
+    stub,
+    `#!/usr/bin/env bash
+printf '%s|%s\\n' "\${DOCKER_CONFIG:-}" "$*" >> ${JSON.stringify(logFile)}
+if [ "\${FAIL_BUILDX_CREATE:-0}" = "1" ] && [ "\${1:-}" = "buildx" ] && [ "\${2:-}" = "create" ]; then
+  exit 1
+fi
+exit 0
+`,
+  );
+  chmodSync(stub, 0o755);
+  const baseEnv = Object.fromEntries(
+    Object.entries(childEnv({})).filter(([k]) => !/^DOCKER_(HOST|TLS_VERIFY|CERT_PATH|CONFIG)$/.test(k)),
+  );
+  const env = {
+    ...baseEnv,
+    PATH: `${bin}:${baseEnv.PATH ?? "/usr/bin:/bin"}`,
+    HOME: home,
+    RUNNER_TEMP: runnerTemp,
+    BUILDER: "cd-qualify-42-1",
+    GH_TOKEN: "test-token",
+    GITHUB_ACTOR: "owner",
+    FAIL_BUILDX_CREATE: failBuildxCreate ? "1" : "0",
+    ...dockerEnv,
+  };
+  const setup = spawnSync("bash", ["-euo", "pipefail", "-c", setupStep], { cwd: dir, encoding: "utf8", env });
+  const setupCalls = existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean) : [];
+  writeFileSync(logFile, "");
+  mkdirSync(join(runnerTemp, "cli"), { recursive: true });
+  mkdirSync(join(dir, "out"), { recursive: true });
+  const cleanup = spawnSync("bash", ["-euo", "pipefail", "-c", cleanupStep], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...env, DOCKER_CONFIG: join(runnerTemp, "docker-config") },
+  });
+  const cleanupCalls = existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean) : [];
+  return { dir, runnerTemp, dockerConfig: join(runnerTemp, "docker-config"), setup, setupCalls, cleanup, cleanupCalls };
+}
+
+test("the builder setup creates and passes a job-scoped Docker context on DinD TLS runners", { skip: workflowSkip }, () => {
+  for (const tlsEnv of [
+    { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
+    { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_CERT_PATH: "/certs/client" },
+  ]) {
+    const r = replayBuilderAndCleanup({ dockerEnv: tlsEnv });
+    assert.equal(r.setup.status, 0, r.setup.stderr);
+    assert.deepEqual(r.setupCalls, [
+      `${r.dockerConfig}|context create cd-qualify-42-1-ctx`,
+      `${r.dockerConfig}|buildx create --name cd-qualify-42-1 --driver docker-container --bootstrap cd-qualify-42-1-ctx`,
+      `${r.dockerConfig}|login ghcr.io -u owner --password-stdin`,
+    ]);
+  }
+});
+
+test("the builder setup keeps the original buildx create command on non-TLS runners", { skip: workflowSkip }, () => {
+  const r = replayBuilderAndCleanup();
+  assert.equal(r.setup.status, 0, r.setup.stderr);
+  assert.deepEqual(r.setupCalls, [
+    `${r.dockerConfig}|buildx create --name cd-qualify-42-1 --driver docker-container --bootstrap`,
+    `${r.dockerConfig}|login ghcr.io -u owner --password-stdin`,
+  ]);
+});
+
+test("the cleanup step removes the builder, context and job Docker config after a builder failure", { skip: workflowSkip }, () => {
+  const r = replayBuilderAndCleanup({
+    dockerEnv: { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
+    failBuildxCreate: true,
+  });
+  assert.notEqual(r.setup.status, 0, "simulated buildx create failure must fail setup");
+  assert.equal(r.cleanup.status, 0, r.cleanup.stderr);
+  assert.deepEqual(r.cleanupCalls, [
+    `${r.dockerConfig}|buildx rm cd-qualify-42-1`,
+    `${r.dockerConfig}|context rm -f cd-qualify-42-1-ctx`,
+  ]);
+  assert.equal(existsSync(r.dockerConfig), false, "job DOCKER_CONFIG must be removed");
+  assert.equal(existsSync(join(r.runnerTemp, "cli")), false, "temp cli dir must be removed");
+  assert.equal(existsSync(join(r.dir, "out")), false, "out dir must be removed");
 });
