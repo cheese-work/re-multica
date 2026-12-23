@@ -13,17 +13,18 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
-// slowInsertTrigger delays the insert of one agent's run on one issue, so a
-// test can start a competing enqueue while that insert is open. It is scoped
-// to the fixture's own rows.
-func (f admitFixture) slowInsertTrigger(t *testing.T, issueID, agentID string) {
+// raceOpenInsert runs holder, waits until holder's insert of agentID's run on
+// issueID is open, then runs contender. The insert stays open until contender
+// has finished or is waiting on a lock, so scheduling cannot reorder the two.
+func (f admitFixture) raceOpenInsert(t *testing.T, issueID, agentID string, holder, contender func()) {
 	t.Helper()
-	name := "rc329_slow_" + strings.ReplaceAll(agentID, "-", "")[:16]
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	name := "rc329_hold_" + strings.ReplaceAll(agentID, "-", "")[:16]
 	if err := testutil.ExecDDL(ctx, f.pool, fmt.Sprintf(`
 		CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $f$
 		BEGIN
-			IF NEW.issue_id = '%[2]s' AND NEW.agent_id = '%[3]s' THEN PERFORM pg_sleep(0.6); END IF;
+			IF NEW.issue_id = '%[2]s' AND NEW.agent_id = '%[3]s' THEN PERFORM pg_advisory_xact_lock(hashtext('%[1]s')); END IF;
 			RETURN NEW;
 		END $f$;
 		CREATE TRIGGER %[1]s BEFORE INSERT ON agent_task_queue FOR EACH ROW EXECUTE FUNCTION %[1]s()`, name, issueID, agentID)); err != nil {
@@ -32,6 +33,47 @@ func (f admitFixture) slowInsertTrigger(t *testing.T, issueID, agentID string) {
 	t.Cleanup(func() {
 		testutil.ExecDDL(context.Background(), f.pool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %[1]s ON agent_task_queue; DROP FUNCTION IF EXISTS %[1]s()`, name))
 	})
+	gate, err := f.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	// Releasing the lock first lets both goroutines end on every exit path.
+	defer wg.Wait()
+	defer gate.Release()
+	defer gate.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, name)
+	if _, err := gate.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, name); err != nil {
+		t.Fatal(err)
+	}
+	start := func(run func()) <-chan struct{} {
+		done := make(chan struct{})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(done)
+			run()
+		}()
+		return done
+	}
+	waitFor := func(waiters int, done <-chan struct{}) (finished bool) {
+		for {
+			select {
+			case <-done:
+				return true
+			case <-ctx.Done():
+				t.Fatalf("no %d advisory lock waiters: %v", waiters, ctx.Err())
+			case <-time.After(10 * time.Millisecond):
+			}
+			if f.count(t, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) >= waiters {
+				return false
+			}
+		}
+	}
+	if waitFor(1, start(holder)) {
+		t.Fatal("holder finished without reaching its insert")
+	}
+	waitFor(2, start(contender))
 }
 
 // P1-5 (second review): the cap check of a workflow handoff must hold its lock
@@ -40,22 +82,14 @@ func (f admitFixture) slowInsertTrigger(t *testing.T, issueID, agentID string) {
 func TestRunAdmissionRunCapHoldsThroughWorkflowHandoffInsert(t *testing.T) {
 	f := newAdmitFixture(t, `{"run_cap_7d": 2}`)
 	f.completedTask(t, f.issueID, "")
-	f.slowInsertTrigger(t, f.issueID, f.agentID)
 	other := f.newAgent(t, " mention")
 	issue := f.issue(t, f.issueID)
-	var wg sync.WaitGroup
 	var handoffErr, mentionErr error
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	f.raceOpenInsert(t, f.issueID, f.agentID, func() {
 		_, handoffErr = f.svc.EnqueueTaskForWorkflowHandoff(context.Background(), issue, "", pgtype.UUID{})
-	}()
-	go func() {
-		defer wg.Done()
-		time.Sleep(250 * time.Millisecond) // the handoff insert is open
+	}, func() {
 		_, mentionErr = f.svc.EnqueueTaskForMention(context.Background(), issue, util.MustParseUUID(other), pgtype.UUID{}, OriginDerived)
-	}()
-	wg.Wait()
+	})
 	if handoffErr != nil {
 		t.Fatalf("handoff: %v", handoffErr)
 	}
@@ -78,22 +112,14 @@ func TestRunAdmissionRunCapHoldsThroughDelegatedRecoveryInsert(t *testing.T) {
 	if err != nil || target == nil || !created {
 		t.Fatalf("seed recovery: created=%v err=%v", created, err)
 	}
-	a.slowInsertTrigger(t, f.issueID, f.coordinator)
 	other := a.newAgent(t, " mention")
 	issue := a.issue(t, f.issueID)
-	var wg sync.WaitGroup
 	var mentionErr error
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
+	a.raceOpenInsert(t, f.issueID, f.coordinator, func() {
 		_ = svc.DispatchDelegatedFailureRecoveryComment(ctx, target.comment, pgtype.UUID{})
-	}()
-	go func() {
-		defer wg.Done()
-		time.Sleep(250 * time.Millisecond) // the recovery insert is open
+	}, func() {
 		_, mentionErr = svc.EnqueueTaskForMention(ctx, issue, util.MustParseUUID(other), pgtype.UUID{}, OriginDerived)
-	}()
-	wg.Wait()
+	})
 	if reason, _ := AdmissionReason(mentionErr); reason != "run_cap" {
 		t.Fatalf("mention = %v, want run_cap (the recovery holds the last slot)", mentionErr)
 	}
