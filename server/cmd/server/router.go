@@ -2512,6 +2512,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/changes", h.ListSearchIndexChanges)
 			})
 
+			// A person's attestation that a commit is deployed (RC-308).
+			r.With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
+
 			// Issues
 			r.Route("/api/issues", func(r chi.Router) {
 				r.Post("/table/groups", h.ListIssueTableGroups)

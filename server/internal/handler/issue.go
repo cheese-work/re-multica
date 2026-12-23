@@ -313,7 +313,10 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 			return innerErr
 		}
 		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
-		return innerErr
+		if innerErr != nil {
+			return innerErr
+		}
+		return checkAgentBlockedWait(ctx, q, current, issue.Status)
 	})
 	if err != nil {
 		return issue, current, err
@@ -4407,6 +4410,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			}
 		}
 	}
+	if err := checkAgentBlockedWait(ctx, qtx, current, issue.Status); err != nil {
+		return db.Issue{}, current, false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("commit atomic issue update: %w", err)
 	}
@@ -4762,6 +4768,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if writeIssueStatusRaceError(w, err) {
+			return
+		}
+		if errors.Is(err, errBlockedWithoutTypedWait) {
+			writeErrorCode(w, http.StatusUnprocessableEntity, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
 			return
 		}
 		if writeDuplicateMarkError(w, err) {
@@ -5753,6 +5763,17 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.DryRun {
+			// A dry run writes nothing, so it can only judge a request that
+			// leaves the waits as they are.
+			if params.Status.Valid && !issueBlockerGraphTouched(rawUpdates) {
+				if err := checkAgentBlockedWait(r.Context(), h.Queries, prevIssue, params.Status.String); errors.Is(err, errBlockedWithoutTypedWait) {
+					skip(issueID, identifier, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
+					continue
+				} else if err != nil {
+					skip(issueID, identifier, "internal_error", "failed to check the issue's waits")
+					continue
+				}
+			}
 			results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeWouldUpdate})
 			continue
 		}
@@ -5821,6 +5842,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, errIssueParentGone) {
 				skip(issueID, identifier, "parent_not_found", errIssueParentGone.Error())
+				continue
+			}
+			if errors.Is(err, errBlockedWithoutTypedWait) {
+				skip(issueID, identifier, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
 				continue
 			}
 			slog.Warn("batch update issue failed", "issue_id", issueID, "error", err)

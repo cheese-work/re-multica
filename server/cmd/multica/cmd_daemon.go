@@ -168,6 +168,7 @@ func init() {
 	daemonCmd.AddCommand(daemonLogsCmd)
 	daemonCmd.AddCommand(daemonDiskUsageCmd)
 	daemonCmd.AddCommand(daemonGCCmd)
+	daemonCmd.AddCommand(daemonConcurrencyCmd)
 	daemonCmd.AddCommand(daemonEnsureLarkCLICmd)
 }
 
@@ -615,7 +616,8 @@ func runDaemonBackground(cmd *cobra.Command) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	health := checkDaemonHealthOnPort(ctx, healthPort)
-	if daemonAlive(health) {
+	// A draining predecessor is being replaced, not "already running".
+	if daemonAlive(health) && health["draining"] != true {
 		// A live daemon on our port that belongs to someone else is a
 		// collision. The foreground child can safely use a fallback port.
 		if err := daemonIdentityMismatch(health, profile, healthPort); err != nil {
@@ -1242,7 +1244,8 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	existing := checkDaemonHealthOnPort(probeCtx, port)
 	probeCancel()
-	if daemonAlive(existing) && daemonIdentityMismatch(existing, profile, port) == nil {
+	// A draining predecessor holds no lock and claims nothing; it may coexist.
+	if daemonAlive(existing) && existing["draining"] != true && daemonIdentityMismatch(existing, profile, port) == nil {
 		return fmt.Errorf("daemon %s is already running or starting", describeProfile(profile))
 	}
 	// This process owns the profile now; daemon.log is ours to write.
@@ -1274,6 +1277,7 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	defer stop()
 
 	d := daemon.New(cfg, logger)
+	d.EnableDrain(daemonDrainOptions(profile, &lock))
 	d.EnableManualRestart(func(ctx context.Context, owner string) error {
 		return checkRestartLogin(ctx, cmd, profile, cfg.ServerBaseURL, owner)
 	}, previous)
@@ -1283,9 +1287,19 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 		os.MkdirAll(dir, 0o755)
 		os.WriteFile(daemonPIDPathForProfile(profile), []byte(strconv.Itoa(os.Getpid())), 0o644)
 	}
-	defer os.Remove(daemonPIDPathForProfile(profile))
+	defer func() {
+		// A successor may have rewritten the PID file while this drained.
+		if pid, err := os.ReadFile(daemonPIDPathForProfile(profile)); err == nil && string(pid) == strconv.Itoa(os.Getpid()) {
+			os.Remove(daemonPIDPathForProfile(profile))
+		}
+	}()
 
 	runErr := d.RunWithHealthListener(ctx, healthLn)
+	if d.Draining() {
+		// The successor owns the profile record now; leave it untouched.
+		logger.Info("drained daemon exiting", "pid", os.Getpid())
+		return nil
+	}
 	if err := writeDaemonShutdownResult(profile, daemonShutdownResult{PID: os.Getpid(), CleanupConfirmed: d.ShutdownCleanupConfirmed(), Restart: d.RestartHandoff()}); err != nil {
 		return fmt.Errorf("write daemon shutdown result: %w", err)
 	}
@@ -1773,6 +1787,9 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	// Answers "why is a daemon running that I never started?" — the reporter's
 	// ask in #6694. Only rendered when the daemon names a manager, so a
 	// standalone daemon and an older one that cannot say both stay unchanged.
+	if limit, ok := health["max_concurrent_tasks"].(float64); ok && limit > 0 {
+		rows = append(rows, row{"Task slots", fmt.Sprintf("%v active / %v max", health["active_task_count"], limit)})
+	}
 	if managed, ok := health["launched_by"].(string); ok && managed != "" {
 		rows = append(rows, row{"Managed by", describeDaemonManager(managed)})
 	}

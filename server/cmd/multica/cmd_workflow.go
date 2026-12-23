@@ -96,7 +96,11 @@ name or UUID.
 reading of --instructions, which may reference a status as {{status:<key>}}.
 Only agent and squad handlers support it; a step saved with any other handler
 loses it. Turning it on clears --next and --back. Passing --next or --back
-without it switches the step back to fixed routes.`,
+without it switches the step back to fixed routes.
+
+--preset names the run preset tier (eco, balanced or deep) the step's run
+uses on the agent's own runtime; "" clears it. It applies only when the
+workspace enables run_preset_steps and the agent has a run_presets policy.`,
 	Args: exactArgs(2),
 	RunE: runWorkflowHandoffSet,
 }
@@ -163,6 +167,7 @@ func init() {
 	workflowHandoffSetCmd.Flags().String("next", "", "Status the handler moves the issue to when done (empty to clear)")
 	workflowHandoffSetCmd.Flags().String("back", "", "Status the handler sends the issue back to (empty to clear)")
 	workflowHandoffSetCmd.Flags().Bool("route-by-instructions", false, "Let an agent or squad handler pick the next status from the instructions instead of --next/--back")
+	workflowHandoffSetCmd.Flags().String("preset", "", "Run preset tier for the step's run: eco, balanced or deep (empty to clear)")
 	workflowHandoffSetCmd.Flags().String("copy-for-project", "", "Save on a copy of the workflow used only by this project")
 	workflowHandoffSetCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -607,6 +612,10 @@ func runWorkflowHandoffSet(cmd *cobra.Command, args []string) error {
 	}
 	if v, _ := current["route_by_instructions"].(bool); v {
 		body["route_by_instructions"] = true
+	}
+	if cmd.Flags().Changed("preset") {
+		v, _ := cmd.Flags().GetString("preset")
+		body["preset"] = v
 	}
 	if cmd.Flags().Changed("handler") {
 		v, _ := cmd.Flags().GetString("handler")

@@ -74,6 +74,9 @@ type IssueWorkflowStepPayload struct {
 	// that omits it keeps what the step had: a client that predates the field
 	// sends whole steps without it (MUL-11131).
 	RouteByInstructions *bool `json:"route_by_instructions,omitempty"`
+	// Preset is the run preset tier the step's run uses (RC-331). Omitted
+	// keeps the stored value, like RouteByInstructions; "" clears it.
+	Preset *string `json:"preset,omitempty"`
 }
 
 type IssueWorkflowResponse struct {
@@ -120,7 +123,29 @@ func stepToPayload(s issueworkflow.Step) IssueWorkflowStepPayload {
 		NextStatusKey:       s.NextStatusKey,
 		BackStatusKey:       s.BackStatusKey,
 		RouteByInstructions: routeFlag(s.RouteByInstructions),
+		Preset:              presetFlag(s.Preset),
 	}
+}
+
+func presetFlag(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+// stepPreset is a written step's preset: the value sent, or when omitted,
+// the step's stored value.
+func stepPreset(statusKey string, sent *string, prev []issueworkflow.Step) string {
+	if sent != nil {
+		return *sent
+	}
+	for _, p := range prev {
+		if p.StatusKey == strings.TrimSpace(statusKey) {
+			return p.Preset
+		}
+	}
+	return ""
 }
 
 func routeFlag(v bool) *bool {
@@ -142,6 +167,7 @@ func payloadToStep(statusKey string, in IssueWorkflowStepPayload, prev []issuewo
 		BackStatusKey: in.BackStatusKey,
 	}
 	s.RouteByInstructions = routesByInstructions(s, in.RouteByInstructions, prev)
+	s.Preset = stepPreset(statusKey, in.Preset, prev)
 	return s
 }
 
@@ -359,8 +385,9 @@ type IssueWorkflowStepInput struct {
 	Instructions  string                       `json:"instructions,omitempty"`
 	NextStatusKey string                       `json:"next_status_key,omitempty"`
 	BackStatusKey string                       `json:"back_status_key,omitempty"`
-	// RouteByInstructions omitted keeps the step's stored value.
-	RouteByInstructions *bool `json:"route_by_instructions,omitempty"`
+	// RouteByInstructions and Preset omitted keep the step's stored value.
+	RouteByInstructions *bool   `json:"route_by_instructions,omitempty"`
+	Preset              *string `json:"preset,omitempty"`
 }
 
 type IssueWorkflowWriteRequest struct {
@@ -422,6 +449,7 @@ func resolveStepInputs(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID,
 			step.StatusKey = entry.Key
 		}
 		step.RouteByInstructions = routesByInstructions(step, in.RouteByInstructions, prev)
+		step.Preset = stepPreset(step.StatusKey, in.Preset, prev)
 		steps = append(steps, step)
 	}
 	return steps, created, "", nil

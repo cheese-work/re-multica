@@ -258,18 +258,32 @@ func wakeupIssueActive(ctx context.Context, q *db.Queries, i db.Issue) (bool, er
 	return category != "done" && category != "closed", nil
 }
 
+// WakeupEndStatusParked is the audit reason on a wakeup ended because its
+// issue was parked in backlog or cancelled (RC-345).
+const WakeupEndStatusParked = "status_parked"
+
 // StopClosedIssueWakeups applies the close rule after a status write: once an
-// issue is done or closed, every wakeup on it is disabled and wakeup runs that
-// have not started are cancelled. Running work keeps its ordinary Stop
-// control. Call it in the transaction that wrote the status, after that write
-// locked the issue row, so the close and this cleanup commit together. The
-// returned runs are for the caller's post-commit broadcast.
+// issue is done or closed, or parked in backlog, every wakeup on it is
+// disabled and wakeup runs that have not started are cancelled. A backlog or
+// cancelled issue records WakeupEndStatusParked on each wakeup it ends, so a
+// parked issue cannot wake an agent in the background. Running work keeps its
+// ordinary Stop control. Call it in the transaction that wrote the status,
+// after that write locked the issue row, so the close and this cleanup commit
+// together. The returned runs are for the caller's post-commit broadcast.
 func StopClosedIssueWakeups(ctx context.Context, q *db.Queries, issue db.Issue) ([]db.AgentTaskQueue, error) {
 	active, err := wakeupIssueActive(ctx, q, issue)
-	if err != nil || active {
+	if err != nil {
 		return nil, err
 	}
-	if err = q.DisableIssueWakeups(ctx, issue.ID); err != nil {
+	parked := issue.Status == issuestatus.Backlog || issue.Status == issuestatus.Cancelled
+	if active && !parked {
+		return nil, nil
+	}
+	reason := ""
+	if parked {
+		reason = WakeupEndStatusParked
+	}
+	if err = q.DisableIssueWakeups(ctx, db.DisableIssueWakeupsParams{IssueID: issue.ID, Reason: reason}); err != nil {
 		return nil, err
 	}
 	return q.CancelUnstartedIssueWakeupTasks(ctx, issue.ID)

@@ -113,6 +113,14 @@ SELECT id FROM issue
 WHERE id = $1 AND workspace_id = $2
 FOR NO KEY UPDATE;
 
+-- name: LockIssueForQuestionStatus :one
+-- A question decides on the locked row whether it moves the issue to
+-- cheese_decision, and an answer whether it moves it back, so a status a
+-- person set in the meantime is read, not overwritten (RC-345).
+SELECT * FROM issue
+WHERE id = $1 AND workspace_id = $2
+FOR UPDATE;
+
 -- name: LockIssueForDescriptionUpdate :one
 -- Serialize field-baseline checks and combined attachment binding on the
 -- owner row. The handler merges channel media that landed after the editor's

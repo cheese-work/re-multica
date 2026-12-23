@@ -224,6 +224,29 @@ func (q *Queries) CountNewCommentsSince(ctx context.Context, arg CountNewComment
 	return count, err
 }
 
+const countOpenQuestionsOnIssue = `-- name: CountOpenQuestionsOnIssue :one
+SELECT count(*) FROM comment
+WHERE issue_id = $1
+  AND workspace_id = $2
+  AND question IS NOT NULL
+  AND question_answered_at IS NULL
+  AND deleted_at IS NULL
+`
+
+type CountOpenQuestionsOnIssueParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Questions on the issue still waiting for an answer (RC-345): the issue
+// leaves cheese_decision only when this reaches zero.
+func (q *Queries) CountOpenQuestionsOnIssue(ctx context.Context, arg CountOpenQuestionsOnIssueParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenQuestionsOnIssue, arg.IssueID, arg.WorkspaceID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createComment = `-- name: CreateComment :one
 WITH touched_issue AS (
     UPDATE issue SET
@@ -712,6 +735,31 @@ func (q *Queries) GetLatestMemberCommentForIssueSince(ctx context.Context, arg G
 		&i.QuestionAnswerCommentID,
 	)
 	return i, err
+}
+
+const getOldestOpenQuestionOnIssue = `-- name: GetOldestOpenQuestionOnIssue :one
+SELECT question FROM comment
+WHERE issue_id = $1
+  AND workspace_id = $2
+  AND question IS NOT NULL
+  AND question_answered_at IS NULL
+  AND deleted_at IS NULL
+ORDER BY created_at, id
+LIMIT 1
+`
+
+type GetOldestOpenQuestionOnIssueParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// The question that parked the issue (RC-345): its payload records the status
+// to go back to, and a later card asked while the issue waits copies it.
+func (q *Queries) GetOldestOpenQuestionOnIssue(ctx context.Context, arg GetOldestOpenQuestionOnIssueParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getOldestOpenQuestionOnIssue, arg.IssueID, arg.WorkspaceID)
+	var question []byte
+	err := row.Scan(&question)
+	return question, err
 }
 
 const getThreadRoot = `-- name: GetThreadRoot :one

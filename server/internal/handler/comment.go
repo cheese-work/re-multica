@@ -2127,6 +2127,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		Question:           scanned.Question,
 	}
 	var created db.CreateCommentRow
+	// A question waits on a person: its transaction moves the issue to
+	// cheese_decision (RC-345).
+	var parking questionParking
 	var err error
 	if len(attachmentIDs) > 0 {
 		// A comment and the attachments it was posted with are one visible
@@ -2163,6 +2166,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 				UploaderID:    parseUUID(authorID),
 			})
 		}
+		if err == nil && createParams.Question != nil {
+			parking, err = parkForQuestion(r.Context(), qtx, issue, createParams.Question, sourceTaskID)
+			createParams.Question = parking.payload
+		}
 		if err == nil {
 			created, err = qtx.CreateComment(r.Context(), createParams)
 		}
@@ -2191,6 +2198,13 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		created, err = wakeupWrite(h, r, func(q *db.Queries) (db.CreateCommentRow, error) {
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
 				return db.CreateCommentRow{}, err
+			}
+			if createParams.Question != nil {
+				var err error
+				if parking, err = parkForQuestion(r.Context(), q, issue, createParams.Question, sourceTaskID); err != nil {
+					return db.CreateCommentRow{}, err
+				}
+				createParams.Question = parking.payload
 			}
 			return q.CreateComment(r.Context(), createParams)
 		})
@@ -2242,6 +2256,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	service.AddCommentIssueTouch(createdPayload, created.IssueUpdatedAt, created.IssueLastActivityAt)
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, createdPayload)
+	if parking.moved {
+		h.publishQuestionStatus(r.Context(), parking.prev, parking.parked, authorType, authorID)
+	}
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
 	// so the reply is visible regardless of the unresolve outcome. Shared with

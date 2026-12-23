@@ -315,7 +315,9 @@ WHERE context->>'wakeup_id'= @wakeup_id::text AND status IN ('queued','deferred'
 -- name: DisableIssueWakeups :exec
 -- Closing wins over every subscription on the issue; reopening does not rearm.
 -- A system rule only rests while its issue is closed and resumes on reopen.
-UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp()
+-- A non-empty reason is kept in last_error as the audit trail (RC-345).
+UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp(),
+ last_error=COALESCE(NULLIF(@reason::text,''),last_error)
 WHERE issue_id= @issue_id AND disabled_at IS NULL AND system_rule IS NULL;
 -- name: DisableIssueWakeupsByCreator :execrows
 -- A departing member's wakeups would keep waking agents on their behalf.
@@ -493,8 +495,15 @@ SELECT
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own
     -- would be. A wakeup a member registered starts from the issue's status.
+    -- So does a merged or deployed wait under the workspace's delivery gate:
+    -- the merge it waits for moves the issue on by design (RC-308).
     COALESCE(
-        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = sqlc.narg(delegated_from_task_id) AND s.issue_id = sqlc.narg(issue_id)),
+        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = sqlc.narg(delegated_from_task_id) AND s.issue_id = sqlc.narg(issue_id)
+           AND NOT EXISTS (
+               SELECT 1 FROM issue_wakeup w JOIN workspace ws ON ws.id = w.workspace_id
+               WHERE sqlc.narg(trigger_evidence_kind)::text = 'issue_wakeup' AND w.id = sqlc.narg(trigger_evidence_ref_id)::uuid
+                 AND ws.settings -> 'delivery_gate' = 'true'::jsonb
+                 AND (w.condition ->> 'type' = 'deployed' OR (w.condition ->> 'type' = 'pull_request' AND w.condition ->> 'event' = 'merged')))),
         (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id))
     ),
     COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())

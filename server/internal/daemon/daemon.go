@@ -881,6 +881,18 @@ type Daemon struct {
 	pauseClaims    bool // when true, the batch poller skips claiming
 	claimsInFlight int  // pollers that have decided to claim but haven't yet handed the task off to handleTask
 
+	// Rolling drain (RC-188); see drain.go. drainMu serializes begin, cancel
+	// and the final exit decision; draining is read without it.
+	drainMu      sync.Mutex
+	drainOpts    DrainOptions
+	drainStop    chan struct{}
+	drainExiting bool
+	draining     atomic.Bool
+	drainPID     int
+	// drainWatching: a goroutine is watching a live predecessor.
+	drainWatching atomic.Bool
+	pollerWakeup  chan struct{} // set by pollLoop so a cancelled drain wakes the poller
+
 	activeEnvRootsMu    sync.Mutex
 	activeEnvRootsCond  *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
 	activeEnvRoots      map[string]int  // env root guard key -> reference count (handles reuse paths marked twice)
@@ -939,6 +951,9 @@ type Daemon struct {
 	// taskSlotWait is the brief semaphore wait before the capacity backoff.
 	// New sets the production default; tests shorten it to reach that branch.
 	taskSlotWait time.Duration
+	// taskSlots is the live task slot limiter; see slotLimiter.
+	taskSlotsOnce sync.Once
+	taskSlots     *taskSlotLimiter
 	// taskSupplementSignals carries content-free server hints to the exact
 	// negotiated task. The two intervals are production defaults in New and
 	// independently overridable by focused tests.
@@ -2204,7 +2219,7 @@ func (d *Daemon) reregisterWorkspaceAfterRuntimeGone(ctx context.Context, worksp
 	// because its surviving runtime IDs may still be actively executing
 	// tasks for the user (MUL-3332).
 	for _, rid := range newIDs {
-		if err := d.client.RecoverOrphans(ctx, rid); err != nil {
+		if err := d.recoverOrphans(ctx, rid); err != nil {
 			d.logger.Warn("recover-orphans after re-register failed",
 				"runtime_id", rid, "error", err)
 		}
@@ -2473,6 +2488,12 @@ func (d *Daemon) RestartBinary() string {
 
 // deregisterRuntimes notifies the server that all runtimes are going offline.
 func (d *Daemon) deregisterRuntimes() {
+	if d.draining.Load() {
+		// The successor has registered these same runtimes; leaving them
+		// registered is what keeps them online across the handoff.
+		d.logger.Info("drained: keeping runtimes registered for the successor")
+		return
+	}
 	runtimeIDs := d.allRuntimeIDs()
 	if len(runtimeIDs) == 0 {
 		d.logger.Debug("deregister: no runtimes to deregister")
@@ -5143,7 +5164,7 @@ func (d *Daemon) syncWorkspaces(ctx context.Context, reconcile bool, listWorkspa
 		// at in_progress until the slow heartbeat sweeper or the in-flight
 		// task timeout (2.5h) kicks in.
 		for _, rid := range runtimeIDs {
-			if err := d.client.RecoverOrphans(ctx, rid); err != nil {
+			if err := d.recoverOrphans(ctx, rid); err != nil {
 				d.logger.Warn("recover-orphans failed", "runtime_id", rid, "error", err)
 			}
 		}
@@ -6232,13 +6253,14 @@ func (d *Daemon) restartTargetBinary() (string, error) {
 // per-request timeout (WS) / the client's timeout (HTTP fallback), and the
 // server-side batch claim is index-backed + short.
 func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) error {
-	sem := newTaskSlotSemaphore(d.cfg.MaxConcurrentTasks)
+	sem := d.slotLimiter()
 	var taskWG sync.WaitGroup // tracks in-flight handleTask goroutines
 
 	runtimeSetCh, unsub := d.runtimeSet.Subscribe()
 	defer unsub()
 
 	wakeup := make(chan struct{}, 1)
+	d.pollerWakeup = wakeup
 	nudge := func() {
 		signalPollerWakeup(wakeup)
 	}
@@ -6292,10 +6314,10 @@ func (d *Daemon) pollLoop(ctx context.Context, taskWakeups <-chan taskWakeup) er
 // pollerCtx is cancelled on shutdown. parentCtx is the daemon root ctx passed to
 // handleTask so an in-flight task is not killed just because the poll loop is
 // stopping mid-flight.
-func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan int, wakeup chan struct{}, taskWG *sync.WaitGroup) {
+func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskSlotLimiter, wakeup chan struct{}, taskWG *sync.WaitGroup) {
 	releaseSlots := func(slots []int) {
 		for _, sl := range slots {
-			sem <- sl
+			sem.put(sl)
 		}
 	}
 
@@ -6331,7 +6353,21 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem chan i
 			}
 			continue
 		}
-		slots := append([]int{slot}, drainAvailableSlots(sem, d.cfg.MaxConcurrentTasks-1)...)
+		slots := append([]int{slot}, drainAvailableSlots(sem, sem.currentLimit()-1)...)
+
+		// A drain-only predecessor on this host still owns some capacity: leave
+		// its slots free so the pair never exceeds the host limit (RC-188).
+		if reserved := len(d.drainPeerTasks()); reserved > 0 {
+			if reserved >= len(slots) {
+				releaseSlots(slots)
+				if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+					return
+				}
+				continue
+			}
+			releaseSlots(slots[len(slots)-reserved:])
+			slots = slots[:len(slots)-reserved]
+		}
 
 		// Auto-update barrier: refuse to claim while an update prepares to roll
 		// the process (paired with the re-check in tryAutoUpdate).
@@ -6614,14 +6650,14 @@ func signalPollerWakeup(wakeup chan<- struct{}) {
 
 // drainAvailableSlots non-blockingly pulls up to max additional slots from the
 // semaphore, returning immediately when none are free.
-func drainAvailableSlots(sem chan int, max int) []int {
+func drainAvailableSlots(sem *taskSlotLimiter, max int) []int {
 	if max <= 0 {
 		return nil
 	}
 	var slots []int
 	for len(slots) < max {
 		select {
-		case s := <-sem:
+		case s := <-sem.ch:
 			slots = append(slots, s)
 		default:
 			return slots
@@ -6637,9 +6673,9 @@ func capacityBackoff(pollInterval time.Duration) time.Duration {
 	return pollInterval
 }
 
-func waitForTaskSlot(ctx context.Context, sem chan int, wakeup <-chan struct{}, wait time.Duration) (slot int, acquired, woke bool, err error) {
+func waitForTaskSlot(ctx context.Context, sem *taskSlotLimiter, wakeup <-chan struct{}, wait time.Duration) (slot int, acquired, woke bool, err error) {
 	select {
-	case slot = <-sem:
+	case slot = <-sem.ch:
 		return slot, true, false, nil
 	case <-ctx.Done():
 		return 0, false, false, ctx.Err()
@@ -6653,7 +6689,7 @@ func waitForTaskSlot(ctx context.Context, sem chan int, wakeup <-chan struct{}, 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
-	case slot = <-sem:
+	case slot = <-sem.ch:
 		return slot, true, false, nil
 	case <-wakeup:
 		return 0, false, true, nil
@@ -6662,17 +6698,6 @@ func waitForTaskSlot(ctx context.Context, sem chan int, wakeup <-chan struct{}, 
 	case <-timer.C:
 		return 0, false, false, nil
 	}
-}
-
-// newTaskSlotSemaphore returns a buffered channel pre-populated with stable
-// slot indices [0, n). Receive to acquire a slot, send the same slot back to
-// release. Used by pollLoop to expose MULTICA_TASK_SLOT to spawned tasks.
-func newTaskSlotSemaphore(maxConcurrentTasks int) chan int {
-	sem := make(chan int, maxConcurrentTasks)
-	for i := 0; i < maxConcurrentTasks; i++ {
-		sem <- i
-	}
-	return sem
 }
 
 // shouldInterruptAgent decides whether the running agent should be cancelled

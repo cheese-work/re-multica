@@ -634,6 +634,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `logs` | デーモンのログを表示 | `--follow`、`--lines` |
 | | `disk-usage` | ローカルのディスク使用量を表示 | `--by-workspace`、`--by-task`、`--top` |
 | | `gc` | デーモンのワークスペースとリポジトリキャッシュを手動クリーンアップ（デーモン管理タスク内では利用不可） | `--dry-run`、`--artifacts-only`、`--max-bytes`、`--workspaces-root`、`--output`（`table` または `json`） |
+| | `concurrency <max-tasks>` | 実行中のデーモンの最大同時タスク数（1–100）を再起動なしで変更し、プロファイルに保存。実行中のタスクは停止されず、下げた上限はタスク終了に合わせて適用（デーモン管理タスク内では使用不可） | — |
 | | `autostart enable/disable/status` | 現在のプロファイルのログイン時自動起動を登録・解除 | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`delete`: `--cascade` はエージェントの紐付けを解除し、データを保持して実行をキャンセルします。既存のカスタムプロファイルのインスタンスには使えません。 |
 | | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 配列）；`update`: `--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` で消去） |
