@@ -23,7 +23,8 @@ permissions:
   packages: write
 
 concurrency:
-  group: cd-qualification-${{ inputs.sha || github.sha }}
+  group: cd-qualification-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   TRUSTED_REPOSITORY: ${{ vars.CD_QUALIFY_REPOSITORY }}
@@ -107,12 +108,14 @@ jobs:
           publish() {
             local kind="$1" image="ghcr.io/${owner}/$2" file="$3"
             shift 3
-            local ref="${image}:sha-${TARGET_SHA}" reused=true digest labels revision image_version
+            local ref="${image}:sha-${TARGET_SHA}" cache_ref="${image}:buildcache" reused=true digest labels revision image_version
             digest="$(node tools/scripts/cd-qualify.mjs probe "$ref")"
             if [ "$digest" = absent ]; then
               reused=false
               docker buildx build --builder "$BUILDER" --platform linux/amd64 \
                 --provenance=false --sbom=false \
+                --cache-from "type=registry,ref=${cache_ref}" \
+                --cache-to "type=registry,ref=${cache_ref},mode=max" \
                 --label "org.opencontainers.image.revision=${TARGET_SHA}" \
                 --label "org.opencontainers.image.version=${BUILD_VERSION}" \
                 --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \

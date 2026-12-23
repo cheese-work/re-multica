@@ -545,3 +545,11 @@ test("the cleanup step removes the builder, context and job Docker config after 
   assert.equal(existsSync(join(r.runnerTemp, "cli")), false, "temp cli dir must be removed");
   assert.equal(existsSync(join(r.dir, "out")), false, "out dir must be removed");
 });
+
+test("the workflow cancels superseded main qualification builds and uses GHCR buildcache", { skip: workflowSkip }, () => {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  assert.match(wf, /^concurrency:\n  group: cd-qualification-\$\{\{ github\.ref \}\}\n  cancel-in-progress: true$/m);
+  assert.ok(wf.includes('cache_ref="${image}:buildcache"'), "publish must define a per-package buildcache tag");
+  assert.ok(wf.includes('--cache-from "type=registry,ref=${cache_ref}"'), "buildx must read registry buildcache");
+  assert.ok(wf.includes('--cache-to "type=registry,ref=${cache_ref},mode=max"'), "buildx must write registry buildcache");
+});
