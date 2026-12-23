@@ -227,7 +227,7 @@ func TestDirectoryWaitCancellationWhileReacquiringSlot(t *testing.T) {
 			}
 			t.Cleanup(releaseHolder)
 			slots := newTaskSlotSemaphore(1)
-			lease := newTaskSlotLease(slots, <-slots, nil)
+			lease := newTaskSlotLease(slots, <-slots.ch, nil)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			type result struct {
@@ -257,7 +257,7 @@ func TestDirectoryWaitCancellationWhileReacquiringSlot(t *testing.T) {
 			}
 			var occupied int
 			select {
-			case occupied = <-slots:
+			case occupied = <-slots.ch:
 			case <-time.After(3 * time.Second):
 				t.Fatal("directory wait did not release its execution slot")
 			}
@@ -302,10 +302,10 @@ func TestDirectoryWaitCancellationWhileReacquiringSlot(t *testing.T) {
 				t.Errorf("resource wait count = %d after cancellation", n)
 			}
 			lease.release()
-			if len(slots) != 0 {
+			if len(slots.ch) != 0 {
 				t.Fatal("cancelled waiter returned another task's execution slot")
 			}
-			slots <- occupied
+			slots.put(occupied)
 			if mode == "server cancellation" {
 				if len(failReasons) != 0 {
 					t.Fatal("server-cancelled task received another failure report")
@@ -346,7 +346,7 @@ func TestDirectoryFastPathsRetainExecutionSlot(t *testing.T) {
 			}
 			d := &Daemon{cfg: Config{DaemonID: "daemon"}, localPathLocks: NewLocalPathLocker(), logger: slog.New(slog.NewTextHandler(noopWriter{}, nil))}
 			slots := newTaskSlotSemaphore(1)
-			lease := newTaskSlotLease(slots, <-slots, nil)
+			lease := newTaskSlotLease(slots, <-slots.ch, nil)
 			release, abort := d.acquireLocalDirectoryLockIfNeeded(context.Background(), task, d.logger, lease)
 			if release != nil {
 				defer release()
@@ -354,14 +354,14 @@ func TestDirectoryFastPathsRetainExecutionSlot(t *testing.T) {
 			if abort {
 				t.Fatal("uncontended task aborted")
 			}
-			if len(slots) != 0 || lease.index != 0 {
+			if len(slots.ch) != 0 || lease.index != 0 {
 				t.Fatal("uncontended or exempt task returned its execution slot")
 			}
 			if (release != nil) != (mode == "direct") {
 				t.Fatalf("path lock held=%v for %s", release != nil, mode)
 			}
 			lease.release()
-			if len(slots) != 1 {
+			if len(slots.ch) != 1 {
 				t.Fatal("task did not return its slot on completion")
 			}
 		})
@@ -398,7 +398,7 @@ func TestDirectDirectoryWaitDoesNotBlockWorktreeSnapshot(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	slots := newTaskSlotSemaphore(1)
-	lease := newTaskSlotLease(slots, <-slots, nil)
+	lease := newTaskSlotLease(slots, <-slots.ch, nil)
 	directDone := make(chan bool, 1)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -423,7 +423,7 @@ func TestDirectDirectoryWaitDoesNotBlockWorktreeSnapshot(t *testing.T) {
 	}
 	var snapshotSlot int
 	select {
-	case snapshotSlot = <-slots:
+	case snapshotSlot = <-slots.ch:
 	case <-ctx.Done():
 		t.Fatal("Direct waiter did not return its execution capacity")
 	}
@@ -431,7 +431,7 @@ func TestDirectDirectoryWaitDoesNotBlockWorktreeSnapshot(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		defer func() { slots <- snapshotSlot }()
+		defer func() { slots.put(snapshotSlot) }()
 		select {
 		case <-waitingCapacity:
 		case <-ctx.Done():
@@ -453,7 +453,7 @@ func TestDirectDirectoryWaitDoesNotBlockWorktreeSnapshot(t *testing.T) {
 	if abort := <-directDone; abort || ctx.Err() != nil {
 		t.Fatal("Direct task did not reacquire its directory and capacity after the snapshot")
 	}
-	if got := len(slots); got != 1 {
+	if got := len(slots.ch); got != 1 {
 		t.Fatalf("free slots after mixed-mode preparation = %d, want 1", got)
 	}
 }

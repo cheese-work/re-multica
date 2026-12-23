@@ -315,7 +315,9 @@ WHERE context->>'wakeup_id'= @wakeup_id::text AND status IN ('queued','deferred'
 -- name: DisableIssueWakeups :exec
 -- Closing wins over every subscription on the issue; reopening does not rearm.
 -- A system rule only rests while its issue is closed and resumes on reopen.
-UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp()
+-- A non-empty reason is kept in last_error as the audit trail (RC-345).
+UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp(),
+ last_error=COALESCE(NULLIF(@reason::text,''),last_error)
 WHERE issue_id= @issue_id AND disabled_at IS NULL AND system_rule IS NULL;
 -- name: DisableIssueWakeupsByCreator :execrows
 -- A departing member's wakeups would keep waking agents on their behalf.
