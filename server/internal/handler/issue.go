@@ -4414,6 +4414,20 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	return issue, current, attachmentsChanged, nil
 }
 
+// rejectOversizedHandoffNote refuses a person's over-long handoff note so
+// their words are never cut. A note written by an agent is bounded when the
+// run is queued instead.
+func (h *Handler) rejectOversizedHandoffNote(w http.ResponseWriter, r *http.Request, note, userID, workspaceID string) bool {
+	if len(note) <= service.MaxHandoffNoteBytes {
+		return false
+	}
+	if actorType, _ := h.resolveActor(r, userID, workspaceID); actorType != "member" {
+		return false
+	}
+	writeError(w, http.StatusBadRequest, fmt.Sprintf("handoff_note is limited to %d bytes", service.MaxHandoffNoteBytes))
+	return true
+}
+
 func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
 	r = h.withWakeupActor(r)
@@ -4435,6 +4449,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	var req UpdateIssueRequest
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if h.rejectOversizedHandoffNote(w, r, req.HandoffNote, userID, workspaceID) {
 		return
 	}
 	// PostgreSQL TEXT rejects NUL, which survives a JSON round trip. The bases
@@ -5482,6 +5499,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
+		return
+	}
+	if h.rejectOversizedHandoffNote(w, r, req.Updates.HandoffNote, requestUserID(r), workspaceID) {
 		return
 	}
 	blockers, ok := h.parseIssueBlockerEdit(w, r, wsUUID, rawUpdates)
