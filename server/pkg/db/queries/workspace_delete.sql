@@ -547,6 +547,9 @@ deleted_github_check_suites AS (
 deleted_pending_github_suites AS (
     DELETE FROM github_pending_check_suite WHERE workspace_id = $1
 ),
+deleted_deployment_states AS (
+    DELETE FROM github_deployment_state WHERE workspace_id = $1
+),
 deleted_channel_task_deliveries AS (
     DELETE FROM channel_task_delivery
     WHERE installation_id IN (SELECT id FROM ws_channel_installations)

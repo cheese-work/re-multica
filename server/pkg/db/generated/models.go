@@ -1172,6 +1172,16 @@ type Feedback struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type GithubDeploymentState struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	RepoOwner   string             `json:"repo_owner"`
+	RepoName    string             `json:"repo_name"`
+	Environment string             `json:"environment"`
+	Sha         string             `json:"sha"`
+	DeployedAt  pgtype.Timestamptz `json:"deployed_at"`
+	StatusID    int64              `json:"status_id"`
+}
+
 type GithubInstallation struct {
 	ID               pgtype.UUID        `json:"id"`
 	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
@@ -1237,6 +1247,7 @@ type GithubPullRequest struct {
 	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
 	SnapshotHeadSha     string             `json:"snapshot_head_sha"`
 	SnapshotFetchedAt   pgtype.Timestamptz `json:"snapshot_fetched_at"`
+	Deployments         []byte             `json:"deployments"`
 }
 
 type GithubPullRequestCheckRun struct {
