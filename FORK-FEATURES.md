@@ -63,7 +63,8 @@ merging or deployment.
 | S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
 | S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
-| S25 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
+| S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
+| S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -210,7 +211,7 @@ merging or deployment.
 
 - **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
 - **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
-- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs` and `deploy/cd/cli.Dockerfile`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
+- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs`, `deploy/cd/cli.Dockerfile`, `Dockerfile` and `Dockerfile.web`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. One builder per runner keeps its BuildKit cache (Go, pnpm and Next.js cache mounts) between jobs, the server and web images build at once, and the CLI is extracted from the server image, so the stock `Dockerfile` stamps `main.buildCommit` and `Dockerfile.web` declares the cache mounts. A newer push to `main` cancels the older main build; reruns and manual runs cannot. Only a record from a successful run counts as already qualified, so a cancelled run can be retried. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
@@ -245,7 +246,14 @@ merging or deployment.
 - **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
 - **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
 
-### S25 · Drain a daemon without interrupting running tasks, so a successor claims at once
+### S25 · Requeue transient provider rejections after a bounded, persisted cooldown
+
+- **Gap:** A task rejected with HTTP 429, 503 or 529 fails terminally and waits for a person to rerun it.
+- **Reproduce:** Fail a running issue task with `API Error: 529 Overloaded`. No retry task is created.
+- **Retire when:** Upstream retries these rejections with a bounded delay and this reproduction passes without the patch.
+- **Rollback:** Revert the PR. It adds no schema. Retries already deferred stay in the task table and still run once when due; cancel them to stop that.
+
+### S26 · Drain a daemon without interrupting running tasks, so a successor claims at once
 
 - **Gap:** Upstream replaces a daemon by stopping it, which waits for or cancels its running tasks, or by pausing every claim on the host. A long task then delays all new work, or is killed by the restart. Nothing lets the old process keep its tasks while a new one claims, and two daemons of one profile cannot share the host task limit.
 - **Reproduce:** At the pin, `multica daemon drain` does not exist and the daemon has no `/drain` endpoint. With the tests from this change and a stub that never pauses claims or reserves slots, `go test ./internal/daemon -run 'Drain|Successor'` fails.
@@ -291,12 +299,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 26 | 41 | 63.4% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 27 | 42 | 64.3% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 26 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 27 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -309,7 +317,7 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S25), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

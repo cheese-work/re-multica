@@ -58,11 +58,18 @@ export async function merger(env, sha, fetchImpl = fetch) {
   return pr ? ((await api(env, `pulls/${pr.number}`, fetchImpl)).merged_by?.login ?? "") : "";
 }
 
-// The run behind an unexpired qualification record for sha. admit() decides whether it is trusted.
+// The run behind an unexpired qualification record for sha, preferring a successful one over a
+// cancelled or failed attempt. admit() decides whether it is trusted.
 export async function qualification(env, sha, fetchImpl = fetch) {
-  const found = (await api(env, `actions/artifacts?per_page=100&name=cd-qualification-${sha}`, fetchImpl)).artifacts?.find((a) => !a.expired);
-  if (!found) throw new GateError(`no unexpired qualification record for ${sha}; it was not built on the build runner yet`);
-  return api(env, `actions/runs/${found.workflow_run?.id}`, fetchImpl);
+  const found = (await api(env, `actions/artifacts?per_page=100&name=cd-qualification-${sha}`, fetchImpl)).artifacts?.filter((a) => !a.expired) ?? [];
+  if (!found.length) throw new GateError(`no unexpired qualification record for ${sha}; it was not built on the build runner yet`);
+  let first;
+  for (const a of found) {
+    const run = await api(env, `actions/runs/${a.workflow_run?.id}`, fetchImpl);
+    if (run.conclusion === "success") return run;
+    first ??= run;
+  }
+  return first;
 }
 
 // Admits a qualification record only from a successful cd-qualification.yml run of this

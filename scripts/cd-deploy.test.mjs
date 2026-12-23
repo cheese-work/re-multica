@@ -93,6 +93,18 @@ test("qualification finds the run behind an unexpired record for the candidate",
   await assert.rejects(qualification(ghEnv, SHA, api({ [`actions/artifacts?per_page=100&name=cd-qualification-${SHA}`]: { artifacts: [] } })), /no unexpired qualification record/);
 });
 
+test("qualification prefers the record of a successful retry over a cancelled run's", async () => {
+  const routes = {
+    [`actions/artifacts?per_page=100&name=cd-qualification-${SHA}`]: { artifacts: [{ expired: false, workflow_run: { id: 1 } }, { expired: false, workflow_run: { id: 2 } }] },
+    "actions/runs/1": { id: 1, conclusion: "cancelled" },
+    "actions/runs/2": { id: 2, conclusion: "success" },
+  };
+  assert.equal((await qualification(ghEnv, SHA, api(routes))).id, 2);
+  // With no successful run, admit() still receives one to reject.
+  routes["actions/runs/2"].conclusion = "failure";
+  assert.equal((await qualification(ghEnv, SHA, api(routes))).id, 1);
+});
+
 // ---- admit: only the trusted X99 record for the candidate ----
 
 const evidence = (over = {}) => ({
