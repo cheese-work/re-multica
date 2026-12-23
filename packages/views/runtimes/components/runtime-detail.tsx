@@ -59,6 +59,7 @@ import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-editor";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { DaemonSlotsField } from "./runtime-daemon-slots";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { runtimeRowLabel } from "./runtime-machines";
 import { useT, useTimeAgo } from "../../i18n";
@@ -403,6 +404,7 @@ function RuntimeProperties({
       <ObjectPanelSection title={t(($) => $.detail.concurrency_title)}>
         <div className="pr-0.5 pt-1">
           <RuntimeConcurrencyField runtime={runtime} canEdit={canEditRuntime} />
+          <DaemonSlotsField runtime={runtime} canEdit={canEditRuntime} />
         </div>
       </ObjectPanelSection>
     </div>
