@@ -1,5 +1,5 @@
 # --- Build stage ---
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.4-alpine AS modules
 
 RUN apk add --no-cache git
 
@@ -9,27 +9,34 @@ WORKDIR /src
 COPY server/go.mod server/go.sum ./server/
 RUN cd server && go mod download
 
+# --- Compile stage ---
+FROM modules AS builder
+
 # Copy server source
 COPY server/ ./server/
 
-# Build all binaries in one go invocation so shared packages compile once and in
-# parallel. The Go build cache lives in a BuildKit cache mount, so it persists
+# The Go build cache and module cache are BuildKit cache mounts, so they persist
 # across builds on the same builder even though changes to server/ sources or the
-# VERSION build-arg invalidate this layer. Modules stay in the go mod download
-# layer above (no cache mount there): GHA layer caching in the release workflow
-# does not save cache mounts, so mounting the module cache would make CI
-# re-download every module on each run.
+# VERSION build-arg invalidate this layer. The module mount is seeded from the
+# download layer above: GHA layer caching in the release workflow does not save
+# cache mounts, and a builder without the mount still gets every module from it.
 #
-# One -ldflags for all binaries: -X is a no-op for binaries that don't declare
-# main.version / main.commit / main.date (only cmd/server and cmd/multica do).
+# The CLI carries the release CLI's stamp (short main.commit plus main.buildCommit,
+# see .goreleaser.yml); the server binaries keep the full commit. -X is a no-op for
+# binaries that don't declare the variable.
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
 RUN --mount=type=cache,target=/root/.cache/go-build \
-    cd server && CGO_ENABLED=0 go build \
+    --mount=type=cache,target=/go/pkg/mod,from=modules,source=/go/pkg/mod \
+    cd server && short="$(printf %.7s "$COMMIT")" && \
+    CGO_ENABLED=0 go build \
+      -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${short} -X main.buildCommit=${COMMIT} -X main.date=${DATE}" \
+      -o bin/ ./cmd/multica && \
+    CGO_ENABLED=0 go build \
       -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
       -o bin/ \
-      ./cmd/server ./cmd/multica ./cmd/migrate ./cmd/maintenance \
+      ./cmd/server ./cmd/migrate ./cmd/maintenance \
       ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
       ./cmd/agent_secrets ./cmd/rekey_secrets
 
