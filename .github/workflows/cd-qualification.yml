@@ -8,8 +8,8 @@ name: CD qualification build
 # A run from another ref executes that ref's copy of this file, so the runner group must also
 # allow only this workflow at refs/heads/main.
 # Each runner keeps one BuildKit builder whose cache outlives the job, so give
-# CD_BUILD_RUNNER_LABEL as few runners as possible. A run on a runner without that cache
-# needs CD_BUILD_TIMEOUT_MINUTES above the default 5; unset it once the cache is warm.
+# CD_BUILD_RUNNER_LABEL as few runners as possible. Once a warm run is proven to take under
+# five minutes, set CD_BUILD_TIMEOUT_MINUTES=5; unset, the job allows a cold build 100 minutes.
 on:
   push:
     branches: [main]
@@ -43,7 +43,7 @@ jobs:
   build:
     if: ${{ vars.CD_QUALIFY_REPOSITORY != '' && vars.CD_QUALIFY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && github.ref_protected }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_BUILD_RUNNER_LABEL }}"]
-    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '5') }}
+    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '100') }}
     steps:
       - name: Check out trusted tooling
         uses: actions/checkout@v6.1.0

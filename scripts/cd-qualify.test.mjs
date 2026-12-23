@@ -606,8 +606,8 @@ test("only a first-attempt main push can cancel or displace a main build", { ski
   }
 });
 
-test("the job allows five minutes unless a cold cache is being seeded", { skip: workflowSkip }, () => {
-  assert.ok(readFileSync(WORKFLOW, "utf8").includes("\n    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '5') }}\n"));
+test("a cold cache can be seeded without any settings change, and a variable tightens the limit", { skip: workflowSkip }, () => {
+  assert.ok(readFileSync(WORKFLOW, "utf8").includes("\n    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '100') }}\n"));
 });
 
 test("the builder keeps one name per runner so later jobs reattach its cache", { skip: workflowSkip }, () => {
