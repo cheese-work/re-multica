@@ -637,6 +637,7 @@ CLI 설정 파일에는 사용자를 대신해 Multica에 접근할 수 있는 t
 | | `concurrency <max-tasks>` | 실행 중인 데몬의 최대 동시 작업 수(1–100)를 재시작 없이 변경하고 프로필에 저장. 실행 중인 작업은 중지되지 않으며, 낮춘 상한은 작업이 끝나는 대로 적용(데몬 관리 작업 안에서는 사용 불가) | — |
 | | `autostart enable/disable/status` | 현재 profile의 로그인 시 자동 시작 등록 또는 해제 | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | 런타임 확인 및 관리 | `usage`: `--days`(기본값 90, 최대 365). `update`: `--target-version`(필수), `--wait`. `delete`: `--cascade`는 에이전트의 연결을 해제하고 데이터를 보존하며 실행을 취소합니다. 기존 커스텀 프로필의 인스턴스에는 사용할 수 없습니다. |
+| | `daemon-concurrency <runtime-id> <max-tasks>` | 어느 머신에서든 런타임을 담당하는 데몬의 최대 동시 작업 수(1–100)를 재시작 없이 변경하며, 데몬이 프로필에 저장합니다. 해당 머신의 모든 런타임에 적용됩니다. 직접 로그인한 런타임 소유자 또는 워크스페이스 관리자만 사용할 수 있고, 데몬이 온라인이어야 합니다 | `--output` |
 | | `profile list/create/update/delete` | 사용자 지정 런타임 profile 관리 | `create`: `--display-name`, `--command-name`(모두 필수), `--runtime-type`(또는 예전 `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args`(JSON 배열). `update`: `--daemon-id`, `--enabled`, `--fixed-args`(`'[]'`로 지움) |
 | | `profile set-path/unset-path <profile-id>` | 로컬 실행 파일 경로 고정(로컬에만 적용되고 서버에 업로드되지 않음) | `set-path`는 `--path`에 절대 경로 필수 |
 | `env` | `start <name>` / `stop <name>` / `list` | 이 태스크의 선언된 환경을 시작, 중지, 나열. 에이전트의 실행 안에서만 사용할 수 있습니다. [환경](/environments) 참고 | `start`: `--wait`(기본값 `true`). 모두: `--output`(`table` 또는 `json`) |

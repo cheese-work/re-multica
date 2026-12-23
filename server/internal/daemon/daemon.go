@@ -942,6 +942,8 @@ type Daemon struct {
 	// taskSlots is the live task slot limiter; see slotLimiter.
 	taskSlotsOnce sync.Once
 	taskSlots     *taskSlotLimiter
+	// configMu serializes live changes to the saved profile config.
+	configMu sync.Mutex
 	// taskSupplementSignals carries content-free server hints to the exact
 	// negotiated task. The two intervals are production defaults in New and
 	// independently overridable by focused tests.
@@ -5406,6 +5408,9 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	}
 	if resp.PendingRestart != nil {
 		go d.handleRestart(runtimeID, *resp.PendingRestart)
+	}
+	if resp.PendingMaxConcurrentTasks > 0 {
+		go d.applyServerMaxConcurrentTasks(resp.PendingMaxConcurrentTasks)
 	}
 	if resp.PendingUpdate != nil {
 		go d.handleUpdate(ctx, runtimeID, resp.PendingUpdate)

@@ -139,7 +139,7 @@ multica daemon autostart disable
 
 等待直接修改模式本地目录的运行不占用守护进程执行槽位。开始前会重新获取槽位；等待期间仍由守护进程持有，关闭和更新时的安全检查仍会计入这些运行。
 
-达到上限后，新运行继续排队。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。
+达到上限后，新运行继续排队。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。无需重启即可修改整台电脑的上限：在该电脑上运行 `multica daemon concurrency <N>`，或在任意位置运行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次启动时，命令行参数或环境变量仍然优先。
 
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 

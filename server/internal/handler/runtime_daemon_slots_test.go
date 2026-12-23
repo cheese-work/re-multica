@@ -1,0 +1,190 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+type daemonSlotsView struct {
+	DaemonSlots *struct {
+		Max        int   `json:"max"`
+		Active     int64 `json:"active"`
+		PendingMax int   `json:"pending_max"`
+	} `json:"daemon_slots"`
+}
+
+func TestRuntimeDaemonSlots(t *testing.T) {
+	for _, backend := range []string{"memory", "redis"} {
+		t.Run(backend, func(t *testing.T) {
+			h := *testHandler
+			h.Restarts = NewRestartStore(nil)
+			if backend == "redis" {
+				rdb := newRedisTestClient(t)
+				h.Restarts = NewRestartStore(rdb)
+				stores := newRedisHeartbeatHandler(rdb, &recordingHeartbeatScheduler{})
+				h.LivenessStore, h.UpdateStore = stores.LivenessStore, stores.UpdateStore
+				h.ModelListStore, h.LocalSkillListStore = stores.ModelListStore, stores.LocalSkillListStore
+				h.LocalSkillImportStore, h.HeartbeatScheduler = stores.LocalSkillImportStore, stores.HeartbeatScheduler
+			}
+			hints := &runtimeLocalSkillPendingWorkRecorder{}
+			h.DaemonPendingWork = hints
+			id, owner, other := runtimeVisibilityFixture(t)
+			if _, err := testPool.Exec(t.Context(), `UPDATE agent_runtime SET visibility='public', daemon_id=$1, runtime_mode='local', metadata='{}' WHERE id=$2`, randomID(), id); err != nil {
+				t.Fatal(err)
+			}
+
+			do := func(handler http.HandlerFunc, user, method, actor string, body any, want int) []byte {
+				t.Helper()
+				r := withURLParams(newRequestAs(user, method, "/api/runtimes/"+id, body), "runtimeId", id)
+				if actor != "" {
+					r.Header.Set("X-Actor-Source", actor)
+				}
+				w := httptest.NewRecorder()
+				handler(w, r)
+				if w.Code != want {
+					t.Fatalf("%s %v as %q: got %d want %d: %s", method, body, actor, w.Code, want, w.Body.String())
+				}
+				return w.Body.Bytes()
+			}
+			patch := func(user, actor string, body map[string]any, want int) daemonSlotsView {
+				t.Helper()
+				var view daemonSlotsView
+				raw := do(h.UpdateAgentRuntime, user, http.MethodPatch, actor, body, want)
+				if want == http.StatusOK {
+					if err := json.Unmarshal(raw, &view); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return view
+			}
+			set := func(n int) map[string]any { return map[string]any{"daemon_max_concurrent_tasks": n} }
+			listed := func() daemonSlotsView {
+				t.Helper()
+				var views []struct {
+					ID string `json:"id"`
+					daemonSlotsView
+				}
+				if err := json.Unmarshal(do(h.ListAgentRuntimes, owner, http.MethodGet, "", nil, 200), &views); err != nil {
+					t.Fatal(err)
+				}
+				for _, view := range views {
+					if view.ID == id {
+						return view.daemonSlotsView
+					}
+				}
+				t.Fatal("runtime missing from list")
+				return daemonSlotsView{}
+			}
+			boot := randomID()
+			instance := func(max int) map[string]any {
+				return map[string]any{"id": boot, "profile": "work", "pid": 42, "active_tasks": 2, "max_concurrent_tasks": max}
+			}
+			// beat sends one HTTP heartbeat and returns the offered limit.
+			beat := func(max int) int {
+				t.Helper()
+				var ack struct {
+					Pending int `json:"pending_max_concurrent_tasks"`
+				}
+				raw := do(h.DaemonHeartbeat, owner, http.MethodPost, "", map[string]any{"runtime_id": id, "restart_instance": instance(max)}, 200)
+				if err := json.Unmarshal(raw, &ack); err != nil {
+					t.Fatal(err)
+				}
+				return ack.Pending
+			}
+
+			patch(owner, "", set(24), http.StatusConflict) // no live daemon
+			beat(0)                                        // a daemon that predates live resizing
+			patch(owner, "", set(24), http.StatusConflict)
+			if listed().DaemonSlots != nil {
+				t.Fatal("listed slots the daemon never reported")
+			}
+
+			beat(10)
+			slots := listed().DaemonSlots
+			if slots == nil || slots.Max != 10 || slots.Active != 2 || slots.PendingMax != 0 {
+				t.Fatalf("listed slots = %+v, want 2 of 10", slots)
+			}
+
+			patch(other, "", set(24), http.StatusForbidden)
+			for _, actor := range []string{"task_token", "mcp"} {
+				patch(owner, actor, set(24), http.StatusForbidden)
+			}
+			for _, n := range []int{-1, 0, 101} {
+				patch(owner, "", set(n), http.StatusBadRequest)
+			}
+			// A rejected daemon limit must not leave other fields applied.
+			patch(owner, "", map[string]any{"daemon_max_concurrent_tasks": 101, "custom_name": "half applied"}, http.StatusBadRequest)
+			var name *string
+			if err := testPool.QueryRow(t.Context(), `SELECT custom_name FROM agent_runtime WHERE id=$1`, id).Scan(&name); err != nil || name != nil {
+				t.Fatalf("custom_name = %v (%v), want untouched", name, err)
+			}
+			if got := beat(10); got != 0 {
+				t.Fatalf("rejected requests queued a change to %d", got)
+			}
+
+			view := patch(owner, "", set(24), http.StatusOK)
+			if view.DaemonSlots == nil || view.DaemonSlots.Max != 10 || view.DaemonSlots.PendingMax != 24 {
+				t.Fatalf("patch response slots = %+v", view.DaemonSlots)
+			}
+			if want := id + ":" + "daemon_config"; !slices.Contains(hints.hints, want) {
+				t.Fatalf("hints = %v, want %s", hints.hints, want)
+			}
+			for range 2 { // re-offered until the daemon reports it
+				if got := beat(10); got != 24 {
+					t.Fatalf("offered limit = %d, want 24", got)
+				}
+			}
+
+			ws, ok := h.buildDaemonWebSocketIdentity(httptest.NewRecorder(), newRequestAs(owner, "GET", "/", nil), []string{id}, owner)
+			if !ok {
+				t.Fatal("no websocket identity")
+			}
+			var payload protocol.DaemonHeartbeatRequestPayload
+			raw, _ := json.Marshal(map[string]any{"runtime_id": id, "restart_instance": instance(10)})
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				t.Fatal(err)
+			}
+			ack, err := h.HandleDaemonWSHeartbeat(t.Context(), ws, id, payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, _ := json.Marshal(ack)
+			var wsAck struct {
+				Pending int `json:"pending_max_concurrent_tasks"`
+			}
+			if err := json.Unmarshal(encoded, &wsAck); err != nil || wsAck.Pending != 24 {
+				t.Fatalf("ws ack %s (%v), want pending 24", encoded, err)
+			}
+
+			if got := beat(24); got != 0 {
+				t.Fatalf("still offering %d after the daemon applied it", got)
+			}
+			if got := beat(10); got != 0 {
+				t.Fatalf("an applied change was offered again: %d", got)
+			}
+			beat(24)
+			slots = listed().DaemonSlots
+			if slots == nil || slots.Max != 24 || slots.PendingMax != 0 {
+				t.Fatalf("listed slots after apply = %+v", slots)
+			}
+
+			promoteRuntimeTestMemberToAdmin(t, other)
+			patch(other, "", set(30), http.StatusOK)
+
+			// Two live daemons under one identity: neither can be targeted.
+			do(h.DaemonHeartbeat, owner, http.MethodPost, "", map[string]any{"runtime_id": id}, 200)
+			beat(24)
+			patch(owner, "", set(40), http.StatusConflict)
+
+			if _, err := testPool.Exec(t.Context(), `UPDATE agent_runtime SET status='offline' WHERE id=$1`, id); err != nil {
+				t.Fatal(err)
+			}
+			patch(owner, "", set(40), http.StatusConflict)
+		})
+	}
+}

@@ -637,6 +637,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `concurrency <max-tasks>` | 无需重启即可修改运行中守护进程的最大并发任务数（1–100）并保存到配置档；运行中的任务不会被停止，调低的上限在任务结束后生效（在守护进程管理的任务内不可用） | — |
 | | `autostart enable/disable/status` | 登记或取消当前 profile 的开机自启 | `status`：`--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | 查看和管理运行时 | `usage`：`--days`（默认 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade` 解绑智能体、保留其数据并取消其运行。现有自定义配置的实例不支持此选项。 |
+| | `daemon-concurrency <runtime-id> <max-tasks>` | 无需重启即可修改任意机器上某个运行时所属守护进程的最大并发任务数（1–100），守护进程会保存到配置档。该值作用于这台机器上的所有运行时。仅运行时所有者或工作区管理员本人可以操作，且守护进程必须在线 | `--output` |
 | | `profile list/create/update/delete` | 管理自定义运行时 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或旧的 `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 数组）；`update`：`--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本机可执行文件路径（仅本地生效，不上传服务器） | `set-path` 必须用 `--path` 指定绝对路径 |
 | `env` | `start <name>` / `stop <name>` / `list` | 启动、停止或列出这条任务的声明式环境；只能在智能体的运行中使用。见[环境](/environments) | `start`：`--wait`（默认 `true`）；全部：`--output`（`table` 或 `json`） |

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -22,6 +23,7 @@ const (
 	restartQueueTTL   = 30 * time.Minute
 	restartReceiptTTL = 5 * time.Minute
 	restartRetention  = time.Hour
+	restartSlotsTTL   = 5 * time.Minute
 )
 
 var errRestartConflict = errors.New("restart target or operation changed, refresh the machine")
@@ -54,6 +56,8 @@ type restartSnapshot struct {
 	Instance  *protocol.RestartInstance `json:"instance"`
 	Ambiguous bool                      `json:"ambiguous"`
 	Operation *restartOperation         `json:"operation"`
+	// PendingMaxTasks is a requested slot limit the daemon has yet to apply.
+	PendingMaxTasks int `json:"-"`
 }
 
 type restartOperation struct {
@@ -118,6 +122,18 @@ type restartEntry struct {
 	raw         string
 	opUntil     time.Time
 	retainUntil time.Time
+	slots       slotRequest
+	slotsUntil  time.Time
+}
+
+// slotRequest is offered only while the daemon still reports From. A change
+// from anywhere else wins, so two requests cannot flip the limit back and
+// forth.
+type slotRequest struct{ From, To int }
+
+func parseSlotRequest(raw string) (req slotRequest) {
+	_, _ = fmt.Sscanf(raw, "%d:%d", &req.From, &req.To)
+	return req
 }
 
 func NewRestartStore(rdb redis.UniversalClient) *RestartStore {
@@ -158,22 +174,30 @@ redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -3)
 redis.call('PEXPIRE', KEYS[1], ARGV[3])
 redis.call('SET', KEYS[2], ARGV[4], 'PX', ARGV[3])
 local op = redis.call('GET', KEYS[3])
-if op and string.find(op, '"status":"queued"', 1, true) then return op end
-return ''
+if not (op and string.find(op, '"status":"queued"', 1, true)) then op = '' end
+local want = ''
+local slots = ARGV[5] ~= '0' and redis.call('GET', KEYS[4])
+if slots then
+ local from, to = string.match(slots, '^(%d+):(%d+)$')
+ if from == ARGV[5] then want = to else redis.call('DEL', KEYS[4]) end
+end
+return {op, want}
 `
 
 func (b restartBeat) keys() []string {
-	return []string{b.key + ":live", b.key + ":last", b.key + ":op"}
+	return []string{b.key + ":live", b.key + ":last", b.key + ":op", b.key + ":slots"}
 }
 
 func (b restartBeat) queue(ctx context.Context, cmd redis.Cmdable) *redis.Cmd {
 	raw, _ := json.Marshal(b.instance)
-	return cmd.Eval(ctx, restartHeartbeatLua, b.keys(), time.Now().UnixMilli(), b.instance.ID, restartLeaseTTL.Milliseconds(), string(raw))
+	return cmd.Eval(ctx, restartHeartbeatLua, b.keys(), time.Now().UnixMilli(), b.instance.ID, restartLeaseTTL.Milliseconds(), string(raw), b.instance.MaxTasks)
 }
 
-func (s *RestartStore) heartbeat(ctx context.Context, b restartBeat, runtimeID string, round *heartbeatRedisRound) *protocol.PendingRestart {
+// heartbeat records the lease and returns the queued restart and slot limit
+// (zero for none) for this daemon.
+func (s *RestartStore) heartbeat(ctx context.Context, b restartBeat, runtimeID string, round *heartbeatRedisRound) (*protocol.PendingRestart, int) {
 	if s == nil || b.key == "" {
-		return nil
+		return nil, 0
 	}
 	if s.rdb != nil {
 		var cmd *redis.Cmd
@@ -183,11 +207,12 @@ func (s *RestartStore) heartbeat(ctx context.Context, b restartBeat, runtimeID s
 		if cmd == nil {
 			cmd = b.queue(ctx, s.rdb)
 		}
-		raw, err := cmd.Text()
-		if err != nil {
-			return nil
+		reply, err := cmd.StringSlice()
+		if err != nil || len(reply) != 2 {
+			return nil, 0
 		}
-		return b.offer(raw, runtimeID)
+		want, _ := strconv.Atoi(reply[1])
+		return b.offer(reply[0], runtimeID), want
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -201,7 +226,39 @@ func (s *RestartStore) heartbeat(ctx context.Context, b restartBeat, runtimeID s
 	if e.retainUntil.Before(now.Add(restartLeaseTTL)) {
 		e.retainUntil = now.Add(restartLeaseTTL)
 	}
-	return b.offer(e.raw, runtimeID)
+	var want int
+	if b.instance.MaxTasks > 0 && now.Before(e.slotsUntil) {
+		if b.instance.MaxTasks == e.slots.From {
+			want = e.slots.To
+		} else {
+			e.slotsUntil = time.Time{}
+		}
+	}
+	return b.offer(e.raw, runtimeID), want
+}
+
+// requestSlots queues a slot limit for the machine's next heartbeats. Asking
+// for the current limit withdraws an earlier request.
+func (s *RestartStore) requestSlots(ctx context.Context, key string, req slotRequest) error {
+	if s.rdb != nil {
+		slotsKey := restartBeat{key: key}.keys()[3]
+		if req.From == req.To {
+			return s.rdb.Del(ctx, slotsKey).Err()
+		}
+		return s.rdb.Set(ctx, slotsKey, fmt.Sprintf("%d:%d", req.From, req.To), restartSlotsTTL).Err()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	e := s.entry(key, now)
+	e.slots, e.slotsUntil = req, now.Add(restartSlotsTTL)
+	if req.From == req.To {
+		e.slotsUntil = time.Time{}
+	}
+	if e.retainUntil.Before(e.slotsUntil) {
+		e.retainUntil = e.slotsUntil
+	}
+	return nil
 }
 
 type restartChange func(*restartSnapshot, *restartRecord, time.Time) error
@@ -223,6 +280,7 @@ func (s *RestartStore) access(ctx context.Context, key string, change restartCha
 	var snap restartSnapshot
 	var raw, last string
 	var mem *restartEntry
+	var slots slotRequest
 	now := time.Now()
 	keys := restartBeat{key: key}.keys()
 	var count int
@@ -231,13 +289,15 @@ func (s *RestartStore) access(ctx context.Context, key string, change restartCha
 		op := pipe.Get(ctx, keys[2])
 		sample := pipe.Get(ctx, keys[1])
 		live := pipe.ZRangeByScore(ctx, keys[0], &redis.ZRangeBy{Min: fmt.Sprint(now.Add(-restartLeaseTTL).UnixMilli()), Max: "+inf"})
+		queued := pipe.Get(ctx, keys[3])
 		_, _ = pipe.Exec(ctx)
-		for _, cmd := range []redis.Cmder{op, sample, live} {
+		for _, cmd := range []redis.Cmder{op, sample, live, queued} {
 			if err := cmd.Err(); err != nil && !errors.Is(err, redis.Nil) {
 				return snap, "", err
 			}
 		}
 		raw, last = op.Val(), sample.Val()
+		slots = parseSlotRequest(queued.Val())
 		count = len(live.Val())
 		var inst protocol.RestartInstance
 		if count == 1 && json.Unmarshal([]byte(last), &inst) == nil && inst.ID != "" && live.Val()[0] == inst.ID {
@@ -252,6 +312,12 @@ func (s *RestartStore) access(ctx context.Context, key string, change restartCha
 		if inst := mem.last; count == 1 && inst.ID != "" && now.Before(mem.live[inst.ID]) {
 			snap.Instance = &inst
 		}
+		if now.Before(mem.slotsUntil) {
+			slots = mem.slots
+		}
+	}
+	if snap.Instance != nil && snap.Instance.MaxTasks > 0 && snap.Instance.MaxTasks == slots.From {
+		snap.PendingMaxTasks = slots.To
 	}
 	snap.Ambiguous = count > 1
 	var record restartRecord

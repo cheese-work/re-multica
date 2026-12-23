@@ -16,6 +16,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/agentconfig"
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 var runtimeCmd = &cobra.Command{
@@ -70,6 +71,16 @@ var runtimeConcurrencyCmd = &cobra.Command{
 	RunE: runRuntimeConcurrency,
 }
 
+var runtimeDaemonConcurrencyCmd = &cobra.Command{
+	Use:   "daemon-concurrency <runtime-id> <max-tasks>",
+	Short: "Change the max concurrent tasks of a runtime's daemon without a restart",
+	Long: "Ask the daemon behind a runtime to resize its machine-wide task slots (1-100) and save the\n" +
+		"value. It applies to every runtime on that machine. Running tasks are never stopped.\n\n" +
+		"Only a human runtime owner or workspace admin can do this, and the daemon must be online.",
+	Args: exactArgs(2),
+	RunE: runRuntimeDaemonConcurrency,
+}
+
 var runtimeDeleteCmd = &cobra.Command{
 	Use:   "delete <runtime-id>",
 	Short: "Delete a runtime from the workspace",
@@ -93,6 +104,7 @@ func init() {
 	runtimeCmd.AddCommand(runtimeUpdateCmd)
 	runtimeCmd.AddCommand(runtimeRenameCmd)
 	runtimeCmd.AddCommand(runtimeConcurrencyCmd)
+	runtimeCmd.AddCommand(runtimeDaemonConcurrencyCmd)
 	runtimeCmd.AddCommand(runtimeDeleteCmd)
 
 	// runtime list
@@ -116,6 +128,9 @@ func init() {
 
 	// runtime concurrency
 	runtimeConcurrencyCmd.Flags().String("output", "table", "Output format: table or json")
+
+	// runtime daemon-concurrency
+	runtimeDaemonConcurrencyCmd.Flags().String("output", "table", "Output format: table or json")
 
 	// runtime delete
 	runtimeDeleteCmd.Flags().Bool("cascade", false, "Unbind active agents from the runtime, cancel their runs, then delete the runtime")
@@ -373,6 +388,37 @@ func runRuntimeConcurrency(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "Runtime concurrency limit set to %d.\n", limit)
 	}
+	return nil
+}
+
+func runRuntimeDaemonConcurrency(cmd *cobra.Command, args []string) error {
+	n, err := strconv.Atoi(args[1])
+	if err != nil || n < 1 || n > protocol.MaxDaemonConcurrentTasks {
+		return fmt.Errorf("max concurrent tasks must be an integer between 1 and %d, got %q", protocol.MaxDaemonConcurrentTasks, args[1])
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := cli.APIContext(context.Background())
+	defer cancel()
+
+	var rt map[string]any
+	body := map[string]any{"daemon_max_concurrent_tasks": n}
+	if err := client.PatchJSON(ctx, "/api/runtimes/"+args[0], body, &rt); err != nil {
+		return fmt.Errorf("set daemon concurrency: %w", err)
+	}
+	// An older server ignores the unknown field and answers 200.
+	if _, ok := rt["daemon_slots"].(map[string]any); !ok {
+		return fmt.Errorf("the server did not accept the change; it may not support daemon concurrency yet")
+	}
+
+	output, _ := cmd.Flags().GetString("output")
+	if output == "json" {
+		return cli.PrintJSON(os.Stdout, rt)
+	}
+	fmt.Fprintf(os.Stderr, "Daemon max concurrent tasks set to %d; the daemon applies it within a few seconds.\n", n)
 	return nil
 }
 
