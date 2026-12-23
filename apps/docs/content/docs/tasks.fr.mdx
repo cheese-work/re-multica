@@ -191,6 +191,7 @@ La relance automatique ne couvre que les défaillances transitoires ci-dessous, 
 | Codex bloqué sans sortie utile | 2 par défaut |
 | Échec du téléchargement du bundle de skills | 2 par défaut (le processus de l'agent n'a pas encore démarré à ce stade ; les bundles déjà téléchargés proviennent du cache local) |
 | Interruption réseau de l'outil | Jusqu'à 3 ; la dernière tentative démarre après un délai d'environ 5 secondes |
+| Rejet du fournisseur avec HTTP 429, 503 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
 
 Tous les autres motifs d'échec (authentification, quota, configuration, modèle, etc.) ne sont jamais relancés automatiquement ; corrigez d'abord la cause, puis relancez manuellement.
 

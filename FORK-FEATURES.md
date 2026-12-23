@@ -63,6 +63,7 @@ merging or deployment.
 | S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
 | S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
+| S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -244,6 +245,13 @@ merging or deployment.
 - **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
 - **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
 
+### S25 · Requeue transient provider rejections after a bounded, persisted cooldown
+
+- **Gap:** A task rejected with HTTP 429, 503 or 529 fails terminally and waits for a person to rerun it.
+- **Reproduce:** Fail a running issue task with `API Error: 529 Overloaded`. No retry task is created.
+- **Retire when:** Upstream retries these rejections with a bounded delay and this reproduction passes without the patch.
+- **Rollback:** Revert the PR. It adds no schema. Retries already deferred stay in the task table and still run once when due; cancel them to stop that.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -282,12 +290,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 25 | 40 | 62.5% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 26 | 41 | 63.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 25 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 26 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no

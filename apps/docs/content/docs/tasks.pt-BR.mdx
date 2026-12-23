@@ -191,6 +191,7 @@ A nova tentativa automática cobre apenas as falhas transitórias abaixo e se ap
 | Codex travado sem saída útil | 2 por padrão |
 | Falha ao baixar o pacote de skill | 2 por padrão (o processo do agente ainda não começou nesse ponto; pacotes já baixados vêm do cache local) |
 | Interrupção de rede da ferramenta | Até 3; a última tentativa começa após um intervalo de cerca de 5 segundos |
+| Rejeição do provedor com HTTP 429, 503 ou 529 | Até 4 (primeira execução + 3 novas tentativas), iniciadas 30 segundos, 2 minutos e 5 minutos após cada falha |
 
 Todos os demais motivos de falha (autenticação, cota, configuração, modelo e assim por diante) nunca são repetidos automaticamente; corrija a causa primeiro e tente novamente manualmente.
 
