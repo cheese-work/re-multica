@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -32,7 +33,7 @@ const (
 // stored facts (a field value, sub-issue status, a linked pull request's
 // state); it does not interpret business meaning.
 type WakeupCondition struct {
-	// issue_field | children_done | pull_request | other_issue
+	// issue_field | children_done | pull_request | other_issue | deployed
 	Type string `json:"type"`
 	// issue_field: status | assignee | label | property
 	Field        string          `json:"field,omitempty"`
@@ -54,7 +55,17 @@ type WakeupCondition struct {
 	IssueID    string `json:"issue_id,omitempty"`
 	State      string `json:"state,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+	// deployed: every merged pull request linked to the issue is in a
+	// deployment recorded for this environment (RC-308).
+	Environment string `json:"environment,omitempty"`
 }
+
+// deployEnvironmentRe bounds environment names to what CD systems emit.
+var deployEnvironmentRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,39}$`)
+
+// ValidDeployEnvironment reports whether a deployment environment name is
+// accepted by the deployed condition and the deployment recorder.
+func ValidDeployEnvironment(env string) bool { return deployEnvironmentRe.MatchString(env) }
 
 var errBadCondition = errors.New("invalid condition")
 
@@ -65,10 +76,11 @@ var (
 	errPRNotLinked            = errors.New("No pull request is linked to this issue; link the PR to this issue (a parent issue's PR is not included), or wait for the linking webhook")
 	errPRSnapshotPending      = errors.New("PR check snapshot is not available yet; inspect this issue's pull-requests snapshot_available field and ask the server administrator to check snapshot refresh if it persists")
 	errPRConflictsUnsupported = errors.New("Merge conflicts can only be detected on GitHub pull requests; this issue links only self-hosted (Forgejo/Gitea/GitLab) pull requests")
+	errDeployPending          = errors.New("Waiting for a recorded deployment that contains every merged GitHub pull request linked to this issue")
 )
 
 func conditionDiagnostic(err error) bool {
-	return errors.Is(err, errPRSnapshotsUnavailable) || errors.Is(err, errPRNotLinked) || errors.Is(err, errPRSnapshotPending) || errors.Is(err, errPRConflictsUnsupported)
+	return errors.Is(err, errPRSnapshotsUnavailable) || errors.Is(err, errPRNotLinked) || errors.Is(err, errPRSnapshotPending) || errors.Is(err, errPRConflictsUnsupported) || errors.Is(err, errDeployPending)
 }
 
 func badCondition(msg string) error {
@@ -211,8 +223,16 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 			return nil, nil, err
 		}
 		out = WakeupCondition{Type: c.Type, IssueID: util.UUIDToString(id), State: c.State, Identifier: identifier}
+	case "deployed":
+		if c.Environment == "" {
+			c.Environment = "live"
+		}
+		if !ValidDeployEnvironment(c.Environment) {
+			return nil, nil, badCondition("environment must be a lowercase name such as live")
+		}
+		out = WakeupCondition{Type: c.Type, Environment: c.Environment}
 	default:
-		return nil, nil, badCondition("type must be issue_field, children_done, pull_request or other_issue")
+		return nil, nil, badCondition("type must be issue_field, children_done, pull_request, other_issue or deployed")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, events, nil
@@ -415,6 +435,41 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		}
 		sort.Strings(keys)
 		return len(keys) > 0, "pr:" + strings.Join(keys, ","), map[string]any{"pull_requests": prs}, nil
+	case "deployed":
+		// Every merged pull request must be in its repository's latest
+		// deployment of the environment: a rollback undoes an earlier answer.
+		rows, err := tx.Query(ctx, `SELECT pr.id::text,pr.pr_number,COALESCE(st.sha,''),
+				st.sha IS NOT NULL AND pr.deployments->$2::text->>'sha'=st.sha AND COALESCE((pr.deployments->$2::text->>'included')::boolean,false)
+			FROM github_pull_request pr JOIN issue_pull_request ipr ON ipr.pull_request_id=pr.id
+			LEFT JOIN github_deployment_state st ON st.workspace_id=pr.workspace_id AND st.repo_owner=lower(pr.repo_owner)
+				AND st.repo_name=lower(pr.repo_name) AND st.environment=$2::text
+			WHERE ipr.issue_id=$1 AND pr.state='merged' ORDER BY pr.id`, w.IssueID, c.Environment)
+		if err != nil {
+			return false, "", nil, err
+		}
+		var keys []string
+		var prs []map[string]any
+		pending := false
+		for rows.Next() {
+			var id, sha string
+			var number int32
+			var live bool
+			if err = rows.Scan(&id, &number, &sha, &live); err != nil {
+				rows.Close()
+				return false, "", nil, err
+			}
+			pending = pending || !live
+			keys = append(keys, id)
+			prs = append(prs, map[string]any{"number": number, "deployed_sha": sha})
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return false, "", nil, err
+		}
+		if pending || len(keys) == 0 {
+			return false, "", nil, errDeployPending
+		}
+		return true, "deployed:" + c.Environment + ":" + strings.Join(keys, ","), map[string]any{"environment": c.Environment, "pull_requests": prs}, nil
 	case "other_issue":
 		var status string
 		var number int32

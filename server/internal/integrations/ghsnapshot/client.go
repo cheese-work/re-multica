@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -310,4 +311,37 @@ func rateLimitFromResponse(resp *http.Response, now time.Time) *RateLimitError {
 		wait = 5 * time.Minute
 	}
 	return &RateLimitError{RetryAfter: wait}
+}
+
+// MergedInto reports a merged pull request's merge commit and whether the
+// deployed commit contains it: GitHub's compare from the merge commit to the
+// deployed one is ahead or identical exactly when the merge is an ancestor
+// (RC-308).
+func (c *Client) MergedInto(ctx context.Context, installationID int64, owner, repo string, number int32, deployedSHA string) (string, bool, error) {
+	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+	raw, err := c.restGet(ctx, installationID, fmt.Sprintf("%s/pulls/%d", base, number))
+	if err != nil {
+		return "", false, err
+	}
+	var pr struct {
+		Merged         bool   `json:"merged"`
+		MergeCommitSHA string `json:"merge_commit_sha"`
+	}
+	if err = json.Unmarshal(raw, &pr); err != nil {
+		return "", false, errors.New("github REST: unreadable pull request")
+	}
+	if !pr.Merged || pr.MergeCommitSHA == "" {
+		return "", false, nil
+	}
+	raw, err = c.restGet(ctx, installationID, base+"/compare/"+url.PathEscape(pr.MergeCommitSHA)+"..."+url.PathEscape(deployedSHA))
+	if err != nil {
+		return pr.MergeCommitSHA, false, err
+	}
+	var cmp struct {
+		Status string `json:"status"`
+	}
+	if err = json.Unmarshal(raw, &cmp); err != nil {
+		return pr.MergeCommitSHA, false, errors.New("github REST: unreadable compare")
+	}
+	return pr.MergeCommitSHA, cmp.Status == "ahead" || cmp.Status == "identical", nil
 }
