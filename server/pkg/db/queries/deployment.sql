@@ -1,4 +1,4 @@
--- name: UpsertDeploymentState :exec
+-- name: UpsertDeploymentState :execrows
 -- The latest successful deployment of a repository environment (RC-308),
 -- ordered by (time, GitHub status id). A late or repeated delivery of an
 -- earlier status changes nothing, even within the same second.

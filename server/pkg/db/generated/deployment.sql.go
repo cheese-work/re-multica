@@ -103,7 +103,7 @@ func (q *Queries) SetPullRequestDeployVerdict(ctx context.Context, arg SetPullRe
 	return err
 }
 
-const upsertDeploymentState = `-- name: UpsertDeploymentState :exec
+const upsertDeploymentState = `-- name: UpsertDeploymentState :execrows
 INSERT INTO github_deployment_state (workspace_id, repo_owner, repo_name, environment, sha, deployed_at, status_id)
 SELECT $1, lower($2::text), lower($3::text), $4::text, $5::text, $6, $7::bigint
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
@@ -125,8 +125,8 @@ type UpsertDeploymentStateParams struct {
 // The latest successful deployment of a repository environment (RC-308),
 // ordered by (time, GitHub status id). A late or repeated delivery of an
 // earlier status changes nothing, even within the same second.
-func (q *Queries) UpsertDeploymentState(ctx context.Context, arg UpsertDeploymentStateParams) error {
-	_, err := q.db.Exec(ctx, upsertDeploymentState,
+func (q *Queries) UpsertDeploymentState(ctx context.Context, arg UpsertDeploymentStateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertDeploymentState,
 		arg.WorkspaceID,
 		arg.RepoOwner,
 		arg.RepoName,
@@ -135,5 +135,8 @@ func (q *Queries) UpsertDeploymentState(ctx context.Context, arg UpsertDeploymen
 		arg.DeployedAt,
 		arg.StatusID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
