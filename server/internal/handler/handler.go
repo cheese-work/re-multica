@@ -499,7 +499,10 @@ type Handler struct {
 	// so the feature degrades cleanly on deployments without a private key.
 	// Wired in cmd/server/router.go after New.
 	PRRefresh *ghsnapshot.Manager
-	cfg       Config
+	// DeployAncestry checks whether a deployed commit contains a merged pull
+	// request (RC-308). Nil without the GitHub App client.
+	DeployAncestry deploymentAncestry
+	cfg            Config
 }
 
 func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *events.Bus, emailService *service.EmailService, store storage.Storage, cfSigner *auth.CloudFrontSigner, analyticsClient analytics.Client, cfg Config, daemonHubs ...*daemonws.Hub) *Handler {
@@ -627,6 +630,9 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		slog.Warn("github: PR snapshot pipeline disabled (invalid App private key)", "err", err)
 	}
 	h.PRRefresh = h.newPRRefresh(ghClient)
+	if ghClient.Enabled() {
+		h.DeployAncestry = ghClient
+	}
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
 
 	return h
