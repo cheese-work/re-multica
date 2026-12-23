@@ -3046,6 +3046,8 @@ WITH due AS (
 UPDATE agent_task_queue
 SET status = 'queued'
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
+  -- A row cancelled or claimed after "due" read it is re-checked here.
+  AND status = 'deferred'
 RETURNING *;
 
 -- name: ListQueuedClaimCandidatesByRuntimes :many
@@ -3145,6 +3147,8 @@ WITH due AS (
 UPDATE agent_task_queue
 SET status = 'queued'
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
+  -- A row cancelled or claimed after "due" read it is re-checked here.
+  AND status = 'deferred'
 RETURNING *;
 
 -- name: ListActiveTasksByIssue :many

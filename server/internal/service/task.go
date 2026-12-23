@@ -44,6 +44,8 @@ type TaskService struct {
 	// only feeds self-host telemetry. Off unless the server enables telemetry
 	// at startup, so DO_NOT_TRACK stops collection, not just delivery.
 	RecordMemberActivity bool
+	// Now is the clock that stamps a deferred retry's fire_at. Nil is time.Now.
+	Now func() time.Time
 
 	Queries   *db.Queries
 	TxStarter TxStarter
@@ -6015,21 +6017,23 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	)
 	// Restoring a Trae session replays history, but the next prompt can still
 	// execute the same tool again. Older reporters cannot certify this turn.
-	if retryableReasons[failureReason] && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(errMsg)) {
+	transientProvider := taskfailure.IsTransientProviderError(failureReason, errMsg)
+	if (retryableReasons[failureReason] || transientProvider) && (report.NoToolCallsStarted || !taskfailure.IsTraePromptStreamDisconnect(errMsg)) {
 		if parent, perr := s.Queries.GetAgentTask(ctx, taskID); perr != nil {
 			slog.Warn("fail task auto-retry: load parent failed",
 				"task_id", util.UUIDToString(taskID), "error", perr)
-		} else if retryEligible(failureReason, parent) {
+		} else if parent.Error = (pgtype.Text{String: errMsg, Valid: true}); retryEligible(failureReason, parent) {
 			wantRetry = true
+			schedule := retrySchedule(failureReason, errMsg)
 			// Persist the reason-aware effective budget into the child so the
 			// retry chain self-describes (e.g. provider_network → max_attempts=3),
 			// rather than leaking a contradictory attempt=N/max_attempts=2 row.
-			retryMaxAttempts = pgtype.Int4{Int32: retryAttemptCeiling(failureReason, parent.MaxAttempts), Valid: true}
+			retryMaxAttempts = pgtype.Int4{Int32: retryAttemptCeiling(schedule, parent.MaxAttempts), Valid: true}
 			// Defer this attempt when the reason's schedule calls for a backoff
 			// (provider_network's final attempt waits ~5s); a zero delay leaves
 			// fire_at NULL so the child is created immediately-claimable.
-			if delay := retryDelayForAttempt(failureReason, parent.Attempt); delay > 0 {
-				retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
+			if delay := retryDelayForAttempt(schedule, parent.Attempt); delay > 0 {
+				retryFireAt = pgtype.Timestamptz{Time: s.now().Add(delay), Valid: true}
 			}
 			if agent, aerr := s.Queries.GetAgent(ctx, parent.AgentID); aerr != nil {
 				// Best-effort: a missing overlay is not retry-fatal — the child
@@ -6424,7 +6428,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// in addition to the coordinator recovery signal, preserving visibility on
 	// both sides of a cross-issue handoff.
 	if errMsg != "" && task.IssueID.Valid && retried == nil {
-		s.createAgentComment(ctx, task.IssueID, task.AgentID, redact.Text(errMsg), "system", task.TriggerCommentID, task.ID)
+		body := redact.Text(errMsg)
+		if transientProvider && task.MaxAttempts > 1 && task.Attempt >= providerCooldownMaxAttempts {
+			body += fmt.Sprintf("\n\nAutomatic retries exhausted after %d attempts.", task.Attempt)
+		}
+		s.createAgentComment(ctx, task.IssueID, task.AgentID, body, "system", task.TriggerCommentID, task.ID)
 	}
 
 	// Quick-create tasks: push a failure inbox notification to the
@@ -6505,6 +6513,32 @@ const (
 	providerNetworkFinalRetryWait = 5 * time.Second
 )
 
+// Transient provider rejections (429 / 503 / 529) wait out a cooldown instead:
+// three retries, each deferred longer. The deferred row's attempt and fire_at
+// are the whole cooldown state, so it survives a restart and ends with the task.
+const (
+	providerCooldownSchedule    = "provider_cooldown"
+	providerCooldownMaxAttempts = 4
+)
+
+var providerCooldownDelays = [providerCooldownMaxAttempts - 1]time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute}
+
+func (s *TaskService) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// retrySchedule names the schedule a failure retries on: its own reason, or the
+// shared cooldown when the error text proves a transient provider rejection.
+func retrySchedule(reason, errMsg string) string {
+	if taskfailure.IsTransientProviderError(reason, errMsg) {
+		return providerCooldownSchedule
+	}
+	return reason
+}
+
 // retryAttemptCeiling reports how many attempts the auto-retry path allows for
 // a failure reason. It only ever WIDENS the task's generic max_attempts, and
 // only for reasons with a bespoke schedule; everything else keeps the column's
@@ -6519,6 +6553,9 @@ const (
 func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 	if taskMaxAttempts <= 1 {
 		return taskMaxAttempts
+	}
+	if reason == providerCooldownSchedule {
+		return max(taskMaxAttempts, providerCooldownMaxAttempts)
 	}
 	if reason == string(taskfailure.ReasonAgentProviderNetwork) && taskMaxAttempts < providerNetworkMaxAttempts {
 		return providerNetworkMaxAttempts
@@ -6535,6 +6572,10 @@ func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 func retryDelayForAttempt(reason string, failedAttempt int32) time.Duration {
 	if reason == string(taskfailure.ReasonRuntimeOffline) {
 		return runtimeOfflineRetryDeferral
+	}
+	if reason == providerCooldownSchedule {
+		i := min(max(int(failedAttempt), 1), len(providerCooldownDelays))
+		return providerCooldownDelays[i-1]
 	}
 	if reason == string(taskfailure.ReasonAgentProviderNetwork) &&
 		failedAttempt >= providerNetworkMaxAttempts-1 {
@@ -6623,8 +6664,9 @@ func IsProjectKickoffTask(t db.AgentTaskQueue) bool {
 }
 
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
-	return retryableReasons[failureReason] &&
-		t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
+	schedule := retrySchedule(failureReason, t.Error.String)
+	return (retryableReasons[failureReason] || schedule == providerCooldownSchedule) &&
+		t.Attempt < retryAttemptCeiling(schedule, t.MaxAttempts) &&
 		!t.AutopilotRunID.Valid &&
 		!IsTriageTask(t) &&
 		!IsProjectKickoffTask(t) &&
@@ -6685,7 +6727,8 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	if parent.FailureReason.Valid {
 		reason = parent.FailureReason.String
 	}
-	if !retryableReasons[reason] {
+	schedule := retrySchedule(reason, parent.Error.String)
+	if !retryableReasons[reason] && schedule != providerCooldownSchedule {
 		return nil, nil
 	}
 	// Use the reason-aware ceiling, not the raw max_attempts column, so an
@@ -6693,12 +6736,12 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	// allowed its deferred 3rd attempt (retryAttemptCeiling raises the ceiling
 	// to 3). Kept in sync with retryEligible below, which applies the same
 	// ceiling to the primary FailTask path.
-	if parent.Attempt >= retryAttemptCeiling(reason, parent.MaxAttempts) {
+	if parent.Attempt >= retryAttemptCeiling(schedule, parent.MaxAttempts) {
 		slog.Info("task auto-retry skipped: budget exhausted",
 			"task_id", util.UUIDToString(parent.ID),
 			"attempt", parent.Attempt,
 			"max_attempts", parent.MaxAttempts,
-			"ceiling", retryAttemptCeiling(reason, parent.MaxAttempts),
+			"ceiling", retryAttemptCeiling(schedule, parent.MaxAttempts),
 		)
 		return nil, nil
 	}
@@ -6734,8 +6777,8 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 	// NULL for an immediate child), and write the reason-aware ceiling into the
 	// child's max_attempts so the retry chain stays self-consistent.
 	var retryFireAt pgtype.Timestamptz
-	if delay := retryDelayForAttempt(reason, parent.Attempt); delay > 0 {
-		retryFireAt = pgtype.Timestamptz{Time: time.Now().Add(delay), Valid: true}
+	if delay := retryDelayForAttempt(schedule, parent.Attempt); delay > 0 {
+		retryFireAt = pgtype.Timestamptz{Time: s.now().Add(delay), Valid: true}
 	}
 	// Same advisory slot check as FailTask's path, for the same reason: skip the
 	// work when a successor is already visible. Losing the race is handled by
@@ -6808,7 +6851,7 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 			NewTaskID:            dbid.NewV7(),
 			ID:                   parent.ID,
 			FireAt:               retryFireAt,
-			MaxAttempts:          pgtype.Int4{Int32: retryAttemptCeiling(reason, parent.MaxAttempts), Valid: true},
+			MaxAttempts:          pgtype.Int4{Int32: retryAttemptCeiling(schedule, parent.MaxAttempts), Valid: true},
 			RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
 			RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		})
