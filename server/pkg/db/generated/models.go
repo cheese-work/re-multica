@@ -1179,6 +1179,7 @@ type GithubDeploymentState struct {
 	Environment string             `json:"environment"`
 	Sha         string             `json:"sha"`
 	DeployedAt  pgtype.Timestamptz `json:"deployed_at"`
+	StatusID    int64              `json:"status_id"`
 }
 
 type GithubInstallation struct {

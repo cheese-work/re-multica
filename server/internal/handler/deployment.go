@@ -13,9 +13,7 @@ import (
 )
 
 // deploymentAncestry reports a merged pull request's merge commit and whether
-// a deployed commit contains it (RC-308). Deployment records store only each
-// repository environment's latest successful commit; checkDeployments asks
-// this for the pull requests enabled "deployed" waits depend on.
+// a deployed commit contains it (RC-308).
 type deploymentAncestry interface {
 	MergedInto(ctx context.Context, installationID int64, owner, repo string, number int32, deployedSHA string) (mergeSHA string, included bool, err error)
 }
@@ -65,15 +63,16 @@ func (h *Handler) RunDeploymentChecks(ctx context.Context) {
 	}
 }
 
-func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, owner, repo, environment, sha string, at time.Time) error {
+func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, owner, repo, environment, sha string, at time.Time, statusID int64) error {
 	return h.Queries.UpsertDeploymentState(ctx, db.UpsertDeploymentStateParams{
 		WorkspaceID: workspaceID, RepoOwner: owner, RepoName: repo, Environment: environment, Sha: sha,
-		DeployedAt: pgtype.Timestamptz{Time: at, Valid: true},
+		DeployedAt: pgtype.Timestamptz{Time: at, Valid: true}, StatusID: statusID,
 	})
 }
 
 type ghDeploymentStatusPayload struct {
 	DeploymentStatus struct {
+		ID          int64     `json:"id"`
 		State       string    `json:"state"`
 		Environment string    `json:"environment"`
 		CreatedAt   time.Time `json:"created_at"`
@@ -93,9 +92,8 @@ type ghDeploymentStatusPayload struct {
 }
 
 // handleDeploymentStatusEvent records a successful GitHub deployment in every
-// workspace the installation is connected to. The signed webhook is the
-// trusted writer; the sweep does the GitHub calls. A failed write returns an
-// error so the delivery fails and can be redelivered.
+// workspace the installation is connected to. A failed write returns an error
+// so the delivery fails and can be redelivered.
 func (h *Handler) handleDeploymentStatusEvent(ctx context.Context, body []byte) error {
 	var p ghDeploymentStatusPayload
 	if json.Unmarshal(body, &p) != nil || p.DeploymentStatus.State != "success" || p.Installation.ID == 0 {
@@ -103,13 +101,13 @@ func (h *Handler) handleDeploymentStatusEvent(ctx context.Context, body []byte) 
 	}
 	env := strings.ToLower(p.DeploymentStatus.Environment)
 	owner, repo, sha := p.Repository.Owner.Login, p.Repository.Name, p.Deployment.SHA
-	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || sha == "" || p.DeploymentStatus.CreatedAt.IsZero() {
+	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || sha == "" || p.DeploymentStatus.CreatedAt.IsZero() || p.DeploymentStatus.ID <= 0 {
 		return nil
 	}
 	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, p.Installation.ID)
 	for _, inst := range installs {
 		if err == nil {
-			err = h.saveDeployment(ctx, inst.WorkspaceID, owner, repo, env, sha, p.DeploymentStatus.CreatedAt)
+			err = h.saveDeployment(ctx, inst.WorkspaceID, owner, repo, env, sha, p.DeploymentStatus.CreatedAt, p.DeploymentStatus.ID)
 		}
 	}
 	return err

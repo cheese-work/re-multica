@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,7 +113,7 @@ func wakeupRunsForTest(t *testing.T, w db.IssueWakeup) []db.AgentTaskQueue {
 // checks and evaluates the wait, returning its run count.
 func deployForTest(t *testing.T, w db.IssueWakeup, repo, sha string) int {
 	t.Helper()
-	if err := testHandler.saveDeployment(context.Background(), parseUUID(testWorkspaceID), "acme", repo, "live", sha, time.Now()); err != nil {
+	if err := testHandler.saveDeployment(context.Background(), parseUUID(testWorkspaceID), "acme", repo, "live", sha, time.Now(), time.Now().UnixNano()); err != nil {
 		t.Fatal(err)
 	}
 	if err := testHandler.checkDeployments(context.Background()); err != nil {
@@ -255,11 +256,11 @@ func TestDeployedConditionRejectsBadEnvironment(t *testing.T) {
 	}
 }
 
-func fireDeploymentStatusWebhook(t *testing.T, secret string, installationID int64, repo, sha, state, at string) {
+func fireDeploymentStatusWebhook(t *testing.T, secret string, installationID int64, repo, sha, state, at string, statusID int64) {
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{
 		"action":            "created",
-		"deployment_status": map[string]any{"state": state, "environment": "live", "created_at": at},
+		"deployment_status": map[string]any{"id": statusID, "state": state, "environment": "live", "created_at": at},
 		"deployment":        map[string]any{"sha": sha},
 		"repository":        map[string]any{"name": repo, "owner": map[string]any{"login": "acme"}},
 		"installation":      map[string]any{"id": installationID},
@@ -292,15 +293,52 @@ func TestGitHubDeploymentStatusWebhookRecordsLatestSuccess(t *testing.T) {
 		}
 		return *sha
 	}
-	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-1", "failure", "2026-12-21T10:00:00Z")
+	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-1", "failure", "2026-12-21T10:00:00Z", 1)
 	if got := liveSHA(); got != "" {
 		t.Fatalf("a failed deployment was recorded as %q", got)
 	}
-	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-2", "success", "2026-12-21T11:00:00Z")
+	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-2", "success", "2026-12-21T11:00:00Z", 3)
 	// A late delivery of an earlier deployment does not replace a newer one.
-	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-1", "success", "2026-12-21T10:30:00Z")
+	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-1", "success", "2026-12-21T10:30:00Z", 2)
 	if got := liveSHA(); got != "sha-2" {
 		t.Fatalf("live sha = %q, want sha-2", got)
+	}
+}
+
+// GitHub timestamps have one-second resolution, so a deploy and its rollback
+// can share created_at; the status id, which only grows, breaks the tie. A
+// redelivery of the older status must never undo the rollback (RC-308 review).
+func TestGitHubDeploymentStatusWebhookOrdersTiedTimestampsByStatusID(t *testing.T) {
+	const secret = "deployment-status-secret"
+	const installationID int64 = 31400315
+	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
+	if _, err := testHandler.Queries.CreateGitHubInstallation(context.Background(), db.CreateGitHubInstallationParams{
+		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: installationID, AccountLogin: "acme", AccountType: "Organization",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM github_installation WHERE installation_id = $1`, installationID)
+	const at = "2026-12-21T10:00:00Z"
+	for _, tc := range []struct {
+		name  string
+		order []int64 // status ids in arrival order; 41 deploys sha-41, 42 rolls back to sha-42
+		want  string
+	}{
+		{"deploy then rollback then redelivered deploy", []int64{41, 42, 41}, "sha-42"},
+		{"rollback arrives first", []int64{42, 41}, "sha-42"},
+		{"duplicate rollback", []int64{41, 42, 42}, "sha-42"},
+		{"a later status at the same second wins", []int64{41, 42, 43}, "sha-43"},
+	} {
+		repo := "tie-" + workflowTestSuffix()
+		dbfx.Cleanup(t, `DELETE FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo)
+		for _, id := range tc.order {
+			fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-"+strconv.FormatInt(id, 10), "success", at, id)
+		}
+		var got string
+		dbfx.QueryRow(t, `SELECT sha FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2 AND environment = 'live'`, testWorkspaceID, repo).Scan(&got)
+		if got != tc.want {
+			t.Errorf("%s: live sha = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

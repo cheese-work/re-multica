@@ -104,12 +104,12 @@ func (q *Queries) SetPullRequestDeployVerdict(ctx context.Context, arg SetPullRe
 }
 
 const upsertDeploymentState = `-- name: UpsertDeploymentState :exec
-INSERT INTO github_deployment_state (workspace_id, repo_owner, repo_name, environment, sha, deployed_at)
-SELECT $1, lower($2::text), lower($3::text), $4::text, $5::text, $6
+INSERT INTO github_deployment_state (workspace_id, repo_owner, repo_name, environment, sha, deployed_at, status_id)
+SELECT $1, lower($2::text), lower($3::text), $4::text, $5::text, $6, $7::bigint
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, environment) DO UPDATE
-SET sha = EXCLUDED.sha, deployed_at = EXCLUDED.deployed_at
-WHERE github_deployment_state.deployed_at <= EXCLUDED.deployed_at
+SET sha = EXCLUDED.sha, deployed_at = EXCLUDED.deployed_at, status_id = EXCLUDED.status_id
+WHERE (github_deployment_state.deployed_at, github_deployment_state.status_id) < (EXCLUDED.deployed_at, EXCLUDED.status_id)
 `
 
 type UpsertDeploymentStateParams struct {
@@ -119,10 +119,12 @@ type UpsertDeploymentStateParams struct {
 	Environment string             `json:"environment"`
 	Sha         string             `json:"sha"`
 	DeployedAt  pgtype.Timestamptz `json:"deployed_at"`
+	StatusID    int64              `json:"status_id"`
 }
 
-// The latest successful deployment of a repository environment (RC-308). A
-// late delivery of an earlier deployment changes nothing.
+// The latest successful deployment of a repository environment (RC-308),
+// ordered by (time, GitHub status id). A late or repeated delivery of an
+// earlier status changes nothing, even within the same second.
 func (q *Queries) UpsertDeploymentState(ctx context.Context, arg UpsertDeploymentStateParams) error {
 	_, err := q.db.Exec(ctx, upsertDeploymentState,
 		arg.WorkspaceID,
@@ -131,6 +133,7 @@ func (q *Queries) UpsertDeploymentState(ctx context.Context, arg UpsertDeploymen
 		arg.Environment,
 		arg.Sha,
 		arg.DeployedAt,
+		arg.StatusID,
 	)
 	return err
 }

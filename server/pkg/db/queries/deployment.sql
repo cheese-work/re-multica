@@ -1,12 +1,13 @@
 -- name: UpsertDeploymentState :exec
--- The latest successful deployment of a repository environment (RC-308). A
--- late delivery of an earlier deployment changes nothing.
-INSERT INTO github_deployment_state (workspace_id, repo_owner, repo_name, environment, sha, deployed_at)
-SELECT @workspace_id, lower(@repo_owner::text), lower(@repo_name::text), @environment::text, @sha::text, @deployed_at
+-- The latest successful deployment of a repository environment (RC-308),
+-- ordered by (time, GitHub status id). A late or repeated delivery of an
+-- earlier status changes nothing, even within the same second.
+INSERT INTO github_deployment_state (workspace_id, repo_owner, repo_name, environment, sha, deployed_at, status_id)
+SELECT @workspace_id, lower(@repo_owner::text), lower(@repo_name::text), @environment::text, @sha::text, @deployed_at, @status_id::bigint
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = @workspace_id FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, environment) DO UPDATE
-SET sha = EXCLUDED.sha, deployed_at = EXCLUDED.deployed_at
-WHERE github_deployment_state.deployed_at <= EXCLUDED.deployed_at;
+SET sha = EXCLUDED.sha, deployed_at = EXCLUDED.deployed_at, status_id = EXCLUDED.status_id
+WHERE (github_deployment_state.deployed_at, github_deployment_state.status_id) < (EXCLUDED.deployed_at, EXCLUDED.status_id);
 
 -- name: ListStaleDeploymentChecks :many
 -- Merged pull requests that an enabled deployed wait depends on and whose
