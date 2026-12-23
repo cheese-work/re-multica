@@ -16,9 +16,6 @@ var transientProviderStatusRe = regexp.MustCompile(
 // that clears by waiting. reason keeps quota, auth and billing failures out even
 // when they arrive with one of these status codes.
 func IsTransientProviderError(reason, rawError string) bool {
-	if true { // red run: cooldown disabled, restored in the next commit
-		return false
-	}
 	switch Reason(reason) {
 	case ReasonAgentProviderCapacityOrRateLimit, ReasonAgentProviderServerError:
 		return transientProviderStatusRe.MatchString(strings.ToLower(rawError))
