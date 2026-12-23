@@ -67,6 +67,40 @@ func (f blockedWaitFixture) moveToBlocked(t *testing.T, extra map[string]any) *t
 	return agentUpdateIssue(t, f.issueID, f.agentID, f.taskID, body)
 }
 
+type blockedWaitBatch struct {
+	Updated int                `json:"updated"`
+	Results []batchIssueResult `json:"results"`
+}
+
+// batchToBlocked moves the issue to blocked as the agent's run through the batch
+// endpoint. updates adds to the field update, top to the request itself.
+func (f blockedWaitFixture) batchToBlocked(t *testing.T, updates, top map[string]any) blockedWaitBatch {
+	t.Helper()
+	fields := map[string]any{"status": "blocked"}
+	for k, v := range updates {
+		fields[k] = v
+	}
+	body := map[string]any{"issue_ids": []string{f.issueID}, "updates": fields}
+	for k, v := range top {
+		body[k] = v
+	}
+	req := newRequest(http.MethodPost, "/api/issues/batch?workspace_id="+testWorkspaceID, body)
+	req.Header.Set("X-Actor-Source", "task_token")
+	req.Header.Set("X-Agent-ID", f.agentID)
+	req.Header.Set("X-Task-ID", f.taskID)
+	var resp blockedWaitBatch
+	testutil.Call(t, testHandler.BatchUpdateIssues, req).Want(http.StatusOK).JSON(&resp)
+	return resp
+}
+
+func (f blockedWaitFixture) wantBatchRefused(t *testing.T, resp blockedWaitBatch) {
+	t.Helper()
+	if resp.Updated != 0 || len(resp.Results) != 1 || resp.Results[0].Code != "blocked_without_typed_wait" ||
+		!strings.Contains(resp.Results[0].Message, "blocked_by") {
+		t.Fatalf("batch result = %+v", resp)
+	}
+}
+
 func (f blockedWaitFixture) wantStatus(t *testing.T, want string) {
 	t.Helper()
 	if status, _, _ := issueStatusAndAssignee(t, f.issueID); status != want {
@@ -164,22 +198,74 @@ func TestAgentMoveToBlockedNeedsTypedWait(t *testing.T) {
 
 	t.Run("a batch move skips the issue with the same hint", func(t *testing.T) {
 		f := newBlockedWaitFixture(t, "blocked wait: batch")
-		req := newRequest(http.MethodPost, "/api/issues/batch?workspace_id="+testWorkspaceID, map[string]any{
-			"issue_ids": []string{f.issueID},
-			"updates":   map[string]any{"status": "blocked"},
-		})
-		req.Header.Set("X-Actor-Source", "task_token")
-		req.Header.Set("X-Agent-ID", f.agentID)
-		req.Header.Set("X-Task-ID", f.taskID)
-		var resp struct {
-			Updated int                `json:"updated"`
-			Results []batchIssueResult `json:"results"`
-		}
-		testutil.Call(t, testHandler.BatchUpdateIssues, req).Want(http.StatusOK).JSON(&resp)
-		if resp.Updated != 0 || len(resp.Results) != 1 || resp.Results[0].Code != "blocked_without_typed_wait" ||
-			!strings.Contains(resp.Results[0].Message, "blocked_by") {
-			t.Fatalf("batch result = %+v", resp)
-		}
+		f.wantBatchRefused(t, f.batchToBlocked(t, nil, nil))
 		f.wantStatus(t, "in_progress")
+		// A dry run predicts the same refusal.
+		f.wantBatchRefused(t, f.batchToBlocked(t, nil, map[string]any{"dry_run": true}))
 	})
+
+	t.Run("a batch move with a label change writes neither", func(t *testing.T) {
+		f := newBlockedWaitFixture(t, "blocked wait: batch labels")
+		var labelID string
+		dbfx.QueryRow(t, `INSERT INTO issue_label (workspace_id, name, color) VALUES ($1, $2, '#ef4444') RETURNING id::text`,
+			testWorkspaceID, "blocked wait "+f.issueID).Scan(&labelID)
+		dbfx.Cleanup(t, `DELETE FROM issue_label WHERE id = $1`, labelID)
+		dbfx.Cleanup(t, `DELETE FROM issue_to_label WHERE issue_id = $1`, f.issueID)
+		f.wantBatchRefused(t, f.batchToBlocked(t, nil, map[string]any{"labels": map[string]any{"add": []string{labelID}}}))
+		f.wantStatus(t, "in_progress")
+		if n := dbfx.Count(t, `SELECT count(*) FROM issue_to_label WHERE issue_id = $1`, f.issueID); n != 0 {
+			t.Fatalf("labels attached = %d, want 0", n)
+		}
+	})
+
+	// The waits that count are the ones the request leaves behind, not the ones
+	// it found.
+	for _, tc := range []struct {
+		name    string
+		setup   func(*testing.T, blockedWaitFixture) map[string]any
+		refused bool
+		// blockers is the number of edges after the request.
+		blockers int
+	}{
+		{"adding a closed blocker", func(t *testing.T, f blockedWaitFixture) map[string]any {
+			return map[string]any{"blocked_by": []string{dbfx.Issue(t, "blocked wait finished blocker", testutil.Cols{"status": "done"})}}
+		}, true, 0},
+		{"removing the last open blocker", func(t *testing.T, f blockedWaitFixture) map[string]any {
+			return map[string]any{"remove_blocked_by": []string{f.addBlocker(t, "in_progress")}}
+		}, true, 1},
+		{"adding an open blocker", func(t *testing.T, f blockedWaitFixture) map[string]any {
+			return map[string]any{"blocked_by": []string{dbfx.Issue(t, "blocked wait open blocker", testutil.Cols{"status": "todo"})}}
+		}, false, 1},
+		{"removing one of two open blockers", func(t *testing.T, f blockedWaitFixture) map[string]any {
+			f.addBlocker(t, "in_progress")
+			return map[string]any{"remove_blocked_by": []string{f.addBlocker(t, "todo")}}
+		}, false, 1},
+	} {
+		for _, path := range []string{"single", "batch"} {
+			t.Run(tc.name+", "+path, func(t *testing.T) {
+				f := newBlockedWaitFixture(t, "blocked wait: "+tc.name+" "+path)
+				edit := tc.setup(t, f)
+				switch {
+				case path == "single" && tc.refused:
+					f.moveToBlocked(t, edit).Want(http.StatusUnprocessableEntity)
+				case path == "single":
+					f.moveToBlocked(t, edit).Want(http.StatusOK)
+				case tc.refused:
+					f.wantBatchRefused(t, f.batchToBlocked(t, edit, nil))
+				default:
+					if resp := f.batchToBlocked(t, edit, nil); resp.Updated != 1 {
+						t.Fatalf("batch result = %+v", resp)
+					}
+				}
+				want := "blocked"
+				if tc.refused {
+					want = "in_progress"
+				}
+				f.wantStatus(t, want)
+				if n := dbfx.Count(t, `SELECT count(*) FROM issue_blocker WHERE issue_id = $1`, f.issueID); n != tc.blockers {
+					t.Fatalf("blocker edges = %d, want %d", n, tc.blockers)
+				}
+			})
+		}
+	}
 }
