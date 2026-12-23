@@ -64,9 +64,10 @@ merging or deployment.
 | S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
 | S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
-| S26 | Block an in-progress issue when its transient retries run out | planned | public | — |
-| S27 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
-| S28 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
+| S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
+| S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
+| S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S29 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -255,7 +256,15 @@ merging or deployment.
 - **Retire when:** Upstream retries these rejections with a bounded delay and this reproduction passes without the patch.
 - **Rollback:** Revert the PR. It adds no schema. Retries already deferred stay in the task table and still run once when due; cancel them to stop that.
 
-### S26 · Block an in-progress issue when its transient retries run out
+### S26 · Drain a daemon without interrupting running tasks, so a successor claims at once
+
+- **Gap:** Upstream replaces a daemon by stopping it, which waits for or cancels its running tasks, or by pausing every claim on the host. A long task then delays all new work, or is killed by the restart. Nothing lets the old process keep its tasks while a new one claims, and two daemons of one profile cannot share the host task limit.
+- **Reproduce:** At the pin, `multica daemon drain` does not exist and the daemon has no `/drain` endpoint. With the tests from this change and a stub that never pauses claims or reserves slots, `go test ./internal/daemon -run 'Drain|Successor'` fails.
+- **Scope:** `server/internal/daemon/drain.go`, the `/drain` health route and `multica daemon drain [--cancel] [--wait]`. A drained daemon stops claiming, keeps heartbeating and reporting terminal results, releases the profile lock and exits once no task, held task ID or pending terminal report is left. Its held task IDs go to a small ledger file. The successor leaves that many slots free, keeps those tasks out of its claim recovery, and the old daemon leaves the shared runtimes registered. A drain defers, with claiming still open, while a claim is in flight or claim recovery is pending. Linux under the generated systemd unit needs `KillMode=process`, written only when `MULTICA_DAEMON_ROLLING_DRAIN=1` is set, and the drain is refused unless systemd's effective value says so; launchd and Windows refuse the drain. Nothing calls it automatically.
+- **Retire when:** Upstream drains a daemon while keeping its tasks and shares the host task limit between the old and the new process.
+- **Rollback:** Do not run `multica daemon drain`; the endpoint and command are inert otherwise. If a drain has begun and no successor holds the profile lock, run `multica daemon drain --cancel` to resume claiming. Unset `MULTICA_DAEMON_ROLLING_DRAIN` and rewrite the unit to restore the default `KillMode`. Revert the PR; delete a stale `.drain/v1/*/ledger.json` under the workspaces root, which a dead PID already ignores.
+
+### S27 · Block an in-progress issue when its transient retries run out
 
 - **Gap:** When a run keeps failing on a timeout, a provider network error, a provider 429/503/529 rejection or a lost runtime connection until no retry is left, the sweeper moves the in-progress issue back to `todo` with only a comment, and the daemon report path leaves it `in_progress` with nothing running. Either way the work stops without saying so.
 - **Reproduce:** At the pin, `server/internal/service/exhausted_retry_block_test.go` fails: the issue ends as `todo` or `in_progress`, not `blocked`.
@@ -263,7 +272,7 @@ merging or deployment.
 - **Retire when:** Upstream marks an issue with exhausted transient retries as blocked, or another state that needs attention, and the fixtures pass on it without this code.
 - **Rollback:** Revert the PR. Issues already set to `blocked` keep that status until someone moves them.
 
-### S27 · Cap the handoff note an issue write can queue at 4,000 bytes
+### S28 · Cap the handoff note an issue write can queue at 4,000 bytes
 
 - **Gap:** The `handoff_note` of an issue update has no size limit and is replayed into the run prompt on every resume.
 - **Reproduce:** At the pin, `server/internal/handler/handoff_note_cap_test.go` fails: a note above 4,000 bytes is accepted and stored whole.
@@ -271,7 +280,7 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
-### S28 · Keep large tool output out of the model context and read it back by handle
+### S29 · Keep large tool output out of the model context and read it back by handle
 
 - **Gap:** A large tool result enters the model context whole, with any secret it prints, and is paid for again on every later turn.
 - **Reproduce:** At the pin, `server/internal/daemon/execenv/runtime_skill_policy_test.go` fails: task settings carry no hook that bounds tool output.
@@ -317,12 +326,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 29 | 44 | 65.9% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 29 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -334,8 +343,8 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S27, S28), run failure recovery (S26), MCP reads (S11),
-  usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29), run failure recovery (S27), MCP reads (S11),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

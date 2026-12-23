@@ -83,6 +83,11 @@ func (d *Daemon) claimRecoveryHeldTaskIDs() (held []string, ok bool) {
 		}
 	}
 
+	// Tasks a drain-only predecessor still holds are not ours to redeliver.
+	for _, id := range d.drainPeerTasks() {
+		seen[id] = struct{}{}
+	}
+
 	held = make([]string, 0, len(seen))
 	for id := range seen {
 		held = append(held, id)
