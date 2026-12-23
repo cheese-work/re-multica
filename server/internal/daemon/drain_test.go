@@ -419,6 +419,10 @@ func TestSuccessorSparesLivePredecessorTasksAndRecoversADeadOne(t *testing.T) {
 
 	d := successor()
 	ctx, cancel := context.WithCancel(context.Background())
+	var loop sync.WaitGroup
+	loop.Add(1)
+	go func() { defer loop.Done(); d.terminalReportReplayLoop(ctx) }() // Run starts it
+	defer loop.Wait()
 	defer cancel()
 	writeLedger(d, os.Getppid())
 	if err := d.syncWorkspacesFromAPI(ctx, false); err != nil {
@@ -452,4 +456,147 @@ func TestSuccessorSparesLivePredecessorTasksAndRecoversADeadOne(t *testing.T) {
 	if recovered.Load() != 1 {
 		t.Fatalf("recover-orphans calls = %d, want 1 once no predecessor lives", recovered.Load())
 	}
+	waitDrain(t, "stale ledger removal", func() bool { _, err := os.Stat(next.drainLedgerPath()); return os.IsNotExist(err) })
+}
+
+// An API outage must not lose the dead predecessor's task IDs: the successor's
+// heartbeats keep the shared runtime online, so nothing else would fail them.
+func TestDeadPredecessorRecoverySurvivesAnOutage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("rolling drain needs POSIX process signalling")
+	}
+	previous := defaultTerminalRetrySchedule
+	defaultTerminalRetrySchedule = []time.Duration{time.Nanosecond, time.Nanosecond}
+	t.Cleanup(func() { defaultTerminalRetrySchedule = previous })
+
+	var down atomic.Bool
+	delivered := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/daemon/tasks/") {
+			body, _ := io.ReadAll(r.Body)
+			delivered <- r.URL.Path + " " + string(body)
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	// successor builds a daemon on a shared workspaces root, as a restart would.
+	successor := func(root string) *Daemon {
+		return New(Config{ServerBaseURL: srv.URL, DaemonID: "daemon-drain", WorkspacesRoot: root, MaxConcurrentTasks: 2},
+			slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}
+	writeLedger := func(d *Daemon, pid int) {
+		t.Helper()
+		path := d.drainLedgerPath()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"pid":%d,"tasks":["held"]}`, pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ledgerGone := func(d *Daemon) bool {
+		_, err := os.Stat(d.drainLedgerPath())
+		return os.IsNotExist(err)
+	}
+	// reconnect replays from disk in a fresh daemon and returns what arrived.
+	reconnect := func(t *testing.T, root string) string {
+		t.Helper()
+		down.Store(false)
+		successor(root).replayPendingTerminalReports(context.Background())
+		select {
+		case got := <-delivered:
+			return got
+		default:
+			t.Fatal("the predecessor's recovery report was lost")
+			return ""
+		}
+	}
+	recovered := func(t *testing.T, got string) {
+		t.Helper()
+		if !strings.Contains(got, "/tasks/held/fail") || !strings.Contains(got, "runtime_recovery") {
+			t.Fatalf("recovery report = %s", got)
+		}
+	}
+	const deadPID = 2147483000
+
+	t.Run("predecessor dies during the outage", func(t *testing.T) {
+		root := t.TempDir()
+		d := successor(root)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		writeLedger(d, os.Getppid())
+		if err := d.recoverOrphans(ctx, "rt-1"); err != nil {
+			t.Fatal(err)
+		}
+		down.Store(true)
+		writeLedger(d, deadPID)
+		waitDrain(t, "watcher to hand the tasks on", func() bool { return ledgerGone(d) })
+		recovered(t, reconnect(t, root))
+	})
+
+	t.Run("successor restarts after the predecessor died", func(t *testing.T) {
+		root := t.TempDir()
+		d := successor(root)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		writeLedger(d, deadPID)
+		down.Store(true)
+		_ = d.recoverOrphans(ctx, "rt-1") // fails: the server is away
+		waitDrain(t, "watcher to hand the tasks on", func() bool { return ledgerGone(d) })
+		recovered(t, reconnect(t, root))
+	})
+
+	t.Run("ledger stays until the report is stored", func(t *testing.T) {
+		root := t.TempDir()
+		d := successor(root)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		blocker := filepath.Dir(d.terminalReports.dir) // a file here makes the queue unwritable
+		if err := os.MkdirAll(filepath.Dir(blocker), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeLedger(d, os.Getppid())
+		if err := d.recoverOrphans(ctx, "rt-1"); err != nil {
+			t.Fatal(err)
+		}
+		down.Store(true)
+		writeLedger(d, deadPID)
+		time.Sleep(5 * drainPollInterval)
+		if ledgerGone(d) {
+			t.Fatal("ledger removed although no report could be stored")
+		}
+		if err := os.Remove(blocker); err != nil {
+			t.Fatal(err)
+		}
+		waitDrain(t, "report to be stored", func() bool { return ledgerGone(d) })
+		recovered(t, reconnect(t, root))
+	})
+
+	t.Run("a result the predecessor already queued wins", func(t *testing.T) {
+		root := t.TempDir()
+		d := successor(root)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if err := d.terminalReports.enqueue(terminalTaskReport{kind: terminalTaskReportComplete, taskID: "held", output: "done"}); err != nil {
+			t.Fatal(err)
+		}
+		writeLedger(d, os.Getppid())
+		if err := d.recoverOrphans(ctx, "rt-1"); err != nil {
+			t.Fatal(err)
+		}
+		down.Store(true)
+		writeLedger(d, deadPID)
+		waitDrain(t, "watcher to settle", func() bool { return ledgerGone(d) })
+		if got := reconnect(t, root); !strings.Contains(got, "/tasks/held/complete") {
+			t.Fatalf("delivered = %s, want the queued completion", got)
+		}
+	})
 }

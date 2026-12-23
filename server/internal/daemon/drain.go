@@ -238,23 +238,28 @@ func (d *Daemon) drainPeerTasks() []string {
 
 // recoverOrphans has the server fail what a previous process left on a runtime.
 // That includes whatever a live predecessor is still running on it, so the call
-// is skipped then and the predecessor is watched instead.
+// is skipped then. Any ledger is watched, also a dead one: its task IDs must
+// outlive an outage that makes the call below fail.
 func (d *Daemon) recoverOrphans(ctx context.Context, runtimeID string) error {
-	if l, ok := d.drainPeer(); ok && pidAlive(l.PID) {
+	if l, ok := d.drainPeer(); ok {
 		if d.drainWatching.CompareAndSwap(false, true) {
 			go d.watchDrainPeer(d.recoveryContext())
 		}
-		return nil
+		if pidAlive(l.PID) {
+			return nil
+		}
 	}
 	return d.client.RecoverOrphans(ctx, runtimeID)
 }
 
 // watchDrainPeer fails exactly the predecessor's tasks, for the server to retry,
-// if it dies before settling them. A settled or cancelled drain has no ledger.
+// if it dies before settling them. The reports go to the durable terminal queue,
+// and the ledger stays until all are stored. A settled drain has no ledger.
 func (d *Daemon) watchDrainPeer(ctx context.Context) {
 	defer d.drainWatching.Store(false)
 	t := time.NewTicker(drainPollInterval)
 	defer t.Stop()
+	warned := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -268,14 +273,36 @@ func (d *Daemon) watchDrainPeer(ctx context.Context) {
 		if pidAlive(l.PID) {
 			continue
 		}
-		for _, id := range l.Tasks {
-			if err := d.client.FailTask(ctx, id, "daemon exited while draining", "", "", "", "runtime_recovery", false, "", ""); err != nil {
-				d.logger.Warn("recover predecessor task failed", "task_id", id, "error", err)
+		if err := d.queuePeerRecovery(l.Tasks); err != nil {
+			if !warned {
+				d.logger.Warn("store predecessor recovery failed; keeping the drain ledger", "error", err)
+				warned = true
 			}
+			continue
 		}
 		_ = os.Remove(d.drainLedgerPath())
+		d.signalTerminalReportReplay()
 		return
 	}
+}
+
+// queuePeerRecovery stores a fail report per task. A report already queued is
+// the predecessor's own result and wins over it.
+func (d *Daemon) queuePeerRecovery(taskIDs []string) error {
+	var errs []error
+	for _, id := range taskIDs {
+		err := d.terminalReports.enqueue(terminalTaskReport{
+			kind: terminalTaskReportFail, taskID: id,
+			errorMessage: "daemon exited while draining", failureReason: "runtime_recovery",
+		})
+		if err == nil {
+			continue
+		}
+		if _, statErr := os.Stat(filepath.Join(d.terminalReports.dir, terminalReportFileName(id))); statErr != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func pidAlive(pid int) bool {
