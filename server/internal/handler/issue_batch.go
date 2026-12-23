@@ -296,6 +296,9 @@ func (h *Handler) writeBatchIssue(ctx context.Context, workspaceID pgtype.UUID, 
 		if err != nil {
 			return out, err
 		}
+		if err = checkAgentBlockedWait(ctx, q, out.prev, out.issue.Status); err != nil {
+			return out, err
+		}
 	}
 	if labels != nil {
 		if out.labelsChanged, out.addedLabels, out.removedLabels, err = applyBatchLabelPlan(ctx, q, prev, labels); err != nil {

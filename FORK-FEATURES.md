@@ -63,6 +63,7 @@ merging or deployment.
 | S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
 | S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
+| S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
 | S26 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S27 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 | S28 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
@@ -212,7 +213,7 @@ merging or deployment.
 
 - **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
 - **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
-- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs` and `deploy/cd/cli.Dockerfile`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
+- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs`, `deploy/cd/cli.Dockerfile`, `Dockerfile` and `Dockerfile.web`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. One builder per runner keeps its BuildKit cache (Go, pnpm and Next.js cache mounts) between jobs, the server and web images build at once, and the CLI is extracted from the server image, so the stock `Dockerfile` stamps `main.buildCommit` and `Dockerfile.web` declares the cache mounts. A newer push to `main` cancels the older main build; reruns and manual runs cannot. Only a record from a successful run counts as already qualified, so a cancelled run can be retried. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
@@ -247,9 +248,16 @@ merging or deployment.
 - **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
 - **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
 
+### S25 · Requeue transient provider rejections after a bounded, persisted cooldown
+
+- **Gap:** A task rejected with HTTP 429, 503 or 529 fails terminally and waits for a person to rerun it.
+- **Reproduce:** Fail a running issue task with `API Error: 529 Overloaded`. No retry task is created.
+- **Retire when:** Upstream retries these rejections with a bounded delay and this reproduction passes without the patch.
+- **Rollback:** Revert the PR. It adds no schema. Retries already deferred stay in the task table and still run once when due; cancel them to stop that.
+
 ### S26 · Block an in-progress issue when its transient retries run out
 
-- **Gap:** When a run keeps failing on a timeout, a provider network error or a lost runtime connection until no retry is left, the sweeper moves the in-progress issue back to `todo` with only a comment, and the daemon report path leaves it `in_progress` with nothing running. Either way the work stops without saying so.
+- **Gap:** When a run keeps failing on a timeout, a provider network error, a provider 429/503/529 rejection or a lost runtime connection until no retry is left, the sweeper moves the in-progress issue back to `todo` with only a comment, and the daemon report path leaves it `in_progress` with nothing running. Either way the work stops without saying so.
 - **Reproduce:** At the pin, `server/internal/service/exhausted_retry_block_test.go` fails: the issue ends as `todo` or `in_progress`, not `blocked`.
 - **Scope:** Only exhausted transient failures of an issue run on an effectively `in_progress` issue. An issue with an unfinished run, an enabled wakeup, an unanswered question or an open blocker keeps its status. The system comment names the failure class, the attempt count and the next action.
 - **Retire when:** Upstream marks an issue with exhausted transient retries as blocked, or another state that needs attention, and the fixtures pass on it without this code.
@@ -309,12 +317,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 28 | 43 | 65.1% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 29 | 44 | 65.9% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 28 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 29 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no

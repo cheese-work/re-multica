@@ -17,13 +17,17 @@ func failWorkerTask(t *testing.T, f *delegatedFailureFixture, svc *TaskService, 
 	fx := dbfx.New(f.pool, f.workspaceID, f.userID)
 	fx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.workerIssue)
 	id := f.insertWorkerTask(t, "running", "comment", attempt, maxAttempts)
+	errMsg := "dial tcp: connection refused"
+	if reason == "agent_error.provider_capacity_or_rate_limit" {
+		errMsg = "API Error: 529 Overloaded"
+	}
 	if !sweeper {
-		if _, err := svc.FailTask(ctx, id, "dial tcp: connection refused", "", "", "", reason, false, "", ""); err != nil {
+		if _, err := svc.FailTask(ctx, id, errMsg, "", "", "", reason, false, "", ""); err != nil {
 			t.Fatalf("FailTask: %v", err)
 		}
 		return
 	}
-	fx.Exec(t, `UPDATE agent_task_queue SET status = 'failed', completed_at = now(), failure_reason = $2, error = 'dial tcp: connection refused' WHERE id = $1`, id, reason)
+	fx.Exec(t, `UPDATE agent_task_queue SET status = 'failed', completed_at = now(), failure_reason = $2, error = $3 WHERE id = $1`, id, reason, errMsg)
 	failed, err := svc.Queries.GetAgentTask(ctx, id)
 	if err != nil {
 		t.Fatalf("load failed task: %v", err)
@@ -51,6 +55,7 @@ func TestExhaustedTransientRetriesBlockInProgressIssue(t *testing.T) {
 		{"timeout", 2, 2, "attempt 2 of 2"},
 		{"agent_error.provider_network", 3, 2, "attempt 3 of 3"},
 		{"runtime_reconnect_timeout", 2, 2, "attempt 2 of 2"},
+		{"agent_error.provider_capacity_or_rate_limit", 4, 4, "attempt 4 of 4"},
 	} {
 		for _, path := range []string{"daemon", "sweeper"} {
 			t.Run(tc.reason+"/"+path, func(t *testing.T) {
