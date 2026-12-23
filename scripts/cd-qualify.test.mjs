@@ -317,17 +317,36 @@ const api = (status, body) => async (url, opts) => {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 };
 const lookup = { GITHUB_API_URL: "https://api.example", GITHUB_REPOSITORY: "acme/fork", TARGET_SHA: SHA, GH_TOKEN: "t" };
-test("completed finds an unexpired tuple for the target and ignores expired ones", async () => {
-  assert.equal(await completed(lookup, api(200, { artifacts: [{ id: 9, expired: false, workflow_run: { id: 77 } }] })), "77");
-  assert.match(api.last.url, new RegExp(`name=cd-qualification-${SHA}$`));
+// The artifact listing, then each producing run by id with its conclusion.
+const records = (artifacts, conclusions = {}) => async (url, opts) => {
+  const id = url.match(/\/actions\/runs\/(\d+)$/)?.[1];
+  if (!id) return api(200, { artifacts })(url, opts);
+  return api(id in conclusions ? 200 : 502, { conclusion: conclusions[id] })(url, opts);
+};
+const record = (run, expired = false) => ({ id: run + 1000, expired, workflow_run: { id: run } });
+test("completed finds an unexpired tuple from a successful run and ignores expired ones", async () => {
+  assert.equal(await completed(lookup, records([record(77)], { 77: "success" })), "77");
+  assert.match(api.last.url, /\/repos\/acme\/fork\/actions\/runs\/77$/);
   assert.equal(api.last.opts.headers.authorization, "Bearer t");
-  assert.equal(await completed(lookup, api(200, { artifacts: [{ id: 9, expired: true, workflow_run: { id: 77 } }] })), "");
-  assert.equal(await completed(lookup, api(200, { artifacts: [] })), "");
+  assert.equal(await completed(lookup, records([record(77, true)], { 77: "success" })), "");
+  assert.equal(await completed(lookup, records([])), "");
 });
 
-test("completed fails closed when the artifact lookup fails", async () => {
+test("a record uploaded by a run that did not succeed does not block a retry", async () => {
+  for (const conclusion of ["cancelled", "failure", null]) assert.equal(await completed(lookup, records([record(77)], { 77: conclusion })), "", `${conclusion}`);
+  // Once the retry succeeds, its record counts wherever it is listed.
+  assert.equal(await completed(lookup, records([record(77), record(78)], { 77: "cancelled", 78: "success" })), "78");
+});
+
+test("completed fails closed when the artifact or run lookup fails", async () => {
   await assert.rejects(completed(lookup, api(403, {})), /artifact lookup failed with HTTP 403/);
   await assert.rejects(completed(lookup, api(502, {})), /HTTP 502/);
+  await assert.rejects(completed(lookup, records([record(77)])), /run lookup failed with HTTP 502/);
+});
+
+test("the upload replaces the record a cancelled attempt of the same run left behind", { skip: !existsSync(new URL("../.github/workflows/cd-qualification.yml", import.meta.url)) }, () => {
+  const wf = readFileSync(new URL("../.github/workflows/cd-qualification.yml", import.meta.url), "utf8");
+  assert.match(wf, /uses: actions\/upload-artifact@\S+\n {8}with:\n(?: {10}.*\n)*? {10}overwrite: true\n/);
 });
 
 test("gate command fails closed with workflow errors and writes no output", () => {
@@ -563,10 +582,32 @@ test("the cleanup step removes the builder, context and job Docker config after 
   assert.equal(existsSync(join(r.dir, "out")), false, "out dir must be removed");
 });
 
-test("main pushes cancel older main runs while manual pinned runs keep their own group", { skip: workflowSkip }, () => {
-  const wf = readFileSync(WORKFLOW, "utf8");
-  assert.ok(wf.includes("\n  group: cd-qualification-${{ github.event_name == 'push' && 'main' || inputs.sha }}\n  cancel-in-progress: ${{ github.event_name == 'push' }}\n"));
-  assert.ok(wf.includes("\n    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '5') }}\n"), "five minutes unless a cold cache is being seeded");
+// Evaluates the workflow's concurrency expressions; GitHub's &&, || and loose == match JavaScript's.
+function concurrency(github, inputs = {}) {
+  const block = readFileSync(WORKFLOW, "utf8").match(/^concurrency:\n  group: (.+)\n  cancel-in-progress: (.+)$/m);
+  assert.ok(block, "workflow lacks a concurrency block");
+  const format = (f, ...args) => f.replace(/\{(\d)\}/g, (_, i) => args[i]);
+  const [group, cancel] = block.slice(1).map((text) => text.replace(/\$\{\{ (.+?) \}\}/g, (_, x) => new Function("github", "inputs", "format", `return ${x}`)(github, inputs, format)));
+  return { group, cancel: cancel === "true" };
+}
+
+test("only a first-attempt main push can cancel or displace a main build", { skip: workflowSkip }, () => {
+  const pushed = concurrency({ event_name: "push", run_attempt: "1", sha: SHA });
+  assert.deepEqual(pushed, { group: "cd-qualification-main", cancel: true });
+  for (const [name, github, inputs] of [
+    ["a rerun of a push", { event_name: "push", run_attempt: "2", sha: SHA }],
+    ["a pinned manual run", { event_name: "workflow_dispatch", run_attempt: "1", sha: PIN }, { sha: SHA }],
+    ["an unpinned manual run", { event_name: "workflow_dispatch", run_attempt: "1", sha: PIN }, { sha: "main" }],
+    ["a rerun of a manual run", { event_name: "workflow_dispatch", run_attempt: "3", sha: PIN }, { sha: "main" }],
+  ]) {
+    const other = concurrency(github, inputs);
+    assert.equal(other.cancel, false, name);
+    assert.notEqual(other.group, pushed.group, name);
+  }
+});
+
+test("the job allows five minutes unless a cold cache is being seeded", { skip: workflowSkip }, () => {
+  assert.ok(readFileSync(WORKFLOW, "utf8").includes("\n    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '5') }}\n"));
 });
 
 test("the builder keeps one name per runner so later jobs reattach its cache", { skip: workflowSkip }, () => {

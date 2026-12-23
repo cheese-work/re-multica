@@ -25,10 +25,11 @@ permissions:
   contents: read
   packages: write
 
-# A newer main push cancels the older main build; manual runs of the pinned commit keep their own group.
+# Only a first-attempt main push shares the main group and cancels the older main build. Reruns and
+# manual runs are grouped apart: concurrency applies before the gate, so a refused one must not evict it.
 concurrency:
-  group: cd-qualification-${{ github.event_name == 'push' && 'main' || inputs.sha }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: cd-qualification-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || format('{0}-{1}', github.event_name, inputs.sha || github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
 
 env:
   TRUSTED_REPOSITORY: ${{ vars.CD_QUALIFY_REPOSITORY }}
@@ -176,6 +177,8 @@ jobs:
           name: cd-qualification-${{ steps.gate.outputs.sha }}
           path: out/
           if-no-files-found: error
+          # A rerun of a cancelled run replaces the record its earlier attempt uploaded.
+          overwrite: true
           retention-days: 90
 
       - name: Detach the builder keeping its cache, and remove registry credentials and build outputs
