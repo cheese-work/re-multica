@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -64,10 +66,65 @@ func (h *Handler) RunDeploymentChecks(ctx context.Context) {
 }
 
 func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, owner, repo, environment, sha string, at time.Time, statusID int64) error {
-	return h.Queries.UpsertDeploymentState(ctx, db.UpsertDeploymentStateParams{
+	_, err := h.Queries.UpsertDeploymentState(ctx, db.UpsertDeploymentStateParams{
 		WorkspaceID: workspaceID, RepoOwner: owner, RepoName: repo, Environment: environment, Sha: sha,
 		DeployedAt: pgtype.Timestamptz{Time: at, Valid: true}, StatusID: statusID,
 	})
+	return err
+}
+
+var (
+	deployRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
+	// A full commit id: a branch or short sha could mean another commit later.
+	deploySHARe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+)
+
+// RecordDeployment (POST /api/deployments/record) is how a workspace owner or
+// admin attests that sha is now deployed to an environment, for CD systems that
+// do not create GitHub Deployments. Recording an older commit is a rollback.
+// Agent runs cannot attest the deployment their own work is waiting for.
+func (h *Handler) RecordDeployment(w http.ResponseWriter, r *http.Request) {
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
+	member, ok := h.requireWorkspaceRole(w, r, h.resolveWorkspaceID(r), "workspace not found", "owner", "admin")
+	if !ok {
+		return
+	}
+	var req struct {
+		Repository  string `json:"repository"`
+		Environment string `json:"environment"`
+		SHA         string `json:"sha"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Environment == "" {
+		req.Environment = "live"
+	}
+	sha := strings.ToLower(req.SHA)
+	if !deployRepoRe.MatchString(req.Repository) || !deploySHARe.MatchString(sha) || !service.ValidDeployEnvironment(req.Environment) {
+		writeError(w, http.StatusBadRequest, "repository (owner/name), a full commit sha and a lowercase environment are required")
+		return
+	}
+	owner, repo, _ := strings.Cut(req.Repository, "/")
+	// Status id 0 marks a record that has no GitHub deployment status.
+	stored, err := h.Queries.UpsertDeploymentState(r.Context(), db.UpsertDeploymentStateParams{
+		WorkspaceID: member.WorkspaceID, RepoOwner: owner, RepoName: repo, Environment: req.Environment, Sha: sha,
+		DeployedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	})
+	if err != nil {
+		slog.Warn("deployment: record failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to record deployment")
+		return
+	}
+	if stored == 0 {
+		writeError(w, http.StatusConflict, "a later deployment of this environment is already recorded")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"repository": req.Repository, "environment": req.Environment, "sha": sha})
 }
 
 type ghDeploymentStatusPayload struct {

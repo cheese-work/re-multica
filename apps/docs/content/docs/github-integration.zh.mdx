@@ -174,6 +174,7 @@ Repository permissions：
 
 - **Pull request**；
 - **Check suite**、**Check run** 和 **Status**，用于触发 CI 与可合并性刷新。
+- **Deployment status**（可选），为 [`deployed` 唤醒条件](/issue-wakeups)记录部署。需要 **Deployments** 只读权限，且该条件还需要 **Contents** 读取权限。
 
 仅获取 PR 快照时通过 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 权限；启用**托管 Bot 身份**则需要 Contents 与 Pull requests 的写权限（Issues 写权限可选）。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，被取消的旧运行仍按失败计算。由 webhook、CI 事件和定期扫描触发的刷新只读取关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR，因此其他 PR 较多的安装，其 API 速率限制消耗也会相应减少。
 

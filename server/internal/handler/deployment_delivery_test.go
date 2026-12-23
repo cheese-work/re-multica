@@ -372,3 +372,120 @@ func TestMergedWaitRunBindsToEnteredStepUnderDeliveryGate(t *testing.T) {
 		}
 	}
 }
+
+const deploySHAOld, deploySHANew = "0123456789abcdef0123456789abcdef01234567", "89abcdef0123456789abcdef0123456789abcdef"
+
+// recordDeploymentForTest posts a record for acme/repo and returns a reader of
+// the repository's live commit.
+func recordDeploymentForTest(t *testing.T, repo string) (map[string]any, func() string) {
+	t.Helper()
+	dbfx.Cleanup(t, `DELETE FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo)
+	return map[string]any{"repository": "acme/" + repo, "sha": deploySHAOld}, func() string {
+		var sha *string
+		dbfx.QueryRow(t, `SELECT max(sha) FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2 AND environment = 'live'`, testWorkspaceID, repo).Scan(&sha)
+		if sha == nil {
+			return ""
+		}
+		return *sha
+	}
+}
+
+// Only a person, or a person's own token, who is a workspace owner or admin
+// attests a deployment.
+func TestRecordDeploymentRequiresHumanOwnerOrAdmin(t *testing.T) {
+	body, live := recordDeploymentForTest(t, "trust-"+workflowTestSuffix())
+	user := func(role string) string {
+		id := dbfx.User(t, "Deploy "+role, "deploy-"+role+"-"+workflowTestSuffix()+"@multica.ai")
+		dbfx.Member(t, testWorkspaceID, id, role)
+		return id
+	}
+	post := func(userID, actorSource string) *http.Request {
+		req := newRequestAs(userID, "POST", "/api/deployments/record", body)
+		req.Header.Set("X-Actor-Source", actorSource)
+		return req
+	}
+	for name, req := range map[string]*http.Request{
+		"member": post(user("member"), ""), "agent run of the owner": post(testUserID, "task_token"), "mcp token of the owner": post(testUserID, "mcp"),
+	} {
+		testutil.Call(t, testHandler.RecordDeployment, req).Want(http.StatusForbidden)
+		if live() != "" {
+			t.Fatalf("%s: deployment was stored", name)
+		}
+	}
+	for _, id := range []string{testUserID, user("admin")} {
+		testutil.Call(t, testHandler.RecordDeployment, post(id, "")).Want(http.StatusOK)
+	}
+	if live() != deploySHAOld {
+		t.Fatalf("live sha = %q, want %q", live(), deploySHAOld)
+	}
+}
+
+// A record names a repository and a full commit id: a branch or short sha
+// would change meaning between the record and the ancestry check.
+func TestRecordDeploymentValidatesInput(t *testing.T) {
+	for _, body := range []map[string]any{
+		{"repository": "acme", "sha": deploySHAOld},
+		{"repository": "acme/web/extra", "sha": deploySHAOld},
+		{"repository": "acme/web", "sha": ""},
+		{"repository": "acme/web", "sha": "main"},
+		{"repository": "acme/web", "sha": deploySHAOld[:12]},
+		{"repository": "acme/web", "sha": deploySHAOld, "environment": "Live Prod!"},
+	} {
+		req := newRequest("POST", "/api/deployments/record", body)
+		testutil.Call(t, testHandler.RecordDeployment, req).Want(http.StatusBadRequest)
+	}
+}
+
+// A record means "this commit is deployed now": it records rollbacks, a later
+// delivery of an earlier GitHub status does not undo it, and it is never
+// reported as stored when a later deployment is already on file.
+func TestRecordDeploymentOrdersAgainstOtherDeployments(t *testing.T) {
+	body, live := recordDeploymentForTest(t, "order-"+workflowTestSuffix())
+	repo := strings.TrimPrefix(body["repository"].(string), "acme/")
+	record := func(sha string, want int) {
+		t.Helper()
+		body["sha"] = sha
+		testutil.Call(t, testHandler.RecordDeployment, newRequest("POST", "/api/deployments/record", body)).Want(want)
+	}
+	webhook := func(sha string, at time.Time) {
+		t.Helper()
+		if err := testHandler.saveDeployment(context.Background(), parseUUID(testWorkspaceID), "acme", repo, "live", sha, at, 7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(deploySHAOld, http.StatusOK)
+	record(strings.ToUpper(deploySHANew), http.StatusOK)
+	webhook("late-delivery", time.Now().Add(-time.Hour))
+	if live() != deploySHANew {
+		t.Fatalf("live sha = %q, want %q", live(), deploySHANew)
+	}
+	record(deploySHAOld, http.StatusOK) // rollback
+	if live() != deploySHAOld {
+		t.Fatalf("live sha after rollback = %q, want %q", live(), deploySHAOld)
+	}
+	webhook("from-a-later-clock", time.Now().Add(time.Hour))
+	record(deploySHANew, http.StatusConflict)
+	if live() != "from-a-later-clock" {
+		t.Fatalf("live sha = %q, want the later deployment kept", live())
+	}
+}
+
+func TestRecordedDeploymentWakesTheDeployedWait(t *testing.T) {
+	seedTestCatalog(t)
+	agent := seededReadyAgentID(t)
+	repo := "manual-" + workflowTestSuffix()
+	useDeployAncestryForTest(t, &fakeDeployAncestry{contains: map[string]bool{repo + "@" + deploySHAOld: true}})
+	issue := deployTestIssue(t, "recorded deployment")
+	mergedPRForDeployTest(t, issue, 1, repo, 9)
+	wait := deployedWaitForTest(t, issue, agent)
+
+	req := newRequest("POST", "/api/deployments/record", map[string]any{"repository": "Acme/" + repo, "sha": deploySHAOld})
+	testutil.Call(t, testHandler.RecordDeployment, req).Want(http.StatusOK)
+	if err := testHandler.checkDeployments(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tickWakeupForTest(t, wait)
+	if n := len(wakeupRunsForTest(t, wait)); n != 1 {
+		t.Fatalf("woke %d times after the record, want 1", n)
+	}
+}
