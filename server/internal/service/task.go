@@ -6426,11 +6426,11 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// in addition to the coordinator recovery signal, preserving visibility on
 	// both sides of a cross-issue handoff.
 	if errMsg != "" && task.IssueID.Valid && retried == nil {
-		report := redact.Text(errMsg)
+		body := redact.Text(errMsg)
 		if transientProvider && task.MaxAttempts > 1 && task.Attempt >= providerCooldownMaxAttempts {
-			report += fmt.Sprintf("\n\nAutomatic retries exhausted after %d attempts.", task.Attempt)
+			body += fmt.Sprintf("\n\nAutomatic retries exhausted after %d attempts.", task.Attempt)
 		}
-		s.createAgentComment(ctx, task.IssueID, task.AgentID, report, "system", task.TriggerCommentID, task.ID)
+		s.createAgentComment(ctx, task.IssueID, task.AgentID, body, "system", task.TriggerCommentID, task.ID)
 	}
 
 	// Quick-create tasks: push a failure inbox notification to the

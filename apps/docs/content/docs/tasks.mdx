@@ -89,7 +89,7 @@ When an agent has **Restrict tool details** turned on (under the agent's **Setti
 
 ## Failures and automatic retries
 
-Transient faults — a runtime going briefly offline, a daemon restart, an execution timeout, or a network interruption in the AI coding tool — can trigger an automatic retry. A regular run executes at most twice by default; tool network interruptions get up to three attempts.
+Transient faults — a runtime going briefly offline, a daemon restart, an execution timeout, or a network interruption in the AI coding tool — can trigger an automatic retry. A regular run executes at most twice by default; tool network interruptions get up to three attempts. A model provider rejection with HTTP 429, 503 or 529 gets up to four attempts.
 
 Errors returned by the agent itself are usually not retried automatically. Expired credentials, exhausted quota, misconfiguration, or a model unable to complete the request all need the cause fixed first, then a manual retry.
 
@@ -127,8 +127,8 @@ The `agent_error.` prefix is omitted in this table.
 | --- | --- | --- |
 | `provider_auth_or_access` | Model provider authentication failed or access denied (401/403) | Sign in again in that AI coding tool, or check the API key |
 | `provider_quota_limit` | Quota or balance exhausted | Top up or switch accounts |
-| `provider_capacity_or_rate_limit` | Rate limited or out of capacity | Retry later |
-| `provider_server_error` | Model provider server error (5xx) | Retry later |
+| `provider_capacity_or_rate_limit` | Rate limited or out of capacity | 429 and 529 retry automatically after 30s, 2m and 5m; otherwise retry later |
+| `provider_server_error` | Model provider server error (5xx) | 503 retries automatically after 30s, 2m and 5m; otherwise retry later |
 | `provider_network` | Network failure reaching the model provider | Retries automatically; check the executing machine's network if it persists |
 | `provider_content_filter` | The model provider's content filter blocked the request or response | Not retried automatically; rephrase the request or review the provider's content filter settings |
 | `model_not_found_or_unavailable` | The model does not exist or is currently unavailable | Pick an available model in the agent settings |
