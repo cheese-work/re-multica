@@ -4,10 +4,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
 )
 
@@ -113,5 +117,44 @@ func TestRequestDaemonDrainSpeaksTheHealthProtocol(t *testing.T) {
 	res, code, err = requestDaemonDrain(http.MethodPost, port)
 	if err != nil || code != http.StatusOK || res != (daemon.DrainResult{Status: "draining", ActiveTasks: 2}) {
 		t.Fatalf("second = %+v %d %v", res, code, err)
+	}
+}
+
+// A staging run found this: `daemon start` refused to launch the replacement
+// because the draining predecessor still answered health on the profile port.
+func TestDaemonStartLaunchesBesideDrainingPredecessorOnly(t *testing.T) {
+	falseBin, err := exec.LookPath("false")
+	if err != nil {
+		t.Skipf("false binary unavailable: %v", err)
+	}
+	originalExecutable, originalSync := daemonExecutable, syncDaemonAutostart
+	daemonExecutable = func() (string, error) { return falseBin, nil }
+	syncDaemonAutostart = func(string, bool) {}
+	t.Cleanup(func() { daemonExecutable, syncDaemonAutostart = originalExecutable, originalSync })
+
+	for name, tc := range map[string]struct {
+		draining bool
+		want     string
+	}{
+		"draining": {true, "daemon exited during startup"}, // the replacement was spawned
+		"claiming": {false, "already running"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearDaemonTaskEnv(t)
+			profile := "drain-start-" + name
+			mkProfiles(t, profile)
+			if err := cli.SaveCLIConfigForProfile(cli.CLIConfig{Token: "mul_fake"}, profile); err != nil {
+				t.Fatal(err)
+			}
+			serveHealthAs(t, profile, map[string]any{"profile": profile, "draining": tc.draining})
+
+			cmd := &cobra.Command{Use: "start"}
+			cmd.Flags().String("profile", profile, "")
+			cmd.Flags().String("server-url", "", "")
+			err := runDaemonBackground(cmd)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("daemon start = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

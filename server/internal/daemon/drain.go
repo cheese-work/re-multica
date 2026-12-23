@@ -6,6 +6,7 @@ package daemon
 // lets the successor leave those slots free and skip redelivering them.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -81,6 +82,8 @@ func (d *Daemon) BeginDrain() DrainResult {
 	d.claimRecoveryMu.Unlock()
 	reason := ""
 	switch {
+	case len(d.drainPeerTasks()) > 0:
+		reason = "a predecessor is still draining" // one ledger, one drain at a time
 	case d.pauseClaims || d.updating.Load():
 		reason = "another update owns the claim barrier"
 	case d.claimsInFlight > 0:
@@ -211,22 +214,68 @@ func (d *Daemon) writeDrainLedger() error {
 	return os.Rename(tmp, path)
 }
 
-// drainPeerTasks returns the task IDs a live drain-only predecessor still
-// holds. A ledger of this process or of a dead one counts for nothing.
-func (d *Daemon) drainPeerTasks() []string {
+// drainPeer reads the ledger left by another process, alive or not.
+func (d *Daemon) drainPeer() (drainLedger, bool) {
+	var l drainLedger
 	path := d.drainLedgerPath()
 	if path == "" {
-		return nil
+		return l, false
 	}
 	body, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil || json.Unmarshal(body, &l) != nil || l.PID == d.selfPID() {
+		return l, false
+	}
+	return l, true
+}
+
+// drainPeerTasks returns the task IDs a live drain-only predecessor still holds.
+func (d *Daemon) drainPeerTasks() []string {
+	if l, ok := d.drainPeer(); ok && pidAlive(l.PID) {
+		return l.Tasks
+	}
+	return nil
+}
+
+// recoverOrphans has the server fail what a previous process left on a runtime.
+// That includes whatever a live predecessor is still running on it, so the call
+// is skipped then and the predecessor is watched instead.
+func (d *Daemon) recoverOrphans(ctx context.Context, runtimeID string) error {
+	if l, ok := d.drainPeer(); ok && pidAlive(l.PID) {
+		if d.drainWatching.CompareAndSwap(false, true) {
+			go d.watchDrainPeer(d.recoveryContext())
+		}
 		return nil
 	}
-	var l drainLedger
-	if json.Unmarshal(body, &l) != nil || l.PID == d.selfPID() || !pidAlive(l.PID) {
-		return nil
+	return d.client.RecoverOrphans(ctx, runtimeID)
+}
+
+// watchDrainPeer fails exactly the predecessor's tasks, for the server to retry,
+// if it dies before settling them. A settled or cancelled drain has no ledger.
+func (d *Daemon) watchDrainPeer(ctx context.Context) {
+	defer d.drainWatching.Store(false)
+	t := time.NewTicker(drainPollInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		l, ok := d.drainPeer()
+		if !ok {
+			return
+		}
+		if pidAlive(l.PID) {
+			continue
+		}
+		for _, id := range l.Tasks {
+			if err := d.client.FailTask(ctx, id, "daemon exited while draining", "", "", "", "runtime_recovery", false, "", ""); err != nil {
+				d.logger.Warn("recover predecessor task failed", "task_id", id, "error", err)
+			}
+		}
+		_ = os.Remove(d.drainLedgerPath())
+		return
 	}
-	return l.Tasks
 }
 
 func pidAlive(pid int) bool {

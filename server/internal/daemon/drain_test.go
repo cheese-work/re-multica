@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -363,4 +365,91 @@ func TestRollingDrainOverlapKeepsOldTaskAndStartsNewOne(t *testing.T) {
 	cancel()
 	oldWG.Wait()
 	newWG.Wait()
+}
+
+// recover-orphans fails every unfinished task of a runtime, and the successor
+// shares its runtimes with the predecessor. It must not run while the
+// predecessor lives; if the predecessor dies, only its own tasks are failed.
+func TestSuccessorSparesLivePredecessorTasksAndRecoversADeadOne(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("rolling drain needs POSIX process signalling")
+	}
+	var recovered atomic.Int64
+	failed := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/daemon/workspaces":
+			w.Write([]byte(`[{"id":"ws-1","name":"drain"}]`))
+		case r.URL.Path == "/api/daemon/register":
+			w.Write([]byte(`{"runtimes":[{"id":"rt-1","provider":"claude","status":"online"}]}`))
+		case strings.HasSuffix(r.URL.Path, "/recover-orphans"):
+			recovered.Add(1)
+			w.Write([]byte(`{}`))
+		case strings.HasSuffix(r.URL.Path, "/fail"):
+			body, _ := io.ReadAll(r.Body)
+			failed <- r.URL.Path + " " + string(body)
+			w.Write([]byte(`{}`))
+		default:
+			w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	agent := filepath.Join(dir, "claude")
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\necho '2.1.100 (Claude Code)'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	successor := func() *Daemon {
+		return New(Config{
+			ServerBaseURL: srv.URL, DaemonID: "daemon-drain", WorkspacesRoot: filepath.Join(dir, "workspaces"),
+			Agents: map[string]AgentEntry{"claude": {Path: agent}}, MaxConcurrentTasks: 2,
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}
+	writeLedger := func(d *Daemon, pid int) {
+		t.Helper()
+		path := d.drainLedgerPath()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"pid":%d,"tasks":["held"]}`, pid)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d := successor()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	writeLedger(d, os.Getppid())
+	if err := d.syncWorkspacesFromAPI(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Load() != 0 {
+		t.Fatal("successor ran recover-orphans while the predecessor still runs its tasks")
+	}
+	d.EnableDrain(DrainOptions{Release: func() error { return nil }})
+	if res := d.BeginDrain(); res.Status != "deferred" {
+		t.Fatalf("second drain beside a live predecessor = %+v, want deferred", res)
+	}
+
+	writeLedger(d, 2147483000) // the predecessor died without settling
+	select {
+	case got := <-failed:
+		if !strings.Contains(got, "/tasks/held/fail") || !strings.Contains(got, "runtime_recovery") {
+			t.Fatalf("recovery report = %s", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("dead predecessor's task was never failed for retry")
+	}
+	waitDrain(t, "stale ledger removal", func() bool { _, err := os.Stat(d.drainLedgerPath()); return os.IsNotExist(err) })
+
+	// A predecessor already dead at registration leaves ordinary recovery on.
+	next := successor()
+	writeLedger(next, 2147483000)
+	if err := next.syncWorkspacesFromAPI(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Load() != 1 {
+		t.Fatalf("recover-orphans calls = %d, want 1 once no predecessor lives", recovered.Load())
+	}
 }
