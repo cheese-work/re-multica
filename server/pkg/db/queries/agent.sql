@@ -2405,6 +2405,20 @@ SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id = $1);
 SELECT count(*) > 0 AS has_active FROM agent_task_queue
 WHERE issue_id = $1 AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory');
 
+-- name: HasPendingResumeForIssue :one
+-- Reports whether something will still resume the issue on its own: an
+-- unfinished run (deferred included), a registered wakeup, an unanswered
+-- question, or an open blocker.
+SELECT (
+    EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = @issue_id
+            AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))
+    OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.issue_id = @issue_id AND w.workspace_id = @workspace_id
+               AND w.enabled AND w.system_rule IS NULL)
+    OR EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = @issue_id AND c.workspace_id = @workspace_id
+               AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
+    OR issue_has_open_blockers(@workspace_id::uuid, @issue_id::uuid)
+)::boolean AS pending;
+
 -- name: HasPendingTaskForIssueAndAgent :one
 -- Returns true if a specific agent already has a queued or dispatched task
 -- for the given issue, or the explicitly-marked deferred task whose channel

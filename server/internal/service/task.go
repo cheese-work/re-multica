@@ -6426,6 +6426,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	if errMsg != "" && task.IssueID.Valid && retried == nil {
 		s.createAgentComment(ctx, task.IssueID, task.AgentID, redact.Text(errMsg), "system", task.TriggerCommentID, task.ID)
 	}
+	if retried == nil && exhaustedTransientFailure(task) {
+		s.blockIssueAfterExhaustedRetries(ctx, task)
+	}
 
 	// Quick-create tasks: push a failure inbox notification to the
 	// requester so they can either retry or fall back to the advanced form
@@ -7458,7 +7461,12 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 				// projects a nonterminal custom key onto a built-in, so this is
 				// a key comparison on purpose. (MUL-6243, MUL-7240)
 				effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
-				if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
+				if effectiveStatus == "in_progress" && !retryPending && exhaustedTransientFailure(t) {
+					// Never back to todo: the issue either blocks or waits
+					// for the work that still resumes it.
+					processedIssues[issueKey] = true
+					s.blockIssueAfterExhaustedRetries(ctx, t)
+				} else if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
 					processedIssues[issueKey] = true
 					hasActive, checkErr := s.Queries.HasActiveTaskForIssue(ctx, t.IssueID)
 					if checkErr != nil {
@@ -7504,6 +7512,63 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 	}
 	s.notifyTasksFinished(tasks)
 	return retried
+}
+
+// exhaustedTransientFailure reports whether an issue task ended on a transient
+// infrastructure failure that has no automatic attempt left.
+func exhaustedTransientFailure(t db.AgentTaskQueue) bool {
+	reason := t.FailureReason.String
+	if !t.IssueID.Valid || IsTriageTask(t) {
+		return false
+	}
+	if reason == string(taskfailure.ReasonRuntimeReconnectTimeout) {
+		return true
+	}
+	return retryableReasons[reason] && t.Attempt >= retryAttemptCeiling(reason, t.MaxAttempts)
+}
+
+// blockIssueAfterExhaustedRetries moves an in_progress issue to blocked and
+// records why, so work that stopped is visible instead of looking active or
+// unstarted. An issue that something else will resume keeps its status.
+func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.AgentTaskQueue) {
+	issue, err := s.Queries.GetIssue(ctx, t.IssueID)
+	if err != nil {
+		slog.Warn("block after exhausted retries: load issue failed", "issue_id", util.UUIDToString(t.IssueID), "error", err)
+		return
+	}
+	var blocked db.Issue
+	var prevStatus string
+	err = s.runInTx(ctx, func(q *db.Queries) error {
+		current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+		if err != nil {
+			return err
+		}
+		if issuestatus.Effective(ctx, q, current.WorkspaceID, current.Status) != issuestatus.InProgress {
+			return nil
+		}
+		pending, err := q.HasPendingResumeForIssue(ctx, db.HasPendingResumeForIssueParams{IssueID: current.ID, WorkspaceID: current.WorkspaceID})
+		if err != nil || pending {
+			return err
+		}
+		prevStatus = current.Status
+		blocked, err = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+			SourceTaskID: t.ID, ID: current.ID, Status: issuestatus.Blocked, WorkspaceID: current.WorkspaceID,
+		})
+		return err
+	})
+	if err != nil {
+		slog.Warn("block after exhausted retries failed", "issue_id", util.UUIDToString(t.IssueID), "error", err)
+		return
+	}
+	if !blocked.ID.Valid {
+		return
+	}
+	s.broadcastIssueUpdated(ctx, blocked, prevStatus)
+	reason := t.FailureReason.String
+	s.createAgentComment(ctx, t.IssueID, t.AgentID, fmt.Sprintf(
+		"Blocked: automatic retries are exhausted. Failure class `%s`, attempt %d of %d. Next action: check the runtime and model provider connection, then rerun the task.",
+		reason, t.Attempt, retryAttemptCeiling(reason, t.MaxAttempts),
+	), "system", t.TriggerCommentID, t.ID)
 }
 
 const (

@@ -1,0 +1,129 @@
+package service
+
+import (
+	"strings"
+	"testing"
+
+	dbfx "github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// failWorkerTask fails one worker task on an in_progress issue through the
+// daemon report path or the sweeper path.
+func failWorkerTask(t *testing.T, f *delegatedFailureFixture, svc *TaskService, sweeper bool, reason string, attempt, maxAttempts int32) {
+	t.Helper()
+	ctx := t.Context()
+	fx := dbfx.New(f.pool, f.workspaceID, f.userID)
+	fx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.workerIssue)
+	id := f.insertWorkerTask(t, "running", "comment", attempt, maxAttempts)
+	if !sweeper {
+		if _, err := svc.FailTask(ctx, id, "dial tcp: connection refused", "", "", "", reason, false, "", ""); err != nil {
+			t.Fatalf("FailTask: %v", err)
+		}
+		return
+	}
+	fx.Exec(t, `UPDATE agent_task_queue SET status = 'failed', completed_at = now(), failure_reason = $2, error = 'dial tcp: connection refused' WHERE id = $1`, id, reason)
+	failed, err := svc.Queries.GetAgentTask(ctx, id)
+	if err != nil {
+		t.Fatalf("load failed task: %v", err)
+	}
+	svc.HandleFailedTasks(ctx, []db.AgentTaskQueue{failed})
+}
+
+func workerIssueState(t *testing.T, f *delegatedFailureFixture) (status string, notes string) {
+	t.Helper()
+	if err := f.pool.QueryRow(t.Context(), `
+		SELECT i.status, COALESCE((SELECT string_agg(content, E'\n') FROM comment c WHERE c.issue_id = i.id AND c.type = 'system'), '')
+		FROM issue i WHERE i.id = $1`, f.workerIssue).Scan(&status, &notes); err != nil {
+		t.Fatalf("read worker issue: %v", err)
+	}
+	return status, notes
+}
+
+func TestExhaustedTransientRetriesBlockInProgressIssue(t *testing.T) {
+	for _, tc := range []struct {
+		reason  string
+		attempt int32
+		max     int32
+		want    string
+	}{
+		{"timeout", 2, 2, "attempt 2 of 2"},
+		{"agent_error.provider_network", 3, 2, "attempt 3 of 3"},
+		{"runtime_reconnect_timeout", 2, 2, "attempt 2 of 2"},
+	} {
+		for _, path := range []string{"daemon", "sweeper"} {
+			t.Run(tc.reason+"/"+path, func(t *testing.T) {
+				f, svc := seedDelegatedFailureFixture(t)
+				failWorkerTask(t, f, svc, path == "sweeper", tc.reason, tc.attempt, tc.max)
+
+				status, notes := workerIssueState(t, f)
+				if status != "blocked" {
+					t.Fatalf("issue status = %q, want blocked", status)
+				}
+				for _, want := range []string{"`" + tc.reason + "`", tc.want, "Next action"} {
+					if !strings.Contains(notes, want) {
+						t.Errorf("system comments %q lack %q", notes, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A deliberate wait or an unfinished run still resumes the issue, so an
+// exhausted failure beside it leaves the status alone.
+func TestExhaustedTransientRetriesLeavePendingWorkAlone(t *testing.T) {
+	waits := map[string]func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture){
+		"registered wakeup": func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture) {
+			fx.Exec(t, `INSERT INTO issue_wakeup (id, workspace_id, issue_id, agent_id, instruction, kind, mode, next_fire_at)
+				VALUES (gen_random_uuid(), $1, $2, $3, 'check the deploy', 'at', 'once', now() + interval '1 hour')`,
+				f.workspaceID, f.workerIssue, f.worker)
+		},
+		"unanswered question": func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture) {
+			fx.Exec(t, `INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, question)
+				VALUES ($1, $2, 'agent', $3, 'which one?', '{}'::jsonb)`,
+				f.workspaceID, f.workerIssue, f.worker)
+		},
+		"open blocker": func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture) {
+			fx.Exec(t, `WITH blocker AS (
+					INSERT INTO issue (workspace_id, title, creator_type, creator_id, number) VALUES ($1, 'blocker', 'member', $3, 3) RETURNING id
+				)
+				INSERT INTO issue_blocker (workspace_id, issue_id, blocker_issue_id, created_by_type, created_by_id)
+				SELECT $1, $2, id, 'member', $3 FROM blocker`,
+				f.workspaceID, f.workerIssue, f.userID)
+		},
+		"deferred run": func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture) {
+			id := f.insertWorkerTask(t, "deferred", "comment", 1, 2)
+			fx.Exec(t, `UPDATE agent_task_queue SET fire_at = now() + interval '1 hour' WHERE id = $1`, util.UUIDToString(id))
+		},
+	}
+	for name, seed := range waits {
+		for _, path := range []string{"daemon", "sweeper"} {
+			t.Run(name+"/"+path, func(t *testing.T) {
+				f, svc := seedDelegatedFailureFixture(t)
+				seed(t, f, dbfx.New(f.pool, f.workspaceID, f.userID))
+				failWorkerTask(t, f, svc, path == "sweeper", "timeout", 2, 2)
+
+				if status, _ := workerIssueState(t, f); status != "in_progress" {
+					t.Fatalf("issue status = %q, want in_progress", status)
+				}
+			})
+		}
+	}
+}
+
+// Only exhausted transient failures are handled; other failures keep the
+// behaviour of their path.
+func TestNonTransientFailureKeepsExistingRecovery(t *testing.T) {
+	for path, want := range map[string]string{"daemon": "in_progress", "sweeper": "todo"} {
+		t.Run(path, func(t *testing.T) {
+			f, svc := seedDelegatedFailureFixture(t)
+			failWorkerTask(t, f, svc, path == "sweeper", "agent_error.process_failure", 2, 2)
+
+			if status, _ := workerIssueState(t, f); status != want {
+				t.Fatalf("issue status = %q, want %q", status, want)
+			}
+		})
+	}
+}

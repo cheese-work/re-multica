@@ -5878,6 +5878,33 @@ func (q *Queries) HasActiveTaskForIssueAndAgentInThread(ctx context.Context, arg
 	return has_active, err
 }
 
+const hasPendingResumeForIssue = `-- name: HasPendingResumeForIssue :one
+SELECT (
+    EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = $1
+            AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))
+    OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.issue_id = $1 AND w.workspace_id = $2
+               AND w.enabled AND w.system_rule IS NULL)
+    OR EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = $1 AND c.workspace_id = $2
+               AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
+    OR issue_has_open_blockers($2::uuid, $1::uuid)
+)::boolean AS pending
+`
+
+type HasPendingResumeForIssueParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Reports whether something will still resume the issue on its own: an
+// unfinished run (deferred included), a registered wakeup, an unanswered
+// question, or an open blocker.
+func (q *Queries) HasPendingResumeForIssue(ctx context.Context, arg HasPendingResumeForIssueParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPendingResumeForIssue, arg.IssueID, arg.WorkspaceID)
+	var pending bool
+	err := row.Scan(&pending)
+	return pending, err
+}
+
 const hasPendingTaskForIssueAndAgent = `-- name: HasPendingTaskForIssueAndAgent :one
 SELECT count(*) > 0 AS has_pending FROM agent_task_queue
 WHERE context->>'wakeup_id' IS NULL AND issue_id = $1 AND agent_id = $2
