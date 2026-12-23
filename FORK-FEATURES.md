@@ -64,6 +64,7 @@ merging or deployment.
 | S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
 | S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
+| S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -252,6 +253,14 @@ merging or deployment.
 - **Retire when:** Upstream retries these rejections with a bounded delay and this reproduction passes without the patch.
 - **Rollback:** Revert the PR. It adds no schema. Retries already deferred stay in the task table and still run once when due; cancel them to stop that.
 
+### S26 · Drain a daemon without interrupting running tasks, so a successor claims at once
+
+- **Gap:** Upstream replaces a daemon by stopping it, which waits for or cancels its running tasks, or by pausing every claim on the host. A long task then delays all new work, or is killed by the restart. Nothing lets the old process keep its tasks while a new one claims, and two daemons of one profile cannot share the host task limit.
+- **Reproduce:** At the pin, `multica daemon drain` does not exist and the daemon has no `/drain` endpoint. With the tests from this change and a stub that never pauses claims or reserves slots, `go test ./internal/daemon -run 'Drain|Successor'` fails.
+- **Scope:** `server/internal/daemon/drain.go`, the `/drain` health route and `multica daemon drain [--cancel] [--wait]`. A drained daemon stops claiming, keeps heartbeating and reporting terminal results, releases the profile lock and exits once no task, held task ID or pending terminal report is left. Its held task IDs go to a small ledger file. The successor leaves that many slots free, keeps those tasks out of its claim recovery, and the old daemon leaves the shared runtimes registered. A drain defers, with claiming still open, while a claim is in flight or claim recovery is pending. Linux under the generated systemd unit needs `KillMode=process`, written only when `MULTICA_DAEMON_ROLLING_DRAIN=1` is set, and the drain is refused unless systemd's effective value says so; launchd and Windows refuse the drain. Nothing calls it automatically.
+- **Retire when:** Upstream drains a daemon while keeping its tasks and shares the host task limit between the old and the new process.
+- **Rollback:** Do not run `multica daemon drain`; the endpoint and command are inert otherwise. If a drain has begun and no successor holds the profile lock, run `multica daemon drain --cancel` to resume claiming. Unset `MULTICA_DAEMON_ROLLING_DRAIN` and rewrite the unit to restore the default `KillMode`. Revert the PR; delete a stale `.drain/v1/*/ledger.json` under the workspaces root, which a dead PID already ignores.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -290,12 +299,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 26 | 41 | 63.4% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 27 | 42 | 64.3% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 9 | gap | gap | gap |
 
-- **Feature rows:** 26 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 27 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -308,7 +317,7 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23), MCP reads (S11),
-  usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
