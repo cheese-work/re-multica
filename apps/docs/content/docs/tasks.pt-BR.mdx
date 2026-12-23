@@ -23,7 +23,7 @@ A mesma tarefa pode passar por diferentes agentes em sequência ou rodar novamen
 
 ## Origens de disparo
 
-Cada ação abaixo dispara uma execução:
+As ações e os eventos a seguir podem iniciar uma execução.
 
 - Atribuir uma tarefa a um agente ou a um squad.
 - Mencionar um agente em um comentário.
@@ -31,7 +31,9 @@ Cada ação abaixo dispara uma execução:
 - Uma Automação disparada por agendamento ou evento externo.
 - Um [despertar de tarefa](/issue-wakeups) disparado por evento, horário ou condição.
 
-O agente recebe um contexto diferente conforme o ponto de entrada, mas a execução funciona da mesma maneira: o Multica cria uma execução, um runtime a assume e esse runtime invoca a ferramenta de código com IA configurada no agente.
+Se o agente já estiver trabalhando, um [comentário](/mentioning-agents) ou uma [mensagem de chat](/chat) pode entrar na execução atual. No chat, **Guiar** adiciona instruções a essa execução. **Fila** guarda a mensagem para uma nova execução após o fim da resposta atual.
+
+Cada nova execução recebe o contexto do gatilho. Um runtime assume a execução e chama a ferramenta de código com IA configurada para o agente.
 
 ## Ciclo de vida da execução
 
@@ -87,7 +89,7 @@ Quando um agente tem **Restringir detalhes de ferramentas** ativado (em **Config
 
 ## Falhas e novas tentativas automáticas [#failures-and-automatic-retries]
 
-Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas.
+Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas. Uma rejeição do provedor com HTTP 429, 503 ou 529 recebe até quatro tentativas.
 
 Erros retornados pelo próprio agente geralmente não são repetidos automaticamente. Credenciais expiradas, cota esgotada, erro de configuração ou um modelo incapaz de atender à solicitação exigem corrigir a causa primeiro e depois acionar uma nova tentativa manual.
 
@@ -125,8 +127,8 @@ O prefixo `agent_error.` é omitido nesta tabela.
 | --- | --- | --- |
 | `provider_auth_or_access` | Falha de autenticação ou acesso negado pelo provedor do modelo (401/403) | Faça login novamente nessa ferramenta de código com IA ou verifique a chave de API |
 | `provider_quota_limit` | Cota ou saldo esgotado | Recarregue o saldo ou troque de conta |
-| `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | Tente novamente mais tarde |
-| `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | Tente novamente mais tarde |
+| `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | 429 e 529 são repetidos automaticamente após 30 s, 2 min e 5 min; nos demais casos, tente mais tarde |
+| `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | 503 é repetido automaticamente após 30 s, 2 min e 5 min; nos demais casos, tente mais tarde |
 | `provider_network` | Falha de rede ao acessar o provedor do modelo | Repete automaticamente; verifique a rede da máquina executora se persistir |
 | `provider_content_filter` | O filtro de conteúdo do provedor do modelo bloqueou a solicitação ou a resposta | Não repete automaticamente; reformule a solicitação ou revise as configurações de filtro do provedor |
 | `model_not_found_or_unavailable` | O modelo não existe ou está indisponível no momento | Escolha um modelo disponível nas configurações do agente |
@@ -189,6 +191,7 @@ A nova tentativa automática cobre apenas as falhas transitórias abaixo e se ap
 | Codex travado sem saída útil | 2 por padrão |
 | Falha ao baixar o pacote de skill | 2 por padrão (o processo do agente ainda não começou nesse ponto; pacotes já baixados vêm do cache local) |
 | Interrupção de rede da ferramenta | Até 3; a última tentativa começa após um intervalo de cerca de 5 segundos |
+| Rejeição do provedor com HTTP 429, 503 ou 529 | Até 4 (primeira execução + 3 novas tentativas), iniciadas 30 segundos, 2 minutos e 5 minutos após cada falha |
 
 Todos os demais motivos de falha (autenticação, cota, configuração, modelo e assim por diante) nunca são repetidos automaticamente; corrija a causa primeiro e tente novamente manualmente.
 

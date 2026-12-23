@@ -49,7 +49,13 @@ func Bind(d Document, workspace, agent, runtime string, markers []string, eco *E
 	work, err := Classify(markers)
 	if err != nil {
 		return Binding{}, err
-	} else if supports == nil {
+	}
+	return BindWork(d, workspace, agent, runtime, work, eco, canary, supports)
+}
+
+// BindWork is Bind for an already classified work class.
+func BindWork(d Document, workspace, agent, runtime string, work Work, eco *Evidence, canary bool, supports func(model, effort string) string) (Binding, error) {
+	if supports == nil {
 		supports = func(string, string) string { return "catalog_unreported" }
 	}
 	options, err := Compare(d, workspace, agent, runtime, work, eco, supports)

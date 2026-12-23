@@ -179,7 +179,7 @@ func declinedRunStatus(reason DispatchReasonCode) DispatchStatus {
 	switch reason {
 	case ReasonCoalesced:
 		return DispatchCoalesced
-	case ReasonDeferred, ReasonAlreadyActive:
+	case ReasonDeferred, ReasonAlreadyActive, ReasonOpenBlockers:
 		return DispatchDeferred
 	}
 	return DispatchBlocked

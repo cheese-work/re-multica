@@ -18,6 +18,10 @@ vi.mock("./update-section", () => ({
   },
 }));
 
+vi.mock("./mirror-status", () => ({
+  MachineMirrorStatus: () => <span>Mirror status</span>,
+}));
+
 import { MachineCliSection } from "./machine-cli-section";
 
 function runtime(overrides: Partial<AgentRuntime> = {}): AgentRuntime {
@@ -56,6 +60,7 @@ function machine(runtimes: AgentRuntime[]): RuntimeMachine {
     deviceInfo: "dev.local",
     cliVersion: "0.3.17",
     launchedBy: launchedBy ?? null,
+    updateSource: null,
     mode: "local",
     section: "remote",
     isCurrent: false,
@@ -73,6 +78,19 @@ function machine(runtimes: AgentRuntime[]): RuntimeMachine {
 describe("MachineCliSection", () => {
   beforeEach(() => {
     mockUpdateSection.mockClear();
+  });
+
+  it("shows mirror status instead of the public-release update control in mirror mode (RC-231)", () => {
+    render(
+      <MachineCliSection
+        machine={{ ...machine([runtime()]), updateSource: "server" }}
+        currentUserId="user-1"
+      />,
+    );
+
+    expect(screen.getByText("Mirror status")).toBeTruthy();
+    expect(mockUpdateSection).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("renders one update control using an online viewer-owned runtime", () => {

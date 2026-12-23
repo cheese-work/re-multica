@@ -178,10 +178,19 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	scannedAnswer, answerSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
+		Content:         content,
+		QuestionAnswer:  answerJSON,
+		QuestionContext: question.Question,
+		MaxRunes:        fieldlimit.CommentContentMaxChars,
+	}, false)
+
 	answerID := dbid.NewV7()
 	type written struct {
 		question db.Comment
 		answer   db.CreateCommentRow
+		issue    db.Issue // the issue as the transaction left it
+		moved    bool     // it left cheese_decision (RC-345)
 	}
 	// CreateComment takes the issue row first and the conditional update takes
 	// the question row second, keeping the issue -> comment lock order every
@@ -195,10 +204,10 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			WorkspaceID:    issue.WorkspaceID,
 			AuthorType:     actorType,
 			AuthorID:       parseUUID(actorID),
-			Content:        content,
+			Content:        scannedAnswer.Content,
 			Type:           "comment",
 			ParentID:       question.ID,
-			QuestionAnswer: answerJSON,
+			QuestionAnswer: scannedAnswer.QuestionAnswer,
 		})
 		if err != nil {
 			return written{}, err
@@ -211,7 +220,11 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return written{}, err
 		}
-		return written{question: marked, answer: created}, nil
+		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, issue, marked)
+		if err != nil {
+			return written{}, err
+		}
+		return written{question: marked, answer: created, issue: current, moved: moved}, nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Answered or deleted between the read above and this write.
@@ -233,6 +246,12 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	}
 
 	answer := result.answer.Comment()
+	prevIssue := issue
+	if result.moved {
+		// The agent starts against the status it resumes in, not the one that
+		// parked it.
+		issue = result.issue
+	}
 
 	// The answer is committed. From here the work must finish even if the
 	// client goes away, so it runs on contexts detached from the request.
@@ -266,8 +285,19 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	if !started {
 		slog.Warn("answer question: asking agent not started; withdrawing the answer", append(logger.RequestAttrs(r),
 			"question_comment_id", uuidToString(question.ID), "agent_id", uuidToString(agent.ID))...)
-		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer); {
+		// The question is open again after the withdrawal, so the issue waits
+		// again: in the withdrawal's own transaction, and only if it is still
+		// as this answer left it.
+		var reparked parkedAgain
+		var guards []commentDeleteGuard
+		if result.moved {
+			guards = append(guards, reparkGuard(ctx, issue, &reparked))
+		}
+		switch err := h.withdrawQuestionAnswer(ctx, issue, agent, answer, guards...); {
 		case err == nil:
+			if reparked.moved {
+				h.publishQuestionStatus(ctx, issue, reparked.issue, actorType, actorID)
+			}
 			writeError(w, http.StatusServiceUnavailable, "the agent could not be started; your answer was not saved, try again")
 			return
 		case errors.Is(err, errAnswerTaken):
@@ -284,8 +314,14 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	if started {
 		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
 	}
+	if answerSaved != nil {
+		answerSaved(ctx, answer)
+	}
 
 	questionResp, answerResp := h.publishQuestionAnswer(r.WithContext(ctx), issue, result.question, result.answer, actorType, actorID)
+	if result.moved {
+		h.publishQuestionStatus(ctx, prevIssue, issue, actorType, actorID)
+	}
 
 	var root *db.Comment
 	if rootRow, err := h.Queries.GetThreadRoot(ctx, db.GetThreadRootParams{
@@ -365,8 +401,8 @@ var errAnswerTaken = errors.New("a run has taken the answer")
 // returned. A run cannot take the answer after that check, because linking a
 // task to the answer waits for the row lock and then finds it gone. A
 // transient store error is retried.
-func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, agent db.Agent, answer db.Comment) error {
-	taken := func(qtx *db.Queries, target db.Comment) error {
+func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, agent db.Agent, answer db.Comment, extra ...commentDeleteGuard) error {
+	guards := append([]commentDeleteGuard{func(qtx *db.Queries, target db.Comment) error {
 		taken, err := answerTakenByRun(ctx, qtx, issue, agent, target.ID)
 		if err != nil {
 			return err
@@ -375,7 +411,7 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			return errAnswerTaken
 		}
 		return nil
-	}
+	}}, extra...)
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -385,7 +421,7 @@ func (h *Handler) withdrawQuestionAnswer(ctx context.Context, issue db.Issue, ag
 			case <-time.After(time.Duration(attempt) * 200 * time.Millisecond):
 			}
 		}
-		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, taken)
+		_, err = h.deleteComment(ctx, answer.ID, issue.WorkspaceID, guards...)
 		if err == nil || errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

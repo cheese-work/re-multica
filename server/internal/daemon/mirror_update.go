@@ -49,3 +49,12 @@ func (d *Daemon) isNewerUpdate(target string) bool {
 	}
 	return isNewerVersion(target, d.cfg.CLIVersion)
 }
+
+// reportedUpdateSource tells the server where this daemon updates from, so the
+// web UI compares only mirror-mode machines with the server pin.
+func (d *Daemon) reportedUpdateSource() string {
+	if d.updatesFromMirror() {
+		return UpdateSourceServer
+	}
+	return "release"
+}

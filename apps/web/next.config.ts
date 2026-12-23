@@ -38,18 +38,38 @@ const allowedDevOrigins = process.env.CORS_ALLOWED_ORIGINS
       .filter(Boolean)
   : undefined;
 
+// Cap Next.js static-generation / page-data workers so high-core hosts
+// (e.g. 56 threads) do not fork dozens of 6 GiB V8 workers inside a
+// memory-capped build container and OOM-kill during "Collecting page data".
+const rawBuildCpus = process.env.NEXT_BUILD_CPUS?.trim() ?? "";
+const buildCpus = /^[1-9]\d*$/.test(rawBuildCpus)
+  ? Number.parseInt(rawBuildCpus, 10)
+  : 2;
+
 const nextConfig: NextConfig = {
   ...(process.env.STANDALONE === "true" ? { output: "standalone" as const } : {}),
+  // Opt-in for CI jobs where `turbo typecheck` (TypeScript 7) already checks
+  // @multica/web after `next typegen`, avoiding a duplicate TypeScript 6 pass
+  // inside `next build`. Local and release builds keep typechecking enabled.
+  ...(process.env.NEXT_SKIP_TYPECHECK === "1"
+    ? { typescript: { ignoreBuildErrors: true } }
+    : {}),
   // Otherwise `next dev` writes a generic apps/web/AGENTS.md; agent guidance
   // lives in the root AGENTS.md.
   agentRules: false,
   transpilePackages: ["@multica/core", "@multica/ui", "@multica/views", "@multica/ee"],
+  outputFileTracingIncludes: {
+    "/changelog": ["./.fork-changelog/entries.json"],
+  },
   experimental: {
     // Workspace pages are client components over TanStack Query, so a route's
     // RSC payload is the same on every visit. Reusing a visited or prefetched
     // one for 30s lets a click (an Inbox notification, back to an issue just
     // read) render without a server round trip first (MUL-9538).
     staleTimes: { dynamic: 30 },
+    cpus: buildCpus,
+    webpackMemoryOptimizations: true,
+    webpackBuildWorker: true,
   },
   ...(allowedDevOrigins && allowedDevOrigins.length > 0
     ? { allowedDevOrigins }

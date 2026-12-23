@@ -664,6 +664,7 @@ func main() {
 	registerNotificationListeners(bus, pool)
 	registerChatReplyNotifications(bus, broadcaster, &membershipChecker{queries: queries})
 	registerIssueUnreadListeners(bus, queries)
+	registerCommentDeliveryWakeups(bus, queries)
 	inboxTrimmer := inbox.NewTrimmer(queries, bus)
 	inboxTrimmer.Subscribe(bus)
 
@@ -877,6 +878,8 @@ func main() {
 	// GitHub PR-card API snapshot pipeline (MUL-5265): worker pool + TTL sweeper.
 	// No-op when unconfigured (no App private key).
 	h.PRRefresh.Start(sweepCtx)
+	// Deployment ancestry checks for deployed waits (RC-308); no-op without the App.
+	go h.RunDeploymentChecks(sweepCtx)
 
 	// Channel inbound supervisor (MUL-3620): holds the §4.4 WS lease per
 	// installation and drives each channel.Channel. It is channel-agnostic,
@@ -954,6 +957,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.ProjectCheckinJob(&service.ProjectCheckinService{Tasks: taskSvc, FeatureFlags: flags})); err != nil {
+		slog.Error("scheduler: register project checkins", "error", err)
+	}
 	// MUL-11402: optionally spread schedules that fire at minute 0 or 30 so
 	// they do not all start in the same tick. Off (0) by default.
 	autopilotScheduleJitter := envNonNegativeDuration("MULTICA_AUTOPILOT_SCHEDULE_JITTER", 0)
@@ -976,10 +982,10 @@ func main() {
 	})); err != nil {
 		slog.Error("scheduler: register account deletion cleanup", "error", err)
 	}
-	// MUL-10967: settles agent turns that ended without a completion event or
-	// passed the max-silence window; one replica per bucket.
+	// MUL-10967, MUL-11687: self-heals pending agent turns whose autonomous
+	// work ended without a completion event on this issue; one replica per bucket.
 	if err := schedulerMgr.Register(scheduler.IssueNotifySweepJob(func(ctx context.Context) (int, error) {
-		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus, time.Now())
+		return sweepPendingIssueNotifications(ctx, pool, queries, h.ReadSelector, bus)
 	})); err != nil {
 		slog.Error("scheduler: register issue notify sweep", "error", err)
 	}

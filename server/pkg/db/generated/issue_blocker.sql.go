@@ -115,18 +115,44 @@ func (q *Queries) HasOpenIssueBlockers(ctx context.Context, arg HasOpenIssueBloc
 	return blocked, err
 }
 
+const issueHasTypedWait = `-- name: IssueHasTypedWait :one
+SELECT (issue_has_open_blockers($1::uuid,$2::uuid)
+ OR EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.workspace_id=$1::uuid AND w.issue_id=$2::uuid AND w.enabled AND w.condition IS NOT NULL AND w.system_rule IS NULL)
+ OR EXISTS(SELECT 1 FROM comment c WHERE c.workspace_id=$1::uuid AND c.issue_id=$2::uuid AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL))::boolean AS waiting
+`
+
+type IssueHasTypedWaitParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// A wait the platform tracks and ends by itself (RC-316): an open blocker, an
+// enabled condition wakeup someone registered on the issue, or an unanswered
+// question card. System rules are left out: every parent carries one.
+func (q *Queries) IssueHasTypedWait(ctx context.Context, arg IssueHasTypedWaitParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issueHasTypedWait, arg.WorkspaceID, arg.IssueID)
+	var waiting bool
+	err := row.Scan(&waiting)
+	return waiting, err
+}
+
 const listIssueBlockers = `-- name: ListIssueBlockers :many
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
-FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
-LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
-WHERE b.workspace_id = $1 AND b.issue_id=ANY($2::uuid[])
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
+FROM (SELECT DISTINCT unnest($1::uuid[])) AS t(issue_id)
+CROSS JOIN LATERAL (
+ SELECT e.workspace_id, e.issue_id, e.blocker_issue_id, e.via FROM effective_issue_blocker e
+ WHERE e.workspace_id = $2 AND e.issue_id = t.issue_id
+ OFFSET 0
+) b
+JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=$2
+LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=$2
 ORDER BY b.issue_id,b.via,i.number
 `
 
 type ListIssueBlockersParams struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
 	IssueIds    []pgtype.UUID `json:"issue_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
 }
 
 type ListIssueBlockersRow struct {
@@ -141,8 +167,15 @@ type ListIssueBlockersRow struct {
 	Closed    pgtype.Bool `json:"closed"`
 }
 
+// The view is read once per issue (MUL-11540). Matched against the array, the
+// generic plan of a cached statement found the stage branch's issues by
+// scanning the workspace's whole idx_issue_workspace_position range. With one
+// issue id at a time, every branch looks the issue up by key. OFFSET 0 keeps
+// the planner from flattening the subquery into a join over every blocker and
+// sub-issue in the workspace; DISTINCT keeps ANY's handling of a repeated id.
+// A single issue reads through ListIssueBlockersForIssue instead.
 func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersParams) ([]ListIssueBlockersRow, error) {
-	rows, err := q.db.Query(ctx, listIssueBlockers, arg.WorkspaceID, arg.IssueIds)
+	rows, err := q.db.Query(ctx, listIssueBlockers, arg.IssueIds, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -150,6 +183,66 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 	items := []ListIssueBlockersRow{}
 	for rows.Next() {
 		var i ListIssueBlockersRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.ID,
+			&i.Number,
+			&i.Title,
+			&i.Status,
+			&i.ProjectID,
+			&i.Private,
+			&i.Via,
+			&i.Closed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueBlockersForIssue = `-- name: ListIssueBlockersForIssue :many
+SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
+FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
+LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
+WHERE b.workspace_id = $1 AND b.issue_id = $2
+ORDER BY b.via,i.number
+`
+
+type ListIssueBlockersForIssueParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+type ListIssueBlockersForIssueRow struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	ID        pgtype.UUID `json:"id"`
+	Number    int32       `json:"number"`
+	Title     string      `json:"title"`
+	Status    string      `json:"status"`
+	ProjectID pgtype.UUID `json:"project_id"`
+	Private   bool        `json:"private"`
+	Via       string      `json:"via"`
+	Closed    pgtype.Bool `json:"closed"`
+}
+
+// ListIssueBlockers for one issue. Through the array query, a cached statement
+// never reuses a generic plan for one id, because that plan prices the array at
+// ten ids, and planning the view on every call costs more than running it.
+// With a scalar id, the generic plan looks the issue up by key.
+func (q *Queries) ListIssueBlockersForIssue(ctx context.Context, arg ListIssueBlockersForIssueParams) ([]ListIssueBlockersForIssueRow, error) {
+	rows, err := q.db.Query(ctx, listIssueBlockersForIssue, arg.WorkspaceID, arg.IssueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueBlockersForIssueRow{}
+	for rows.Next() {
+		var i ListIssueBlockersForIssueRow
 		if err := rows.Scan(
 			&i.IssueID,
 			&i.ID,

@@ -139,6 +139,11 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 			want:    map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read", "workflows": "write"},
 		},
 		{
+			name:    "everything but workflows",
+			granted: map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"},
+			want:    map[string]string{"issues": "write", "actions": "write", "checks": "read", "statuses": "read"},
+		},
+		{
 			name:    "CI reads without issues",
 			granted: map[string]string{"actions": "read", "checks": "read", "statuses": "read"},
 			want:    map[string]string{"actions": "read", "checks": "read", "statuses": "read"},

@@ -7,14 +7,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/prtitle"
 	"github.com/multica-ai/multica/server/internal/repoleak"
 	"github.com/multica-ai/multica/server/internal/upstreampr"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // ghGuardCmd backs the daemon's `gh` shim. Before gh contacts GitHub it
@@ -23,7 +26,8 @@ import (
 // on a branch that adds an agent PR rule to the repository's workflows and,
 // with MULTICA_GH_GUARD_TITLES=required (the
 // daemon default), a PR title that is not a conventional type(scope): subject
-// header with exactly one [squash] or [merge].
+// header with exactly one [squash] or [merge]. It also refuses `gh pr create`
+// for an issue's PR whose body has no close-intent line (checkCloseIntent).
 var ghGuardCmd = &cobra.Command{
 	Use:                "gh-guard -- [gh arguments]",
 	Short:              "Check pull requests against agent rules, then run gh",
@@ -51,8 +55,28 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	refuse := func(err error) (int, error) {
-		return 0, fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
+	if err := checkGHRules(args, getenv); err != nil {
+		return 0, err
+	}
+	gh, err := findRealGH(getenv("PATH"), getenv("MULTICA_GH_GUARD_DIR"))
+	if err != nil {
+		return 0, err
+	}
+	c := exec.Command(gh, args...)
+	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
+	return runExitCode(c)
+}
+
+// checkGHRules applies the agent PR rules to gh arguments before gh contacts
+// GitHub: with MULTICA_GH_GUARD_TITLES=required, exactly one [squash] or
+// [merge] in a PR title, and on `gh pr create`, a close-intent line for the
+// PR's issue and no agent PR rule added to the repository's workflows.
+func checkGHRules(args []string, getenv func(string) string) error {
+	refuse := func(err error) error {
+		return fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
+	}
+	if reason := ciguard.CheckArgs(append([]string{"gh"}, args...)); reason != "" {
+		return refuse(errors.New(reason))
 	}
 	if repos := getenv("MULTICA_GH_GUARD_REPOS"); repos != "" {
 		target := upstreampr.Target(args, getenv, func() string {
@@ -70,24 +94,95 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	}
 	// Help does not skip this: a misread help flag must not open a PR.
 	if c, _ := prtitle.ParseGH(args); c.Command == "create" {
+		if err := checkCloseIntent(c, getenv); err != nil {
+			return refuse(err)
+		}
 		if err := checkWorkflows(c); err != nil {
 			return refuse(err)
 		}
 	}
-	gh, err := findRealGH(getenv("PATH"), getenv("MULTICA_GH_GUARD_DIR"))
-	if err != nil {
-		return 0, err
+	return nil
+}
+
+// checkManagedGH applies the same rules on the managed gh entry points
+// (`multica gh`, `multica repo gh-proxy` behind MULTICA_GH_PATH, and the warm
+// gh relay), which run gh without the PATH shim. The daemon marks a task whose
+// gh guard is on with MULTICA_GH_GUARD_DIR; without it (MULTICA_GH_GUARD=off on
+// the daemon, or no task) the entry points behave as before.
+func checkManagedGH(args []string, getenv func(string) string) error {
+	if strings.TrimSpace(getenv("MULTICA_GH_GUARD_DIR")) == "" {
+		return nil
 	}
-	c := exec.Command(gh, args...)
-	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
-	if err := c.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode(), nil
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	return checkGHRules(args, getenv)
+}
+
+// runGHRelayHelper is the warm gh relay (`multica __multica-gh-relay <gh>
+// args...`) with the agent PR rules checked before the token is read.
+func runGHRelayHelper(args []string, stderr io.Writer) int {
+	if len(args) > 1 {
+		if err := checkManagedGH(args[1:], os.Getenv); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
 		}
-		return 0, err
 	}
-	return 0, nil
+	return agent.RunGHRelay(args)
+}
+
+var (
+	parenthesized = regexp.MustCompile(`\(([^()]*)\)`)
+	issueKey      = regexp.MustCompile(`\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b`)
+	htmlComment   = regexp.MustCompile(`(?s)<!--.*?-->`)
+)
+
+// checkCloseIntent applies to a PR for an issue: one named by
+// MULTICA_ISSUE_IDENTIFIER or by a key in parentheses in the title. Its body
+// needs a line that starts with Closes, Fixes, Resolves or, for partial work,
+// Part of, followed by one of those IDs.
+func checkCloseIntent(c prtitle.Call, getenv func(string) string) error {
+	title, titled := c.Flag("title")
+	if c.Help && !titled {
+		return nil
+	}
+	var ids []string
+	if id := strings.TrimSpace(getenv("MULTICA_ISSUE_IDENTIFIER")); id != "" {
+		ids = append(ids, id)
+	}
+	for _, group := range parenthesized.FindAllStringSubmatch(title, -1) {
+		ids = append(ids, issueKey.FindAllString(group[1], -1)...)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	body, err := prBody(c)
+	if err == nil {
+		body = htmlComment.ReplaceAllString(body, "")
+		for _, id := range ids {
+			line := `(?im)^[ \t]*(?:[-*][ \t]+)?(?:closes|fixes|resolves|part of):?[ \t]+` + regexp.QuoteMeta(id) + `\b`
+			if regexp.MustCompile(line).MatchString(body) {
+				return nil
+			}
+		}
+		err = errors.New("PR body has no close-intent line for " + ids[0])
+	}
+	return fmt.Errorf(`%w: pass --body or --body-file <path> with "Closes %s" on its own line, or "Part of %s" if this PR is only part of the issue`, err, ids[0], ids[0])
+}
+
+// prBody returns the body gh would send: --body-file wins over --body. Only a
+// regular file is read, so the check never drains a stream gh still needs.
+func prBody(c prtitle.Call) (string, error) {
+	file, _ := c.Flag("body-file")
+	if file == "" {
+		body, _ := c.Flag("body")
+		return body, nil
+	}
+	if info, err := os.Stat(file); file == "-" || err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("Multica cannot check the PR body in --body-file %q, which is not a readable regular file", file)
+	}
+	b, err := os.ReadFile(file)
+	return string(b), err
 }
 
 // checkWorkflows compares the workflow and action files of every head gh may
@@ -185,9 +280,14 @@ func gitOutput(dir string, args ...string) (string, error) {
 
 // findRealGH skips guardDir, which holds the shim that called us.
 func findRealGH(pathList, guardDir string) (string, error) {
-	name := "gh"
+	return findRealTool("gh", pathList, guardDir)
+}
+
+// findRealTool returns the first executable name on PATH outside the guard
+// directory, so a shim never runs itself again.
+func findRealTool(name, pathList, guardDir string) (string, error) {
 	if runtime.GOOS == "windows" {
-		name = "gh.exe"
+		name += ".exe"
 	}
 	guard, _ := os.Stat(guardDir)
 	for _, dir := range filepath.SplitList(pathList) {
@@ -202,5 +302,5 @@ func findRealGH(pathList, guardDir string) (string, error) {
 			return path, nil
 		}
 	}
-	return "", errors.New("gh not found on PATH outside the Multica gh guard")
+	return "", fmt.Errorf("%s not found on PATH outside the Multica gh guard", name)
 }

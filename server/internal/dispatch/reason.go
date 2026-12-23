@@ -94,6 +94,10 @@ const (
 	// nothing is pending — the trigger is answered by accepting the issue out of
 	// Triage, not by waiting.
 	ReasonIssueInTriage ReasonCode = "issue_in_triage"
+	// ReasonOpenBlockers: the issue waits for open blocker issues. Nothing
+	// is queued now; the issue's blockers_done rule starts its assignee once
+	// every blocker has ended (RC-308). RC-312 renamed it from blocked_by_issues.
+	ReasonOpenBlockers ReasonCode = "open_blockers"
 	// ReasonProjectAccessBlocked: the issue is in a private project that the
 	// run's member or the agent's owner cannot access (MUL-8472). The caller
 	// already sees the issue, so the code reveals nothing new about it.

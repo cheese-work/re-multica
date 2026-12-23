@@ -426,12 +426,27 @@ SELECT
     -- run that registered it, so it keeps that run's step: a status change it
     -- makes after someone else moved the issue is refused like the run's own
     -- would be. A wakeup a member registered starts from the issue's status.
+    -- So does a merged or deployed wait under the workspace's delivery gate:
+    -- the merge it waits for moves the issue on by design (RC-308).
     COALESCE(
-        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2),
+        (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2
+           AND NOT EXISTS (
+               SELECT 1 FROM issue_wakeup w JOIN workspace ws ON ws.id = w.workspace_id
+               WHERE $22::text = 'issue_wakeup' AND w.id = $23::uuid
+                 AND ws.settings -> 'delivery_gate' = 'true'::jsonb
+                 AND (w.condition ->> 'type' = 'deployed' OR (w.condition ->> 'type' = 'pull_request' AND w.condition ->> 'event' = 'merged')))),
         (SELECT i.status FROM issue i WHERE i.id = $2)
     ),
     COALESCE($24::uuid, gen_random_uuid())
 FROM enqueue_agent
+WHERE $4::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM comment
+    WHERE comment.id = $4
+      -- Ties the check to the locked enqueue_agent row, so it runs after
+      -- lock_task_owner_rows; it filters nothing.
+      AND enqueue_agent.id IS NOT NULL
+    FOR KEY SHARE
+)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -481,6 +496,11 @@ type CreateWakeupTaskParams struct {
 // COALESCE keeps the column's gen_random_uuid() default reachable, so a caller
 // that passes no id still inserts — it just gets a random v4, exactly as before.
 // The same pattern is used by every INSERT listed in pkg/dbid's write table.
+// trigger_comment_id has no foreign key to lean on (MUL-11572): the statement
+// takes FOR KEY SHARE on the comment, as the key did, and writes no row once
+// the comment is gone. The check reads enqueue_agent, so it runs after
+// lock_task_owner_rows has locked the issue: a comment delete holds the issue
+// and then the comment, and locking the comment first would deadlock with it.
 func (q *Queries) CreateWakeupTask(ctx context.Context, arg CreateWakeupTaskParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, createWakeupTask,
 		arg.AgentID,
@@ -644,14 +664,21 @@ func (q *Queries) DetachWakeupsFromComments(ctx context.Context, arg DetachWakeu
 }
 
 const disableIssueWakeups = `-- name: DisableIssueWakeups :exec
-UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp()
-WHERE issue_id= $1 AND disabled_at IS NULL AND system_rule IS NULL
+UPDATE issue_wakeup SET enabled=false,disabled_at=clock_timestamp(),updated_at=clock_timestamp(),
+ last_error=COALESCE(NULLIF($1::text,''),last_error)
+WHERE issue_id= $2 AND disabled_at IS NULL AND system_rule IS NULL
 `
+
+type DisableIssueWakeupsParams struct {
+	Reason  string      `json:"reason"`
+	IssueID pgtype.UUID `json:"issue_id"`
+}
 
 // Closing wins over every subscription on the issue; reopening does not rearm.
 // A system rule only rests while its issue is closed and resumes on reopen.
-func (q *Queries) DisableIssueWakeups(ctx context.Context, issueID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, disableIssueWakeups, issueID)
+// A non-empty reason is kept in last_error as the audit trail (RC-345).
+func (q *Queries) DisableIssueWakeups(ctx context.Context, arg DisableIssueWakeupsParams) error {
+	_, err := q.db.Exec(ctx, disableIssueWakeups, arg.Reason, arg.IssueID)
 	return err
 }
 
@@ -1440,6 +1467,329 @@ func (q *Queries) ListWakeupRuns(ctx context.Context, arg ListWakeupRunsParams) 
 	return items, nil
 }
 
+const listWorkspaceWaitingSummaryRows = `-- name: ListWorkspaceWaitingSummaryRows :many
+WITH candidates AS (
+    SELECT
+        w.issue_id,
+        w.id,
+        'self'::text AS waiting_source,
+        w.agent_id,
+        a.name::text AS agent_name,
+        w.kind,
+        w.mode,
+        w.event_types,
+        w.filter_actor_type,
+        (CASE WHEN actor_agent.id IS NOT NULL OR actor_member.user_id IS NOT NULL THEN w.filter_actor_id END)::uuid AS filter_actor_id,
+        COALESCE(actor_agent.name, actor_user.name, '')::text AS filter_actor_name,
+        (CASE WHEN EXISTS (
+            SELECT 1 FROM agent_task_queue ft
+            JOIN agent fa ON fa.id = ft.agent_id AND fa.workspace_id = w.workspace_id
+            WHERE ft.id = w.filter_task_id AND ft.issue_id = w.issue_id AND fa.id = ANY($1::uuid[])
+        ) THEN w.filter_task_id END)::uuid AS filter_task_id,
+        source.name AS filter_agent_name,
+        w.interval_seconds,
+        w.cron_expression,
+        w.timezone,
+        w.next_fire_at,
+        w.expires_at,
+        w.condition,
+        (w.source_task_id IS NOT NULL)::bool AS created_by_agent,
+        w.created_at,
+        (CASE
+            WHEN w.expires_at IS NOT NULL THEN w.expires_at
+            WHEN w.kind = 'at' AND w.next_fire_at IS NOT NULL THEN w.next_fire_at
+            ELSE NULL
+        END)::timestamptz AS candidate_until,
+        1 AS priority
+    FROM issue_wakeup w
+    JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
+    JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
+    LEFT JOIN agent actor_agent ON w.filter_actor_type = 'agent' AND actor_agent.id = w.filter_actor_id AND actor_agent.workspace_id = w.workspace_id AND actor_agent.id = ANY($1::uuid[])
+    LEFT JOIN member actor_member ON w.filter_actor_type = 'member' AND actor_member.user_id = w.filter_actor_id AND actor_member.workspace_id = w.workspace_id
+    LEFT JOIN "user" actor_user ON actor_user.id = actor_member.user_id
+    LEFT JOIN agent source ON source.id = w.filter_agent_id AND source.workspace_id = w.workspace_id AND source.id = ANY($1::uuid[])
+    WHERE w.workspace_id = $2
+      AND w.enabled
+      AND w.system_rule IS NULL
+      AND w.mode = 'once'
+      AND (
+          (w.expires_at IS NOT NULL AND w.expires_at > now())
+          OR (w.kind = 'at' AND w.next_fire_at IS NOT NULL AND w.next_fire_at > now())
+          OR (w.kind = 'event' AND w.condition IS NOT NULL AND w.expires_at IS NULL AND w.source_task_id IS NOT NULL)
+      )
+      -- MUL-8472: private projects the caller cannot see.
+      AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+      AND i.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done', 'closed')
+      )
+
+    UNION ALL
+
+    SELECT
+        w.issue_id,
+        w.id,
+        'child_done'::text AS waiting_source,
+        w.agent_id,
+        ''::text AS agent_name,
+        w.kind,
+        w.mode,
+        w.event_types,
+        NULL::text AS filter_actor_type,
+        NULL::uuid AS filter_actor_id,
+        ''::text AS filter_actor_name,
+        NULL::uuid AS filter_task_id,
+        NULL::text AS filter_agent_name,
+        NULL::bigint AS interval_seconds,
+        NULL::text AS cron_expression,
+        w.timezone,
+        NULL::timestamptz AS next_fire_at,
+        NULL::timestamptz AS expires_at,
+        COALESCE(w.condition, jsonb_build_object('type', 'children_done')) AS condition,
+        false::bool AS created_by_agent,
+        w.created_at,
+        NULL::timestamptz AS candidate_until,
+        2 AS priority
+    FROM issue_wakeup w
+    JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
+    WHERE w.workspace_id = $2
+      AND w.enabled
+      AND w.system_rule = 'child_done'
+      AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+      AND i.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done', 'closed')
+      )
+      AND (
+          EXISTS (
+              SELECT 1
+              FROM issue child
+              JOIN agent_task_queue ct ON ct.issue_id = child.id
+              LEFT JOIN agent_runtime rt ON rt.id = ct.runtime_id
+              WHERE child.parent_issue_id = i.id
+                AND child.workspace_id = i.workspace_id
+                AND child.status NOT IN ('done', 'cancelled')
+                AND NOT EXISTS (
+                    SELECT 1 FROM issue_status s
+                    WHERE s.workspace_id = child.workspace_id AND s.key = child.status AND s.category IN ('done', 'closed')
+                )
+                AND (
+                    ct.status IN ('running', 'waiting_local_directory')
+                    OR (ct.status IN ('queued', 'dispatched', 'deferred') AND (ct.runtime_id IS NULL OR rt.status = 'online'))
+                )
+          )
+          OR EXISTS (
+              SELECT 1
+              FROM issue child
+              JOIN issue_wakeup cw ON cw.issue_id = child.id AND cw.workspace_id = child.workspace_id
+              WHERE child.parent_issue_id = i.id
+                AND child.workspace_id = i.workspace_id
+                AND child.status NOT IN ('done', 'cancelled')
+                AND NOT EXISTS (
+                    SELECT 1 FROM issue_status s
+                    WHERE s.workspace_id = child.workspace_id AND s.key = child.status AND s.category IN ('done', 'closed')
+                )
+                AND cw.enabled
+                AND cw.system_rule IS NULL
+                AND cw.mode = 'once'
+                AND (
+                    (cw.expires_at IS NOT NULL AND cw.expires_at > now())
+                    OR (cw.kind = 'at' AND cw.next_fire_at IS NOT NULL AND cw.next_fire_at > now())
+                    OR (cw.kind = 'event' AND cw.condition IS NOT NULL AND cw.expires_at IS NULL AND cw.source_task_id IS NOT NULL)
+                )
+          )
+      )
+
+    UNION ALL
+
+    SELECT
+        w.issue_id,
+        w.id,
+        'blockers_done'::text AS waiting_source,
+        w.agent_id,
+        ''::text AS agent_name,
+        w.kind,
+        w.mode,
+        w.event_types,
+        NULL::text AS filter_actor_type,
+        NULL::uuid AS filter_actor_id,
+        ''::text AS filter_actor_name,
+        NULL::uuid AS filter_task_id,
+        NULL::text AS filter_agent_name,
+        NULL::bigint AS interval_seconds,
+        NULL::text AS cron_expression,
+        w.timezone,
+        NULL::timestamptz AS next_fire_at,
+        NULL::timestamptz AS expires_at,
+        jsonb_build_object('type', 'blockers_done') AS condition,
+        false::bool AS created_by_agent,
+        w.created_at,
+        NULL::timestamptz AS candidate_until,
+        3 AS priority
+    FROM issue_wakeup w
+    JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
+    WHERE w.workspace_id = $2
+      AND w.enabled
+      AND w.system_rule = 'blockers_done'
+      AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+      AND i.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = i.workspace_id AND s.key = i.status AND s.category IN ('done', 'closed')
+      )
+      AND (
+          EXISTS (
+              SELECT 1
+              FROM effective_issue_blocker b
+              JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
+              JOIN agent_task_queue bt ON bt.issue_id = blocker.id
+              LEFT JOIN agent_runtime rt ON rt.id = bt.runtime_id
+              WHERE b.issue_id = i.id
+                AND b.workspace_id = i.workspace_id
+                AND blocker.status NOT IN ('done', 'cancelled')
+                AND NOT EXISTS (
+                    SELECT 1 FROM issue_status s
+                    WHERE s.workspace_id = blocker.workspace_id AND s.key = blocker.status
+                      AND (s.category IN ('done', 'closed') OR COALESCE(s.releases_blockers, s.key = 'merged'))
+                )
+                AND (
+                    bt.status IN ('running', 'waiting_local_directory')
+                    OR (bt.status IN ('queued', 'dispatched', 'deferred') AND (bt.runtime_id IS NULL OR rt.status = 'online'))
+                )
+          )
+          OR EXISTS (
+              SELECT 1
+              FROM effective_issue_blocker b
+              JOIN issue blocker ON blocker.id = b.blocker_issue_id AND blocker.workspace_id = b.workspace_id
+              JOIN issue_wakeup bw ON bw.issue_id = blocker.id AND bw.workspace_id = blocker.workspace_id
+              WHERE b.issue_id = i.id
+                AND b.workspace_id = i.workspace_id
+                AND blocker.status NOT IN ('done', 'cancelled')
+                AND NOT EXISTS (
+                    SELECT 1 FROM issue_status s
+                    WHERE s.workspace_id = blocker.workspace_id AND s.key = blocker.status
+                      AND (s.category IN ('done', 'closed') OR COALESCE(s.releases_blockers, s.key = 'merged'))
+                )
+                AND bw.enabled
+                AND bw.system_rule IS NULL
+                AND bw.mode = 'once'
+                AND (
+                    (bw.expires_at IS NOT NULL AND bw.expires_at > now())
+                    OR (bw.kind = 'at' AND bw.next_fire_at IS NOT NULL AND bw.next_fire_at > now())
+                    OR (bw.kind = 'event' AND bw.condition IS NOT NULL AND bw.expires_at IS NULL AND bw.source_task_id IS NOT NULL)
+                )
+          )
+      )
+),
+ranked AS (
+    SELECT issue_id, id, waiting_source, agent_id, agent_name, kind, mode, event_types, filter_actor_type, filter_actor_id, filter_actor_name, filter_task_id, filter_agent_name, interval_seconds, cron_expression, timezone, next_fire_at, expires_at, condition, created_by_agent, created_at, candidate_until, priority,
+           bool_or(candidate_until IS NULL) OVER (PARTITION BY issue_id) AS has_unbounded_wait,
+           max(candidate_until) OVER (PARTITION BY issue_id) AS max_waiting_until,
+           row_number() OVER (PARTITION BY issue_id ORDER BY priority ASC, next_fire_at NULLS LAST, expires_at NULLS LAST, created_at ASC, id ASC) AS rank
+    FROM candidates
+)
+SELECT
+    issue_id, id, waiting_source, agent_id, agent_name, kind, mode, event_types,
+    filter_actor_type, filter_actor_id, filter_actor_name, filter_task_id, filter_agent_name,
+    interval_seconds, cron_expression, timezone, next_fire_at, expires_at, condition,
+    created_by_agent, created_at,
+    (CASE WHEN has_unbounded_wait THEN NULL ELSE max_waiting_until END)::timestamptz AS waiting_until
+FROM ranked
+WHERE rank = 1
+ORDER BY issue_id
+`
+
+type ListWorkspaceWaitingSummaryRowsParams struct {
+	AgentIds         []pgtype.UUID `json:"agent_ids"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type ListWorkspaceWaitingSummaryRowsRow struct {
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	ID              pgtype.UUID        `json:"id"`
+	WaitingSource   string             `json:"waiting_source"`
+	AgentID         pgtype.UUID        `json:"agent_id"`
+	AgentName       string             `json:"agent_name"`
+	Kind            string             `json:"kind"`
+	Mode            string             `json:"mode"`
+	EventTypes      []string           `json:"event_types"`
+	FilterActorType pgtype.Text        `json:"filter_actor_type"`
+	FilterActorID   pgtype.UUID        `json:"filter_actor_id"`
+	FilterActorName string             `json:"filter_actor_name"`
+	FilterTaskID    pgtype.UUID        `json:"filter_task_id"`
+	FilterAgentName pgtype.Text        `json:"filter_agent_name"`
+	IntervalSeconds pgtype.Int8        `json:"interval_seconds"`
+	CronExpression  pgtype.Text        `json:"cron_expression"`
+	Timezone        string             `json:"timezone"`
+	NextFireAt      pgtype.Timestamptz `json:"next_fire_at"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	Condition       []byte             `json:"condition"`
+	CreatedByAgent  bool               `json:"created_by_agent"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	WaitingUntil    pgtype.Timestamptz `json:"waiting_until"`
+}
+
+// One waiting signal per open issue whose autonomous work is actively waiting
+// on a continuation wakeup, matching IssueHasActiveWork (MUL-10815, MUL-11687):
+//  1. Self continuation wakeup (any rank, not truncated by the top-3 preview
+//     limit of ListWorkspaceWakeupSummaryRows):
+//     - enabled one-shot user/agent wakeup with expires_at > now();
+//     - enabled one-shot scheduled time wakeup (kind='at') with next_fire_at > now();
+//     - enabled agent-created one-shot platform condition wakeup without expires_at.
+//  2. Enabled child_done system rule while at least one open child issue has
+//     an active task (online/no runtime for queued/dispatched/deferred) or an
+//     active continuation wakeup.
+//  3. Enabled blockers_done system rule while at least one open blocker issue
+//     has an active task or an active continuation wakeup.
+//
+// Respects hidden_project_ids and redacts private agent/task filters and
+// blocker metadata.
+func (q *Queries) ListWorkspaceWaitingSummaryRows(ctx context.Context, arg ListWorkspaceWaitingSummaryRowsParams) ([]ListWorkspaceWaitingSummaryRowsRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceWaitingSummaryRows, arg.AgentIds, arg.WorkspaceID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkspaceWaitingSummaryRowsRow{}
+	for rows.Next() {
+		var i ListWorkspaceWaitingSummaryRowsRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.ID,
+			&i.WaitingSource,
+			&i.AgentID,
+			&i.AgentName,
+			&i.Kind,
+			&i.Mode,
+			&i.EventTypes,
+			&i.FilterActorType,
+			&i.FilterActorID,
+			&i.FilterActorName,
+			&i.FilterTaskID,
+			&i.FilterAgentName,
+			&i.IntervalSeconds,
+			&i.CronExpression,
+			&i.Timezone,
+			&i.NextFireAt,
+			&i.ExpiresAt,
+			&i.Condition,
+			&i.CreatedByAgent,
+			&i.CreatedAt,
+			&i.WaitingUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspaceWakeupSummaryRows = `-- name: ListWorkspaceWakeupSummaryRows :many
 WITH ranked AS (
  SELECT w.issue_id,w.id,w.agent_id,a.name AS agent_name,w.kind,w.mode,w.event_types,w.filter_actor_type,
@@ -1448,6 +1798,7 @@ WITH ranked AS (
   (CASE WHEN EXISTS(SELECT 1 FROM agent_task_queue ft JOIN agent fa ON fa.id=ft.agent_id AND fa.workspace_id=w.workspace_id
    WHERE ft.id=w.filter_task_id AND ft.issue_id=w.issue_id AND fa.id=ANY($1::uuid[])) THEN w.filter_task_id END)::uuid AS filter_task_id,
   source.name AS filter_agent_name,w.interval_seconds,w.cron_expression,w.timezone,w.next_fire_at,w.expires_at,w.condition,
+  (w.source_task_id IS NOT NULL)::bool AS created_by_agent,w.created_at,
   count(*) OVER(PARTITION BY w.issue_id) AS active_count,
   count(*) FILTER(WHERE w.kind='event') OVER(PARTITION BY w.issue_id) AS event_count,
   row_number() OVER(PARTITION BY w.issue_id ORDER BY w.next_fire_at NULLS LAST,w.created_at,w.id) AS rank
@@ -1464,7 +1815,7 @@ LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id=w.
   AND i.status NOT IN ('done','cancelled')
   AND NOT EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))
 )
-SELECT issue_id,id,agent_id,agent_name,kind,mode,event_types,filter_actor_type,filter_actor_id,filter_actor_name,filter_task_id,filter_agent_name,interval_seconds,cron_expression,timezone,next_fire_at,expires_at,condition,active_count,event_count
+SELECT issue_id,id,agent_id,agent_name,kind,mode,event_types,filter_actor_type,filter_actor_id,filter_actor_name,filter_task_id,filter_agent_name,interval_seconds,cron_expression,timezone,next_fire_at,expires_at,condition,created_by_agent,created_at,active_count,event_count
 FROM ranked WHERE rank<=3 ORDER BY issue_id,rank
 `
 
@@ -1493,6 +1844,8 @@ type ListWorkspaceWakeupSummaryRowsRow struct {
 	NextFireAt      pgtype.Timestamptz `json:"next_fire_at"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
 	Condition       []byte             `json:"condition"`
+	CreatedByAgent  bool               `json:"created_by_agent"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 	ActiveCount     int64              `json:"active_count"`
 	EventCount      int64              `json:"event_count"`
 }
@@ -1526,6 +1879,8 @@ func (q *Queries) ListWorkspaceWakeupSummaryRows(ctx context.Context, arg ListWo
 			&i.NextFireAt,
 			&i.ExpiresAt,
 			&i.Condition,
+			&i.CreatedByAgent,
+			&i.CreatedAt,
 			&i.ActiveCount,
 			&i.EventCount,
 		); err != nil {
@@ -2061,6 +2416,164 @@ type SetWakeupConditionStateParams struct {
 func (q *Queries) SetWakeupConditionState(ctx context.Context, arg SetWakeupConditionStateParams) error {
 	_, err := q.db.Exec(ctx, setWakeupConditionState, arg.ConditionState, arg.NextFireAt, arg.ID)
 	return err
+}
+
+const supersedeStaleMergedWakeups = `-- name: SupersedeStaleMergedWakeups :many
+WITH stale AS (
+ UPDATE issue_wakeup w SET enabled=false,next_fire_at=NULL,disabled_at=COALESCE(w.disabled_at,clock_timestamp()),
+  last_error='superseded_by_merge',updated_at=clock_timestamp()
+ FROM agent_task_queue src
+ WHERE w.issue_id= $1 AND w.enabled AND w.system_rule IS NULL
+   AND w.condition->>'type'='pull_request' AND w.condition->>'event'='merged'
+   AND src.id=w.source_task_id AND src.issue_id=w.issue_id
+   AND src.workflow_step IS DISTINCT FROM $2::text
+ RETURNING w.id
+)
+UPDATE agent_task_queue t SET status='cancelled',completed_at=now(),error='Merged wakeup superseded by workflow handoff'
+FROM stale WHERE t.issue_id= $1 AND t.context->>'wakeup_id'=stale.id::text
+  AND t.status IN ('queued','deferred') AND t.started_at IS NULL RETURNING t.id, t.agent_id, t.issue_id, t.status, t.priority, t.dispatched_at, t.started_at, t.completed_at, t.result, t.error, t.created_at, t.context, t.runtime_id, t.session_id, t.work_dir, t.trigger_comment_id, t.chat_session_id, t.autopilot_run_id, t.attempt, t.max_attempts, t.parent_task_id, t.failure_reason, t.trigger_summary, t.force_fresh_session, t.is_leader_task, t.wait_reason, t.initiator_user_id, t.handoff_note, t.prepare_lease_expires_at, t.squad_id, t.runtime_mcp_overlay, t.escalation_for_task_id, t.fire_at, t.originator_user_id, t.runtime_connected_apps, t.coalesced_comment_ids, t.delivered_comment_ids, t.chat_input_task_id, t.chat_finalize_deferred_at, t.originator_source, t.delegated_from_task_id, t.retry_of_task_id, t.rerun_of_task_id, t.rule_version_id, t.trigger_evidence_kind, t.trigger_evidence_ref_id, t.accountable_user_id, t.session_rollout_missing, t.retired_session_id, t.quick_actions_disabled, t.regenerate_quick_actions_for, t.branch_name, t.durable_work_dir, t.channel_context_revision, t.comment_thread_id, t.cancelled_by_type, t.cancelled_by_id, t.cancelled_by_name, t.issue_snapshot, t.workflow_step, t.usage_squad_id, t.doc_id, t.doc_thread_id, t.doc_comment_id, t.transcript_purged_at, t.transcript_purged_by, t.first_dispatched_at
+`
+
+type SupersedeStaleMergedWakeupsParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	Step    string      `json:"step"`
+}
+
+// A merge that hands the issue to its new step's handler ends the merged
+// waits that runs on an earlier step registered: their runs keep that step
+// and could not move the issue from where the merge put it (RC-308). Their
+// runs that have not started are cancelled.
+func (q *Queries) SupersedeStaleMergedWakeups(ctx context.Context, arg SupersedeStaleMergedWakeupsParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, supersedeStaleMergedWakeups, arg.IssueID, arg.Step)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentTaskQueue{}
+	for rows.Next() {
+		var i AgentTaskQueue
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.IssueID,
+			&i.Status,
+			&i.Priority,
+			&i.DispatchedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Result,
+			&i.Error,
+			&i.CreatedAt,
+			&i.Context,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.WorkDir,
+			&i.TriggerCommentID,
+			&i.ChatSessionID,
+			&i.AutopilotRunID,
+			&i.Attempt,
+			&i.MaxAttempts,
+			&i.ParentTaskID,
+			&i.FailureReason,
+			&i.TriggerSummary,
+			&i.ForceFreshSession,
+			&i.IsLeaderTask,
+			&i.WaitReason,
+			&i.InitiatorUserID,
+			&i.HandoffNote,
+			&i.PrepareLeaseExpiresAt,
+			&i.SquadID,
+			&i.RuntimeMcpOverlay,
+			&i.EscalationForTaskID,
+			&i.FireAt,
+			&i.OriginatorUserID,
+			&i.RuntimeConnectedApps,
+			&i.CoalescedCommentIds,
+			&i.DeliveredCommentIds,
+			&i.ChatInputTaskID,
+			&i.ChatFinalizeDeferredAt,
+			&i.OriginatorSource,
+			&i.DelegatedFromTaskID,
+			&i.RetryOfTaskID,
+			&i.RerunOfTaskID,
+			&i.RuleVersionID,
+			&i.TriggerEvidenceKind,
+			&i.TriggerEvidenceRefID,
+			&i.AccountableUserID,
+			&i.SessionRolloutMissing,
+			&i.RetiredSessionID,
+			&i.QuickActionsDisabled,
+			&i.RegenerateQuickActionsFor,
+			&i.BranchName,
+			&i.DurableWorkDir,
+			&i.ChannelContextRevision,
+			&i.CommentThreadID,
+			&i.CancelledByType,
+			&i.CancelledByID,
+			&i.CancelledByName,
+			&i.IssueSnapshot,
+			&i.WorkflowStep,
+			&i.UsageSquadID,
+			&i.DocID,
+			&i.DocThreadID,
+			&i.DocCommentID,
+			&i.TranscriptPurgedAt,
+			&i.TranscriptPurgedBy,
+			&i.FirstDispatchedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const taskHasWakeupReceipt = `-- name: TaskHasWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = $1
+      AND revision = $2
+      AND task_id = $3
+)
+`
+
+type TaskHasWakeupReceiptParams struct {
+	WakeupID pgtype.UUID `json:"wakeup_id"`
+	Revision int64       `json:"revision"`
+	TaskID   pgtype.UUID `json:"task_id"`
+}
+
+func (q *Queries) TaskHasWakeupReceipt(ctx context.Context, arg TaskHasWakeupReceiptParams) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHasWakeupReceipt, arg.WakeupID, arg.Revision, arg.TaskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const taskHoldsPendingWakeupReceipt = `-- name: TaskHoldsPendingWakeupReceipt :one
+SELECT EXISTS(
+    SELECT 1 FROM issue_wakeup_receipt
+    WHERE wakeup_id = $1
+      AND revision = $2
+      AND processed_at IS NULL
+      AND task_id = $3
+)
+`
+
+type TaskHoldsPendingWakeupReceiptParams struct {
+	WakeupID pgtype.UUID `json:"wakeup_id"`
+	Revision int64       `json:"revision"`
+	TaskID   pgtype.UUID `json:"task_id"`
+}
+
+func (q *Queries) TaskHoldsPendingWakeupReceipt(ctx context.Context, arg TaskHoldsPendingWakeupReceiptParams) (bool, error) {
+	row := q.db.QueryRow(ctx, taskHoldsPendingWakeupReceipt, arg.WakeupID, arg.Revision, arg.TaskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const touchWakeupDispatch = `-- name: TouchWakeupDispatch :exec

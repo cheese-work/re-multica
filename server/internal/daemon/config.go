@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -63,6 +64,10 @@ const (
 	//
 	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
 	DefaultAgentIdleWatchdog                    = 2 * time.Hour
+	// DefaultAgentToolWatchdog caps one silent tool call (RC-330): a run that
+	// waits inside a tool holds a concurrency slot, so the tool budget is
+	// min(idle, 30m) unless MULTICA_AGENT_TOOL_WATCHDOG raises it.
+	DefaultAgentToolWatchdog                    = 30 * time.Minute
 	DefaultRuntimeName                          = "Local Agent"
 	DefaultWorkspaceBootstrapSyncInterval       = 30 * time.Second
 	DefaultWorkspaceLegacySyncInterval          = 5 * time.Minute
@@ -149,9 +154,12 @@ type Config struct {
 	Profile                        string                // profile name (empty = default)
 	Agents                         map[string]AgentEntry // keyed by provider: claude, codebuddy, codex, copilot, opencode, codearts, deveco, openclaw, hermes, pi, cursor, kimi, reasonix, dsh, kiro, antigravity, qoder, qoderclicn, traecli, grok, qwen, qwenpaw, droid, amp, mcode, muse, devin, dim, zeroclaw, museapp (plus built-in runtime identities from agent.BuiltinRuntimes, e.g. omp)
 	WorkspacesRoot                 string                // base path for execution envs (default: ~/multica_workspaces)
+	EnvPublicHost                  string                // MULTICA_ENV_PUBLIC_HOST: host other machines reach environments at; loopback URLs are reported with it (default: off)
+	EnvTailscale                   bool                  // MULTICA_ENV_TAILSCALE: take the public host from Tailscale and bridge loopback-only servers onto the tailnet address (default: off)
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
+	AgentProposalMCP               bool                  // serve the task-local propose_agent_update MCP tool (MULTICA_AGENT_PROPOSAL_MCP=1; default off)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
 	GCTTL                          time.Duration         // clean dirs whose issue is done/cancelled and updated_at < now()-TTL (default: 24h)
 	GCCompletedTaskTTL             time.Duration         // fully clean inactive issue-task envs; local_directory envs expire only codex-home, preserving daemon logs/output and externally stored sessions (default: 14d; 0 disables)
@@ -188,6 +196,11 @@ type Config struct {
 	CodexHandshakeTimeout           time.Duration
 	CodexInheritUserHooks           bool
 	CodexHooksEnvOverride           bool
+	// CodexResumeMaxIdle (MULTICA_CODEX_RESUME_MAX_IDLE) starts an issue run on a
+	// fresh Codex thread instead of resuming one whose rollout has been idle
+	// longer than this. A resume that old has lost its prompt cache, so its first
+	// call re-bills the whole history as uncached input. 0 (default) = off.
+	CodexResumeMaxIdle time.Duration
 	// CodexTurnInterruptTimeout is the bounded grace period after cancellation
 	// for app-server to acknowledge turn/interrupt and emit turn/completed.
 	// Operators can tune it with MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT using the
@@ -196,7 +209,7 @@ type Config struct {
 	CodexThreadHandshakeTimeout time.Duration
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
-	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
+	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to min(AgentIdleWatchdog, 30m) (RC-330)
 	ClaudeArgs                  []string
 	CodexArgs                   []string
 	CodebuddyArgs               []string
@@ -408,6 +421,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
+	// RC-330 caps that default at DefaultAgentToolWatchdog (30m), so a run that
+	// waits inside one tool call frees its slot; the rest of this note predates it.
+	//
 	// The in-flight-tool budget defaults to the idle budget: the tool window
 	// only ever existed because 30 min was too short for a real build/install/
 	// test, and now that the idle budget is sized for the longest legitimate
@@ -432,7 +448,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// tool that never returns already has: such a run is bounded only by
 	// MULTICA_AGENT_TIMEOUT, which is itself 0 by default. Operators who want a
 	// stalled background shell bounded must leave this non-zero.
-	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", agentIdleWatchdog)
+	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", min(agentIdleWatchdog, DefaultAgentToolWatchdog))
 	if err != nil {
 		return Config{}, err
 	}
@@ -488,6 +504,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// inactivity rather than first-turn no-progress, which disables the
 	// transient model-catalog startup retry (GH #3291). Warn unless the semantic
 	// timeout is set strictly above the first-turn timeout.
+	codexResumeMaxIdle, err := durationFromEnv("MULTICA_CODEX_RESUME_MAX_IDLE", 0)
+	if err != nil {
+		return Config{}, err
+	}
 	if codexFirstTurnNoProgressTimeout > 0 {
 		effectiveSemanticTimeout := codexSemanticInactivityTimeout
 		if effectiveSemanticTimeout <= 0 {
@@ -682,6 +702,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	}
 	repoCachePartialClone := boolFromEnv("MULTICA_REPO_PARTIAL_CLONE", DefaultRepoCachePartialClone)
 	gcArtifactPatterns := patternsFromEnv("MULTICA_GC_ARTIFACT_PATTERNS", DefaultGCArtifactPatterns)
+	envPublicHost, err := localenv.ParsePublicHost(os.Getenv("MULTICA_ENV_PUBLIC_HOST"))
+	if err != nil {
+		return Config{}, fmt.Errorf("MULTICA_ENV_PUBLIC_HOST: %w", err)
+	}
+	envTailscale := boolFromEnv("MULTICA_ENV_TAILSCALE", false)
 
 	// Auto-update config: default -> env override -> CLI override.
 	//
@@ -732,7 +757,10 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		Profile:                         profile,
 		Agents:                          agents,
 		WorkspacesRoot:                  workspacesRoot,
+		EnvPublicHost:                   envPublicHost,
+		EnvTailscale:                    envTailscale,
 		GCEnabled:                       gcEnabled,
+		AgentProposalMCP:                os.Getenv("MULTICA_AGENT_PROPOSAL_MCP") == "1",
 		GCInterval:                      gcInterval,
 		GCTTL:                           gcTTL,
 		GCCompletedTaskTTL:              gcCompletedTaskTTL,
@@ -765,6 +793,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AgentTimeout:                    agentTimeout,
 		CodexSemanticInactivityTimeout:  codexSemanticInactivityTimeout,
 		CodexFirstTurnNoProgressTimeout: codexFirstTurnNoProgressTimeout,
+		CodexResumeMaxIdle:              codexResumeMaxIdle,
 		CodexHandshakeTimeout:           codexHandshakeTimeout,
 		CodexTurnInterruptTimeout:       codexTurnInterruptTimeout,
 		CodexThreadHandshakeTimeout:     codexThreadHandshakeTimeout,

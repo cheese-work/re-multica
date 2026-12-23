@@ -247,8 +247,8 @@ func (h *Handler) decidePRAutoComplete(ctx context.Context, ws db.Workspace, iss
 // moves it to the workspace's target status when every linked PR is merged.
 // Safe to call for any issue: every guard lives in decidePRAutoComplete, and
 // the status write is conditional on the status the decision saw, so
-// concurrent merges move the issue once. It starts no agent run: a merge is not
-// a person handing the issue to anyone.
+// concurrent merges move the issue once. It starts no agent run unless the
+// workspace's delivery gate is on and the target step hands the issue off.
 func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issueID pgtype.UUID, resolver *issuestatus.Resolver) {
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspaceID})
 	if err != nil {
@@ -270,6 +270,17 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 	if d.State != prAutoCompleteAllMerged {
 		return
 	}
+	// With the workspace's delivery gate on, the merge enters the target step
+	// the way a manual status change does: the step's handler gets the issue
+	// and its run (RC-308). Off, the merge only writes the status.
+	var hand *workflowHandoff
+	params := db.UpdateIssueParams{Status: pgtype.Text{String: d.Target, Valid: true}, ProjectID: issue.ProjectID}
+	if deliveryGateOn(ws) {
+		if hand, err = h.applyIssueWorkflow(ctx, issue, &params, true, false, false, nil); err != nil {
+			slog.Warn("pr auto-complete: resolve workflow handoff failed", "err", err, "issue_id", uuidToString(issueID))
+			return
+		}
+	}
 
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
@@ -283,6 +294,9 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		WorkspaceID:    issue.WorkspaceID,
 		TargetStatus:   d.Target,
 		ExpectedStatus: issue.Status,
+		// Set only when hand is: the write otherwise keeps the assignee.
+		HandoffAssigneeType: params.AssigneeType,
+		HandoffAssigneeID:   params.AssigneeID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Someone changed the status since the decision; their write wins.
@@ -292,6 +306,13 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 	if err == nil {
 		// A no-op unless the target closes the issue.
 		cancelledWakeups, err = service.StopClosedIssueWakeups(ctx, qtx, updated)
+	}
+	if err == nil && hand != nil {
+		// The handler's run covers the merge; merged waits a run on an earlier
+		// step registered would only be refused at that step.
+		var superseded []db.AgentTaskQueue
+		superseded, err = qtx.SupersedeStaleMergedWakeups(ctx, db.SupersedeStaleMergedWakeupsParams{IssueID: updated.ID, Step: updated.Status})
+		cancelledWakeups = append(cancelledWakeups, superseded...)
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -307,10 +328,22 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		h.processChildEvents(ctx, updated.ParentIssueID)
 	}
 
+	var trigger service.IssueRunTrigger
+	willRun := false
+	if hand != nil {
+		// The same run decision as UpdateIssue's handoff, with the platform as
+		// the actor.
+		h.reconcileUnclaimedRuns(ctx, issue, updated, true, "system", "")
+		trigger, willRun = h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
+			Issue: updated, PrevStatus: issue.Status, AssigneeChanged: true, StatusChanged: true, EnteredHandoffStep: true,
+		}, service.IssueTriggerProbe{})
+		logDeclinedIssueRun(ctx, updated, trigger)
+	}
+
 	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)
 	resp := issueToResponse(updated, prefix)
 	h.fillStatusCategory(ctx, updated.WorkspaceID, projectaccess.Hidden{}, &resp)
-	h.publish(protocol.EventIssueUpdated, uuidToString(workspaceID), "system", "", map[string]any{
+	payload := map[string]any{
 		"issue":          resp,
 		"status_changed": true,
 		"prev_status":    issue.Status,
@@ -322,7 +355,29 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		// both ends so the activity log and clients see the mark go.
 		"duplicate_of_issue_id":      liveDuplicateMark(updated.Status, updated.DuplicateOfIssueID),
 		"prev_duplicate_of_issue_id": liveDuplicateMark(issue.Status, issue.DuplicateOfIssueID),
-	})
+	}
+	if hand != nil {
+		payload["assignee_changed"] = issue.AssigneeType != updated.AssigneeType || issue.AssigneeID != updated.AssigneeID
+		payload["prev_assignee_type"] = textToPtr(issue.AssigneeType)
+		payload["prev_assignee_id"] = uuidToPtr(issue.AssigneeID)
+		payload["workflow_handoff"] = workflowHandoffPayload(updated, hand, h.workflowHandoffBrief(ctx, updated, hand), willRun)
+	}
+	h.publish(protocol.EventIssueUpdated, uuidToString(workspaceID), "system", "", payload)
+	if willRun {
+		h.dispatchIssueRun(ctx, updated, trigger, "system", "", "")
+	}
+	if hand != nil {
+		h.followHandoffStep(ctx, issue, updated)
+	}
+}
+
+// deliveryGateOn reads the workspace's delivery_gate setting (RC-308). Only an
+// explicit true turns it on.
+func deliveryGateOn(ws db.Workspace) bool {
+	var s struct {
+		DeliveryGate bool `json:"delivery_gate"`
+	}
+	return len(ws.Settings) > 0 && json.Unmarshal(ws.Settings, &s) == nil && s.DeliveryGate
 }
 
 // prNumberList renders "#12, #15" for the activity entry.
@@ -512,15 +567,20 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to link pull request")
 		return
 	}
-	if !found {
-		writeError(w, http.StatusNotFound, "pull request not found; it appears here once its repository is connected and the PR has been synced")
-		return
-	}
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	linkedBy := pgtype.UUID{}
 	if parsed, err := util.ParseUUID(actorID); err == nil {
 		linkedBy = parsed
+	}
+	if !found && strings.TrimSpace(req.URL) != "" {
+		if hydrated, ok := h.hydrateExternalGitHubPRForLink(r.Context(), issue.WorkspaceID, linkedBy, req.URL); ok {
+			pr, found = hydrated, true
+		}
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "pull request not found; it appears here once its repository is connected and the PR has been synced")
+		return
 	}
 	var rows int64
 	if pr.github {
