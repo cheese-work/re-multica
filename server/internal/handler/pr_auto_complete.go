@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -248,7 +249,9 @@ func (h *Handler) decidePRAutoComplete(ctx context.Context, ws db.Workspace, iss
 // Safe to call for any issue: every guard lives in decidePRAutoComplete, and
 // the status write is conditional on the status the decision saw, so
 // concurrent merges move the issue once. It starts no agent run unless the
-// workspace's delivery gate is on and the target step hands the issue off.
+// workspace's delivery gate is on and the target step hands the issue off. With
+// the gate on, a change the merged repositories' delivery.toml files call
+// "none" moves to done instead.
 func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issueID pgtype.UUID, resolver *issuestatus.Resolver) {
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspaceID})
 	if err != nil {
@@ -269,6 +272,13 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 	}
 	if d.State != prAutoCompleteAllMerged {
 		return
+	}
+	// Every workflow lists done, so it needs no CheckStatus.
+	if deliveryGateOn(ws) && h.deliveryClass(ctx, workspaceID, d.PRs) == ghsnapshot.DeliveryNone {
+		// A pull request linked while classifying was not classified.
+		if now, err := h.Queries.ListIssueLinkedPullRequestStates(ctx, issue.ID); err == nil && len(now) == len(d.PRs) {
+			d.Target = issuestatus.Done
+		}
 	}
 	// With the workspace's delivery gate on, the merge enters the target step
 	// the way a manual status change does: the step's handler gets the issue

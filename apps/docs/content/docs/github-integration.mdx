@@ -124,6 +124,15 @@ The check runs when a PR event touches the issue: a linked PR merges, a PR is li
 
 The status change is written to the timeline as a system action naming the PRs, and members subscribed to the issue are notified if they turned on status change notifications.
 
+**Changes that need no follow-up (opt-in).** With the workspace setting `delivery_gate` set to `true`, the issue moves to `Done` instead of the chosen status when every linked PR only changes files that its repository's `.multica/delivery.toml` lists under `none`:
+
+```toml
+# .multica/delivery.toml
+none = ["docs/", "*.md"]
+```
+
+A pattern ending in `/` covers everything below that directory, a pattern without `/` matches file names in any directory, and `*` does not cross `/`. The file is read from the default branch through the GitHub App, which needs **Contents** read access. Any unlisted file, a change under `.multica/`, or a missing or invalid file keeps the normal behavior.
+
 ## Multiple workspaces
 
 The same GitHub App installation can be connected to multiple Multica workspaces. GitHub events flow into each workspace separately and are matched against each workspace's own issue prefix.
