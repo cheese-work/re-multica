@@ -56,7 +56,7 @@ merging or deployment.
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
-| S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
+| S10 | Pass granted Workflows write on to managed agent repository tokens | retired | public | #101 |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
 | S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
