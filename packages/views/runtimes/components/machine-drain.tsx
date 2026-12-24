@@ -116,7 +116,7 @@ export function MachineRuns({
           return (
             <li
               key={run.task_id}
-              className="grid gap-x-6 gap-y-1.5 px-3 py-2.5 text-caption @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1fr)] @2xl:items-center"
+              className="grid gap-x-6 gap-y-1.5 px-3 py-2 text-caption @2xl:grid-cols-[minmax(0,1fr)_8rem_minmax(0,1fr)] @2xl:items-center"
             >
               <RunName run={run} agentName={agent?.name} />
               <Track state={run.state} movable={run.state !== "finished" && !run.stays_reason} />
