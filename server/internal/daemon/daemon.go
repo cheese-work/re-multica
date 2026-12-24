@@ -35,6 +35,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/selfexec"
+	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/awakeclock"
@@ -228,6 +229,7 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
+		tooloutput.DirEnv:      toolOutputDir(tempDir),
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -270,6 +272,15 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		}
 	}
 	return env
+}
+
+// toolOutputDir is where a task spools large tool output. It sits in the task
+// temp directory, so it is private to the task and removed with it.
+func toolOutputDir(tempDir string) string {
+	if tempDir == "" {
+		return ""
+	}
+	return filepath.Join(tempDir, "tool-output")
 }
 
 // taskRunner executes a single agent task and returns the result.
@@ -668,6 +679,8 @@ type Daemon struct {
 	// queries do not rescan WorkspacesRoot back-to-back.
 	storageCache storageReportCache
 
+	folderSizes atomic.Pointer[protocol.Resources] // last resource folder walk
+
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
 	//
@@ -957,6 +970,8 @@ type Daemon struct {
 	// taskSlots is the live task slot limiter; see slotLimiter.
 	taskSlotsOnce sync.Once
 	taskSlots     *taskSlotLimiter
+	// configMu serializes live changes to the saved profile config.
+	configMu sync.Mutex
 	// taskSupplementSignals carries content-free server hints to the exact
 	// negotiated task. The two intervals are production defaults in New and
 	// independently overridable by focused tests.
@@ -2366,17 +2381,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if d.cfg.CodexInheritUserHooks {
 		d.logger.Info("Codex user hook inheritance enabled for all Codex tasks; scripts and dependencies must be accessible to the daemon, hooks/ is not copied")
 	}
-	// Sweep orphaned ZCode provider credential snapshots left by a prior
-	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
-	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
-	if n := agent.CleanupStaleZcodeProviderSnapshots(); n > 0 {
-		d.logger.Info("removed stale ZCode provider credential snapshots", "count", n)
-	}
-	// Same for Antigravity's run-scoped MCP directories (multica-agy-mcp-*),
-	// whose mcp_config.json can hold MCP credentials.
-	if n := agent.CleanupStaleAntigravityMcpDirs(); n > 0 {
-		d.logger.Info("removed stale Antigravity MCP directories", "count", n)
-	}
 	d.logger.Debug("daemon config resolved",
 		"daemon_id", d.cfg.DaemonID,
 		"device_name", d.cfg.DeviceName,
@@ -2430,6 +2434,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// Before the workspace sync below has the server retry the tasks of an
 	// earlier daemon.
 	d.stopLeftoverAgents(ctx)
+	d.sweepRunTempAtStart() // after the agents that may still read these files
 	defer d.recordRunningAgents()()
 
 	// Renew the PAT before the first API call, then do the initial
@@ -2465,6 +2470,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
 	go d.runLocalGHPRSyncLoop(ctx)
+	go d.resourceLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -5427,6 +5433,9 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	}
 	if resp.PendingRestart != nil {
 		go d.handleRestart(runtimeID, *resp.PendingRestart)
+	}
+	if resp.PendingMaxConcurrentTasks > 0 {
+		go d.applyServerMaxConcurrentTasks(resp.PendingMaxConcurrentTasks)
 	}
 	if resp.PendingUpdate != nil {
 		go d.handleUpdate(ctx, runtimeID, resp.PendingUpdate)
@@ -10601,6 +10610,29 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			taskLog.Warn("task temp dir cleanup failed", "path", taskTempDir, "error", cerr)
 		}
 	}()
+	// Opt-in (MULTICA_TASK_CACHE_ISOLATION): tool caches go to a private dir
+	// under the env root instead of the daemon user's shared host cache dirs,
+	// and are purged when the run ends so they cannot pile up on disk.
+	var taskCacheDir string
+	if d.cfg.TaskCacheIsolation && env.RootDir != "" {
+		taskCacheDir = filepath.Join(env.RootDir, execenv.TaskCacheDirName)
+		if err := os.MkdirAll(taskCacheDir, 0o700); err != nil {
+			return TaskResult{}, fmt.Errorf("prepare task cache dir: %w", err)
+		}
+		defer func() {
+			reclaimed, perr := execenv.PurgeTaskCacheDir(taskCacheDir)
+			if perr != nil {
+				taskLog.Warn("task cache dir purge failed", "path", taskCacheDir, "bytes_reclaimed", reclaimed, "error", perr)
+				return
+			}
+			taskLog.Info("task cache dir purged", "path", taskCacheDir, "bytes_reclaimed", reclaimed)
+		}()
+	}
+
+	if sessionProxy != nil {
+		sessionProxy.toolOutputDirs.Store(task.ID, toolOutputDir(taskTempDir))
+		defer sessionProxy.toolOutputDirs.Delete(task.ID)
+	}
 
 	// Issue #3999 race A: now that env.WorkDir is on disk, transition the
 	// server-side state machine dispatched (or waiting_local_directory) →
@@ -10896,6 +10928,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// Bedrock). These are set per-agent via the agent settings UI.
 	// Critical internal variables are blocklisted to prevent accidental or
 	// malicious override of daemon-set values.
+	if taskCacheDir != "" {
+		for k, v := range execenv.TaskCacheEnv(taskCacheDir, agentCustomEnv) {
+			agentEnv[k] = v
+		}
+	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
 	managedGHActive := !ghShimReady && managedGHToken != "" && !customSetsGHToken && agentEnv["GH_TOKEN"] == managedGHToken
 	gitHubCLIAuthMode := execenv.GitHubCLIAuthDefault
@@ -11012,7 +11049,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// cold managed shims above resolved their real gh, so the guard chains into
 	// them instead of looping back to itself. Its daemon-wide directory keeps
 	// PATH constant across tasks, which the warm pool fingerprint requires.
-	if err := configureGHGuard(agentEnv, d.ghGuardDir(taskTempDir)); err != nil {
+	if err := configureGHGuard(agentEnv, d.ghGuardDir(taskTempDir), ghGuardRepos(task.Repos, task.ProjectResources)); err != nil {
 		return TaskResult{}, err
 	}
 	codexShellEnv := agentEnv
@@ -11289,6 +11326,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
 		ResumeSessionID:            task.PriorSessionID,
+		ConversationKey:            execenv.ConversationKey(d.cfg.Profile, taskCtx),
 		RelocatePiSessionCwd:       piResumeRelocation,
 		// Post-gate intent: PriorSessionID here already reflects the pre-flight
 		// resume gates (a dropped resume is surfaced via the prompt instead). If it

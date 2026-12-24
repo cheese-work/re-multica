@@ -107,8 +107,8 @@ export function useUpdatePromptSafe(): UpdatePromptContextValue {
 // Stage 2: deferring or closing folds the update into a persistent green-dot
 // entry in AppRail across all windows (and into the compact nav drawer below
 // md). Clicking the rail icon opens a local confirmation popover beside it.
-function changelogUrl(version: string): string {
-  return `https://multica.ai/changelog#release-${version.replace(/\./g, "-")}`;
+function changelogPath(version: string): string {
+  return `/changelog#release-${version.replace(/\./g, "-")}`;
 }
 
 export function UpdatePromptProvider({ children }: { children: ReactNode }) {
@@ -246,6 +246,7 @@ function UpdatePromptCardBody({
   onInstall: () => void;
 }) {
   const { t } = useT("settings");
+  const { getShareableUrl } = useNavigation();
 
   return (
     <>
@@ -258,7 +259,7 @@ function UpdatePromptCardBody({
       >
         <X />
       </Button>
-      <div className="flex items-start gap-2.5 pr-6">
+      <div className="flex items-start gap-2 pr-6">
         <div className="mt-0.5 shrink-0 rounded-md bg-success/10 p-1.5">
           <RefreshCw aria-hidden="true" className="size-4 text-success" />
         </div>
@@ -289,7 +290,7 @@ function UpdatePromptCardBody({
           variant="link"
           size="sm"
           className="h-auto px-0 text-caption font-normal text-muted-foreground hover:text-foreground"
-          onClick={() => window.desktopAPI.openExternal(changelogUrl(version))}
+          onClick={() => window.desktopAPI.openExternal(getShareableUrl(changelogPath(version)))}
         >
           {t(($) => $.desktop.updates.banner_changelog)}
           <ArrowUpRight aria-hidden="true" className="size-3" />
@@ -327,6 +328,7 @@ function CornerUpdateCardSurface({
   onInstall: () => void;
 }) {
   const { t } = useT("settings");
+  const { getShareableUrl } = useNavigation();
   const isPresent = useIsPresent();
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
@@ -418,7 +420,7 @@ function CornerUpdateCardSurface({
             variant="link"
             size="sm"
             className="h-auto px-0 text-caption font-normal text-muted-foreground hover:text-foreground"
-            onClick={() => window.desktopAPI.openExternal(changelogUrl(version))}
+            onClick={() => window.desktopAPI.openExternal(getShareableUrl(changelogPath(version)))}
           >
             {t(($) => $.desktop.updates.banner_changelog)}
             <ArrowUpRight aria-hidden="true" className="size-3" />
@@ -781,7 +783,7 @@ function UpdateRailEntryButton({
           align="end"
           sideOffset={8}
           data-slot="update-notification"
-          className="relative w-[min(20rem,calc(100vw-4.5rem))] p-3.5 shadow-floating"
+          className="relative w-[min(20rem,calc(100vw-4.5rem))] p-4 shadow-floating"
         >
           <UpdatePromptCardBody
             version={version}

@@ -44,7 +44,8 @@ import { GitHubIcon } from "../onboarding/components/brand-icons";
 import { useT } from "../i18n";
 import { docsLocalePrefix } from "../common/docs-locale";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
-import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
+import { useNavigation } from "../navigation";
+import { CHANGELOG_PATH, DOCS_URL, DOWNLOAD_URL } from "./help-links";
 import { useWhatsNewMenuPanel, WhatsNewMenuPanel } from "../whats-new/whats-new-menu-panel";
 
 const logger = createLogger("help-launcher");
@@ -62,6 +63,7 @@ export function HelpLauncher() {
   // markup matches either way, so the link can ship in the SSR payload instead
   // of popping in a frame late.
   const desktop = isDesktopShell();
+  const changelogUrl = useNavigation().getShareableUrl(CHANGELOG_PATH);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const whatsNew = useWhatsNewMenuPanel();
   const [open, setOpen] = useState(false);
@@ -215,7 +217,7 @@ export function HelpLauncher() {
           <DropdownMenuItem
             render={
               <a
-                href={CHANGELOG_URL}
+                href={changelogUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               />

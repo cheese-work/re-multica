@@ -17,14 +17,19 @@ import (
 // handoff does: it waits for the assignment slot, so a run claimed for the old
 // step cannot swallow the new one, and the promoter releases it once the slot
 // frees. reused reports a covering run that was already queued. A handoff a
-// newer write overtook admits nothing (ErrDuplicatePendingTask).
-func (s *TaskService) createDirectWorkflowHandoffTask(ctx context.Context, issue db.Issue, params db.CreateAgentTaskParams) (task db.AgentTaskQueue, reused bool, err error) {
+// newer write overtook admits nothing (ErrDuplicatePendingTask). admit runs
+// first in the same transaction as the insert.
+func (s *TaskService) createDirectWorkflowHandoffTask(ctx context.Context, issue db.Issue, params db.CreateAgentTaskParams, admit admitFunc) (task db.AgentTaskQueue, reused bool, err error) {
 	if s.TxStarter == nil {
 		return db.AgentTaskQueue{}, false, errors.New("workflow handoff requires a transaction")
 	}
 	step := pgtype.Text{String: issue.Status, Valid: true}
 	revision := pgtype.Int8{Int64: issue.Revision, Valid: true}
 	err = s.runInTx(ctx, func(q *db.Queries) error {
+		// Admission holds its locks until this insert commits.
+		if ok, err := admit(q); !ok {
+			return err
+		}
 		lockedAt, err := q.LockWorkflowSquadHandoff(ctx, issue.ID)
 		if err != nil {
 			return err

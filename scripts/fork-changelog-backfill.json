@@ -1,6 +1,303 @@
 {
   "entries": [
     {
+      "id": "fork-pr-105",
+      "number": 105,
+      "mergedAt": "2026-12-24T15:39:45.000Z",
+      "date": "2026-12-24",
+      "section": "Bug Fixes",
+      "text": "Daemons remove temporary folders left behind by a killed daemon.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-99",
+      "number": 99,
+      "mergedAt": "2026-12-24T15:30:33.000Z",
+      "date": "2026-12-24",
+      "section": "New Features",
+      "text": "Assistants connected through MCP can list agent runs with their token use.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-91",
+      "number": 91,
+      "mergedAt": "2026-12-24T15:14:44.000Z",
+      "date": "2026-12-24",
+      "section": "Improvements",
+      "text": "Large command output no longer fills an agent's context; the full text stays readable when needed.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-33",
+      "number": 33,
+      "mergedAt": "2026-12-24T14:57:34.000Z",
+      "date": "2026-12-24",
+      "section": "New Features",
+      "text": "Operators can give each task its own tool cache and have it cleared after the run (opt-in).",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-92",
+      "number": 92,
+      "mergedAt": "2026-12-24T14:49:48.000Z",
+      "date": "2026-12-24",
+      "section": "New Features",
+      "text": "Repositories can list files whose merge needs no follow-up, so those issues close at merge.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-87",
+      "number": 87,
+      "mergedAt": "2026-12-24T14:41:39.000Z",
+      "date": "2026-12-24",
+      "section": "New Features",
+      "text": "A machine owner can change a daemon's task limit from the server API or the CLI.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-69",
+      "number": 69,
+      "mergedAt": "2026-12-24T14:29:30.000Z",
+      "date": "2026-12-24",
+      "section": "New Features",
+      "text": "A workspace can turn on limits that pause or cap automatic agent runs; a person's mention still runs.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-127",
+      "number": 127,
+      "mergedAt": "2026-12-24T12:22:18.000Z",
+      "date": "2026-12-24",
+      "section": "Bug Fixes",
+      "text": "Detected servers get a sidebar link only when they answer as a web page.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-115",
+      "number": 115,
+      "mergedAt": "2026-12-24T12:11:07.000Z",
+      "date": "2026-12-24",
+      "section": "Bug Fixes",
+      "text": "Dismissing or deleting an agent's question returns the issue to its earlier status.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-108",
+      "number": 108,
+      "mergedAt": "2026-12-24T11:47:13.000Z",
+      "date": "2026-12-24",
+      "section": "Improvements",
+      "text": "An agent's wait for CI ends after one hour at the latest.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-121",
+      "number": 121,
+      "mergedAt": "2026-12-24T08:38:16.000Z",
+      "date": "2026-12-24",
+      "section": "New Features",
+      "text": "One command creates a new workspace with the agents, skills and squads of an existing one.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-88",
+      "number": 88,
+      "mergedAt": "2026-12-24T03:55:47.000Z",
+      "date": "2026-12-24",
+      "section": "Bug Fixes",
+      "text": "An issue whose run retries ran out now shows as blocked and says what to do.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-79",
+      "number": 79,
+      "mergedAt": "2026-12-23T09:59:21.000Z",
+      "date": "2026-12-23",
+      "section": "New Features",
+      "text": "`multica daemon drain` stops a daemon from taking new work while its running tasks finish.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-64",
+      "number": 64,
+      "mergedAt": "2026-12-23T08:15:39.000Z",
+      "date": "2026-12-23",
+      "section": "Improvements",
+      "text": "Agents can only mark an issue blocked when something tracked will end the wait.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-84",
+      "number": 84,
+      "mergedAt": "2026-12-23T07:57:26.000Z",
+      "date": "2026-12-23",
+      "section": "Improvements",
+      "text": "Tasks that fail because a model provider is busy are retried automatically.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-65",
+      "number": 65,
+      "mergedAt": "2026-12-23T05:34:49.000Z",
+      "date": "2026-12-23",
+      "section": "New Features",
+      "text": "Agents can be woken after a merged change is deployed, not only when it merges.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-52",
+      "number": 52,
+      "mergedAt": "2026-12-23T03:56:46.000Z",
+      "date": "2026-12-23",
+      "section": "New Features",
+      "text": "A daemon's task limit can be changed while it runs, with no restart.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-80",
+      "number": 80,
+      "mergedAt": "2026-12-23T03:55:58.000Z",
+      "date": "2026-12-23",
+      "section": "Improvements",
+      "text": "An issue waits in Cheese Decision while an agent's question is open, then returns to where it was.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-76",
+      "number": 76,
+      "mergedAt": "2026-12-22T03:17:55.000Z",
+      "date": "2026-12-22",
+      "section": "New Features",
+      "text": "A new report lists waiting issues that nothing will wake.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-68",
+      "number": 68,
+      "mergedAt": "2026-12-22T03:03:40.000Z",
+      "date": "2026-12-22",
+      "section": "Improvements",
+      "text": "Agent runs can no longer wait by sleeping or polling; they set a wakeup and end the turn.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-70",
+      "number": 70,
+      "mergedAt": "2026-12-22T02:29:32.000Z",
+      "date": "2026-12-22",
+      "section": "New Features",
+      "text": "`multica ci trim-log` turns a long CI log into a short summary with secrets redacted.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-73",
+      "number": 73,
+      "mergedAt": "2026-12-22T02:29:10.000Z",
+      "date": "2026-12-22",
+      "section": "Improvements",
+      "text": "Agents reading an issue through MCP see its linked pull requests and why a merge did not move it.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-62",
+      "number": 62,
+      "mergedAt": "2026-12-22T02:16:17.000Z",
+      "date": "2026-12-22",
+      "section": "Bug Fixes",
+      "text": "Issues waiting on a blocker are released as soon as the blocker is merged.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-59",
+      "number": 59,
+      "mergedAt": "2026-12-22T02:16:04.000Z",
+      "date": "2026-12-22",
+      "section": "Bug Fixes",
+      "text": "Hermes runs can be set to stop when a managed MCP server fails to load, instead of running without it.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-61",
+      "number": 61,
+      "mergedAt": "2026-12-21T16:54:57.000Z",
+      "date": "2026-12-21",
+      "section": "Improvements",
+      "text": "A workspace switch hands a merged issue to whoever owns its next step.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-50",
+      "number": 50,
+      "mergedAt": "2026-12-21T14:36:44.000Z",
+      "date": "2026-12-21",
+      "section": "New Features",
+      "text": "The Usage page shows cost and run count per merged pull request.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-55",
+      "number": 55,
+      "mergedAt": "2026-12-21T14:36:34.000Z",
+      "date": "2026-12-21",
+      "section": "New Features",
+      "text": "Daemons can start a fresh Codex thread for issues left idle past a set limit (opt-in).",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-53",
+      "number": 53,
+      "mergedAt": "2026-12-21T12:36:22.000Z",
+      "date": "2026-12-21",
+      "section": "New Features",
+      "text": "The Runtimes page shows whether each machine runs the daemon version the server publishes.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-46",
+      "number": 46,
+      "mergedAt": "2026-12-21T12:36:02.000Z",
+      "date": "2026-12-21",
+      "section": "Improvements",
+      "text": "Agent pull request titles without a squash or merge marker are refused before they reach GitHub.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-56",
+      "number": 56,
+      "mergedAt": "2026-12-21T12:10:49.000Z",
+      "date": "2026-12-21",
+      "section": "New Features",
+      "text": "Agents can propose changes to their own settings from the CLI or MCP, for a person to review.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-41",
+      "number": 41,
+      "mergedAt": "2026-12-21T10:07:53.000Z",
+      "date": "2026-12-21",
+      "section": "New Features",
+      "text": "Dev servers started by a daemon on another machine can be opened over Tailscale (opt-in).",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-39",
+      "number": 39,
+      "mergedAt": "2026-12-21T06:34:25.000Z",
+      "date": "2026-12-21",
+      "section": "New Features",
+      "text": "Daemons can be set to update only from their server's release mirror and to check the SHA-256 first.",
+      "group": "week"
+    },
+    {
+      "id": "fork-pr-30",
+      "number": 30,
+      "mergedAt": "2026-12-21T03:27:28.000Z",
+      "date": "2026-12-21",
+      "section": "New Features",
+      "text": "A server can publish its own daemon builds with SHA-256 checksums once a release mirror is set up.",
+      "group": "week"
+    },
+    {
       "id": "fork-pr-22",
       "number": 22,
       "mergedAt": "2026-12-20T14:16:43.000Z",

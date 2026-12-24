@@ -56,9 +56,11 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 		args = args[1:]
 	}
 	// Agents reach this through MULTICA_GH_PATH without the PATH gh guard, so
-	// the agent PR rules run here, before any auth request or gh call.
-	if err := checkManagedGH(args, os.Getenv); err != nil {
-		return err
+	// the agent PR rules run here, before any auth request.
+	if strings.TrimSpace(os.Getenv("MULTICA_GH_GUARD_DIR")) != "" {
+		if err := checkBeforeProxy(args, os.Getenv); err != nil {
+			return err
+		}
 	}
 	realGH := resolveRealGHExecutable()
 	if realGH == "" {
@@ -116,6 +118,10 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	}
 
 	cmdEnv := buildGHEnv(os.Environ(), authResp)
+	// The binding check: the environment gh is about to run with.
+	if err := checkManagedGH(args, envLookup(cmdEnv)); err != nil {
+		return err
+	}
 	execCmd := exec.Command(realGH, args...)
 	execCmd.Env = cmdEnv
 	execCmd.Stdin = os.Stdin
@@ -214,6 +220,16 @@ func requestDaemonGHAuth(daemonPort, taskToken string, reqBody ghProxyAuthReques
 		return ghProxyAuthResponse{}, err
 	}
 	return out, nil
+}
+
+// envLookup reads an exec environment the way the child does: last value wins.
+func envLookup(env []string) func(string) string {
+	m := make(map[string]string, len(env))
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		m[k] = v
+	}
+	return func(k string) string { return m[k] }
 }
 
 func buildGHEnv(base []string, auth ghProxyAuthResponse) []string {
