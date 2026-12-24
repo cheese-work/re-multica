@@ -64,7 +64,7 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	reg.MustRegister(dbRoutingMetrics.Collectors()...)
 
 	if opts.Pool != nil {
-		reg.MustRegister(NewDBCollector(opts.Pool, opts.ReplicaPool))
+		reg.MustRegister(NewDBCollector(opts.Pool, opts.ReplicaPool), newDBTableCollector(opts.Pool))
 	}
 	if opts.Realtime != nil {
 		reg.MustRegister(NewRealtimeCollector(opts.Realtime))

@@ -355,6 +355,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | 사용하지 않은 Hermes 세션 기록을 삭제하기까지의 시간. `0`이면 삭제하지 않음 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | 사용하지 않은 Hermes 메모리를 삭제하기까지의 시간. `0`이면 삭제하지 않음 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 이전 버전 데몬이 남긴, 실행 잠금이 없는 임시 디렉터리만 대상. 변경 없이 얼마나 지나면 삭제할지. `0`이면 삭제하지 않음. 실행 잠금이 있는 임시 디렉터리는 실행이 끝나면 삭제되며 이 값의 영향을 받지 않음 |
+| `MULTICA_RESOURCE_METRICS` | `false` | `true`로 설정하면 호스트의 CPU, 메모리, 남은 디스크(CPU와 메모리는 Linux만), 데몬 자체 메모리, 데몬이 쓰는 폴더의 크기를 보고함. 하트비트와 함께 전송하며 호스트는 1분마다, 폴더는 6시간마다 측정함. 숫자만 보내고 경로는 보내지 않음. `METRICS_ADDR`가 설정된 서버가 `multica_daemon_*` 메트릭으로 공개함 |
 
 ### 데몬 로그 [#daemon-logs]
 

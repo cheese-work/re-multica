@@ -944,6 +944,14 @@ deployments. HTTP request metrics start accumulating only after the metrics
 listener is enabled. Metrics can reveal internal routes, traffic volume,
 dependency state, and runtime health.
 
+Besides the Go process and database pool metrics, the listener reports the 20
+largest tables (`multica_db_table_size_bytes`, and live and dead rows in
+`multica_db_table_rows`), read at most every five minutes. Daemons started with
+`MULTICA_RESOURCE_METRICS=true` add `multica_daemon_*` metrics for their host,
+process and folders, labeled with the daemon ID. The server keeps only the
+latest sample in memory and drops a daemon after ten silent minutes.
+A daemon whose ID was set to something other than a UUID is not shown.
+
 For Docker or Kubernetes deployments, prefer a private scrape path: bind the
 metrics listener to an internal interface and protect it with private
 networking, allowlists, NetworkPolicy, or proxy authentication. If you bind

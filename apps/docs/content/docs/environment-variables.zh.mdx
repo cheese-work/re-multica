@@ -355,6 +355,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Hermes 会话记录多久未使用后删除；`0` 表示不删 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 记忆多久未使用后删除；`0` 表示不删 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只针对旧版守护进程留下、没有运行锁的临时目录：多久没有改动后删除。`0` 表示不删。带运行锁的临时目录在运行结束后就会删除，不受它影响 |
+| `MULTICA_RESOURCE_METRICS` | `false` | 设为 `true` 后，上报主机的 CPU、内存和可用磁盘（CPU 和内存仅限 Linux）、守护进程自身的内存，以及它写入的各目录大小。数据随心跳发送：主机每分钟采样一次，目录每六小时测量一次。只发送数字，不发送路径；服务器设置 `METRICS_ADDR` 后以 `multica_daemon_*` 指标公开 |
 
 ### 守护进程日志 [#daemon-logs]
 

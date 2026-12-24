@@ -668,6 +668,8 @@ type Daemon struct {
 	// queries do not rescan WorkspacesRoot back-to-back.
 	storageCache storageReportCache
 
+	folderSizes atomic.Pointer[protocol.Resources] // last resource folder walk
+
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
 	//
@@ -2458,6 +2460,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
+	go d.resourceLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
