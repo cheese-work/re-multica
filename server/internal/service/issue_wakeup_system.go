@@ -439,6 +439,11 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	} else if _, err = q.LockWorkspaceForChatSessionCreate(ctx, prev.WorkspaceID); err != nil {
 		return err
 	}
+	if target.Agent.ID.Valid {
+		if err = lockRunAdmission(ctx, q, prev.IssueID, target.Agent.ID); err != nil {
+			return err
+		}
+	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return qCleanupMissingWakeup(ctx, tx, prev.ID)
@@ -795,6 +800,22 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
+	}
+	_, admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID})
+	if reason, declined := AdmissionReason(admitErr); declined {
+		facts["outcome"], facts["reason"] = "none", string(reason)
+		if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+			return err
+		}
+		if err = note(wakeupActivityTriggered, facts); err != nil {
+			return err
+		}
+		if err = commit(); err == nil {
+			s.Tasks.publishAdmission(ctx, admitErr)
+		}
+		return err
+	} else if admitErr != nil {
+		return admitErr
 	}
 	overlay, err := s.Tasks.buildRuntimeMCPOverlay(ctx, attr.UserID, agent)
 	if err != nil {

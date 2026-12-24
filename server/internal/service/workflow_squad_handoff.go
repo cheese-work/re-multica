@@ -15,7 +15,7 @@ func (s *TaskService) EnqueueTaskForWorkflowSquadLeader(ctx context.Context, iss
 	return s.enqueueMentionTaskWithCommentPlan(ctx, issue, leaderID, pgtype.UUID{}, nil, true, squadID, false, handoffNote, actorUserID, pgtype.UUID{}, OriginDerived, false, true, nil)
 }
 
-func (s *TaskService) createWorkflowSquadHandoffTask(ctx context.Context, issue db.Issue, params db.CreateAgentTaskParams) (db.AgentTaskQueue, error) {
+func (s *TaskService) createWorkflowSquadHandoffTask(ctx context.Context, issue db.Issue, params db.CreateAgentTaskParams, admit admitFunc) (db.AgentTaskQueue, error) {
 	if s.TxStarter == nil {
 		return db.AgentTaskQueue{}, errors.New("workflow squad handoff requires a transaction")
 	}
@@ -26,6 +26,10 @@ func (s *TaskService) createWorkflowSquadHandoffTask(ctx context.Context, issue 
 	params.WorkflowHandoffRevision = pgtype.Int8{Int64: issue.Revision, Valid: true}
 	var task db.AgentTaskQueue
 	err := s.runInTx(ctx, func(q *db.Queries) error {
+		// Admission holds its locks until this insert commits.
+		if ok, err := admit(q); !ok {
+			return err
+		}
 		lockedAt, err := q.LockWorkflowSquadHandoff(ctx, issue.ID)
 		if err != nil {
 			return err

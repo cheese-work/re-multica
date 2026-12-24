@@ -10,6 +10,8 @@ the issue sidebar's **Environments** section. It comes from one of two places:
 - **Detected**: any process listening on a TCP port whose working directory is
   inside an issue run's directory, seen on two scans about 30 seconds apart.
   Members can only stop it; there is no log and no restart.
+  It has a link only when its port answers HTTP or HTTPS; a database is listed
+  without one.
 
 Both work on macOS and Linux only. A `localhost` URL opens only on the machine
 running it.

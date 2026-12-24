@@ -783,6 +783,16 @@ WHERE workspace_id = @workspace_id
   AND deleted_at IS NULL
 RETURNING *;
 
+-- name: SetCommentQuestionReleasedStatus :exec
+-- Records on every question of an issue the status it was given when it
+-- stopped waiting on them; empty clears it. Server bookkeeping, so the comment
+-- revision stands. The caller holds the issue lock.
+UPDATE comment
+SET question = jsonb_set(question, '{released_status}', to_jsonb(@status::text))
+WHERE issue_id = @issue_id
+  AND workspace_id = @workspace_id
+  AND question IS NOT NULL;
+
 -- name: BumpCommentRevision :one
 UPDATE comment
 SET revision = revision + 1,

@@ -883,6 +883,9 @@ func dispatchFailReasonCode(err error) dispatch.ReasonCode {
 	if errors.Is(err, ErrAttributionFailClosed) {
 		return dispatch.ReasonAttributionBlocked
 	}
+	if reason, ok := AdmissionReason(err); ok {
+		return reason
+	}
 	return dispatch.ReasonInternalError
 }
 
@@ -1238,6 +1241,13 @@ func (s *AutopilotService) dispatchRunOnly(ctx context.Context, ap db.Autopilot,
 	runtimeMCPOverlay, err := s.TaskSvc.buildRuntimeMCPOverlay(ctx, autopilotAttr.UserID, agent)
 	if err != nil {
 		return fmt.Errorf("build runtime mcp overlay: %w", err)
+	}
+	// A schedule or webhook fire is derived; a person's "run now" is not.
+	if err := admitWorkspaceRun(ctx, s.Queries, ap.WorkspaceID); err != nil && !autopilotAttr.HumanAction {
+		if reason, ok := AdmissionReason(err); ok {
+			return &errDispatchSkipped{reason: formatAdmissionReason(ap, err.Error()), code: reason}
+		}
+		return err
 	}
 	apSource, _, apEvidenceKind, apEvidenceRef := attributionCreateParams(autopilotAttr)
 	task, err := s.Queries.CreateAutopilotTask(ctx, db.CreateAutopilotTaskParams{

@@ -56,6 +56,9 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if !agent.RuntimeID.Valid {
 		return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
 	}
+	if err := admitWorkspaceRun(ctx, qtx, agent.WorkspaceID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 
 	binding, bindingErr := qtx.LockChannelChatSessionBindingForContext(ctx, session.ID)
 	if bindingErr != nil && !errors.Is(bindingErr, pgx.ErrNoRows) {
@@ -190,6 +193,9 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	agent, err := qtx.GetAgentForClaimUpdate(ctx, session.AgentID)
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
+	}
+	if err := admitWorkspaceRun(ctx, qtx, agent.WorkspaceID); err != nil {
+		return db.AgentTaskQueue{}, err
 	}
 	requesterID := params.RequesterID
 	if !requesterID.Valid {

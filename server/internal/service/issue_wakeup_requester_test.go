@@ -71,7 +71,7 @@ func TestWakeupRunRequester(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.Trigger(ctx, issue, w.ID, parseTestUUID(t, f.UserID)); err != nil {
+			if err = s.Trigger(ctx, issue, w.ID, parseTestUUID(t, f.UserID), pgtype.UUID{}); err != nil {
 				t.Fatal(err)
 			}
 			if w, err = f.q.LocklessWakeup(ctx, w.ID); err != nil || !w.LastTaskID.Valid {
