@@ -28,6 +28,7 @@ on:
 permissions:
   actions: read
   contents: read
+  packages: read
   pull-requests: read
 
 concurrency:
@@ -119,4 +120,61 @@ jobs:
           WEB_REF: ${{ steps.admit.outputs.web }}
           DRY_RUN: ${{ inputs.dry_run }}
           ADOPT: ${{ inputs.adopt }}
-        run: node scripts/cd-deploy.mjs cutover
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth.json
+        # The images are private. The login uses the job's own token and stays in the job's temp directory.
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
+          printf '%s' "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          node scripts/cd-deploy.mjs cutover
+
+  # Starts after the deploy job ended, because the runner kills that job's leftover processes at its
+  # very end, where no step can see it. Also reads E5 back after a failed or rolled back cutover.
+  verify:
+    needs: [authorize, deploy]
+    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && !inputs.dry_run }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    environment: e5-production
+    timeout-minutes: 15
+    env:
+      CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Recheck the trigger on every attempt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/cd-deploy.mjs authorize
+      - name: Check the runner identity
+        env:
+          ALLOWED_RUNNERS: ${{ vars.CD_DEPLOY_RUNNERS }}
+        run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
+      - name: Check E5 still serves the deployed digests, recreating dead containers once
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+        run: node scripts/cd-deploy.mjs verify
+
+  # Red here means the deploy is fine but the design canvas is behind: the run names the UI commits
+  # that the Doop Baseline page does not show. See scripts/doop-baseline.mjs.
+  baseline:
+    needs: [authorize, verify]
+    if: ${{ always() && needs.verify.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Compare the Doop Baseline with the deployed commit
+        env:
+          CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
+        run: node scripts/doop-baseline.mjs "$CANDIDATE_SHA"

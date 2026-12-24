@@ -201,6 +201,9 @@ func (m *Manager) record(result string) {
 // Enabled reports whether the pipeline will actually do anything.
 func (m *Manager) Enabled() bool { return m != nil && m.client.Enabled() }
 
+// Client returns the App API client; a nil *Client is disabled.
+func (m *Manager) Client() *Client { return m.client }
+
 // Start launches the worker pool and the TTL sweeper under ctx. No-op (and
 // safe) when the manager is disabled.
 func (m *Manager) Start(ctx context.Context) {

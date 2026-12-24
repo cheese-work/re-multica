@@ -11,7 +11,11 @@ merging or deployment.
 
 ## Rules
 
-- **One row per fork change**, added in the PR that makes the change.
+- **One entry per fork change**, added in the PR that makes the change as its
+  own file in [`fork-features/`](fork-features/README.md). Add no table rows and
+  edit no totals, so that two PRs never edit the same lines. The counts under
+  Architecture C check are a frozen snapshot: the check script prints the
+  current feature-row share.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
@@ -23,6 +27,10 @@ merging or deployment.
 - **Generic only.** No organization, person, agent, host or tracker names in
   rows. Rule values such as title tokens, issue-key patterns and line budgets
   come from workspace configuration. Private context stays on the tracking issue.
+- **Stay close to upstream.** Put fork code in its own files, reuse upstream
+  components and patterns, and keep edits to upstream files to a line or two.
+  `scripts/check-upstream-conflicts.mjs` fails a PR that adds merge conflicts
+  with upstream `main`.
 - **Retire on proof.** When upstream ships an equivalent, replay the row's
   reproduction without the patch. If it passes, remove the code and mark the
   row `retired`.
@@ -65,6 +73,11 @@ merging or deployment.
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
 | S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
+| S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
+| S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
+| S31 | Set up a working workspace from an existing one with one command | planned | public | — |
+| S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -242,7 +255,7 @@ merging or deployment.
 
 - **Gap:** Upstream ships images and leaves deployment to the operator. Nothing deploys a commit only after an owner approved it, only by the image digests a trusted qualification run recorded, never building on the target host, and then reads the target back and restores the predecessor when it fails. Nothing notices a deployment made outside the runner.
 - **Reproduce:** At the pin, no workflow deploys. `node --test scripts/cd-deploy.test.mjs` fails 16 of 19 cases against a stub that admits everything.
-- **Scope:** `.github/workflows/cd-deploy.yml` and `scripts/cd-deploy.mjs`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. A run every 12 hours deploys main's head only when an owner merged its pull request; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` run of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
+- **Scope:** `.github/workflows/cd-deploy.yml` and `scripts/cd-deploy.mjs`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. A run every 12 hours deploys main's head only when an owner merged its pull request; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` run of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A second job on the same runner reads the host back after the deploy job ended, recreates dead containers once from the same digests, and fails if they had stopped serving. A pull request that changes these files rehearses this on a throwaway hosted runner with two recorded releases (`scripts/cd-rehearse.mjs`), including the job-end cleanup, and reports how long requests fail during a cutover. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
 - **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
 - **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
 
@@ -260,6 +273,46 @@ merging or deployment.
 - **Scope:** `server/internal/daemon/drain.go`, the `/drain` health route and `multica daemon drain [--cancel] [--wait]`. A drained daemon stops claiming, keeps heartbeating and reporting terminal results, releases the profile lock and exits once no task, held task ID or pending terminal report is left. Its held task IDs go to a small ledger file. The successor leaves that many slots free, keeps those tasks out of its claim recovery, and the old daemon leaves the shared runtimes registered. A drain defers, with claiming still open, while a claim is in flight or claim recovery is pending. Linux under the generated systemd unit needs `KillMode=process`, written only when `MULTICA_DAEMON_ROLLING_DRAIN=1` is set, and the drain is refused unless systemd's effective value says so; launchd and Windows refuse the drain. Nothing calls it automatically.
 - **Retire when:** Upstream drains a daemon while keeping its tasks and shares the host task limit between the old and the new process.
 - **Rollback:** Do not run `multica daemon drain`; the endpoint and command are inert otherwise. If a drain has begun and no successor holds the profile lock, run `multica daemon drain --cancel` to resume claiming. Unset `MULTICA_DAEMON_ROLLING_DRAIN` and rewrite the unit to restore the default `KillMode`. Revert the PR; delete a stale `.drain/v1/*/ledger.json` under the workspaces root, which a dead PID already ignores.
+
+### S27 · Block an in-progress issue when its transient retries run out
+
+- **Gap:** When a run keeps failing on a timeout, a provider network error, a provider 429/503/529 rejection or a lost runtime connection until no retry is left, the sweeper moves the in-progress issue back to `todo` with only a comment, and the daemon report path leaves it `in_progress` with nothing running. Either way the work stops without saying so.
+- **Reproduce:** At the pin, `server/internal/service/exhausted_retry_block_test.go` fails: the issue ends as `todo` or `in_progress`, not `blocked`.
+- **Scope:** Only exhausted transient failures of an issue run on an effectively `in_progress` issue. An issue with an unfinished run, an enabled wakeup, an unanswered question or an open blocker keeps its status. The system comment names the failure class, the attempt count and the next action.
+- **Retire when:** Upstream marks an issue with exhausted transient retries as blocked, or another state that needs attention, and the fixtures pass on it without this code.
+- **Rollback:** Revert the PR. Issues already set to `blocked` keep that status until someone moves them.
+
+### S28 · Cap the handoff note an issue write can queue at 4,000 bytes
+
+- **Gap:** The `handoff_note` of an issue update has no size limit and is replayed into the run prompt on every resume.
+- **Reproduce:** At the pin, `server/internal/handler/handoff_note_cap_test.go` fails: a note above 4,000 bytes is accepted and stored whole.
+- **Scope:** A member's note above 4,000 UTF-8 bytes is refused with 400, so it is never cut. An agent's note is shortened from the middle on rune boundaries, keeping its start and end. Notes the server composes for wakeups and app decisions keep their own budgets.
+- **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
+- **Rollback:** Revert the PR. Stored notes are unchanged either way.
+
+### S30 · Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap
+
+- **Gap:** Upstream has no workspace switch that stops agent runs, and nothing refuses a run whose input did not change. An agent can be woken again for a pull request head it already answered, an issue can draw runs without limit, and an agent can hold any number of started issues.
+- **Reproduce:** Set `settings.dispatch` to `{"paused": true}` on a workspace and assign an issue to an agent. A run is queued. `go test ./internal/service -run 'TestAdmit|TestRunAdmission'` fails without the patch.
+- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
+- **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
+- **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
+
+### S31 · Set up a working workspace from an existing one with one command
+
+- **Gap:** A new workspace has no agents. Copying a squad into it needs an agent there first, and that agent can stop to ask which runtime to use, so setup needs manual steps and has no time limit.
+- **Reproduce:** `multica workspace setup --help` shows the parent help instead of a setup command. On a new workspace, **Import squad** offers no agent to run the import.
+- **Scope:** CLI only, over existing endpoints. Every runtime is checked before the first write. The command copies enabled skills, agents and squads, points mentions at the copies, and waits for one check issue. Environment variables, MCP and runtime configs are listed, never copied; context needs a flag. `--resume` reuses items by name.
+- **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
+- **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
+
+### S32 · Give a detected server a link only when its port answers HTTP or HTTPS
+
+- **Gap:** Every detected listener is given an `http://localhost` URL, so a database is offered as a web page and, with the tailnet bridge on, is reachable from the tailnet.
+- **Reproduce:** At the pin, `server/internal/daemon/localenv/probe_test.go` does not build; with only the old URL line, a listener that closes on an HTTP request still gets a URL.
+- **Scope:** Detected listeners only. The daemon sends one GET on loopback over TLS, then plain HTTP; any status counts and redirects are not followed. Other ports stay listed with no URL. Declared environments and the bridge address are unchanged.
+- **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
+- **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
 
 ## Classified, not carried
 
@@ -299,12 +352,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 27 | 42 | 64.3% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 9 | gap | gap | gap |
+| Clusters | Feature area | 3 | 11 | gap | gap | gap |
 
-- **Feature rows:** 27 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -314,10 +367,10 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
   `deploy`.
-- **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

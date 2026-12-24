@@ -9,7 +9,7 @@ Multica exposes a public **Streamable HTTP MCP server** so external AI coding to
 
 ## Endpoint URL
 
-Open **Settings → Multica MCP** in your workspace to copy your workspace-locked endpoint URL:
+Open **Settings → Developer access → External clients (MCP)** in your workspace to copy your workspace-locked endpoint URL:
 
 ```text
 https://api.multica.ai/w/<workspace-slug>/mcp
@@ -58,7 +58,7 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 
 ### Cursor and Claude.ai
 
-- **Cursor**: click **Add to Cursor** in **Settings → Multica MCP** or paste the generic JSON snippet into `mcp.json`.
+- **Cursor**: click **Add to Cursor** in **Settings → Developer access → External clients (MCP)** or paste the generic JSON snippet into `mcp.json`.
 - **Claude.ai**: open **Settings → Connectors → Add custom connector** and paste your endpoint URL.
 
 ### Local CLI (stdio)
@@ -73,7 +73,7 @@ Use a slug to lock the connection to one workspace. A UUID only sets the default
 
 ## Static token fallback (headless or scripts)
 
-For CI jobs, scripts, or clients without browser OAuth support, expand **Headless or script environment? Use a static token** under **Settings → Multica MCP**. Multica mints a workspace-scoped `mul_` token limited to `mcp:read` (read-only) or `mcp:read` + `mcp:write` (read & write). The token cannot access general REST APIs or other workspaces.
+For CI jobs, scripts, or clients without browser OAuth support, expand **Headless or script environment? Use a static token** under **Settings → Developer access → External clients (MCP)**. Multica mints a workspace-scoped `mul_` token limited to `mcp:read` (read-only) or `mcp:read` + `mcp:write` (read & write). The token cannot access general REST APIs or other workspaces.
 
 ```json
 {
@@ -89,16 +89,18 @@ For CI jobs, scripts, or clients without browser OAuth support, expand **Headles
 ```
 
 <Callout type="warning">
-Static MCP tokens are shown only once. Never commit them to repositories or share them in logs. Revoke leaked tokens immediately under **Settings → Multica MCP**.
+Static MCP tokens are shown only once. Never commit them to repositories or share them in logs. Revoke leaked tokens immediately under **Settings → Developer access → External clients (MCP)**.
 </Callout>
 
 ## Curated tools and MCP Resources
 
-### Tools (14 curated actions)
+### Tools (15 curated actions)
 
-Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`, `list_runs`.
 
 `list_members` finds visible workspace members by name or email (`query`) and returns `current_user_id`. Use a member's `user_id` as `assignee_id` with `assignee_type: member` when creating or updating an issue, or when filtering issues. Membership row IDs are not assignee IDs.
+
+`list_runs` lists the agent runs of one issue (`issue`) or one agent (`agent_id`), newest first: status, start and end times, failure reason, and input, output, cache read, and cache write tokens per provider and model. It returns no prompts, messages, or error text. Pass `next_cursor` back as `cursor` for older runs; a page holds 20 runs by default and 50 at most.
 
 For a long `list_docs` result, keep `scope` unchanged and pass each `next_offset` back as `offset` until it disappears. This offset counts documents. Each page repeats the folders. Adding or removing documents between calls can skip or repeat entries.
 
@@ -130,8 +132,8 @@ Clients that support `@`-mentions or resource browsing can read Multica entities
 
 ## Connected clients and audit log
 
-- **Connected clients**: **Settings → Multica MCP → Connections** lists both OAuth 2.1 grants and MCP static tokens in one place. Clicking **Disconnect** immediately revokes the grant and all associated access and refresh tokens.
-- **Audit log**: **Settings → Multica MCP → Logs** records external MCP tool calls and resource reads for the last 30 days. Every member can inspect their own invocations and filter by **All**, **Writes**, or **Failed** (covering both `denied` and `error` outcomes) and by client; workspace **Owners** and **Admins** can also switch between **Mine** and **Workspace** scopes. Click any row to view diagnostic metadata and short summaries (such as titles or comment excerpts); full request payloads, response bodies, and credentials are never stored. Comments posted through `add_comment` also display a `via MCP` (or `via MCP · <client>`) badge in the issue timeline, linking the comment's non-guest author directly to the matching log entry.
+- **Connected clients**: **Settings → Developer access → External clients (MCP)** lists both OAuth 2.1 grants and MCP static tokens in one place. Clicking **Disconnect** immediately revokes the grant and all associated access and refresh tokens.
+- **Audit log**: **Settings → Developer access → Logs** records external MCP tool calls and resource reads for the last 30 days. Every member can inspect their own invocations and filter by **All**, **Writes**, or **Failed** (covering both `denied` and `error` outcomes) and by client; workspace **Owners** and **Admins** can also switch between **Mine** and **Workspace** scopes. Click any row to view diagnostic metadata and short summaries (such as titles or comment excerpts); full request payloads, response bodies, and credentials are never stored. Comments posted through `add_comment` also display a `via MCP` (or `via MCP · <client>`) badge in the issue timeline, linking the comment's non-guest author directly to the matching log entry.
 
 ## Next steps
 

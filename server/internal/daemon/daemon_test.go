@@ -565,6 +565,7 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 		"MULTICA_AGENT_ID":             "agent-test",
 		"MULTICA_TASK_ID":              "task-test",
 		"MULTICA_TASK_SLOT":            "3",
+		"MULTICA_TOOL_OUTPUT_DIR":      filepath.Join("/task/tmp", "tool-output"),
 		"TMPDIR":                       "/task/tmp",
 		"TMP":                          "/task/tmp",
 		"TEMP":                         "/task/tmp",
@@ -7002,6 +7003,23 @@ func TestFreshSessionMayHelp(t *testing.T) {
 	const hermesAuth = "hermes provider error: \"Could not resolve authentication method. Expected either api_key or auth_token to be set. Or for one of the X-Api-Key or Authorization headers to be explicitly omitted\""
 	if !freshSessionMayHelp(hermesAuth) {
 		t.Fatalf("freshSessionMayHelp(auth-resolution error) = false; a fresh session cures this failure, it must report session-fixable")
+	}
+
+	// Claude Code sign-in expiry is provider_auth_or_access (GH #12753). A
+	// fresh session cannot renew the login, so the compatibility path must
+	// keep the session pointer rather than retry. Before the classifier fix
+	// this text was context_overflow on daemons before #12740 and
+	// agent_error.unknown afterwards, and freshSessionMayHelp returned true.
+	const claudeLoginExpiry = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs"
+	if freshSessionMayHelp(claudeLoginExpiry) {
+		t.Fatalf("freshSessionMayHelp(claude login expiry) = true; auth failures must not trigger a fresh-session retry")
+	}
+	// Mixed with an explicit context overflow witness, rule 1 wins over the
+	// rule 3 auth match, as for every other auth rule, so the overflow path
+	// (a fresh session) applies.
+	mixed := claudeLoginExpiry + "\ncontext_length_exceeded"
+	if !freshSessionMayHelp(mixed) {
+		t.Fatalf("freshSessionMayHelp(expiry+context_length_exceeded) = false; explicit context overflow takes precedence over auth")
 	}
 }
 

@@ -1,0 +1,35 @@
+name: Upstream conflicts
+
+# Fails a PR that adds merge conflicts with upstream, so the fork stays easy to
+# sync. Conflicts already on the base branch are not counted. No branch filter:
+# stacked PRs are checked against their own base.
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Full blobs: a blobless clone fetches missing ones from origin, which
+          # does not have upstream's.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compare with upstream main
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+          node scripts/check-upstream-conflicts.mjs --base "$BASE_SHA" --head "$HEAD_SHA"

@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
@@ -1305,7 +1304,7 @@ func discoverPiModelsRPC(ctx context.Context, runtimeCmd Command, lookedUp strin
 	for _, request := range requests {
 		if err := encoder.Encode(request); err != nil {
 			_ = stdin.Close()
-			_ = cmd.Wait()
+			_ = waitOwnedProcessLeader(cmd)
 			return nil, false
 		}
 	}
@@ -1349,7 +1348,7 @@ func discoverPiModelsRPC(ctx context.Context, runtimeCmd Command, lookedUp strin
 	// older/forked CLI that ignores EOF or never completes both responses.
 	_ = stdin.Close()
 	_, _ = io.Copy(io.Discard, stdout)
-	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+	if err := waitOwnedProcessLeader(cmd); err != nil && ctx.Err() == nil {
 		return nil, false
 	}
 	if !modelsDone || len(rawModels) == 0 {
@@ -2265,7 +2264,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 	var isolatedStateDir string
 	if p.isolatedStateEnv != "" {
 		var err error
-		isolatedStateDir, err = os.MkdirTemp("", p.tmpdirPrefix+"state-")
+		isolatedStateDir, err = os.MkdirTemp("", RunTempPattern(p.tmpdirPrefix+"state-", ""))
 		if err != nil {
 			return fail("temporary state", err)
 		}
@@ -2303,9 +2302,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 	// accumulates rather than showing up once.
 	defer func() {
 		_ = stdin.Close()
-		signalProcessGroup(cmd, syscall.SIGKILL)
-		_, _ = cmd.Process.Wait()
-		releaseProcessGroup(cmd)
+		killOwnedProcessTree(cmd)
 	}()
 
 	scanner := bufio.NewScanner(stdout)
@@ -2398,7 +2395,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 	// session/new requires a valid cwd — use a temp directory we
 	// clean up afterwards, not the daemon's workdir (which might
 	// be in the middle of another task's worktree).
-	tmp, err := os.MkdirTemp("", p.tmpdirPrefix)
+	tmp, err := os.MkdirTemp("", RunTempPattern(p.tmpdirPrefix, ""))
 	if err != nil {
 		return fail("temporary cwd", err)
 	}
@@ -2749,6 +2746,9 @@ func discoverAntigravityModels(ctx context.Context, runtimeCmd Command) ([]Model
 	defer cancel()
 	cmd := runtimeCmd.exec(runCtx, "models")
 	hideAgentWindow(cmd)
+	// Discovery runs with the daemon's environment (no agent custom_env here),
+	// so the auto-update guard has to be injected explicitly.
+	cmd.Env = antigravityEnv(cmd.Environ())
 	out, err := outputOwned(cmd, runtimeCmd.logger)
 	if err != nil && len(out) == 0 {
 		return nil, nil
