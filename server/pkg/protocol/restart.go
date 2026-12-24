@@ -7,7 +7,13 @@ type RestartInstance struct {
 	Profile     string `json:"profile"`
 	PID         int    `json:"pid"`
 	ActiveTasks int64  `json:"active_tasks"`
+	// MaxTasks is the daemon's live task slot limit; zero from a daemon that
+	// cannot change it without a restart.
+	MaxTasks int `json:"max_concurrent_tasks,omitempty"`
 }
+
+// MaxDaemonConcurrentTasks bounds a daemon's live task slot limit.
+const MaxDaemonConcurrentTasks = 100
 
 // A restart carries no command, arguments, target version or environment.
 type PendingRestart struct {
