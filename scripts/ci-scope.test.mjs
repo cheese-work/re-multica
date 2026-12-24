@@ -262,7 +262,6 @@ test("no gated job or shared quality step continues past a failure", () => {
 });
 
 test("a main push checks everything since the last green run, not only its own commits", (t) => {
-  assert.equal(field(jobs.changes, /^          base: (.+)$/m), "${{ github.event_name == 'push' && (steps.green.outputs.sha || github.event.before) || github.base_ref }}");
   assert.match(jobs.changes, /^      actions: read$/m);
   const step = jobs.changes.slice(jobs.changes.indexOf("id: green"), jobs.changes.indexOf("- name: Filter paths"));
   assert.match(step, /event=push&status=success&per_page=1/);
@@ -278,6 +277,49 @@ test("a main push checks everything since the last green run, not only its own c
   assert.equal(run("echo abc123"), 0);
   assert.equal(readFileSync(output, "utf8"), "sha=abc123\n");
   assert.notEqual(run("exit 1"), 0, "an API failure must not narrow the check");
+});
+
+// Without a green run there is nothing to compare against: a failed, cancelled
+// or missing backend run must not drop out behind a docs-only push.
+test("a main push with no green baseline runs every scope", (t) => {
+  assert.match(jobs.changes, /^          NO_BASELINE: \$\{\{ github\.event_name == 'push' && steps\.green\.outputs\.sha == '' \}\}$/m);
+  assert.match(jobs.changes, /^        if: github\.event_name == 'pull_request' \|\| steps\.green\.outputs\.sha != ''$/m);
+  assert.match(jobs.changes, /^          base: \$\{\{ github\.event_name == 'push' && steps\.green\.outputs\.sha \|\| github\.base_ref \}\}$/m);
+  const directory = mkdtempSync(join(tmpdir(), "ci-baseline-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const output = join(directory, "output");
+  const docsOnly = filterFiles(["README.md"]);
+  const decide = (noBaseline) => {
+    writeFileSync(output, "");
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./ci-scope.mjs", import.meta.url)), "decide"], {
+      env: { EVENT_NAME: "push", NO_BASELINE: noBaseline, FILTER_RESULTS: JSON.stringify(noBaseline === "true" ? {} : docsOnly), GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, String(result.stderr));
+    return readFileSync(output, "utf8");
+  };
+  const script = field(jobs.changes, /^        run: \|\n((?:          .+\n)+)/m);
+  // gh stands in for the API: it honours the status filter of the query.
+  const baseline = (runs) => {
+    writeFileSync(join(directory, "gh"), `#!${process.execPath}
+const runs = ${JSON.stringify(runs)};
+const wanted = new URL(process.argv[3], "https://api/").searchParams.get("status");
+console.log(runs.filter((run) => !wanted || run.conclusion === wanted)[0]?.head_sha ?? "");
+`, { mode: 0o755 });
+    writeFileSync(output, "");
+    assert.equal(spawnSync("bash", ["-e", "-c", script], { env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" } }).status, 0);
+    return readFileSync(output, "utf8").trim().slice("sha=".length);
+  };
+  for (const [name, runs] of [
+    ["failed backend run", [{ head_sha: "a", conclusion: "failure" }]],
+    ["cancelled backend run", [{ head_sha: "a", conclusion: "cancelled" }]],
+    ["backend run missing, an older one red", [{ head_sha: "0", conclusion: "failure" }]],
+    ["first run ever", []],
+  ]) {
+    const scopes = decide(String(baseline(runs) === ""));
+    for (const scope of Object.keys(filters)) assert.match(scopes, new RegExp(`^${scope}=true$`, "m"), `${name}: ${scope}`);
+  }
+  assert.equal(baseline([{ head_sha: "a", conclusion: "failure" }, { head_sha: "g", conclusion: "success" }]), "g");
+  assert.match(decide("false"), /^backend=false$/m, "a green baseline still narrows");
 });
 
 // A push only checks the paths it changed, so a main run that is cancelled or
