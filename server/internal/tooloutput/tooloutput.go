@@ -4,8 +4,10 @@
 package tooloutput
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -118,6 +120,61 @@ func blockText(block any) (string, bool) {
 		return text, ok
 	}
 	return "", false
+}
+
+// BoundMCPResponse bounds each tools/call result of a JSON-RPC response or
+// batch of responses. Anything it does not recognize is returned unchanged.
+func BoundMCPResponse(dir string, body []byte) ([]byte, bool) {
+	var response any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if decoder.Decode(&response) != nil {
+		return body, false
+	}
+	messages, ok := response.([]any)
+	if !ok {
+		messages = []any{response}
+	}
+	changed := false
+	for _, message := range messages {
+		changed = boundMCPMessage(dir, message) || changed
+	}
+	if !changed {
+		return body, false
+	}
+	out, err := json.Marshal(response)
+	if err != nil {
+		return body, false
+	}
+	return out, true
+}
+
+// boundMCPMessage bounds one decoded message in place.
+func boundMCPMessage(dir string, message any) bool {
+	fields, _ := message.(map[string]any)
+	result, _ := fields["result"].(map[string]any)
+	if result == nil {
+		return false
+	}
+	status := "success"
+	if result["isError"] == true {
+		status = "error"
+	}
+	// A large structured copy would reach the model beside the preview, so it
+	// is spooled with the text.
+	content, _ := result["content"].([]any)
+	if value, ok := result["structuredContent"]; ok {
+		if data, err := json.Marshal(value); err == nil && utf8.RuneCount(data) > Threshold {
+			content = append(content, map[string]any{"type": "text", "text": string(data)})
+			delete(result, "structuredContent")
+		}
+	}
+	text := blocksText(content)
+	if utf8.RuneCountInString(text) <= Threshold {
+		return false
+	}
+	result["content"] = replaceBlocks(content, preview(dir, status, text))
+	return true
 }
 
 func preview(dir, status, text string) string {
