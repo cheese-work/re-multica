@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -61,12 +60,9 @@ echo '{"type":"turn.completed","usage":{"input_tokens":40,"output_tokens":2}}'
 	read("linked")
 }
 
-func TestParseCodexTurnProbe(t *testing.T) {
+func TestParseCodexTurnProbeNeedsACompletedTurn(t *testing.T) {
 	started := []byte(`{"type":"thread.started"}` + "\n" + `{"type":"turn.started"}`)
-	if _, err := parseCodexTurnProbe(started, context.DeadlineExceeded); err == nil || errors.Is(err, ErrProbeUnavailable) {
-		t.Fatalf("no reply must be a provider failure, got %v", err)
-	}
-	if _, err := parseCodexTurnProbe(nil, errors.New("exit status 2")); !errors.Is(err, ErrProbeUnavailable) {
-		t.Fatalf("a rejected command line must be unavailable, got %v", err)
+	if _, err := parseCodexTurnProbe(started, context.DeadlineExceeded); err == nil {
+		t.Fatal("a turn without a reply must fail")
 	}
 }

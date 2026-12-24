@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -19,10 +18,6 @@ import (
 // uses the same login, base URL and model as the daemon's tasks. Only the
 // settings that pick the provider are carried over, so no MCP server, hook,
 // instruction file or skill is loaded.
-
-// ErrProbeUnavailable means no turn could be attempted, which says nothing
-// about the provider.
-var ErrProbeUnavailable = errors.New("provider probe unavailable")
 
 const codexTurnProbeTimeout = 60 * time.Second
 
@@ -68,31 +63,29 @@ func NewCodexTurnProbe(cmd Command, env map[string]string, model, codexHome stri
 	for k, v := range env {
 		extraEnv = append(extraEnv, k+"="+v)
 	}
-	sort.Strings(extraEnv)
 	return func(ctx context.Context) (int64, error) {
 		return runCodexTurnProbe(ctx, cmd, extraEnv, model, config, auth)
 	}, nil
 }
 
 func runCodexTurnProbe(ctx context.Context, cmd Command, env []string, model string, config []byte, auth string) (int64, error) {
-	unavailable := func(err error) (int64, error) { return 0, fmt.Errorf("%w: %w", ErrProbeUnavailable, err) }
 	home, err := os.MkdirTemp("", RunTempPattern("multica-probe-home-", ""))
 	if err != nil {
-		return unavailable(err)
+		return 0, err
 	}
 	defer os.RemoveAll(home)
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), config, 0o600); err != nil {
-		return unavailable(err)
+		return 0, err
 	}
 	if auth != "" {
 		// A link, never a copy: Codex rotates the refresh token in place.
 		if err := os.Symlink(auth, filepath.Join(home, "auth.json")); err != nil {
-			return unavailable(err)
+			return 0, err
 		}
 	}
 	probeCmd, miseEnv, cleanup, err := prepareProbeCommand(ctx, cmd, "codex")
 	if err != nil {
-		return unavailable(err)
+		return 0, err
 	}
 	defer cleanup()
 
@@ -116,7 +109,6 @@ func runCodexTurnProbe(ctx context.Context, cmd Command, env []string, model str
 
 // parseCodexTurnProbe succeeds only on a completed turn.
 func parseCodexTurnProbe(stdout []byte, runErr error) (int64, error) {
-	started := false
 	scanner := bufio.NewScanner(bytes.NewReader(stdout))
 	scanner.Buffer(nil, rateLimitProbeMaxBodyBytes)
 	for scanner.Scan() {
@@ -127,20 +119,9 @@ func parseCodexTurnProbe(stdout []byte, runErr error) (int64, error) {
 				Output int64 `json:"output_tokens"`
 			} `json:"usage"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &event) != nil {
-			continue
-		}
-		switch event.Type {
-		case "thread.started":
-			started = true
-		case "turn.completed":
+		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.Type == "turn.completed" {
 			return event.Usage.Input + event.Usage.Output, nil
 		}
-	}
-	// A CLI that rejects the arguments never starts a thread. A timeout without
-	// one is the provider not answering.
-	if !started && !errors.Is(runErr, context.DeadlineExceeded) {
-		return 0, fmt.Errorf("%w: codex exec did not start: %v", ErrProbeUnavailable, runErr)
 	}
 	return 0, fmt.Errorf("codex turn did not complete: %v", runErr)
 }

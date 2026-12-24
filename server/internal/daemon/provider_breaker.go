@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -20,6 +19,9 @@ import (
 // failing. While held, Codex scopes are probed with a tiny turn of the daemon's
 // own; other providers let one queued task at a time probe. A success lifts the
 // hold in steps.
+//
+// A broken turn probe must not be worse than no breaker: after a few failures in
+// a row one real task is the test, and if it completes the probe is dropped.
 const (
 	breakerThreshold = 3
 	// Five minutes, not two: a first-turn timeout takes a full minute, so three
@@ -30,6 +32,10 @@ const (
 	// probes (23 against 17 over the replayed outage) and double that.
 	breakerMaxWait   = 15 * time.Minute
 	breakerDrainDone = 8 // in-flight allowance at which draining ends
+	// Failed turn probes in a row before a real task is tried.
+	breakerProbeFails = 3
+	// Longer than the probe's own limit: this one covers a probe that hangs.
+	breakerProbeTimeout = 2 * time.Minute
 )
 
 type breakerScope struct {
@@ -39,17 +45,24 @@ type breakerScope struct {
 	nextProbe time.Time
 	probe     string // task id of the probe in flight
 	limit     int    // in-flight allowance while draining; 0 means unlimited
-	inflight  map[string]bool
+	running   int
 
-	turnProbe agent.CodexTurnProbe // nil: a queued task probes instead
-	probing   bool
+	turnProbe  agent.CodexTurnProbe // nil: a queued task probes instead
+	probing    bool
+	probeFails int
+	testByTask bool // the turn probe keeps failing: try one real task
+	probeBad   bool // a real task passed while it failed: unused until restart
 }
+
+// taskProbes reports whether a queued task is what tests an open scope.
+func (s *breakerScope) taskProbes() bool { return s.turnProbe == nil || s.testByTask }
 
 // providerBreaker is in memory on purpose: a restarted daemon starts closed and
 // reopens after breakerThreshold failures. The zero value is ready to use.
 type providerBreaker struct {
-	mu     sync.Mutex
-	scopes map[string]*breakerScope
+	mu           sync.Mutex
+	scopes       map[string]*breakerScope
+	probeTimeout time.Duration // zero means breakerProbeTimeout; tests shorten it
 }
 
 func (b *providerBreaker) scope(key string) *breakerScope {
@@ -57,7 +70,7 @@ func (b *providerBreaker) scope(key string) *breakerScope {
 		b.scopes = make(map[string]*breakerScope)
 	}
 	if b.scopes[key] == nil {
-		b.scopes[key] = &breakerScope{inflight: make(map[string]bool)}
+		b.scopes[key] = &breakerScope{}
 	}
 	return b.scopes[key]
 }
@@ -69,12 +82,12 @@ func (b *providerBreaker) allowance(key string, now time.Time) (n int, restricte
 	s := b.scope(key)
 	switch {
 	case s.reason != "":
-		if s.turnProbe == nil && s.probe == "" && !now.Before(s.nextProbe) {
+		if s.taskProbes() && s.probe == "" && !now.Before(s.nextProbe) {
 			return 1, true
 		}
 		return 0, true
 	case s.limit > 0:
-		return max(s.limit-len(s.inflight), 0), true
+		return max(s.limit-s.running, 0), true
 	}
 	return 0, false
 }
@@ -84,8 +97,8 @@ func (b *providerBreaker) admit(key, taskID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.scope(key)
-	s.inflight[taskID] = true
-	if s.reason != "" && s.probe == "" && s.turnProbe == nil {
+	s.running++
+	if s.reason != "" && s.probe == "" && s.taskProbes() {
 		s.probe = taskID
 	}
 }
@@ -96,7 +109,7 @@ func (b *providerBreaker) release(key, taskID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.scope(key)
-	delete(s.inflight, taskID)
+	s.running--
 	if s.probe == taskID {
 		s.probe = ""
 	}
@@ -105,7 +118,9 @@ func (b *providerBreaker) release(key, taskID string) {
 func (b *providerBreaker) setTurnProbe(key string, probe agent.CodexTurnProbe) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.scope(key).turnProbe = probe
+	if s := b.scope(key); !s.probeBad {
+		s.turnProbe = probe
+	}
 }
 
 // startProbe hands out the scope's probe when one is due and none is running.
@@ -113,7 +128,7 @@ func (b *providerBreaker) startProbe(key string, now time.Time) (agent.CodexTurn
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.scope(key)
-	if s.reason == "" || s.turnProbe == nil || s.probing || now.Before(s.nextProbe) {
+	if s.reason == "" || s.taskProbes() || s.probing || now.Before(s.nextProbe) {
 		return nil, false
 	}
 	s.probing = true
@@ -129,12 +144,13 @@ func (b *providerBreaker) finishProbe(key string, err error, now time.Time) {
 	switch {
 	case s.reason == "":
 	case err == nil:
-		s.reason, s.wait, s.limit = "", 0, 1
-	case errors.Is(err, agent.ErrProbeUnavailable):
-		s.turnProbe = nil
+		s.reason, s.wait, s.limit, s.probeFails = "", 0, 1, 0
 	default:
 		s.wait = min(s.wait*2, breakerMaxWait)
 		s.nextProbe = now.Add(s.wait)
+		if s.probeFails++; s.probeFails >= breakerProbeFails {
+			s.testByTask, s.nextProbe = true, now
+		}
 	}
 }
 
@@ -145,13 +161,19 @@ func (b *providerBreaker) skipProbe(key string) {
 	b.scope(key).probing = false
 }
 
-// succeeded reports whether this success lifted a hold.
-func (b *providerBreaker) succeeded(key string) (lifted bool) {
+// succeeded reports whether this success lifted a hold, and whether it showed
+// the turn probe to be wrong.
+func (b *providerBreaker) succeeded(key string) (lifted, probeDropped bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.scope(key)
 	lifted = s.reason != ""
 	s.failures = nil
+	if lifted && s.testByTask {
+		probeDropped = true
+		s.turnProbe, s.probeBad = nil, true
+	}
+	s.probeFails, s.testByTask = 0, false
 	switch {
 	case lifted:
 		s.reason, s.probe, s.wait, s.limit = "", "", 0, 1
@@ -160,7 +182,7 @@ func (b *providerBreaker) succeeded(key string) (lifted bool) {
 			s.limit = 0
 		}
 	}
-	return lifted
+	return lifted, probeDropped
 }
 
 // failed records a provider failure and reports whether it opened the breaker.
@@ -177,6 +199,7 @@ func (b *providerBreaker) failed(key, taskID, reason string, now, reset time.Tim
 			return false
 		}
 		s.probe, s.wait = "", min(s.wait*2, breakerMaxWait)
+		s.probeFails, s.testByTask = 0, false
 	case s.limit > 0:
 		opened, s.wait = true, breakerFirstWait
 	default:
@@ -206,10 +229,11 @@ func (b *providerBreaker) held() []string {
 			continue
 		}
 		next := "next probe at " + s.nextProbe.Format(time.RFC3339)
-		if s.probing {
+		switch {
+		case s.probing || s.probe != "":
 			next = "probe running"
-		} else if s.probe != "" {
-			next = "probe running: task " + s.probe
+		case s.testByTask:
+			next = "next queued task is the test"
 		}
 		out = append(out, fmt.Sprintf("%s: provider failing (%s); queued tasks wait, %s", strings.TrimSuffix(key, "/"), s.reason, next))
 	}
@@ -233,8 +257,12 @@ func (d *Daemon) breakerKey(runtimeID string) string {
 func (d *Daemon) observeProviderOutcome(task Task, completed bool, reason, errMsg string) {
 	key := d.breakerKey(task.RuntimeID)
 	if completed {
-		if d.breaker.succeeded(key) {
+		lifted, probeDropped := d.breaker.succeeded(key)
+		if lifted {
 			d.logger.Info("provider answers again; draining the queue", "scope", key)
+		}
+		if probeDropped {
+			d.logger.Warn("a task completed while the provider probe kept failing; probe unused until restart", "scope", key)
 		}
 		return
 	}
@@ -289,14 +317,14 @@ func (d *Daemon) maybeProbe(ctx context.Context, key string, runtimeIDs []string
 	}
 	go func() {
 		queued, err := d.hasQueuedTask(ctx, runtimeIDs)
-		if !queued {
-			if err != nil {
-				d.logger.Debug("list queued tasks for probe", "scope", key, "error", err)
-			}
+		if err != nil {
+			// Not knowing must not hold the queue for good: probe anyway.
+			d.logger.Debug("list queued tasks for probe", "scope", key, "error", err)
+		} else if !queued {
 			d.breaker.skipProbe(key)
 			return
 		}
-		tokens, err := probe(ctx)
+		tokens, err := d.breaker.runProbe(ctx, probe)
 		if ctx.Err() != nil {
 			d.breaker.skipProbe(key)
 			return
@@ -305,6 +333,31 @@ func (d *Daemon) maybeProbe(ctx context.Context, key string, runtimeIDs []string
 		d.breaker.finishProbe(key, err, time.Now())
 		signalPollerWakeup(d.pollerWakeup)
 	}()
+}
+
+// runProbe returns after the time limit even if the probe itself does not.
+func (b *providerBreaker) runProbe(ctx context.Context, probe agent.CodexTurnProbe) (int64, error) {
+	limit := b.probeTimeout
+	if limit == 0 {
+		limit = breakerProbeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	type result struct {
+		tokens int64
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		tokens, err := probe(ctx)
+		done <- result{tokens, err}
+	}()
+	select {
+	case r := <-done:
+		return r.tokens, r.err
+	case <-ctx.Done():
+		return 0, fmt.Errorf("probe did not return: %w", ctx.Err())
+	}
 }
 
 func (d *Daemon) hasQueuedTask(ctx context.Context, runtimeIDs []string) (bool, error) {

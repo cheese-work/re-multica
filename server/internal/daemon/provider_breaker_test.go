@@ -120,8 +120,8 @@ func TestProviderBreakerReplaysOutage(t *testing.T) {
 		if queued != 0 {
 			t.Fatalf("daemon probe %v: %d tasks never drained", turnProbe, queued)
 		}
-		if turnProbe && (failed != 9 || lost != 3 || probes != 23 || after != 951*time.Second) {
-			t.Fatalf("failed=%d lost=%d probes=%d after=%s, want 9, 3, 23 and 15m51s", failed, lost, probes, after)
+		if turnProbe && (failed != 12 || lost != 5 || probes != 20 || after != 436*time.Second) {
+			t.Fatalf("failed=%d lost=%d probes=%d after=%s, want 12, 5, 20 and 7m16s", failed, lost, probes, after)
 		}
 	}
 }
@@ -168,6 +168,92 @@ func TestTurnProbeHoldsTasksAndDrains(t *testing.T) {
 	probe()
 	if n, restricted := d.breaker.allowance("codex/", time.Now()); probes.Load() != 1 || n != 1 || !restricted {
 		t.Fatalf("probes=%d allowance=%d restricted=%v, want one task first", probes.Load(), n, restricted)
+	}
+}
+
+// openScope returns a breaker held on a turn probe that has failed n times.
+func openScope(n int) *providerBreaker {
+	b := &providerBreaker{}
+	b.setTurnProbe("codex/", func(context.Context) (int64, error) { return 0, errors.New("broken") })
+	for range breakerThreshold {
+		b.failed("codex/", "old", "x", at("10:00:00"), time.Time{})
+	}
+	for i := range n {
+		now := at("11:00:00").Add(time.Duration(i) * time.Hour)
+		if _, due := b.startProbe("codex/", now); due {
+			b.finishProbe("codex/", errors.New("broken"), now)
+		}
+	}
+	return b
+}
+
+func TestBrokenProbeIsDroppedWhenATaskCompletes(t *testing.T) {
+	now := at("20:00:00")
+	if n, _ := openScope(breakerProbeFails-1).allowance("codex/", now); n != 0 {
+		t.Fatalf("a task was admitted too early: %d", n)
+	}
+	b := openScope(breakerProbeFails)
+	if n, _ := b.allowance("codex/", now); n != 1 {
+		t.Fatalf("allowance = %d, want one test task", n)
+	}
+	b.admit("codex/", "t")
+	if n, _ := b.allowance("codex/", now); n != 0 {
+		t.Fatalf("second test task admitted: %d", n)
+	}
+	if lifted, dropped := b.succeeded("codex/"); !lifted || !dropped {
+		t.Fatalf("lifted=%v dropped=%v", lifted, dropped)
+	}
+	b.release("codex/", "t")
+	// Captured again by a later task, and the provider fails again.
+	b.setTurnProbe("codex/", func(context.Context) (int64, error) { return 0, nil })
+	for range breakerThreshold {
+		b.failed("codex/", "t2", "x", now, time.Time{})
+	}
+	if _, due := b.startProbe("codex/", now.Add(time.Hour)); due {
+		t.Fatal("the dropped probe ran again")
+	}
+}
+
+func TestProbeAndTaskBothFailingKeepsTheHold(t *testing.T) {
+	now := at("20:00:00")
+	b := openScope(breakerProbeFails)
+	b.admit("codex/", "t")
+	b.failed("codex/", "t", "x", now, time.Time{})
+	b.release("codex/", "t")
+	if n, restricted := b.allowance("codex/", now.Add(time.Hour)); n != 0 || !restricted {
+		t.Fatalf("allowance=%d restricted=%v, want held", n, restricted)
+	}
+	if _, due := b.startProbe("codex/", now.Add(time.Hour)); !due {
+		t.Fatal("probing did not continue")
+	}
+}
+
+func TestProbeThatNeverReturnsStillAdmitsATask(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "no list", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	d := New(Config{ServerBaseURL: srv.URL}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
+	d.breaker.probeTimeout = 10 * time.Millisecond
+	hang := make(chan struct{})
+	defer close(hang)
+	d.breaker.setTurnProbe("codex/", func(context.Context) (int64, error) { <-hang; return 0, nil })
+	for range breakerThreshold {
+		d.breaker.failed("codex/", "old", "x", time.Now(), time.Time{})
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if n, _ := d.breaker.allowance("codex/", time.Now()); n == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the hung probe kept the queue held")
+		}
+		d.breaker.mu.Lock()
+		d.breaker.scopes["codex/"].nextProbe = time.Time{}
+		d.breaker.mu.Unlock()
+		d.maybeProbe(context.Background(), "codex/", []string{"a"})
+		time.Sleep(time.Millisecond)
 	}
 }
 
