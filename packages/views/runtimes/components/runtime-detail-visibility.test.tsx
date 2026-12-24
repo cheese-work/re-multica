@@ -426,6 +426,19 @@ describe("RuntimeDetail visibility section", () => {
     expect(screen.queryByText("Public")).not.toBeInTheDocument();
   });
 
+  // RC-349: the daemon limit is the machine's, so only its owner changes it.
+  it.each([
+    { owner_id: "user-me", role: "member", editable: true },
+    { owner_id: "someone-else", role: "admin", editable: false },
+    { owner_id: "someone-else", role: "owner", editable: false },
+  ])("daemon limit is editable=$editable for a workspace $role when $owner_id owns the machine", ({ owner_id, role, editable }) => {
+    mockQueryData.members = [{ user_id: "user-me", role }];
+    renderDetail(makeRuntime({ owner_id, daemon_slots: { active: 3, max: 20, pending_max: 0 } }));
+
+    expect(screen.getByText("3 / 20 tasks running on this machine")).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "Machine limit" }) !== null).toBe(editable);
+  });
+
   it("hides usage from a workspace admin viewing another member's private runtime", async () => {
     mockQueryData.members = [
       { user_id: "user-me", role: "admin" },
