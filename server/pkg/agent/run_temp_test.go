@@ -78,6 +78,8 @@ func TestSweepRunTempRemovesOnlyOldLeftoversOfDeadDaemons(t *testing.T) {
 	for _, format := range []string{
 		"multica-mcp-p%d-1", "multica-pi-mcp-p%d-1", "multica-omp-skills-p%d-1", "multica-copilot-usage-p%d-1",
 		"multica-probe-p%d-1", "multica-claude-w-p%d-1", "multica-codex-w-p%d-1", "multica-lark-ca-p%d-1",
+		"multica-reasonix-discovery-p%d-1", "multica-reasonix-discovery-state-p%d-1",
+		"multica-repair-check-p%d-1", "multica-repair-index-p%d-1",
 		"multica-daemon-lark-ca-p%d-1", "multica-agy-log-p%d-1.log", "multica-droid-system-p%d-1.md",
 	} {
 		name := fmt.Sprintf(format, dead)
@@ -93,6 +95,8 @@ func TestSweepRunTempRemovesOnlyOldLeftoversOfDeadDaemons(t *testing.T) {
 		tempEntry(t, base, "multica-mcp-123456", 30*day), // no PID: an older daemon's
 		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-notes", dead), 30*day),
 		tempEntry(t, base, fmt.Sprintf("multica-mcp-server-p%d-1", dead), 30*day),
+		tempEntry(t, base, fmt.Sprintf("multica-model-discovery-notes-p%d-1", dead), 30*day),
+		tempEntry(t, base, fmt.Sprintf("multica-repair-p%d-1", dead), 30*day),
 		tempEntry(t, base, "multica-task-123", 30*day),
 		tempEntry(t, base, "other", 30*day),
 	}
