@@ -386,7 +386,7 @@ func writeAntigravityMcpDir(servers map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", antigravityMcpDirPrefix)
+	dir, err := os.MkdirTemp("", RunTempPattern(antigravityMcpDirPrefix, ""))
 	if err != nil {
 		return "", err
 	}
@@ -409,25 +409,6 @@ func removeAntigravityMcpDir(dir string) {
 		return
 	}
 	_ = os.RemoveAll(dir)
-}
-
-// CleanupStaleAntigravityMcpDirs removes run directories a crashed or killed
-// daemon left behind. The daemon calls it once at startup, before any run.
-func CleanupStaleAntigravityMcpDirs() int {
-	matches, err := filepath.Glob(filepath.Join(os.TempDir(), antigravityMcpDirPrefix+"*"))
-	if err != nil {
-		return 0
-	}
-	removed := 0
-	for _, dir := range matches {
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			continue
-		}
-		if err := os.RemoveAll(dir); err == nil {
-			removed++
-		}
-	}
-	return removed
 }
 
 // antigravityMcpStillConnectingRe matches the line agy logs every 30s while

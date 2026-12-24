@@ -19,7 +19,7 @@ const runTempMinAge = 24 * time.Hour // unchanged for this long before a sweep
 // ones older daemons made without the owner's PID. The temp dir is shared, so
 // a looser match could take another program's files.
 var runTempName = regexp.MustCompile(`^multica-(?:` +
-	`(?:mcp|pi-mcp|omp-skills|copilot-usage|probe|lark-ca|daemon-lark-ca|(?:claude|codex)-w(?:arm)?|` +
+	`(?:mcp|pi-mcp|omp-skills|copilot-usage|probe|zcode-providers|agy-mcp|lark-ca|daemon-lark-ca|(?:claude|codex)-w(?:arm)?|` +
 	`[a-z]+-discovery(?:-state)?|repair-check|repair-index)-(?:p(\d+)-)?\d+` +
 	`|agy-log-(?:p(\d+)-)?\d+\.log` +
 	`|droid-system-(?:p(\d+)-)?\d+\.md)$`)

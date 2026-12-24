@@ -210,6 +210,9 @@ func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
 	if _, _, err := (Command{Path: os.Args[0]}).withProbeDirectory(); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := writeAntigravityMcpDir(map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range [][2]string{
 		{piMcpExtensionDirPrefix, ""}, {"multica-omp-skills-", ""}, {"multica-copilot-usage-", ""},
 		{"multica-agy-log-", ".log"}, {"multica-droid-system-", ".md"},
@@ -225,8 +228,8 @@ func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 11 {
-		t.Fatalf("made %d entries, want 11", len(entries))
+	if len(entries) != 12 {
+		t.Fatalf("made %d entries, want 12", len(entries))
 	}
 	for _, e := range entries {
 		m := runTempName.FindStringSubmatch(e.Name())

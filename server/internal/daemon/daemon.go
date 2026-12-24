@@ -2366,17 +2366,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if d.cfg.CodexInheritUserHooks {
 		d.logger.Info("Codex user hook inheritance enabled for all Codex tasks; scripts and dependencies must be accessible to the daemon, hooks/ is not copied")
 	}
-	// Sweep orphaned ZCode provider credential snapshots left by a prior
-	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
-	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
-	if n := agent.CleanupStaleZcodeProviderSnapshots(); n > 0 {
-		d.logger.Info("removed stale ZCode provider credential snapshots", "count", n)
-	}
-	// Same for Antigravity's run-scoped MCP directories (multica-agy-mcp-*),
-	// whose mcp_config.json can hold MCP credentials.
-	if n := agent.CleanupStaleAntigravityMcpDirs(); n > 0 {
-		d.logger.Info("removed stale Antigravity MCP directories", "count", n)
-	}
 	d.sweepRunTempAtStart()
 	d.logger.Debug("daemon config resolved",
 		"daemon_id", d.cfg.DaemonID,
