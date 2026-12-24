@@ -57,6 +57,10 @@ const (
 	// signing in by passkey and hides the settings, and keeps what people set
 	// up, so turning it on again restores it.
 	TwoFactorAuth = "two_factor_auth"
+	// AgentReviewStatus gates the agent-review commit status (RC-277): PASS
+	// recording and every GitHub App call it makes. Off unless a static rule or
+	// FF_AGENT_REVIEW_STATUS turns it on explicitly; any other value stays off.
+	AgentReviewStatus = "agent_review_status"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
@@ -128,6 +132,11 @@ func EvaluateWorkspaceFlags(ctx context.Context, flags *featureflag.Service) map
 	return map[string]bool{
 		MulticaV1: MulticaV1Enabled(ctx, flags),
 	}
+}
+
+func AgentReviewStatusEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	d := flags.Decision(ctx, AgentReviewStatus, false)
+	return d.Reason == featureflag.ReasonStatic && d.Variant == "on"
 }
 
 func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service) map[string]bool {
