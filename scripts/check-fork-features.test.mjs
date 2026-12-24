@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { checkLedger } from "./check-fork-features.mjs";
+import { fileURLToPath } from "node:url";
+
+import { checkLedger, featureShare, readEntries } from "./check-fork-features.mjs";
 
 const row = (id) => `### ${id} · Change
 
@@ -12,16 +14,12 @@ const row = (id) => `### ${id} · Change
 - **Rollback:** b
 `;
 
-// Fixed fixture: 1 delivered and 1 planned public row, 4 classified units, so
-// feature rows are 2/6 = 33.3%.
+// Fixed fixture: 2 public rows and 4 classified units, so the share is 2/6.
 const fixture = ({
   s0 = "| S0 | Ledger | delivered | public | #2 |",
   s1 = "| S1 | Fix | planned | public | — |",
   sections = row("S0") + "\n" + row("S1"),
   units = ["| Unit A | drop |", "| Unit B | plugin-x |", "| Unit C | drop |", "| Unit D | drop |"],
-  features = "| Feature rows | u | 1 | 2 | 6 | 33.3% | revisit |",
-  tree = "| Tree entries | u | 1 | 2 | gap | gap | gap |",
-  clusters = "| Clusters | u | 1 | 2 | gap | gap | gap |",
 } = {}) => `# Fork features
 
 ## Ledger
@@ -37,20 +35,11 @@ ${sections}
 | Unit | Verdict |
 | --- | --- |
 ${units.join("\n")}
-
-## Architecture C check
-
-| Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
-| --- | --- | --- | --- | --- | --- | --- |
-${features}
-| PRs | u | 1 | 2 | gap | gap | gap |
-${tree}
-${clusters}
 `;
 
 test("the repository ledger and the fixture are consistent", () => {
-  const ledger = readFileSync(new URL("../FORK-FEATURES.md", import.meta.url), "utf8");
-  assert.deepEqual(checkLedger(ledger), []);
+  const url = new URL("../FORK-FEATURES.md", import.meta.url);
+  assert.deepEqual(checkLedger(readFileSync(url, "utf8"), readEntries(fileURLToPath(url))), []);
   assert.deepEqual(checkLedger(fixture()), []);
 });
 
@@ -69,54 +58,35 @@ test("a row without its retirement test or section fails", () => {
   assert.ok(checkLedger(fixture({ sections: row("S0") })).includes('S1: missing "### S1 · ..." section'));
 });
 
-test("duplicate units cannot turn a revisit into a pass", () => {
-  const errors = checkLedger(fixture({
-    units: ["| Unit A | drop |", "| Unit B | plugin-x |", "| Unit C | drop |", "| Unit D | drop |", "| Unit D | drop |", "| unit  d | drop |"],
-    features: "| Feature rows | u | 1 | 2 | 8 | 25.0% | pass |",
-  }));
-  assert.ok(errors.includes('a classified unit: "Unit D" is already counted as a classified unit'), errors.join("\n"));
-  assert.ok(errors.includes("Feature rows must be 1 delivered / 2 planned / 6 classified, from the tables"), errors.join("\n"));
+const entry = (name, change = "Other fix") => ({
+  name,
+  body: `### ${name} · ${change}\n\n- **Status:** planned\n- **Verdict:** public\n- **PR:** —\n` + row(name).split("\n").slice(2).join("\n"),
 });
 
-test("one feature cannot count as both planned and dropped, or under two ledger IDs", () => {
-  const fourUnits = ["| Unit A | drop |", "| Unit B | plugin-x |", "| Unit C | drop |", "| Unit D | drop |"];
-  const dropped = checkLedger(fixture({
-    units: [...fourUnits, "| `Fix` | drop |", "| Unit E | drop |"],
-    features: "| Feature rows | u | 1 | 2 | 8 | 25.0% | pass |",
-  }));
-  assert.ok(dropped.includes('a classified unit: "`Fix`" is already counted as S1'), dropped.join("\n"));
-  assert.ok(dropped.includes("Feature rows must be 1 delivered / 2 planned / 7 classified, from the tables"), dropped.join("\n"));
-  const renamed = checkLedger(fixture({
-    s1: "| S1 | Fix | planned | public | — |\n| S9 | fix. | planned | drop | — |",
-    sections: row("S0") + "\n" + row("S1") + "\n" + row("S9"),
-    features: "| Feature rows | u | 1 | 2 | 7 | 28.6% | pass |",
-  }));
-  assert.ok(renamed.includes('S9: "fix." is already counted as S1'), renamed.join("\n"));
-  const distinct = fixture({ units: [...fourUnits, "| Unit E | drop |"], features: "| Feature rows | u | 1 | 2 | 7 | 28.6% | pass |" });
-  assert.deepEqual(checkLedger(distinct), []);
+test("a per-change file is validated and counted like a row", () => {
+  assert.deepEqual(checkLedger(fixture(), [entry("other-fix")]), []);
+  assert.equal(featureShare(fixture(), [entry("other-fix")]), "3 public / 7 classified = 42.9% (revisit)");
+  const bad = { name: "other-fix", body: "### wrong · Fix\n" };
+  const errors = checkLedger(fixture(), [bad]);
+  assert.ok(errors.includes('fork-features/other-fix.md: heading must be "### other-fix · <change>"'), errors.join("\n"));
+  assert.ok(errors.includes("other-fix: missing Rollback"), errors.join("\n"));
+});
+
+test("the ledger table takes no new rows", () => {
+  const rows = Array.from({ length: 30 }, (_, i) => `| S${i + 2} | Change ${i} | planned | public | — |`);
+  const errors = checkLedger(fixture({ s1: ["| S1 | Fix | planned | public | — |", ...rows].join("\n") }));
+  assert.ok(errors.includes("Ledger table is closed: add new changes as fork-features/<name>.md"));
+});
+
+test("one feature cannot be counted twice", () => {
+  const units = ["| Unit A | drop |", "| `Fix` | drop |"];
+  assert.ok(checkLedger(fixture({ units })).includes('a classified unit: "`Fix`" is already counted as S1'));
+  const errors = checkLedger(fixture(), [entry("other-fix", "fix.")]);
+  assert.ok(errors.includes('other-fix: "fix." is already counted as S1'), errors.join("\n"));
 });
 
 test("a section without its ledger row fails", () => {
-  const errors = checkLedger(fixture({ s1: "", features: "| Feature rows | u | 1 | 1 | 5 | 20.0% | pass |" }));
-  assert.ok(errors.includes("S1: section has no ledger row"), errors.join("\n"));
-});
-
-test("a misreported feature-row ratio or result fails", () => {
-  assert.ok(checkLedger(fixture({ features: "| Feature rows | u | 1 | 2 | 6 | 33.3% | pass |" }))
-    .includes("Feature rows: result is pass, counts give revisit"));
-  assert.ok(checkLedger(fixture({ features: "| Feature rows | u | 1 | 2 | 6 | 30.0% | revisit |" }))
-    .includes("Feature rows: ratio is 30.0%, counts give 33.3%"));
-  assert.ok(checkLedger(fixture({ features: "| Feature rows | u | 1 | 2 | gap | gap | gap |" }))
-    .includes("Feature rows: counts come from the tables, so they cannot be gap"));
-});
-
-test("groups without per-unit verdicts must report gap, even with consistent arithmetic", () => {
-  const errors = checkLedger(fixture({
-    tree: "| Tree entries | u | 1 | 5 | 480 | 1.0% | pass |",
-    clusters: "| Clusters | u | 1 | 3 | 90 | 3.3% | pass |",
-  }));
-  assert.ok(errors.includes("Tree entries: no table gives each unit a verdict, so classified, ratio and result must be gap"));
-  assert.ok(errors.includes("Clusters: no table gives each unit a verdict, so classified, ratio and result must be gap"));
+  assert.ok(checkLedger(fixture({ s1: "" })).includes("S1: section has no ledger row"));
 });
 
 test("a missing ledger or unknown verdict fails", () => {
