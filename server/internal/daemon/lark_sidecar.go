@@ -32,6 +32,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // larksuite/cli/sidecar Protocol V1 constants (retained for backward-compatible
@@ -218,7 +219,7 @@ func startTaskLarkSidecar(
 	caDir := strings.TrimSpace(opt.TaskTempDir)
 	ownedCADir := ""
 	if caDir == "" {
-		tmpDir, mkErr := os.MkdirTemp("", "multica-lark-ca-*")
+		tmpDir, mkErr := os.MkdirTemp("", agent.RunTempPattern("multica-lark-ca-", ""))
 		if mkErr != nil {
 			return nil, fmt.Errorf("lark sidecar: create ca temp dir: %w", mkErr)
 		}

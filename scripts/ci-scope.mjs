@@ -16,9 +16,10 @@ export const e2ePrExcludes = JSON.parse(
   readFileSync(new URL("../.github/ci-e2e-exclude.json", import.meta.url), "utf8"),
 );
 
-export function decideScopes(event, filtered, changedFiles = null) {
+export function decideScopes(event, filtered, changedFiles = null, noBaseline = false) {
   const full = event === "schedule" || event === "workflow_dispatch";
-  const allScopes = full || event === "merge_group";
+  // noBaseline: a main push with no green run to compare against.
+  const allScopes = full || event === "merge_group" || noBaseline;
   if (!allScopes && event !== "push" && event !== "pull_request") {
     throw new Error(`Unsupported CI event: ${event}`);
   }
@@ -94,6 +95,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
           process.env.EVENT_NAME,
           JSON.parse(process.env.FILTER_RESULTS),
           changedFiles,
+          process.env.NO_BASELINE === "true",
         );
         appendFileSync(process.env.GITHUB_OUTPUT,
           Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join(""));

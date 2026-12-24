@@ -202,7 +202,7 @@ func TestRestartExpiryAndIsolation(t *testing.T) {
 	data, _ := json.Marshal(rec)
 	store.entries[key].raw = string(data)
 	store.entries[key].opUntil = time.Now().Add(time.Minute)
-	if store.heartbeat(ctx, newRestartBeat(key, &boot), "rt", nil) != nil {
+	if offer, _ := store.heartbeat(ctx, newRestartBeat(key, &boot), "rt", nil); offer != nil {
 		t.Fatal("expired offer")
 	}
 	_, _, err := store.access(ctx, key, restartTransition("rt", "test", protocol.RestartReport{Status: "restarting", Instance: boot}))

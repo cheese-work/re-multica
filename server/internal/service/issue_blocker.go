@@ -16,18 +16,16 @@ const BlockersDoneInstruction = "All issues this issue was waiting for have ende
 
 // Ordinary admission consumes the release in the task's insert transaction.
 // Its completion before the scheduler's next pass must not create another run.
+// A named run has no release to consume, but still inserts in a transaction so
+// run admission (RC-329) can hold its locks; create may decline with no row.
 func (s *TaskService) createIssueTaskWithBlockerRelease(ctx context.Context, origin RunOrigin, create func(*db.Queries) (db.AgentTaskQueue, error)) (db.AgentTaskQueue, error) {
 	if h := handOverFrom(ctx); h != nil {
 		return s.createTakeover(ctx, h, create)
 	}
-	if origin == OriginNamed {
-		return create(s.Queries)
-	}
 	var task db.AgentTaskQueue
 	err := s.runInTx(ctx, func(q *db.Queries) error {
 		var err error
-		task, err = create(q)
-		if err != nil {
+		if task, err = create(q); err != nil || !task.ID.Valid {
 			return err
 		}
 		return acknowledgeIssueBlockerRelease(ctx, q, origin, task.ID)

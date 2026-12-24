@@ -118,6 +118,7 @@ type BusinessMetrics struct {
 	// heartbeat (MUL-11328). Its _count is the request rate, its _sum the
 	// runtime beats those requests carry.
 	daemonHTTPHeartbeatRuntimes *prometheus.HistogramVec
+	daemonResources             daemonResources
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -130,6 +131,7 @@ type BusinessMetrics struct {
 func NewBusinessMetrics() *BusinessMetrics {
 	validateBusinessMetricLabels()
 	m := &BusinessMetrics{
+		daemonResources: daemonResources{samples: map[string]daemonResourceSample{}},
 		taskEnqueued: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "multica",
 			Subsystem: "agent_task",
@@ -459,6 +461,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.githubPRSnapshotRefresh,
 		m.taskMessageBatchRows,
 		m.daemonHTTPHeartbeatRuntimes,
+		&m.daemonResources,
 	}, m.events.collectors()...)
 }
 
