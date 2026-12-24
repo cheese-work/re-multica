@@ -1542,7 +1542,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		CoalescedCommentIds:  coalescedCommentIDs,
 		TriggerSummary:       s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
 		ForceFreshSession:    pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
-		HandoffNote:          pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
+		HandoffNote:          pgtype.Text{String: BoundHandoffNote(handoffNote), Valid: handoffNote != ""},
 		UsageSquadID:         inheritedSquadID,
 		OriginatorUserID:     originatorUserID,
 		AccountableUserID:    attr.AccountableUserID,
@@ -1795,7 +1795,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		TriggerSummary:       s.buildCommentTriggerSummary(ctx, issue.WorkspaceID, triggerCommentID),
 		IsLeaderTask:         pgtype.Bool{Bool: isLeader, Valid: isLeader},
 		ForceFreshSession:    pgtype.Bool{Bool: forceFreshSession, Valid: forceFreshSession},
-		HandoffNote:          pgtype.Text{String: handoffNote, Valid: handoffNote != ""},
+		HandoffNote:          pgtype.Text{String: BoundHandoffNote(handoffNote), Valid: handoffNote != ""},
 		SquadID:              squadID,
 		UsageSquadID:         resolvedSquadID,
 		OriginatorUserID:     originatorUserID,
@@ -6476,6 +6476,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		}
 		s.createAgentComment(ctx, task.IssueID, task.AgentID, body, "system", task.TriggerCommentID, task.ID)
 	}
+	if retried == nil && exhaustedTransientFailure(task) {
+		s.blockIssueAfterExhaustedRetries(ctx, task)
+	}
 
 	// Quick-create tasks: push a failure inbox notification to the
 	// requester so they can either retry or fall back to the advanced form
@@ -7512,20 +7515,26 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 	affectedAgents := make(map[string]pgtype.UUID)
 	processedIssues := make(map[string]bool)
 	retriedIssues := make(map[string]bool)
-	retried := 0
+	retriedTasks := make(map[pgtype.UUID]bool)
 
+	// Queue every follow-up run of the batch before any issue changes status:
+	// a later task's retry or recovery run can keep an earlier task's issue
+	// moving, so the outcome must not depend on the order of the batch.
 	for _, t := range tasks {
-		// Auto-retry first so the issue stays in_progress rather than
-		// flapping todo → in_progress within a tick.
-		retryPending := false
 		if child, _ := s.MaybeRetryFailedTask(ctx, t); child != nil {
-			retryPending = true
-			retried++
+			retriedTasks[t.ID] = true
 			if t.IssueID.Valid {
 				retriedIssues[util.UUIDToString(t.IssueID)] = true
 			}
 		}
-		if !retryPending {
+	}
+	for _, t := range tasks {
+		if !retriedTasks[t.ID] {
+			if exhaustedTransientFailure(t) {
+				// Never back to todo: the issue either blocks or waits for
+				// the work that still resumes it.
+				processedIssues[util.UUIDToString(t.IssueID)] = true
+			}
 			if t.FailureReason.String != taskfailure.ReasonProcessCleanupUnconfirmed.String() && t.FailureReason.String != taskfailure.ReasonProcessCleanupBlocked.String() {
 				if _, err := s.recoverDelegatedTaskFailure(ctx, t); err != nil {
 					slog.Warn("handle failed tasks: delegated failure recovery failed",
@@ -7535,6 +7544,12 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 					)
 				}
 			}
+		}
+	}
+
+	for _, t := range tasks {
+		retryPending := retriedTasks[t.ID]
+		if !retryPending {
 			// Same terminal-failure comment FailTaskWithTransition posts, so
 			// swept tasks are not silent on their issue.
 			if t.IssueID.Valid && t.Error.String != "" {
@@ -7564,7 +7579,9 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 				// projects a nonterminal custom key onto a built-in, so this is
 				// a key comparison on purpose. (MUL-6243, MUL-7240)
 				effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
-				if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
+				if effectiveStatus == "in_progress" && !retryPending && exhaustedTransientFailure(t) {
+					s.blockIssueAfterExhaustedRetries(ctx, t)
+				} else if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
 					processedIssues[issueKey] = true
 					hasActive, checkErr := s.Queries.HasActiveTaskForIssue(ctx, t.IssueID)
 					if checkErr != nil {
@@ -7609,7 +7626,87 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 		s.ReconcileAgentStatus(ctx, agentID)
 	}
 	s.notifyTasksFinished(tasks)
-	return retried
+	return len(retriedTasks)
+}
+
+// exhaustedTransientFailure reports whether an issue task ended on a transient
+// infrastructure failure that has no automatic attempt left.
+func exhaustedTransientFailure(t db.AgentTaskQueue) bool {
+	reason := t.FailureReason.String
+	if !t.IssueID.Valid || IsTriageTask(t) {
+		return false
+	}
+	if reason == string(taskfailure.ReasonRuntimeReconnectTimeout) {
+		return true
+	}
+	schedule := retrySchedule(reason, t.Error.String)
+	return (retryableReasons[reason] || schedule == providerCooldownSchedule) &&
+		t.Attempt >= retryAttemptCeiling(schedule, t.MaxAttempts)
+}
+
+// blockIssueAfterExhaustedRetries moves an in_progress issue to blocked and
+// records why, so work that stopped is visible instead of looking active or
+// unstarted. An issue that something else will resume keeps its status.
+func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.AgentTaskQueue) {
+	issue, err := s.Queries.GetIssue(ctx, t.IssueID)
+	if err != nil {
+		slog.Warn("block after exhausted retries: load issue failed", "issue_id", util.UUIDToString(t.IssueID), "error", err)
+		return
+	}
+	reason := t.FailureReason.String
+	note := fmt.Sprintf(
+		"Blocked: automatic retries are exhausted. Failure class `%s`, attempt %d of %d. Next action: check the runtime and model provider connection, then rerun the task.",
+		reason, t.Attempt, retryAttemptCeiling(reason, t.MaxAttempts),
+	)
+	var blocked db.Issue
+	var prevStatus string
+	var comment db.CreateCommentRow
+	var threadRoot *db.Comment
+	err = s.runInTx(ctx, func(q *db.Queries) error {
+		current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
+		if err != nil {
+			return err
+		}
+		if issuestatus.Effective(ctx, q, current.WorkspaceID, current.Status) != issuestatus.InProgress {
+			return nil
+		}
+		pending, err := q.HasPendingResumeForIssue(ctx, db.HasPendingResumeForIssueParams{IssueID: current.ID, WorkspaceID: current.WorkspaceID})
+		if err != nil || pending {
+			return err
+		}
+		prevStatus = current.Status
+		blocked, err = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
+			SourceTaskID: t.ID, ID: current.ID, Status: issuestatus.Blocked, WorkspaceID: current.WorkspaceID,
+		})
+		if err != nil {
+			return err
+		}
+		// The explanation commits with the status. A reply to a deleted
+		// comment is refused, so it then starts its own thread.
+		parentID := t.TriggerCommentID
+		if parentID.Valid {
+			root, err := q.GetThreadRoot(ctx, db.GetThreadRootParams{CommentID: parentID, WorkspaceID: current.WorkspaceID})
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				parentID = pgtype.UUID{}
+			case err != nil:
+				return err
+			default:
+				threadRoot = &root
+			}
+		}
+		comment, err = insertAgentComment(ctx, q, blocked, t.AgentID, note, "system", parentID, t.ID)
+		return err
+	})
+	if err != nil {
+		slog.Warn("block after exhausted retries failed", "issue_id", util.UUIDToString(t.IssueID), "error", err)
+		return
+	}
+	if !blocked.ID.Valid {
+		return
+	}
+	s.broadcastIssueUpdated(ctx, blocked, prevStatus)
+	s.publishAgentComment(ctx, blocked, comment, threadRoot)
 }
 
 const (
@@ -9304,9 +9401,17 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 			rootComment = &root
 		}
 	}
-	created, err := s.Queries.CreateComment(ctx, db.CreateCommentParams{
+	created, err := insertAgentComment(ctx, s.Queries, issue, agentID, content, commentType, parentID, sourceTaskID)
+	if err != nil {
+		return
+	}
+	s.publishAgentComment(ctx, issue, created, rootComment)
+}
+
+func insertAgentComment(ctx context.Context, q *db.Queries, issue db.Issue, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (db.CreateCommentRow, error) {
+	return q.CreateComment(ctx, db.CreateCommentParams{
 		ID:           dbid.NewV7(),
-		IssueID:      issueID,
+		IssueID:      issue.ID,
 		WorkspaceID:  issue.WorkspaceID,
 		AuthorType:   "agent",
 		AuthorID:     agentID,
@@ -9315,9 +9420,10 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		ParentID:     parentID,
 		SourceTaskID: sourceTaskID,
 	})
-	if err != nil {
-		return
-	}
+}
+
+// publishAgentComment runs the side effects of a committed agent comment.
+func (s *TaskService) publishAgentComment(ctx context.Context, issue db.Issue, created db.CreateCommentRow, rootComment *db.Comment) {
 	comment := created.Comment()
 	commentFields := commentEventFields(comment)
 	commentFields["revision"] = comment.Revision
@@ -9332,10 +9438,10 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
 		ActorType:   "agent",
-		ActorID:     util.UUIDToString(agentID),
+		ActorID:     util.UUIDToString(comment.AuthorID),
 		Payload:     payload,
 	})
-	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
+	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(comment.AuthorID), comment.SourceTaskID)
 }
 
 // AutoUnresolveThreadOnReply clears resolved_at on the thread root when a
