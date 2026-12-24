@@ -601,7 +601,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var slotKey string
-	var slots slotRequest
+	var reportedSlots int
 	if n := req.DaemonMaxConcurrentTasks; n != nil {
 		// It writes to the machine's local config, so agents cannot ask.
 		if isMachineCredentialActor(r) {
@@ -618,7 +618,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "this runtime has no single online daemon that can change its task limit; update or restart it and try again")
 			return
 		}
-		slots = slotRequest{From: current.Max, To: *n}
+		reportedSlots = current.Max
 	}
 
 	changed := false
@@ -725,7 +725,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.DaemonMaxConcurrentTasks != nil {
-		if err := h.Restarts.requestSlots(r.Context(), slotKey, slots); err != nil {
+		if err := h.Restarts.requestSlots(r.Context(), slotKey, reportedSlots, *req.DaemonMaxConcurrentTasks); err != nil {
 			slog.Error("queue daemon task limit failed", "error", err, "runtime_id", runtimeID)
 			writeError(w, http.StatusServiceUnavailable, "could not queue the daemon task limit")
 			return
