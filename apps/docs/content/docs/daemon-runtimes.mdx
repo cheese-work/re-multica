@@ -134,7 +134,7 @@ Detailed states and retry rules are in [Runs](/tasks).
 
 ## When a model provider is failing [#provider-hold]
 
-If a provider fails 3 times within 5 minutes (rate limit, server error, broken connection, or Codex accepting a turn and never answering), the daemon stops claiming tasks for that provider. Queued tasks stay queued. One task at a time tries the provider again, at the provider's reset time when it gives one, otherwise after 1 minute, doubling up to 30 minutes. A try that fails is an ordinary failed run. After a success the queue resumes gradually. Other providers keep running. `multica daemon status` shows the line `Queue held` with the reason. Restarting the daemon clears the hold.
+If a provider fails 3 times within 5 minutes (rate limit, server error, broken connection, or Codex accepting a turn and never answering), the daemon stops claiming tasks for that provider. Queued tasks stay queued. For Codex, the daemon then sends a tiny test turn of its own, only while a task is queued and never using a task's attempts; other providers are tried with one queued task, and a failed try is an ordinary failed run. The try happens at the provider's reset time when it gives one, otherwise after 1 minute, doubling up to 15 minutes. After a success the queue resumes gradually. Other providers keep running. `multica daemon status` shows the line `Queue held` with the reason. Restarting the daemon clears the hold.
 
 ## Concurrency limits
 
