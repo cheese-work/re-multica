@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -276,4 +277,48 @@ func TestDrainLeavesARunWhoseProjectFolderIsHere(t *testing.T) {
 			t.Errorf("the claim holds %d next runs back, want %d", n, held)
 		}
 	}
+}
+
+// Asking the run to finish locks the issue. Run admission (RC-329) locks the
+// issue after its own locks, so a hand-over must wait for those first.
+func TestDrainTakesAdmissionLocksBeforeTheIssue(t *testing.T) {
+	f := newDrainFixture(t)
+	f.fx.Exec(t, `UPDATE workspace SET settings = settings || '{"dispatch": {"paused": true}}' WHERE id = $1`, f.fx.WorkspaceID)
+	agentID, taskID := f.run(t, "admission", true, nil, f.machine, f.backup)
+	var issueID string
+	if err := testPool.QueryRow(t.Context(), `SELECT issue_id FROM agent_task_queue WHERE id = $1`, taskID).Scan(&issueID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	var pid int
+	if err := tx.QueryRow(t.Context(), `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.New(tx).LockRunAdmission(t.Context(), db.LockRunAdmissionParams{IssueID: parseUUID(issueID), AgentID: parseUUID(agentID)}); err != nil {
+		t.Fatal(err)
+	}
+	drained := make(chan map[string]machineRunResponse, 1)
+	go func() {
+		defer close(drained)
+		drained <- f.runs(t, http.MethodPost)
+	}()
+	for f.fx.Count(t, `SELECT count(*) FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))`, pid) == 0 {
+		select {
+		case <-drained:
+			t.Fatal("the drain did not wait for the admission locks")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM issue WHERE id = $1 FOR UPDATE NOWAIT`, issueID); err != nil {
+		t.Errorf("the hand-over holds the issue while it waits for admission: %v", err)
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The workspace pause does not stop it: a person asked for the move.
+	f.want(t, "paused workspace", (<-drained)[taskID], drainMoving, f.backup)
 }
