@@ -472,6 +472,12 @@ test("the stamp step fails on an untracked release", { skip: workflowSkip }, () 
   assert.match(red.stderr, /release 0.17.0-fork is not X.Y.Z/);
 });
 
+// The image bakes the daemon release mirror only when it is told its source. Without this argument a
+// deploy silently serves no daemon builds and every machine stays on its old one.
+test("the workflow gives the server image its daemon release source", { skip: workflowSkip }, () => {
+  assert.match(readFileSync(WORKFLOW, "utf8"), /--build-arg "DAEMON_RELEASE_SOURCE=\$\{GITHUB_REPOSITORY\}"/);
+});
+
 // The deployed web image is built here, so a missing step leaves /changelog without the fork's changes.
 test("the workflow writes the fork changelog before it builds the web image", { skip: workflowSkip }, () => {
   const wf = readFileSync(WORKFLOW, "utf8");
