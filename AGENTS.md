@@ -32,6 +32,7 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - Frontend (web client; excludes the native desktop and mobile apps): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`, `pnpm check:ui-motion`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
 - Go backend: `make test` (or `cd server && go test ./internal/migrations ./cmd/migrate` for migrations)
+  - A direct `go test` of `./cmd/server` or `./internal/handler` without `DATABASE_URL` skips when the default local Postgres is unreachable and still prints `ok`, so it proves nothing.
 - Combined: `make check`; E2E: `pnpm exec playwright test`
 - Mobile: `pnpm --filter @multica/mobile typecheck && pnpm --filter @multica/mobile lint && pnpm --filter @multica/mobile test`
 
