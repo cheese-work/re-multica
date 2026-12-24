@@ -32,16 +32,11 @@ var toolSpoolHookCmd = &cobra.Command{
 		if dir == "" || decoder.Decode(&in) != nil {
 			return nil
 		}
-		status := "success"
-		if fields, ok := in.Response.(map[string]any); ok {
-			// Only Claude Code writes these Bash fields; a command's output cannot.
-			if path, ok := fields["persistedOutputPath"].(string); ok && in.ToolName == "Bash" {
+		status := toolStatus(in.ToolName, in.Response)
+		// Only Claude Code writes these Bash fields; a command's output cannot.
+		if fields, ok := in.Response.(map[string]any); ok && in.ToolName == "Bash" {
+			if path, ok := fields["persistedOutputPath"].(string); ok {
 				useSavedOutput(fields, path)
-			}
-			if fields["interrupted"] == true {
-				status = "interrupted"
-			} else if fields["isError"] == true || fields["is_error"] == true {
-				status = "error"
 			}
 		}
 		output, changed := tooloutput.Bound(dir, status, in.Response)
@@ -52,6 +47,28 @@ var toolSpoolHookCmd = &cobra.Command{
 			"hookEventName": "PostToolUse", "updatedToolOutput": output,
 		}})
 	},
+}
+
+// toolStatus names how the tool call ended. A command's exit code is unknown
+// unless the response carries it.
+func toolStatus(tool string, response any) string {
+	fields, _ := response.(map[string]any)
+	task, _ := fields["task"].(map[string]any)
+	if fields["interrupted"] == true {
+		return "interrupted"
+	}
+	for _, value := range []any{fields["exitCode"], fields["exit_code"], task["exitCode"]} {
+		if code, ok := value.(json.Number); ok {
+			return "exit code " + code.String()
+		}
+	}
+	if fields["isError"] == true || fields["is_error"] == true {
+		return "error"
+	}
+	if tool == "Bash" || tool == "TaskOutput" {
+		return "exit code unknown"
+	}
+	return "success"
 }
 
 // maxSavedOutputBytes bounds how much of Claude Code's saved output is spooled.

@@ -69,7 +69,7 @@ func TestToolSpoolHookReplacesLongOutput(t *testing.T) {
 	if got.Interrupted == nil || got.IsImage == nil {
 		t.Fatalf("the Bash output shape was not kept: %s", out)
 	}
-	if strings.Contains(out, token) || len(got.Stdout) > 3600 || !strings.Contains(got.Stdout, "Status: success") {
+	if strings.Contains(out, token) || len(got.Stdout) > 3600 || !strings.Contains(got.Stdout, "Status: exit code unknown") {
 		t.Fatalf("stdout = %q", got.Stdout)
 	}
 
@@ -116,5 +116,22 @@ func TestToolSpoolHookReadsPersistedBashOutput(t *testing.T) {
 	out := runToolSpoolHook(t, string(stdin))
 	if !strings.Contains(out, "the real end") || strings.Contains(out, "persistedOutput") || len(out) > 4000 {
 		t.Fatalf("hook answered %d bytes: %.200q", len(out), out)
+	}
+}
+
+func TestToolSpoolHookReportsExitStatus(t *testing.T) {
+	t.Setenv(tooloutput.DirEnv, filepath.Join(t.TempDir(), "tool-output"))
+	long := strings.Repeat("x", 20000)
+	for name, tc := range map[string]struct{ stdin, want string }{
+		"numeric code":    {`{"tool_name":"Bash","tool_response":{"stdout":"` + long + `","exitCode":1}}`, "Status: exit code 1."},
+		"no code":         {`{"tool_name":"Bash","tool_response":{"stdout":"` + long + `"}}`, "Status: exit code unknown."},
+		"interrupted":     {`{"tool_name":"Bash","tool_response":{"stdout":"` + long + `","interrupted":true}}`, "Status: interrupted."},
+		"background task": {`{"tool_name":"TaskOutput","tool_response":{"task":{"status":"failed","output":"` + long + `","exitCode":2}}}`, "Status: exit code 2."},
+		"running task":    {`{"tool_name":"TaskOutput","tool_response":{"task":{"status":"running","output":"` + long + `","exitCode":null}}}`, "Status: exit code unknown."},
+		"other tool":      {`{"tool_name":"WebFetch","tool_response":{"result":"` + long + `","code":200}}`, "Status: success."},
+	} {
+		if out := runToolSpoolHook(t, tc.stdin); !strings.Contains(out, tc.want) {
+			t.Errorf("%s: %.200q lacks %q", name, out, tc.want)
+		}
 	}
 }
