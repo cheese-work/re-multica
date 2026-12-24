@@ -20,13 +20,14 @@ const D1 = `sha256:${"1".repeat(64)}`;
 const D2 = `sha256:${"2".repeat(64)}`;
 const VER = "0.17.0-20261220-2335";
 
-const push = (over = {}) => ({
+const slot = (over = {}) => ({
   GITHUB_REPOSITORY: "acme/fork",
   TRUSTED_REPOSITORY: "acme/fork",
   GITHUB_REF: "refs/heads/main",
   GITHUB_REF_PROTECTED: "true",
-  GITHUB_EVENT_NAME: "push",
-  GITHUB_SHA: SHA,
+  GITHUB_EVENT_NAME: "schedule",
+  GITHUB_SHA: "f".repeat(40),
+  DISPATCH_SHA: SHA,
   GITHUB_ACTOR: "owner",
   GITHUB_TRIGGERING_ACTOR: "owner",
   GITHUB_RUN_ATTEMPT: "1",
@@ -34,7 +35,7 @@ const push = (over = {}) => ({
   ...over,
 });
 const dispatch = (over = {}) =>
-  push({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, DISPATCH_PIN: PIN, ALLOWED_ACTORS: "owner, ops", ...over });
+  slot({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, DISPATCH_PIN: PIN, ALLOWED_ACTORS: "owner, ops", ...over });
 
 const goodHost = {
   RUNNER_NAME: "builder-07",
@@ -59,8 +60,9 @@ const tuple = (over = {}) => ({
   ...over,
 });
 
-test("valid main push qualifies the pushed commit into this repository's packages", () => {
-  assert.deepEqual(gate(push()), { sha: SHA, backend: "fork-backend", web: "fork-web" });
+test("a deployment slot qualifies the commit it chose into this repository's packages", () => {
+  assert.equal(gate(slot({ GITHUB_EVENT_NAME: "workflow_run", GITHUB_ACTOR: "agent" })).sha, SHA);
+  assert.deepEqual(gate(slot()), { sha: SHA, backend: "fork-backend", web: "fork-web" });
 });
 
 test("valid manual run from main qualifies only the configured pin", () => {
@@ -68,17 +70,18 @@ test("valid manual run from main qualifies only the configured pin", () => {
 });
 
 for (const [name, env, msg] of [
-  ["unconfigured repository is off", push({ TRUSTED_REPOSITORY: "" }), /qualification is off/],
-  ["fork repository", push({ GITHUB_REPOSITORY: "evil/fork" }), /untrusted repository/],
-  ["branch ref", push({ GITHUB_REF: "refs/heads/feature" }), /untrusted ref/],
-  ["tag ref", push({ GITHUB_REF: "refs/tags/v1.0.0" }), /untrusted ref/],
-  ["pull request event", push({ GITHUB_EVENT_NAME: "pull_request" }), /untrusted event/],
-  ["pull_request_target event", push({ GITHUB_EVENT_NAME: "pull_request_target" }), /untrusted event/],
-  ["missing runner label", push({ RUNNER_LABEL: "" }), /host-specific runner label/],
-  ["generic runner label", push({ RUNNER_LABEL: "self-hosted" }), /host-specific runner label/],
-  ["label with spaces", push({ RUNNER_LABEL: "a b" }), /host-specific runner label/],
-  ["short push SHA", push({ GITHUB_SHA: "eeadfcbe" }), /not a full lowercase commit SHA/],
-  ["repository named like the release images", push({ GITHUB_REPOSITORY: "acme/multica", TRUSTED_REPOSITORY: "acme/multica" }), /overwrite a release image/],
+  ["unconfigured repository is off", slot({ TRUSTED_REPOSITORY: "" }), /qualification is off/],
+  ["fork repository", slot({ GITHUB_REPOSITORY: "evil/fork" }), /untrusted repository/],
+  ["branch ref", slot({ GITHUB_REF: "refs/heads/feature" }), /untrusted ref/],
+  ["tag ref", slot({ GITHUB_REF: "refs/tags/v1.0.0" }), /untrusted ref/],
+  ["push event", slot({ GITHUB_EVENT_NAME: "push" }), /untrusted event/],
+  ["pull request event", slot({ GITHUB_EVENT_NAME: "pull_request" }), /untrusted event/],
+  ["pull_request_target event", slot({ GITHUB_EVENT_NAME: "pull_request_target" }), /untrusted event/],
+  ["missing runner label", slot({ RUNNER_LABEL: "" }), /host-specific runner label/],
+  ["generic runner label", slot({ RUNNER_LABEL: "self-hosted" }), /host-specific runner label/],
+  ["label with spaces", slot({ RUNNER_LABEL: "a b" }), /host-specific runner label/],
+  ["short slot SHA", slot({ DISPATCH_SHA: "eeadfcbe" }), /not a full lowercase commit SHA/],
+  ["repository named like the release images", slot({ GITHUB_REPOSITORY: "acme/multica", TRUSTED_REPOSITORY: "acme/multica" }), /overwrite a release image/],
   ["manual run of an arbitrary commit", dispatch({ DISPATCH_SHA: "b".repeat(40) }), /only qualify the configured pin/],
   ["manual run of a branch name", dispatch({ DISPATCH_SHA: "main" }), /only qualify the configured pin/],
   ["manual run without a pin", dispatch({ DISPATCH_PIN: "" }), /manual runs are off/],
@@ -86,14 +89,14 @@ for (const [name, env, msg] of [
   ["manual run from a branch", dispatch({ GITHUB_REF: "refs/heads/other" }), /untrusted ref/],
   ["manual run by another actor", dispatch({ GITHUB_ACTOR: "bot" }), /may not start or rerun a manual run/],
   ["manual run with no allowed actors", dispatch({ ALLOWED_ACTORS: "" }), /may not start or rerun a manual run/],
-  ["unprotected main", push({ GITHUB_REF_PROTECTED: "false" }), /main is not protected/],
-  ["main without protection data", push({ GITHUB_REF_PROTECTED: undefined }), /main is not protected/],
+  ["unprotected main", slot({ GITHUB_REF_PROTECTED: "false" }), /main is not protected/],
+  ["main without protection data", slot({ GITHUB_REF_PROTECTED: undefined }), /main is not protected/],
   ["manual rerun by an unlisted initiator", dispatch({ GITHUB_TRIGGERING_ACTOR: "intruder" }), /actor intruder may not start or rerun/],
-  ["push rerun by an unlisted initiator", push({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" }), /actor intruder may not rerun/],
-  ["unlisted push actor rerunning their own run", push({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" }), /actor owner may not rerun/],
-  ["unlisted push actor on a later attempt", push({ GITHUB_RUN_ATTEMPT: "7", ALLOWED_ACTORS: "" }), /actor owner may not rerun/],
-  ["missing run attempt", push({ GITHUB_RUN_ATTEMPT: undefined }), /run attempt/],
-  ["malformed run attempt", push({ GITHUB_RUN_ATTEMPT: "0" }), /run attempt/],
+  ["slot rerun by an unlisted initiator", slot({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" }), /actor intruder may not rerun/],
+  ["unlisted slot actor rerunning their own run", slot({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" }), /actor owner may not rerun/],
+  ["unlisted slot actor on a later attempt", slot({ GITHUB_RUN_ATTEMPT: "7", ALLOWED_ACTORS: "" }), /actor owner may not rerun/],
+  ["missing run attempt", slot({ GITHUB_RUN_ATTEMPT: undefined }), /run attempt/],
+  ["malformed run attempt", slot({ GITHUB_RUN_ATTEMPT: "0" }), /run attempt/],
 ]) {
   test(`gate refuses: ${name}`, () => assert.throws(() => gate(env), msg));
 }
@@ -104,9 +107,9 @@ test("host accepts a listed self-hosted Linux amd64 runner, by exact name or pre
 });
 
 test("push rerun by a listed actor and a manual rerun by a listed initiator still qualify", () => {
-  assert.equal(gate(push({ GITHUB_TRIGGERING_ACTOR: "ops", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" })).sha, SHA);
-  assert.equal(gate(push({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" })).sha, SHA);
-  assert.equal(gate(push({ ALLOWED_ACTORS: "" })).sha, SHA, "a first push attempt needs no listed actor");
+  assert.equal(gate(slot({ GITHUB_TRIGGERING_ACTOR: "ops", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" })).sha, SHA);
+  assert.equal(gate(slot({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" })).sha, SHA);
+  assert.equal(gate(slot({ ALLOWED_ACTORS: "" })).sha, SHA, "a first push attempt needs no listed actor");
   assert.equal(gate(dispatch({ GITHUB_TRIGGERING_ACTOR: "ops" })).sha, PIN);
 });
 
@@ -353,13 +356,13 @@ test("gate command fails closed with workflow errors and writes no output", () =
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-"));
   const out = join(dir, "out");
   writeFileSync(out, "");
-  const env = childEnv({ ...push({ GITHUB_REF: "refs/pull/1/merge" }), GITHUB_OUTPUT: out });
+  const env = childEnv({ ...slot({ GITHUB_REF: "refs/pull/1/merge" }), GITHUB_OUTPUT: out });
   const red = spawnSync(process.execPath, [SCRIPT, "gate"], { env, encoding: "utf8" });
   assert.equal(red.status, 1);
   assert.match(red.stderr, /::error::untrusted ref/);
   assert.equal(readFileSync(out, "utf8"), "");
 
-  execFileSync(process.execPath, [SCRIPT, "gate"], { env: childEnv({ ...push(), GITHUB_OUTPUT: out }) });
+  execFileSync(process.execPath, [SCRIPT, "gate"], { env: childEnv({ ...slot(), GITHUB_OUTPUT: out }) });
   assert.equal(readFileSync(out, "utf8"), `sha=${SHA}\nbackend=fork-backend\nweb=fork-web\n`);
 });
 
@@ -380,13 +383,13 @@ for (const [mode, flags] of [["by default", []], ["with --preserve-symlinks-main
 
 test("subprocess fixtures ignore the runner's own GitHub and qualification variables", () => {
   const hostile = { PATH: process.env.PATH, GITHUB_TRIGGERING_ACTOR: "re-run-bot[bot]", GITHUB_REF_PROTECTED: "false", ALLOWED_RUNNERS: "x", CLI_PATH: "/nope" };
-  const env = childEnv(push(), hostile);
+  const env = childEnv(slot(), hostile);
   assert.equal(env.GITHUB_TRIGGERING_ACTOR, "owner");
   assert.equal(env.GITHUB_REF_PROTECTED, "true");
   assert.equal(env.ALLOWED_RUNNERS, undefined);
   assert.equal(env.CLI_PATH, undefined);
   assert.equal(run(["gate"], env).status, 0);
-  assert.match(run(["gate"], childEnv(push({ GITHUB_TRIGGERING_ACTOR: "intruder" }), hostile)).stderr, /actor intruder may not rerun/);
+  assert.match(run(["gate"], childEnv(slot({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2" }), hostile)).stderr, /actor intruder may not rerun/);
 });
 
 const repoFile = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url));
@@ -591,19 +594,12 @@ function concurrency(github, inputs = {}) {
   return { group, cancel: cancel === "true" };
 }
 
-test("only a first-attempt main push can cancel or displace a main build", { skip: workflowSkip }, () => {
-  const pushed = concurrency({ event_name: "push", run_attempt: "1", sha: SHA });
-  assert.deepEqual(pushed, { group: "cd-qualification-main", cancel: true });
-  for (const [name, github, inputs] of [
-    ["a rerun of a push", { event_name: "push", run_attempt: "2", sha: SHA }],
-    ["a pinned manual run", { event_name: "workflow_dispatch", run_attempt: "1", sha: PIN }, { sha: SHA }],
-    ["an unpinned manual run", { event_name: "workflow_dispatch", run_attempt: "1", sha: PIN }, { sha: "main" }],
-    ["a rerun of a manual run", { event_name: "workflow_dispatch", run_attempt: "3", sha: PIN }, { sha: "main" }],
-  ]) {
-    const other = concurrency(github, inputs);
-    assert.equal(other.cancel, false, name);
-    assert.notEqual(other.group, pushed.group, name);
-  }
+test("nothing builds on a push, and no build cancels another commit's", { skip: workflowSkip }, () => {
+  assert.doesNotMatch(readFileSync(WORKFLOW, "utf8"), /^ {2}push:/m);
+  const planned = concurrency({ event_name: "schedule" }, { sha: SHA });
+  assert.equal(planned.cancel, false);
+  assert.notEqual(planned.group, concurrency({ event_name: "schedule" }, { sha: PIN }).group);
+  assert.notEqual(planned.group, concurrency({ event_name: "workflow_dispatch" }, { sha: SHA }).group, "a refused manual run cannot displace a slot's build");
 });
 
 test("a cold cache can be seeded without any settings change, and a variable tightens the limit", { skip: workflowSkip }, () => {

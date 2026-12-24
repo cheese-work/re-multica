@@ -1,15 +1,23 @@
 name: CD deploy to E5
 
-# Deploys a commit that cd-qualification.yml already built, by its pinned image digests, on a
-# listed self-hosted deploy runner. Never builds. Off until repository variables are set:
+# Deploys a commit of main by the pinned image digests of its cd-qualification.yml build, on a listed
+# self-hosted deploy runner. Slots start at 06:17, 14:17 and 22:17 ICT. Each takes the newest commit
+# that had green CI by then, once: it stops when E5 runs that commit or no image would change, else
+# builds it once and deploys it. Slots are off until CD_SCHEDULE is `on`, and need
+# the variables of cd-qualification.yml. All runs are off until repository variables are set:
 # CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (whose merges deploy on schedule),
 # CD_DEPLOY_ACTORS (who else may start or rerun runs), CD_DEPLOY_RUNNER_LABEL, CD_DEPLOY_RUNNERS
 # (runner names, `prefix*` allowed) and CD_DEPLOY_HOST_CONFIG (path of the host's private config).
 # The e5-production environment should allow only refs/heads/main.
 on:
+  # GitHub starts timers hours late here, but a finished CI run starts this at once. Whichever comes
+  # first after a slot begins serves it; the others end in the authorize job. A CI run may belong to
+  # any pull request, so only its timing is used. This file and its scripts always come from main.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   schedule:
-    # 00:17 and 12:17 ICT, off the hour.
-    - cron: "17 5,17 * * *"
+    - cron: "47 * * * *"
   workflow_dispatch:
     inputs:
       sha:
@@ -31,8 +39,9 @@ permissions:
   packages: read
   pull-requests: read
 
+# A newer waiting run replaces an older one in its group, so only the interchangeable slot runs share one.
 concurrency:
-  group: cd-deploy-e5
+  group: cd-deploy-${{ github.event_name != 'workflow_dispatch' && github.run_attempt == 1 && 'slot' || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -40,10 +49,11 @@ env:
   DEPLOY_OWNERS: ${{ vars.CD_DEPLOY_OWNERS }}
   DEPLOY_ACTORS: ${{ vars.CD_DEPLOY_ACTORS }}
   DISPATCH_SHA: ${{ inputs.sha }}
+  SCHEDULE: ${{ vars.CD_SCHEDULE }}
 
 jobs:
   authorize:
-    if: ${{ vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' }}
+    if: ${{ vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -63,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Owner approval needed
-        if: ${{ steps.gate.outputs.deploy != 'true' }}
+        if: ${{ steps.gate.outputs.notice != '' }}
         env:
           NOTICE: ${{ steps.gate.outputs.notice }}
         run: |
@@ -77,15 +87,61 @@ jobs:
           CANDIDATE_SHA: ${{ steps.gate.outputs.sha }}
         run: node scripts/cd-deploy.mjs find
 
-  deploy:
+  # Reads E5 before anything is built. Fails when deployments are suspended, so no build is wasted.
+  plan:
     needs: authorize
-    if: ${{ needs.authorize.outputs.deploy == 'true' }}
+    if: ${{ needs.authorize.outputs.deploy == 'true' && github.event_name != 'workflow_dispatch' }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    timeout-minutes: 5
+    outputs:
+      state: ${{ steps.plan.outputs.state }}
+    env:
+      CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Recheck the trigger on every attempt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/cd-deploy.mjs authorize
+      - name: Check the runner identity
+        env:
+          ALLOWED_RUNNERS: ${{ vars.CD_DEPLOY_RUNNERS }}
+        run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
+      - name: Compare the candidate with what E5 runs
+        id: plan
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+        run: node scripts/cd-deploy.mjs plan
+
+  build:
+    needs: [authorize, plan]
+    if: ${{ needs.plan.outputs.state == 'planned' && needs.authorize.outputs.run == '' }}
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    uses: ./.github/workflows/cd-qualification.yml
+    with:
+      sha: ${{ needs.authorize.outputs.sha }}
+
+  deploy:
+    needs: [authorize, plan, build]
+    if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment: e5-production
+    concurrency:
+      group: cd-deploy-e5
+      cancel-in-progress: false
     timeout-minutes: 30
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
-      QUALIFY_RUN: ${{ needs.authorize.outputs.run }}
+      QUALIFY_RUN: ${{ needs.authorize.outputs.run || github.run_id }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -133,9 +189,12 @@ jobs:
   # very end, where no step can see it. Also reads E5 back after a failed or rolled back cutover.
   verify:
     needs: [authorize, deploy]
-    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && !inputs.dry_run }}
+    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment: e5-production
+    concurrency:
+      group: cd-deploy-e5
+      cancel-in-progress: false
     timeout-minutes: 15
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
