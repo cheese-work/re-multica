@@ -46,3 +46,12 @@ test("the rehearsal runs only for CD changes, on a hosted runner, with read-only
   assert.match(wf, /runs-on: ubuntu-24\.04/);
   for (const path of ["scripts/cd-deploy.mjs", "scripts/cd-rehearse.mjs", ".github/workflows/cd-rehearsal.yml"]) assert.ok(wf.includes(`- ${path}\n`), path);
 });
+
+test("the hold proxy takes no live port, and holding never makes it call itself", () => {
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+  const compose = read("deploy/cd/proxy/docker-compose.yml");
+  assert.deepEqual([...compose.matchAll(/- "(\S+)"/g)].map((m) => m[1]), ["127.0.0.1:${PROXY_API_PORT:-18180}:8180", "127.0.0.1:${PROXY_WEB_PORT:-13100}:3100"]);
+  assert.match(compose, /image: \S+@sha256:[0-9a-f]{64}$/m);
+  const sites = [...read("deploy/cd/proxy/Caddyfile").matchAll(/^http:\/\/:(\d+) \{\n\timport held \w+ (\d+)$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(sites, [["8180", "8080"], ["3100", "3000"]]);
+});

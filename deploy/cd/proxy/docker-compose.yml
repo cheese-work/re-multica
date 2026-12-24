@@ -1,0 +1,23 @@
+# Optional hold proxy. Nothing in this repository starts it, and it takes no live port by default.
+# It is a project of its own so that no deployment recreates it. See README.md.
+name: multica-proxy
+
+services:
+  proxy:
+    # caddy:2.11.9-alpine
+    image: docker.io/library/caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports:
+      - "127.0.0.1:${PROXY_API_PORT:-18180}:8180"
+      - "127.0.0.1:${PROXY_WEB_PORT:-13100}:3100"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # A directory, not files: a file replaced by rename would stay stale inside the container.
+      - ${PROXY_STATE_DIR:?set PROXY_STATE_DIR to an absolute directory}:/state:ro
+    networks:
+      - stack
+    restart: unless-stopped
+
+networks:
+  stack:
+    external: true
+    name: ${PROXY_NETWORK:-multica_default}

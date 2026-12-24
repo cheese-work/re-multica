@@ -4,7 +4,7 @@
 // requests fail during a cutover. Run by .github/workflows/cd-rehearsal.yml. Never run it on a host
 // that serves anyone: it kills processes and recreates containers.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,8 @@ const TO = {
 };
 const API = "http://127.0.0.1:18080";
 const WEB = "http://127.0.0.1:13000";
+const PROXY_API = "http://127.0.0.1:18180";
+const PROXY_WEB = "http://127.0.0.1:13100";
 const CONTAINERS = ["rehearsal_backend_1", "rehearsal_frontend_1"];
 const TRACKING_ID = "cd-rehearsal";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -126,8 +128,28 @@ async function main() {
   await endJob();
   assert((await deploy({ sha: FROM.sha, verify: true })) === "verified", "the repaired containers died with the job");
 
+  console.log("== the proxy holds a request until it is released");
+  const state = join(dir, "proxy");
+  mkdirSync(state);
+  const send = (name, to) => (writeFileSync(join(state, `${name}.tmp`), `${to}\n`), renameSync(join(state, `${name}.tmp`), join(state, name)));
+  send("api", "backend");
+  send("web", "frontend");
+  sh("podman-compose", ["-f", join(root, "deploy/cd/proxy/docker-compose.yml"), "up", "-d"], { ...env, PROXY_STATE_DIR: state, PROXY_NETWORK: "rehearsal_default" });
+  await until("the proxy", async () => (await answers(`${PROXY_API}/readyz`)) && (await answers(`${PROXY_WEB}/api/config`)), 30);
+  send("api", "127.0.0.1");
+  const asked = Date.now();
+  const held = fetch(`${PROXY_API}/api/cd-rehearsal`, { method: "POST", body: "held" }).then((r) => ({ status: r.status, ms: Date.now() - asked }));
+  await sleep(3000);
+  send("api", "backend");
+  const answer = await held;
+  assert(answer.status < 500 && answer.ms >= 3000, `the proxy did not hold the request: ${JSON.stringify(answer)}`);
+
+  // Both paths, same cutover. Nothing holds the proxy here, so it can still lose a request that
+  // arrives while a container shuts down.
   console.log("== cutover under load");
-  const stop = load([["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`], ["Web to API", `${WEB}/api/config`]]);
+  const stop = load([
+    ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`], ["Web to API", `${WEB}/api/config`],
+    ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`]]);
   await sleep(3000);
   const outcome = await deploy(TO).catch((err) => err.message);
   const measured = await stop();

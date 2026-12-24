@@ -1,0 +1,41 @@
+# Holds requests while the backend or web container is replaced. See README.md.
+{
+	admin off
+	auto_https off
+	# Errors only, without URLs or headers: search terms and tokens travel in both.
+	log default {
+		level ERROR
+		format filter {
+			request>uri delete
+			request>headers delete
+		}
+	}
+	# The published ports are loopback only, so whatever connects is the host's own ingress.
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+# {args[0]}: file under /state naming the container to send requests to, read again on every try.
+# {args[1]}: port in that container.
+(held) {
+	reverse_proxy {file./state/{args[0]}}:{args[1]} {
+		# Clients give up after 30 s.
+		lb_try_duration 25s
+		lb_try_interval 100ms
+		transport http {
+			dial_timeout 2s
+			# A reused connection can close under a POST, which must not be sent twice.
+			keepalive off
+		}
+	}
+}
+
+# Not the upstream ports: holding points at 127.0.0.1, which must refuse them.
+http://:8180 {
+	import held api 8080
+}
+
+http://:3100 {
+	import held web 3000
+}

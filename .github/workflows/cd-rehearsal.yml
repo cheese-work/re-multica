@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/cd-deploy.yml
       - .github/workflows/cd-rehearsal.yml
+      - deploy/cd/proxy/**
       - scripts/cd-deploy.mjs
       - scripts/cd-rehearse.mjs
 
@@ -48,7 +49,7 @@ jobs:
         if: ${{ failure() }}
         run: |
           podman ps -a
-          for c in rehearsal_postgres_1 rehearsal_backend_1 rehearsal_frontend_1; do
+          for c in rehearsal_postgres_1 rehearsal_backend_1 rehearsal_frontend_1 multica-proxy_proxy_1; do
             echo "== $c"
             podman logs --tail 60 "$c" 2>&1 || true
           done
