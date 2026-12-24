@@ -18,6 +18,7 @@
 package ghsnapshot
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -269,6 +270,10 @@ func grantsRead(permissions map[string]string, permission string) bool {
 // restGet authenticates against a fixed API path. Response bodies and tokens
 // never appear in errors; permission failures must not pause an installation.
 func (c *Client) restGet(ctx context.Context, installationID int64, path string) (json.RawMessage, error) {
+	return c.restDo(ctx, installationID, http.MethodGet, path, nil)
+}
+
+func (c *Client) restDo(ctx context.Context, installationID int64, method, path string, payload []byte) (json.RawMessage, error) {
 	endpoint := strings.TrimRight(c.apiBase, "/") + path
 	token, canRetry := c.cachedToken(installationID)
 	var resp *http.Response
@@ -280,7 +285,7 @@ func (c *Client) restGet(ctx context.Context, installationID int64, path string)
 				return nil, err
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 		if err != nil {
 			return nil, err
 		}
@@ -318,13 +323,39 @@ func (c *Client) restGet(ctx context.Context, installationID int64, path string)
 	if isRateLimited(resp, body) {
 		return nil, rateLimitFromResponse(resp, c.now())
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && (method == http.MethodGet || resp.StatusCode != http.StatusCreated) {
 		return nil, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
 	}
 	if len(body) > maxBody {
 		return nil, errors.New("github REST: response exceeds size limit")
 	}
 	return body, nil
+}
+
+// ErrStatusesNotWritable means no commit status was sent because statuses:write is not granted.
+var ErrStatusesNotWritable = errors.New("github: installation lacks statuses:write")
+
+// GetJSON decodes a fixed REST API path read with the installation token.
+func (c *Client) GetJSON(ctx context.Context, installationID int64, path string, v any) error {
+	body, err := c.restGet(ctx, installationID, path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
+}
+
+// PostCommitStatus sets one commit status at path, only with a statuses:write grant.
+func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, path, state, statusContext, description string) error {
+	grant, err := c.installationGrant(ctx, installationID)
+	if err != nil {
+		return err
+	}
+	if granted := grant.permissions["statuses"]; granted != "write" && granted != "admin" {
+		return ErrStatusesNotWritable
+	}
+	body, _ := json.Marshal(map[string]string{"state": state, "context": statusContext, "description": description})
+	_, err = c.restDo(ctx, installationID, http.MethodPost, path, body)
+	return err
 }
 
 func isRateLimited(resp *http.Response, body []byte) bool {

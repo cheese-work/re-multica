@@ -26,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -1793,6 +1794,14 @@ func (h *Handler) handlePullRequestEvent(ctx context.Context, body []byte) {
 	linkPolicy := h.resolvePRLinkPolicy(ctx, insts, &p)
 	for _, inst := range insts {
 		h.mirrorPullRequestForWorkspace(ctx, inst.WorkspaceID, inst.InstallationID, &p, linkPolicy)
+	}
+	if featureflags.AgentReviewStatusEnabled(ctx, h.FeatureFlags) && slices.Contains([]string{"synchronize", "labeled", "unlabeled", "reopened", "edited"}, p.Action) {
+		for _, inst := range insts {
+			if pr, err := h.Queries.GetGitHubPullRequest(ctx, db.GetGitHubPullRequestParams{WorkspaceID: inst.WorkspaceID,
+				RepoOwner: p.Repository.Owner.Login, RepoName: p.Repository.Name, PrNumber: p.PullRequest.Number}); err == nil {
+				h.evaluateAgentReview(ctx, pr, p.PullRequest.Head.SHA)
+			}
+		}
 	}
 	// The PR row(s) now carry the new head; ask the API pipeline for the
 	// authoritative CI + mergeability snapshot for that head, gated on the PR
