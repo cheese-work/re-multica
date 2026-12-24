@@ -1816,6 +1816,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
 		err = s.WithAcceptedCommentWrite(ctx, issue, agent, *acceptedComment, attr.UserID, attr.AccountableUserID, func(q *db.Queries, head pgtype.Text) error {
+			admit.HeadSHA = head.String // the head this write stamps
 			if ok, err := admitInsert(ctx, q, admit, &declined); !ok {
 				return err
 			}
@@ -6090,7 +6091,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	var retried *db.AgentTaskQueue
 	var chatSupplements ChatSupplementSettlement
 	var retryDeclined error // a run cap Blocked move, published after commit
-	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
+	if err := s.runInTxHandle(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
 		if err := lockChatSessionForTaskWrite(ctx, qtx, taskID); err != nil {
 			return err
 		}
@@ -6266,13 +6267,15 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// 'running' — so both a Triage issue and an unreadable status skip the
 		// retry instead of returning, exactly as the ErrNoRows case below does.
 		if createRetry {
-			gerr := guardIssueNotInTriage(ctx, qtx, t.IssueID, OriginDerived)
-			if gerr == nil {
-				if _, gerr = admitIssueRun(ctx, qtx, admitRequest{IssueID: t.IssueID, AgentID: t.AgentID}); gerr != nil {
-					retryDeclined = gerr
+			gerr := inSavepoint(ctx, tx, qtx, func(q *db.Queries) error {
+				if err := guardIssueNotInTriage(ctx, q, t.IssueID, OriginDerived); err != nil {
+					return err
 				}
-			}
+				_, err := admitIssueRun(ctx, q, admitRequest{IssueID: t.IssueID, AgentID: t.AgentID})
+				return err
+			})
 			if gerr != nil {
+				retryDeclined = gerr
 				slog.Info("fail task auto-retry skipped: issue does not run",
 					"task_id", util.UUIDToString(taskID),
 					"issue_id", util.UUIDToString(t.IssueID),
@@ -6887,10 +6890,16 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		if _, declined := AdmissionReason(err); !declined {
 			return nil, err
 		}
+		// A sweeper may have retained chat guidance for this retry.
+		settlement, serr := s.settleRetainedSupplementsWithoutRetryTx(ctx, qtx, parent)
+		if serr != nil {
+			return nil, fmt.Errorf("task auto-retry: settle retained supplements: %w", serr)
+		}
 		// Commit so a run cap's Blocked move is kept.
 		if cerr := tx.Commit(ctx); cerr != nil {
 			return nil, fmt.Errorf("task auto-retry: commit admission: %w", cerr)
 		}
+		s.PublishChatSupplementSettlement(ctx, settlement)
 		s.publishAdmission(ctx, err)
 		return nil, nil
 	}
@@ -8324,15 +8333,20 @@ func (s *TaskService) dispatchDelegatedFailureRecoveryComment(ctx context.Contex
 // (e.g. some tests construct TaskService directly), fn runs against the
 // regular Queries handle without transactional guarantees.
 func (s *TaskService) runInTx(ctx context.Context, fn func(*db.Queries) error) error {
+	return s.runInTxHandle(ctx, func(_ pgx.Tx, q *db.Queries) error { return fn(q) })
+}
+
+// runInTxHandle is runInTx for a caller that needs savepoints.
+func (s *TaskService) runInTxHandle(ctx context.Context, fn func(pgx.Tx, *db.Queries) error) error {
 	if s.TxStarter == nil {
-		return fn(s.Queries)
+		return fn(nil, s.Queries)
 	}
 	tx, err := s.TxStarter.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := fn(s.Queries.WithTx(tx)); err != nil {
+	if err := fn(tx, s.Queries.WithTx(tx)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

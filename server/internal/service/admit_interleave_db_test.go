@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 )
@@ -55,17 +56,17 @@ func (f admitFixture) raceOpenInsert(t *testing.T, issueID, agentID string, hold
 		}()
 		return done
 	}
+	gatePID := gate.Conn().PgConn().PID()
 	waitFor := func(waiters int, done <-chan struct{}) (finished bool) {
 		for {
 			select {
 			case <-done:
 				return true
 			case <-ctx.Done():
-				t.Fatalf("no %d advisory lock waiters: %v", waiters, ctx.Err())
+				t.Fatalf("no %d runs queued behind the gate: %v", waiters, ctx.Err())
 			case <-time.After(10 * time.Millisecond):
 			}
-			if f.count(t, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-				AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) >= waiters {
+			if f.queuedBehind(t, gatePID) >= waiters {
 				return false
 			}
 		}
@@ -74,6 +75,53 @@ func (f admitFixture) raceOpenInsert(t *testing.T, issueID, agentID string, hold
 		t.Fatal("holder finished without reaching its insert")
 	}
 	waitFor(2, start(contender))
+}
+
+// queuedBehind counts the backends waiting for a lock of pid's, directly or
+// through each other. The test database is shared, so a count of every lock
+// waiter would include other packages' tests.
+func (f admitFixture) queuedBehind(t *testing.T, pid uint32) int {
+	t.Helper()
+	return f.count(t, `WITH RECURSIVE w(pid) AS (
+		SELECT $1::int
+		UNION SELECT a.pid FROM pg_stat_activity a, w WHERE w.pid = ANY(pg_blocking_pids(a.pid))
+	) SELECT count(*) - 1 FROM w`, int(pid))
+}
+
+func TestRaceBarrierIgnoresUnrelatedLockWaiters(t *testing.T) {
+	f := newAdmitFixture(t, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	var conns [3]*pgxpool.Conn // gate, another test's holder, its waiter
+	for i := range conns {
+		c, err := f.pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns[i] = c
+	}
+	gate, holder, waiter := conns[0], conns[1], conns[2]
+	key := "rc329_unrelated_" + f.agentID
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, key); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		waiter.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, key)
+	}()
+	defer func() {
+		cancel()
+		<-done
+		for _, c := range conns { // closing drops the session locks
+			c.Hijack().Close(context.Background())
+		}
+	}()
+	for f.queuedBehind(t, holder.Conn().PgConn().PID()) != 1 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := f.queuedBehind(t, gate.Conn().PgConn().PID()); n != 0 {
+		t.Fatalf("runs queued behind an idle gate = %d, want 0", n)
+	}
 }
 
 // P1-5 (second review): the cap check of a workflow handoff must hold its lock

@@ -123,6 +123,14 @@ type admitRequest struct {
 // the issue to Blocked in the same transaction. It returns the run's input
 // fingerprint for the task context. A read error refuses, as at the Triage door.
 func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string, error) {
+	if !req.IssueID.Valid {
+		// A chat, doc or quick-create retry has no issue: only the pause applies.
+		agent, err := q.GetAgent(ctx, req.AgentID)
+		if err != nil {
+			return "", fmt.Errorf("run admission: %w", err)
+		}
+		return "", admitWorkspaceRun(ctx, q, agent.WorkspaceID)
+	}
 	params := db.GetRunAdmissionFactsParams{IssueID: req.IssueID, AgentID: req.AgentID, HeadSha: req.HeadSHA, Instruction: req.Instruction}
 	row, err := q.GetRunAdmissionFacts(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
@@ -150,7 +158,7 @@ func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string
 	obsmetrics.RunAdmissionDeclined.WithLabelValues(string(reason)).Inc()
 	slog.Info("run not admitted", "issue_id", util.UUIDToString(req.IssueID), "agent_id", util.UUIDToString(req.AgentID), "reason", reason)
 	declined := &RunNotAdmittedError{Reason: reason}
-	if reason == dispatch.ReasonRunCap && row.StatusCategory != issuestatus.CategoryDone && row.StatusCategory != issuestatus.CategoryClosed {
+	if reason == dispatch.ReasonRunCap {
 		if err := blockOnRunCap(ctx, q, req.IssueID, declined); err != nil {
 			return "", err
 		}
@@ -187,11 +195,22 @@ func admitWith(ctx context.Context, req admitRequest, declined *error) admitFunc
 	return func(q *db.Queries) (bool, error) { return admitInsert(ctx, q, req, declined) }
 }
 
-// blockOnRunCap moves the issue to Blocked and records why, as a typed
+// blockOnRunCap moves an open issue to Blocked and records why, as a typed
 // status_changed activity.
 func blockOnRunCap(ctx context.Context, q *db.Queries, issueID pgtype.UUID, declined *RunNotAdmittedError) error {
 	issue, err := q.GetIssue(ctx, issueID)
-	if err != nil || issue.Status == issuestatus.Blocked {
+	if err != nil {
+		return err
+	}
+	// Lock, then read again: a close committed while waiting must stand.
+	if _, err = q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID}); err != nil {
+		return err
+	}
+	if issue, err = q.GetIssue(ctx, issueID); err != nil {
+		return err
+	}
+	category, err := issuestatus.CategoryWithError(ctx, q, issue.WorkspaceID, issue.Status)
+	if err != nil || issue.Status == issuestatus.Blocked || category == issuestatus.CategoryDone || category == issuestatus.CategoryClosed {
 		return err
 	}
 	updated, err := q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: issue.ID, Status: issuestatus.Blocked, WorkspaceID: issue.WorkspaceID})
@@ -205,6 +224,28 @@ func blockOnRunCap(ctx context.Context, q *db.Queries, issueID pgtype.UUID, decl
 	}
 	declined.Blocked, declined.BlockedFromStatus = &updated, issue.Status
 	return nil
+}
+
+// inSavepoint runs fn under a savepoint of tx, so a failed statement in it
+// cannot abort tx. A decline keeps fn's writes; any other error undoes them.
+// tx is nil for a service without a transaction starter.
+func inSavepoint(ctx context.Context, tx pgx.Tx, q *db.Queries, fn func(*db.Queries) error) error {
+	if tx == nil {
+		return fn(q)
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer sp.Rollback(ctx)
+	ferr := fn(q.WithTx(sp))
+	if _, declined := AdmissionReason(ferr); ferr != nil && !declined {
+		return ferr
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return err
+	}
+	return ferr
 }
 
 // publishAdmission publishes a run-cap status change after its transaction
