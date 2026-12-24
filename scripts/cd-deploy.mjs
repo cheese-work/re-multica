@@ -149,6 +149,8 @@ export async function cutover(o, deps = {}) {
   if (migrations.length && !cfg.BACKUP) fail(["the candidate adds migrations; the host config needs a BACKUP command"]);
   if (o.dryRun) return "planned";
 
+  // Pull before arming: a registry failure must neither suspend deployments nor start an outage.
+  for (const image of [target.backend, target.web]) exec(podman, ["pull", image]);
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
   const override = join(cfg.STATE_DIR, "images.yml");
