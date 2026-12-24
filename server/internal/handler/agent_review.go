@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/multica-ai/multica/server/internal/agentreview"
@@ -20,6 +21,7 @@ import (
 )
 
 var agentReviewSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var agentReviewNoWrite sync.Once // the missing statuses:write is logged once per process
 
 // RecordAgentReviewPass (POST /api/issues/{id}/pull-requests/{prId}/agent-review-pass) stores an
 // active run's PASS for a PR linked to its issue; the reviewer lab comes from the run's runtime.
@@ -119,7 +121,7 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 	path := fmt.Sprintf("/repos/%s/%s/statuses/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), head)
 	switch err = client.PostCommitStatus(ctx, pr.InstallationID, path, d.State, agentreview.Context, desc); {
 	case errors.Is(err, ghsnapshot.ErrStatusesNotWritable):
-		slog.Debug("agent-review: GitHub App lacks statuses:write; posting no status")
+		agentReviewNoWrite.Do(func() { slog.Warn("agent-review: GitHub App lacks statuses:write; posting no status") })
 	case err != nil:
 		slog.Warn("agent-review: post status failed", "pr_id", uuidToString(pr.ID), "err", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -349,12 +350,21 @@ func TestAgentReviewTier2RenameFails(t *testing.T) {
 func TestAgentReviewWithoutStatusesWritePostsNothing(t *testing.T) {
 	f := newAgentReviewFixture(t, "codex")
 	f.gh.set(func(g *fakeReviewGitHub) { g.statusPerm = "read" })
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	agentReviewNoWrite = sync.Once{}
 	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.Posted {
 		t.Fatalf("PASS response = %+v, want nothing posted", out)
 	}
 	f.webhook(t, "synchronize", nil)
 	if n := f.gh.statusPosts.Load(); n != 0 {
 		t.Fatalf("posted %d statuses without statuses:write", n)
+	}
+	// Two evaluations ran; the missing permission is reported once.
+	if n := strings.Count(logs.String(), "lacks statuses:write"); n != 1 {
+		t.Fatalf("logged the missing statuses:write %d times, want 1", n)
 	}
 }
 
