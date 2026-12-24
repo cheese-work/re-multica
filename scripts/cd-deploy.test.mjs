@@ -166,7 +166,7 @@ function history() {
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ marker = "clear", backup = true, broken = [], exited = [], unready = [] } = {}) {
+function e5({ marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
   const h = history();
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
@@ -188,6 +188,7 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
       // An exited container keeps its image digest, as podman reports it.
       return { status: 0, stdout: `${r.replace(/@.*/, ":sha-tag")}|${r.split("@")[1]}|${exited.includes(r.split("@")[1]) ? "exited" : "running"}\n` };
     }
+    if (args[0] === "pull" && unpullable.includes(args[1].split("@")[1])) return { status: 125, stdout: "", stderr: "unauthorized" };
     if (cmd === "/opt/e5/compose") {
       const y = readFileSync(args[1], "utf8");
       host.running.be = y.match(/backend:\n\s+image: (\S+)/)[1];
@@ -247,6 +248,13 @@ test("new migrations without a host backup command are refused before any pull",
   assert.equal(read().state, "clear");
 });
 
+test("an image that cannot be pulled leaves E5 and the baseline alone, so the next run can deploy", async () => {
+  const { h, host, go, read } = e5({ unpullable: [dg("4")] });
+  await assert.rejects(go({ sha: h.migrating, backend: ref("backend", "3"), web: ref("web", "4") }), /pull failed: unauthorized/);
+  assert.ok(!host.calls.some((c) => c.startsWith("/opt/e5/compose") || c === "/opt/e5/backup"));
+  assert.deepEqual([read().state, read().sha], ["clear", h.live]);
+});
+
 test("a manual Compose deployment is detected, refused and suspends deployments", async () => {
   const { h, host, go, read } = e5();
   host.running.be = ref("backend", "9");
@@ -301,6 +309,13 @@ test("the workflow is off until configured and deploys only on the listed E5 run
   assert.match(wf, /cancel-in-progress: false/);
   assert.doesNotMatch(wf, /compose|buildx|docker|podman (build|pull|run)/, "the workflow never builds or runs Compose itself");
   assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 2, "the deploy job rechecks the trigger on every attempt");
+});
+
+test("the cutover step can pull the private images with the job's own token", { skip: workflowSkip }, () => {
+  const wf = workflow();
+  assert.match(wf, /^ {2}packages: read$/m);
+  assert.match(wf, /REGISTRY_AUTH_FILE: \$\{\{ runner\.temp \}\}/);
+  assert.ok(wf.indexOf("podman login ghcr.io") > 0 && wf.indexOf("podman login ghcr.io") < wf.indexOf("cd-deploy.mjs cutover"));
 });
 
 test("every action the deploy workflow uses is pinned in actions.lock", { skip: workflowSkip }, () => {
