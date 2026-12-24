@@ -140,6 +140,8 @@ Runs waiting for a Direct local directory do not use a daemon execution slot. Th
 
 Once a limit is reached, new runs keep queueing. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once. To change the machine-wide cap without a restart, run `multica daemon concurrency <N>` on that machine, or `multica runtime daemon-concurrency <runtime-id> <N>` from anywhere. A flag or environment variable still wins at the next start. In the web app, the Runtimes list shows each machine's running tasks against this cap, and only the runtime owner (not workspace admins) can change it on the runtime's page under **Concurrency**.
 
+To keep new work off a machine for a while, open it on the Runtimes page and choose **Pause**. Runs in progress finish, new runs wait in the queue, and **Resume** lets them start. The machine's owner and workspace admins can pause it.
+
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
 For Claude Code, Codex, Antigravity, and Grok CLI runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time.
