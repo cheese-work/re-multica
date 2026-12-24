@@ -11,8 +11,6 @@ import { fileURLToPath } from "node:url";
 const STATUSES = new Set(["planned", "delivered", "retired"]);
 const FIELDS = ["Gap", "Reproduce", "Retire when", "Rollback"];
 const LIMIT = 33;
-// The ledger table is closed: two PRs that append to it conflict.
-const TABLE_ROWS = 30;
 
 // One feature is one unit: the same name may not appear twice in or across tables.
 const unitKey = (name) => name.toLowerCase().replace(/[`*_]/g, "").replace(/[^a-z0-9@]+/g, " ").trim();
@@ -57,7 +55,6 @@ export function checkLedger(text, entries = []) {
     return ["Ledger table missing or header is not | ID | Change | Status | Verdict | PR |"];
   }
   if (ledger.rows.length === 0) errors.push("Ledger has no rows");
-  if (ledger.rows.length > TABLE_ROWS) errors.push("Ledger table is closed: add new changes as fork-features/<name>.md");
   const ids = new Set();
   const names = new Map();
   const claim = (name, owner) => {

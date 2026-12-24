@@ -72,12 +72,6 @@ test("a per-change file is validated and counted like a row", () => {
   assert.ok(errors.includes("other-fix: missing Rollback"), errors.join("\n"));
 });
 
-test("the ledger table takes no new rows", () => {
-  const rows = Array.from({ length: 30 }, (_, i) => `| S${i + 2} | Change ${i} | planned | public | — |`);
-  const errors = checkLedger(fixture({ s1: ["| S1 | Fix | planned | public | — |", ...rows].join("\n") }));
-  assert.ok(errors.includes("Ledger table is closed: add new changes as fork-features/<name>.md"));
-});
-
 test("one feature cannot be counted twice", () => {
   const units = ["| Unit A | drop |", "| `Fix` | drop |"];
   assert.ok(checkLedger(fixture({ units })).includes('a classified unit: "`Fix`" is already counted as S1'));

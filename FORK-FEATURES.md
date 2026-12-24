@@ -12,9 +12,10 @@ merging or deployment.
 ## Rules
 
 - **One entry per fork change**, added in the PR that makes the change as its
-  own file in [`fork-features/`](fork-features/README.md). The table below is
-  closed to new rows, so that two PRs never edit the same lines. Update a row
-  or an entry file in place when its status changes.
+  own file in [`fork-features/`](fork-features/README.md). Add no table rows and
+  edit no totals, so that two PRs never edit the same lines. The counts under
+  Architecture C check are a frozen snapshot: the check script prints the
+  current feature-row share.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
@@ -320,12 +321,35 @@ the fork changelog is row S19.
 
 ## Architecture C check
 
-The public share of feature rows is the number of `public` entries divided by all
-entries and classified units. It should stay below 33%.
-`node scripts/check-fork-features.mjs` prints it with `pass` or `revisit`. It is
-not written here, so that adding an entry edits no shared total. The shares for
-PRs, tree entries and clusters are a gap: no table gives each of those units its
-own verdict.
+Each group's public share is computed separately and must stay below 33%.
+`Ratio` is public planned divided by classified, rounded to one decimal. `pass`
+means below 33%, `revisit` means at or above 33%, and `gap` means no table in
+this file gives every unit its own verdict. A count must come from unique
+units with individual verdicts, so the check derives the feature-row counts
+from the two tables above and requires `gap` for every other group.
+
+| Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
+| PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
+| Clusters | Feature area | 3 | 10 | gap | gap | gap |
+
+- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
+  once. A handler family counts as one unit. S0 is counted. Rows in the previous
+  fork's ledger have no individual verdicts, so they are not counted.
+- **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
+  individual verdicts.
+- **Tree entries (unverified estimate):** 11/48 = 22.9%. The previous fork's delta
+  touches 47 top-level entries, and none of them has a verdict. The planned public
+  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
+  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
+  `deploy`.
+- **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
+  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  denominator remains unknown.
 
 ## Evidence reuse
 
