@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -96,6 +97,38 @@ func TestClaudeSettingsAlwaysCarryCIWaitHook(t *testing.T) {
 		if len(pre) != 1 || pre[0].Matcher != "Bash" || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Type != "command" || pre[0].Hooks[0].Command != `"$MULTICA_CLI_PATH" ci-wait-hook` {
 			t.Fatalf("settings %s lack the CI wait hook", data)
 		}
+	}
+}
+
+// Every Claude task also gets the hook that keeps large tool output out of the
+// model context. Read is left out: its output is what an edit matches against.
+func TestClaudeSettingsCarryToolSpoolHook(t *testing.T) {
+	t.Parallel()
+	path, err := prepareClaudeSkillSettings(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	post := got.Hooks["PostToolUse"]
+	if len(post) != 1 || post[0].Matcher != "Bash|Grep|WebFetch|TaskOutput|mcp__.*" || len(post[0].Hooks) != 1 || post[0].Hooks[0].Command != `"$MULTICA_CLI_PATH" tool-spool-hook` {
+		t.Fatalf("settings %s lack the tool spool hook", data)
+	}
+	if !slices.Contains(HermesTaskEnvPassthroughNames(), "MULTICA_TOOL_OUTPUT_DIR") {
+		t.Fatal("Hermes tool subprocesses cannot reach the spool directory")
 	}
 }
 

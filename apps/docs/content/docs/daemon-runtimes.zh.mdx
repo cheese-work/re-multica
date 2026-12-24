@@ -214,6 +214,12 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 登录从这个智能体的下一次运行开始生效，当前这次运行用不上。电脑上没有浏览器时，加上 `--no-browser`。要退出登录，把同一条命令里的 `login` 换成 `logout`。在 Windows 上，如果 Codex 配置里设了 `mcp_oauth_credentials_store = "keyring"`，运行无法共用登录，请删掉这项设置或改成 `"auto"`。
 
+## 大型工具输出 [#large-tool-output]
+
+在 Claude Code 执行任务中，超过 10,000 个字符的 Bash、Grep、WebFetch、后台任务或 MCP 工具结果不会整段进入模型上下文。守护进程会遮盖已知格式的密钥，把文本保存到该任务的私有目录，并只把开头和结尾各 1,500 个字符连同一个句柄交给智能体。智能体用 `multica tool-output read <handle>` 读取其余内容。句柄只在创建它的任务中有效，保存的文本会随任务的临时目录一起删除。
+
+Read 工具的结果和失败的工具调用结果保持原样。
+
 ## 清理与保留 [#cleanup]
 
 守护进程启动约 30 秒后清理一次，之后每 2 小时一次。正在执行的运行用到的目录不会被清理。`multica daemon disk-usage` 可以按工作区或按运行查看占用。下文的时长都是默认值，对应的 `MULTICA_GC_*` 变量见[环境变量](/environment-variables#gc)。

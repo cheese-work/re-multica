@@ -213,6 +213,12 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 O login passa a valer a partir da próxima execução do agente; a execução atual não o aproveita. Adicione `--no-browser` em um computador sem navegador. Para sair, execute o mesmo comando com `logout` em vez de `login`. No Windows, `mcp_oauth_credentials_store = "keyring"` na sua configuração do Codex impede que as execuções compartilhem um login; remova essa configuração ou defina-a como `"auto"`.
 
+## Saídas grandes de ferramentas [#large-tool-output]
+
+Em uma tarefa do Claude Code, um resultado de Bash, Grep, WebFetch, tarefa em segundo plano ou ferramenta MCP com mais de 10.000 caracteres não entra inteiro no contexto do modelo. O daemon oculta formatos conhecidos de segredos, salva o texto em um diretório privado da tarefa e entrega ao agente os primeiros e os últimos 1.500 caracteres com um identificador. O agente lê o restante com `multica tool-output read <handle>`. Um identificador só funciona na tarefa que o criou, e o texto salvo é apagado junto com o diretório temporário da tarefa.
+
+Os resultados da ferramenta Read e de chamadas de ferramenta com falha são entregues sem alteração.
+
 ## Limpeza e retenção [#cleanup]
 
 O daemon executa sua primeira limpeza cerca de 30 segundos após iniciar e, depois, a cada 2 horas. Diretórios em uso por uma execução em andamento nunca são limpos. `multica daemon disk-usage` mostra o uso por espaço de trabalho ou por execução. As durações abaixo são os padrões; as variáveis `MULTICA_GC_*` correspondentes estão em [Variáveis de ambiente](/environment-variables#gc).
