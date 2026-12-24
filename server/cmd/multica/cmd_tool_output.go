@@ -14,24 +14,43 @@ import (
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 )
 
-// toolSpoolHookCmd is the Claude Code PostToolUse hook the daemon installs in
-// task settings. It replaces large tool output with a bounded preview, only in
+// toolSpoolHookCmd is the PostToolUse hook the daemon installs for Claude Code
+// and Antigravity tasks. It replaces large tool output with a bounded preview, only in
 // daemon task runs, and leaves anything it cannot read as it is.
 var toolSpoolHookCmd = &cobra.Command{
 	Use:    "tool-spool-hook",
-	Short:  "Answer a Claude Code PostToolUse hook in daemon task runs",
+	Short:  "Answer a PostToolUse hook in daemon task runs",
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		var in struct {
 			ToolName string `json:"tool_name"`
 			Response any    `json:"tool_response"`
+			// Antigravity's payload has these fields instead.
+			ToolCall struct {
+				Name string `json:"name"`
+			} `json:"toolCall"`
+			Result string `json:"result"`
+			Error  string `json:"error"`
 		}
 		dir := strings.TrimSpace(os.Getenv(tooloutput.DirEnv))
 		decoder := json.NewDecoder(cmd.InOrStdin())
 		decoder.UseNumber()
 		if dir == "" || decoder.Decode(&in) != nil {
 			return nil
+		}
+		if in.ToolCall.Name != "" {
+			status := "success"
+			if in.Error != "" {
+				status = "error"
+			} else if in.ToolCall.Name == "run_command" {
+				status = "exit code unknown"
+			}
+			reply := map[string]any{}
+			if output, changed := tooloutput.Bound(dir, status, in.Result); changed {
+				reply["overwriteResult"] = output
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(reply)
 		}
 		status := toolStatus(in.ToolName, in.Response)
 		// Only Claude Code writes these Bash fields; a command's output cannot.

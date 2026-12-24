@@ -140,6 +140,8 @@ Les exécutions qui attendent un répertoire local en mode Direct n'occupent pas
 
 Une fois une limite atteinte, les nouvelles exécutions restent en file d'attente. Le parallélisme d'un agent se règle dans ses paramètres, le plafond global de la machine avec `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Les exécutions en parallèle se disputent en même temps la capacité de la machine, le quota du compte de l'outil et le même répertoire de travail. Pour changer le plafond global sans redémarrage, exécutez `multica daemon concurrency <N>` sur la machine, ou `multica runtime daemon-concurrency <runtime-id> <N>` depuis n'importe où. Une option de ligne de commande ou une variable d'environnement reste prioritaire au prochain démarrage. Dans l'application web, la liste des runtimes affiche les tâches en cours sur chaque machine par rapport à ce plafond, et seul le propriétaire du runtime (pas les administrateurs de l'espace de travail) peut le modifier sur la page du runtime, sous **Concurrence**.
 
+Pour éviter tout nouveau travail sur une machine pendant un moment, ouvrez-la dans la page Runtimes et choisissez **Mettre en pause**. Les exécutions en cours se terminent, les nouvelles attendent dans la file, et **Reprendre** les laisse démarrer. Le propriétaire de la machine et les administrateurs de l'espace de travail peuvent la mettre en pause.
+
 La consommation de tokens, les coûts et les échecs des exécutions sont regroupés par espace de travail sur la page [Statistiques](/analytics) ; `multica runtime usage <runtime-id>` affiche la consommation de tokens d'un seul runtime.
 
 Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé.
@@ -218,6 +220,8 @@ La connexion s'applique à partir de l'exécution suivante de l'agent ; l'exécu
 Dans une tâche Claude Code, un résultat de Bash, Grep, WebFetch, tâche en arrière-plan ou outil MCP de plus de 10 000 caractères n'entre pas en entier dans le contexte du modèle. Le daemon masque les formats de secrets connus, enregistre le texte dans un répertoire privé de la tâche et transmet à l'agent les 1 500 premiers et derniers caractères avec un identifiant. L'agent lit la suite avec `multica tool-output read <handle>`. Un identifiant ne fonctionne que dans la tâche qui l'a créé, et le texte enregistré est supprimé avec le répertoire temporaire de la tâche.
 
 Dans Claude Code, les résultats de l'outil Read et des appels d'outil en échec sont transmis sans changement.
+
+Dans une tâche Antigravity, les résultats de commande, de tâche en arrière-plan, de recherche web et d'outil MCP sont limités de la même façon, et les lectures de fichiers sont transmises sans changement. Il faut `agy` 1.5.22 ou une version ultérieure, et une exécution qui peut recevoir des messages pendant qu'elle travaille, car les deux utilisent le même [fichier de hooks](/providers).
 
 Les résultats des serveurs MCP gérés par le daemon (applications connectées, MCP distant, hooks de plugin) sont limités de la même façon pour tous les environnements d'exécution, y compris les résultats d'erreur.
 

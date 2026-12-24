@@ -141,6 +141,8 @@ multica daemon autostart disable
 
 达到上限后，新运行继续排队。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。无需重启即可修改整台电脑的上限：在该电脑上运行 `multica daemon concurrency <N>`，或在任意位置运行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次启动时，命令行参数或环境变量仍然优先。在网页应用中，运行时列表会显示每台电脑正在运行的任务数与该上限，仅运行时所有者（工作区管理员不可以）可以在运行时页面的 **并发** 中修改。
 
+想让一台电脑暂时不接新任务，请在运行环境页面打开它并选择**暂停**。进行中的运行会完成，新运行在队列中等待，选择**恢复**后开始。电脑所有者和工作区管理员可以暂停它。
+
 运行消耗的 token、费用和失败情况在[统计](/analytics)页按工作区汇总；单条运行时的 token 用量也可以用 `multica runtime usage <runtime-id>` 查看。
 
 对于 Claude Code、Codex、Antigravity 和 Grok CLI 运行时，Multica 以**剩余额度**（%）统一展示各套餐窗口（如 5 小时会话、每周或每月）还剩多少、什么时候重置，以及消耗是否跑在时间前面。
@@ -219,6 +221,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 在 Claude Code 执行任务中，超过 10,000 个字符的 Bash、Grep、WebFetch、后台任务或 MCP 工具结果不会整段进入模型上下文。守护进程会遮盖已知格式的密钥，把文本保存到该任务的私有目录，并只把开头和结尾各 1,500 个字符连同一个句柄交给智能体。智能体用 `multica tool-output read <handle>` 读取其余内容。句柄只在创建它的任务中有效，保存的文本会随任务的临时目录一起删除。
 
 在 Claude Code 中，Read 工具的结果和失败的工具调用结果保持原样。
+
+在 Antigravity 执行任务中，命令、后台任务、网页搜索和 MCP 的结果按同样方式限制，文件读取结果保持原样。这需要 `agy` 1.5.22 或更高版本，并且该次运行能在工作期间接收消息，因为两者使用同一个[钩子文件](/providers)。
 
 由守护进程管理的 MCP 服务器（已连接应用、远程 MCP、插件钩子）返回的结果，对所有运行时都按同样方式限制，错误结果也一样。
 

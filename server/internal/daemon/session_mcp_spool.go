@@ -2,8 +2,8 @@ package daemon
 
 import (
 	"bytes"
-	"maps"
 	"net/http"
+	"strings"
 
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 )
@@ -15,10 +15,12 @@ func serveSpooled(w http.ResponseWriter, r *http.Request, dir string, next http.
 		next(w, r)
 		return
 	}
-	buffered := &bufferedResponse{header: http.Header{}, status: http.StatusOK}
+	buffered := &bufferedResponse{ResponseWriter: w, status: http.StatusOK}
 	next(buffered, r)
+	if buffered.streaming {
+		return
+	}
 	body, changed := tooloutput.BoundMCPResponse(dir, buffered.body.Bytes())
-	maps.Copy(w.Header(), buffered.header)
 	if changed {
 		w.Header().Del("Content-Length")
 	}
@@ -27,13 +29,28 @@ func serveSpooled(w http.ResponseWriter, r *http.Request, dir string, next http.
 }
 
 // bufferedResponse holds a response until its size is known. Both kinds of
-// session proxy route already bound what they write.
+// session proxy route already bound what they write. An event stream is passed
+// on as it arrives and is not bounded.
 type bufferedResponse struct {
-	header http.Header
-	status int
-	body   bytes.Buffer
+	http.ResponseWriter
+	status    int
+	body      bytes.Buffer
+	streaming bool
 }
 
-func (b *bufferedResponse) Header() http.Header         { return b.header }
-func (b *bufferedResponse) WriteHeader(status int)      { b.status = status }
-func (b *bufferedResponse) Write(p []byte) (int, error) { return b.body.Write(p) }
+func (b *bufferedResponse) WriteHeader(status int) {
+	b.status = status
+	if strings.HasPrefix(strings.ToLower(b.Header().Get("Content-Type")), "text/event-stream") {
+		b.streaming = true
+		b.ResponseWriter.WriteHeader(status)
+	}
+}
+
+func (b *bufferedResponse) Write(p []byte) (int, error) {
+	if !b.streaming {
+		return b.body.Write(p)
+	}
+	n, err := b.ResponseWriter.Write(p)
+	_ = http.NewResponseController(b.ResponseWriter).Flush()
+	return n, err
+}

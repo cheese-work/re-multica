@@ -190,6 +190,14 @@ describe("deriveQueuedWaitKind", () => {
       deriveQueuedWaitKind({
         task: queued,
         presence: { availability: "online", workload: "queued", runningCount: 0, queuedCount: 1, capacity: 2 },
+        runtime: makeRuntime("rt-mika", { paused_at: "2026-12-07T12:00:00Z" }),
+      }),
+    ).toBe("paused");
+
+    expect(
+      deriveQueuedWaitKind({
+        task: queued,
+        presence: { availability: "online", workload: "queued", runningCount: 0, queuedCount: 1, capacity: 2 },
         runtime: makeRuntime("rt-mika", { max_concurrent_tasks: 2 }),
         runtimeActiveCount: 2,
       }),
