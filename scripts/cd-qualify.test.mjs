@@ -475,6 +475,20 @@ test("the stamp step fails on an untracked release", { skip: workflowSkip }, () 
   assert.match(red.stderr, /release 0.17.0-fork is not X.Y.Z/);
 });
 
+// The image bakes the daemon release mirror only when it is told its source. Without this argument a
+// deploy silently serves no daemon builds and every machine stays on its old one.
+test("the workflow gives the server image its daemon release source", { skip: workflowSkip }, () => {
+  assert.match(readFileSync(WORKFLOW, "utf8"), /--build-arg "DAEMON_RELEASE_SOURCE=\$\{GITHUB_REPOSITORY\}"/);
+});
+
+// The deployed web image is built here, so a missing step leaves /changelog without the fork's changes.
+test("the workflow writes the fork changelog before it builds the web image", { skip: workflowSkip }, () => {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  const fetch = wf.indexOf("fork-changelog-fetch.mjs --sha");
+  assert.ok(fetch !== -1 && fetch < wf.indexOf("publish web "), "workflow does not write entries.json before the web build");
+  assert.match(wf, /--out apps\/web\/\.fork-changelog\/entries\.json/);
+});
+
 test("every action the workflow uses is pinned in actions.lock", { skip: workflowSkip }, () => {
   const lock = readFileSync(repoFile(".github/workflows/actions.lock"), "utf8").split("\n    '.github/workflows/cd-qualification.yml':\n")[1]?.split(/\n    '/)[0] ?? "";
   const pinned = [...lock.matchAll(/- '([^']+)'/g)].map((m) => m[1]).sort();

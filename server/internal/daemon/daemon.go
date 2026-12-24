@@ -11041,7 +11041,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// cold managed shims above resolved their real gh, so the guard chains into
 	// them instead of looping back to itself. Its daemon-wide directory keeps
 	// PATH constant across tasks, which the warm pool fingerprint requires.
-	if err := configureGHGuard(agentEnv, d.ghGuardDir(taskTempDir)); err != nil {
+	if err := configureGHGuard(agentEnv, d.ghGuardDir(taskTempDir), ghGuardRepos(task.Repos, task.ProjectResources)); err != nil {
 		return TaskResult{}, err
 	}
 	codexShellEnv := agentEnv

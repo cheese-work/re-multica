@@ -1,0 +1,43 @@
+# Holds requests while the backend or web container is replaced. See README.md.
+{
+	admin off
+	auto_https off
+	# Errors only, without URLs or headers: search terms and tokens travel in both.
+	log default {
+		level ERROR
+		format filter {
+			request>uri delete
+			request>headers delete
+		}
+	}
+	# The listeners are loopback only, so whatever connects is the host's own ingress.
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+# {args[0]}: published port on the host. /state/upstream is read again on every try: 127.0.0.1 serves,
+# 127.0.0.2 holds, because nothing listens there. Never a name here: a container's name does not resolve
+# while it is replaced, and the repeated lookups stall the DNS of every container on the network.
+(held) {
+	reverse_proxy {file./state/upstream}:{args[0]} {
+		# Clients give up after 30 s.
+		lb_try_duration 25s
+		lb_try_interval 100ms
+		transport http {
+			dial_timeout 2s
+			# A reused connection can close under a POST, which must not be sent twice.
+			keepalive off
+		}
+	}
+}
+
+http://:{$PROXY_API_PORT:18180} {
+	bind 127.0.0.1
+	import held {$BACKEND_PORT:8080}
+}
+
+http://:{$PROXY_WEB_PORT:13100} {
+	bind 127.0.0.1
+	import held {$FRONTEND_PORT:3000}
+}
