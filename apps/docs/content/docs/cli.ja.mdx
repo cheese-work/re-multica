@@ -406,6 +406,7 @@ multica project resource add <project-id> --type github_repo \
   --url https://github.com/acme/brand-assets --default-branch-hint main
 
 multica workspace create --name "運用チーム" --slug ops --issue-prefix OPS
+multica workspace setup --from ops --name "Support" --slug support
 multica workspace update --context-stdin < team-context.md
 
 multica autopilot create --title "週次の売上レポート" --agent "運用アシスタント" \
@@ -417,6 +418,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 
 - `--lead` にはメンバーまたはエージェントの名前を指定します。`--default-branch-hint` はリポジトリの既定ブランチをエージェントに伝えるだけで、ブランチは切り替えません。
 - ワークスペースの `--context` は、ワークスペース内のすべてのエージェントに渡されます。`--slug` は作成後に変更できません。`--issue-prefix` は大文字に変換され、変更すると既存のすべてのタスクが振り直され、外部から参照している古い番号は使えなくなります。
+- `workspace setup` は、同じサーバー上の既存ワークスペースのエージェント、スキル、スクワッドを使って新しいワークスペースを作成し、エージェントが確認用タスクを 1 件完了するまで待ちます。作成前に、すべてのエージェントのランタイムがオンラインで、自分の所有である必要があります。環境変数、MCP 設定、ランタイム設定はコピーされません。`--copy-context` を付けるとコンテキストもコピーします。中断した場合は `--resume` を付けて再実行してください。
 - `--issue-title-template` で置き換えられるのは `{{date}}`（UTC、`YYYY-MM-DD`）だけで、ほかの `{{...}}` は拒否されます。スケジュールトリガーの `--timezone` は既定で UTC です。
 - `autopilot trigger-update <autopilot-id> <trigger-id>` に `--cron` または `--timezone` を付けて[スケジュール](/autopilots)を変更します。`--enabled=false` でそのトリガーだけを無効にできます。省略した項目の値は変わりません。
 

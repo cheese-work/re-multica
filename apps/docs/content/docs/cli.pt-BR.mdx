@@ -406,6 +406,7 @@ multica project resource add <project-id> --type github_repo \
   --url https://github.com/acme/brand-assets --default-branch-hint main
 
 multica workspace create --name "Operations" --slug ops --issue-prefix OPS
+multica workspace setup --from ops --name "Support" --slug support
 multica workspace update --context-stdin < team-context.md
 
 multica autopilot create --title "Weekly sales report" --agent "Ops helper" \
@@ -417,6 +418,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 
 - `--lead` aceita o nome de um membro ou agente. `--default-branch-hint` apenas informa ao agente o branch padrão do repositório; não troca de branch.
 - O `--context` de um espaço de trabalho é fornecido a todos os agentes do espaço de trabalho. `--slug` não pode ser alterado após a criação. `--issue-prefix` é convertido para maiúsculas; alterá-lo renumera todas as tarefas existentes, e identificadores antigos em referências externas deixam de resolver.
+- `workspace setup` cria um espaço de trabalho com os agentes, as skills e os squads de um que você já tem no mesmo servidor e espera um agente concluir uma tarefa de verificação. O runtime de cada agente precisa estar online e ser seu antes de qualquer criação. Variáveis de ambiente, configurações de MCP e configurações de runtime nunca são copiadas; `--copy-context` também copia o contexto. Execute de novo com `--resume` para terminar uma configuração interrompida.
 - `--issue-title-template` interpola apenas `{{date}}` (UTC, `YYYY-MM-DD`) e rejeita qualquer outro token `{{...}}`. O `--timezone` de um gatilho agendado usa UTC como padrão.
 - Use `autopilot trigger-update <autopilot-id> <trigger-id>` com `--cron` ou `--timezone` para alterar o [agendamento](/autopilots), ou com `--enabled=false` para desativar apenas esse gatilho. Os campos omitidos mantêm seus valores.
 

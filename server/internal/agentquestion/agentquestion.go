@@ -76,6 +76,10 @@ type Payload struct {
 	// cheese_decision. Only the server sets it, after Normalize, which drops
 	// it from anything an agent sends (RC-345).
 	PriorStatus string `json:"prior_status,omitempty"`
+	// ReleasedStatus is the status the issue was given when it last stopped
+	// waiting on its questions, empty when a person moved it instead. Only the
+	// server sets it (RC-424).
+	ReleasedStatus string `json:"released_status,omitempty"`
 }
 
 // Answer is a member's answer to one question.
