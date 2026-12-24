@@ -33,7 +33,7 @@ import {
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -90,6 +90,7 @@ import { QODER_RUNTIME_LOCATOR } from "./qoder-detail-page";
 import { RemoteRuntimeDialog } from "./remote-runtime-dialog";
 import { ConnectRemoteDialog } from "./connect-remote-dialog";
 import { ProviderLogo } from "./provider-logo";
+import { DaemonSlotsCell, machineSlotsRuntime } from "./runtime-daemon-slots";
 import { RuntimeList, buildWorkloadIndex } from "./runtime-list";
 import { RuntimesIntro } from "./runtimes-intro";
 import {
@@ -196,7 +197,7 @@ export function RuntimesPage({
   const restoreScrollRef = useRestoredScrollRef("runtimes");
 
   const { data: runtimes = [], isLoading: runtimesLoading } = useQuery(
-    runtimeListOptions(wsId),
+    runtimeListWithSlotsOptions(wsId),
   );
   const { data: runtimeProfiles = [], isLoading: profilesLoading } = useQuery(
     runtimeProfileListOptions(wsId),
@@ -342,6 +343,7 @@ export function RuntimesPage({
     onQoder: openQoder,
   };
 
+  const showSlots = visibleMachines.some((machine) => machineSlotsRuntime(machine.runtimes));
   const columns = useMemo<CollectionColumn<RuntimeRow>[]>(
     () => [
       {
@@ -386,6 +388,21 @@ export function RuntimesPage({
         width: 112,
         cell: (row) => <RuntimeWorkloadCell row={row} />,
       },
+      ...(showSlots
+        ? [
+            {
+              key: "slots",
+              header: t(($) => $.list.col_slots),
+              width: 128,
+              cell: (row: RuntimeRow) => {
+                if (row.kind === "qoder") return <CollectionEmptyValue />;
+                if (row.kind !== "machine") return null;
+                const runtime = machineSlotsRuntime(row.machine.runtimes);
+                return runtime ? <DaemonSlotsCell runtime={runtime} /> : <CollectionEmptyValue />;
+              },
+            },
+          ]
+        : []),
       {
         key: "status",
         header: t(($) => $.page.columns.status),
@@ -394,7 +411,7 @@ export function RuntimesPage({
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
     ],
-    [t, currentUserId, members, bootstrapping],
+    [t, currentUserId, members, bootstrapping, showSlots],
   );
 
   const machineRows: RuntimeRow[] = visibleMachines.map((machine) => ({
@@ -690,7 +707,7 @@ function AddMenuItem({
   trailing?: ReactNode;
 } & Omit<React.ComponentProps<typeof DropdownMenuItem>, "children" | "title">) {
   return (
-    <DropdownMenuItem className="gap-2.5 px-2 py-1.5" {...props}>
+    <DropdownMenuItem className="gap-2 px-2 py-1.5" {...props}>
       <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-background">
         {icon}
       </span>
