@@ -24,6 +24,8 @@ permissions:
   actions: read
   contents: read
   packages: write
+  # Read the merged PRs' Changelog lines for the web image's /changelog page.
+  pull-requests: read
 
 # Only a first-attempt main push shares the main group and cancels the older main build. Reruns and
 # manual runs are grouped apart: concurrency applies before the gate, so a refused one must not evict it.
@@ -79,6 +81,15 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+
+      - name: Write the fork changelog entries into the web build context
+        # The web image lists the fork's own changes on /changelog from this file. Without it the
+        # page says they are unavailable; the script warns instead of stopping the build.
+        timeout-minutes: 4
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
 
       # A job-scoped Docker config keeps credentials out of the host's shared Docker state and
       # the cleanup step removes it. The builder has one fixed name per runner: removing it with

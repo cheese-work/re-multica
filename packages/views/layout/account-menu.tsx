@@ -49,12 +49,12 @@ import { useLogout } from "../auth";
 import { docsLocalePrefix } from "../common/docs-locale";
 import { useLanguageSwitch } from "../common/use-language-switch";
 import { useT } from "../i18n";
-import { AppLink } from "../navigation";
+import { AppLink, useNavigation } from "../navigation";
 import { isDesktopShell } from "../platform/local-directory";
 import { ThemeSwatch, useAppliedMode, useColorThemes, useThemeLabel } from "../settings/components/theme-swatch";
 import { useAppShell } from "./app-shell-context";
 import { DISCORD_URL, DiscordIcon } from "./discord";
-import { CHANGELOG_URL, DOCS_URL, DOWNLOAD_URL } from "./help-links";
+import { CHANGELOG_PATH, DOCS_URL, DOWNLOAD_URL } from "./help-links";
 import { LanguageScene } from "./language-scene";
 import { RAIL_ICON_BUTTON_CLASS } from "./rail-styles";
 
@@ -98,6 +98,7 @@ export function AccountMenu({
   const { t, i18n } = useT("layout");
   const user = useAuthStore((s) => s.user);
   const p = useWorkspacePaths();
+  const changelogUrl = useNavigation().getShareableUrl(CHANGELOG_PATH);
   const logout = useLogout();
   const { theme: mode, setTheme: setMode } = useTheme();
   const appliedMode = useAppliedMode();
@@ -324,7 +325,7 @@ export function AccountMenu({
             icon={<BookOpen />}
             label={t(($) => $.help.docs)}
           />
-          <ExternalItem href={CHANGELOG_URL} icon={<History />} label={t(($) => $.help.changelog)} />
+          <ExternalItem href={changelogUrl} icon={<History />} label={t(($) => $.help.changelog)} />
           <ExternalItem href={DISCORD_URL} icon={<DiscordIcon />} label={t(($) => $.help.discord)} />
           {!isDesktopShell() && (
             <ExternalItem
