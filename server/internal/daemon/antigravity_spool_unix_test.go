@@ -35,6 +35,7 @@ while [ "$#" -gt 0 ]; do
   fi
   shift
 done
+ls "$MULTICA_TOOL_OUTPUT_DIR" > "$AGY_REPLY.before"
 curl -sS --max-time 20 -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dump"}}' "$url" > "$AGY_REPLY" 2>&1
 printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done"}}'
 `))
@@ -55,17 +56,45 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
 			Agents: map[string]AgentEntry{"antigravity": {Path: fakeBin}}},
 		agentVersions: map[string]string{"antigravity": "1.6.3"},
 	}
-	result, err := d.runTask(context.Background(), Task{
+	task := Task{
 		ID: "task-agy", WorkspaceID: "ws-agy", RuntimeID: "rt-agy", IssueID: "issue-agy",
 		AgentID: "agent-agy", AuthToken: "mat_agy_fixture",
 		Agent: &AgentData{ID: "agent-agy", Name: "Antigravity Agent", CustomEnv: map[string]string{"AGY_REPLY": reply}, AppsOverlayMerged: true,
 			McpConfig: []byte(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + srv.URL + `/api/apps/mcp"}}}`)},
-	}, "antigravity", 0, d.logger)
+	}
+	result, err := d.runTask(context.Background(), task, "antigravity", 0, d.logger)
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("status %q %q, %v", result.Status, result.Comment, err)
 	}
 	got, err := os.ReadFile(reply)
 	if err != nil || len(got) > 4000 || !strings.Contains(string(got), "tool-output read ") || strings.Contains(string(got), token) {
 		t.Fatalf("agy received %d bytes: %.300s, %v", len(got), got, err)
+	}
+
+	// The next run of the conversation still finds the saved text, and another
+	// agent's run does not.
+	_, rest, _ := strings.Cut(string(got), "tool-output read ")
+	handle, _, _ := strings.Cut(rest, " ")
+	for name, tc := range map[string]struct {
+		change func(*Task)
+		want   bool
+	}{
+		"resumed": {func(next *Task) { next.PriorSessionID, next.PriorWorkDir = result.SessionID, result.WorkDir }, true},
+		"another agent": {func(next *Task) {
+			other := *next.Agent
+			other.ID = "agent-other"
+			next.AgentID, next.Agent = other.ID, &other
+		}, false},
+	} {
+		next := task
+		next.ID = "task-" + strings.ReplaceAll(name, " ", "-")
+		tc.change(&next)
+		if got, err := d.runTask(context.Background(), next, "antigravity", 0, d.logger); err != nil || got.Status != "completed" {
+			t.Fatalf("%s: status %q %q, %v", name, got.Status, got.Comment, err)
+		}
+		before, err := os.ReadFile(reply + ".before")
+		if err != nil || strings.Contains(string(before), handle) != tc.want {
+			t.Errorf("%s: saved outputs at start = %q, %v", name, before, err)
+		}
 	}
 }

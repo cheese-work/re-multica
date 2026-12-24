@@ -1,5 +1,5 @@
 // Package tooloutput keeps large tool output out of the model context. The
-// redacted text goes to a private file of the task, and the model receives its
+// redacted text goes to a private file of the agent session, and the model receives its
 // two ends and a handle it can read ranges from.
 package tooloutput
 
@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	// DirEnv names the current task's spool directory. The daemon sets it, and
-	// removes the directory with the task's temp directory.
+	// DirEnv names the spool directory of the current agent session. The daemon
+	// sets it, and deletes old files from it.
 	DirEnv = "MULTICA_TOOL_OUTPUT_DIR"
 	// Threshold is the most characters of text one tool response may deliver.
 	Threshold = 10000
@@ -231,7 +231,7 @@ func preview(dir, status string, texts []string) []string {
 	}
 	more := "The full output could not be saved; rerun the tool with a narrower request."
 	if handle, err := save(dir, all); err == nil {
-		more = fmt.Sprintf(`Read a range: %s tool-output read %s --offset %d --limit %d`, cliCommand(), handle, previewRunes, MaxReadRunes)
+		more = fmt.Sprintf(`Search it: %s tool-output read %s --grep "text" --context 2 (add --regex for a pattern). Or read a range: --offset %d --limit %d`, cliCommand(), handle, previewRunes, MaxReadRunes)
 	}
 	start := 0 // where the text begins in the whole
 	for i, text := range shown {
@@ -262,8 +262,7 @@ func save(dir, text string) (string, error) {
 	if dir == "" {
 		return "", errors.New("no tool output directory")
 	}
-	// Only the last directory: a call that outlives its task must not bring the
-	// removed task directory back.
+	// Only the last directory: the daemon owns the ones above it.
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
@@ -276,21 +275,31 @@ func save(dir, text string) (string, error) {
 }
 
 // Read returns up to limit characters of a spooled output from offset, and the
-// output's length. A handle is only found in the task that produced it.
+// output's length.
 func Read(dir, handle string, offset, limit int) (string, int, error) {
-	notFound := fmt.Errorf("no tool output %q in this task", handle)
-	isHex := func(r rune) bool { return strings.ContainsRune("0123456789abcdef", r) }
-	if dir == "" || len(handle) != 2*handleBytes || slices.ContainsFunc([]rune(handle), func(r rune) bool { return !isHex(r) }) {
-		return "", 0, notFound
-	}
-	data, err := os.ReadFile(filepath.Join(dir, handle))
+	text, err := load(dir, handle)
 	if err != nil {
-		return "", 0, notFound
+		return "", 0, err
 	}
-	runes := []rune(string(data))
+	runes := []rune(text)
 	if limit <= 0 || limit > MaxReadRunes {
 		limit = MaxReadRunes
 	}
 	start := min(max(offset, 0), len(runes))
 	return string(runes[start:min(start+limit, len(runes))]), len(runes), nil
+}
+
+// load returns a whole spooled output. A handle is only found in the agent
+// session that produced it.
+func load(dir, handle string) (string, error) {
+	notFound := fmt.Errorf("no tool output %q in this session; it may have expired, so rerun the tool", handle)
+	isHex := func(r rune) bool { return strings.ContainsRune("0123456789abcdef", r) }
+	if dir == "" || len(handle) != 2*handleBytes || slices.ContainsFunc([]rune(handle), func(r rune) bool { return !isHex(r) }) {
+		return "", notFound
+	}
+	data, err := os.ReadFile(filepath.Join(dir, handle))
+	if err != nil {
+		return "", notFound
+	}
+	return string(data), nil
 }

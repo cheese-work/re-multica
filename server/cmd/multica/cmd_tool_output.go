@@ -150,17 +150,28 @@ func trimSplitSecret(text string) string {
 
 var toolOutputCmd = &cobra.Command{
 	Use:    "tool-output",
-	Short:  "Read large tool output saved by the current task",
+	Short:  "Read large tool output saved in the current agent session",
 	Hidden: true,
 }
 
 var toolOutputReadCmd = &cobra.Command{
 	Use:   "read <handle>",
-	Short: "Print a range of a saved tool output",
+	Short: "Print a range of a saved tool output, or the lines that match --grep",
 	Args:  exactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		offset, _ := cmd.Flags().GetInt("offset")
 		limit, _ := cmd.Flags().GetInt("limit")
+		if cmd.Flags().Changed("grep") {
+			pattern, _ := cmd.Flags().GetString("grep")
+			regex, _ := cmd.Flags().GetBool("regex")
+			around, _ := cmd.Flags().GetInt("context")
+			text, err := tooloutput.Grep(os.Getenv(tooloutput.DirEnv), args[0], pattern, regex, around)
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(cmd.OutOrStdout(), text)
+			return nil
+		}
 		text, total, err := tooloutput.Read(os.Getenv(tooloutput.DirEnv), args[0], offset, limit)
 		if err != nil {
 			return err
@@ -176,6 +187,9 @@ var toolOutputReadCmd = &cobra.Command{
 func init() {
 	toolOutputReadCmd.Flags().Int("offset", 0, "First character to print")
 	toolOutputReadCmd.Flags().Int("limit", 4000, fmt.Sprintf("Characters to print, at most %d", tooloutput.MaxReadRunes))
+	toolOutputReadCmd.Flags().String("grep", "", "Print the numbered lines that hold this text")
+	toolOutputReadCmd.Flags().Bool("regex", false, "Take --grep as a regular expression (RE2)")
+	toolOutputReadCmd.Flags().Int("context", 2, fmt.Sprintf("Lines around each match, at most %d", tooloutput.MaxContextLines))
 	toolOutputCmd.AddCommand(toolOutputReadCmd)
 	rootCmd.AddCommand(toolSpoolHookCmd, toolOutputCmd)
 }

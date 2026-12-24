@@ -136,9 +136,9 @@ done
 	if strings.Join(submissions, "|") != strings.Join(want, "|") {
 		t.Fatalf("submissions = %v; want each turn's own identity %v (calls: %v)", submissions, want, read("calls.log"))
 	}
-	// While a turn runs, the proxy spools into that task's own directory, and
+	// While a turn runs, the proxy spools into the session's directory, and
 	// forgets it when the turn ends.
-	if len(spoolDirs) != 2 || spoolDirs[0] == spoolDirs[1] || !strings.HasSuffix(spoolDirs[0], "tool-output") {
+	if len(spoolDirs) != 2 || filepath.Base(filepath.Dir(spoolDirs[0])) != toolOutputStoreName {
 		t.Fatalf("spool directories = %v", spoolDirs)
 	}
 	proxy.toolOutputDirs.Range(func(task, dir any) bool {

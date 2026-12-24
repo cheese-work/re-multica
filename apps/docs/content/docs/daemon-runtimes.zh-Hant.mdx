@@ -218,7 +218,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 ## 大型工具輸出 [#large-tool-output]
 
-在 Claude Code 執行任務中，超過 10,000 個字元的 Bash、Grep、WebFetch、背景任務或 MCP 工具結果不會整段進入模型上下文。守護程序會遮蔽已知格式的金鑰，把文字儲存到該任務的私有目錄，並只把開頭和結尾各 1,500 個字元連同一個代號交給智能體。智能體用 `multica tool-output read <handle>` 讀取其餘內容。代號只在建立它的任務中有效，儲存的文字會隨任務的暫存目錄一起刪除。
+在 Claude Code 執行任務中，超過 10,000 個字元的 Bash、Grep、WebFetch、背景任務或 MCP 工具結果不會整段進入模型上下文。守護程序會遮蔽已知格式的金鑰，把文字儲存到該智能體工作階段的私有目錄，並只把開頭和結尾各 1,500 個字元連同一個代號交給智能體。智能體用 `multica tool-output read <handle>` 讀取其餘內容；加上 `--grep "文字"` 可尋找相符的行，並顯示行號和上下文。代號只在建立它的智能體工作階段中有效，之後恢復該工作階段的執行也能使用。儲存的文字會在 7 天後刪除；總量超過 1 GiB 時，會提前從最舊的開始刪除。
 
 在 Claude Code 中，Read 工具的結果和失敗的工具呼叫結果維持原樣。
 
