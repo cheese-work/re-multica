@@ -179,6 +179,7 @@
       "stays_cannot_steer": "Impossible de lui demander de s'arrêter plus tôt.",
       "stays_follow_up": "Sa prochaine exécution sur cette tâche est déjà en attente.",
       "stays_no_access": "Vous ne pouvez pas lancer d'exécutions pour cet agent.",
+      "stays_project_folder": "Elle travaille dans un dossier du projet sur cette machine.",
       "move": "Déplacer vers {{name}}",
       "move_effect": "Aucune machine de secours n'est prête. {{name}} devient une machine de secours de l'agent et l'exécution continue là-bas.",
       "move_failed": "Impossible de déplacer l'exécution. Réessayez."

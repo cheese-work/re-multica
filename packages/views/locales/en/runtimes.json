@@ -179,6 +179,7 @@
       "stays_cannot_steer": "It cannot be asked to stop early.",
       "stays_follow_up": "Its next run on this issue is already waiting.",
       "stays_no_access": "You cannot start runs for this agent.",
+      "stays_project_folder": "It works in a project folder on this machine.",
       "move": "Move it to {{name}}",
       "move_effect": "No backup machine is ready. {{name}} becomes a backup for this agent, and the run continues there.",
       "move_failed": "Could not move the run. Try again."

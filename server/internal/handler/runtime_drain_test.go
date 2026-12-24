@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -156,6 +157,7 @@ func TestDrainLeavesRunsItCannotMove(t *testing.T) {
 	// Only a run that a backup would free says that it lacks one.
 	stay("cannot_steer", "old cli, no order", false, nil)
 	stay("not_an_issue", "chat", false, testutil.Cols{"issue_id": nil}, f.machine, f.backup)
+	stay("cannot_steer", "triage", true, testutil.Cols{"context": `{"type": "triage"}`}, f.machine, f.backup)
 	agentID, busy := f.run(t, "follow up", true, nil, f.machine, f.backup)
 	want[busy] = "follow_up"
 	var issueID string
@@ -196,13 +198,103 @@ func TestDrainMovesOnlyTheRunItIsAskedFor(t *testing.T) {
 	f.want(t, "other", runs[other], "running", f.backup)
 }
 
-// A run that ends while it is being handed over needs no takeover.
+// A run that cannot be asked to finish gets no takeover.
 func TestDrainKeepsNoTakeoverForARunItCouldNotAsk(t *testing.T) {
 	f := newDrainFixture(t)
 	_, taskID := f.run(t, "cannot be asked", true, nil, f.machine, f.backup)
 	f.fx.Exec(t, `UPDATE agent_runtime SET provider = 'gemini' WHERE id = $1`, f.machine)
 	f.want(t, "not asked", f.runs(t, http.MethodPost)[taskID], "running", f.backup)
-	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE rerun_of_task_id = $1 AND status <> 'cancelled'`, taskID); n != 0 {
-		t.Fatal("a takeover is left for a run nobody asked to finish")
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE rerun_of_task_id = $1`, taskID); n != 0 {
+		t.Fatal("a takeover was queued for a run nobody asked to finish")
+	}
+}
+
+// The drain reads all runs first, so a run can change before its turn comes.
+func TestDrainKeepsWorkQueuedSinceItReadTheRun(t *testing.T) {
+	f := newDrainFixture(t)
+	ownerID := parseUUID(f.owner)
+	member, err := testHandler.Queries.GetMemberByUserAndWorkspace(t.Context(), db.GetMemberByUserAndWorkspaceParams{
+		UserID: ownerID, WorkspaceID: parseUUID(f.fx.WorkspaceID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]struct {
+		status string
+		next   testutil.Cols
+	}{
+		"failed, retry queued":        {"failed", testutil.Cols{"attempt": 2}},
+		"completed, follow-up queued": {"completed", nil},
+		"running, follow-up queued":   {"running", nil},
+	} {
+		agentID, taskID := f.run(t, name, true, nil, f.machine, f.backup)
+		stale, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if change.status != "running" {
+			f.fx.Exec(t, `UPDATE agent_task_queue SET status = $2, completed_at = now() WHERE id = $1`, taskID, change.status)
+		}
+		next := testutil.Cols{"runtime_id": f.machine, "issue_id": uuidToString(stale.IssueID), "status": "queued"}
+		for k, v := range change.next {
+			next[k] = v
+		}
+		nextID := f.fx.Task(t, agentID, next)
+
+		if testHandler.handOverRun(t.Context(), stale, member) {
+			t.Errorf("%s: the run was handed over", name)
+		}
+		if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = $1 AND status = 'queued'`, nextID); n != 1 {
+			t.Errorf("%s: the queued work is gone", name)
+		}
+		if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE rerun_of_task_id = $1`, taskID); n != 0 {
+			t.Errorf("%s: a takeover was queued", name)
+		}
+		if n := f.fx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id = $1`, taskID); n != 0 {
+			t.Errorf("%s: the run was asked to finish", name)
+		}
+	}
+}
+
+// After an automatic move, a project folder on the old machine holds the
+// agent's next runs back, unless the backup has the folder too.
+func TestDrainLeavesARunWhoseProjectFolderIsHere(t *testing.T) {
+	f := newDrainFixture(t)
+	folder := func(name string, order []string, runtimes ...string) string {
+		project := f.fx.Insert(t, "project", testutil.Cols{"workspace_id": f.fx.WorkspaceID, "title": name})
+		for i, rt := range runtimes {
+			f.fx.Exec(t, `INSERT INTO project_resource (project_id, workspace_id, resource_type, resource_ref, position)
+				SELECT $1, $2, 'local_directory', jsonb_build_object('local_path', '/work', 'daemon_id', daemon_id), $4 FROM agent_runtime WHERE id = $3`,
+				project, f.fx.WorkspaceID, rt, i)
+		}
+		_, task := f.run(t, name, true, nil, order...)
+		f.fx.Exec(t, `UPDATE issue SET project_id = $1 WHERE id = (SELECT issue_id FROM agent_task_queue WHERE id = $2)`, project, task)
+		return task
+	}
+	order := []string{f.machine, f.backup}
+	here, both := folder("folder here", order, f.machine), folder("folder on both", order, f.machine, f.backup)
+	// A first backup would not free this one, so the page must not offer it.
+	noOrder := folder("folder here, no order", nil, f.machine)
+
+	runs := f.runs(t, http.MethodPost)
+	for _, task := range []string{here, noOrder} {
+		if run := runs[task]; run.State != "running" || run.StaysReason != "project_folder" {
+			t.Errorf("got %+v, want it to stay for its project folder", run)
+		}
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE rerun_of_task_id = $1`, here); n != 0 {
+		t.Error("a run that has to stay got a takeover")
+	}
+	f.want(t, "folder on both", runs[both], "moving", f.backup)
+
+	// The claim agrees once the agents moved.
+	if _, _, err := testHandler.TaskService.RunRuntimeFallback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for task, held := range map[string]int{here: 1, both: 0} {
+		if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue t JOIN agent a ON a.id = t.agent_id
+			WHERE t.id = $1 AND a.runtime_id = $2 AND runtime_fallback_holds_task(a.id, a.runtime_id, t.issue_id, NULL, NULL)`, task, f.backup); n != held {
+			t.Errorf("the claim holds %d next runs back, want %d", n, held)
+		}
 	}
 }

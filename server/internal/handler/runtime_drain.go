@@ -34,10 +34,11 @@ const (
 // Why a running run stays until it finishes.
 const (
 	drainStaysNotIssue    = "not_an_issue" // chat and other runs without an issue
-	drainStaysCannotSteer = "cannot_steer" // not started, or its CLI takes no messages
+	drainStaysCannotSteer = "cannot_steer" // not started, a triage run, or its CLI takes no messages
 	drainStaysFollowUp    = "follow_up"    // the agent's next run on the issue is queued already
 	drainStaysNoBackup    = "no_backup"
 	drainStaysNoAccess    = "no_access"
+	drainStaysFolder      = "project_folder" // its next run would wait for the folder here
 )
 
 type machineRunResponse struct {
@@ -212,54 +213,60 @@ func (h *Handler) machineRun(ctx context.Context, row db.ListMachineRunsRow, mem
 	switch {
 	case !task.IssueID.Valid:
 		run.StaysReason = drainStaysNotIssue
-	case task.Status != "running" || !row.CanSteer:
+	case task.Status != "running" || !row.CanSteer || service.IsTriageTask(task):
 		run.StaysReason = drainStaysCannotSteer
 	case row.HasPending:
 		run.StaysReason = drainStaysFollowUp
 	case !h.canInvokeAgent(ctx, row.Agent, "member", userID, userID, uuidToString(row.Agent.WorkspaceID)):
 		run.StaysReason = drainStaysNoAccess
-	// Last, so that it means a backup is all that is missing.
-	case !backup.Valid:
-		run.StaysReason = drainStaysNoBackup
+	default:
+		stays, err := h.Queries.RunStaysWithProjectFolder(ctx, db.RunStaysWithProjectFolderParams{
+			AgentID: task.AgentID, IssueID: task.IssueID, BackupRuntimeID: backup,
+		})
+		if err != nil {
+			return run, err
+		}
+		// No backup comes last, so that it means a backup is all that is missing.
+		if stays {
+			run.StaysReason = drainStaysFolder
+		} else if !backup.Valid {
+			run.StaysReason = drainStaysNoBackup
+		}
 	}
 	return run, nil
 }
 
-// handOverRun queues the run that takes over, then asks the running one to
-// finish. In that order a failure never stops work that nothing continues.
+// handOverRun queues the run that takes over and asks the running one to finish.
+// The task was read before other runs were handed over, so it may have changed.
 func (h *Handler) handOverRun(ctx context.Context, task db.AgentTaskQueue, member db.Member) bool {
 	// A client that disconnects must not leave a run half handed over.
 	ctx = context.WithoutCancel(ctx)
-	next, err := h.TaskService.RerunIssue(ctx, task.IssueID, task.ID, pgtype.UUID{}, member.UserID, true, nil)
+	var asked *db.CreateTaskSupplementRow
+	_, err := h.TaskService.HandOverRun(ctx, task, member.UserID, func(q *db.Queries) error {
+		// The run's own id is the request id: a run is asked once, however often
+		// the machine is drained.
+		created, err := q.CreateTaskSupplement(ctx, db.CreateTaskSupplementParams{
+			TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: member.WorkspaceID,
+			AuthorID: member.UserID, Content: drainMessage, ClientRequestID: task.ID,
+		})
+		asked = &created
+		return err
+	})
 	if err != nil {
-		slog.Warn("drain: rerun failed", "task_id", uuidToString(task.ID), "error", err)
+		slog.Info("drain: run not handed over", "task_id", uuidToString(task.ID), "error", err)
 		return false
 	}
-	// The run's own id is the request id: a run is asked once, however often
-	// the machine is drained.
-	created, err := h.Queries.CreateTaskSupplement(ctx, db.CreateTaskSupplementParams{
-		TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: member.WorkspaceID,
-		AuthorID: member.UserID, Content: drainMessage, ClientRequestID: task.ID,
-	})
-	if isUniqueViolation(err) {
+	if asked == nil {
 		return true
 	}
-	if err != nil {
-		// Most likely it finished by itself meanwhile, so nothing is left to do.
-		slog.Info("drain: run not asked to finish", "task_id", uuidToString(task.ID), "error", err)
-		if _, err := h.TaskService.CancelTask(ctx, next.ID); err != nil {
-			slog.Warn("drain: cancel unused rerun failed", "task_id", uuidToString(next.ID), "error", err)
-		}
-		return false
-	}
-	if comment, err := h.Queries.GetComment(ctx, created.ID); err == nil {
+	if comment, err := h.Queries.GetComment(ctx, asked.ID); err == nil {
 		resp := commentToResponse(comment, nil, nil)
-		resp.IssueRevision = created.IssueRevision
+		resp.IssueRevision = asked.IssueRevision
 		applyCommentSupplements(&resp, []CommentSupplementResponse{{
-			TaskID: uuidToString(task.ID), AgentID: uuidToString(task.AgentID), Status: created.SupplementStatus,
+			TaskID: uuidToString(task.ID), AgentID: uuidToString(task.AgentID), Status: asked.SupplementStatus,
 		}})
-		payload := map[string]any{"comment": resp, "issue_revision": created.IssueRevision}
-		service.AddCommentIssueTouch(payload, created.IssueUpdatedAt, created.IssueLastActivityAt)
+		payload := map[string]any{"comment": resp, "issue_revision": asked.IssueRevision}
+		service.AddCommentIssueTouch(payload, asked.IssueUpdatedAt, asked.IssueLastActivityAt)
 		h.publish(protocol.EventCommentCreated, uuidToString(member.WorkspaceID), "member", uuidToString(member.UserID), payload)
 	}
 	h.notifyTaskSupplementAvailable(ctx, task)
