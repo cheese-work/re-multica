@@ -122,18 +122,39 @@ func blockText(block any) (string, bool) {
 	return "", false
 }
 
-// BoundMCPResponse bounds one JSON-RPC tools/call response. Anything it does
-// not recognize is returned unchanged.
+// BoundMCPResponse bounds each tools/call result of a JSON-RPC response or
+// batch of responses. Anything it does not recognize is returned unchanged.
 func BoundMCPResponse(dir string, body []byte) ([]byte, bool) {
-	var message map[string]any
+	var response any
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	if decoder.Decode(&message) != nil {
+	if decoder.Decode(&response) != nil {
 		return body, false
 	}
-	result, _ := message["result"].(map[string]any)
-	if result == nil {
+	messages, ok := response.([]any)
+	if !ok {
+		messages = []any{response}
+	}
+	changed := false
+	for _, message := range messages {
+		changed = boundMCPMessage(dir, message) || changed
+	}
+	if !changed {
 		return body, false
+	}
+	out, err := json.Marshal(response)
+	if err != nil {
+		return body, false
+	}
+	return out, true
+}
+
+// boundMCPMessage bounds one decoded message in place.
+func boundMCPMessage(dir string, message any) bool {
+	fields, _ := message.(map[string]any)
+	result, _ := fields["result"].(map[string]any)
+	if result == nil {
+		return false
 	}
 	status := "success"
 	if result["isError"] == true {
@@ -150,14 +171,10 @@ func BoundMCPResponse(dir string, body []byte) ([]byte, bool) {
 	}
 	text := blocksText(content)
 	if utf8.RuneCountInString(text) <= Threshold {
-		return body, false
+		return false
 	}
 	result["content"] = replaceBlocks(content, preview(dir, status, text))
-	out, err := json.Marshal(message)
-	if err != nil {
-		return body, false
-	}
-	return out, true
+	return true
 }
 
 func preview(dir, status, text string) string {
