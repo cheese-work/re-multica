@@ -139,6 +139,14 @@ func TestRuntimeOrderKeepsNewerSettings(t *testing.T) {
 	// Settings the user did edit are saved.
 	save(entry(first, "edited", false), entry(second, "old-b", true))
 	want("edited", "new-b")
+	// The agent was moved by hand to a runtime outside the list; adding that one
+	// keeps the settings the agent has there.
+	fx.Exec(t, `UPDATE agent SET runtime_id = $2, model = 'by-hand', custom_args = '["--by-hand"]' WHERE id = $1`, agentID, third)
+	save(entry(first, "edited", true), entry(third, "", true))
+	want("edited", "by-hand")
+	if m := mustAgent(t, agentID).Model.String; m != "by-hand" {
+		t.Fatalf("agent model = %q, want the one set by hand", m)
+	}
 }
 
 func TestRuntimeOrderRefusals(t *testing.T) {

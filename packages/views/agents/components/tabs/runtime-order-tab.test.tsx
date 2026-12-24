@@ -88,6 +88,18 @@ describe("RuntimeOrderTab", () => {
     ]);
   });
 
+  it("adds the runtime in use with the agent's settings after a manual move", async () => {
+    await renderTab(order({ held: true, entries: [entry("rt-2")] }));
+    expect(screen.getByRole("button", { name: text.resume })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "pick rt-1" }));
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder).toHaveBeenCalled());
+    expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
+      { runtime_id: "rt-2", keep_settings: true },
+      { runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"], keep_settings: true },
+    ]);
+  });
+
   it("lets arrow keys reach the drag inside the settings dialog, which stops them", async () => {
     getOrder.mockResolvedValue(order({ entries: [entry("rt-1"), entry("rt-2")] }));
     render(
