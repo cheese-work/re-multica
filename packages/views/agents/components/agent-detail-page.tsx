@@ -93,11 +93,10 @@ import {
 } from "./agent-advanced-settings";
 import { AgentAppsSection } from "./agent-apps-section";
 import { AgentInstructionsSection } from "./agent-instructions-section";
-import { AgentMapSection } from "./agent-map-section";
+import { AgentMapSection, hasAgentMap, SkillsSectionWithoutMap as AgentSkillsSection } from "./agent-map-section";
 import { AgentPropertiesPanel } from "./agent-properties-panel";
 import { describeCancelImpact } from "./agent-row-actions";
 import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-section";
-import { AgentSkillsSection } from "./agent-skills-section";
 import { AgentWhereItRunsSection } from "./agent-where-it-runs-section";
 import { AgentWorkDialog } from "./agent-work-dialog";
 import { AgentWorkSections } from "./tabs/activity-tab";
@@ -649,9 +648,6 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     ),
   ].filter(Boolean);
 
-  // The map lists the skills too, so it takes the place of their section.
-  const showMap = canEdit.allowed && !isArchived && runtime && runtime.provider !== "qoder_cloud";
-
   return (
     <>
       <ObjectPage
@@ -712,16 +708,16 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             onViewAll={() => openWork(true)}
           />
 
-          {showMap && (
+          {hasAgentMap(agent, canEdit.allowed) && runtime?.provider !== "qoder_cloud" && (
             <AgentMapSection
               agent={agent}
-              provider={runtime.provider}
+              provider={runtime?.provider}
               availability={presence?.availability ?? "offline"}
               onManageSkills={() => openAdvanced("skills")}
               onManageTools={() => openAdvanced("mcp_config")}
             />
           )}
-          {showMap && (
+          {canEdit.allowed && !isArchived && runtime && runtime.provider !== "qoder_cloud" && (
             <AgentWhereItRunsSection agent={agent} runtimes={runtimes} currentUserId={currentUserId} onManage={() => openAdvanced("runtime_order")} />
           )}
 
@@ -743,13 +739,11 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
                   onManage={() => openAdvanced("composio_mcp")}
                 />
               )}
-              {!showMap && (
-                <AgentSkillsSection
-                  agent={agent}
-                  canEdit={canEdit.allowed}
-                  onManage={() => openAdvanced("skills")}
-                />
-              )}
+              <AgentSkillsSection
+                agent={agent}
+                canEdit={canEdit.allowed}
+                onManage={() => openAdvanced("skills")}
+              />
             </>
           )}
         </div>

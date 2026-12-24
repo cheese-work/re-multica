@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type AgentAvailability, providerSupportsMcpConfig } from "@multica/core/agents";
 import { agentToolUseOptions } from "@multica/core/agents/tool-use";
@@ -14,6 +14,7 @@ import { useT } from "../../i18n";
 import { ObjectSection } from "../../layout/object-page";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import { availabilityConfig } from "../presence";
+import { AgentSkillsSection } from "./agent-skills-section";
 import { SkillAddDialog } from "./skill-add-dialog";
 
 /** Rows per side. The rest is one click away, behind `onManage…`. */
@@ -25,6 +26,14 @@ const LINE_WIDTH = 48;
 /** `runs` is null while the use is unknown. */
 type Item = { key: string; name: string; paused: boolean; restricted?: boolean; runs: number | null };
 
+/** The map is for people who can change what it shows. */
+export const hasAgentMap = (agent: Agent, canEdit: boolean) => canEdit && !agent.archived_at;
+
+/** The map lists the skills too, so their own section shows only without it. */
+export function SkillsSectionWithoutMap(props: ComponentProps<typeof AgentSkillsSection>) {
+  return hasAgentMap(props.agent, props.canEdit) ? null : <AgentSkillsSection {...props} />;
+}
+
 /** Skills on the left, the agent in the middle, tools on the right. */
 export function AgentMapSection({
   agent,
@@ -34,7 +43,8 @@ export function AgentMapSection({
   onManageTools,
 }: {
   agent: Agent;
-  provider: string;
+  /** Missing while the agent has no runtime. */
+  provider?: string;
   availability: AgentAvailability;
   onManageSkills: () => void;
   onManageTools: () => void;

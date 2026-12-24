@@ -13,7 +13,9 @@ vi.mock("@multica/core/api", () => ({ api: { getAgentToolUse: getUse, listAgentM
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("./skill-add-dialog", () => ({ SkillAddDialog: ({ open }: { open: boolean }) => (open ? <p>add dialog</p> : null) }));
 
-import { AgentMapSection } from "./agent-map-section";
+vi.mock("./agent-skills-section", () => ({ AgentSkillsSection: () => <p>skills section</p> }));
+
+import { AgentMapSection, SkillsSectionWithoutMap } from "./agent-map-section";
 
 const text = enAgents.agent_map;
 const skill = (id: string, over = {}) => ({ id, name: `skill ${id}`, description: "", ...over });
@@ -82,6 +84,15 @@ describe("AgentMapSection", () => {
     expect(onManageTools).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: text.add_skill }));
     expect(screen.getByText("add dialog")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an editor", true, null, 0],
+    ["a viewer", false, null, 1],
+    ["an archived agent", true, "2026-01-01T00:00:00Z", 1],
+  ])("lists the skills in one place for %s", (_name, canEdit, archived_at, sections) => {
+    render(<SkillsSectionWithoutMap agent={{ archived_at } as Agent} canEdit={canEdit} onManage={vi.fn()} />);
+    expect(screen.queryAllByText("skills section")).toHaveLength(sections);
   });
 
   it("offers no tool to an agent whose runtime cannot take one", () => {

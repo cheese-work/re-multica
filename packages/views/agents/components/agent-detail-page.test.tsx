@@ -79,13 +79,19 @@ vi.mock("./agent-apps-section", () => ({
   ),
 }));
 vi.mock("./agent-where-it-runs-section", () => ({ AgentWhereItRunsSection: () => null }));
-vi.mock("./agent-map-section", () => ({
-  AgentMapSection: ({ onManageSkills }: { onManageSkills: () => void }) => (
-    <button type="button" onClick={onManageSkills}>
-      manage skills
-    </button>
-  ),
-}));
+vi.mock("./agent-map-section", async () => {
+  const { AgentSkillsSection } = await import("./agent-skills-section");
+  return {
+    hasAgentMap: (_agent: unknown, canEdit: boolean) => canEdit,
+    SkillsSectionWithoutMap: (props: Parameters<typeof AgentSkillsSection>[0]) =>
+      props.canEdit ? null : <AgentSkillsSection {...props} />,
+    AgentMapSection: ({ onManageSkills }: { onManageSkills: () => void }) => (
+      <button type="button" onClick={onManageSkills}>
+        manage skills
+      </button>
+    ),
+  };
+});
 vi.mock("./agent-skills-section", () => ({
   AgentSkillsSection: ({ onManage }: { onManage: () => void }) => (
     <button type="button" onClick={onManage}>
