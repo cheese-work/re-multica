@@ -1,5 +1,6 @@
 // Package transitiongate checks moves into decision or acceptance statuses when
-// settings.transition_evidence_gate is on (RC-343). It does not prove a deployment or preview.
+// settings.transition_evidence_gate is on (RC-343). Acceptance of merged pull
+// requests needs their deployment (RC-342). It does not prove a preview.
 package transitiongate
 
 import (
@@ -10,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -103,7 +105,16 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 			return nil
 		}
 	}
-	cands, err := candidates(ctx, q, issueID) // an issue being created has none
+	// A decision is about a candidate under review; acceptance is about what
+	// merged and, for GitHub, reached its users.
+	accepting := !slices.Contains(s.DecisionStatuses, to)
+	found := 0
+	if accepting {
+		if found, err = checkAccepted(ctx, q, workspaceID, issueID, to); err != nil {
+			return err
+		}
+	}
+	cands, err := candidates(ctx, q, issueID, !accepting) // an issue being created has none
 	if err != nil {
 		return err
 	}
@@ -112,11 +123,48 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 			return r
 		}
 	}
-	if len(cands) == 0 {
+	if found+len(cands) == 0 {
 		return reject("candidate_missing", to, "this move needs a linked pull request that is not closed",
 			"link the candidate pull request to the issue, or declare gate1_design or risk if no build is under review")
 	}
 	return nil
+}
+
+// checkAccepted refuses acceptance while a linked GitHub pull request is
+// unmerged or its change is not yet where its delivery class needs it. It reads
+// only what the server stored; closed pull requests do not count.
+func checkAccepted(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID, to string) (int, error) {
+	prs, err := q.ListAcceptancePullRequests(ctx, issueID)
+	if err != nil {
+		return 0, fmt.Errorf("transition gate: load pull requests: %w", err)
+	}
+	merged := 0
+	for _, pr := range prs {
+		if pr.State == "closed" {
+			continue
+		}
+		r := &Rejection{Status: to, PullRequest: pr.HtmlUrl}
+		switch {
+		case pr.State != "merged":
+			r.Code, r.Reason = "pull_request_not_merged", fmt.Sprintf("%s is not merged", pr.HtmlUrl)
+			r.Hint = "merge the pull request, then retry; unlink it if it is not part of this delivery"
+		case pr.DeliveryClass == ghsnapshot.DeliveryNone:
+		case pr.DeliveryClass != ghsnapshot.DeliveryPipeline && pr.DeliveryClass != ghsnapshot.DeliveryLive:
+			r.Code, r.Reason = "delivery_class_unknown", fmt.Sprintf("%s has no delivery class, so what it still needs is unknown", pr.HtmlUrl)
+			r.Hint = "check the default branch has a readable .multica/delivery.toml and the GitHub App can read it; this merge stays unclassified, so unlink it if it is not part of this delivery"
+		case pr.LiveSha != "" && pr.CheckedSha != pr.LiveSha:
+			r.Code, r.Reason = "deployment_check_pending", fmt.Sprintf("%s is not yet checked against the current live deployment %.12s", pr.HtmlUrl, pr.LiveSha)
+			r.Hint = "wait about a minute for the deployment check, then retry; reopen the issue first if it is done or cancelled"
+		case pr.LiveSha == "" || !pr.Included:
+			r.Code, r.Reason = "merge_not_deployed", fmt.Sprintf("%s is a %s change that is not in the current live deployment", pr.HtmlUrl, pr.DeliveryClass)
+			r.Hint = "deploy the merge to live (or record that deployment), then retry"
+		}
+		if r.Code != "" {
+			return 0, r
+		}
+		merged++
+	}
+	return merged, nil
 }
 
 // CheckBulk refuses a bulk remap into a gated status; issues must move one by one.
@@ -135,15 +183,18 @@ func CheckBulk(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, to s
 // candidate is a linked pull request (GitHub or self-hosted): its head, the head its checks ran on, and their result.
 type candidate struct{ url, head, checkedHead, rollup string }
 
-func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID) ([]candidate, error) {
+// candidates lists the self-hosted candidates and, with github, the GitHub ones.
+func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID, github bool) ([]candidate, error) {
 	var out []candidate
-	prs, err := q.ListPullRequestsByIssue(ctx, issueID)
-	if err != nil {
-		return nil, fmt.Errorf("transition gate: load pull requests: %w", err)
-	}
-	for _, pr := range prs {
-		if pr.State != "closed" {
-			out = append(out, candidate{pr.HtmlUrl, pr.HeadSha, pr.SnapshotHeadSha, pr.ChecksRollupState.String})
+	if github {
+		prs, err := q.ListPullRequestsByIssue(ctx, issueID)
+		if err != nil {
+			return nil, fmt.Errorf("transition gate: load pull requests: %w", err)
+		}
+		for _, pr := range prs {
+			if pr.State != "closed" {
+				out = append(out, candidate{pr.HtmlUrl, pr.HeadSha, pr.SnapshotHeadSha, pr.ChecksRollupState.String})
+			}
 		}
 	}
 	vcs, err := q.ListVCSPullRequestsByIssue(ctx, issueID)

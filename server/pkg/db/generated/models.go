@@ -1303,6 +1303,7 @@ type GithubPullRequest struct {
 	SnapshotHeadSha     string             `json:"snapshot_head_sha"`
 	SnapshotFetchedAt   pgtype.Timestamptz `json:"snapshot_fetched_at"`
 	Deployments         []byte             `json:"deployments"`
+	DeliveryClass       pgtype.Text        `json:"delivery_class"`
 }
 
 type GithubPullRequestCheckRun struct {
