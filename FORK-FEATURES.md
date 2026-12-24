@@ -67,6 +67,8 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S31 | Set up a working workspace from an existing one with one command | planned | public | — |
+| S39 | List upstream changes that can silently break a fork feature | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -279,18 +281,21 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
-<!-- PLACEHOLDER: replace S?? with the assigned number, move the row to the ledger table and uncomment the section.
+### S31 · Set up a working workspace from an existing one with one command
 
-Row (S??, without the outer bars): List upstream changes that can silently break a fork feature | planned | public | —
+- **Gap:** A new workspace has no agents. Copying a squad into it needs an agent there first, and that agent can stop to ask which runtime to use, so setup needs manual steps and has no time limit.
+- **Reproduce:** `multica workspace setup --help` shows the parent help instead of a setup command. On a new workspace, **Import squad** offers no agent to run the import.
+- **Scope:** CLI only, over existing endpoints. Every runtime is checked before the first write. The command copies enabled skills, agents and squads, points mentions at the copies, and waits for one check issue. Environment variables, MCP and runtime configs are listed, never copied; context needs a flag. `--resume` reuses items by name.
+- **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
+- **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
 
-Heading (S??, add the three hashes): S?? · List upstream changes that can silently break a fork feature
+### S39 · List upstream changes that can silently break a fork feature
 
 - **Gap:** Upstream has no fork to protect. A merge without a conflict can add upstream code that skips a fork rule, and tests stay green.
 - **Reproduce:** At the pin the script does not exist, and `scripts/check-upstream-sync.test.mjs` fails.
 - **Scope:** `scripts/check-upstream-sync.mjs` and `.github/workflows/upstream-sync-check.yml`. Read-only, at most 20 items, never blocking.
 - **Retire when:** The fork has no delta, or stops merging upstream.
 - **Rollback:** Delete the script, its test, the workflow and the "Upstream Sync" part of `CONTRIBUTING.md`.
--->
 
 ## Classified, not carried
 
@@ -330,12 +335,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 29 | 44 | 65.9% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 29 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -347,7 +352,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  evidence tooling (S0, S9, S39), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
