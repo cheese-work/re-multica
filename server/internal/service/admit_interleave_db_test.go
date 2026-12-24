@@ -111,8 +111,18 @@ func (f admitFixture) rowWaiters(t *testing.T, xid string) int {
 // package's schema change, are not the contender reaching admission.
 func TestRaceBarrierIgnoresUnrelatedLockWaiters(t *testing.T) {
 	f := newAdmitFixture(t, "")
-	ctx, cancel := context.WithCancel(t.Context())
 	var conns [5]*pgxpool.Conn
+	// The shared pool can be as small as four connections. This test holds one
+	// per session and counts waiters on one more.
+	config := f.pool.Config()
+	config.MaxConns = int32(len(conns)) + 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	f.pool = pool
+	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
