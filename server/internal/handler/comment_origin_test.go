@@ -9,12 +9,12 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 )
 
-func sessionRequest(method, path string, body any) *http.Request {
+func originSessionRequest(method, path string, body any) *http.Request {
 	r := newRequest(method, path, body)
 	return r.WithContext(middleware.WithLoginSession(r.Context()))
 }
 
-func tokenRequest(method, path string, body any) *http.Request {
+func originTokenRequest(method, path string, body any) *http.Request {
 	r := newRequest(method, path, body)
 	return r.WithContext(middleware.WithPersonalAccessToken(r.Context(), middleware.PATAuth{UserID: testUserID}))
 }
@@ -67,9 +67,9 @@ func TestCommentOriginFollowsCredential(t *testing.T) {
 	}
 
 	check("unmarked create", create(newRequest), "")
-	check("token create", create(tokenRequest), "token")
-	app := create(sessionRequest)
+	check("token create", create(originTokenRequest), "token")
+	app := create(originSessionRequest)
 	check("session create", app, "session")
-	check("token edit of a session comment", edit(tokenRequest, app.ID, "rewritten"), "token")
-	check("session edit keeps the token origin", edit(sessionRequest, app.ID, "typed over"), "token")
+	check("token edit of a session comment", edit(originTokenRequest, app.ID, "rewritten"), "token")
+	check("session edit keeps the token origin", edit(originSessionRequest, app.ID, "typed over"), "token")
 }
