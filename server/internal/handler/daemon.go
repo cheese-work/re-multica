@@ -3556,6 +3556,18 @@ func claimResponseAgentIdentityMatches(resp AgentTaskResponse) bool {
 	return resp.AgentID != "" && resp.Agent != nil && resp.Agent.ID == resp.AgentID
 }
 
+// sessionLeftBehind reports that the session a run would resume belongs to
+// another runtime of an agent with an ordered runtime list. The agent may have
+// been moved without anyone asking, so the run has to be told that it starts
+// without that session.
+func (h *Handler) sessionLeftBehind(ctx context.Context, task *db.AgentTaskQueue, sessionRuntimeID pgtype.UUID) bool {
+	if sessionRuntimeID == task.RuntimeID {
+		return false
+	}
+	ordered, err := h.Queries.AgentHasRuntimeOrder(ctx, task.AgentID)
+	return err == nil && ordered
+}
+
 // buildClaimedTaskResponse assembles the full daemon claim payload for a
 // single already-claimed task and computes the exact comment ids embedded in
 // it (deliveredCommentIDs). Shared by the per-runtime handler
@@ -4358,6 +4370,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// the newest run on the issue. nil unless that run proved it
 					// delivered its prompt to the provider (MUL-7344).
 					resumeAnchor = newResumedRunAnchor(src.Status, src.StartedAt, src.IssueSnapshot)
+				} else if src.SessionID.Valid && h.sessionLeftBehind(r.Context(), task, src.RuntimeID) {
+					resp.PriorSessionResumeUnavailable = true
 				}
 				// MUL-5305: if the source task withheld its Codex session because
 				// the rollout was missing, this rerun has nothing resumable from it
@@ -4396,6 +4410,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					// cancelled rows, which keep the session resumable but prove
 					// nothing about delivery (MUL-7344).
 					resumeAnchor = newResumedRunAnchor(prior.Status, prior.StartedAt, prior.IssueSnapshot)
+				} else if h.sessionLeftBehind(r.Context(), task, prior.RuntimeID) {
+					resp.PriorSessionResumeUnavailable = true
 				}
 				if prior.WorkDir.Valid {
 					resp.PriorWorkDir = prior.WorkDir.String
@@ -4665,6 +4681,8 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					h.Metrics.RecordChatClaimSessionFallbackHit()
 					if resp.PriorSessionID == "" && prior.RuntimeID == task.RuntimeID {
 						resp.PriorSessionID = prior.SessionID.String
+					} else if resp.PriorSessionID == "" && h.sessionLeftBehind(r.Context(), task, prior.RuntimeID) {
+						resp.PriorSessionResumeUnavailable = true
 					}
 					if prior.WorkDir.Valid && resp.PriorWorkDir == "" {
 						resp.PriorWorkDir = prior.WorkDir.String

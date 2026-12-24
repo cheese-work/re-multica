@@ -11,6 +11,101 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentHasRuntimeOrder = `-- name: AgentHasRuntimeOrder :one
+SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member WHERE agent_id = $1 AND position IS NOT NULL)
+`
+
+func (q *Queries) AgentHasRuntimeOrder(ctx context.Context, agentID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, agentHasRuntimeOrder, agentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const applyFallbackEntryToAgent = `-- name: ApplyFallbackEntryToAgent :one
+UPDATE agent a
+SET runtime_id = p.runtime_id, runtime_mode = rt.runtime_mode,
+    model = p.model, thinking_level = p.thinking_level, service_tier = p.service_tier,
+    custom_args = p.custom_args, custom_args_sealed = p.custom_args_sealed, updated_at = now()
+FROM agent_runtime_pool_member p
+JOIN agent_runtime rt ON rt.id = p.runtime_id
+WHERE a.id = $1 AND p.agent_id = a.id AND p.runtime_id = $2 AND p.position IS NOT NULL
+RETURNING a.id, a.workspace_id, a.name, a.avatar_url, a.runtime_mode, a.runtime_config, a.visibility, a.status, a.max_concurrent_tasks, a.owner_id, a.created_at, a.updated_at, a.description, a.runtime_id, a.instructions, a.archived_at, a.archived_by, a.custom_env, a.custom_args, a.mcp_config, a.model, a.thinking_level, a.composio_toolkit_allowlist, a.permission_mode, a.kind, a.system_key, a.disabled_runtime_skills, a.service_tier, a.conversation_starters, a.custom_env_sealed, a.custom_args_sealed, a.mcp_config_sealed, a.tool_details_visibility
+`
+
+type ApplyFallbackEntryToAgentParams struct {
+	AgentID   pgtype.UUID `json:"agent_id"`
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
+// Binds the agent to an entry and gives it that entry's settings. Sealed values
+// are bound to the workspace, not the row, so they copy as they are.
+func (q *Queries) ApplyFallbackEntryToAgent(ctx context.Context, arg ApplyFallbackEntryToAgentParams) (Agent, error) {
+	row := q.db.QueryRow(ctx, applyFallbackEntryToAgent, arg.AgentID, arg.RuntimeID)
+	var i Agent
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Name,
+		&i.AvatarUrl,
+		&i.RuntimeMode,
+		&i.RuntimeConfig,
+		&i.Visibility,
+		&i.Status,
+		&i.MaxConcurrentTasks,
+		&i.OwnerID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Description,
+		&i.RuntimeID,
+		&i.Instructions,
+		&i.ArchivedAt,
+		&i.ArchivedBy,
+		&i.CustomEnv,
+		&i.CustomArgs,
+		&i.McpConfig,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.ComposioToolkitAllowlist,
+		&i.PermissionMode,
+		&i.Kind,
+		&i.SystemKey,
+		&i.DisabledRuntimeSkills,
+		&i.ServiceTier,
+		&i.ConversationStarters,
+		&i.CustomEnvSealed,
+		&i.CustomArgsSealed,
+		&i.McpConfigSealed,
+		&i.ToolDetailsVisibility,
+	)
+	return i, err
+}
+
+const countTasksOnLostRuntimes = `-- name: CountTasksOnLostRuntimes :one
+SELECT count(*) FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE t.agent_id = $1 AND t.runtime_id <> $2
+  AND t.status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND rt.status = 'offline'
+`
+
+type CountTasksOnLostRuntimesParams struct {
+	AgentID          pgtype.UUID `json:"agent_id"`
+	CurrentRuntimeID pgtype.UUID `json:"current_runtime_id"`
+}
+
+// The agent's unfinished tasks on an offline runtime it is no longer bound to.
+// They stay active until the reconnect grace ends, but must not use up the
+// agent's limit on the machine it moved to. When that machine is online again
+// its tasks count again, so no new work starts until the agent is back under
+// its limit.
+func (q *Queries) CountTasksOnLostRuntimes(ctx context.Context, arg CountTasksOnLostRuntimesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTasksOnLostRuntimes, arg.AgentID, arg.CurrentRuntimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getLastRuntimeMove = `-- name: GetLastRuntimeMove :one
 SELECT agent_id, created_at, id, workspace_id, from_runtime_id, to_runtime_id, reason, applied FROM agent_runtime_move
 WHERE agent_id = $1 AND (applied OR NOT $2::bool)
@@ -76,9 +171,11 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
        (rt.paused_at IS NOT NULL)::bool AS paused,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
-               WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member
+               WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
+       COALESCE(w.settings->>'runtime_fallback_enabled' = 'true', false)::bool AS enabled
 FROM agent_runtime_pool_member p
 JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.archived_at IS NULL
+JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
 WHERE p.position IS NOT NULL
   AND ($1::uuid IS NULL OR p.agent_id = $1::uuid)
@@ -102,6 +199,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	Visibility         pgtype.Text        `json:"visibility"`
 	SharedWith         []pgtype.UUID      `json:"shared_with"`
 	AuthorizerIsMember bool               `json:"authorizer_is_member"`
+	Enabled            bool               `json:"enabled"`
 }
 
 // Every ordered entry of every live agent, with what the fallback planner needs
@@ -133,6 +231,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, agentID pgtype
 			&i.Visibility,
 			&i.SharedWith,
 			&i.AuthorizerIsMember,
+			&i.Enabled,
 		); err != nil {
 			return nil, err
 		}
@@ -142,6 +241,65 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, agentID pgtype
 		return nil, err
 	}
 	return items, nil
+}
+
+const listUnstartedDispatchedTasks = `-- name: ListUnstartedDispatchedTasks :many
+SELECT id, runtime_id, dispatched_at,
+       COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
+FROM agent_task_queue
+WHERE agent_id = $1 AND status = 'dispatched' AND started_at IS NULL
+FOR UPDATE NOWAIT
+`
+
+type ListUnstartedDispatchedTasksRow struct {
+	ID           pgtype.UUID        `json:"id"`
+	RuntimeID    pgtype.UUID        `json:"runtime_id"`
+	DispatchedAt pgtype.Timestamptz `json:"dispatched_at"`
+	Leased       bool               `json:"leased"`
+}
+
+// Tasks handed to a daemon that has not started them. leased means the daemon
+// was still preparing the task a moment ago, so a move has to wait for it.
+// NOWAIT because the caller holds the agent: a failure report holds the task
+// and then needs the agent for its retry, so waiting here would deadlock.
+func (q *Queries) ListUnstartedDispatchedTasks(ctx context.Context, agentID pgtype.UUID) ([]ListUnstartedDispatchedTasksRow, error) {
+	rows, err := q.db.Query(ctx, listUnstartedDispatchedTasks, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnstartedDispatchedTasksRow{}
+	for rows.Next() {
+		var i ListUnstartedDispatchedTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuntimeID,
+			&i.DispatchedAt,
+			&i.Leased,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveAgentSettingsToFallbackEntry = `-- name: SaveAgentSettingsToFallbackEntry :exec
+UPDATE agent_runtime_pool_member p
+SET model = a.model, thinking_level = a.thinking_level, service_tier = a.service_tier,
+    custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed, updated_at = now()
+FROM agent a
+WHERE a.id = $1 AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL
+`
+
+// The agent row is the truth for the entry it runs on, so an edit made in the
+// agent settings is kept when the agent leaves that entry.
+func (q *Queries) SaveAgentSettingsToFallbackEntry(ctx context.Context, agentID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, saveAgentSettingsToFallbackEntry, agentID)
+	return err
 }
 
 const setRuntimeFallbackHealth = `-- name: SetRuntimeFallbackHealth :exec

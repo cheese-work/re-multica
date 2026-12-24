@@ -4378,6 +4378,14 @@ func (s *TaskService) claimTask(ctx context.Context, agentID, runtimeID pgtype.U
 			return fmt.Errorf("count running tasks: %w", err)
 		}
 		if running >= int64(agent.MaxConcurrentTasks) {
+			lost, err := qtx.CountTasksOnLostRuntimes(ctx, db.CountTasksOnLostRuntimesParams{AgentID: agentID, CurrentRuntimeID: claimRuntimeID})
+			if err != nil {
+				outcome = "error_count_running"
+				return fmt.Errorf("count tasks on lost runtimes: %w", err)
+			}
+			running -= lost
+		}
+		if running >= int64(agent.MaxConcurrentTasks) {
 			decisionDetail = claimDecisionDetail{running: running, maxConcurrent: int64(agent.MaxConcurrentTasks)}
 			outcome = "no_capacity"
 			return nil
