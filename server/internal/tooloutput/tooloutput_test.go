@@ -81,7 +81,7 @@ func TestBoundSpoolsLongStreams(t *testing.T) {
 		t.Fatalf("one read returned %d chars, %v", utf8.RuneCountInString(text), err)
 	}
 
-	// Another task has its own directory, and a handle never names a path.
+	// Another session has its own directory, and a handle never names a path.
 	for _, bad := range []struct{ dir, handle string }{
 		{filepath.Join(t.TempDir(), "tool-output"), handle},
 		{dir, "../tool-output/" + handle},
@@ -269,15 +269,15 @@ func TestBoundMCPResponseDropsOutputSchemas(t *testing.T) {
 	}
 }
 
-// A call that ends after the task's cleanup must not bring its directory back.
-func TestSaveNeedsTheTaskDirectory(t *testing.T) {
-	gone := filepath.Join(t.TempDir(), "removed-task")
+// The spool creates its own directory and none above it.
+func TestSaveNeedsTheParentDirectory(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "missing")
 	got, _ := Bound(filepath.Join(gone, "tool-output"), "success", strings.Repeat("x", 20000))
 	if text := got.(string); !strings.Contains(text, "could not be saved") {
 		t.Fatalf("preview = %.200q", text)
 	}
 	if _, err := os.Stat(gone); !os.IsNotExist(err) {
-		t.Fatal("the task directory was recreated")
+		t.Fatal("the parent directory was created")
 	}
 }
 

@@ -215,7 +215,7 @@ O login passa a valer a partir da próxima execução do agente; a execução at
 
 ## Saídas grandes de ferramentas [#large-tool-output]
 
-Em uma tarefa do Claude Code, um resultado de Bash, Grep, WebFetch, tarefa em segundo plano ou ferramenta MCP com mais de 10.000 caracteres não entra inteiro no contexto do modelo. O daemon oculta formatos conhecidos de segredos, salva o texto em um diretório privado da tarefa e entrega ao agente os primeiros e os últimos 1.500 caracteres com um identificador. O agente lê o restante com `multica tool-output read <handle>` ou procura linhas com `--grep "texto"`, que mostra as linhas numeradas com o contexto. Um identificador só funciona na tarefa que o criou, e o texto salvo é apagado junto com o diretório temporário da tarefa.
+Em uma tarefa do Claude Code, um resultado de Bash, Grep, WebFetch, tarefa em segundo plano ou ferramenta MCP com mais de 10.000 caracteres não entra inteiro no contexto do modelo. O daemon oculta formatos conhecidos de segredos, salva o texto em um diretório privado da sessão do agente e entrega ao agente os primeiros e os últimos 1.500 caracteres com um identificador. O agente lê o restante com `multica tool-output read <handle>` ou procura linhas com `--grep "texto"`, que mostra as linhas numeradas com o contexto. Um identificador só funciona na sessão do agente que o criou, inclusive em execuções posteriores que a retomam. O texto salvo é apagado após 7 dias, ou antes, a partir do mais antigo, quando o total passa de 1 GiB.
 
 No Claude Code, os resultados da ferramenta Read e de chamadas de ferramenta com falha são entregues sem alteração.
 

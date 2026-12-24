@@ -70,6 +70,7 @@ merging or deployment.
 | S29 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
 | S31 | Bound large command, web search and MCP output in Antigravity runs | planned | public | — |
 | S32 | Search a saved tool output by text or pattern | planned | public | — |
+| S33 | Keep saved tool outputs for the next run of an agent session | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -306,6 +307,14 @@ merging or deployment.
 - **Retire when:** Upstream or the runtime bounds large tool results and lets the agent search them.
 - **Rollback:** Revert the PR. Saved outputs are read by range again.
 
+### S33 · Keep saved tool outputs for the next run of an agent session
+
+- **Gap:** S29 saves outputs in the task's temporary directory. A run that resumes the session still has the handles in its context, but the files are gone.
+- **Reproduce:** With S29 only, the "resumed" case of `TestRunTaskAntigravityBoundsManagedMCPResults` fails: the next run starts with an empty directory.
+- **Scope:** Outputs are kept under the workspaces root, in one directory per workspace, agent, provider and session. A run gets only its own session's directory. When the runtime starts a new session instead of resuming, the new outputs go with the new session. Garbage collection deletes outputs older than 7 days, then the oldest above 1 GiB in total. Files stay redacted with mode 0600.
+- **Retire when:** Upstream keeps bounded tool results for as long as a session can be resumed.
+- **Rollback:** Revert the PR and delete `.tool-output` under the workspaces root. Nothing else reads it.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -344,12 +353,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 32 | 47 | 68.1% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 33 | 48 | 68.8% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 32 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 33 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -361,7 +370,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29, S31, S32), run failure recovery (S27), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29, S31, S32, S33), run failure recovery (S27), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 

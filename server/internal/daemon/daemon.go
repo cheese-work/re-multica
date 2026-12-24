@@ -229,7 +229,6 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
-		tooloutput.DirEnv:      toolOutputDir(tempDir),
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -272,15 +271,6 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		}
 	}
 	return env
-}
-
-// toolOutputDir is where a task spools large tool output. It sits in the task
-// temp directory, so it is private to the task and removed with it.
-func toolOutputDir(tempDir string) string {
-	if tempDir == "" {
-		return ""
-	}
-	return filepath.Join(tempDir, "tool-output")
 }
 
 // taskRunner executes a single agent task and returns the result.
@@ -10613,11 +10603,6 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}()
 
-	if sessionProxy != nil {
-		sessionProxy.toolOutputDirs.Store(task.ID, toolOutputDir(taskTempDir))
-		defer sessionProxy.toolOutputDirs.Delete(task.ID)
-	}
-
 	// Issue #3999 race A: now that env.WorkDir is on disk, transition the
 	// server-side state machine dispatched (or waiting_local_directory) →
 	// running. Calling StartTask before Prepare/Reuse let any consumer
@@ -10808,6 +10793,26 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	// After the resume gates: PriorSessionID is now the session to continue.
+	toolOutputs, err := openToolOutputSession(d.cfg.WorkspacesRoot, provider, task)
+	if err != nil {
+		return TaskResult{}, fmt.Errorf("prepare tool output directory: %w", err)
+	}
+	defer func() {
+		if err := toolOutputs.settle(taskResult.SessionID); err != nil {
+			taskLog.Warn("saved tool outputs are lost to this session", "error", err)
+		}
+	}()
+	useToolOutputs := func() {
+		agentEnv[tooloutput.DirEnv] = toolOutputs.dir
+		if sessionProxy != nil {
+			sessionProxy.toolOutputDirs.Store(task.ID, toolOutputs.dir)
+		}
+	}
+	useToolOutputs()
+	if sessionProxy != nil {
+		defer sessionProxy.toolOutputDirs.Delete(task.ID)
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}
@@ -11569,6 +11574,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		execOpts.ResumeSessionID = ""
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
+		// The new session must not see the outputs of the one it replaces.
+		if err := toolOutputs.startFresh(); err != nil {
+			return TaskResult{}, fmt.Errorf("prepare tool output directory: %w", err)
+		}
+		useToolOutputs()
 		execOpts.ResumeContinuityNotice = ""
 		execOpts.FreshFallbackPrompt = ""
 		taskCtx.PriorSessionResumed = false
