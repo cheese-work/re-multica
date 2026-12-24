@@ -367,6 +367,26 @@ func (q *Queries) CancelNonOwnerTasksByRuntime(ctx context.Context, arg CancelNo
 	return items, nil
 }
 
+const carryRuntimePause = `-- name: CarryRuntimePause :exec
+UPDATE agent_runtime rt
+SET paused_at = old.paused_at, pause_reason = old.pause_reason, updated_at = now()
+FROM agent_runtime old
+WHERE rt.id = $1 AND old.id = $2
+  AND rt.paused_at IS NULL AND old.paused_at IS NOT NULL
+`
+
+type CarryRuntimePauseParams struct {
+	NewRuntimeID pgtype.UUID `json:"new_runtime_id"`
+	OldRuntimeID pgtype.UUID `json:"old_runtime_id"`
+}
+
+// A machine that registers under a new daemon_id is still the machine its owner
+// paused, so the pause moves to the row that replaces the old one.
+func (q *Queries) CarryRuntimePause(ctx context.Context, arg CarryRuntimePauseParams) error {
+	_, err := q.db.Exec(ctx, carryRuntimePause, arg.NewRuntimeID, arg.OldRuntimeID)
+	return err
+}
+
 const countActiveTasksByRuntime = `-- name: CountActiveTasksByRuntime :one
 SELECT count(*) FROM agent_task_queue
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')

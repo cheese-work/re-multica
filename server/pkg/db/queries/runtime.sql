@@ -260,6 +260,15 @@ FROM target
 WHERE rt.id = target.id
 RETURNING rt.*;
 
+-- name: CarryRuntimePause :exec
+-- A machine that registers under a new daemon_id is still the machine its owner
+-- paused, so the pause moves to the row that replaces the old one.
+UPDATE agent_runtime rt
+SET paused_at = old.paused_at, pause_reason = old.pause_reason, updated_at = now()
+FROM agent_runtime old
+WHERE rt.id = @new_runtime_id AND old.id = @old_runtime_id
+  AND rt.paused_at IS NULL AND old.paused_at IS NOT NULL;
+
 -- name: UpdateAgentRuntimeCustomNameByDaemon :many
 -- Machine-level rename (MUL-4217): applies one custom name to every runtime
 -- sharing a daemon_id in the workspace, since a single machine hosts one

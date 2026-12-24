@@ -4075,7 +4075,7 @@ WITH victims AS (
           OR EXISTS (
               SELECT 1 FROM agent_runtime r
               WHERE r.id = agent_task_queue.runtime_id
-                AND r.status <> 'online'
+                AND r.status <> 'online' AND r.paused_at IS NULL
                 AND COALESCE(r.last_seen_at, r.updated_at) <
                     now() - make_interval(secs => $1::double precision)
           )
@@ -4105,7 +4105,7 @@ WHERE t.id = v.id
       OR EXISTS (
           SELECT 1 FROM agent_runtime r
           WHERE r.id = t.runtime_id
-            AND r.status <> 'online'
+            AND r.status <> 'online' AND r.paused_at IS NULL
             AND COALESCE(r.last_seen_at, r.updated_at) <
                 now() - make_interval(secs => $1::double precision)
       )
@@ -4125,7 +4125,8 @@ type ExpireStaleQueuedTasksParams struct {
 
 // Expire queued work only when the task has waited beyond reconnect grace AND
 // its runtime has been offline for longer than that grace (last_seen_at on an
-// offline row is the last moment it was known alive). Online runtimes keep
+// offline row is the last moment it was known alive). A paused runtime's queue
+// waits however long the machine is shut down. Online runtimes keep
 // their queues regardless of length. Missing runtime references are handled
 // defensively.
 //
@@ -4455,7 +4456,7 @@ WITH victims AS (
       AND NOT EXISTS (
           SELECT 1 FROM agent_runtime runtime
           WHERE runtime.id = retry.runtime_id
-            AND runtime.status = 'online'
+            AND (runtime.status = 'online' OR runtime.paused_at IS NOT NULL)
       )
     ORDER BY retry.fire_at, retry.created_at
     LIMIT $2::int
@@ -4480,7 +4481,7 @@ WHERE retry.id = victims.id
   AND NOT EXISTS (
       SELECT 1 FROM agent_runtime runtime
       WHERE runtime.id = retry.runtime_id
-        AND runtime.status = 'online'
+        AND (runtime.status = 'online' OR runtime.paused_at IS NOT NULL)
   )
 RETURNING retry.id, retry.agent_id, retry.issue_id, retry.status, retry.priority, retry.dispatched_at, retry.started_at, retry.completed_at, retry.result, retry.error, retry.created_at, retry.context, retry.runtime_id, retry.session_id, retry.work_dir, retry.trigger_comment_id, retry.chat_session_id, retry.autopilot_run_id, retry.attempt, retry.max_attempts, retry.parent_task_id, retry.failure_reason, retry.trigger_summary, retry.force_fresh_session, retry.is_leader_task, retry.wait_reason, retry.initiator_user_id, retry.handoff_note, retry.prepare_lease_expires_at, retry.squad_id, retry.runtime_mcp_overlay, retry.escalation_for_task_id, retry.fire_at, retry.originator_user_id, retry.runtime_connected_apps, retry.coalesced_comment_ids, retry.delivered_comment_ids, retry.chat_input_task_id, retry.chat_finalize_deferred_at, retry.originator_source, retry.delegated_from_task_id, retry.retry_of_task_id, retry.rerun_of_task_id, retry.rule_version_id, retry.trigger_evidence_kind, retry.trigger_evidence_ref_id, retry.accountable_user_id, retry.session_rollout_missing, retry.retired_session_id, retry.quick_actions_disabled, retry.regenerate_quick_actions_for, retry.branch_name, retry.durable_work_dir, retry.channel_context_revision, retry.comment_thread_id, retry.cancelled_by_type, retry.cancelled_by_id, retry.cancelled_by_name, retry.issue_snapshot, retry.workflow_step, retry.usage_squad_id, retry.doc_id, retry.doc_thread_id, retry.doc_comment_id, retry.transcript_purged_at, retry.transcript_purged_by, retry.first_dispatched_at
 `
@@ -4493,7 +4494,7 @@ type FailExpiredRuntimeReconnectRetriesParams struct {
 // A runtime_offline retry waits in deferred until its runtime returns healthy.
 // Give that recovery state a bounded exit: after one full reconnect grace,
 // fail it with a non-retryable reason so issues, agents, and runtime GC can
-// converge. A runtime that is healthy when this query runs wins the race and
+// converge. A runtime that is healthy or paused when this query runs wins the race and
 // remains deferred for the next daemon poll to promote. The parent join is the
 // lineage discriminator; provider backoff and other deferred task types are
 // intentionally excluded.

@@ -305,7 +305,7 @@ merging or deployment.
 ### S40 · Pause a runtime or machine: keep running work, take no new work, resume later
 
 - **Gap:** A runtime is only online or offline. To keep new work off a machine, its owner has to stop the daemon, which also ends or orphans the runs in progress, or rebind every agent by hand.
-- **Reproduce:** Send `PATCH /api/runtimes/{id}` with `{"paused": true}` for a runtime with one running and one queued task. At the pin the field is ignored and the next claim takes the queued task. `TestPausedRuntimeKeepsRunningWorkAndTakesNoNewWork` fails without the claim fence.
+- **Reproduce:** Send `PATCH /api/runtimes/{id}` with `{"paused": true}` for a runtime with one running and one queued task. At the pin the field is ignored and the next claim takes the queued task. `TestPausedRuntimeKeepsRunningWorkAndTakesNoNewWork` fails without the claim fence, and `TestSweepsKeepWorkWaitingForPausedRuntime` fails when the offline sweeps ignore the pause.
 - **Retire when:** Upstream has a per-runtime state that stops new claims without touching running work, and the same test passes on it.
 - **Rollback:** Resume every paused runtime, then revert the PR and run migration 990010 down, which drops both columns. Queued work on a runtime that is still paused becomes claimable again.
 
