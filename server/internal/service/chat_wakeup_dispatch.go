@@ -56,6 +56,9 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if !agent.RuntimeID.Valid {
 		return db.AgentTaskQueue{}, ErrChatTaskAgentNoRuntime
 	}
+	if err := admitWorkspaceRun(ctx, qtx, agent.WorkspaceID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 
 	binding, bindingErr := qtx.LockChannelChatSessionBindingForContext(ctx, session.ID)
 	if bindingErr != nil && !errors.Is(bindingErr, pgx.ErrNoRows) {
@@ -191,6 +194,9 @@ func (s *TaskService) EnqueueAutomatedChatTurnTx(
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("reload chat agent: %w", err)
 	}
+	if err := admitWorkspaceRun(ctx, qtx, agent.WorkspaceID); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	requesterID := params.RequesterID
 	if !requesterID.Valid {
 		requesterID = session.CreatorID
@@ -288,10 +294,13 @@ func chatWakeupTurnIsSilent(ctx context.Context, qtx *db.Queries, task db.AgentT
 			return false, fmt.Errorf("load chat wakeup: %w", err)
 		}
 		// An automatic retry inherits the original check-in until Finish.
-		// Its own check-in always keeps the turn quiet.
+		// Its own check-in or silent dismissal always keeps the turn quiet.
 		finished := w.Status == "fired" && w.EndReason.String == "finished"
+		silentDismissed := w.Status == "fired" && w.EndReason.String == "silent_dismissed"
 		silent = err == nil && w.LastCheckinTaskID.Valid &&
-			(w.LastCheckinTaskID == task.ID || (!finished && w.LastCheckinTaskID == chatInputOwnerID(task)))
+			(w.LastCheckinTaskID == task.ID ||
+				(silentDismissed && w.LastCheckinTaskID == chatInputOwnerID(task)) ||
+				(!finished && w.LastCheckinTaskID == chatInputOwnerID(task)))
 	} else if row.MessageKind == protocol.ChatMessageKindProjectCheckin && !task.AutopilotRunID.Valid {
 		isSilent, err := qtx.ShouldSilenceProjectCheckin(ctx, db.ShouldSilenceProjectCheckinParams{
 			ChatSessionID: task.ChatSessionID,

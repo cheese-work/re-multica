@@ -7,21 +7,28 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/prtitle"
 	"github.com/multica-ai/multica/server/internal/repoleak"
+	"github.com/multica-ai/multica/server/internal/upstreampr"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // ghGuardCmd backs the daemon's `gh` shim. Before gh contacts GitHub it
-// refuses `gh pr create` on a branch that adds an agent PR rule to the
-// repository's workflows and, with MULTICA_GH_GUARD_TITLES=required (the
-// daemon default), a PR title without exactly one [squash] or [merge].
+// refuses a PR into an upstream whose agent fork is one of the task's
+// repositories (MULTICA_GH_GUARD_REPOS, set by the daemon), `gh pr create`
+// on a branch that adds an agent PR rule to the repository's workflows and,
+// with MULTICA_GH_GUARD_TITLES=required (the
+// daemon default), a PR title that is not a conventional type(scope): subject
+// header with exactly one [squash] or [merge]. It also refuses `gh pr create`
+// for an issue's PR whose body has no close-intent line (checkCloseIntent).
 var ghGuardCmd = &cobra.Command{
 	Use:                "gh-guard -- [gh arguments]",
 	Short:              "Check pull requests against agent rules, then run gh",
@@ -49,7 +56,13 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	if err := checkGHRules(args, getenv); err != nil {
+	// With the managed proxy next, it decides which gh config the call uses and
+	// checks again with that environment.
+	check := checkGHRules
+	if getenv(agent.ManagedGHProxyEnv) == "1" {
+		check = checkBeforeProxy
+	}
+	if err := check(args, getenv); err != nil {
 		return 0, err
 	}
 	gh, err := findRealGH(getenv("PATH"), getenv("MULTICA_GH_GUARD_DIR"))
@@ -61,16 +74,42 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	return runExitCode(c)
 }
 
+// checkBeforeProxy refuses, ahead of the managed proxy's auth request, only
+// what both gh configs it can pick refuse: the task's own, and the host config
+// that replaces the isolated one outside bot mode.
+func checkBeforeProxy(args []string, getenv func(string) string) error {
+	err := checkGHRules(args, getenv)
+	isolated := strings.TrimSpace(getenv("MULTICA_ISOLATED_GH_CONFIG_DIR"))
+	if err == nil || isolated == "" || strings.TrimSpace(getenv("GH_CONFIG_DIR")) != isolated {
+		return err
+	}
+	return checkGHRules(args, func(k string) string {
+		if k == "GH_CONFIG_DIR" {
+			return getenv("MULTICA_HOST_GH_CONFIG_DIR")
+		}
+		return getenv(k)
+	})
+}
+
 // checkGHRules applies the agent PR rules to gh arguments before gh contacts
 // GitHub: with MULTICA_GH_GUARD_TITLES=required, exactly one [squash] or
-// [merge] in a PR title, and on `gh pr create`, no agent PR rule added to the
-// repository's workflows.
+// [merge] in a PR title, and on `gh pr create`, a close-intent line for the
+// PR's issue and no agent PR rule added to the repository's workflows.
 func checkGHRules(args []string, getenv func(string) string) error {
 	refuse := func(err error) error {
 		return fmt.Errorf("multica stopped gh before it contacted GitHub: %w", err)
 	}
 	if reason := ciguard.CheckArgs(append([]string{"gh"}, args...)); reason != "" {
 		return refuse(errors.New(reason))
+	}
+	if repos := getenv("MULTICA_GH_GUARD_REPOS"); repos != "" {
+		target := upstreampr.Target(args, getenv, func() string {
+			config, _ := gitOutput("", "config", "--get-regexp", `^remote\..*\.(url|gh-resolved)$`)
+			return upstreampr.BaseRemote(config)
+		})
+		if err := upstreampr.Check(target, strings.Split(repos, "\n"), ghDefaultHost(getenv)); err != nil {
+			return refuse(err)
+		}
 	}
 	if strings.EqualFold(getenv("MULTICA_GH_GUARD_TITLES"), "required") {
 		if err := prtitle.CheckGH(args); err != nil {
@@ -79,11 +118,52 @@ func checkGHRules(args []string, getenv func(string) string) error {
 	}
 	// Help does not skip this: a misread help flag must not open a PR.
 	if c, _ := prtitle.ParseGH(args); c.Command == "create" {
+		if err := checkCloseIntent(c, getenv); err != nil {
+			return refuse(err)
+		}
 		if err := checkWorkflows(c); err != nil {
 			return refuse(err)
 		}
 	}
 	return nil
+}
+
+// ghDefaultHost returns the host gh uses for a target that names none: GH_HOST,
+// else the only host in its hosts.yml, else "" (github.com). getenv must be the
+// environment gh will run with.
+func ghDefaultHost(getenv func(string) string) string {
+	if h := strings.TrimSpace(getenv("GH_HOST")); h != "" {
+		return h
+	}
+	dir := getenv("GH_CONFIG_DIR")
+	if dir == "" {
+		if x := getenv("XDG_CONFIG_HOME"); x != "" {
+			dir = filepath.Join(x, "gh")
+		} else if a := getenv("AppData"); runtime.GOOS == "windows" && a != "" {
+			dir = filepath.Join(a, "GitHub CLI")
+		} else {
+			home := getenv("HOME")
+			if runtime.GOOS == "windows" {
+				home = getenv("USERPROFILE")
+			}
+			if home == "" {
+				return ""
+			}
+			dir = filepath.Join(home, ".config", "gh")
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "hosts.yml"))
+	if err != nil {
+		return ""
+	}
+	var hosts map[string]any
+	if yaml.Unmarshal(data, &hosts) != nil || len(hosts) != 1 {
+		return ""
+	}
+	for h := range hosts {
+		return h
+	}
+	return ""
 }
 
 // checkManagedGH applies the same rules on the managed gh entry points
@@ -111,6 +191,67 @@ func runGHRelayHelper(args []string, stderr io.Writer) int {
 		}
 	}
 	return agent.RunGHRelay(args)
+}
+
+var (
+	parenthesized = regexp.MustCompile(`\(([^()]*)\)`)
+	issueKey      = regexp.MustCompile(`\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b`)
+	htmlComment   = regexp.MustCompile(`(?s)<!--.*?-->`)
+	// Standard names shaped like an issue key: UTF-8, SHA-256, CVE-2026-1234.
+	standardName = regexp.MustCompile(`^(?:AES|CRC|CVE|CWE|ECMA|HTTP|IEEE|ISO|PEP|RFC|RSA|SHA|SSL|TLS|UCS|UTF)-`)
+)
+
+// checkCloseIntent applies to a PR for an issue: one named by
+// MULTICA_ISSUE_IDENTIFIER or by a key in parentheses in the title that is
+// not a standard name. Its body
+// needs a line that starts with Closes, Fixes, Resolves or, for partial work,
+// Part of, followed by one of those IDs.
+func checkCloseIntent(c prtitle.Call, getenv func(string) string) error {
+	title, titled := c.Flag("title")
+	if c.Help && !titled {
+		return nil
+	}
+	var ids []string
+	if id := strings.TrimSpace(getenv("MULTICA_ISSUE_IDENTIFIER")); id != "" {
+		ids = append(ids, id)
+	}
+	for _, group := range parenthesized.FindAllStringSubmatch(title, -1) {
+		for _, key := range issueKey.FindAllString(group[1], -1) {
+			if !standardName.MatchString(key) {
+				ids = append(ids, key)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	body, err := prBody(c)
+	if err == nil {
+		body = htmlComment.ReplaceAllString(body, "")
+		for _, id := range ids {
+			line := `(?im)^[ \t]*(?:[-*][ \t]+)?(?:closes|fixes|resolves|part of):?[ \t]+` + regexp.QuoteMeta(id) + `\b`
+			if regexp.MustCompile(line).MatchString(body) {
+				return nil
+			}
+		}
+		err = errors.New("PR body has no close-intent line for " + ids[0])
+	}
+	return fmt.Errorf(`%w: pass --body or --body-file <path> with "Closes %s" on its own line, or "Part of %s" if this PR is only part of the issue`, err, ids[0], ids[0])
+}
+
+// prBody returns the body gh would send: --body-file wins over --body. Only a
+// regular file is read, so the check never drains a stream gh still needs.
+func prBody(c prtitle.Call) (string, error) {
+	file, _ := c.Flag("body-file")
+	if file == "" {
+		body, _ := c.Flag("body")
+		return body, nil
+	}
+	if info, err := os.Stat(file); file == "-" || err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("Multica cannot check the PR body in --body-file %q, which is not a readable regular file", file)
+	}
+	b, err := os.ReadFile(file)
+	return string(b), err
 }
 
 // checkWorkflows compares the workflow and action files of every head gh may

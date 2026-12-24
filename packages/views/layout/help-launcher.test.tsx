@@ -30,6 +30,10 @@ vi.mock("@multica/core/auth", () => ({
 // The download entry is gated on the desktop-shell probe, which reads a
 // preload-injected bridge that jsdom never has. Mock it so both platforms are
 // reachable from the same suite.
+vi.mock("../navigation", () => ({
+  useNavigation: () => ({ getShareableUrl: (path: string) => `https://instance.example${path}` }),
+}));
+
 vi.mock("../platform/local-directory", () => ({
   isDesktopShell: vi.fn(() => false),
 }));
@@ -201,6 +205,12 @@ describe("HelpLauncher", () => {
     render(<HelpLauncher />);
     const link = screen.getByRole("link", { name: /Desktop app/ });
     expect(link).toHaveAttribute("href", "https://multica.ai/download");
+  });
+
+  it("links Changelog to this instance, not multica.ai", () => {
+    render(<HelpLauncher />);
+    const link = screen.getByRole("link", { name: /Changelog/ });
+    expect(link).toHaveAttribute("href", "https://instance.example/changelog");
   });
 
   it.each([

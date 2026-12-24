@@ -143,7 +143,7 @@ func dispatchBlockedFallbackMessage(code DispatchReasonCode) string {
 	case ReasonIssueInTriage:
 		return "the issue is in Triage and has no owner to run yet; accept it out of Triage first"
 	case ReasonProjectAccessBlocked:
-		return "the agent's owner is not a member of this private project"
+		return "the person this run acts for or the agent's owner cannot access this project"
 	case ReasonOpenBlockers:
 		return "the issue is waiting for its blockers; its assignee starts when they end"
 	default:

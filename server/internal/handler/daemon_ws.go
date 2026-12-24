@@ -101,6 +101,7 @@ func (h *Handler) buildDaemonWebSocketIdentity(w http.ResponseWriter, r *http.Re
 			rt.LastSeenAt.Valid,
 		)
 		identity.RuntimeLeases[runtimeID].MachineKey = restartMachineKey(workspaceID, uuidToString(rt.OwnerID), rt.DaemonID.String)
+		identity.RuntimeLeases[runtimeID].DaemonID = rt.DaemonID.String
 	}
 
 	primaryWorkspaceID := ""

@@ -21,8 +21,9 @@ jobs:
         uses: actions/checkout@v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          # Full blobs: a blobless clone fetches missing ones from origin, which
+          # does not have upstream's.
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
 
       - name: Compare with upstream main
@@ -30,5 +31,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --no-tags --filter=blob:none https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+          git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+          # A branch opened before the check landed does not carry the script yet.
+          [ -f scripts/check-upstream-conflicts.mjs ] || git checkout origin/main -- scripts/check-upstream-conflicts.mjs
           node scripts/check-upstream-conflicts.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
