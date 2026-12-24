@@ -3150,6 +3150,28 @@ func (q *Queries) RewriteComment(ctx context.Context, arg RewriteCommentParams) 
 	return i, err
 }
 
+const setCommentQuestionReleasedStatus = `-- name: SetCommentQuestionReleasedStatus :exec
+UPDATE comment
+SET question = jsonb_set(question, '{released_status}', to_jsonb($1::text))
+WHERE issue_id = $2
+  AND workspace_id = $3
+  AND question IS NOT NULL
+`
+
+type SetCommentQuestionReleasedStatusParams struct {
+	Status      string      `json:"status"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Records on every question of an issue the status it was given when it
+// stopped waiting on them; empty clears it. Server bookkeeping, so the comment
+// revision stands. The caller holds the issue lock.
+func (q *Queries) SetCommentQuestionReleasedStatus(ctx context.Context, arg SetCommentQuestionReleasedStatusParams) error {
+	_, err := q.db.Exec(ctx, setCommentQuestionReleasedStatus, arg.Status, arg.IssueID, arg.WorkspaceID)
+	return err
+}
+
 const tombstoneComment = `-- name: TombstoneComment :one
 UPDATE comment SET
     content = '',
