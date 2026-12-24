@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -297,6 +298,13 @@ type WakeupEnableInput struct {
 	At       *time.Time `json:"at,omitempty"`
 	Rearm    bool       `json:"rearm,omitempty"`
 }
+
+type WakeupRestoreInput struct {
+	Revision int64 `json:"revision"`
+}
+
+// wakeupRestoreWindow is how long a cancel can be undone, as for chat wakeups.
+const wakeupRestoreWindow = chatWakeupRestoreWindow
 
 type WakeupInstructionInput struct {
 	Instruction         string `json:"instruction"`
@@ -627,32 +635,39 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	// Subscribe and inspect the concrete source under the same row lock. This
 	// closes the already-terminal race even if the caller exits immediately.
-	if filterTask.Valid && slices.Contains([]string{"completed", "failed", "cancelled"}, target.Status) && slices.Contains(in.EventTypes, eventcontract.TaskEvent(target.Status)) {
-		payload, _ := json.Marshal(map[string]any{
-			"event_id": util.UUIDToString(target.ID) + ":" + target.Status, "event_type": eventcontract.TaskEvent(target.Status), "version": 1,
-			"occurred_at": target.CompletedAt, "observed_at": now, "registration_snapshot": true,
-			"workspace_id": util.UUIDToString(issue.WorkspaceID), "issue_id": util.UUIDToString(issue.ID),
-			"task_id": util.UUIDToString(target.ID), "source_task_id": util.UUIDToString(target.ID), "status": target.Status,
-			"agent_id": util.UUIDToString(target.AgentID), "actor_type": "agent", "actor_id": util.UUIDToString(target.AgentID),
-			"retry_of_task_id": target.RetryOfTaskID, "rerun_of_task_id": target.RerunOfTaskID,
-		})
-		_, err = q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: out.ID, Revision: out.Revision, EventKey: util.UUIDToString(target.ID) + ":" + target.Status, EventType: "task." + target.Status, Payload: payload})
-		if err != nil {
-			return out, err
-		}
-		if out.Mode == "once" {
-			out.Enabled = false
-			err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: out.ID, Enabled: false})
-			if err != nil {
-				return out, err
-			}
-		}
+	if out, err = captureFinishedSource(ctx, q, out, target, now); err != nil {
+		return out, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return out, err
 	}
 	s.publishWakeupActivities(activities...)
 	return out, nil
+}
+
+// captureFinishedSource records the end of the run a rule waits for when that
+// run is already over, since no event will announce it again. target is the
+// locked filter run, or zero without a run filter.
+func captureFinishedSource(ctx context.Context, q *db.Queries, w db.IssueWakeup, target db.AgentTaskQueue, now time.Time) (db.IssueWakeup, error) {
+	if !target.ID.Valid || !slices.Contains([]string{"completed", "failed", "cancelled"}, target.Status) || !slices.Contains(w.EventTypes, eventcontract.TaskEvent(target.Status)) {
+		return w, nil
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"event_id": util.UUIDToString(target.ID) + ":" + target.Status, "event_type": eventcontract.TaskEvent(target.Status), "version": 1,
+		"occurred_at": target.CompletedAt, "observed_at": now, "registration_snapshot": true,
+		"workspace_id": util.UUIDToString(w.WorkspaceID), "issue_id": util.UUIDToString(w.IssueID),
+		"task_id": util.UUIDToString(target.ID), "source_task_id": util.UUIDToString(target.ID), "status": target.Status,
+		"agent_id": util.UUIDToString(target.AgentID), "actor_type": "agent", "actor_id": util.UUIDToString(target.AgentID),
+		"retry_of_task_id": target.RetryOfTaskID, "rerun_of_task_id": target.RerunOfTaskID,
+	})
+	if _, err := q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: w.ID, Revision: w.Revision, EventKey: util.UUIDToString(target.ID) + ":" + target.Status, EventType: "task." + target.Status, Payload: payload}); err != nil {
+		return w, err
+	}
+	if w.Mode == "once" {
+		w.Enabled = false
+		return w, q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: false})
+	}
+	return w, nil
 }
 
 func (s *IssueWakeupService) authorize(ctx context.Context, q *db.Queries, ws, member pgtype.UUID, a db.Agent) error {
@@ -1009,7 +1024,7 @@ func (s *IssueWakeupService) pendingInputs(ctx context.Context, workspaceIDs []p
 			return out, fmt.Errorf("list pending wakeup inputs: %w", err)
 		}
 		for _, g := range groups {
-			held := g.Reserved || g.OwnClaimed || g.UserWaiting
+			held := g.Reserved || g.OwnClaimed || g.UserWaiting || g.AdmissionHeld
 			if !held && g.SystemRule {
 				waiting, known := systemWaiting[g.IssueID]
 				if !known {
@@ -1096,6 +1111,9 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if _, err = q.LockWorkspaceForChatSessionCreate(ctx, prev.WorkspaceID); err != nil {
 			return err
 		}
+	}
+	if err = lockRunAdmission(ctx, q, prev.IssueID, prev.AgentID); err != nil {
+		return err
 	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1200,7 +1218,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if next, err = s.pollCondition(ctx, tx, q, w, now); err != nil {
 				return err
 			}
-		} else if _, _, _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
+		} else if _, err = consumeConditionHints(ctx, tx, w.ID); err != nil {
 			return err
 		}
 	}
@@ -1329,11 +1347,20 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		return commit()
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
-	manual := true
+	// Only a repeating timer can be declined as unchanged: a one-time timer or a
+	// timeout asks once, so it must run even when nothing changed.
+	manual, clock, fingerprint := true, w.Mode != "once", ""
+	asked, timeout := false, false
 	for _, r := range receipts {
 		ids = append(ids, r.ID)
-		manual = manual && r.EventType == wakeupManualEventType
+		// "Wake now" is a person's request only when no agent asked for it.
+		person := r.EventType == wakeupManualEventType && !requestedByAgent(r.Payload)
+		manual, asked = manual && person, asked || person
+		clock = clock && r.EventType == "time.due"
+		timeout = timeout || r.EventType == wakeupTimeoutEventType
 	}
+	// A person's "wake now" passes whatever arrived beside it.
+	oneTime := w.Mode == "once" || timeout
 	if w.Mode == "once" {
 		enabled = false
 		next = pgtype.Timestamptz{}
@@ -1346,7 +1373,29 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if err != nil {
 			return err
 		}
-		if self {
+		// Run admission (RC-329) settles a declined firing of a repeating rule
+		// the same way as an acknowledged one: its inputs are consumed and no run
+		// starts. A one-time wait would end with nobody left to follow up, so it
+		// is kept and asked again on a later pass.
+		var reason dispatch.ReasonCode
+		var admitErr error
+		if !self {
+			fingerprint, admitErr = admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, Instruction: w.Instruction, HumanMention: asked, ClockWakeup: clock, HeldNote: w.LastError.String})
+			var declined bool
+			if reason, declined = AdmissionReason(admitErr); admitErr != nil && !declined {
+				return admitErr
+			}
+		}
+		if reason != "" && oneTime {
+			if err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: heldNote(reason), Valid: true}}); err != nil {
+				return err
+			}
+			if err = commit(); err == nil {
+				s.Tasks.publishAdmission(ctx, admitErr)
+			}
+			return err
+		}
+		if self || reason != "" {
 			// An acknowledged event leaves the rule waiting for its first run.
 			// An acknowledged condition has already been satisfied.
 			if w.Kind == "event" && w.Mode == "once" && len(w.Condition) == 0 && !timedOut {
@@ -1365,11 +1414,18 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
 			details["outcome"] = wakeupOutcomeAcknowledged
+			if reason != "" {
+				// Shown as acknowledged: no run started. The reason is for audit.
+				details["admission"] = string(reason)
+			}
 			delete(details, "task_id")
 			if err = note(wakeupActivityTriggered, details); err != nil {
 				return err
 			}
-			return commit()
+			if err = commit(); err == nil {
+				s.Tasks.publishAdmission(ctx, admitErr)
+			}
+			return err
 		}
 		waiting, err := hasWaitingRun(ctx, q, issue.ID, w.AgentID, w.CreatedBy)
 		if err != nil {
@@ -1455,7 +1511,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				}
 			}
 		}
-		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain})
+		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain}
+		if fingerprint != "" {
+			wakeupContext["input_fingerprint"] = fingerprint // compared by the next clock firing (RC-329)
+		}
+		contextJSON, _ := json.Marshal(wakeupContext)
 		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: agent.RuntimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: leaderSquadID.Valid, Valid: true}, SquadID: leaderSquadID, UsageSquadID: usageSquadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 	}
 	if err != nil {
@@ -1573,6 +1633,110 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	for _, task := range tasks {
 		s.Tasks.broadcastTaskEvent(ctx, protocol.EventTaskCancelled, task)
 	}
+	return out, nil
+}
+
+// Restore undoes the member's own recent Disable. Enable starts a rule over as
+// the caller's; this only reverses what Disable wrote, so the creator, source,
+// count, times and condition state carry on as if it had not been cancelled. A
+// time that passed in between fires on the next tick. Runs that Disable
+// withdrew stay cancelled.
+func (s *IssueWakeupService) Restore(ctx context.Context, issueID, id, member pgtype.UUID, in WakeupRestoreInput) (db.IssueWakeup, error) {
+	var out db.IssueWakeup
+	tx, err := s.Tasks.TxStarter.Begin(ctx)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback(ctx)
+	q := s.Tasks.Queries.WithTx(tx)
+	var now time.Time
+	if err = tx.QueryRow(ctx, "SELECT now() FROM workspace w JOIN issue i ON i.workspace_id=w.id WHERE i.id=$1 FOR KEY SHARE OF w", issueID).Scan(&now); err != nil {
+		return out, err
+	}
+	issue, err := q.LockWakeupIssue(ctx, issueID)
+	if err != nil {
+		return out, err
+	}
+	membership, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: member, WorkspaceID: issue.WorkspaceID})
+	if err != nil {
+		return out, ErrWakeupForbidden
+	}
+	w, err := q.LockIssueWakeup(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	if w.IssueID != issue.ID || w.WorkspaceID != issue.WorkspaceID {
+		return out, pgx.ErrNoRows
+	}
+	if w.SystemRule.Valid || (w.CreatedBy != member && membership.Role != "owner" && membership.Role != "admin") {
+		return out, ErrWakeupForbidden
+	}
+	if in.Revision < 1 {
+		return out, fmt.Errorf("%w: revision is required", ErrWakeupInput)
+	}
+	if w.Revision != in.Revision {
+		return out, ErrWakeupConflict
+	}
+	if w.Enabled {
+		return w, tx.Commit(ctx)
+	}
+	active, err := wakeupIssueActive(ctx, q, issue)
+	if err != nil {
+		return out, err
+	}
+	if !active {
+		return out, fmt.Errorf("%w: issue is closed", ErrWakeupInput)
+	}
+	// Disable logs who cancelled in its own transaction, so that entry carries
+	// the same timestamp. A rule that was closed, paused or cancelled by anyone
+	// else has no such entry: nobody may put it back to work in the creator's
+	// name except through Enable, as themselves.
+	var ownCancel bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activity_log WHERE issue_id=$1 AND created_at=$2 AND action=$3
+		AND actor_type='member' AND actor_id=$4 AND details->'wakeup'->>'id'=$5)`,
+		issue.ID, w.DisabledAt, wakeupActivityDisabled, member, util.UUIDToString(w.ID)).Scan(&ownCancel); err != nil {
+		return out, err
+	}
+	if !ownCancel || now.Sub(w.DisabledAt.Time) > wakeupRestoreWindow {
+		return out, fmt.Errorf("%w: only your own recent cancel can be undone", ErrWakeupInput)
+	}
+	agent, err := q.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: w.AgentID, WorkspaceID: w.WorkspaceID})
+	if err != nil {
+		return out, ErrWakeupAgentNotInvocable
+	}
+	if err = s.authorizeRun(ctx, q, issue, w.CreatedBy, agent); err != nil {
+		return out, err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=true,disabled_at=NULL,updated_at=now() WHERE id=$1", w.ID); err != nil {
+		return out, err
+	}
+	// Inputs captured before the cancel were discarded with the same timestamp.
+	if _, err = tx.Exec(ctx, "UPDATE issue_wakeup_receipt SET processed_at=NULL WHERE wakeup_id=$1 AND revision=$2 AND processed_at=$3", w.ID, w.Revision, w.DisabledAt); err != nil {
+		return out, err
+	}
+	if out, err = q.LockIssueWakeup(ctx, w.ID); err != nil {
+		return out, err
+	}
+	act, err := recordWakeupActivity(ctx, q, out, wakeupActivityEnabled, "member", member, nil)
+	if err != nil {
+		return out, err
+	}
+	if w.FilterTaskID.Valid {
+		target, e := q.LockWakeupSourceTask(ctx, db.LockWakeupSourceTaskParams{ID: w.FilterTaskID, IssueID: issue.ID})
+		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+			return out, e
+		}
+		// Only an end the rule missed while it was off.
+		if e == nil && target.CompletedAt.Valid && !target.CompletedAt.Time.Before(w.DisabledAt.Time) {
+			if out, err = captureFinishedSource(ctx, q, out, target, now); err != nil {
+				return out, err
+			}
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return out, err
+	}
+	s.publishWakeupActivities(act)
 	return out, nil
 }
 

@@ -31,9 +31,26 @@ import (
 // fakeDeployAncestry answers MergedInto from a table of repo@deployed_sha
 // pairs that contain the repo's merge commit. With fail set every check errors.
 type fakeDeployAncestry struct {
-	contains map[string]bool
-	fail     bool
-	calls    int
+	contains   map[string]bool
+	fail       bool
+	calls      int
+	classes    map[string]string // delivery class by repo; absent is unreadable
+	classified int
+	onClassify func() // runs during each DeliveryClass call
+}
+
+func (f *fakeDeployAncestry) DeliveryClass(ctx context.Context, _ int64, _, repo string, _ int32) (string, error) {
+	f.classified++
+	if f.onClassify != nil {
+		f.onClassify()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if class := f.classes[repo]; class != "" {
+		return class, nil
+	}
+	return "", errors.New("no delivery rules")
 }
 
 func (f *fakeDeployAncestry) MergedInto(_ context.Context, _ int64, _, repo string, _ int32, deployedSHA string) (string, bool, error) {

@@ -58,6 +58,29 @@ type AgentRuntimeResponse struct {
 	LastSeenAt  *string `json:"last_seen_at"`
 	CreatedAt   string  `json:"created_at"`
 	UpdatedAt   string  `json:"updated_at"`
+	// DaemonSlots is set on list and update responses while one daemon that
+	// can change its task limit live is heartbeating for this machine.
+	DaemonSlots *DaemonSlots `json:"daemon_slots,omitempty"`
+}
+
+// DaemonSlots is a daemon's machine-wide task limit and current use.
+type DaemonSlots struct {
+	Max        int   `json:"max"`
+	Active     int64 `json:"active"`
+	PendingMax int   `json:"pending_max,omitempty"`
+}
+
+// daemonSlots reads the slots last reported under a machine key; nil when
+// unknown, including on a store error.
+func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
+	if key == "" {
+		return nil
+	}
+	snap, _, err := h.Restarts.access(ctx, key, nil)
+	if err != nil || snap.Instance == nil || snap.Instance.MaxTasks == 0 {
+		return nil
+	}
+	return &DaemonSlots{Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
 }
 
 func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
@@ -511,6 +534,9 @@ type UpdateAgentRuntimeRequest struct {
 	// cap. Absent leaves it unchanged. Owner / workspace admin only.
 	MaxConcurrentTasks json.RawMessage `json:"max_concurrent_tasks,omitempty"`
 	maxConcurrentTasks pgtype.Int4
+	// DaemonMaxConcurrentTasks asks the runtime's daemon to change its
+	// machine-wide task slot limit. Owner / workspace admin only.
+	DaemonMaxConcurrentTasks *int `json:"daemon_max_concurrent_tasks,omitempty"`
 }
 
 // parseRuntimeMaxConcurrentTasks decodes the tri-state PATCH field: JSON null
@@ -596,6 +622,33 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+	}
+
+	var slotKey string
+	var reportedSlots int
+	if n := req.DaemonMaxConcurrentTasks; n != nil {
+		// It writes to the machine's local config, so agents cannot ask.
+		if isMachineCredentialActor(r) {
+			writeError(w, http.StatusForbidden, "only a person can change a daemon's task limit")
+			return
+		}
+		// The limit covers every workspace the daemon serves, so no workspace
+		// role grants it.
+		if !h.requestIsUser(r, rt.OwnerID) {
+			writeError(w, http.StatusForbidden, "only the runtime owner can change a daemon's task limit")
+			return
+		}
+		if *n < 1 || *n > protocol.MaxDaemonConcurrentTasks {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("daemon_max_concurrent_tasks must be between 1 and %d", protocol.MaxDaemonConcurrentTasks))
+			return
+		}
+		slotKey = restartKey(rt)
+		current := h.daemonSlots(r.Context(), slotKey)
+		if current == nil || rt.Status != "online" {
+			writeError(w, http.StatusConflict, "this runtime has no single online daemon that can change its task limit; update or restart it and try again")
+			return
+		}
+		reportedSlots = current.Max
 	}
 
 	changed := false
@@ -712,6 +765,16 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		changed = true
 	}
 
+	if req.DaemonMaxConcurrentTasks != nil {
+		if err := h.Restarts.requestSlots(r.Context(), slotKey, reportedSlots, *req.DaemonMaxConcurrentTasks); err != nil {
+			slog.Error("queue daemon task limit failed", "error", err, "runtime_id", runtimeID)
+			writeError(w, http.StatusServiceUnavailable, "could not queue the daemon task limit")
+			return
+		}
+		h.requestDaemonPendingWork(uuidToString(rt.ID), protocol.PendingWorkKindDaemonConfig)
+		changed = true
+	}
+
 	if changed {
 		// Notify connected clients that runtime metadata changed so the
 		// list/detail pages refresh — matches the pattern used by
@@ -721,7 +784,11 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	writeJSON(w, http.StatusOK, runtimeToResponse(rt))
+	resp := runtimeToResponse(rt)
+	if rt.Status == "online" {
+		resp.DaemonSlots = h.daemonSlots(r.Context(), restartKey(rt))
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // updateRuntimeMaxConcurrentTasks writes the runtime-wide cap and then waits
@@ -1454,8 +1521,18 @@ func (h *Handler) ListAgentRuntimes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := make([]AgentRuntimeResponse, len(runtimes))
+	// One daemon serves every runtime on a machine, so read its slots once.
+	machines := map[string]*DaemonSlots{}
 	for i, rt := range runtimes {
 		resp[i] = runtimeToResponse(rt)
+		if key := restartKey(rt); key != "" && rt.Status == "online" {
+			slots, ok := machines[key]
+			if !ok {
+				slots = h.daemonSlots(r.Context(), key)
+				machines[key] = slots
+			}
+			resp[i].DaemonSlots = slots
+		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)
