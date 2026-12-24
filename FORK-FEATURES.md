@@ -77,7 +77,6 @@ merging or deployment.
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 | S31 | Set up a working workspace from an existing one with one command | planned | public | — |
 | S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
-| S35 | MCP `list_runs` lists the runs of an issue or agent with token usage | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -306,14 +305,6 @@ merging or deployment.
 - **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
 - **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
 
-### S35 · MCP `list_runs` lists the runs of an issue or agent with token usage
-
-- **Gap:** The public MCP server has no tool that reads agent runs, so a client cannot see whether a run finished, why it failed or what it used.
-- **Reproduce:** Call `tools/list` with a read-only MCP token. No tool returns runs, and `TestPublicMCPListRuns` in `server/cmd/server/public_mcp_runs_test.go` fails without the patch.
-- **Scope:** Read only, over the existing issue and agent run lists and their access checks. It returns run and agent ids, status, times, the failure reason code and token counts per provider and model, and no output, error text, prompt or path.
-- **Retire when:** Upstream's MCP server lists runs by issue and by agent with status, failure reason and the four token counts, and the access cases of the same test pass on it.
-- **Rollback:** Revert the PR. It adds one tool and two read routes to the in-process MCP router, with no schema, REST or CLI change.
-
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -352,12 +343,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 32 | 47 | 68.1% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 32 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -369,7 +360,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11, S35),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
