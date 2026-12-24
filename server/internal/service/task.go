@@ -6886,21 +6886,25 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 		}
 		return nil, err
 	}
-	if _, err := admitIssueRun(ctx, qtx, admitRequest{IssueID: parent.IssueID, AgentID: parent.AgentID}); err != nil {
-		if _, declined := AdmissionReason(err); !declined {
-			return nil, err
-		}
-		// A sweeper may have retained chat guidance for this retry.
+	if admitErr := inSavepoint(ctx, tx, qtx, func(q *db.Queries) error {
+		_, err := admitIssueRun(ctx, q, admitRequest{IssueID: parent.IssueID, AgentID: parent.AgentID})
+		return err
+	}); admitErr != nil {
+		// A sweeper may have retained chat guidance for this retry. Nothing asks
+		// again, so it goes back whether admission declined or failed.
 		settlement, serr := s.settleRetainedSupplementsWithoutRetryTx(ctx, qtx, parent)
 		if serr != nil {
-			return nil, fmt.Errorf("task auto-retry: settle retained supplements: %w", serr)
+			return nil, fmt.Errorf("task auto-retry: settle retained supplements: %w", errors.Join(serr, admitErr))
 		}
 		// Commit so a run cap's Blocked move is kept.
 		if cerr := tx.Commit(ctx); cerr != nil {
-			return nil, fmt.Errorf("task auto-retry: commit admission: %w", cerr)
+			return nil, fmt.Errorf("task auto-retry: commit admission: %w", errors.Join(cerr, admitErr))
 		}
 		s.PublishChatSupplementSettlement(ctx, settlement)
-		s.publishAdmission(ctx, err)
+		s.publishAdmission(ctx, admitErr)
+		if _, declined := AdmissionReason(admitErr); !declined {
+			return nil, admitErr
+		}
 		return nil, nil
 	}
 	var child db.AgentTaskQueue

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -93,13 +94,49 @@ func TestRunAdmissionDatabaseErrorStillFailsParent(t *testing.T) {
 	}
 }
 
-// A paused workspace refuses the retry of a chat task, which has no issue, and
-// hands a retained supplement back to its author.
-func TestRunAdmissionPausedRefusesChatRetry(t *testing.T) {
+// failWorkspaceReadTx fails the first workspace read, the one admission makes,
+// with a real database error that aborts the transaction it runs in.
+type failWorkspaceReadStarter struct {
+	TxStarter
+	failed bool
+}
+
+func (s *failWorkspaceReadStarter) Begin(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.TxStarter.Begin(ctx)
+	return &failWorkspaceReadTx{Tx: tx, starter: s}, err
+}
+
+type failWorkspaceReadTx struct {
+	pgx.Tx
+	starter *failWorkspaceReadStarter
+}
+
+func (tx *failWorkspaceReadTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	sp, err := tx.Tx.Begin(ctx)
+	return &failWorkspaceReadTx{Tx: sp, starter: tx.starter}, err
+}
+
+func (tx *failWorkspaceReadTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	if !tx.starter.failed && strings.Contains(sql, "-- name: GetWorkspace :one") {
+		tx.starter.failed = true
+		return tx.Tx.QueryRow(ctx, `SELECT 1/0`)
+	}
+	return tx.Tx.QueryRow(ctx, sql, args...)
+}
+
+// A chat task has no issue. When admission refuses its retry or fails, a
+// retained supplement goes back to its author.
+func TestRunAdmissionRefusedChatRetryReturnsGuidance(t *testing.T) {
 	for _, tc := range []struct {
 		name, policy      string
 		retries, restored int
-	}{{"paused", `{"paused": true}`, 0, 1}, {"control", `{}`, 1, 0}} {
+		dbError, wantErr  bool
+	}{
+		{name: "paused", policy: `{"paused": true}`, restored: 1},
+		{name: "unreadable policy", policy: `{"paused": "yes"}`, restored: 1, wantErr: true},
+		{name: "database error", policy: `{}`, restored: 1, dbError: true, wantErr: true},
+		{name: "control", policy: `{}`, retries: 1},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAdmitFixture(t, tc.policy)
 			var sessionID string
@@ -114,6 +151,12 @@ func TestRunAdmissionPausedRefusesChatRetry(t *testing.T) {
 				f.pool.Exec(context.Background(), `DELETE FROM chat_session WHERE id = $1`, sessionID)
 			})
 
+			injectError := func() {
+				if tc.dbError {
+					f.svc.TxStarter = &failWorkspaceReadStarter{TxStarter: f.pool}
+				}
+			}
+			injectError()
 			running := f.retryableTask(t, "running", nil, sessionID)
 			f.failOnTimeout(t, running)
 			if got := f.taskStatus(t, running.ID); got != "failed" {
@@ -129,9 +172,10 @@ func TestRunAdmissionPausedRefusesChatRetry(t *testing.T) {
 			f.exec(t, `WITH m AS (INSERT INTO chat_message (chat_session_id, task_id, role, content) VALUES ($1, $2, 'user', 'and this') RETURNING id)
 				INSERT INTO chat_task_supplement (task_id, message_id, chat_session_id, workspace_id, author_id, status)
 				SELECT $2, id, $1, $3, $4, 'withdrawn' FROM m`, sessionID, swept.ID, f.workspaceID, f.userID)
+			injectError()
 			child, err := f.svc.MaybeRetryFailedTask(context.Background(), swept)
-			if err != nil {
-				t.Fatal(err)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("MaybeRetryFailedTask error = %v, want error %v", err, tc.wantErr)
 			}
 			if (child != nil) != (tc.retries == 1) {
 				t.Fatalf("MaybeRetryFailedTask child = %v, want %d", child, tc.retries)
