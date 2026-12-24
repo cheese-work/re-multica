@@ -51,13 +51,13 @@ type AgentRuntimeResponse struct {
 	ProfileID *string `json:"profile_id"`
 	// MaxConcurrentTasks caps tasks running at once across every agent bound
 	// to this runtime (GitHub #9626); null means no runtime-wide cap.
-	MaxConcurrentTasks *int32  `json:"max_concurrent_tasks"`
+	MaxConcurrentTasks *int32 `json:"max_concurrent_tasks"`
 	// PausedAt is set while the runtime takes no new work; null otherwise.
-	PausedAt           *string `json:"paused_at"`
-	PauseReason        *string `json:"pause_reason"`
-	LastSeenAt         *string `json:"last_seen_at"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
+	PausedAt    *string `json:"paused_at"`
+	PauseReason *string `json:"pause_reason"`
+	LastSeenAt  *string `json:"last_seen_at"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
 	// DaemonSlots is set on list and update responses while one daemon that
 	// can change its task limit live is heartbeating for this machine.
 	DaemonSlots *DaemonSlots `json:"daemon_slots,omitempty"`
