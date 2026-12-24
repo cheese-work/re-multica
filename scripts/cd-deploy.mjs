@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Gates and runs .github/workflows/cd-deploy.yml: `authorize`, `find`, `admit <record>` and `cutover`.
+// Gates and runs .github/workflows/cd-deploy.yml: `authorize`, `find`, `admit <record>`, `cutover` and `verify`.
 // Installation names (repository, owners, actors) come from repository variables. Host commands,
 // paths and the health URL come from a private host config file (KEY=VALUE lines), never from code.
 import { spawnSync } from "node:child_process";
@@ -92,14 +92,18 @@ const seconds = (v, d) => (/^\d+$/.test(v ?? "") ? Number(v) : d);
 
 // Cuts E5 over to the candidate's pinned digests and reads it back; on failure restores the
 // predecessor by digest when the schema allows. State lives in STATE_DIR/marker.json: only a
-// `clear` marker whose commit and digests match what E5 runs lets a cutover start.
+// `clear` marker whose commit and digests match what E5 runs lets a cutover start. With `verify`,
+// a later job checks that E5 still serves that baseline and recreates dead containers at most once.
 export async function cutover(o, deps = {}) {
   const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log } = deps;
   const cfg = Object.fromEntries(readFileSync(o.config, "utf8").split("\n").map((l) => l.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
   fail(HOST_KEYS.filter((k) => !cfg[k]).map((k) => `host config lacks ${k}`));
   const podman = cfg.PODMAN || "podman";
+  // When a job ends, its runner kills every process whose environment holds the job's tracking id.
+  // conmon and rootlessport inherit the environment of whatever starts a container.
+  const { RUNNER_TRACKING_ID: _, ...env } = process.env;
   const exec = (cmd, args) => {
-    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000 });
+    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, env });
     if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
     return (r.stdout ?? "").trim();
   };
@@ -112,20 +116,63 @@ export async function cutover(o, deps = {}) {
   };
   const job = { run: o.run, attempt: o.attempt, runner: o.runner };
   const running = (c) => {
-    const r = run(podman, ["inspect", c, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000 });
+    const r = run(podman, ["inspect", c, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000, env });
     const [name = "", digest = "", status = ""] = r.status === 0 ? r.stdout.trim().split("|") : [];
     return name && digest && status === "running" ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
   };
+  const get = (url) => fetchImpl(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  // podman reports a container as running while its port forwarder is dead, so ask the published
+  // port for a page and for an API call that the web container passes on to the backend.
+  const webServes = async () => {
+    const r = run(podman, ["port", cfg.WEB_CONTAINER], { encoding: "utf8", timeout: 60_000, env });
+    const [, host, port] = (r.status === 0 && r.stdout.match(/\/tcp -> (\S+):(\d+)/)) || [];
+    if (!port) return false;
+    const base = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
+    return (await Promise.all([get(`${base}/login`), get(`${base}/api/config`)])).every((p) => p?.ok);
+  };
   const live = async () => {
-    const get = (url) => fetchImpl(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
-    const [res, ready] = await Promise.all([get(cfg.HEALTH_URL), get(cfg.READY_URL)]);
+    const [res, ready, web] = await Promise.all([get(cfg.HEALTH_URL), get(cfg.READY_URL), webServes()]);
     const h = res?.ok && ready?.ok ? await res.json().catch(() => ({})) : {};
-    return { sha: h.status === "ok" ? (h.commit ?? "") : "", backend: running(cfg.BACKEND_CONTAINER), web: running(cfg.WEB_CONTAINER) };
+    return { sha: h.status === "ok" ? (h.commit ?? "") : "", backend: running(cfg.BACKEND_CONTAINER), web: web ? running(cfg.WEB_CONTAINER) : "" };
   };
   const same = (a, b) => a.sha === b.sha && a.backend === b.backend && a.web === b.web;
   const pick = ({ sha, backend, web }) => ({ sha, backend, web });
+  const readySeconds = seconds(cfg.READY_SECONDS, 180);
+  const settle = async (t, wait = readySeconds) => {
+    let s = await live();
+    for (const end = Date.now() + wait * 1000; !same(s, t) && Date.now() < end; s = await live()) await sleep(5000);
+    return s;
+  };
+  const found = (s) => `commit ${s.sha || "none (unhealthy)"}, backend ${s.backend || "none"}, web ${s.web || "none (stopped or not answering)"}`;
+  const override = join(cfg.STATE_DIR, "images.yml");
+  const up = (t) => {
+    writeFileSync(override, `services:\n  backend:\n    image: ${t.backend}\n  frontend:\n    image: ${t.web}\n`);
+    exec(cfg.COMPOSE, ["-f", override, "up", "-d", "--no-build", "backend", "frontend"]);
+  };
 
   let m = existsSync(markerPath) ? JSON.parse(readFileSync(markerPath, "utf8")) : null;
+  if (o.verify) {
+    if (!m) fail(["no runner baseline on E5"]);
+    const s = await settle(m, Math.min(readySeconds, 30));
+    const errors = [];
+    if (m.state !== "clear") errors.push(`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}`);
+    if (m.sha !== o.sha) errors.push(`the E5 baseline is ${m.sha}, not the candidate ${o.sha}`);
+    for (const [kind, name] of [["backend", cfg.BACKEND_CONTAINER], ["web", cfg.WEB_CONTAINER]]) {
+      const image = running(name);
+      if (image && image !== m[kind]) errors.push(`${kind} ${image} is not the pinned ${m[kind]}`);
+    }
+    if (same(s, m)) return (fail(errors), "verified");
+    const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s)}`;
+    if (errors.length) fail([dead, ...errors, "not recreated: only a finished deployment of this candidate is"]);
+    // Safe with migrations: the deploy job saw these digests ready, so their migrations are applied and
+    // the entrypoint's migrate step has nothing to do. `up` alone keeps a container that looks Up, and
+    // one without conmon cannot be restarted. The job fails either way, because E5 was down.
+    const backendDead = s.sha !== m.sha || s.backend !== m.backend;
+    for (const c of [cfg.WEB_CONTAINER, ...(backendDead ? [cfg.BACKEND_CONTAINER] : [])]) exec(podman, ["rm", "-f", "--ignore", c]);
+    up(m);
+    const after = await settle(m);
+    fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after)}`}`]);
+  }
   const now = await live();
   if (o.adopt) {
     fail(SHA.test(now.sha) && now.backend && now.web ? [] : ["cannot adopt: E5 is not healthy or a running image digest is unreadable"]);
@@ -149,22 +196,21 @@ export async function cutover(o, deps = {}) {
   if (migrations.length && !cfg.BACKUP) fail(["the candidate adds migrations; the host config needs a BACKUP command"]);
   if (o.dryRun) return "planned";
 
+  // Pull before arming: a registry failure must neither suspend deployments nor start an outage.
+  for (const image of [target.backend, target.web]) exec(podman, ["pull", image]);
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
-  const override = join(cfg.STATE_DIR, "images.yml");
   const apply = async (t) => {
     try {
       exec(podman, ["pull", t.backend]);
       exec(podman, ["pull", t.web]);
-      writeFileSync(override, `services:\n  backend:\n    image: ${t.backend}\n  frontend:\n    image: ${t.web}\n`);
-      exec(cfg.COMPOSE, ["-f", override, "up", "-d", "--no-build", "backend", "frontend"]);
+      up(t);
     } catch (err) {
       if (!(err instanceof GateError)) throw err;
       return err.message;
     }
-    let s = await live();
-    for (const end = Date.now() + seconds(cfg.READY_SECONDS, 180) * 1000; !same(s, t) && Date.now() < end; s = await live()) await sleep(5000);
-    if (!same(s, t)) return `readback found commit ${s.sha || "none (unhealthy)"}, backend ${s.backend || "none"}, web ${s.web || "none"}`;
+    const s = await settle(t);
+    if (!same(s, t)) return `readback found ${found(s)}`;
     for (let left = seconds(cfg.OBSERVE_SECONDS, 120); left > 0; left -= 10) {
       await sleep(10_000);
       if (!same(await live(), t)) return "E5 became unhealthy or changed during the observation window";
@@ -202,9 +248,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     find: async () => output({ run: (await qualification(env, env.CANDIDATE_SHA)).id }),
     admit: async () => output(admit(JSON.parse(readFileSync(arg, "utf8")), await api(env, `actions/runs/${env.QUALIFY_RUN}`, fetch), { sha: env.CANDIDATE_SHA, repository: env.GITHUB_REPOSITORY })),
     cutover: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, backend: env.BACKEND_REF, web: env.WEB_REF, adopt: env.ADOPT === "true", dryRun: env.DRY_RUN === "true", run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME }),
+    verify: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true }),
   };
   try {
-    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs authorize|find|admit <record>|cutover");
+    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs authorize|find|admit <record>|cutover|verify");
     console.log(await commands[cmd]());
   } catch (err) {
     if (!(err instanceof GateError)) throw err;
