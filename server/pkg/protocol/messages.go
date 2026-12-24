@@ -148,10 +148,20 @@ const (
 	// released before guests index their role tables by role and crash on an
 	// unknown one. Authorization never depends on it.
 	AppCapabilityWorkspaceGuestsV1 = "workspace-guests-v1"
+
+	// AppCapabilityAgentListSummaryV1 is advertised (X-Client-Capabilities) by
+	// web and desktop builds that read an agent's instructions and skill
+	// descriptions from the agent itself rather than from its row in the agent
+	// list. The list leaves those fields out for every other caller too; only a
+	// web or desktop build without this capability still gets them, because it
+	// renders the list row as the agent's page and would show an empty prompt
+	// that a save then writes over the real one.
+	AppCapabilityAgentListSummaryV1 = "agent-list-summary-v1"
 )
 
 // ChatQuickAction is a server-validated follow-up attached to one assistant
-// reply. Label is the concise chip text; Prompt is the full next user turn.
+// reply. Label is both the concise chip text and the exact message sent back
+// to the agent; Prompt mirrors Label for mixed-version client compatibility.
 type ChatQuickAction struct {
 	Label   string `json:"label"`
 	Prompt  string `json:"prompt"`
@@ -228,6 +238,7 @@ type WorkspacesChangedPayload struct{}
 // newer server stays safe on an older daemon.
 const (
 	PendingWorkKindRestart          = "restart"
+	PendingWorkKindDaemonConfig     = "daemon_config"
 	PendingWorkKindModelList        = "model_list"
 	PendingWorkKindLocalSkills      = "local_skills"
 	PendingWorkKindLocalSkillImport = "local_skill_import"
@@ -408,6 +419,21 @@ type ChatMessagePayload struct {
 	Content       string `json:"content"`
 	TaskID        string `json:"task_id,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	// QuotedMessage previews the earlier message this one replies to.
+	QuotedMessage *ChatQuotedMessage `json:"quoted_message,omitempty"`
+}
+
+// ChatQuotedMessage previews the message a chat message replies to, so a
+// client can draw the quote without having loaded the original.
+type ChatQuotedMessage struct {
+	ID   string `json:"id"`
+	Role string `json:"role,omitempty"`
+	// Content is the start of the original's Markdown.
+	Content string `json:"content,omitempty"`
+	// AttachmentName is the original's first file, for messages without text.
+	AttachmentName string `json:"attachment_name,omitempty"`
+	// Unavailable marks an original that no longer exists.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // Chat message kinds (chat_message.message_kind). Additive: unknown values
@@ -434,9 +460,17 @@ const (
 	// divider naming the wakeup (wakeup_id) instead of the text.
 	ChatMessageKindWakeup = "wakeup"
 	// ChatMessageKindProjectNotice marks a lightweight server-authored notice
-	// inside a Project main chat (e.g. Lead Agent hot-swap or passive flowback
-	// notice when the hourly circuit breaker is tripped).
+	// inside a Project main chat (e.g. Lead Agent hot-swap, context rollover
+	// divider, or passive flowback notice when the hourly circuit breaker is
+	// tripped).
 	ChatMessageKindProjectNotice = "project_notice"
+	// ChatContextCompactedNoticeText is the canonical English body written on
+	// a project_notice row when a long chat session rolls over to a fresh
+	// underlying model session (auto idle rollover or manual organize-context).
+	// Updated clients localize this canonical notice into a subtle hairline
+	// divider, while older web/desktop/mobile clients still render it cleanly
+	// as a centered project_notice without schema breakage (MUL-11913).
+	ChatContextCompactedNoticeText = "Earlier context organized"
 	// ChatMessageKindProjectKickoff is the server-authored, hidden first-turn
 	// trigger for a Project Lead Agent's proactive opening greeting. Filtered out
 	// of user-facing APIs and clients while kept in ListChatInputMessages so the
@@ -631,6 +665,10 @@ type DaemonHeartbeatAckPayload struct {
 	// that don't know this field silently ignore it (standard JSON behavior)
 	// and fall back to the singular PendingLocalSkillImport above.
 	PendingLocalSkillImports []DaemonHeartbeatPendingLocalSkillImport `json:"pending_local_skill_imports,omitempty"`
+
+	// PendingMaxConcurrentTasks asks the daemon to change its task slot
+	// limit. It repeats until the daemon reports a different limit.
+	PendingMaxConcurrentTasks int `json:"pending_max_concurrent_tasks,omitempty"`
 }
 
 // HeartbeatStatusRuntimeGone is the ack Status used when the runtime row no

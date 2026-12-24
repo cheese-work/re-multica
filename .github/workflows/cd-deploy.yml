@@ -211,3 +211,23 @@ jobs:
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
         run: node scripts/cd-deploy.mjs verify
+
+  # Red here means the deploy is fine but the design canvas is behind: the run names the UI commits
+  # that the Doop Baseline page does not show. See scripts/doop-baseline.mjs.
+  baseline:
+    needs: [authorize, verify]
+    if: ${{ always() && needs.verify.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Compare the Doop Baseline with the deployed commit
+        env:
+          CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
+        run: node scripts/doop-baseline.mjs "$CANDIDATE_SHA"

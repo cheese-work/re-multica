@@ -52,7 +52,7 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 	// The discovery session's workspace is a temp dir: the server treats the
 	// process cwd as the workspace, and running inside a real checkout would
 	// both pollute it and pick up its dotenv (design doc §6 R8).
-	tmp, err := os.MkdirTemp("", "multica-zcode-discovery-")
+	tmp, err := os.MkdirTemp("", RunTempPattern("multica-zcode-discovery-", ""))
 	if err != nil {
 		return empty, nil
 	}
@@ -85,8 +85,7 @@ func discoverZcodeModels(ctx context.Context, runtimeCmd Command) (Catalog, erro
 		_ = stdin.Close()
 		signalProcessGroup(cmd, syscall.SIGKILL)
 		// Wait also consumes CommandContext watchers and closes its pipes.
-		_ = cmd.Wait()
-		releaseProcessGroup(cmd)
+		_ = waitOwnedProcessTree(cmd)
 	}()
 
 	// Wire frames carry no `jsonrpc` member — the server's strict schema

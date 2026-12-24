@@ -184,7 +184,9 @@ export async function cutover(o, deps = {}) {
   const found = (s) => `commit ${s.sha || "none (unhealthy)"}, backend ${s.backend || "none"}, web ${s.web || "none (stopped or not answering)"}`;
   const override = join(cfg.STATE_DIR, "images.yml");
   const up = (t) => {
-    writeFileSync(override, `services:\n  backend:\n    image: ${t.backend}\n  frontend:\n    image: ${t.web}\n`);
+    // podman-compose starts neither container before both have stopped. The backend stops at once, but the
+    // web server waits for its open connections, by default until it is killed after 10 seconds.
+    writeFileSync(override, `services:\n  backend:\n    image: ${t.backend}\n  frontend:\n    image: ${t.web}\n    stop_grace_period: 2s\n`);
     exec(cfg.COMPOSE, ["-f", override, "up", "-d", "--no-build", "backend", "frontend"]);
   };
 
