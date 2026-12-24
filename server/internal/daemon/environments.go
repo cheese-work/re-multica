@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
@@ -49,6 +50,7 @@ type environmentReporter interface {
 // reports both to the issue each task belongs to.
 type environmentService struct {
 	manager        *localenv.Manager
+	initialized    atomic.Bool
 	detector       *localenv.Detector
 	client         environmentReporter
 	logger         *slog.Logger
@@ -227,10 +229,8 @@ func (s *environmentService) hasActive() bool {
 	if s == nil {
 		return false
 	}
-	for _, env := range s.manager.Snapshot() {
-		if env.State == localenv.StateStarting || env.State == localenv.StateRunning {
-			return true
-		}
+	if s.manager.HasActive() {
+		return true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -296,8 +296,9 @@ func (s *environmentService) run(ctx context.Context) {
 	if s == nil {
 		return
 	}
-	if err := s.manager.Load(); err != nil {
-		s.logger.Warn("environments: load state failed", "error", err)
+	loadErr := s.manager.Load()
+	if loadErr != nil {
+		s.logger.Warn("environments: load state failed", "error", loadErr)
 	}
 	s.loadReported()
 	if s.bridge != nil {
@@ -308,7 +309,7 @@ func (s *environmentService) run(ctx context.Context) {
 	for tick := 0; ; tick++ {
 		s.manager.Tick()
 		if tick%environmentDetectEvery == 0 {
-			s.detect(ctx)
+			s.initialized.Store(s.detect(ctx) && loadErr == nil)
 		}
 		s.report(ctx, time.Now())
 		select {
@@ -322,15 +323,16 @@ func (s *environmentService) run(ctx context.Context) {
 	}
 }
 
-func (s *environmentService) detect(ctx context.Context) {
+func (s *environmentService) detect(ctx context.Context) bool {
 	found, err := s.detector.Detect(ctx, s.resolve, s.manager.Owner)
 	if err != nil {
 		s.logger.Debug("environments: detection failed", "error", err)
-		return
+		return false
 	}
 	s.mu.Lock()
 	s.detected, s.owned = found, s.detector.OwnedPorts()
 	s.mu.Unlock()
+	return true
 }
 
 // resolve attributes a working directory to the issue task whose env root

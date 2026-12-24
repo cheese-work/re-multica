@@ -148,6 +148,15 @@ const (
 	// released before guests index their role tables by role and crash on an
 	// unknown one. Authorization never depends on it.
 	AppCapabilityWorkspaceGuestsV1 = "workspace-guests-v1"
+
+	// AppCapabilityAgentListSummaryV1 is advertised (X-Client-Capabilities) by
+	// web and desktop builds that read an agent's instructions and skill
+	// descriptions from the agent itself rather than from its row in the agent
+	// list. The list leaves those fields out for every other caller too; only a
+	// web or desktop build without this capability still gets them, because it
+	// renders the list row as the agent's page and would show an empty prompt
+	// that a save then writes over the real one.
+	AppCapabilityAgentListSummaryV1 = "agent-list-summary-v1"
 )
 
 // ChatQuickAction is a server-validated follow-up attached to one assistant
@@ -410,6 +419,21 @@ type ChatMessagePayload struct {
 	Content       string `json:"content"`
 	TaskID        string `json:"task_id,omitempty"`
 	CreatedAt     string `json:"created_at"`
+	// QuotedMessage previews the earlier message this one replies to.
+	QuotedMessage *ChatQuotedMessage `json:"quoted_message,omitempty"`
+}
+
+// ChatQuotedMessage previews the message a chat message replies to, so a
+// client can draw the quote without having loaded the original.
+type ChatQuotedMessage struct {
+	ID   string `json:"id"`
+	Role string `json:"role,omitempty"`
+	// Content is the start of the original's Markdown.
+	Content string `json:"content,omitempty"`
+	// AttachmentName is the original's first file, for messages without text.
+	AttachmentName string `json:"attachment_name,omitempty"`
+	// Unavailable marks an original that no longer exists.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // Chat message kinds (chat_message.message_kind). Additive: unknown values
@@ -612,6 +636,8 @@ type DaemonHeartbeatRequestPayload struct {
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
+	// Resources is set only on the one heartbeat that carries a sample.
+	Resources Resources `json:"resources,omitempty"`
 }
 
 // DaemonHeartbeatAckPayload is the server's reply to DaemonHeartbeatRequestPayload.
@@ -688,6 +714,7 @@ type DaemonHeartbeatBatchRequest struct {
 	Reason               string           `json:"reason,omitempty"`
 	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
 	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
+	Resources            Resources        `json:"resources,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

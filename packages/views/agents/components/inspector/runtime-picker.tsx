@@ -48,6 +48,7 @@ export function RuntimePicker({
   canEdit = true,
   variant = "chip",
   showLabel = true,
+  placeholder,
   onChange,
 }: {
   value: string;
@@ -58,6 +59,8 @@ export function RuntimePicker({
   canEdit?: boolean;
   variant?: "chip" | "field";
   showLabel?: boolean;
+  /** Shown while nothing is selected. */
+  placeholder?: string;
   onChange: (runtimeId: string) => Promise<void> | void;
 }) {
   const { t } = useT("agents");
@@ -109,7 +112,7 @@ export function RuntimePicker({
     ? selectedMachine && selectedMachine.title !== selectedLabel
       ? `${selectedLabel} · ${selectedMachine.title}`
       : (selectedLabel ?? "")
-    : t(($) => $.pickers.runtime_none);
+    : (placeholder ?? t(($) => $.pickers.runtime_none));
 
   const isOnline = selected?.status === "online";
 
@@ -332,7 +335,7 @@ export function RuntimePicker({
           </button>
         ) : hasOtherRuntimes ? (
           <div className="p-2">
-            <div className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+            <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
               <FilterButton
                 active={filter === "mine"}
                 onClick={() => setFilter("mine")}
@@ -507,7 +510,7 @@ function FilterButton({
     <button
       type="button"
       onClick={onClick}
-      className={`flex-1 rounded-xs px-2 py-0.5 text-caption font-medium transition-colors ${
+      className={`flex-1 rounded-md px-2 py-0.5 text-caption font-medium transition-colors ${
         active
           ? "bg-background text-foreground shadow-surface"
           : "text-muted-foreground hover:text-foreground"

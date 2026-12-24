@@ -1,0 +1,110 @@
+-- name: ListRuntimeFallbackEntries :many
+-- Every ordered entry of every live agent, with what the fallback planner needs
+-- to judge it. An empty agent_id lists all agents (the sweep). LEFT JOIN keeps
+-- entries whose runtime is gone; they read as unusable.
+SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
+       p.healthy, p.health_changed_at, p.authorized_by,
+       a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
+       (rt.id IS NOT NULL)::bool AS runtime_present,
+       COALESCE(rt.status = 'online', false)::bool AS online,
+       (rt.paused_at IS NOT NULL)::bool AS paused,
+       rt.owner_id, rt.visibility, rt.shared_with,
+       EXISTS (SELECT 1 FROM member m
+               WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
+       COALESCE(w.settings->>'runtime_fallback_enabled' = 'true', false)::bool AS enabled
+FROM agent_runtime_pool_member p
+JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.archived_at IS NULL
+JOIN workspace w ON w.id = p.workspace_id
+LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
+WHERE p.position IS NOT NULL
+  AND (sqlc.narg('agent_id')::uuid IS NULL OR p.agent_id = sqlc.narg('agent_id')::uuid)
+ORDER BY p.agent_id, p.position, p.runtime_id;
+
+-- name: SetRuntimeFallbackHealth :exec
+UPDATE agent_runtime_pool_member
+SET healthy = @healthy, health_changed_at = @changed_at
+WHERE agent_id = @agent_id AND runtime_id = @runtime_id AND healthy <> @healthy;
+
+-- name: GetLastRuntimeMove :one
+SELECT * FROM agent_runtime_move
+WHERE agent_id = @agent_id AND (applied OR NOT @applied_only::bool)
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: InsertRuntimeMove :exec
+INSERT INTO agent_runtime_move (agent_id, created_at, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
+VALUES (@agent_id, @created_at, @workspace_id, @from_runtime_id, @to_runtime_id, @reason, @applied);
+
+-- name: ListUnstartedDispatchedTasks :many
+-- Tasks handed to a daemon that has not started them. leased means the daemon
+-- was still preparing the task a moment ago, so a move has to wait for it.
+-- NOWAIT because the caller holds the agent: a failure report holds the task
+-- and then needs the agent for its retry, so waiting here would deadlock.
+SELECT id, runtime_id, dispatched_at,
+       COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
+FROM agent_task_queue
+WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL
+FOR UPDATE NOWAIT;
+
+-- name: SaveAgentSettingsToFallbackEntry :exec
+-- The agent row is the truth for the entry it runs on, so an edit made in the
+-- agent settings is kept when the agent leaves that entry.
+UPDATE agent_runtime_pool_member p
+SET model = a.model, thinking_level = a.thinking_level, service_tier = a.service_tier,
+    custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed, updated_at = now()
+FROM agent a
+WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL;
+
+-- name: ApplyFallbackEntryToAgent :one
+-- Binds the agent to an entry and gives it that entry's settings. Sealed values
+-- are bound to the workspace, not the row, so they copy as they are.
+UPDATE agent a
+SET runtime_id = p.runtime_id, runtime_mode = rt.runtime_mode,
+    model = p.model, thinking_level = p.thinking_level, service_tier = p.service_tier,
+    custom_args = p.custom_args, custom_args_sealed = p.custom_args_sealed, updated_at = now()
+FROM agent_runtime_pool_member p
+JOIN agent_runtime rt ON rt.id = p.runtime_id
+WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = @runtime_id AND p.position IS NOT NULL
+RETURNING a.*;
+
+-- name: AgentHasRuntimeOrder :one
+SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member WHERE agent_id = $1 AND position IS NOT NULL);
+
+-- name: ListRuntimeOrderSettings :many
+SELECT runtime_id, model, thinking_level, service_tier, custom_args, custom_args_sealed
+FROM agent_runtime_pool_member
+WHERE agent_id = $1 AND position IS NOT NULL
+ORDER BY position, runtime_id;
+
+-- name: UpsertRuntimeOrderEntry :exec
+-- Health is left alone, so reordering does not restart the stable period.
+INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, position, model, thinking_level, service_tier, custom_args, custom_args_sealed, authorized_by)
+VALUES (@agent_id, @runtime_id, @workspace_id, @position::int, @model, @thinking_level, @service_tier, @custom_args, @custom_args_sealed, @authorized_by)
+ON CONFLICT (agent_id, runtime_id) DO UPDATE
+SET position = EXCLUDED.position, model = EXCLUDED.model, thinking_level = EXCLUDED.thinking_level, service_tier = EXCLUDED.service_tier,
+    custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, updated_at = now();
+
+-- name: DeleteRuntimeOrderEntriesExcept :exec
+DELETE FROM agent_runtime_pool_member
+WHERE agent_id = @agent_id AND position IS NOT NULL AND NOT (runtime_id = ANY(@keep::uuid[]));
+
+-- name: RecordManualRuntimeMove :exec
+-- A person changed the runtime of an agent that has an order. Recording it
+-- stops automatic moves until the order is saved again.
+INSERT INTO agent_runtime_move (agent_id, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
+SELECT a.id, a.workspace_id, a.runtime_id, @to_runtime_id, 'manual', true
+FROM agent a
+WHERE a.id = @agent_id
+  AND EXISTS (SELECT 1 FROM agent_runtime_pool_member p WHERE p.agent_id = a.id AND p.position IS NOT NULL);
+
+-- name: CountTasksOnLostRuntimes :one
+-- The agent's unfinished tasks on an offline runtime it is no longer bound to.
+-- They stay active until the reconnect grace ends, but must not use up the
+-- agent's limit on the machine it moved to. When that machine is online again
+-- its tasks count again, so no new work starts until the agent is back under
+-- its limit.
+SELECT count(*) FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE t.agent_id = @agent_id AND t.runtime_id <> @current_runtime_id
+  AND t.status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND rt.status = 'offline';

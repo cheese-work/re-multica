@@ -15,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -159,6 +160,7 @@ func runRuntimeSweeper(ctx context.Context, queries *db.Queries, liveness handle
 		// in an independent hourly loop; delegated-failure recovery runs as the
 		// delegated_failure_recovery scheduler job.
 		sweepStaleRuntimes(ctx, queries, liveness, taskSvc, bus)
+		sweepRuntimeFallback(ctx, taskSvc)
 		sweepOfflineRuntimeTasks(ctx, queries, taskSvc, reconnectGrace)
 		sweepExpiredRuntimeReconnectRetries(ctx, queries, taskSvc, reconnectGrace)
 		sweepStaleTasks(ctx, queries, taskSvc, bus, reconnectGrace)
@@ -301,6 +303,19 @@ func sweepStaleRuntimes(ctx context.Context, queries *db.Queries, liveness handl
 		})
 	}
 	return
+}
+
+// sweepRuntimeFallback moves agents with an ordered runtime list off a runtime
+// that is offline or paused. It runs right after the liveness stage, so a
+// machine marked offline in this round is left in this round.
+func sweepRuntimeFallback(ctx context.Context, taskSvc *service.TaskService) {
+	startedAt := time.Now()
+	candidates, moved, err := taskSvc.RunRuntimeFallback(ctx)
+	if err != nil {
+		slog.Warn("runtime sweeper: runtime fallback failed", "error", err)
+	}
+	observeRuntimeSweepStage(taskServiceMetrics(taskSvc), obsmetrics.RuntimeSweepStageFallback, startedAt,
+		runtimeSweepStageStats{candidates: candidates, changed: moved})
 }
 
 // sweepOfflineRuntimeTasks terminates work only after the runtime's last
@@ -755,7 +770,8 @@ func broadcastFailedTasks(ctx context.Context, queries *db.Queries, taskSvc *ser
 				effectiveStatus := issuestatus.Effective(ctx, queries, issue.WorkspaceID, issue.Status)
 				if effectiveStatus == "in_progress" && !processedIssues[issueKey] {
 					processedIssues[issueKey] = true
-					if hasActive, herr := queries.HasActiveTaskForIssue(ctx, t.IssueID); herr == nil && !hasActive {
+					if hasActive, herr := queries.HasActiveTaskForIssue(ctx, t.IssueID); herr == nil && !hasActive &&
+						transitiongate.Check(ctx, queries, issue.WorkspaceID, issue.ID, issue.Status, "todo", "") == nil {
 						queries.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: t.IssueID, Status: "todo", WorkspaceID: issue.WorkspaceID})
 					}
 				}

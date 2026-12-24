@@ -61,6 +61,7 @@ import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { RuntimeAccessEditor, RuntimeAccessReadout } from "./runtime-access-editor";
 import { RuntimeConcurrencyField } from "./runtime-concurrency-field";
+import { DaemonSlotsField } from "./runtime-daemon-slots";
 import { DeleteRuntimeProfileDialog } from "./delete-runtime-profile-dialog";
 import { runtimeRowLabel } from "./runtime-machines";
 import {
@@ -253,7 +254,7 @@ export function RuntimeDetail({
           {registrationFailure && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-3 text-caption"
+              className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-caption"
             >
               <AlertTriangle
                 aria-hidden="true"
@@ -419,6 +420,7 @@ function RuntimeProperties({
               <HealthIcon health={health} />
               <span className="truncate">
                 {health === "online" ? healthLabel(health) : `${healthLabel(health)} · ${lastSeen}`}
+            {runtime.paused_at && ` · ${t(($) => $.machine.pause.badge)}`}
               </span>
             </>
           )}
@@ -476,6 +478,8 @@ function RuntimeProperties({
       <ObjectPanelSection title={t(($) => $.detail.concurrency_title)}>
         <div className="pr-0.5 pt-1">
           <RuntimeConcurrencyField runtime={runtime} canEdit={canEditRuntime} />
+          {/* Owner only, like sharing: the limit belongs to the machine. */}
+          <DaemonSlotsField runtime={runtime} canEdit={canEditVisibility} />
         </div>
       </ObjectPanelSection>
     </div>
@@ -513,7 +517,7 @@ export function ServingAgentList({
           <AppLink
             key={agent.id}
             href={agentHref(agent.id)}
-            className="group flex items-center gap-2.5 px-3 py-2 transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
+            className="group flex items-center gap-2 px-3 py-2 transition-colors hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none"
           >
             <ActorAvatar actorType="agent" actorId={agent.id} size="sm" enableHoverCard showStatusDot />
             <span className="min-w-0 flex-1 truncate text-body font-medium">

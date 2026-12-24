@@ -1,22 +1,27 @@
 name: CD qualification build
 
 # Builds server and web images (by digest, into this repository's own packages) and
-# a checksummed Linux CLI from one main commit on a listed amd64 runner. Never deploys.
+# a checksummed Linux CLI from one main commit on a labelled amd64 runner. Never deploys.
 # Off until repository variables are set: CD_QUALIFY_REPOSITORY (owner/name),
-# CD_BUILD_RUNNER_LABEL, CD_BUILD_RUNNERS (runner names, `prefix*` allowed),
-# CD_QUALIFY_ACTORS (who may rerun or start manual runs) and, for manual runs, CD_DISPATCH_PIN.
+# CD_BUILD_RUNNER_LABEL and CD_QUALIFY_ACTORS (who may rerun or start manual runs).
+# cd-deploy.yml calls this for the commit of a deployment slot; nothing builds on a push. A rerun of
+# such a slot that builds again needs an actor from CD_QUALIFY_ACTORS too.
 # A run from another ref executes that ref's copy of this file, so the runner group must also
 # allow only this workflow at refs/heads/main.
 # Each runner keeps one BuildKit builder whose cache outlives the job, so give
 # CD_BUILD_RUNNER_LABEL as few runners as possible. Once a warm run is proven to take under
 # five minutes, set CD_BUILD_TIMEOUT_MINUTES=5; unset, the job allows a cold build 100 minutes.
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      sha:
+        description: Full commit SHA on main that a deployment slot chose.
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       sha:
-        description: Full commit SHA on main. Must equal CD_DISPATCH_PIN.
+        description: Full commit SHA on main.
         required: true
         type: string
 
@@ -24,19 +29,18 @@ permissions:
   actions: read
   contents: read
   packages: write
+  # Read the merged PRs' Changelog lines for the web image's /changelog page.
+  pull-requests: read
 
-# Only a first-attempt main push shares the main group and cancels the older main build. Reruns and
-# manual runs are grouped apart: concurrency applies before the gate, so a refused one must not evict it.
+# Concurrency applies before the gate, so a refused manual run must not share a slot's group.
 concurrency:
-  group: cd-qualification-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || format('{0}-{1}', github.event_name, inputs.sha || github.sha) }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
+  group: cd-qualification-${{ format('{0}-{1}', github.event_name, inputs.sha) }}
+  cancel-in-progress: false
 
 env:
   TRUSTED_REPOSITORY: ${{ vars.CD_QUALIFY_REPOSITORY }}
   RUNNER_LABEL: ${{ vars.CD_BUILD_RUNNER_LABEL }}
-  ALLOWED_RUNNERS: ${{ vars.CD_BUILD_RUNNERS }}
   ALLOWED_ACTORS: ${{ vars.CD_QUALIFY_ACTORS }}
-  DISPATCH_PIN: ${{ vars.CD_DISPATCH_PIN }}
   DISPATCH_SHA: ${{ inputs.sha }}
 
 jobs:
@@ -59,7 +63,7 @@ jobs:
 
       # Runs on every attempt, including job-only reruns, before the target is checked out
       # or any registry login.
-      - name: Gate the trigger, check the runner identity and stop if already qualified
+      - name: Gate the trigger, check the runner platform and stop if already qualified
         id: gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -79,6 +83,15 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+
+      - name: Write the fork changelog entries into the web build context
+        # The web image lists the fork's own changes on /changelog from this file. Without it the
+        # page says they are unavailable; the script warns instead of stopping the build.
+        timeout-minutes: 4
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
 
       # A job-scoped Docker config keeps credentials out of the host's shared Docker state and
       # the cleanup step removes it. The builder has one fixed name per runner: removing it with
@@ -137,9 +150,12 @@ jobs:
           }
           # Both images build at once. Either failing fails the step, after both have finished.
           publish backend "$BACKEND_PACKAGE" Dockerfile \
-            --build-arg "VERSION=${BUILD_VERSION}" --build-arg "COMMIT=${TARGET_SHA}" --build-arg "DATE=${BUILD_DATE}" &
+            --build-arg "VERSION=${BUILD_VERSION}" --build-arg "COMMIT=${TARGET_SHA}" --build-arg "DATE=${BUILD_DATE}" \
+            --build-arg "DAEMON_RELEASE_SOURCE=${GITHUB_REPOSITORY}" &
           backend=$!
+          # Slots only take commits whose CI, with its type check, was green.
           publish web "$WEB_PACKAGE" Dockerfile.web \
+            --build-arg "NEXT_SKIP_TYPECHECK=1" \
             --build-arg "NEXT_PUBLIC_APP_VERSION=${BUILD_VERSION}" &
           web=$!
           failed=0

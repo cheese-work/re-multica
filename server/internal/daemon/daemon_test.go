@@ -565,7 +565,6 @@ func TestTaskMulticaEnvironmentIncludesPrivateConfigRoot(t *testing.T) {
 		"MULTICA_AGENT_ID":             "agent-test",
 		"MULTICA_TASK_ID":              "task-test",
 		"MULTICA_TASK_SLOT":            "3",
-		"MULTICA_TOOL_OUTPUT_DIR":      filepath.Join("/task/tmp", "tool-output"),
 		"TMPDIR":                       "/task/tmp",
 		"TMP":                          "/task/tmp",
 		"TEMP":                         "/task/tmp",

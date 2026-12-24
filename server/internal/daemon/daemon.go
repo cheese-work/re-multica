@@ -229,7 +229,6 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		"TMPDIR":               tempDir,
 		"TMP":                  tempDir,
 		"TEMP":                 tempDir,
-		tooloutput.DirEnv:      toolOutputDir(tempDir),
 	}
 	// The daemon's own API clients trust MULTICA_CA_BUNDLE, but providers strip
 	// inherited MULTICA_* variables from the run, so the CLI the agent calls
@@ -272,15 +271,6 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 		}
 	}
 	return env
-}
-
-// toolOutputDir is where a task spools large tool output. It sits in the task
-// temp directory, so it is private to the task and removed with it.
-func toolOutputDir(tempDir string) string {
-	if tempDir == "" {
-		return ""
-	}
-	return filepath.Join(tempDir, "tool-output")
 }
 
 // taskRunner executes a single agent task and returns the result.
@@ -678,6 +668,8 @@ type Daemon struct {
 	// storageCache caches local /disk-usage snapshots briefly so repeated UI
 	// queries do not rescan WorkspacesRoot back-to-back.
 	storageCache storageReportCache
+
+	folderSizes atomic.Pointer[protocol.Resources] // last resource folder walk
 
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
@@ -2379,17 +2371,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if d.cfg.CodexInheritUserHooks {
 		d.logger.Info("Codex user hook inheritance enabled for all Codex tasks; scripts and dependencies must be accessible to the daemon, hooks/ is not copied")
 	}
-	// Sweep orphaned ZCode provider credential snapshots left by a prior
-	// crash/SIGKILL (prepareZcodeRuntimeEnv writes 0600 files under
-	// $TMPDIR/multica-zcode-providers-*; normal exits remove them in defer).
-	if n := agent.CleanupStaleZcodeProviderSnapshots(); n > 0 {
-		d.logger.Info("removed stale ZCode provider credential snapshots", "count", n)
-	}
-	// Same for Antigravity's run-scoped MCP directories (multica-agy-mcp-*),
-	// whose mcp_config.json can hold MCP credentials.
-	if n := agent.CleanupStaleAntigravityMcpDirs(); n > 0 {
-		d.logger.Info("removed stale Antigravity MCP directories", "count", n)
-	}
 	d.logger.Debug("daemon config resolved",
 		"daemon_id", d.cfg.DaemonID,
 		"device_name", d.cfg.DeviceName,
@@ -2443,6 +2424,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// Before the workspace sync below has the server retry the tasks of an
 	// earlier daemon.
 	d.stopLeftoverAgents(ctx)
+	d.sweepRunTempAtStart() // after the agents that may still read these files
 	defer d.recordRunningAgents()()
 
 	// Renew the PAT before the first API call, then do the initial
@@ -2478,6 +2460,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
 	go d.runLocalGHPRSyncLoop(ctx)
+	go d.resourceLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -10826,6 +10809,31 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	// After the resume gates: PriorSessionID is now the session to continue.
+	toolOutputs, err := openToolOutputSession(d.cfg.WorkspacesRoot, provider, task)
+	if err != nil {
+		return TaskResult{}, fmt.Errorf("prepare tool output directory: %w", err)
+	}
+	tooloutput.TakeCounts(toolOutputs.dir) // left by a run that did not end
+	defer func() {
+		if c := tooloutput.TakeCounts(toolOutputs.dir); c != (tooloutput.Counts{}) {
+			taskLog.Info("task tool output savings", "results_cut", c.Cut, "characters_removed", c.Removed,
+				"characters_read_back", c.Read, "net_characters_saved", c.Removed-c.Read, "repeated_calls", c.Repeated)
+		}
+		if err := toolOutputs.settle(taskResult.SessionID); err != nil {
+			taskLog.Warn("saved tool outputs are lost to this session", "error", err)
+		}
+	}()
+	useToolOutputs := func() {
+		agentEnv[tooloutput.DirEnv] = toolOutputs.dir
+		if sessionProxy != nil {
+			sessionProxy.toolOutputDirs.Store(task.ID, toolOutputs.dir)
+		}
+	}
+	useToolOutputs()
+	if sessionProxy != nil {
+		defer sessionProxy.toolOutputDirs.Delete(task.ID)
+	}
 	if checkoutMode := repoCheckoutModeFor(provider, runtime.GOOS); checkoutMode != "" {
 		agentEnv[repoCheckoutModeEnv] = checkoutMode
 	}
@@ -11051,7 +11059,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// cold managed shims above resolved their real gh, so the guard chains into
 	// them instead of looping back to itself. Its daemon-wide directory keeps
 	// PATH constant across tasks, which the warm pool fingerprint requires.
-	if err := configureGHGuard(agentEnv, d.ghGuardDir(taskTempDir)); err != nil {
+	if err := configureGHGuard(agentEnv, d.ghGuardDir(taskTempDir), ghGuardRepos(task.Repos, task.ProjectResources)); err != nil {
 		return TaskResult{}, err
 	}
 	codexShellEnv := agentEnv
@@ -11328,6 +11336,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		TurnInterruptTimeout:       d.cfg.CodexTurnInterruptTimeout,
 		ThreadHandshakeTimeout:     d.cfg.CodexThreadHandshakeTimeout,
 		ResumeSessionID:            task.PriorSessionID,
+		ConversationKey:            execenv.ConversationKey(d.cfg.Profile, taskCtx),
 		RelocatePiSessionCwd:       piResumeRelocation,
 		// Post-gate intent: PriorSessionID here already reflects the pre-flight
 		// resume gates (a dropped resume is surfaced via the prompt instead). If it
@@ -11592,6 +11601,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		execOpts.ResumeSessionID = ""
 		task.PriorSessionID = ""
 		task.PriorSessionResumeUnavailable = true
+		// The new session must not see the outputs of the one it replaces.
+		if err := toolOutputs.startFresh(); err != nil {
+			return TaskResult{}, fmt.Errorf("prepare tool output directory: %w", err)
+		}
+		useToolOutputs()
 		execOpts.ResumeContinuityNotice = ""
 		execOpts.FreshFallbackPrompt = ""
 		taskCtx.PriorSessionResumed = false

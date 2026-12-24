@@ -14,24 +14,46 @@ import (
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 )
 
-// toolSpoolHookCmd is the Claude Code PostToolUse hook the daemon installs in
-// task settings. It replaces large tool output with a bounded preview, only in
+// toolSpoolHookCmd is the PostToolUse hook the daemon installs for Claude Code
+// and Antigravity tasks. It replaces large tool output with a bounded preview, only in
 // daemon task runs, and leaves anything it cannot read as it is.
 var toolSpoolHookCmd = &cobra.Command{
 	Use:    "tool-spool-hook",
-	Short:  "Answer a Claude Code PostToolUse hook in daemon task runs",
+	Short:  "Answer a PostToolUse hook in daemon task runs",
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		var in struct {
-			ToolName string `json:"tool_name"`
-			Response any    `json:"tool_response"`
+			ToolName string          `json:"tool_name"`
+			Input    json.RawMessage `json:"tool_input"`
+			Response any             `json:"tool_response"`
+			// Antigravity's payload has these fields instead.
+			ToolCall struct {
+				Name string          `json:"name"`
+				Args json.RawMessage `json:"args"`
+			} `json:"toolCall"`
+			Result string `json:"result"`
+			Error  string `json:"error"`
 		}
 		dir := strings.TrimSpace(os.Getenv(tooloutput.DirEnv))
 		decoder := json.NewDecoder(cmd.InOrStdin())
 		decoder.UseNumber()
 		if dir == "" || decoder.Decode(&in) != nil {
 			return nil
+		}
+		if in.ToolCall.Name != "" {
+			status := "success"
+			if in.Error != "" {
+				status = "error"
+			} else if in.ToolCall.Name == "run_command" {
+				status = "exit code unknown"
+			}
+			reply := map[string]any{}
+			if output, changed := tooloutput.Bound(dir, status, in.Result); changed {
+				reply["overwriteResult"] = output
+				tooloutput.CountCall(dir, in.ToolCall.Name, in.ToolCall.Args)
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(reply)
 		}
 		status := toolStatus(in.ToolName, in.Response)
 		// Only Claude Code writes these Bash fields; a command's output cannot.
@@ -44,6 +66,7 @@ var toolSpoolHookCmd = &cobra.Command{
 		if !changed {
 			return nil
 		}
+		tooloutput.CountCall(dir, in.ToolName, in.Input)
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName": "PostToolUse", "updatedToolOutput": output,
 		}})
@@ -131,32 +154,50 @@ func trimSplitSecret(text string) string {
 
 var toolOutputCmd = &cobra.Command{
 	Use:    "tool-output",
-	Short:  "Read large tool output saved by the current task",
+	Short:  "Read large tool output saved in the current agent session",
 	Hidden: true,
 }
 
 var toolOutputReadCmd = &cobra.Command{
 	Use:   "read <handle>",
-	Short: "Print a range of a saved tool output",
+	Short: "Print a range of a saved tool output, or the lines that match --grep",
 	Args:  exactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		dir := os.Getenv(tooloutput.DirEnv)
+		show := func(text string) error {
+			tooloutput.CountRead(dir, text)
+			_, err := fmt.Fprint(cmd.OutOrStdout(), text)
+			return err
+		}
 		offset, _ := cmd.Flags().GetInt("offset")
 		limit, _ := cmd.Flags().GetInt("limit")
-		text, total, err := tooloutput.Read(os.Getenv(tooloutput.DirEnv), args[0], offset, limit)
+		if cmd.Flags().Changed("grep") {
+			pattern, _ := cmd.Flags().GetString("grep")
+			regex, _ := cmd.Flags().GetBool("regex")
+			around, _ := cmd.Flags().GetInt("context")
+			text, err := tooloutput.Grep(dir, args[0], pattern, regex, around)
+			if err != nil {
+				return err
+			}
+			return show(text)
+		}
+		text, total, err := tooloutput.Read(dir, args[0], offset, limit)
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(cmd.OutOrStdout(), text)
 		if next := max(offset, 0) + utf8.RuneCountInString(text); next < total {
-			fmt.Fprintf(cmd.OutOrStdout(), "\n[%d more characters; continue with --offset %d]\n", total-next, next)
+			text += fmt.Sprintf("\n[%d more characters; continue with --offset %d]\n", total-next, next)
 		}
-		return nil
+		return show(text)
 	},
 }
 
 func init() {
 	toolOutputReadCmd.Flags().Int("offset", 0, "First character to print")
 	toolOutputReadCmd.Flags().Int("limit", 4000, fmt.Sprintf("Characters to print, at most %d", tooloutput.MaxReadRunes))
+	toolOutputReadCmd.Flags().String("grep", "", "Print the numbered lines that hold this text")
+	toolOutputReadCmd.Flags().Bool("regex", false, "Take --grep as a regular expression (RE2)")
+	toolOutputReadCmd.Flags().Int("context", 2, fmt.Sprintf("Lines around each match, at most %d", tooloutput.MaxContextLines))
 	toolOutputCmd.AddCommand(toolOutputReadCmd)
 	rootCmd.AddCommand(toolSpoolHookCmd, toolOutputCmd)
 }
