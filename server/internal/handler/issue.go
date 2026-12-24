@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -648,45 +649,6 @@ func labelResponsesByIssue(rows []db.ListLabelsForIssuesRow, err error) map[stri
 		})
 	}
 	return out
-}
-
-func openIssueRowToResponse(i db.ListOpenIssuesRow, issuePrefix string) IssueResponse {
-	// Same pure built-in resolution as issueToResponse. (MUL-6243)
-	statusCategory := ""
-	if issuestatus.IsBuiltIn(i.Status) {
-		statusCategory = i.Status
-	}
-	identifier := issuePrefix + "-" + strconv.Itoa(int(i.Number))
-	return IssueResponse{
-		ID:                 uuidToString(i.ID),
-		WorkspaceID:        uuidToString(i.WorkspaceID),
-		Number:             i.Number,
-		Identifier:         identifier,
-		Title:              i.Title,
-		Description:        textToPtr(i.Description),
-		Status:             i.Status,
-		StatusCategory:     statusCategory,
-		Priority:           i.Priority,
-		AssigneeType:       textToPtr(i.AssigneeType),
-		AssigneeID:         uuidToPtr(i.AssigneeID),
-		CreatorType:        i.CreatorType,
-		CreatorID:          uuidToString(i.CreatorID),
-		RequesterID:        uuidToPtr(i.RequesterUserID),
-		ParentIssueID:      uuidToPtr(i.ParentIssueID),
-		BlockedBy:          []IssueBlockerResponse{},
-		duplicateOfIssueID: duplicateOfPointer(i.Status, i.DuplicateOfIssueID),
-		ProjectID:          uuidToPtr(i.ProjectID),
-		Position:           i.Position,
-		Stage:              int4ToPtr(i.Stage),
-		StartDate:          dateToPtr(i.StartDate),
-		DueDate:            dateToPtr(i.DueDate),
-		CreatedAt:          timestampToString(i.CreatedAt),
-		UpdatedAt:          timestampToString(i.UpdatedAt),
-		Revision:           i.Revision,
-		LastActivityAt:     timestampToNanoPtr(i.LastActivityAt),
-		Metadata:           parseIssueMetadata(i.Metadata),
-		Properties:         parseIssueProperties(i.Properties),
-	}
 }
 
 type IssueAssigneeGroupResponse struct {
@@ -1574,10 +1536,6 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
 	// the query return an empty result set (or worse, match a NULL row).
-	var priorityFilter pgtype.Text
-	if p := r.URL.Query().Get("priority"); p != "" {
-		priorityFilter = pgtype.Text{String: p, Valid: true}
-	}
 	var assigneeFilter pgtype.UUID
 	if a := r.URL.Query().Get("assignee_id"); a != "" {
 		id, ok := parseUUIDOrBadRequest(w, a, "assignee_id")
@@ -1648,77 +1606,9 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-
-	// open_only=true returns all non-done/cancelled issues (no limit).
-	if r.URL.Query().Get("open_only") == "true" {
-		// Serialize the parsed AND-of-ORs groups into the single jsonb param
-		// the static query unrolls (see properties_filter in ListOpenIssues).
-		var openPropertiesFilter []byte
-		if len(propertiesFilter) > 0 {
-			marshaled, marshalErr := json.Marshal(propertiesFilter)
-			if marshalErr != nil {
-				writeError(w, http.StatusInternalServerError, "failed to list issues")
-				return
-			}
-			openPropertiesFilter = marshaled
-		}
-		terminalStatusKeys, err := h.terminalIssueStatusKeys(ctx, wsUUID)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
-			return
-		}
-		openHidden, ok := h.requestHiddenProjects(w, r, workspaceID)
-		if !ok {
-			return
-		}
-		issues, err := h.Queries.ListOpenIssues(ctx, db.ListOpenIssuesParams{
-			BlockedOnly:        r.URL.Query().Get("blocked") == "true",
-			WorkspaceID:        wsUUID,
-			TerminalStatusKeys: terminalStatusKeys,
-			Priority:           priorityFilter,
-			AssigneeID:         assigneeFilter,
-			AssigneeIds:        assigneeIdsFilter,
-			CreatorID:          creatorFilter,
-			CreatedByUserID:    createdByUserFilter,
-			ProjectID:          projectFilter,
-			InvolvesUserID:     involvesUserFilter,
-			MetadataFilter:     metadataFilter,
-			PropertiesFilter:   openPropertiesFilter,
-			HiddenProjectIds:   openHidden.Param(),
-		})
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to list issues")
-			return
-		}
-
-		prefix := h.getIssuePrefix(ctx, wsUUID)
-		ids := make([]pgtype.UUID, len(issues))
-		var originals []pgtype.UUID
-		var blockerPageIDs []pgtype.UUID
-		for i, issue := range issues {
-			ids[i] = issue.ID
-			originals = appendDuplicateOriginal(originals, issue.Status, issue.DuplicateOfIssueID)
-			blockerPageIDs = append(blockerPageIDs, issue.ID)
-		}
-		labelsMap := h.labelsByIssue(ctx, wsUUID, ids)
-		fillOpen := h.newStatusCategoryFiller(ctx, wsUUID, openHidden, originals, blockerPageIDs...)
-		resp := make([]IssueResponse, len(issues))
-		for i, issue := range issues {
-			resp[i] = openIssueRowToResponse(issue, prefix)
-			fillOpen(&resp[i])
-			labels := labelsMap[resp[i].ID]
-			if labels == nil {
-				labels = []LabelResponse{}
-			}
-			resp[i].Labels = &labels
-		}
-
-		writeJSON(w, http.StatusOK, map[string]any{
-			"created_by_user_id": r.URL.Query().Get("created_by_user_id"),
-			"issues":             resp,
-			"total":              len(resp),
-		})
-		return
+	openOnly := r.URL.Query().Get("open_only") == "true"
+	if openOnly {
+		r, fields, dateFilter = openOnlyIssuesRequest(r), nil, nil
 	}
 
 	limit := 100
@@ -1730,6 +1620,9 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	if limit > 100 {
 		limit = 100
+	}
+	if openOnly {
+		limit = math.MaxInt32 // never paginated
 	}
 	if o := r.URL.Query().Get("offset"); o != "" {
 		if v, err := strconv.Atoi(o); err == nil && v >= 0 {
@@ -1867,6 +1760,15 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		where = append(where, fmt.Sprintf("i.status = ANY(%s::text[])", addArg(keys)))
+	}
+	if openOnly {
+		// Negated, so an issue whose status key is not in the catalog stays listed.
+		keys, err := h.terminalIssueStatusKeys(ctx, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
+			return
+		}
+		where = append(where, fmt.Sprintf("NOT (i.status = ANY(%s::text[]))", addArg(keys)))
 	}
 	if len(statusesFilter) > 0 {
 		where = append(where, fmt.Sprintf("i.status = ANY(%s::text[])", addArg(statusesFilter)))
@@ -2448,9 +2350,9 @@ func (h *Handler) ListGroupedIssues(w http.ResponseWriter, r *http.Request) {
 		where = append(where, propertiesFilterPredicate(filter, addArg))
 	}
 	// Mirror the involves_user_id 2-branch predicate from sqlc's ListIssues /
-	// ListOpenIssues / CountIssues. Member-direct assignment is excluded by
-	// design: that semantics belongs to tab 1 (`assignee_id`), and tab 3 must
-	// stay disjoint from tab 1.
+	// CountIssues. Member-direct assignment is excluded by design: that
+	// semantics belongs to tab 1 (`assignee_id`), and tab 3 must stay disjoint
+	// from tab 1.
 	if raw := r.URL.Query().Get("involves_user_id"); raw != "" {
 		id, ok := parseUUIDOrBadRequest(w, raw, "involves_user_id")
 		if !ok {
@@ -3469,6 +3371,7 @@ func readRuntimeCLIVersion(metadata []byte) string {
 }
 
 type CreateIssueRequest struct {
+	DecisionKind  string   `json:"decision_kind,omitempty"` // see UpdateIssueRequest
 	BlockedBy     []string `json:"blocked_by,omitempty"`
 	Title         string   `json:"title"`
 	Description   *string  `json:"description"`
@@ -3672,6 +3575,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Title = ""
+	}
+	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
+		return
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -4008,7 +3914,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
-	if writeIfFieldTooLong(w, err) {
+	if writeIfFieldTooLong(w, err) || writeTransitionGateError(w, err) {
 		return
 	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
@@ -4145,6 +4051,8 @@ type UpdateIssueRequest struct {
 	ParentIssueID           *string  `json:"parent_issue_id"`
 	ProjectID               *string  `json:"project_id"`
 	Stage                   *int32   `json:"stage"`
+	// DecisionKind (gate1_design, gate2_preview, risk) is read by the transition check, not stored.
+	DecisionKind string `json:"decision_kind,omitempty"`
 	// AttachmentIDs lets the description editor bind newly uploaded files to
 	// this issue so they surface in `GET /api/issues/:id/attachments` and the
 	// editor's preview Eye keeps working past a refresh. Existing bindings
@@ -4494,6 +4402,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	req.DescriptionBase = sanitizeNullBytesPtr(req.DescriptionBase)
 	if req.Title != nil && *req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
 		return
 	}
 
@@ -5481,6 +5392,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
+	if r = withDecisionKind(w, r, req.Updates.DecisionKind); r == nil {
+		return
+	}
 
 	// Detect which fields in "updates" were explicitly set (including null).
 	var rawTop map[string]json.RawMessage
@@ -6074,6 +5988,7 @@ type BatchDeleteIssuesRequest struct {
 
 func (h *Handler) BatchDeleteIssues(w http.ResponseWriter, r *http.Request) {
 	r = h.withBlockerViewer(r)
+	r = h.withWakeupActor(r)
 	var req BatchDeleteIssuesRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
@@ -100,6 +101,7 @@ func isRuntimeNotFoundError(err error) bool {
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
 	restartInstance func() *protocol.RestartInstance
+	resources       atomic.Pointer[protocol.Resources]
 	baseURL         string
 	token           string
 	client          *http.Client
@@ -996,6 +998,15 @@ func (c *Client) heartbeatInstance() *protocol.RestartInstance {
 	return c.restartInstance()
 }
 
+// takeResources returns the current sample once: one heartbeat of the
+// daemon's many carries it, and a lost heartbeat loses one sample.
+func (c *Client) takeResources() protocol.Resources {
+	if s := c.resources.Swap(nil); s != nil {
+		return *s
+	}
+	return nil
+}
+
 // SendHeartbeat sends the single-runtime HTTP heartbeat. reason
 // (protocol.HeartbeatReason*) says why HTTP is used; a server that predates
 // the field ignores it.
@@ -1035,6 +1046,7 @@ func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, re
 		Reason:               reason,
 		SupportsBatchImport:  true,
 		SupportsQueuedUpdate: true,
+		Resources:            c.takeResources(),
 	}, &resp)
 	if err != nil {
 		var reqErr *requestError

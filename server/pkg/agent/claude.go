@@ -2305,7 +2305,7 @@ func stripSurroundingQuotes(s string) (string, bool) {
 // writeMcpConfigToTemp writes MCP config JSON to a temporary file and returns
 // its path. The caller is responsible for removing it via cleanupMcpConfigTemp.
 func writeMcpConfigToTemp(raw json.RawMessage) (string, error) {
-	dir, err := os.MkdirTemp("", "multica-mcp-*")
+	dir, err := os.MkdirTemp("", RunTempPattern("multica-mcp-", ""))
 	if err != nil {
 		return "", fmt.Errorf("create mcp config temp dir: %w", err)
 	}

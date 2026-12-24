@@ -138,7 +138,7 @@ One daemon executes at most 20 runs at a time by default; each agent at most 6. 
 
 Runs waiting for a Direct local directory do not use a daemon execution slot. They reacquire a slot before starting and still count as owned work for shutdown and update safety.
 
-Once a limit is reached, new runs keep queueing. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once.
+Once a limit is reached, new runs keep queueing. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once. To change the machine-wide cap without a restart, run `multica daemon concurrency <N>` on that machine, or `multica runtime daemon-concurrency <runtime-id> <N>` from anywhere. A flag or environment variable still wins at the next start. In the web app, the Runtimes list shows each machine's running tasks against this cap, and only the runtime owner (not workspace admins) can change it on the runtime's page under **Concurrency**.
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
@@ -213,6 +213,14 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 The login applies from the agent's next run; the current run does not pick it up. Add `--no-browser` on a computer without a browser. To log out, run the same command with `logout` instead of `login`. On Windows, `mcp_oauth_credentials_store = "keyring"` in your Codex configuration prevents runs from sharing a login; remove it or set it to `"auto"`.
 
+## Large tool output [#large-tool-output]
+
+In a Claude Code task, a Bash, Grep, WebFetch, background task or MCP tool result above 10,000 characters is not put into the model context whole. The daemon redacts known secret formats, saves the text in a private directory of the task, and gives the agent the first and last 1,500 characters with a handle. The agent reads more with `multica tool-output read <handle>`. A handle works only in the task that created it, and the saved text is deleted with the task's temporary directory.
+
+In Claude Code, results of the Read tool and of failed tool calls are delivered unchanged.
+
+Results from MCP servers that the daemon manages (connected apps, remote MCP, plugin hooks) are bounded the same way for every runtime, including error results.
+
 ## Cleanup and retention [#cleanup]
 
 The daemon runs its first cleanup about 30 seconds after starting, then every 2 hours. Directories in use by a running run are never cleaned. `multica daemon disk-usage` shows usage per workspace or per run. The durations below are defaults; the matching `MULTICA_GC_*` variables are in [Environment variables](/environment-variables#gc).
@@ -237,7 +245,7 @@ While the issue is still open, 12 hours after a run completes only regenerable c
 
 For an unarchived chat in a work directory managed by Multica, the daemon applies the same regenerable content cleanup 12 hours after its last run ends by default, and reclaims clean, pushed `workdir/<repo>` checkouts after 7 days idle (`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`) while preserving chat metadata and history. After a successful artifact cleanup, the daemon skips repeat scans for that run. A later completed run becomes eligible again after the same delay. For chats in a project's local directory, only the exact Codex cache paths above are cleaned.
 
-When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Quota eviction never removes running tasks, active local environments, in-place record directories, or checkouts with uncommitted or unpushed work. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`).
+When total disk usage under the workspaces root exceeds `MULTICA_GC_MAX_BYTES` (`50GiB` by default; `0` disables), the daemon evicts inactive entries oldest-first in four safety tiers: terminal run directories → regenerable artifacts → clean unchanged/merged worktrees → oldest-idle clean pushed worktrees. Quota eviction never removes running tasks, active local environments, in-place record directories, or checkouts with uncommitted or unpushed work. You can also preview or run cleanup on demand with `multica daemon gc` (supports `--dry-run`, `--artifacts-only`, and `--max-bytes`). A dry run also lists the shared tool caches that runs fill (Go build cache and modules, npm, pnpm store, uv, Gradle) with their size, last write and a command that prunes the listed folder; it never deletes them. A cache outside the home folder is shown as `custom location`, without a path or command.
 
 Before removing a whole directory to meet the quota or reclaim a merged branch, the daemon checks the Git repositories it finds, including nested repositories and initialized submodules. It skips the directory if it cannot confirm the work is clean and pushed. **Time-based expiration can still discard local changes.** Push your commits and copy any other files you need outside the run directory before it expires.
 
@@ -276,6 +284,7 @@ On Linux and macOS, the daemon recognizes a run's processes by the runtime's pro
 | Cursor MCP logins (one per agent) | `cursor-mcp-auth/` in the same directory | Kept |
 | Codex MCP logins (one per agent) | `.codex-mcp-auth/` in the workspaces root | Kept |
 | Each run's private temporary directory (`TMPDIR`) | `multica-task-*` in the system temp directory | Removed when the run ends; if the daemon was killed, a later cleanup removes it |
+| Agent configuration, logs, and pooled-session folders | `multica-mcp-*`, `multica-claude-w-*`, and similar in the system temp directory | Removed when the run or daemon ends; if the daemon was killed, removed at the next daemon start or by `multica daemon gc` once unchanged for 24 hours. MCP and provider credentials do not wait 24 hours. Not removed on Windows |
 
 Hermes issue and chat tasks use their conversation's session directory as an isolated `HERMES_HOME`, with a regular `state.db` and its SQLite journals inside it. This works with both in-process ACP and gateway-backed Hermes. Existing session stores are reused, and task-local history is migrated before the next run starts.
 
@@ -289,7 +298,7 @@ Codex native subagents are off by default as well: Multica treats the run as fin
 
 ### Codex user hooks [#codex-hooks]
 
-In Desktop, open **Settings → Daemon → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
+In Desktop, open **Settings → Daemon → Advanced → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
 
 Run `multica config set codex_inherit_user_hooks true` and restart the daemon to inherit user hooks for all its Codex runs, including runs requested by other members on shared runtimes. Enable this only if those runs should trigger your local commands. Disabled by default. Set the profile value to `false` and restart to disable. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` overrides the profile.
 

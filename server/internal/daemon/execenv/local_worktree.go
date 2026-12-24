@@ -19,6 +19,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // Local worktree mode gives every task on a local_directory resource its own
@@ -2370,7 +2371,7 @@ func (w *LocalWorktree) repairWouldRevertBase(tip string, committedOnly bool) bo
 			return true // Present but not a plain file in the ancestor.
 		}
 		if scratch == "" {
-			if scratch, err = os.MkdirTemp("", "multica-repair-check-"); err != nil {
+			if scratch, err = os.MkdirTemp("", agent.RunTempPattern("multica-repair-check-", "")); err != nil {
 				scratch = ""
 				return true
 			}
@@ -2418,7 +2419,7 @@ func treeEntryMode(gitRoot, treeish, path string) string {
 // change. Errors — including a missing index to seed from, without which the
 // recorded modes cannot be predicted — fail the caller closed.
 func stagedWorktreeTree(dir string) (string, error) {
-	tmp, err := os.MkdirTemp("", "multica-repair-index-")
+	tmp, err := os.MkdirTemp("", agent.RunTempPattern("multica-repair-index-", ""))
 	if err != nil {
 		return "", err
 	}
