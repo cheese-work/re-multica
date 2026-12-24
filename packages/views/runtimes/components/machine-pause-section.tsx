@@ -1,0 +1,145 @@
+"use client";
+
+import { useState } from "react";
+import { toast } from "sonner";
+import { useUpdateRuntime } from "@multica/core/runtimes/mutations";
+import type { AgentRuntime } from "@multica/core/types";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@multica/ui/components/ui/alert-dialog";
+import { Button } from "@multica/ui/components/ui/button";
+import { Input } from "@multica/ui/components/ui/input";
+import { Label } from "@multica/ui/components/ui/label";
+import { HelpPopover } from "../../common/help-popover";
+import { useT } from "../../i18n";
+import { ObjectSection, ObjectSectionCard } from "../../layout/object-page";
+
+const REASON_MAX = 200;
+
+/**
+ * Pause or resume a whole machine. The server changes every runtime on the
+ * machine the viewer may edit, so the state shown counts all of them: a member
+ * who shares a machine can end up with only their own runtimes paused.
+ */
+export function MachinePauseSection({
+  wsId,
+  machineName,
+  runtimes,
+  editableRuntimeId,
+}: {
+  wsId: string;
+  machineName: string;
+  runtimes: AgentRuntime[];
+  /** A runtime the viewer may edit, or null when they may edit none. */
+  editableRuntimeId: string | null;
+}) {
+  const { t } = useT("runtimes");
+  const update = useUpdateRuntime(wsId);
+  const [confirming, setConfirming] = useState(false);
+  const [reason, setReason] = useState("");
+  const paused = runtimes.filter((runtime) => runtime.paused_at);
+  const note = paused.find((runtime) => runtime.pause_reason)?.pause_reason;
+
+  const apply = (next: boolean) => {
+    if (!editableRuntimeId) return;
+    const trimmed = reason.trim();
+    void update
+      .mutateAsync({
+        runtimeId: editableRuntimeId,
+        patch: {
+          paused: next,
+          apply_to_machine: true,
+          ...(next && trimmed ? { pause_reason: trimmed } : {}),
+        },
+      })
+      .then(
+        () => setConfirming(false),
+        (err: unknown) =>
+          toast.error(
+            err instanceof Error && err.message ? err.message : t(($) => $.machine.pause.failed),
+          ),
+      );
+  };
+
+  const state =
+    paused.length === 0
+      ? t(($) => $.machine.pause.state_active)
+      : paused.length === runtimes.length
+        ? t(($) => $.machine.pause.state_paused)
+        : t(($) => $.machine.pause.state_partial, { paused: paused.length, total: runtimes.length });
+
+  return (
+    <ObjectSection
+      title={
+        <span className="flex items-center gap-1">
+          {t(($) => $.machine.pause.title)}
+          <HelpPopover label={t(($) => $.machine.pause.help_label)}>
+            <p>{t(($) => $.machine.pause.help_what)}</p>
+            <p>{t(($) => $.machine.pause.help_when)}</p>
+            <p>{t(($) => $.machine.pause.help_running)}</p>
+          </HelpPopover>
+        </span>
+      }
+    >
+      <ObjectSectionCard className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-caption">
+        <div className="min-w-0 flex-1">
+          <p>{state}</p>
+          {note && <p className="break-words text-muted-foreground">{note}</p>}
+          {!editableRuntimeId && (
+            <p className="text-muted-foreground">{t(($) => $.machine.pause.no_permission)}</p>
+          )}
+        </div>
+        {paused.length > 0 && (
+          <Button size="sm" disabled={!editableRuntimeId || update.isPending} onClick={() => apply(false)}>
+            {t(($) => $.machine.pause.resume)}
+          </Button>
+        )}
+        {paused.length < runtimes.length && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!editableRuntimeId || update.isPending}
+            onClick={() => {
+              setReason("");
+              setConfirming(true);
+            }}
+          >
+            {t(($) => $.machine.pause.pause)}
+          </Button>
+        )}
+      </ObjectSectionCard>
+
+      <AlertDialog open={confirming} onOpenChange={(open) => !update.isPending && setConfirming(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t(($) => $.machine.pause.confirm_title, { name: machineName })}</AlertDialogTitle>
+            <AlertDialogDescription>{t(($) => $.machine.pause.confirm_effect)}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="machine-pause-reason">{t(($) => $.machine.pause.reason_label)}</Label>
+            <Input
+              id="machine-pause-reason"
+              value={reason}
+              maxLength={REASON_MAX}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={update.isPending}>
+              {t(($) => $.machine.rename_dialog.cancel)}
+            </AlertDialogCancel>
+            <Button disabled={update.isPending} onClick={() => apply(true)}>
+              {t(($) => $.machine.pause.pause)}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </ObjectSection>
+  );
+}

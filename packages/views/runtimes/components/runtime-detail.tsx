@@ -419,6 +419,7 @@ function RuntimeProperties({
               <HealthIcon health={health} />
               <span className="truncate">
                 {health === "online" ? healthLabel(health) : `${healthLabel(health)} · ${lastSeen}`}
+            {runtime.paused_at && ` · ${t(($) => $.machine.pause.badge)}`}
               </span>
             </>
           )}

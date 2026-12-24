@@ -478,6 +478,10 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
     switch (waitKind) {
       case "offline":
         return t(($) => $.inline_run.queued_offline, { name });
+      case "paused":
+        return runtime?.pause_reason
+          ? t(($) => $.inline_run.queued_paused_reason, { name, reason: runtime.pause_reason })
+          : t(($) => $.inline_run.queued_paused, { name });
       case "busy_same_issue":
         return t(($) => $.inline_run.queued_busy_same_issue, { name });
       case "runtime_full":
