@@ -24,7 +24,8 @@ type deploymentAncestry interface {
 
 // checkDeployments answers every pull request whose answer does not match its
 // repository's latest deployment, in batches, each at most once per sweep. A
-// failed check only moves the pull request to the back for the next sweep.
+// failed check only moves the pull request to the back for the next sweep. The
+// merges held for a deployment are then released.
 func (h *Handler) checkDeployments(ctx context.Context) error {
 	if h.DeployAncestry == nil {
 		return nil
@@ -32,8 +33,11 @@ func (h *Handler) checkDeployments(ctx context.Context) error {
 	sweep := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	for {
 		batch, err := h.Queries.ListStaleDeploymentChecks(ctx, sweep)
-		if err != nil || len(batch) == 0 {
+		if err != nil {
 			return err
+		}
+		if len(batch) == 0 {
+			return h.releaseDeliveries(ctx)
 		}
 		for _, c := range batch {
 			merge, included, err := h.DeployAncestry.MergedInto(ctx, c.InstallationID, c.RepoOwner, c.RepoName, c.PrNumber, c.Sha)

@@ -2,17 +2,26 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+// deliveryWaitKey is the issue metadata key of a merge held until it is
+// deployed. Its value is the delivery class at the merge (RC-308).
+const deliveryWaitKey = "delivery_wait"
+
 // deliveryClass is the strictest class among the issue's merged pull requests.
 // "" means unclassified (no readable delivery.toml, a non-GitHub pull request
-// or no GitHub client), so the merge is not finished on its account (RC-308).
+// or no GitHub client), so the merge is not held or finished on its account.
 func (h *Handler) deliveryClass(ctx context.Context, workspaceID pgtype.UUID, prs []db.ListIssueLinkedPullRequestStatesRow) string {
 	if h.DeployAncestry == nil {
 		return ""
@@ -37,4 +46,66 @@ func (h *Handler) deliveryClass(ctx context.Context, workspaceID pgtype.UUID, pr
 		class = ghsnapshot.StricterDelivery(class, one)
 	}
 	return class
+}
+
+// releaseDeliveries finishes the held merges that are now deployed.
+func (h *Handler) releaseDeliveries(ctx context.Context) error {
+	waits, err := h.Queries.ListDeployedDeliveryWaits(ctx)
+	for _, w := range waits {
+		h.releaseDelivery(ctx, w.WorkspaceID, w.ID)
+	}
+	return err
+}
+
+func (h *Handler) releaseDelivery(ctx context.Context, workspaceID, issueID pgtype.UUID) {
+	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspaceID})
+	var ws db.Workspace
+	var prs []db.ListIssueLinkedPullRequestStatesRow
+	var disabled bool
+	if err == nil {
+		ws, err = h.Queries.GetWorkspace(ctx, workspaceID)
+	}
+	if err == nil {
+		prs, err = h.Queries.ListIssueLinkedPullRequestStates(ctx, issueID)
+	}
+	if err == nil {
+		disabled, err = h.Queries.GetIssuePRAutoCompleteDisabled(ctx, issueID)
+	}
+	if err != nil {
+		slog.Warn("delivery: load held merge failed", "err", err, "issue_id", uuidToString(issueID))
+		return
+	}
+	var metadata map[string]any
+	_ = json.Unmarshal(issue.Metadata, &metadata)
+	// A pull request merged while waiting can need more than the first one did.
+	done := metadata[deliveryWaitKey] == ghsnapshot.DeliveryPipeline
+	if done {
+		class := h.deliveryClass(ctx, workspaceID, prs)
+		done = class == ghsnapshot.DeliveryNone || class == ghsnapshot.DeliveryPipeline
+	}
+	// Removing the key claims the release, so it happens once.
+	claimed, err := h.Queries.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{ID: issueID, WorkspaceID: workspaceID, Key: deliveryWaitKey})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("delivery: release failed", "err", err, "issue_id", uuidToString(issueID))
+		}
+		return
+	}
+	issue.Metadata, issue.Revision = claimed.Metadata, claimed.Revision
+	// Someone moved the issue or turned the automation off since the merge:
+	// their choice wins.
+	if !deliveryGateOn(ws) || disabled || issue.Status != prMergeStatusSetting(ws) {
+		return
+	}
+	if done {
+		h.moveIssueFromPullRequests(ctx, ws, issue, prAutoCompleteDecision{Target: issuestatus.Done, PRs: prs}, "")
+		return
+	}
+	trigger, willRun := h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
+		Issue: issue, PrevStatus: issue.Status, AssigneeChanged: true, EnteredHandoffStep: true,
+	}, service.IssueTriggerProbe{})
+	logDeclinedIssueRun(ctx, issue, trigger)
+	if willRun {
+		h.dispatchIssueRun(ctx, issue, trigger, "system", "", "")
+	}
 }

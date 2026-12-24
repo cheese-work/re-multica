@@ -124,14 +124,21 @@ A verificação ocorre quando um evento de PR afeta a tarefa: um PR vinculado é
 
 A mudança de status é registrada na linha do tempo como uma ação do sistema citando os PRs, e membros inscritos na tarefa são notificados se tiverem ativado notificações de mudança de status.
 
-**Mudanças sem acompanhamento (opcional).** Com a configuração `delivery_gate` do espaço de trabalho definida como `true`, a tarefa vai para `Done` em vez do status escolhido quando todos os PRs vinculados alteram apenas arquivos listados em `none` no `.multica/delivery.toml` de cada repositório:
+**O que uma mudança mesclada ainda precisa (opcional).** Com a configuração `delivery_gate` do espaço de trabalho definida como `true`, o `.multica/delivery.toml` de cada repositório decide o que acontece depois que todos os PRs vinculados são mesclados:
 
 ```toml
 # .multica/delivery.toml
 none = ["docs/", "*.md"]
+pipeline = [".github/"]
 ```
 
-Um padrão terminado em `/` cobre tudo abaixo desse diretório, um padrão sem `/` corresponde a nomes de arquivo em qualquer diretório, e `*` não atravessa `/`. O arquivo é lido do branch padrão pelo GitHub App, que precisa de acesso de leitura a **Contents**. Um arquivo não listado, uma mudança em `.multica/` ou um arquivo ausente ou inválido mantêm o comportamento normal.
+- **Todos os arquivos em `none`:** a tarefa vai para `Done` em vez do status escolhido.
+- **Todos os arquivos em `none` ou `pipeline`:** a tarefa vai para o status escolhido sem execução de agente e depois para `Done` quando todos os PRs vinculados estiverem implantados em `live`.
+- **Qualquer outro arquivo:** a tarefa vai para o status escolhido, e a execução do responsável por esse status só começa quando todos os PRs vinculados estiverem implantados em `live`.
+
+Um PR está implantado quando seu commit de mesclagem está na última implantação `live` bem-sucedida do repositório ([como o Multica fica sabendo das implantações](/issue-wakeups)); até lá a tarefa aguarda. Se alguém mudar o status ou desativar a automação durante a espera, essa escolha prevalece.
+
+Um padrão terminado em `/` cobre tudo abaixo desse diretório, um padrão sem `/` corresponde a nomes de arquivo em qualquer diretório, e `*` não atravessa `/`. O arquivo é lido do branch padrão pelo GitHub App, que precisa de acesso de leitura a **Contents**. Um arquivo não listado e qualquer mudança em `.multica/` contam como outros arquivos. Um arquivo ausente ou inválido mantém o comportamento normal: o status escolhido, sem espera.
 
 ## Múltiplos espaços de trabalho
 

@@ -252,8 +252,8 @@ func (h *Handler) decidePRAutoComplete(ctx context.Context, ws db.Workspace, iss
 // the status write is conditional on the status the decision saw, so
 // concurrent merges move the issue once. It starts no agent run unless the
 // workspace's delivery gate is on and the target step hands the issue off. With
-// the gate on, a change the merged repositories' delivery.toml files call
-// "none" moves to done instead.
+// the gate on, the merged repositories' delivery.toml files can finish the
+// issue instead ("none"), or hold its run until the merge is deployed.
 //
 // The PR event is already stored and is not decided again, so the move outlives
 // ctx: GitHub hangs up on a webhook after ten seconds. Only classification stops
@@ -281,6 +281,7 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 	if d.State != prAutoCompleteAllMerged {
 		return
 	}
+	wait := ""
 	// Every workflow lists done, so it needs no CheckStatus.
 	if d.Target != issuestatus.Done && deliveryGateOn(ws) {
 		class := h.deliveryClass(classifyCtx, workspaceID, d.PRs)
@@ -294,10 +295,22 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		if d.State != prAutoCompleteAllMerged {
 			return
 		}
-		if class == ghsnapshot.DeliveryNone && samePullRequests(classified, d.PRs) {
+		switch {
+		case class == ghsnapshot.DeliveryNone && samePullRequests(classified, d.PRs):
 			d.Target = issuestatus.Done
+		case class == ghsnapshot.DeliveryPipeline || class == ghsnapshot.DeliveryLive:
+			// Holding is safe even if the set changed: release classifies again.
+			wait = class
 		}
 	}
+	h.moveIssueFromPullRequests(ctx, ws, issue, d, wait)
+}
+
+// moveIssueFromPullRequests moves an issue whose pull requests are all merged
+// to d.Target. A wait marks the merge as held until deployed: no run starts now.
+func (h *Handler) moveIssueFromPullRequests(ctx context.Context, ws db.Workspace, issue db.Issue, d prAutoCompleteDecision, wait string) {
+	issueID, workspaceID := issue.ID, issue.WorkspaceID
+	var err error
 	// With the workspace's delivery gate on, the merge enters the target step
 	// the way a manual status change does: the step's handler gets the issue
 	// and its run (RC-308). Off, the merge only writes the status.
@@ -308,6 +321,10 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 			slog.Warn("pr auto-complete: resolve workflow handoff failed", "err", err, "issue_id", uuidToString(issueID))
 			return
 		}
+	}
+	// A live change without a handler has nobody to hold the run for.
+	if wait == ghsnapshot.DeliveryLive && hand == nil {
+		wait = ""
 	}
 
 	tx, err := h.TxStarter.Begin(ctx)
@@ -335,9 +352,20 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		// A no-op unless the target closes the issue.
 		cancelledWakeups, err = service.StopClosedIssueWakeups(ctx, qtx, updated)
 	}
-	if err == nil && hand != nil {
-		// The handler's run covers the merge; merged waits a run on an earlier
-		// step registered would only be refused at that step.
+	if err == nil && wait != "" {
+		value, _ := json.Marshal(wait)
+		var held db.SetIssueMetadataKeyRow
+		held, err = qtx.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID, Key: deliveryWaitKey, Value: value})
+		switch {
+		case err == nil:
+			updated.Metadata, updated.Revision = held.Metadata, held.Revision
+		case errors.Is(err, pgx.ErrNoRows):
+			err = nil // already marked
+		}
+	}
+	if err == nil && (hand != nil || wait != "") {
+		// The handler's run, now or once deployed, covers the merge; merged waits
+		// a run on an earlier step registered would only be refused at that step.
 		var superseded []db.AgentTaskQueue
 		superseded, err = qtx.SupersedeStaleMergedWakeups(ctx, db.SupersedeStaleMergedWakeupsParams{IssueID: updated.ID, Step: updated.Status})
 		cancelledWakeups = append(cancelledWakeups, superseded...)
@@ -362,10 +390,12 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		// The same run decision as UpdateIssue's handoff, with the platform as
 		// the actor.
 		h.reconcileUnclaimedRuns(ctx, issue, updated, true, "system", "")
-		trigger, willRun = h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
-			Issue: updated, PrevStatus: issue.Status, AssigneeChanged: true, StatusChanged: true, EnteredHandoffStep: true,
-		}, service.IssueTriggerProbe{})
-		logDeclinedIssueRun(ctx, updated, trigger)
+		if wait == "" {
+			trigger, willRun = h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
+				Issue: updated, PrevStatus: issue.Status, AssigneeChanged: true, StatusChanged: true, EnteredHandoffStep: true,
+			}, service.IssueTriggerProbe{})
+			logDeclinedIssueRun(ctx, updated, trigger)
+		}
 	}
 
 	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)

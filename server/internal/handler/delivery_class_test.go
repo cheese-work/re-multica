@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
@@ -12,7 +13,8 @@ import (
 
 // Delivery classes (RC-308). With the delivery gate on, a merge whose changes
 // every merged repository's .multica/delivery.toml calls "none" is done at
-// merge; any other merge enters the merge status as before.
+// merge; "pipeline" and "live" enter the merge status and wait for the
+// deployment; an unclassified merge enters the merge status as before.
 
 type deliveryClassTest struct {
 	t        *testing.T
@@ -26,7 +28,7 @@ func newDeliveryClassTest(t *testing.T) deliveryClassTest {
 	t.Helper()
 	seedTestCatalog(t)
 	agent := seededReadyAgentID(t)
-	ancestry := &fakeDeployAncestry{classes: map[string]string{}}
+	ancestry := &fakeDeployAncestry{contains: map[string]bool{}, classes: map[string]string{}}
 	useDeployAncestryForTest(t, ancestry)
 	setDeliveryGateForTest(t, true)
 	return deliveryClassTest{t: t, ancestry: ancestry, agent: agent, project: mergeHandoffProject(t, agent), suffix: workflowTestSuffix()}
@@ -39,6 +41,7 @@ func (d deliveryClassTest) repo(name, class string) string {
 	if class != "" {
 		d.ancestry.classes[repo] = class
 	}
+	d.ancestry.contains[repo+"@new"] = true
 	return repo
 }
 
@@ -77,13 +80,124 @@ func TestDeliveryClassNoneIsDoneAtMergeWithoutARun(t *testing.T) {
 	d.expect(d.merge(d.repo("docs", "none"), d.repo("design", "none")), "done", 0)
 }
 
-// Anything that needs more, or cannot be classified, keeps the merge handoff.
-func TestDeliveryClassOtherMergesHandOffAtMerge(t *testing.T) {
-	for _, class := range []string{"pipeline", "live", ""} {
-		t.Run("with "+class, func(t *testing.T) {
-			d := newDeliveryClassTest(t)
-			d.expect(d.merge(d.repo("docs", "none"), d.repo("other", class)), "in_review", 1)
-		})
+// held checks the class an issue's merge is waiting on a deployment for.
+func (d deliveryClassTest) held(issue, class string) {
+	d.t.Helper()
+	var got string
+	dbfx.QueryRow(d.t, `SELECT COALESCE(metadata->>'delivery_wait', '') FROM issue WHERE id = $1`, issue).Scan(&got)
+	if got != class {
+		d.t.Fatalf("delivery_wait = %q, want %q", got, class)
+	}
+}
+
+func (d deliveryClassTest) sweep() {
+	d.t.Helper()
+	if err := testHandler.checkDeployments(context.Background()); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+// deploy records sha as repo's live deployment and sweeps. "new" contains the
+// repo's merge; any other sha does not, unless a test says so.
+func (d deliveryClassTest) deploy(repo, sha string) {
+	d.t.Helper()
+	if err := testHandler.saveDeployment(context.Background(), parseUUID(testWorkspaceID), "acme", repo, "live", sha, time.Now(), time.Now().UnixNano()); err != nil {
+		d.t.Fatal(err)
+	}
+	d.sweep()
+}
+
+func TestDeliveryClassUnclassifiedMergesHandOffAtMerge(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	issue := d.merge(d.repo("web", "live"), d.repo("plain", ""))
+	d.expect(issue, "in_review", 1)
+	d.held(issue, "")
+}
+
+func TestDeliveryClassPipelineIsDoneOnceDeployed(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	ci, docs := d.repo("ci", "pipeline"), d.repo("docs", "none")
+	issue := d.merge(ci, docs)
+	d.expect(issue, "in_review", 0)
+	d.held(issue, "pipeline")
+
+	d.deploy(ci, "old")
+	d.deploy(docs, "new")
+	d.expect(issue, "in_review", 0)
+	d.deploy(ci, "new")
+	d.expect(issue, "done", 0)
+	d.held(issue, "")
+}
+
+func TestDeliveryClassLiveStartsOneRunAfterEveryRepoIsDeployed(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	web, ci := d.repo("web", "live"), d.repo("ci", "pipeline")
+	issue := d.merge(web, ci)
+	d.expect(issue, "in_review", 0)
+	d.held(issue, "live")
+	if _, _, assignee := issueStatusAndAssignee(t, issue); assignee != d.agent {
+		t.Fatalf("assignee = %s, want the step's handler %s", assignee, d.agent)
+	}
+
+	d.deploy(web, "new")
+	d.expect(issue, "in_review", 0)
+	d.deploy(ci, "new")
+	d.expect(issue, "in_review", 1)
+	d.held(issue, "")
+	task := issueTasksForTest(t, issue)[0]
+	if task.AgentID != parseUUID(d.agent) || task.WorkflowStep.String != "in_review" {
+		t.Fatalf("run = %+v, want the handler on in_review", task)
+	}
+	d.sweep()
+	d.deploy(web, "new")
+	d.expect(issue, "in_review", 1)
+}
+
+// A merged step without a handler has no run to hold.
+func TestDeliveryClassLiveWithoutAHandlerIsNotHeld(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	issue := dbfx.Issue(t, "delivery class without handler", testutil.Cols{"status": "in_progress"})
+	mergedPRForDeployTest(t, issue, 1, d.repo("web", "live"), 1)
+	testHandler.maybeAutoCompleteIssue(context.Background(), parseUUID(testWorkspaceID), parseUUID(issue), nil)
+	d.expect(issue, "in_review", 0)
+	d.held(issue, "")
+}
+
+func TestDeliveryClassHeldMergeKeepsALaterStatusChange(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	ci := d.repo("ci", "pipeline")
+	issue := d.merge(ci)
+	updateIssueForTest(t, issue, map[string]any{"status": "in_progress"}).Want(http.StatusOK)
+	d.deploy(ci, "new")
+	d.expect(issue, "in_progress", 0)
+	d.held(issue, "")
+}
+
+// The pipeline answer is read again at release, so a pull request merged while
+// waiting can still ask for a live check.
+func TestDeliveryClassPullRequestMergedWhileWaitingIsClassified(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	ci, web := d.repo("ci", "pipeline"), d.repo("web", "live")
+	issue := d.merge(ci)
+	mergedPRForDeployTest(t, issue, 1, web, 9)
+	d.deploy(web, "new")
+	d.deploy(ci, "new")
+	d.expect(issue, "in_review", 1)
+	d.held(issue, "")
+}
+
+// Writing the platform's key by hand would release or lose a held merge.
+func TestDeliveryWaitKeyIsPlatformOwned(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	issue := d.merge(d.repo("ci", "pipeline"))
+	path := "/api/issues/" + issue + "/metadata/" + deliveryWaitKey
+	for _, tc := range []struct {
+		method  string
+		handler http.HandlerFunc
+	}{{"PUT", testHandler.SetIssueMetadataKey}, {"DELETE", testHandler.DeleteIssueMetadataKey}} {
+		req := withURLParams(newRequest(tc.method, path, map[string]any{"value": "live"}), "id", issue, "key", deliveryWaitKey)
+		testutil.Call(t, tc.handler, req).Want(http.StatusBadRequest)
+		d.held(issue, "pipeline")
 	}
 }
 
