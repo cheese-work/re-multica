@@ -219,6 +219,8 @@ In a Claude Code task, a Bash, Grep, WebFetch, background task or MCP tool resul
 
 In Claude Code, results of the Read tool and of failed tool calls are delivered unchanged.
 
+In an Antigravity task, command, background task, web search and MCP results are bounded the same way, and file reads are delivered unchanged. This needs `agy` 1.5.22 or later and a run that can receive messages while it works, because both use the same [hooks file](/providers).
+
 Results from MCP servers that the daemon manages (connected apps, remote MCP, plugin hooks) are bounded the same way for every runtime, including error results.
 
 ## Cleanup and retention [#cleanup]

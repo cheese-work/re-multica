@@ -220,6 +220,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 在 Claude Code 中，Read 工具的結果和失敗的工具呼叫結果維持原樣。
 
+在 Antigravity 執行任務中，命令、背景任務、網頁搜尋和 MCP 的結果以同樣方式限制，檔案讀取結果維持原樣。這需要 `agy` 1.5.22 或更新版本，並且該次執行能在工作期間接收訊息，因為兩者使用同一個[掛鉤檔案](/providers)。
+
 由守護程序管理的 MCP 伺服器（已連接應用程式、遠端 MCP、外掛掛鉤）傳回的結果，對所有執行環境都以同樣方式限制，錯誤結果也一樣。
 
 ## 清理與保留 [#cleanup]

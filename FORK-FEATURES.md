@@ -68,6 +68,7 @@ merging or deployment.
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 | S29 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
+| S31 | Bound large command, web search and MCP output in Antigravity runs | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -288,6 +289,14 @@ merging or deployment.
 - **Retire when:** Upstream or the runtime bounds and redacts large tool results before model delivery, with a range read.
 - **Rollback:** Revert the PR. Spooled files are removed with their task directories.
 
+### S31 · Bound large command, web search and MCP output in Antigravity runs
+
+- **Gap:** S29 covers the runtime's own tools only in Claude Code. An Antigravity command result enters the model context whole.
+- **Reproduce:** With S29 only, `TestAntigravitySupplementDeliversThroughHookRelay` in `server/pkg/agent` fails: the managed hooks file has no `PostToolUse` entry.
+- **Scope:** The managed `.agents/hooks.json` that carries steering also runs `multica tool-spool-hook` after command, background task, web search and MCP tools. File reads are left whole. It needs `agy` 1.5.22 or later and has the limits of steering: no Windows, no user directory, and no working directory with its own hooks file.
+- **Retire when:** Upstream or `agy` bounds and redacts large tool results before model delivery, with a range read.
+- **Rollback:** Revert the PR. A leftover hooks file of the newer shape is then treated as the user's own, so that working directory gets no steering until the file is deleted.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -326,12 +335,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -343,7 +352,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29), run failure recovery (S27), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29, S31), run failure recovery (S27), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
