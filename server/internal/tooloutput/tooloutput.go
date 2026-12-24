@@ -231,7 +231,7 @@ func preview(dir, status string, texts []string) []string {
 	}
 	more := "The full output could not be saved; rerun the tool with a narrower request."
 	if handle, err := save(dir, all); err == nil {
-		more = fmt.Sprintf(`Read a range: %s tool-output read %s --offset %d --limit %d`, cliCommand(), handle, previewRunes, MaxReadRunes)
+		more = fmt.Sprintf(`Search it: %s tool-output read %s --grep "text" --context 2 (add --regex for a pattern). Or read a range: --offset %d --limit %d`, cliCommand(), handle, previewRunes, MaxReadRunes)
 	}
 	start := 0 // where the text begins in the whole
 	for i, text := range shown {
@@ -276,21 +276,31 @@ func save(dir, text string) (string, error) {
 }
 
 // Read returns up to limit characters of a spooled output from offset, and the
-// output's length. A handle is only found in the task that produced it.
+// output's length.
 func Read(dir, handle string, offset, limit int) (string, int, error) {
-	notFound := fmt.Errorf("no tool output %q in this task", handle)
-	isHex := func(r rune) bool { return strings.ContainsRune("0123456789abcdef", r) }
-	if dir == "" || len(handle) != 2*handleBytes || slices.ContainsFunc([]rune(handle), func(r rune) bool { return !isHex(r) }) {
-		return "", 0, notFound
-	}
-	data, err := os.ReadFile(filepath.Join(dir, handle))
+	text, err := load(dir, handle)
 	if err != nil {
-		return "", 0, notFound
+		return "", 0, err
 	}
-	runes := []rune(string(data))
+	runes := []rune(text)
 	if limit <= 0 || limit > MaxReadRunes {
 		limit = MaxReadRunes
 	}
 	start := min(max(offset, 0), len(runes))
 	return string(runes[start:min(start+limit, len(runes))]), len(runes), nil
+}
+
+// load returns a whole spooled output. A handle is only found in the task that
+// produced it.
+func load(dir, handle string) (string, error) {
+	notFound := fmt.Errorf("no tool output %q in this task", handle)
+	isHex := func(r rune) bool { return strings.ContainsRune("0123456789abcdef", r) }
+	if dir == "" || len(handle) != 2*handleBytes || slices.ContainsFunc([]rune(handle), func(r rune) bool { return !isHex(r) }) {
+		return "", notFound
+	}
+	data, err := os.ReadFile(filepath.Join(dir, handle))
+	if err != nil {
+		return "", notFound
+	}
+	return string(data), nil
 }

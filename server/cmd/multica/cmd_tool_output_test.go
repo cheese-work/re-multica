@@ -262,3 +262,37 @@ func TestToolSpoolHookAnswersAntigravity(t *testing.T) {
 		t.Errorf("hook answered %q outside a task", out)
 	}
 }
+
+func TestToolOutputReadGrepFlags(t *testing.T) {
+	t.Setenv(tooloutput.DirEnv, filepath.Join(t.TempDir(), "tool-output"))
+	stdin, err := json.Marshal(map[string]any{"tool_name": "Bash", "tool_response": map[string]any{
+		"stdout": strings.Repeat("filler line\n", 1000) + "FAIL: a.b\n" + strings.Repeat("filler line\n", 1000),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(runToolSpoolHook(t, string(stdin)), "tool-output read ")
+	handle, _, _ := strings.Cut(rest, " ")
+	for name, tc := range map[string]struct {
+		flags map[string]string
+		want  string
+	}{
+		"literal": {map[string]string{"grep": "a.b", "context": "1"}, "[1 of 2001 lines match]\n1000-filler line\n1001:FAIL: a.b\n1002-filler line\n"},
+		"regex":   {map[string]string{"grep": "^FAIL", "regex": "true", "context": "0"}, "[1 of 2001 lines match]\n1001:FAIL: a.b\n"},
+	} {
+		for flag, value := range tc.flags {
+			if err := toolOutputReadCmd.Flags().Set(flag, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := runToolOutputRead(t, handle)
+		for flag := range tc.flags {
+			f := toolOutputReadCmd.Flags().Lookup(flag)
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
+}
