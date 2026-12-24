@@ -1,6 +1,10 @@
 "use client";
 
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import type { RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
+import { GripVertical, Trash2 } from "@multica/ui/icons";
+import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { useT } from "../../../i18n";
 
@@ -9,19 +13,45 @@ export function RuntimeOrderRow({
   position,
   label,
   current,
+  lockedReason,
+  disabled,
+  onRemove,
 }: {
   entry: RuntimeOrderEntry;
   position: number;
   label: string;
   current: boolean;
+  lockedReason: string | null;
+  disabled: boolean;
+  onRemove: () => void;
 }) {
   const { t } = useT("agents");
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: entry.runtime_id,
+    disabled,
+  });
   return (
-    <div className="flex min-h-12 items-center gap-2 px-4 py-2">
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={`relative flex min-h-12 items-center gap-2 bg-card py-2 pl-2 pr-4 motion-reduce:transition-none! ${isDragging ? "z-10 shadow-surface" : ""}`}
+    >
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={t(($) => $.runtime_order.drag, { name: label })}
+        className="flex size-6 shrink-0 touch-none items-center justify-center rounded-md cursor-grab text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring active:cursor-grabbing [@media(pointer:coarse)]:size-11"
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical className="size-4" />
+      </button>
       <span className="w-4 shrink-0 text-caption text-muted-foreground tabular-nums">{position}</span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-body">{label}</p>
-        {entry.model && <p className="text-caption text-muted-foreground">{entry.model}</p>}
+        <p className="text-caption text-muted-foreground">
+          {[entry.model, lockedReason].filter(Boolean).join(" · ")}
+        </p>
       </div>
       {current && <Badge variant="secondary">{t(($) => $.runtime_order.in_use)}</Badge>}
       {/* A new entry has no state until it is saved. */}
@@ -34,6 +64,14 @@ export function RuntimeOrderRow({
             : t(($) => $.runtime_order.ready)}
         </Badge>
       )}
+      <IconButton
+        label={t(($) => $.runtime_order.remove, { name: label })}
+        size="icon-sm"
+        disabled={disabled || lockedReason !== null}
+        onClick={onRemove}
+      >
+        <Trash2 />
+      </IconButton>
     </div>
   );
 }

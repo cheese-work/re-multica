@@ -350,7 +350,7 @@ import type {
   CreateCommentSubIssueRequest,
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
-import { RuntimeOrderSchema, type RuntimeOrder } from "../agents/runtime-order-schema";
+import { RuntimeOrderSchema, type RuntimeOrder, type RuntimeOrderEntry } from "../agents/runtime-order-schema";
 import type {
   CreateFeedbackResponse,
   FeedbackContext,
@@ -7088,8 +7088,16 @@ export class ApiClient {
     return this.parseRuntimeOrder(await this.fetch<unknown>(`/api/agents/${agentId}/runtime-order`), "GET");
   }
 
+  async updateAgentRuntimeOrder(agentId: string, entries: RuntimeOrderEntry[]): Promise<RuntimeOrder> {
+    const raw = await this.fetch<unknown>(`/api/agents/${agentId}/runtime-order`, {
+      method: "PUT",
+      body: JSON.stringify({ entries }),
+    });
+    return this.parseRuntimeOrder(raw, "PUT");
+  }
+
   // An unreadable body is an error, not an empty list: that would look like an
-  // agent without an order.
+  // agent without an order, and the next save would erase the real one.
   private parseRuntimeOrder(raw: unknown, method: string): RuntimeOrder {
     const order = parseWithFallback(raw, RuntimeOrderSchema, null, { endpoint: `${method} /api/agents/:id/runtime-order` });
     if (!order) throw new Error("unreadable runtime order");

@@ -1,10 +1,31 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { runtimeOrderOptions } from "@multica/core/agents/runtime-order";
+import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { toast } from "sonner";
+import {
+  runtimeOrderOptions,
+  useSaveRuntimeOrder,
+  type RuntimeOrderEntry,
+} from "@multica/core/agents/runtime-order";
 import { useWorkspaceId } from "@multica/core/hooks";
-import type { Agent, AgentRuntime } from "@multica/core/types";
+import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
+import { Button } from "@multica/ui/components/ui/button";
 import { HelpPopover } from "../../../common/help-popover";
 import { useT } from "../../../i18n";
 import { buildRuntimeMachines, runtimeRowLabel } from "../../../runtimes/components/runtime-machines";
@@ -12,22 +33,52 @@ import {
   SettingsCard,
   SettingsSection,
 } from "../../../settings/components/settings-layout";
+import { RuntimePicker } from "../inspector/runtime-picker";
 import { RuntimeOrderRow } from "./runtime-order-row";
 import { RuntimeOrderStatus } from "./runtime-order-status";
 
-/** The runtimes an agent may use, best first, and why it last moved. */
+/** The server refuses longer lists. */
+const MAX_ENTRIES = 10;
+
+const newEntry = (runtimeId: string, settings: Partial<RuntimeOrderEntry> = {}): RuntimeOrderEntry => ({
+  runtime_id: runtimeId,
+  model: "",
+  thinking_level: "",
+  service_tier: "",
+  custom_args: [],
+  blocked: "",
+  since: "",
+  ...settings,
+});
+
+/**
+ * The runtimes an agent may use, best first. Edits stay local until saved, so a
+ * half-finished order never moves the agent.
+ */
 export function RuntimeOrderTab({
   agent,
   runtimes,
+  members,
   currentUserId,
+  onDirtyChange,
 }: {
   agent: Agent;
   runtimes: AgentRuntime[];
+  members: MemberWithUser[];
   currentUserId: string | null;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const { t } = useT("agents");
   const wsId = useWorkspaceId();
   const { data: order, isError } = useQuery(runtimeOrderOptions(wsId, agent.id));
+  const save = useSaveRuntimeOrder(agent.id);
+  // `null` = no edits; the list then follows the server.
+  const [draft, setDraft] = useState<RuntimeOrderEntry[] | null>(null);
+  useEffect(() => onDirtyChange(draft !== null), [draft, onDirtyChange]);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const labels = useMemo(() => {
     const byId = new Map<string, string>();
     for (const machine of buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId })) {
@@ -45,7 +96,38 @@ export function RuntimeOrderTab({
   }
   if (!order) return null;
 
-  const entries = order.entries;
+  const entries = draft ?? order.entries;
+  const listed = new Set(entries.map((entry) => entry.runtime_id));
+  const addable = runtimes.filter((r) => !listed.has(r.id) && r.provider !== "qoder_cloud");
+  const missingCurrent = entries.length > 0 && !listed.has(agent.runtime_id);
+
+  const add = (runtimeId: string) => {
+    // The list has to contain the runtime in use, so the first choice adds it.
+    const start = entries.length > 0 || runtimeId === agent.runtime_id ? entries : [
+      newEntry(agent.runtime_id, {
+        model: agent.model ?? "",
+        thinking_level: agent.thinking_level ?? "",
+        service_tier: agent.service_tier ?? "",
+        custom_args: agent.custom_args ?? [],
+      }),
+    ];
+    setDraft([...start, newEntry(runtimeId)]);
+  };
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return;
+    const at = (id: unknown) => entries.findIndex((entry) => entry.runtime_id === id);
+    setDraft(arrayMove(entries, at(active.id), at(over.id)));
+  };
+  const submit = () => {
+    void save.mutateAsync(entries).then(
+      () => {
+        setDraft(null);
+        toast.success(t(($) => $.runtime_order.saved));
+      },
+      (err: unknown) =>
+        toast.error(err instanceof Error && err.message ? err.message : t(($) => $.runtime_order.save_failed)),
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -67,17 +149,67 @@ export function RuntimeOrderTab({
           {entries.length === 0 && (
             <p className="px-4 py-3 text-body text-muted-foreground">{t(($) => $.runtime_order.empty)}</p>
           )}
-          {entries.map((entry, index) => (
-            <RuntimeOrderRow
-              key={entry.runtime_id}
-              entry={entry}
-              position={index + 1}
-              label={labelOf(entry.runtime_id)}
-              current={entry.runtime_id === agent.runtime_id}
-            />
-          ))}
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+            <SortableContext items={entries.map((e) => e.runtime_id)} strategy={verticalListSortingStrategy}>
+              {entries.map((entry, index) => (
+                <RuntimeOrderRow
+                  key={entry.runtime_id}
+                  entry={entry}
+                  position={index + 1}
+                  label={labelOf(entry.runtime_id)}
+                  current={entry.runtime_id === agent.runtime_id}
+                  // The runtime in use may go only when the whole list goes.
+                  lockedReason={
+                    entry.runtime_id === agent.runtime_id && entries.length > 1
+                      ? t(($) => $.runtime_order.remove_current_locked)
+                      : null
+                  }
+                  disabled={save.isPending}
+                  onRemove={() => setDraft(entries.filter((e) => e !== entry))}
+                />
+              ))}
+            </SortableContext>
+          </DndContext>
         </SettingsCard>
+        <div className="space-y-1.5">
+          <p className="text-caption font-medium">{t(($) => $.runtime_order.add)}</p>
+          {entries.length >= MAX_ENTRIES || addable.length === 0 ? (
+            <p className="text-caption text-muted-foreground">
+              {entries.length >= MAX_ENTRIES
+                ? t(($) => $.runtime_order.add_limit, { max: MAX_ENTRIES })
+                : t(($) => $.runtime_order.add_none)}
+            </p>
+          ) : (
+            <RuntimePicker
+              variant="field"
+              showLabel={false}
+              value=""
+              runtimes={addable}
+              members={members}
+              currentUserId={currentUserId}
+              canEdit={!save.isPending}
+              onChange={add}
+            />
+          )}
+        </div>
       </SettingsSection>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={save.isPending || missingCurrent || (draft === null && !order.held)} onClick={submit}>
+          {draft === null && order.held ? t(($) => $.runtime_order.resume) : t(($) => $.runtime_order.save)}
+        </Button>
+        {draft !== null && (
+          <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => setDraft(null)}>
+            {t(($) => $.runtime_order.discard)}
+          </Button>
+        )}
+        <p className="text-caption text-muted-foreground">
+          {missingCurrent
+            ? t(($) => $.runtime_order.missing_current, { name: labelOf(agent.runtime_id) })
+            : draft?.length === 0
+              ? t(($) => $.runtime_order.clear_effect, { name: labelOf(agent.runtime_id) })
+              : null}
+        </p>
+      </div>
     </div>
   );
 }
