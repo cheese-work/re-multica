@@ -15,8 +15,10 @@ const countAgentSecretStorage = `-- name: CountAgentSecretStorage :one
 SELECT
     (SELECT COUNT(*) FROM agent WHERE custom_env_sealed IS NULL AND custom_env <> '{}'::jsonb)::bigint AS custom_env_plaintext,
     (SELECT COUNT(*) FROM agent WHERE custom_env_sealed IS NOT NULL)::bigint AS custom_env_sealed,
-    (SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NULL AND custom_args <> '[]'::jsonb)::bigint AS custom_args_plaintext,
-    (SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NOT NULL)::bigint AS custom_args_sealed,
+    ((SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NULL AND custom_args <> '[]'::jsonb)
+     + (SELECT COUNT(*) FROM agent_runtime_pool_member WHERE custom_args_sealed IS NULL AND custom_args <> '[]'::jsonb))::bigint AS custom_args_plaintext,
+    ((SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NOT NULL)
+     + (SELECT COUNT(*) FROM agent_runtime_pool_member WHERE custom_args_sealed IS NOT NULL))::bigint AS custom_args_sealed,
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NULL AND mcp_config IS NOT NULL)::bigint AS mcp_config_plaintext,
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NOT NULL)::bigint AS mcp_config_sealed,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NULL AND config IS NOT NULL)::bigint AS workspace_mcp_plaintext,
@@ -66,7 +68,9 @@ FROM (
     UNION ALL
     SELECT (get_byte(custom_args_sealed, 1)::bigint << 24 | get_byte(custom_args_sealed, 2) << 16
             | get_byte(custom_args_sealed, 3) << 8 | get_byte(custom_args_sealed, 4))::bigint
-    FROM agent WHERE length(custom_args_sealed) >= 5
+    FROM (SELECT custom_args_sealed FROM agent
+          UNION ALL SELECT custom_args_sealed FROM agent_runtime_pool_member) args
+    WHERE length(custom_args_sealed) >= 5
     UNION ALL
     SELECT (get_byte(mcp_config_sealed, 1)::bigint << 24 | get_byte(mcp_config_sealed, 2) << 16
             | get_byte(mcp_config_sealed, 3) << 8 | get_byte(mcp_config_sealed, 4))::bigint
@@ -123,6 +127,8 @@ const hasSealedAgentSecrets = `-- name: HasSealedAgentSecrets :one
 SELECT EXISTS (
     SELECT 1 FROM agent
     WHERE custom_env_sealed IS NOT NULL OR custom_args_sealed IS NOT NULL OR mcp_config_sealed IS NOT NULL
+) OR EXISTS (
+    SELECT 1 FROM agent_runtime_pool_member WHERE custom_args_sealed IS NOT NULL
 ) OR EXISTS (
     SELECT 1 FROM workspace_mcp_server WHERE config_sealed IS NOT NULL
 ) AS present
@@ -187,6 +193,46 @@ func (q *Queries) ListAgentSecretBatch(ctx context.Context, arg ListAgentSecretB
 			&i.CustomEnvSealed,
 			&i.CustomArgsSealed,
 			&i.McpConfigSealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuntimeOrderSecrets = `-- name: ListRuntimeOrderSecrets :many
+SELECT agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed
+FROM agent_runtime_pool_member
+WHERE custom_args_sealed IS NOT NULL OR custom_args <> '[]'::jsonb
+`
+
+type ListRuntimeOrderSecretsRow struct {
+	AgentID          pgtype.UUID `json:"agent_id"`
+	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
+	CustomArgs       []byte      `json:"custom_args"`
+	CustomArgsSealed []byte      `json:"custom_args_sealed"`
+}
+
+func (q *Queries) ListRuntimeOrderSecrets(ctx context.Context) ([]ListRuntimeOrderSecretsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeOrderSecrets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeOrderSecretsRow{}
+	for rows.Next() {
+		var i ListRuntimeOrderSecretsRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.RuntimeID,
+			&i.WorkspaceID,
+			&i.CustomArgs,
+			&i.CustomArgsSealed,
 		); err != nil {
 			return nil, err
 		}
@@ -278,6 +324,37 @@ func (q *Queries) ListWorkspaceMcpServerSecretBatch(ctx context.Context, arg Lis
 		return nil, err
 	}
 	return items, nil
+}
+
+const replaceRuntimeOrderSecret = `-- name: ReplaceRuntimeOrderSecret :execrows
+UPDATE agent_runtime_pool_member SET custom_args = $1::jsonb, custom_args_sealed = $2::bytea
+WHERE agent_id = $3 AND runtime_id = $4
+  AND custom_args = $5::jsonb
+  AND custom_args_sealed IS NOT DISTINCT FROM $6::bytea
+`
+
+type ReplaceRuntimeOrderSecretParams struct {
+	Plain          []byte      `json:"plain"`
+	Sealed         []byte      `json:"sealed"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	RuntimeID      pgtype.UUID `json:"runtime_id"`
+	ExpectedPlain  []byte      `json:"expected_plain"`
+	ExpectedSealed []byte      `json:"expected_sealed"`
+}
+
+func (q *Queries) ReplaceRuntimeOrderSecret(ctx context.Context, arg ReplaceRuntimeOrderSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, replaceRuntimeOrderSecret,
+		arg.Plain,
+		arg.Sealed,
+		arg.AgentID,
+		arg.RuntimeID,
+		arg.ExpectedPlain,
+		arg.ExpectedSealed,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const replaceTaskRuntimeMcpOverlay = `-- name: ReplaceTaskRuntimeMcpOverlay :execrows

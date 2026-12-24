@@ -1646,6 +1646,48 @@ func isAgentNameConflict(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agent_workspace_active_name_unique"
 }
 
+// validateRuntimeSettings checks the settings an agent would run with on a
+// runtime. The error text is for the user.
+func (h *Handler) validateRuntimeSettings(ctx context.Context, runtime db.AgentRuntime, model, thinkingLevel, serviceTier string, customArgs []string) error {
+	if err := agent.ValidateCustomArgs(runtime.Provider, customArgs); err != nil {
+		return err
+	}
+	if agentsecret.HasMaskedValue(customArgs) {
+		return errors.New(maskedCustomArgsError)
+	}
+	// thinking_level validation: fixed-enum providers reject unknown literals;
+	// dynamic-catalog providers (Codex/OpenCode) reject malformed tokens here.
+	// Pi has a fixed token universe and a daemon-discovered per-model subset.
+	// Per-model gaps are enforced by the daemon at execution time (MUL-2339):
+	// combination-invalid values are logged and omitted from the invocation.
+	if !agent.IsKnownThinkingValue(runtime.Provider, thinkingLevel) {
+		return errors.New(thinkingLevelRejection(runtime.Provider, thinkingLevel))
+	}
+	// For ACP-catalog providers the provider name is not the capability answer
+	// — this runtime's own discovered catalog is. Keeps a Hermes Agent user's
+	// clear 400 instead of accepting a level the daemon would later drop.
+	if thinkingLevel != "" {
+		switch h.acpThinkingDecision(ctx, runtime.Provider, runtime.ID, model, thinkingLevel) {
+		case acpEffortAbsent:
+			return errors.New(thinkingCapabilityRejection(runtime.Provider))
+		case acpEffortUnknown:
+			return errors.New(thinkingCapabilityUnknownRejection(runtime.Provider))
+		}
+	}
+	// An effort with no pinned model is not storable for runtimes that resolve
+	// their own default model out of sight — it would save cleanly, show as set,
+	// and then run at a different level. Reject it here instead of letting the
+	// daemon drop it silently at launch (MUL-7412).
+	if agent.ThinkingLevelRejectedWithoutModel(runtime.Provider) &&
+		thinkingLevel != "" && strings.TrimSpace(model) == "" {
+		return errors.New(thinkingNeedsExplicitModelRejection(runtime.Provider))
+	}
+	if !agent.IsKnownServiceTier(runtime.Provider, serviceTier) {
+		return fmt.Errorf("service_tier %q is not a recognised value for runtime %q", serviceTier, runtime.Provider)
+	}
+	return nil
+}
+
 func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 
@@ -1724,14 +1766,6 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := agent.ValidateCustomArgs(runtime.Provider, req.CustomArgs); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if agentsecret.HasMaskedValue(req.CustomArgs) {
-		writeError(w, http.StatusBadRequest, maskedCustomArgsError)
-		return
-	}
 	if runtime.Provider == "qoder_cloud" {
 		raw, _ := json.Marshal(req.RuntimeConfig)
 		if err := validateQoderAgentConfig(raw); err != nil {
@@ -1744,39 +1778,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// thinking_level validation: fixed-enum providers reject unknown literals;
-	// dynamic-catalog providers (Codex/OpenCode) reject malformed tokens here.
-	// Pi has a fixed token universe and a daemon-discovered per-model subset.
-	// Per-model gaps are enforced by the daemon at execution time (MUL-2339):
-	// combination-invalid values are logged and omitted from the invocation.
-	if !agent.IsKnownThinkingValue(runtime.Provider, req.ThinkingLevel) {
-		writeError(w, http.StatusBadRequest, thinkingLevelRejection(runtime.Provider, req.ThinkingLevel))
-		return
-	}
-	// For ACP-catalog providers the provider name is not the capability answer
-	// — this runtime's own discovered catalog is. Keeps a Hermes Agent user's
-	// clear 400 instead of accepting a level the daemon would later drop.
-	if req.ThinkingLevel != "" {
-		switch h.acpThinkingDecision(r.Context(), runtime.Provider, runtime.ID, req.Model, req.ThinkingLevel) {
-		case acpEffortAbsent:
-			writeError(w, http.StatusBadRequest, thinkingCapabilityRejection(runtime.Provider))
-			return
-		case acpEffortUnknown:
-			writeError(w, http.StatusBadRequest, thinkingCapabilityUnknownRejection(runtime.Provider))
-			return
-		}
-	}
-	// An effort with no pinned model is not storable for runtimes that resolve
-	// their own default model out of sight — it would save cleanly, show as set,
-	// and then run at a different level. Reject it here instead of letting the
-	// daemon drop it silently at launch (MUL-7412).
-	if agent.ThinkingLevelRejectedWithoutModel(runtime.Provider) &&
-		req.ThinkingLevel != "" && strings.TrimSpace(req.Model) == "" {
-		writeError(w, http.StatusBadRequest, thinkingNeedsExplicitModelRejection(runtime.Provider))
-		return
-	}
-	if !agent.IsKnownServiceTier(runtime.Provider, req.ServiceTier) {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("service_tier %q is not a recognised value for runtime %q", req.ServiceTier, runtime.Provider))
+	if err := h.validateRuntimeSettings(r.Context(), runtime, req.Model, req.ThinkingLevel, req.ServiceTier, req.CustomArgs); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -2805,6 +2808,15 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		params.RuntimeMode = pgtype.Text{String: change.Runtime.RuntimeMode, Valid: true}
 		if change.Moved {
 			pendingMovedTo = change.Runtime.ID
+			err := updateQueries.SaveAgentSettingsToFallbackEntry(r.Context(), existing.ID)
+			if err == nil {
+				err = updateQueries.RecordManualRuntimeMove(r.Context(), db.RecordManualRuntimeMoveParams{AgentID: existing.ID, ToRuntimeID: change.Runtime.ID})
+			}
+			if err != nil {
+				slog.Warn("update agent: record runtime change failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+				writeError(w, http.StatusInternalServerError, "failed to switch the agent's runtime")
+				return
+			}
 		}
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)

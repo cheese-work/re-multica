@@ -66,3 +66,30 @@ RETURNING a.*;
 
 -- name: AgentHasRuntimeOrder :one
 SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member WHERE agent_id = $1 AND position IS NOT NULL);
+
+-- name: ListRuntimeOrderSettings :many
+SELECT runtime_id, model, thinking_level, service_tier, custom_args, custom_args_sealed
+FROM agent_runtime_pool_member
+WHERE agent_id = $1 AND position IS NOT NULL
+ORDER BY position, runtime_id;
+
+-- name: UpsertRuntimeOrderEntry :exec
+-- Health is left alone, so reordering does not restart the stable period.
+INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, position, model, thinking_level, service_tier, custom_args, custom_args_sealed, authorized_by)
+VALUES (@agent_id, @runtime_id, @workspace_id, @position::int, @model, @thinking_level, @service_tier, @custom_args, @custom_args_sealed, @authorized_by)
+ON CONFLICT (agent_id, runtime_id) DO UPDATE
+SET position = EXCLUDED.position, model = EXCLUDED.model, thinking_level = EXCLUDED.thinking_level, service_tier = EXCLUDED.service_tier,
+    custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, updated_at = now();
+
+-- name: DeleteRuntimeOrderEntriesExcept :exec
+DELETE FROM agent_runtime_pool_member
+WHERE agent_id = @agent_id AND position IS NOT NULL AND NOT (runtime_id = ANY(@keep::uuid[]));
+
+-- name: RecordManualRuntimeMove :exec
+-- A person changed the runtime of an agent that has an order. Recording it
+-- stops automatic moves until the order is saved again.
+INSERT INTO agent_runtime_move (agent_id, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
+SELECT a.id, a.workspace_id, a.runtime_id, @to_runtime_id, 'manual', true
+FROM agent a
+WHERE a.id = @agent_id
+  AND EXISTS (SELECT 1 FROM agent_runtime_pool_member p WHERE p.agent_id = a.id AND p.position IS NOT NULL);
