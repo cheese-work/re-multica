@@ -152,6 +152,8 @@ type AgentRuntime struct {
 	CustomName         pgtype.Text        `json:"custom_name"`
 	SharedWith         []pgtype.UUID      `json:"shared_with"`
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
+	PausedAt           pgtype.Timestamptz `json:"paused_at"`
+	PauseReason        pgtype.Text        `json:"pause_reason"`
 }
 
 type AgentRuntimePoolMember struct {

@@ -2004,6 +2004,8 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
+            -- A paused runtime finishes what it holds and takes nothing new.
+            AND r.paused_at IS NULL
       )
       -- An earlier run's daemon is still checking that run's leftover
       -- processes: leave later automatic work queued, holding no capacity,
@@ -7618,6 +7620,7 @@ WHERE atq.runtime_id = $1
             r.visibility = 'public'
             OR r.visibility = 'private'
         )
+        AND r.paused_at IS NULL
   )
 ORDER BY atq.priority DESC, atq.created_at ASC
 `
@@ -7734,6 +7737,7 @@ WHERE atq.runtime_id = ANY($1::uuid[])
             r.visibility = 'public'
             OR r.visibility = 'private'
         )
+        AND r.paused_at IS NULL
   )
 ORDER BY atq.priority DESC, atq.created_at ASC
 `

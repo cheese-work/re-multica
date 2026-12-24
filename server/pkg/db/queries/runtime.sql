@@ -236,6 +236,30 @@ SET custom_name = @custom_name, updated_at = now()
 WHERE id = @id
 RETURNING *;
 
+-- name: SetAgentRuntimesPaused :many
+-- Pauses or resumes one runtime, or with daemon_id every runtime on that
+-- machine (owner_id narrows it to the caller's own, as for a rename). A paused
+-- runtime keeps the work it holds; the claim queries stop handing it more.
+-- Pausing again keeps the first paused_at and takes the new reason. Rows lock in
+-- id order so two machine-wide calls cannot deadlock. Gated at the handler to
+-- runtime owner / workspace admin.
+WITH target AS (
+    SELECT r.id FROM agent_runtime r
+    WHERE r.id = @id
+       OR (r.workspace_id = @workspace_id
+           AND r.daemon_id = sqlc.narg('daemon_id')
+           AND (sqlc.narg('owner_id')::uuid IS NULL OR r.owner_id = sqlc.narg('owner_id')::uuid))
+    ORDER BY r.id
+    FOR NO KEY UPDATE
+)
+UPDATE agent_runtime rt
+SET paused_at = CASE WHEN @paused::bool THEN COALESCE(rt.paused_at, now()) END,
+    pause_reason = CASE WHEN @paused::bool THEN sqlc.narg('pause_reason')::text END,
+    updated_at = now()
+FROM target
+WHERE rt.id = target.id
+RETURNING rt.*;
+
 -- name: UpdateAgentRuntimeCustomNameByDaemon :many
 -- Machine-level rename (MUL-4217): applies one custom name to every runtime
 -- sharing a daemon_id in the workspace, since a single machine hosts one
