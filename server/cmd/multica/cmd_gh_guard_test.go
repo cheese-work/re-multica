@@ -41,12 +41,12 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		return code, err, string(got)
 	}
 
-	code, err, got := run("--", "pr", "create", "--title", "fix(x): y (RC-1) [squash]")
-	if err != nil || code != 3 || got != "pr\ncreate\n--title\nfix(x): y (RC-1) [squash]\n" {
+	code, err, got := run("--", "pr", "create", "--title", "fix(x): y (RC-1) [squash]", "--body", "Closes RC-1")
+	if err != nil || code != 3 || got != "pr\ncreate\n--title\nfix(x): y (RC-1) [squash]\n--body\nCloses RC-1\n" {
 		t.Fatalf("valid title: code=%d err=%v gh args=%q; want real gh run once with its exit code", code, err, got)
 	}
-	code, err, got = run("pr", "-R", "o/r", "create", "--title", "[merge] fix(x): y (RC-1)")
-	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--title\n[merge] fix(x): y (RC-1)\n" {
+	code, err, got = run("pr", "-R", "o/r", "create", "--title", "[merge] fix(x): y (RC-1)", "-b", "Closes RC-1")
+	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--title\n[merge] fix(x): y (RC-1)\n-b\nCloses RC-1\n" {
 		t.Fatalf("valid title after a repo flag: code=%d err=%v gh args=%q; want one gh run", code, err, got)
 	}
 	code, err, got = run("pr", "create", "--help")
@@ -69,6 +69,12 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "--repo=o/r", "edit", "1", "--title", "fix(x): y"},
 		{"pr", "create", "--title", "fix [squash_merge] [merge]"},
 		{"pr", "create", "--title", "fix [ [merge]"},
+		{"pr", "create", "--title", "sync upstream v0.17.0 (RC-1) [merge]"},
+		{"pr", "edit", "45", "--title", "[squash] design(x): y (RC-1)"},
+		{"pr", "create", "--title", "fix( ): blank scope [squash]"},
+		{"pr", "edit", "45", "--title", "[squash] fix: \u3000"},
+		{"pr", "create", "--title", "  fix: padded [merge]"},
+		{"pr", "edit", "45", "--title", "  fix: padded [merge]"},
 		{"pr", "create", "--title", "[merge] x\nsecond line"},
 		{"pr", "create", "--help", "--help=false", "-t", "fix(x): y"},
 		{"pr", "edit", "1", "--attach", "-hero.png", "-t", "fix(x): y"},
@@ -154,7 +160,7 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 	git("update-ref", "refs/remotes/origin/body-base", "body-base")
 	branch("activate", "body-base", map[string]string{".github/workflows/hygiene.yml": strings.Replace(bodyGrep, "pull_request.body", "pull_request.title", 1)})
 
-	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "x"}
+	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "Closes RC-1"}
 	// The default branch already holds the leak for the gh-merge-base case;
 	// every other case names --base or branches from main.
 	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/leaky-base")
@@ -278,5 +284,87 @@ func TestGHGuardRefusesCIWatches(t *testing.T) {
 	}
 	if err := checkManagedGH([]string{"--", "run", "watch"}, env); err == nil {
 		t.Fatal("managed gh entry points must refuse gh run watch too")
+	}
+}
+
+// A PR for an issue carries a close-intent line in its body, checked before gh
+// runs; a PR for no issue is unchanged.
+func TestGHGuardRequiresCloseIntent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	root := t.TempDir()
+	realDir, repo := filepath.Join(root, "real"), filepath.Join(root, "product")
+	for _, dir := range []string{realDir, repo} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGHFixture(t, filepath.Join(realDir, "gh"), "#!/bin/sh\necho opened >> \"$GH_CALLS\"\n")
+	calls := filepath.Join(root, "calls")
+	t.Setenv("GH_CALLS", calls)
+	newProductRepo(t, repo)
+	t.Chdir(repo)
+	for name, body := range map[string]string{"closing.md": "## What\r\n\r\nCloses RC-315\r\n", "bare.md": "## What\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const keyed, plain = "fix(x): y (RC-315) [squash]", "fix(x): y [squash]"
+	create := func(title string, extra ...string) []string {
+		return append([]string{"pr", "create", "--title", title}, extra...)
+	}
+	for _, tc := range []struct {
+		name, issue string // issue is MULTICA_ISSUE_IDENTIFIER
+		args        []string
+		refused     string // the ID the hint names; "" means gh runs once
+	}{
+		{"no body", "", create(keyed), "RC-315"},
+		{"body without a close line", "", create(keyed, "--body", "## What\nfix"), "RC-315"},
+		{"another product's key", "", create("fix(x): y (CHE-123) [squash]", "-b", "x"), "CHE-123"},
+		{"key with a slice suffix", "", create("fix(x): y (RC-188 1/2) [squash]", "-b", "x"), "RC-188"},
+		{"a longer ID", "", create(keyed, "--body", "Closes RC-3150"), "RC-315"},
+		{"another ID", "", create(keyed, "--body", "Closes RC-31"), "RC-315"},
+		{"mention inside a sentence", "", create(keyed, "--body", "This closes RC-315 later."), "RC-315"},
+		{"close line inside an HTML comment", "", create(keyed, "--body", "<!--\nCloses RC-315\n-->"), "RC-315"},
+		{"closes", "", create(keyed, "--body", "## What\n\nCloses RC-315"), ""},
+		{"fixes with a colon", "", create(keyed, "--body", "fixes: RC-315."), ""},
+		{"resolves in a list", "", create(keyed, "-b", "- Resolves RC-315"), ""},
+		{"partial work", "", create(keyed, "--body", "Part of RC-315"), ""},
+		{"body file", "", create(keyed, "--body-file", filepath.Join(root, "closing.md")), ""},
+		{"body file without a close line", "", create(keyed, "-F", filepath.Join(root, "bare.md")), "RC-315"},
+		{"body file wins over --body", "", create(keyed, "--body", "Closes RC-315", "--body-file", filepath.Join(root, "bare.md")), "RC-315"},
+		{"missing body file", "", create(keyed, "--body-file", filepath.Join(root, "none.md")), "RC-315"},
+		{"body from stdin cannot be read twice", "", create(keyed, "--body-file", "-"), "RC-315"},
+		{"body from a device", "", create(keyed, "--body-file", os.DevNull), "RC-315"},
+		{"body from commits", "", create(keyed, "--fill"), "RC-315"},
+		{"run issue without a title key", "RC-315", create(plain, "--body", "x"), "RC-315"},
+		{"run issue closed", "RC-315", create(plain, "--body", "Closes RC-315"), ""},
+		{"run issue and no title", "RC-315", []string{"pr", "create", "--fill"}, "RC-315"},
+		{"not an issue PR", "", create(plain, "--body", "x"), ""},
+		{"not an issue PR without a body", "", create(plain), ""},
+		{"an encoding name outside parentheses", "", create("fix(x): read UTF-8 [squash]", "-b", "x"), ""},
+		{"an encoding name in parentheses", "", create("fix(x): decode names (UTF-8) [squash]", "-b", "x"), ""},
+		{"a hash name in parentheses", "", create("fix(x): pin digests (SHA-256) [squash]", "-b", "x"), ""},
+		{"a CVE ID in parentheses", "", create("fix(x): bump dep (CVE-2026-1234) [squash]", "-b", "x"), ""},
+		{"a technical term beside the issue key", "", create("fix(x): y (UTF-8, RC-315) [squash]", "-b", "x"), "RC-315"},
+		{"help", "RC-315", []string{"pr", "create", "--help"}, ""},
+		{"edit is not create", "RC-315", []string{"pr", "edit", "1", "--title", keyed, "--body", "x"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(calls)
+			env := mapEnv(map[string]string{"PATH": realDir, "MULTICA_ISSUE_IDENTIFIER": tc.issue})
+			code, err := ghGuard(tc.args, env, nil, nil, nil)
+			got, _ := os.ReadFile(calls)
+			if tc.refused == "" {
+				if err != nil || code != 0 || string(got) != "opened\n" {
+					t.Fatalf("code=%d err=%v gh calls=%q; want exactly one gh call", code, err, got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), `"Closes `+tc.refused+`"`) || strings.Contains(err.Error(), "\n") || len(got) != 0 {
+				t.Fatalf("err=%v gh calls=%q; want a one-line refusal naming %s before gh runs", err, got, tc.refused)
+			}
+		})
 	}
 }

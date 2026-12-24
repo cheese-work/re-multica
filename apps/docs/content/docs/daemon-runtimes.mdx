@@ -138,7 +138,7 @@ One daemon executes at most 20 runs at a time by default; each agent at most 6. 
 
 Runs waiting for a Direct local directory do not use a daemon execution slot. They reacquire a slot before starting and still count as owned work for shutdown and update safety.
 
-Once a limit is reached, new runs keep queueing. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once. To change the machine-wide cap without a restart, run `multica daemon concurrency <N>` on that machine, or `multica runtime daemon-concurrency <runtime-id> <N>` from anywhere. A flag or environment variable still wins at the next start.
+Once a limit is reached, new runs keep queueing. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once. To change the machine-wide cap without a restart, run `multica daemon concurrency <N>` on that machine, or `multica runtime daemon-concurrency <runtime-id> <N>` from anywhere. A flag or environment variable still wins at the next start. In the web app, the Runtimes list shows each machine's running tasks against this cap, and only the runtime owner (not workspace admins) can change it on the runtime's page under **Concurrency**.
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
@@ -296,7 +296,7 @@ Codex native subagents are off by default as well: Multica treats the run as fin
 
 ### Codex user hooks [#codex-hooks]
 
-In Desktop, open **Settings → Daemon → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
+In Desktop, open **Settings → Daemon → Advanced → Inherit Codex user hooks** and restart when idle. This changes only the current Desktop profile. For a terminal-managed daemon, use the command below with `--profile <name>` for a named profile.
 
 Run `multica config set codex_inherit_user_hooks true` and restart the daemon to inherit user hooks for all its Codex runs, including runs requested by other members on shared runtimes. Enable this only if those runs should trigger your local commands. Disabled by default. Set the profile value to `false` and restart to disable. `MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` overrides the profile.
 

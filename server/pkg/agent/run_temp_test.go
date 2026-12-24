@@ -204,6 +204,44 @@ func TestSweepRunTempCredentialFolders(t *testing.T) {
 	}
 }
 
+// The folder name of a resumed conversation repeats, so it cannot carry the PID.
+// The sweep must still find the owner, or a killed daemon's credentials stay.
+func TestSweepRunTempFindsOwnerOfConversationFolder(t *testing.T) {
+	newTestTempDir(t)
+	write := func(key, owner string) string {
+		dir, err := writeAntigravityMcpDir(map[string]any{}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !runTempNamedByConversation.MatchString(filepath.Base(dir)) {
+			t.Fatalf("%s is not named by its conversation", dir)
+		}
+		file := filepath.Join(dir, runTempOwnerFile)
+		if owner == "" {
+			err = os.Remove(file)
+		} else if owner != "self" {
+			err = os.WriteFile(file, []byte(owner), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	write("own", "self")
+	ageTree(t, write("draining", fmt.Sprint(os.Getppid())), 30*24*time.Hour)
+	ageTree(t, write("unreadable", "x"), 30*24*time.Hour)
+	ageTree(t, write("no owner", ""), 30*24*time.Hour)
+	dead := write("dead", fmt.Sprint(deadPID(t)))
+
+	got, legacyKept := SweepRunTemp(RunTempSweep{Startup: true})
+	if len(got) != 1 || got[0].Path != dead || legacyKept != 1 {
+		t.Fatalf("swept %v, kept %d without a PID; want only %s and 1", sweptNames(got), legacyKept, dead)
+	}
+	if again := write("dead", "self"); again != dead {
+		t.Fatalf("resumed conversation got %q, want %q", again, dead)
+	}
+}
+
 // An earlier process with this PID left its credentials just before a restart.
 func TestSweepRunTempAtStartupTakesCredentialsOfEarlierProcess(t *testing.T) {
 	base := newTestTempDir(t)
@@ -292,7 +330,7 @@ func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
 	if _, _, err := (Command{Path: os.Args[0]}).withProbeDirectory(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeAntigravityMcpDir(map[string]any{}); err != nil {
+	if _, err := writeAntigravityMcpDir(map[string]any{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range [][2]string{
