@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -321,6 +322,9 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, ws db.Workspace
 			slog.Warn("pr auto-complete: resolve workflow handoff failed", "err", err, "issue_id", uuidToString(issueID))
 			return
 		}
+	} else if err = transitiongate.Check(ctx, h.Queries, issue.WorkspaceID, issue.ID, issue.Status, d.Target, ""); err != nil {
+		slog.Warn("pr auto-complete: transition refused", "err", err, "issue_id", uuidToString(issueID))
+		return
 	}
 	// A live change without a handler has nobody to hold the run for.
 	if wait == ghsnapshot.DeliveryLive && hand == nil {
