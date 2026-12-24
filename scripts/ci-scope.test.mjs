@@ -261,6 +261,25 @@ test("no gated job or shared quality step continues past a failure", () => {
   assert.doesNotMatch(action, /continue-on-error:/);
 });
 
+test("a main push checks everything since the last green run, not only its own commits", (t) => {
+  assert.equal(field(jobs.changes, /^          base: (.+)$/m), "${{ github.event_name == 'push' && (steps.green.outputs.sha || github.event.before) || github.base_ref }}");
+  assert.match(jobs.changes, /^      actions: read$/m);
+  const step = jobs.changes.slice(jobs.changes.indexOf("id: green"), jobs.changes.indexOf("- name: Filter paths"));
+  assert.match(step, /event=push&status=success&per_page=1/);
+  const script = field(step, /^        run: \|\n((?:          .+\n)+)/m);
+  const directory = mkdtempSync(join(tmpdir(), "ci-green-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const output = join(directory, "output");
+  const run = (gh) => {
+    writeFileSync(join(directory, "gh"), `#!/bin/sh\n${gh}\n`, { mode: 0o755 });
+    writeFileSync(output, "");
+    return spawnSync("bash", ["-e", "-c", script], { env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" } }).status;
+  };
+  assert.equal(run("echo abc123"), 0);
+  assert.equal(readFileSync(output, "utf8"), "sha=abc123\n");
+  assert.notEqual(run("exit 1"), 0, "an API failure must not narrow the check");
+});
+
 // A push only checks the paths it changed, so a main run that is cancelled or
 // left pending behind a newer push skips its commit for good.
 test("path-filtered workflows never cancel or supersede a main run", () => {
