@@ -223,6 +223,7 @@ SELECT id, runtime_id, dispatched_at,
        COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
 FROM agent_task_queue
 WHERE agent_id = $1 AND status = 'dispatched' AND started_at IS NULL
+FOR UPDATE NOWAIT
 `
 
 type ListUnstartedDispatchedTasksRow struct {
@@ -234,6 +235,8 @@ type ListUnstartedDispatchedTasksRow struct {
 
 // Tasks handed to a daemon that has not started them. leased means the daemon
 // was still preparing the task a moment ago, so a move has to wait for it.
+// NOWAIT because the caller holds the agent: a failure report holds the task
+// and then needs the agent for its retry, so waiting here would deadlock.
 func (q *Queries) ListUnstartedDispatchedTasks(ctx context.Context, agentID pgtype.UUID) ([]ListUnstartedDispatchedTasksRow, error) {
 	rows, err := q.db.Query(ctx, listUnstartedDispatchedTasks, agentID)
 	if err != nil {

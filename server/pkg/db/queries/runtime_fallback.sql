@@ -38,10 +38,13 @@ VALUES (@agent_id, @created_at, @workspace_id, @from_runtime_id, @to_runtime_id,
 -- name: ListUnstartedDispatchedTasks :many
 -- Tasks handed to a daemon that has not started them. leased means the daemon
 -- was still preparing the task a moment ago, so a move has to wait for it.
+-- NOWAIT because the caller holds the agent: a failure report holds the task
+-- and then needs the agent for its retry, so waiting here would deadlock.
 SELECT id, runtime_id, dispatched_at,
        COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
 FROM agent_task_queue
-WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL;
+WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL
+FOR UPDATE NOWAIT;
 
 -- name: SaveAgentSettingsToFallbackEntry :exec
 -- The agent row is the truth for the entry it runs on, so an edit made in the
