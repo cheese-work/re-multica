@@ -2,7 +2,7 @@ package publicmcp
 
 import "github.com/multica-ai/multica/server/internal/auth"
 
-// Public MCP tool names (14 semantic tools).
+// Public MCP tool names (15 semantic tools).
 const (
 	toolListWorkspaces      = "list_workspaces"
 	toolSearch              = "search"
@@ -13,6 +13,7 @@ const (
 	toolGetDoc              = "get_doc"
 	toolListAgentsAndSquads = "list_agents_and_squads"
 	toolListMembers         = "list_members"
+	toolListRuns            = "list_runs"
 	toolCreateIssue         = "create_issue"
 	toolUpdateIssue         = "update_issue"
 	toolAddComment          = "add_comment"
@@ -241,6 +242,25 @@ func init() {
 						"workspace": wsProp,
 						"query":     strProp("Optional case-insensitive substring match against a member's name or email."),
 						"limit":     intProp("Maximum number of members to return (default 50, max 100)."),
+					},
+				},
+			},
+		},
+		{
+			name:  toolListRuns,
+			write: false,
+			definition: map[string]any{
+				"name":        toolListRuns,
+				"description": "List the agent runs of one issue or one agent, newest first: id, agent_id, status, created_at, started_at, completed_at, failure_reason, and usage with input, output, cache read and cache write tokens per model. Pass either issue or agent_id. usage is missing when none is recorded, for example before a run reports it. When next_cursor is present, call again with it as cursor and the same issue or agent_id for older runs. If the call fails with result_too_large, use a smaller limit.",
+				"annotations": readAnnotations,
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"workspace": wsProp,
+						"issue":     strProp("Issue identifier (e.g. MUL-123) or UUID."),
+						"agent_id":  strProp("Agent UUID: id from list_agents_and_squads."),
+						"limit":     intProp("Page size (default 20, max 50)."),
+						"cursor":    strProp("next_cursor from a previous list_runs call."),
 					},
 				},
 			},

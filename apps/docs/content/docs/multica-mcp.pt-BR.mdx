@@ -94,11 +94,13 @@ Tokens MCP estáticos são exibidos apenas uma vez. Nunca os envie para reposit�
 
 ## Ferramentas e MCP Resources somente leitura
 
-### 14 ferramentas selecionadas
+### 15 ferramentas selecionadas
 
-Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`, `list_runs`.
 
 `list_members` encontra membros visíveis por nome ou e-mail (`query`) e retorna `current_user_id`. Use o `user_id` de um membro como `assignee_id` com `assignee_type: member` ao criar ou atualizar uma tarefa, ou ao filtrar tarefas. O ID do registro de associação não é o ID do responsável.
+
+`list_runs` lista as execuções de agentes de uma tarefa (`issue`) ou de um agente (`agent_id`), da mais recente para a mais antiga: status, horários de início e fim, motivo da falha e tokens de entrada, saída, leitura de cache e gravação de cache por modelo. A ferramenta não retorna prompts, mensagens nem textos de erro. Passe `next_cursor` em `cursor` para ler execuções mais antigas; uma página traz 20 execuções por padrão e no máximo 50.
 
 Enquanto `list_docs` retornar `next_offset`, passe esse valor em `offset` na chamada seguinte e mantenha o mesmo `scope`. Aqui o deslocamento conta documentos. Cada página repete a lista de pastas. Adicionar ou remover documentos entre chamadas pode omitir ou repetir itens.
 
