@@ -138,6 +138,24 @@
       "local_daemon": "Daemon local"
     },
     "rename": "Renommer la machine",
+    "pause": {
+      "badge": "En pause",
+      "title": "Nouvelles exécutions",
+      "state_active": "Cette machine accepte de nouvelles exécutions.",
+      "state_paused": "En pause. Les nouvelles exécutions attendent que quelqu'un relance cette machine.",
+      "state_partial": "{{paused}} runtimes sur {{total}} sont en pause. Leurs nouvelles exécutions attendent.",
+      "pause": "Mettre en pause",
+      "resume": "Reprendre",
+      "confirm_title": "Mettre {{name}} en pause ?",
+      "confirm_effect": "Les exécutions en cours vont jusqu'au bout. Les nouvelles attendent dans la file jusqu'à la reprise. Rien n'est annulé.",
+      "reason_label": "Motif (facultatif, visible par tous)",
+      "no_permission": "Seul le propriétaire de la machine ou un administrateur de l'espace de travail peut la mettre en pause ou la reprendre.",
+      "failed": "Impossible de modifier la pause. Réessayez.",
+      "help_label": "À quoi sert la pause",
+      "help_what": "La pause empêche cette machine de prendre de nouvelles exécutions. Le daemon reste connecté.",
+      "help_when": "Utilisez-la avant une mise à jour ou un redémarrage, ou quand vous avez besoin de la machine.",
+      "help_running": "Les exécutions en cours se terminent normalement. Celles en attente restent dans la file et démarrent après la reprise."
+    },
     "rename_dialog": {
       "title": "Renommer la machine",
       "description": "Utilisé pour cette machine et tous ses runtimes.",
