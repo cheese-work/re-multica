@@ -608,6 +608,12 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "only a person can change a daemon's task limit")
 			return
 		}
+		// The limit covers every workspace the daemon serves, so no workspace
+		// role grants it.
+		if !h.requestIsUser(r, rt.OwnerID) {
+			writeError(w, http.StatusForbidden, "only the runtime owner can change a daemon's task limit")
+			return
+		}
 		if *n < 1 || *n > protocol.MaxDaemonConcurrentTasks {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("daemon_max_concurrent_tasks must be between 1 and %d", protocol.MaxDaemonConcurrentTasks))
 			return
