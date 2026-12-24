@@ -160,12 +160,16 @@ func (f admitFixture) behindLock(t *testing.T, lockSQL, id string, meanwhile, ru
 		close(done)
 		t.Fatal(err)
 	}
-	pid := tx.Conn().PgConn().PID()
+	var xid string
+	if err := tx.QueryRow(ctx, `SELECT pg_current_xact_id()::xid::text`).Scan(&xid); err != nil {
+		close(done)
+		t.Fatal(err)
+	}
 	go func() {
 		defer close(done)
 		run()
 	}()
-	for f.queuedBehind(t, pid) == 0 {
+	for f.rowWaiters(t, xid) == 0 {
 		select {
 		case <-done:
 			t.Fatal("run finished without waiting for the row lock")

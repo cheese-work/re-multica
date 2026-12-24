@@ -56,7 +56,7 @@ func (f admitFixture) raceOpenInsert(t *testing.T, issueID, agentID string, hold
 		}()
 		return done
 	}
-	gatePID := gate.Conn().PgConn().PID()
+	keys := f.raceLockKeys(t, name, issueID, agentID)
 	waitFor := func(waiters int, done <-chan struct{}) (finished bool) {
 		for {
 			select {
@@ -66,7 +66,7 @@ func (f admitFixture) raceOpenInsert(t *testing.T, issueID, agentID string, hold
 				t.Fatalf("no %d runs queued behind the gate: %v", waiters, ctx.Err())
 			case <-time.After(10 * time.Millisecond):
 			}
-			if f.queuedBehind(t, gatePID) >= waiters {
+			if f.advisoryWaiters(t, keys...) >= waiters {
 				return false
 			}
 		}
@@ -77,21 +77,52 @@ func (f admitFixture) raceOpenInsert(t *testing.T, issueID, agentID string, hold
 	waitFor(2, start(contender))
 }
 
-// queuedBehind counts the backends waiting for a lock of pid's, directly or
-// through each other. The test database is shared, so a count of every lock
-// waiter would include other packages' tests.
-func (f admitFixture) queuedBehind(t *testing.T, pid uint32) int {
+// raceLockKeys returns the advisory locks a raced run can wait for: the gate in
+// the fixture's trigger, and the issue's and the agent's admission locks.
+func (f admitFixture) raceLockKeys(t *testing.T, gate, issueID, agentID string) (keys []int64) {
 	t.Helper()
-	return f.count(t, `WITH RECURSIVE w(pid) AS (
-		SELECT $1::int
-		UNION SELECT a.pid FROM pg_stat_activity a, w WHERE w.pid = ANY(pg_blocking_pids(a.pid))
-	) SELECT count(*) - 1 FROM w`, int(pid))
+	if err := f.pool.QueryRow(context.Background(), `SELECT ARRAY[hashtext($1)::bigint,
+		hashtextextended('run-admission:issue:' || $2::text, 0), hashtextextended('run-admission:agent:' || $3::text, 0)]`,
+		gate, issueID, agentID).Scan(&keys); err != nil {
+		t.Fatal(err)
+	}
+	return keys
 }
 
+// advisoryWaiters counts the sessions waiting for one of the given advisory
+// locks. The test database is shared: another package's schema change can queue
+// behind the raced insert itself, so being blocked by the race proves nothing.
+func (f admitFixture) advisoryWaiters(t *testing.T, keys ...int64) int {
+	t.Helper()
+	return f.count(t, `SELECT count(*) FROM pg_locks
+		WHERE NOT granted AND locktype = 'advisory' AND objsubid = 1
+		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		  AND (classid::bigint << 32) | objid::bigint = ANY($1::bigint[])`, keys)
+}
+
+// rowWaiters counts the sessions waiting for transaction xid to end, as a
+// writer of a row it holds does. A schema change waits for the table instead.
+func (f admitFixture) rowWaiters(t *testing.T, xid string) int {
+	t.Helper()
+	return f.count(t, `SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = 'transactionid' AND transactionid::text = $1`, xid)
+}
+
+// Sessions that wait on the raced insert for another reason, like a parallel
+// package's schema change, are not the contender reaching admission.
 func TestRaceBarrierIgnoresUnrelatedLockWaiters(t *testing.T) {
 	f := newAdmitFixture(t, "")
 	ctx, cancel := context.WithCancel(t.Context())
-	var conns [3]*pgxpool.Conn // gate, another test's holder, its waiter
+	var conns [5]*pgxpool.Conn
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+		for _, c := range conns { // closing drops the session locks
+			if c != nil {
+				c.Hijack().Close(context.Background())
+			}
+		}
+	}()
 	for i := range conns {
 		c, err := f.pool.Acquire(ctx)
 		if err != nil {
@@ -99,29 +130,56 @@ func TestRaceBarrierIgnoresUnrelatedLockWaiters(t *testing.T) {
 		}
 		conns[i] = c
 	}
-	gate, holder, waiter := conns[0], conns[1], conns[2]
-	key := "rc329_unrelated_" + f.agentID
-	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, key); err != nil {
+	gate, holder, contender, stranger, rowWriter := conns[0], conns[1], conns[2], conns[3], conns[4]
+	keys := f.raceLockKeys(t, "rc329_barrier_"+f.agentID, f.issueID, f.agentID)
+	other := f.raceLockKeys(t, "rc329_unrelated_"+f.agentID, f.issueID, f.agentID)[0]
+	const lock = `SELECT pg_advisory_lock($1)`
+	mustExec := func(c *pgxpool.Conn, sql string, args ...any) {
+		t.Helper()
+		if _, err := c.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	queue := func(c *pgxpool.Conn, sql string, arg any, waiting func() int) {
+		t.Helper()
+		done := make(chan struct{})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(done)
+			c.Exec(ctx, sql, arg)
+		}()
+		for waiting() == 0 {
+			select {
+			case <-done:
+				t.Fatalf("%s did not wait", sql)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+
+	mustExec(gate, lock, keys[0])
+	mustExec(holder, `BEGIN`)
+	mustExec(holder, `UPDATE issue SET title = title WHERE id = $1`, f.issueID)
+	mustExec(holder, lock, keys[1])
+	mustExec(holder, lock, other)
+	var xid string
+	if err := holder.QueryRow(ctx, `SELECT pg_current_xact_id()::xid::text`).Scan(&xid); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		waiter.Exec(ctx, `SELECT pg_advisory_lock(hashtext($1))`, key)
-	}()
-	defer func() {
-		cancel()
-		<-done
-		for _, c := range conns { // closing drops the session locks
-			c.Hijack().Close(context.Background())
-		}
-	}()
-	for f.queuedBehind(t, holder.Conn().PgConn().PID()) != 1 {
-		time.Sleep(10 * time.Millisecond)
+	queue(holder, lock, keys[0], func() int { return f.advisoryWaiters(t, keys[0]) })
+	queue(stranger, lock, other, func() int { return f.advisoryWaiters(t, other) })
+	if n := f.advisoryWaiters(t, keys...); n != 1 {
+		t.Fatalf("raced runs waiting = %d, want 1 (the holder at its gate)", n)
 	}
-	if n := f.queuedBehind(t, gate.Conn().PgConn().PID()); n != 0 {
-		t.Fatalf("runs queued behind an idle gate = %d, want 0", n)
+	if n := f.rowWaiters(t, xid); n != 0 {
+		t.Fatalf("row waiters = %d, want 0", n)
 	}
+	queue(contender, lock, keys[1], func() int { return f.advisoryWaiters(t, keys[1]) })
+	if n := f.advisoryWaiters(t, keys...); n != 2 {
+		t.Fatalf("raced runs waiting = %d, want 2 (holder and contender)", n)
+	}
+	queue(rowWriter, `UPDATE issue SET title = title WHERE id = $1`, f.issueID, func() int { return f.rowWaiters(t, xid) })
 }
 
 // P1-5 (second review): the cap check of a workflow handoff must hold its lock
