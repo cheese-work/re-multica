@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const mod = await import(process.env.CD_DEPLOY_MODULE ?? "./cd-deploy.mjs");
-const { authorize, merger, qualification, admit, cutover } = mod;
+const { authorize, merger, qualification, admit, cutover, slot, candidate, IMAGE_INPUTS } = mod;
 const repoFile = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 
 const SHA = "e".repeat(40);
@@ -20,10 +21,13 @@ const sched = (over = {}) => ({
   GITHUB_REF: "refs/heads/main",
   GITHUB_REF_PROTECTED: "true",
   GITHUB_EVENT_NAME: "schedule",
-  GITHUB_SHA: SHA,
+  SCHEDULE: "on",
+  GITHUB_SHA: "f".repeat(40),
+  SLOT_SHA: SHA,
   GITHUB_ACTOR: "owner",
   GITHUB_TRIGGERING_ACTOR: "owner",
   GITHUB_RUN_ATTEMPT: "1",
+  GITHUB_RUN_ID: "77",
   DEPLOY_OWNERS: "owner",
   DEPLOY_ACTORS: "ops",
   ...over,
@@ -36,11 +40,23 @@ test("a scheduled run deploys the main commit an owner merged", () => {
   assert.deepEqual(authorize(sched(), "owner"), { sha: SHA, deploy: "true", notice: "" });
 });
 
+test("a slot takes its own commit, never the head of main, from a timer or a finished CI run", () => {
+  assert.equal(authorize(sched({ GITHUB_EVENT_NAME: "workflow_run", GITHUB_ACTOR: "agent", GITHUB_TRIGGERING_ACTOR: "other" }), "owner").sha, SHA);
+  assert.throws(() => authorize(sched({ SLOT_SHA: "" }), "owner"), /not a full lowercase commit SHA/);
+});
+
+test("slots are off until the schedule variable is on; manual runs do not need it", () => {
+  for (const SCHEDULE of ["", undefined, "off", "true"]) assert.throws(() => authorize(sched({ SCHEDULE }), "owner"), /the schedule is off/);
+  assert.equal(authorize(manual({ SCHEDULE: "" })).deploy, "true");
+});
+
 test("a scheduled run stops with a one-click notice when an agent merged the commit", () => {
   const r = authorize(sched(), "agent-bot[bot]");
   assert.equal(r.deploy, "false");
   assert.match(r.notice, /merged by agent-bot\[bot\], not an owner/);
-  assert.match(r.notice, new RegExp(`gh workflow run cd-deploy.yml -R acme/fork --ref main -f sha=${SHA}`));
+  assert.match(r.notice, /an allowed actor runs: gh run rerun 77 -R acme\/fork$/);
+  assert.equal(authorize(sched({ GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: "ops" }), "agent-bot[bot]").deploy, "true", "an allowed actor's rerun is the approval");
+  assert.throws(() => authorize(sched({ GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: "agent-bot[bot]" }), "agent-bot[bot]"), /may not rerun/);
   assert.equal(authorize(sched(), "").deploy, "false", "a commit without a merged pull request never auto-deploys");
 });
 
@@ -74,6 +90,72 @@ const api = (routes) => async (url) => {
 };
 const ghEnv = { GITHUB_API_URL: "https://api.test", GITHUB_REPOSITORY: "acme/fork", GH_TOKEN: "t" };
 
+test("a slot starts at 06:17, 14:17 and 22:17 ICT, however late the run is", () => {
+  const at = (iso) => new Date(slot(Date.parse(iso))).toISOString();
+  assert.equal(at("2026-12-23T23:16:59Z"), "2026-12-23T15:17:00.000Z");
+  assert.equal(at("2026-12-23T23:17:00Z"), "2026-12-23T23:17:00.000Z");
+  assert.equal(at("2026-12-24T07:16:00Z"), "2026-12-23T23:17:00.000Z");
+  assert.equal(at("2026-12-24T07:17:00Z"), "2026-12-24T07:17:00.000Z");
+  assert.equal(at("2026-12-24T15:17:00Z"), "2026-12-24T15:17:00.000Z");
+});
+
+const MAIN_CI = "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100";
+// Serves cd-deploy.yml runs by their `created` filter, like GitHub.
+const slotApi = (created_at, ci, earlier = []) => async (url) => {
+  const since = url.match(/cd-deploy\.yml\/runs\?branch=main&per_page=100&created=%3E%3D(.+)$/)?.[1];
+  if (since) return { ok: true, json: async () => ({ workflow_runs: earlier.filter((r) => Date.parse(r.created_at) >= Date.parse(since)) }) };
+  return api({ "actions/runs/77": { created_at }, [MAIN_CI]: { workflow_runs: ci } })(url);
+};
+test("every run of one slot takes the same commit: the newest one green when the slot started", async () => {
+  const ci = (n, updated_at) => ({ run_number: n, head_sha: String(n).repeat(40), updated_at });
+  const runs = [ci(4, "2026-12-24T07:18:00Z"), ci(2, "2026-12-24T07:16:00Z"), ci(3, "2026-12-24T07:10:00Z"), ci(1, "2026-12-24T01:00:00Z")];
+  const take = async (created_at, workflow_runs = runs) => (await candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi(created_at, workflow_runs))).sha;
+  assert.equal(await take("2026-12-24T07:17:30Z"), "3".repeat(40), "the newest commit, not the last CI run to finish");
+  assert.equal(await take("2026-12-24T14:00:00Z"), "3".repeat(40));
+  assert.equal(await take("2026-12-24T15:17:30Z"), "4".repeat(40));
+  await assert.rejects(take("2026-12-24T07:17:30Z", [runs[0]]), /no main commit had green CI/);
+});
+
+test("a commit is tried once: any earlier run that could choose it counts, unless it never ran", async () => {
+  const ci = [{ run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const tried = async (...earlier) => (await candidate({ ...ghEnv, GITHUB_RUN_ID: "77" }, slotApi("2026-12-24T16:00:00Z", ci, earlier))).tried;
+  const run = { id: 50, event: "workflow_run", conclusion: "failure", created_at: "2026-12-24T07:20:00Z" };
+  assert.equal(await tried(), false);
+  assert.equal(await tried(run), true, "the next slot does not repeat a failure");
+  for (const conclusion of ["success", null]) assert.equal(await tried({ ...run, event: "schedule", conclusion }), true);
+  for (const other of [{ conclusion: "skipped" }, { conclusion: "cancelled" }, { event: "workflow_dispatch" }, { id: 77 }, { id: 90 }, { created_at: "2026-12-24T07:12:00Z" }]) assert.equal(await tried({ ...run, ...other }), false, JSON.stringify(other));
+});
+
+test("the authorize command serves a slot once, asks for approval once, and rechecks a later job's candidate", async (t) => {
+  let earlier = [];
+  const ci = [{ run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const pulls = { [`commits/${SHA}/pulls`]: [{ number: 8, merged_at: "x", base: { ref: "main" }, merge_commit_sha: SHA }], "pulls/8": { merged_by: { login: "agent" } } };
+  const server = createServer(async (req, res) => {
+    const url = `https://api.test${req.url}`;
+    let r = await slotApi("2026-12-24T07:20:00Z", ci, earlier)(url);
+    if (!r.ok) r = await api(pulls)(url);
+    res.writeHead(r.ok ? 200 : 404).end(r.ok ? JSON.stringify(await r.json()) : "");
+  }).listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await new Promise((r) => server.once("listening", r));
+  const authorizes = (over) => new Promise((r) => execFile(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "authorize"], { env: { PATH: process.env.PATH, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, GH_TOKEN: "t", ...sched({ SLOT_SHA: "", ...over }) } }, (err, stdout, stderr) => r(err ? stderr : JSON.parse(stdout))));
+  assert.match((await authorizes()).notice, /merged by agent/);
+  assert.equal((await authorizes({ DEPLOY_OWNERS: "agent" })).deploy, "true");
+  earlier = [{ id: 50, event: "schedule", conclusion: "failure", created_at: "2026-12-24T07:18:00Z" }];
+  assert.deepEqual(await authorizes({ DEPLOY_OWNERS: "agent" }), { sha: SHA, deploy: "false", notice: "" });
+  assert.equal((await authorizes({ GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: "ops" })).deploy, "true");
+  assert.equal((await authorizes({ DEPLOY_OWNERS: "agent", CANDIDATE_SHA: SHA })).deploy, "true", "a later job of the same run is no second try");
+  assert.match(await authorizes({ CANDIDATE_SHA: SHA }), /attempt 1 may not deploy/);
+});
+
+test("a slot without a successful build finds none, and a manual run reports it", async () => {
+  const routes = { [`actions/artifacts?per_page=100&name=cd-qualification-${SHA}`]: { artifacts: [] } };
+  assert.equal(await qualification(ghEnv, SHA, api(routes), true), undefined);
+  routes[Object.keys(routes)[0]].artifacts.push({ expired: false, workflow_run: { id: 1 } });
+  routes["actions/runs/1"] = { id: 1, conclusion: "failure" };
+  assert.equal(await qualification(ghEnv, SHA, api(routes), true), undefined);
+});
+
 test("merger reads who merged the pull request whose merge commit is the candidate", async () => {
   const pulls = [
     { number: 7, merged_at: "x", base: { ref: "main" }, merge_commit_sha: "f".repeat(40) },
@@ -103,6 +185,16 @@ test("qualification prefers the record of a successful retry over a cancelled ru
   // With no successful run, admit() still receives one to reject.
   routes["actions/runs/2"].conclusion = "failure";
   assert.equal((await qualification(ghEnv, SHA, api(routes))).id, 1);
+});
+
+test("a build made inside a slot counts by its build job, not by the rest of the run", async () => {
+  const routes = (conclusion) => ({
+    [`actions/artifacts?per_page=100&name=cd-qualification-${SHA}`]: { artifacts: [{ expired: false, workflow_run: { id: 42 } }] },
+    "actions/runs/42": qrun({ path: ".github/workflows/cd-deploy.yml", event: "schedule", conclusion: "failure" }),
+    "actions/runs/42/jobs?filter=all&per_page=100": { jobs: [{ name: "plan", conclusion: "success" }, { name: "build / build", conclusion }] },
+  });
+  assert.equal(admit(evidence(), await qualification(ghEnv, SHA, api(routes("success"))), want).version, VER);
+  await assert.rejects(async () => admit(evidence(), await qualification(ghEnv, SHA, api(routes("failure"))), want), /did not succeed/);
 });
 
 // ---- admit: only the trusted X99 record for the candidate ----
@@ -135,6 +227,8 @@ test("admit refuses tampered, mismatched and untrusted records", () => {
   assert.throws(() => admit(evidence(), qrun({ path: ".github/workflows/ci.yml" }), want), /not a cd-qualification.yml run/);
   assert.throws(() => admit(evidence(), qrun({ head_branch: "dev" }), want), /not a main push or manual run/);
   assert.throws(() => admit(evidence(), qrun({ event: "pull_request" }), want), /not a main push or manual run/);
+  for (const event of ["push", "workflow_dispatch"]) assert.throws(() => admit(evidence(), qrun({ path: ".github/workflows/cd-deploy.yml", event }), want), /not a slot of main/);
+  assert.throws(() => admit(evidence(), qrun({ event: "schedule" }), want), /not a main push or manual run/);
   assert.throws(() => admit(evidence(), qrun({ conclusion: "failure" }), want), /did not succeed/);
   assert.throws(() => admit(evidence(), qrun({ repository: { full_name: "evil/fork" } }), want), /from evil\/fork/);
   assert.throws(() => admit(evidence(), qrun({ id: 43 }), want), /record names run 42, not 43/);
@@ -161,7 +255,7 @@ function history() {
   git(dir, "commit", "-qm", "renumber");
   const renamed = git(dir, "rev-parse", "HEAD");
   git(dir, "checkout", "-q", "main");
-  return { dir, live, plain, migrating, side, renamed };
+  return { dir, base, live, plain, migrating, side, renamed };
 }
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
@@ -174,7 +268,7 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
     "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
   const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed };
-  const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
+  const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], images: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
   const lastJob = { run: "100", attempt: "1", runner: "e5-1" };
   if (marker) {
     mkdirSync(join(state, "cd"), { recursive: true });
@@ -183,9 +277,12 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
   const run = (cmd, args, opts) => {
     if (cmd === "git") return spawnSync(cmd, ["-C", h.dir, ...args], opts);
     host.calls.push([cmd, ...args].join(" "));
+    host.onCall?.(args);
     // A real child with the caller's options: what podman, conmon and rootlessport would inherit.
     host.tracked.add(spawnSync("sh", ["-c", 'printf %s "${RUNNER_TRACKING_ID-none}"'], { ...opts, encoding: "utf8" }).stdout);
     if (args[0] === "port") return { status: 0, stdout: `3000/tcp -> 127.0.0.1:3000\n` };
+    if (args[0] === "images") return { status: 0, stdout: JSON.stringify(host.images) };
+    if (args[0] === "rmi") return { status: args[1] === "held" ? 2 : 0, stdout: "" };
     if (args[0] === "rm") {
       host.running[args.at(-1)] = "";
       return { status: 0, stdout: "" };
@@ -235,6 +332,49 @@ test("an eligible candidate reaches E5 by pinned digest only and becomes the new
   assert.deepEqual([m.state, m.sha, m.backend, m.web], ["clear", h.plain, ref("backend", "1"), ref("web", "1")]);
   assert.deepEqual(m.job, { run: "200", attempt: "1", runner: "e5-1" });
   assert.equal(m.previous.sha, h.live, "keeps the rollback marker to the predecessor");
+});
+
+test("a deployment removes older images of the two packages and keeps the live and previous release", async () => {
+  const { h, host, go } = e5();
+  const image = (Id, ...RepoDigests) => ({ Id, RepoDigests });
+  host.images = [image("live", ref("backend", "1")), image("previous", ref("web", "a")), image("old", ref("backend", "7")), image("held", ref("web", "8")), image("other", `docker.io/library/postgres@${dg("9")}`), image("local")];
+  assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed", "a refused removal does not fail the deployment");
+  assert.deepEqual(host.calls.filter((c) => c.includes(" rmi ")), ["/opt/e5/podman rmi old", "/opt/e5/podman rmi held"]);
+  const failed = e5({ broken: [dg("1")] });
+  failed.host.images = host.images;
+  await assert.rejects(failed.go({ sha: failed.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /rolled back to/);
+  assert.ok(!failed.host.calls.some((c) => c.includes(" rmi ")));
+});
+
+test("with a hold proxy, requests wait from just before the swap until the new release answers, and never longer", async () => {
+  const proxied = (o) => {
+    const e = e5(o);
+    const proxy = join(e.state, "proxy");
+    writeFileSync(join(e.state, "host.env"), `\nPROXY_STATE_DIR=${proxy}\n`, { flag: "a" });
+    const upstream = () => (existsSync(join(proxy, "upstream")) ? readFileSync(join(proxy, "upstream"), "utf8").trim() : "");
+    const seen = [];
+    e.host.onCall = (args) => seen.push([args.includes("up") ? "up" : args[0], upstream()]);
+    e.host.onSleep = () => seen.push(["observe", upstream()]);
+    return { ...e, seen, upstream, o: { sha: e.h.plain, backend: ref("backend", "1"), web: ref("web", "1") } };
+  };
+  const good = proxied();
+  assert.equal(await good.go(good.o), "deployed");
+  const at = good.seen.findIndex(([what]) => what === "up");
+  assert.ok(good.seen.slice(0, at).every(([, to]) => to !== "127.0.0.2"), "pulling images holds nobody");
+  const observed = good.seen.findIndex(([what]) => what === "observe");
+  assert.ok(good.seen.slice(at, observed).every(([, to]) => to === "127.0.0.2"), "held until the readback is done");
+  assert.deepEqual(good.seen[observed], ["observe", "127.0.0.1"]);
+
+  const bad = proxied({ broken: [dg("1")] });
+  await assert.rejects(bad.go(bad.o), /rolled back to/);
+  assert.deepEqual(bad.seen.filter(([what]) => what === "up").map(([, to]) => to), ["127.0.0.2", "127.0.0.2"], "the rollback is a swap too");
+  assert.equal(bad.upstream(), "127.0.0.1");
+
+  // The deploy job died while it held requests: the verify job lets them go before anything else.
+  writeFileSync(join(good.state, "proxy/upstream"), "127.0.0.2\n");
+  good.seen.length = 0;
+  assert.equal(await good.go({ sha: good.h.plain, verify: true }), "verified");
+  assert.ok(good.seen.every(([, to]) => to === "127.0.0.1"));
 });
 
 test("a failed cutover restores the predecessor by digest and suspends deployments", async () => {
@@ -287,6 +427,29 @@ test("the dry run plans the cutover and changes nothing", async () => {
   drifted.host.running.fe = ref("web", "9");
   await assert.rejects(drifted.go({ sha: drifted.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), dryRun: true }), /E5 differs/);
   assert.equal(drifted.read().state, "clear", "a dry run never writes the marker");
+});
+
+test("the plan decides before any build whether a slot has work, and changes nothing", async () => {
+  const { h, host, go, read } = e5();
+  const before = read();
+  assert.equal(await go({ sha: h.migrating, dryRun: true, plan: true }), "planned");
+  assert.equal(await go({ sha: h.live, dryRun: true, plan: true }), "current");
+  assert.equal(await go({ sha: h.base, dryRun: true, plan: true }), "current", "E5 already runs a newer commit");
+  assert.equal(await go({ sha: h.plain, dryRun: true, plan: true }), "unchanged", "b.txt is in no image");
+  await assert.rejects(go({ sha: h.side, dryRun: true, plan: true }), /stale candidate/);
+  assert.deepEqual([mutations(host), read()], [[], before]);
+  const suspended = e5({ marker: "suspended" });
+  await assert.rejects(suspended.go({ sha: suspended.h.migrating, dryRun: true, plan: true }), /deployments are suspended/);
+});
+
+test("every repository file the Dockerfiles copy counts as an image change; tests do not", () => {
+  const copied = ["Dockerfile", "Dockerfile.web"].flatMap((f) => [f, ...readFileSync(repoFile(f), "utf8").split("\n").filter((l) => /^(COPY|ADD) /.test(l) && !l.includes("--from=")).flatMap((l) => l.split(/\s+/).slice(1, -1).filter((w) => !w.startsWith("--")))]);
+  assert.ok(copied.length > 15);
+  const inputs = IMAGE_INPUTS.filter((p) => !p.startsWith(":"));
+  for (const path of copied.map((p) => p.replace(/\/$/, ""))) assert.ok(inputs.some((i) => path === i || path.startsWith(`${i}/`)), `${path} is copied into an image but is not an image input`);
+  const listed = (path) => execFileSync("git", ["-C", repoFile("."), "ls-files", "--", ...IMAGE_INPUTS], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").includes(path);
+  assert.ok(listed("server/go.mod") && listed("apps/web/next.config.ts"));
+  assert.ok(!listed("scripts/cd-deploy.mjs") && !listed("server/cmd/server/main_test.go"));
 });
 
 test("stale candidates and unfinished or missing baselines are refused", async () => {
@@ -402,17 +565,51 @@ test("the workflow is off until configured and deploys only on the listed E5 run
   assert.match(wf, /environment: e5-production/);
   assert.match(wf, /cancel-in-progress: false/);
   assert.doesNotMatch(wf, /compose|buildx|docker|podman (build|pull|run)/, "the workflow never builds or runs Compose itself");
-  assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 3, "both runner jobs recheck the trigger on every attempt");
+  assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 4, "all runner jobs recheck the trigger on every attempt");
 });
 
 test("a second job verifies E5 after the deploy job ended, even when that job failed", { skip: workflowSkip }, () => {
-  const [deploy, verify] = workflow().split("\n  verify:\n");
+  const [deploy, verify] = workflow().split("\n  deploy:\n")[1].split("\n  verify:\n");
   assert.ok(verify, "verify job");
   assert.match(verify, /^ {4}needs: \[authorize, deploy\]$/m);
-  assert.match(verify, /^ {4}if: \$\{\{ always\(\) && needs\.authorize\.outputs\.deploy == 'true' && !inputs\.dry_run \}\}$/m);
+  assert.match(verify, /^ {4}if: \$\{\{ always\(\) && needs\.authorize\.outputs\.deploy == 'true' && needs\.deploy\.result != 'skipped' && !inputs\.dry_run \}\}$/m);
   const runner = /^ {4}runs-on: \[self-hosted.*$/m;
   assert.equal(verify.match(runner)[0], deploy.match(runner)[0]);
   assert.match(verify, /node scripts\/cd-deploy\.mjs authorize[\s\S]*cd-qualify\.mjs host[\s\S]*node scripts\/cd-deploy\.mjs verify/);
+});
+
+const job = (name) => workflow().split(`\n  ${name}:\n`)[1]?.split(/\n {2}(?=[a-z]+:\n)/)[0] ?? "";
+
+test("slots are off without the schedule variable, and planned before one build", { skip: workflowSkip }, () => {
+  const wf = workflow();
+  assert.match(wf, /^ {2}workflow_run:\n {4}workflows: \[CI\]\n {4}types: \[completed\]$/m);
+  assert.doesNotMatch(wf, /github\.event\.workflow_run/, "a tick may come from any pull request, so nothing from its event is used");
+  assert.match(job("authorize"), /^ {4}if: .*&& \(github\.event_name == 'workflow_dispatch' \|\| vars\.CD_SCHEDULE == 'on'\)/m);
+  assert.match(job("plan"), /^ {4}if: .*deploy == 'true' && github\.event_name != 'workflow_dispatch' \}\}$/m);
+  assert.match(job("plan"), /cd-deploy\.mjs authorize[\s\S]*cd-qualify\.mjs host[\s\S]*cd-deploy\.mjs plan/);
+  assert.match(job("build"), /^ {4}needs: \[authorize, plan\]$/m);
+  assert.match(job("build"), /^ {4}if: \$\{\{ needs\.plan\.outputs\.state == 'planned' && needs\.authorize\.outputs\.run == '' \}\}$/m);
+  assert.match(job("build"), /uses: \.\/\.github\/workflows\/cd-qualification\.yml/);
+});
+
+// Evaluates a job's `if`; GitHub's operators match JavaScript's here.
+const admits = (name, ctx) => new Function("needs", "github", "contains", "cancelled", `return ${job(name).match(/^ {4}if: \$\{\{ (.*) \}\}$/m)[1]}`)(ctx.needs, { event_name: ctx.event }, (s, x) => s.includes(x), () => false);
+
+test("the deploy job needs a finished plan and a build that did not fail", { skip: workflowSkip }, () => {
+  const run = (event, deploy, state, build) => Boolean(admits("deploy", { event, needs: { authorize: { outputs: { deploy } }, plan: { outputs: { state } }, build: { result: build } } }));
+  assert.equal(run("schedule", "true", "planned", "success"), true);
+  assert.equal(run("workflow_run", "true", "planned", "skipped"), true, "an existing record needs no build");
+  assert.equal(run("workflow_dispatch", "true", undefined, "skipped"), true);
+  for (const [event, deploy, state, build] of [["schedule", "true", "planned", "failure"], ["schedule", "true", "planned", "cancelled"], ["schedule", "true", "current", "skipped"], ["schedule", "true", "unchanged", "skipped"],
+    ["schedule", "true", undefined, "skipped"], ["schedule", "false", undefined, "skipped"], ["workflow_dispatch", undefined, undefined, "skipped"]]) assert.equal(run(event, deploy, state, build), false, `${event} ${deploy} ${state} ${build}`);
+});
+
+test("a tick never displaces a manual run or a rerun, and deployments never overlap", { skip: workflowSkip }, () => {
+  const group = workflow().match(/^concurrency:\n {2}group: cd-deploy-\$\{\{ (.+) \}\}\n {2}cancel-in-progress: false$/m)[1];
+  const of = (event_name, run_attempt, run_id) => new Function("github", `return ${group}`)({ event_name, run_attempt, run_id });
+  assert.equal(of("schedule", 1, 5), of("workflow_run", 1, 6));
+  assert.equal(new Set([of("schedule", 1, 5), of("schedule", 2, 5), of("workflow_dispatch", 1, 7)]).size, 3);
+  for (const name of ["deploy", "verify"]) assert.match(job(name), /^ {4}concurrency:\n {6}group: cd-deploy-e5\n {6}cancel-in-progress: false$/m);
 });
 
 test("the cutover step can pull the private images with the job's own token", { skip: workflowSkip }, () => {
@@ -424,7 +621,7 @@ test("the cutover step can pull the private images with the job's own token", { 
 
 test("every action the deploy workflow uses is pinned in actions.lock", { skip: workflowSkip }, () => {
   const lock = readFileSync(repoFile(".github/workflows/actions.lock"), "utf8").split("\n    '.github/workflows/cd-deploy.yml':\n")[1]?.split(/\n    '/)[0] ?? "";
-  const used = [...new Set([...workflow().matchAll(/uses: (\S+)/g)].map((m) => m[1]))].sort();
+  const used = [...new Set([...workflow().matchAll(/uses: ([^.]\S+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(used, [...lock.matchAll(/- '(\S+)'/g)].map((m) => m[1]).sort());
 });
 

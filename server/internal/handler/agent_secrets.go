@@ -121,6 +121,15 @@ func (h *Handler) boundMcpServerConfig(agentID pgtype.UUID, server db.ListEnable
 	return json.RawMessage(raw), nil
 }
 
+// agentOnRuntimeOrderEntry is the agent as it would be on another entry of its
+// ordered runtime list. The stored custom_args stay sealed; read them with
+// agentCustomArgs.
+func agentOnRuntimeOrderEntry(a db.Agent, e db.ListRuntimeOrderSettingsRow) db.Agent {
+	a.RuntimeID, a.Model, a.ThinkingLevel, a.ServiceTier = e.RuntimeID, e.Model, e.ThinkingLevel, e.ServiceTier
+	a.CustomArgs, a.CustomArgsSealed = e.CustomArgs, e.CustomArgsSealed
+	return a
+}
+
 // sealAgentCustomEnv returns the (custom_env, custom_env_sealed) pair to store.
 func (h *Handler) sealAgentCustomEnv(workspaceID pgtype.UUID, raw []byte) ([]byte, []byte, error) {
 	return h.AgentSecrets.Write(agentsecret.FieldAgentCustomEnv, workspaceID, raw, agentEnvPlaceholder)

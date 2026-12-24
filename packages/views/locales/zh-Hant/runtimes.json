@@ -138,6 +138,24 @@
       "local_daemon": "本地守護程序"
     },
     "rename": "重新命名機器",
+    "pause": {
+      "badge": "已暫停",
+      "title": "新執行",
+      "state_active": "這臺機器接收新執行。",
+      "state_paused": "已暫停。新執行會等待，直到有人恢復這臺機器。",
+      "state_partial": "{{total}} 個執行環境中有 {{paused}} 個已暫停，它們的新執行會等待。",
+      "pause": "暫停",
+      "resume": "恢復",
+      "confirm_title": "暫停 {{name}}？",
+      "confirm_effect": "進行中的執行會繼續到結束。新執行會在佇列中等待，直到你恢復。不會取消任何執行。",
+      "reason_label": "原因（選填，所有人可見）",
+      "no_permission": "只有機器擁有者或工作區管理員可以暫停或恢復它。",
+      "failed": "無法變更暫停狀態，請重試。",
+      "help_label": "暫停的作用",
+      "help_what": "暫停後，這臺機器不再接收新執行。常駐程式保持連線。",
+      "help_when": "在更新或重新啟動之前，或者你自己要用這臺機器時使用。",
+      "help_running": "進行中的執行照常完成。等待中的執行留在佇列裡，恢復後開始。"
+    },
     "rename_dialog": {
       "title": "重新命名機器",
       "description": "用於這臺機器及其所有執行時。",

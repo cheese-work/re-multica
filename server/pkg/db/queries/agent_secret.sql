@@ -52,13 +52,26 @@ WHERE id = @id AND config_sealed IS NULL AND config = @expected::jsonb;
 UPDATE workspace_mcp_server SET config = @plain::jsonb, config_sealed = NULL
 WHERE id = @id AND config_sealed = @expected_sealed::bytea;
 
+-- name: ListRuntimeOrderSecrets :many
+SELECT agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed
+FROM agent_runtime_pool_member
+WHERE custom_args_sealed IS NOT NULL OR custom_args <> '[]'::jsonb;
+
+-- name: ReplaceRuntimeOrderSecret :execrows
+UPDATE agent_runtime_pool_member SET custom_args = @plain::jsonb, custom_args_sealed = sqlc.narg('sealed')::bytea
+WHERE agent_id = @agent_id AND runtime_id = @runtime_id
+  AND custom_args = @expected_plain::jsonb
+  AND custom_args_sealed IS NOT DISTINCT FROM sqlc.narg('expected_sealed')::bytea;
+
 -- name: CountAgentSecretStorage :one
 -- Plaintext counts exclude the placeholders a sealed row leaves behind.
 SELECT
     (SELECT COUNT(*) FROM agent WHERE custom_env_sealed IS NULL AND custom_env <> '{}'::jsonb)::bigint AS custom_env_plaintext,
     (SELECT COUNT(*) FROM agent WHERE custom_env_sealed IS NOT NULL)::bigint AS custom_env_sealed,
-    (SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NULL AND custom_args <> '[]'::jsonb)::bigint AS custom_args_plaintext,
-    (SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NOT NULL)::bigint AS custom_args_sealed,
+    ((SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NULL AND custom_args <> '[]'::jsonb)
+     + (SELECT COUNT(*) FROM agent_runtime_pool_member WHERE custom_args_sealed IS NULL AND custom_args <> '[]'::jsonb))::bigint AS custom_args_plaintext,
+    ((SELECT COUNT(*) FROM agent WHERE custom_args_sealed IS NOT NULL)
+     + (SELECT COUNT(*) FROM agent_runtime_pool_member WHERE custom_args_sealed IS NOT NULL))::bigint AS custom_args_sealed,
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NULL AND mcp_config IS NOT NULL)::bigint AS mcp_config_plaintext,
     (SELECT COUNT(*) FROM agent WHERE mcp_config_sealed IS NOT NULL)::bigint AS mcp_config_sealed,
     (SELECT COUNT(*) FROM workspace_mcp_server WHERE config_sealed IS NULL AND config IS NOT NULL)::bigint AS workspace_mcp_plaintext,
@@ -75,6 +88,8 @@ SELECT EXISTS (
     SELECT 1 FROM agent
     WHERE custom_env_sealed IS NOT NULL OR custom_args_sealed IS NOT NULL OR mcp_config_sealed IS NOT NULL
 ) OR EXISTS (
+    SELECT 1 FROM agent_runtime_pool_member WHERE custom_args_sealed IS NOT NULL
+) OR EXISTS (
     SELECT 1 FROM workspace_mcp_server WHERE config_sealed IS NOT NULL
 ) AS present;
 
@@ -89,7 +104,9 @@ FROM (
     UNION ALL
     SELECT (get_byte(custom_args_sealed, 1)::bigint << 24 | get_byte(custom_args_sealed, 2) << 16
             | get_byte(custom_args_sealed, 3) << 8 | get_byte(custom_args_sealed, 4))::bigint
-    FROM agent WHERE length(custom_args_sealed) >= 5
+    FROM (SELECT custom_args_sealed FROM agent
+          UNION ALL SELECT custom_args_sealed FROM agent_runtime_pool_member) args
+    WHERE length(custom_args_sealed) >= 5
     UNION ALL
     SELECT (get_byte(mcp_config_sealed, 1)::bigint << 24 | get_byte(mcp_config_sealed, 2) << 16
             | get_byte(mcp_config_sealed, 3) << 8 | get_byte(mcp_config_sealed, 4))::bigint

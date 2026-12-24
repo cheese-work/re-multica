@@ -102,6 +102,7 @@ vi.mock("./agent-apps-section", () => ({
     </button>
   ),
 }));
+vi.mock("./agent-where-it-runs-section", () => ({ AgentWhereItRunsSection: () => null }));
 vi.mock("./agent-skills-section", () => ({
   AgentSkillsSection: ({ onManage }: { onManage: () => void }) => (
     <button type="button" onClick={onManage}>

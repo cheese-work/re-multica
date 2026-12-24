@@ -199,8 +199,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` は `RATE_LIMIT_API_*` の上限を超えたリクエストを `429` で拒否、`observe` はメトリクスと `X-RateLimit-*` ヘッダーで報告するだけ、`off` は無効化 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` の提供を許可するプロキシ CIDR。カンマ区切り |
 | `MULTICA_TRUSTED_PROXIES` | 空 | オートパイロット webhook とリアルタイム接続が使う信頼済みプロキシ CIDR |
-| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | 空 | daemon リリースミラーのディレクトリ。`manifest.json`(固定したスタンプ付きバージョン、ソース `owner/repo`、ターゲットごとのアセット名と `sha256`)とアセットを置く。未設定なら `/api/daemon/releases/*` は `503` を返す |
-| `MULTICA_DAEMON_RELEASE_SOURCE` | 空 | ミラーの manifest が指定できる唯一の `owner/repo`。未設定ならすべての manifest を拒否する。upstream リポジトリは常に拒否する |
+| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | 空 | daemon リリースミラーのディレクトリ。`manifest.json`(固定したスタンプ付きバージョン、ソース `owner/repo`、ターゲットごとのアセット名と `sha256`)とアセットを置く。未設定なら `/api/daemon/releases/*` は `503` を返す。fork の backend イメージはミラーを同梱し、この値を自動で設定する。 |
+| `MULTICA_DAEMON_RELEASE_SOURCE` | 空 | ミラーの manifest が指定できる唯一の `owner/repo`。未設定ならすべての manifest を拒否する。upstream リポジトリは常に拒否する。fork の backend イメージは、ビルド元のリポジトリを設定する。 |
 
 リバースプロキシ配下のデプロイでは、実際のプロキシのネットワーク範囲を設定してください。すべての送信元を無条件に信頼してはいけません。クライアントが転送元 IP を偽装できてしまいます。
 
@@ -322,7 +322,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | キャンセル後に Codex app-server が `turn/interrupt` を確認し `turn/completed` を送信するまでの猶予時間。プロセスを強制終了する前に最終トークン使用量を保持します。特に遅いホストでは daemon ログに記録された割り込み遅延を基に調整できます |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud は `true`、セルフホストは `false` | CLI の更新を自動でチェックして適用するか |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 更新チェックの間隔 |
-| `MULTICA_DAEMON_UPDATE_SOURCE` | 空 | `server` にすると daemon はサーバーのリリースミラーからのみ更新し、SHA-256 を検証する。Homebrew や公開リリースへのフォールバックはしない。空なら公開リリースを使う |
+| `MULTICA_DAEMON_UPDATE_SOURCE` | 空 | `server` にすると daemon はサーバーのリリースミラーからのみ更新し、SHA-256 を検証する。Homebrew や公開リリースへのフォールバックはしない。空なら公開リリースを使う。スタンプ付きの fork ビルド(`X.Y.Z-YYYYMMDD-HHMM`)は、`multica daemon update` を含め常にサーバーのミラーを使う。 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 帯域外で置き換えられた `multica` バイナリ（`brew upgrade`、再ダウンロード、ローカルビルド）へ再起動して追従するかどうか。`MULTICA_DAEMON_AUTO_UPDATE` とは独立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 実行用作業ディレクトリのルート |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | Linux/macOS 専用。作業ごとのプライベート一時ディレクトリの親ディレクトリ。既存かつ書き込み可能な絶対パスである必要があり、無効な値の場合は `/tmp` にフォールバックせず作業の開始に失敗します。短いパスを選んでください。子ツールがその配下に AF_UNIX ソケットを作成する場合があり、`sun_path` の上限は Linux で 108 バイト、macOS で 104 バイトです |
@@ -360,6 +360,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | 使われていない Hermes セッション記録を削除するまでの時間。`0` で削除しない |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | 使われていない Hermes メモリを削除するまでの時間。`0` で削除しない |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 古いデーモンが残した、実行ロックのない一時ディレクトリだけが対象。変更がないまま何時間経ったら削除するか。`0` で削除しない。実行ロックのある一時ディレクトリは実行終了時に削除され、この設定の影響を受けない。古いデーモンのその他の `multica-*` 一時ファイルも対象（最低 24 時間）。Windows では、これらのその他のファイルは削除されない |
+| `MULTICA_RESOURCE_METRICS` | `false` | `true` にすると、ホストの CPU・メモリ・空きディスク（CPU とメモリは Linux のみ）、デーモン自身のメモリ、デーモンが書き込むフォルダーのサイズを報告する。ハートビートと一緒に送信し、ホストは 1 分ごと、フォルダーは 6 時間ごとに測定する。送るのは数値だけで、パスは送らない。`METRICS_ADDR` を設定したサーバーが `multica_daemon_*` メトリクスとして公開する |
 
 ### デーモンのログ [#daemon-logs]
 

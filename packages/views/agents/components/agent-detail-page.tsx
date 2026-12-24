@@ -97,6 +97,7 @@ import { AgentPropertiesPanel } from "./agent-properties-panel";
 import { describeCancelImpact } from "./agent-row-actions";
 import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-section";
 import { AgentSkillsSection } from "./agent-skills-section";
+import { AgentWhereItRunsSection } from "./agent-where-it-runs-section";
 import { AgentWorkDialog } from "./agent-work-dialog";
 import { AgentWorkSections } from "./tabs/activity-tab";
 
@@ -705,6 +706,10 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             scrollParent={scrollParent}
             onViewAll={() => openWork(true)}
           />
+
+          {canEdit.allowed && !isArchived && runtime && runtime.provider !== "qoder_cloud" && (
+            <AgentWhereItRunsSection agent={agent} runtimes={runtimes} currentUserId={currentUserId} onManage={() => openAdvanced("runtime_order")} />
+          )}
 
           <AgentChannelsSection agent={agent} />
 
