@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getRunHandOverState = `-- name: GetRunHandOverState :one
+SELECT EXISTS (SELECT 1 FROM agent_task_queue p
+               WHERE p.issue_id = t.issue_id AND p.agent_id = t.agent_id
+                 AND p.status IN ('queued', 'dispatched', 'deferred'))::bool AS has_pending,
+       EXISTS (SELECT 1 FROM task_supplement s
+               WHERE s.task_id = t.id AND s.client_request_id = t.id)::bool AS asked
+FROM agent_task_queue t WHERE t.id = $1
+`
+
+type GetRunHandOverStateRow struct {
+	HasPending bool `json:"has_pending"`
+	Asked      bool `json:"asked"`
+}
+
+// Read after the lock, in its own statement, to see what committed before it.
+func (q *Queries) GetRunHandOverState(ctx context.Context, id pgtype.UUID) (GetRunHandOverStateRow, error) {
+	row := q.db.QueryRow(ctx, getRunHandOverState, id)
+	var i GetRunHandOverStateRow
+	err := row.Scan(&i.HasPending, &i.Asked)
+	return i, err
+}
+
 const listMachineRuns = `-- name: ListMachineRuns :many
 WITH machine AS (
     SELECT m.id, m.paused_at FROM agent_runtime m
@@ -194,4 +216,51 @@ func (q *Queries) ListMachineRuns(ctx context.Context, arg ListMachineRunsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockRunForHandOver = `-- name: LockRunForHandOver :one
+SELECT id FROM agent_task_queue WHERE id = $1 AND status = 'running' FOR UPDATE
+`
+
+// Keeps the run from ending, and so from queueing its retry, until the caller
+// commits.
+func (q *Queries) LockRunForHandOver(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockRunForHandOver, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const runStaysWithProjectFolder = `-- name: RunStaysWithProjectFolder :one
+SELECT CASE WHEN a.runtime_id = $1::uuid
+    THEN runtime_fallback_holds_task(a.id, a.runtime_id, i.id, NULL, NULL)
+    ELSE COALESCE((
+        SELECT bool_and(here.id IS NULL)
+        FROM project_resource pr
+        JOIN agent_runtime owner ON owner.workspace_id = a.workspace_id AND owner.daemon_id = pr.resource_ref->>'daemon_id'
+        LEFT JOIN agent_runtime here ON here.id = $1::uuid AND here.daemon_id = owner.daemon_id
+        WHERE pr.resource_type = 'local_directory' AND pr.project_id = i.project_id
+          AND (owner.id = a.runtime_id OR EXISTS (
+              SELECT 1 FROM agent_runtime_pool_member p
+              WHERE p.agent_id = a.id AND p.runtime_id = owner.id AND p.position IS NOT NULL))
+    ), false) END::bool AS stays
+FROM agent a, issue i
+WHERE a.id = $2 AND i.id = $3
+`
+
+type RunStaysWithProjectFolderParams struct {
+	BackupRuntimeID pgtype.UUID `json:"backup_runtime_id"`
+	AgentID         pgtype.UUID `json:"agent_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+}
+
+// Whether the claim would hold back the run's successor (see
+// runtime_fallback_holds_task) once the agent moved to the backup by itself.
+// That move has not happened yet, and the agent's own machine counts even before
+// it is in the order. Without a backup, a folder on this machine is enough.
+func (q *Queries) RunStaysWithProjectFolder(ctx context.Context, arg RunStaysWithProjectFolderParams) (bool, error) {
+	row := q.db.QueryRow(ctx, runStaysWithProjectFolder, arg.BackupRuntimeID, arg.AgentID, arg.IssueID)
+	var stays bool
+	err := row.Scan(&stays)
+	return stays, err
 }

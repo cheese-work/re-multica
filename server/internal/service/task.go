@@ -7198,6 +7198,9 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 	// working on; interrupting an in-flight run is what CancelTask /
 	// `multica issue cancel-task` is for.
 	clearPendingSlot := func() int {
+		if handOverFrom(ctx) != nil {
+			return 0 // a hand-over keeps queued work and fails instead
+		}
 		var cancelled []db.AgentTaskQueue
 		// Atomic with the cancel: a pending coordinator task can already hold a
 		// recovery receipt, and nothing downstream could repair a settlement

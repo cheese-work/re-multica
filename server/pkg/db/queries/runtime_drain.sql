@@ -35,3 +35,38 @@ LEFT JOIN LATERAL (
 ) next ON true
 ORDER BY t.created_at, t.id
 LIMIT 200;
+
+
+-- name: RunStaysWithProjectFolder :one
+-- Whether the claim would hold back the run's successor (see
+-- runtime_fallback_holds_task) once the agent moved to the backup by itself.
+-- That move has not happened yet, and the agent's own machine counts even before
+-- it is in the order. Without a backup, a folder on this machine is enough.
+SELECT CASE WHEN a.runtime_id = sqlc.narg('backup_runtime_id')::uuid
+    THEN runtime_fallback_holds_task(a.id, a.runtime_id, i.id, NULL, NULL)
+    ELSE COALESCE((
+        SELECT bool_and(here.id IS NULL)
+        FROM project_resource pr
+        JOIN agent_runtime owner ON owner.workspace_id = a.workspace_id AND owner.daemon_id = pr.resource_ref->>'daemon_id'
+        LEFT JOIN agent_runtime here ON here.id = sqlc.narg('backup_runtime_id')::uuid AND here.daemon_id = owner.daemon_id
+        WHERE pr.resource_type = 'local_directory' AND pr.project_id = i.project_id
+          AND (owner.id = a.runtime_id OR EXISTS (
+              SELECT 1 FROM agent_runtime_pool_member p
+              WHERE p.agent_id = a.id AND p.runtime_id = owner.id AND p.position IS NOT NULL))
+    ), false) END::bool AS stays
+FROM agent a, issue i
+WHERE a.id = @agent_id AND i.id = @issue_id;
+
+-- name: LockRunForHandOver :one
+-- Keeps the run from ending, and so from queueing its retry, until the caller
+-- commits.
+SELECT id FROM agent_task_queue WHERE id = @id AND status = 'running' FOR UPDATE;
+
+-- name: GetRunHandOverState :one
+-- Read after the lock, in its own statement, to see what committed before it.
+SELECT EXISTS (SELECT 1 FROM agent_task_queue p
+               WHERE p.issue_id = t.issue_id AND p.agent_id = t.agent_id
+                 AND p.status IN ('queued', 'dispatched', 'deferred'))::bool AS has_pending,
+       EXISTS (SELECT 1 FROM task_supplement s
+               WHERE s.task_id = t.id AND s.client_request_id = t.id)::bool AS asked
+FROM agent_task_queue t WHERE t.id = @id;
