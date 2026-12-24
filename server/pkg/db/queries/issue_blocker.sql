@@ -42,6 +42,14 @@ ORDER BY b.via,i.number;
 -- name: HasOpenIssueBlockers :one
 SELECT issue_has_open_blockers(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid)::boolean AS blocked;
 
+-- name: IssueHasTypedWait :one
+-- A wait the platform tracks and ends by itself (RC-316): an open blocker, an
+-- enabled condition wakeup someone registered on the issue, or an unanswered
+-- question card. System rules are left out: every parent carries one.
+SELECT (issue_has_open_blockers(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid)
+ OR EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.workspace_id=sqlc.arg('workspace_id')::uuid AND w.issue_id=sqlc.arg('issue_id')::uuid AND w.enabled AND w.condition IS NOT NULL AND w.system_rule IS NULL)
+ OR EXISTS(SELECT 1 FROM comment c WHERE c.workspace_id=sqlc.arg('workspace_id')::uuid AND c.issue_id=sqlc.arg('issue_id')::uuid AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL))::boolean AS waiting;
+
 -- name: GetIssueRunAdmission :one
 SELECT triage_state,issue_has_open_blockers(workspace_id,id)::boolean AS blocked
 FROM issue WHERE id = sqlc.arg('issue_id');
