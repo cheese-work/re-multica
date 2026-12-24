@@ -71,7 +71,7 @@ func TestWakeupRunRequester(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.Trigger(ctx, issue, w.ID, parseTestUUID(t, f.UserID)); err != nil {
+			if err = s.Trigger(ctx, issue, w.ID, parseTestUUID(t, f.UserID), pgtype.UUID{}); err != nil {
 				t.Fatal(err)
 			}
 			if w, err = f.q.LocklessWakeup(ctx, w.ID); err != nil || !w.LastTaskID.Valid {
@@ -94,7 +94,11 @@ func TestWakeupRunRequester(t *testing.T) {
 		if err := s.ProcessChildEvents(ctx, issue); err != nil {
 			t.Fatal(err)
 		}
-		f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", child)
+		run := f.Task(t, agent, testutil.Cols{
+			"issue_id": child, "status": "completed", "runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id = '" + agent + "')"),
+			"originator_user_id": f.UserID, "accountable_user_id": f.UserID, "originator_source": "trigger_owner",
+		})
+		f.execAs(t, "agent", agent, run, "UPDATE issue SET status='done' WHERE id=$1", child)
 		if err := s.ProcessChildEvents(ctx, issue); err != nil {
 			t.Fatal(err)
 		}

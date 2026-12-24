@@ -11,7 +11,11 @@ merging or deployment.
 
 ## Rules
 
-- **One row per fork change**, added in the PR that makes the change.
+- **One entry per fork change**, added in the PR that makes the change as its
+  own file in [`fork-features/`](fork-features/README.md). Add no table rows and
+  edit no totals, so that two PRs never edit the same lines. The counts under
+  Architecture C check are a frozen snapshot: the check script prints the
+  current feature-row share.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
@@ -52,7 +56,7 @@ merging or deployment.
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
-| S10 | Pass granted Workflows write on to managed agent repository tokens | planned | public | — |
+| S10 | Pass granted Workflows write on to managed agent repository tokens | retired | public | #101 |
 | S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
 | S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
@@ -71,10 +75,9 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
 | S31 | Set up a working workspace from an existing one with one command | planned | public | — |
 | S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
-| S40 | Pause a runtime or machine: keep running work, take no new work, resume later | planned | public | — |
-| S41 | Ordered runtime fallback: an agent lists runtimes in order and moves to the first usable one | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -220,8 +223,8 @@ merging or deployment.
 ### S20 · Gated qualification build of server, web and CLI from one commit
 
 - **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
-- **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
-- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs`, `deploy/cd/cli.Dockerfile`, `Dockerfile` and `Dockerfile.web`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. One builder per runner keeps its BuildKit cache (Go, pnpm and Next.js cache mounts) between jobs, the server and web images build at once, and the CLI is extracted from the server image, so the stock `Dockerfile` stamps `main.buildCommit` and `Dockerfile.web` declares the cache mounts. A newer push to `main` cancels the older main build; reruns and manual runs cannot. Only a record from a successful run counts as already qualified, so a cancelled run can be retried. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
+- **Reproduce:** Merge to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
+- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs`, `deploy/cd/cli.Dockerfile`, `Dockerfile` and `Dockerfile.web`. Off until repository variables name the repository and the runner label. It builds the commit of protected `main` that a deployment slot chose (S24) and, by manual run from `main`, the commit named in the run, if `main` contains it; nothing builds on a push. The web image skips the type check that CI already did. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. One builder per runner keeps its BuildKit cache (Go, pnpm and Next.js cache mounts) between jobs, the server and web images build at once, and the CLI is extracted from the server image, so the stock `Dockerfile` stamps `main.buildCommit` and `Dockerfile.web` declares the cache mounts. Only a record from a successful run counts as already qualified, so a cancelled run can be retried. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
@@ -252,9 +255,9 @@ merging or deployment.
 
 - **Gap:** Upstream ships images and leaves deployment to the operator. Nothing deploys a commit only after an owner approved it, only by the image digests a trusted qualification run recorded, never building on the target host, and then reads the target back and restores the predecessor when it fails. Nothing notices a deployment made outside the runner.
 - **Reproduce:** At the pin, no workflow deploys. `node --test scripts/cd-deploy.test.mjs` fails 16 of 19 cases against a stub that admits everything.
-- **Scope:** `.github/workflows/cd-deploy.yml` and `scripts/cd-deploy.mjs`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. A run every 12 hours deploys main's head only when an owner merged its pull request; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` run of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A second job on the same runner reads the host back after the deploy job ended, recreates dead containers once from the same digests, and fails if they had stopped serving. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
+- **Scope:** `.github/workflows/cd-deploy.yml`, `scripts/cd-deploy.mjs` and the last-green base in `.github/workflows/ci.yml`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. Slots at 06:17, 14:17 and 22:17 ICT are off until `CD_SCHEDULE` is `on`. GitHub starts timers hours late, so any finished CI run or an hourly timer may serve a slot, and all of them choose the same commit: the newest one of `main` with green CI when the slot started. So that green covers the whole tree, a `main` push run in `.github/workflows/ci.yml` filters paths against the last green push run, not the previous push, and runs every scope while there is none. A slot tries a commit once. It builds nothing when the host already runs that commit, when no file that the images copy changed, or when deployments are suspended; otherwise it builds the commit once (S20) and deploys it. It deploys only what an owner merged; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` build of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A second job on the same runner reads the host back after the deploy job ended, recreates dead containers once from the same digests, and fails if they had stopped serving. A pull request that changes these files rehearses this on a throwaway hosted runner with two recorded releases (`scripts/cd-rehearse.mjs`), including the job-end cleanup, and reports how long requests fail during a cutover. `deploy/cd/proxy` holds an optional proxy that keeps requests waiting while the containers are replaced. A cutover uses it only when the host config names its state directory; the rehearsal starts it and accepts no lost request in ten cutovers. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. A successful one removes images of older releases from the host and keeps the live and the previous one. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
 - **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
-- **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
+- **Rollback:** Unset `CD_SCHEDULE` to stop slots or `CD_DEPLOY_REPOSITORY` to stop all runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
 
 ### S25 · Requeue transient provider rejections after a bounded, persisted cooldown
 
@@ -287,6 +290,14 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
+### S30 · Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap
+
+- **Gap:** Upstream has no workspace switch that stops agent runs, and nothing refuses a run whose input did not change. An agent can be woken again for a pull request head it already answered, an issue can draw runs without limit, and an agent can hold any number of started issues.
+- **Reproduce:** Set `settings.dispatch` to `{"paused": true}` on a workspace and assign an issue to an agent. A run is queued. `go test ./internal/service -run 'TestAdmit|TestRunAdmission'` fails without the patch.
+- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
+- **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
+- **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
+
 ### S31 · Set up a working workspace from an existing one with one command
 
 - **Gap:** A new workspace has no agents. Copying a squad into it needs an agent there first, and that agent can stop to ask which runtime to use, so setup needs manual steps and has no time limit.
@@ -302,20 +313,6 @@ merging or deployment.
 - **Scope:** Detected listeners only. The daemon sends one GET on loopback over TLS, then plain HTTP; any status counts and redirects are not followed. Other ports stay listed with no URL. Declared environments and the bridge address are unchanged.
 - **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
 - **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
-
-### S40 · Pause a runtime or machine: keep running work, take no new work, resume later
-
-- **Gap:** A runtime is only online or offline. To keep new work off a machine, its owner has to stop the daemon, which also ends or orphans the runs in progress, or rebind every agent by hand.
-- **Reproduce:** Send `PATCH /api/runtimes/{id}` with `{"paused": true}` for a runtime with one running and one queued task. At the pin the field is ignored and the next claim takes the queued task. `TestPausedRuntimeKeepsRunningWorkAndTakesNoNewWork` fails without the claim fence. `GET /api/runtimes/{id}/shutdown-state`, which tells whether a paused machine is free to shut down, does not exist at the pin; `TestMachineShutdownStateCountsTheWholeMachine` covers it.
-- **Retire when:** Upstream has a per-runtime state that stops new claims without touching running work, and the same test passes on it.
-- **Rollback:** Resume every paused runtime, then revert the PR and run migration 990010 down, which drops both columns. Queued work on a runtime that is still paused becomes claimable again.
-
-### S41 · Ordered runtime fallback: an agent lists runtimes in order and moves to the first usable one
-
-- **Gap:** An agent is bound to one runtime. When that machine is offline or paused, its queued tasks wait until someone changes the runtime by hand.
-- **Reproduce:** Bind an agent to a runtime, queue a task and take the runtime offline. At the pin nothing changes and nothing is recorded. `TestRuntimeFallbackFollowsTheOrder` and `TestRuntimeFallbackLogOnlyPlan` fail without the sweep stage. `GET /api/agents/{id}/tool-use`, which counts the skills and MCP servers of the agent's last 20 runs for the same agent page, does not exist at the pin; `TestAgentToolUseCountsRuns` covers it.
-- **Retire when:** Upstream moves an agent along an ordered list with settings per entry, and the same tests pass on it.
-- **Rollback:** Unset `runtime_fallback_enabled` in the workspace settings to go back to recording only. To remove it, revert the PRs and run migrations 990012 and 990011 down, which drops the order, its settings and the move history. Every agent stays on the runtime it has at that moment.
 
 ## Classified, not carried
 
@@ -355,12 +352,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 33 | 48 | 68.8% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 10 | gap | gap | gap |
+| Clusters | Feature area | 3 | 11 | gap | gap | gap |
 
-- **Feature rows:** 33 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -370,10 +367,10 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
   `deploy`.
-- **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S40, S41), run failure recovery (S27), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

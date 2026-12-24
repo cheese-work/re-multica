@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/connectedapps"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 const (
@@ -359,7 +360,7 @@ func (p *daemonLarkProxy) ensureFreshTLSLocked() error {
 	}
 
 	if p.caDir == "" {
-		dir, mkErr := os.MkdirTemp("", "multica-daemon-lark-ca-*")
+		dir, mkErr := os.MkdirTemp("", agent.RunTempPattern("multica-daemon-lark-ca-", ""))
 		if mkErr != nil {
 			return fmt.Errorf("daemon lark proxy: create ca dir: %w", mkErr)
 		}
