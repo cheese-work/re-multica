@@ -211,6 +211,9 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 			return errors.Join(errFallbackStale, err)
 		}
 		unstarted, err := qtx.ListUnstartedDispatchedTasks(ctx, move.AgentID)
+		if IsLockNotAvailable(err) {
+			return errFallbackBusy
+		}
 		if err != nil {
 			return fmt.Errorf("list dispatched tasks: %w", err)
 		}

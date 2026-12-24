@@ -51,7 +51,10 @@ func PrepareRuntimeSwitch(ctx context.Context, qtx *db.Queries, workspaceID, age
 		return RuntimeSwitch{}, fmt.Errorf("lock workspace: %w", err)
 	}
 	runtime, err := qtx.LockAgentRuntimeForAccessChange(ctx, runtimeID)
-	if err != nil || runtime.WorkspaceID != workspaceID {
+	if err != nil {
+		return RuntimeSwitch{}, fmt.Errorf("%w: %w", ErrSwitchRuntimeInvalid, err)
+	}
+	if runtime.WorkspaceID != workspaceID {
 		return RuntimeSwitch{}, ErrSwitchRuntimeInvalid
 	}
 	if err := authorize(runtime); err != nil {
