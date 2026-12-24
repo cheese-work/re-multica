@@ -477,7 +477,8 @@ function RuntimeProperties({
       <ObjectPanelSection title={t(($) => $.detail.concurrency_title)}>
         <div className="pr-0.5 pt-1">
           <RuntimeConcurrencyField runtime={runtime} canEdit={canEditRuntime} />
-          <DaemonSlotsField runtime={runtime} canEdit={canEditRuntime} />
+          {/* Owner only, like sharing: the limit belongs to the machine. */}
+          <DaemonSlotsField runtime={runtime} canEdit={canEditVisibility} />
         </div>
       </ObjectPanelSection>
     </div>
