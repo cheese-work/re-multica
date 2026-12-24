@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 )
 
@@ -296,6 +297,11 @@ func removeTreeLinkSafe(root string) error {
 			}
 			return nil
 		})
+		// A daemon killed mid-task never purged its task cache, and RemoveAll
+		// cannot unlink files under a Go module cache's read-only dirs. Not
+		// gated on the isolation flag, which may be off again by now. RemoveAll
+		// below reports anything the purge could not clear.
+		_, _ = execenv.PurgeTaskCacheDir(filepath.Join(root, execenv.TaskCacheDirName))
 	}
 	return os.RemoveAll(root)
 }
