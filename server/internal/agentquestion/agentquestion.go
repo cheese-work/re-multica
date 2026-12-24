@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -28,6 +29,11 @@ const (
 	TypeSingle   = "single"
 	TypeMultiple = "multiple"
 )
+
+// Gates are the decisions that stay with a person. "product" is any other real
+// product, risk or direction choice. Merging reviewed work and picking the next
+// step are deliberately not among them.
+var Gates = []string{"design", "preview", "spend", "production_deploy", "client_release", "access", "permissions", "destructive", "product"}
 
 // Limits on a question. They keep a card small enough to answer at a glance
 // and bound what one agent turn can put in front of a person.
@@ -74,7 +80,10 @@ type Question struct {
 // related questions answered together, and the agent's optional text shown
 // above them.
 type Payload struct {
-	Text      string     `json:"text,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Gate names the decision this card asks for that only a person can make.
+	// A workspace whose ask guard blocks requires it.
+	Gate      string     `json:"gate,omitempty"`
 	Questions []Question `json:"questions"`
 	// PriorStatus is the issue status the card moved the issue out of into
 	// cheese_decision. Only the server sets it, after Normalize, which drops
@@ -124,7 +133,10 @@ func Normalize(p Payload) (Payload, error) {
 	if len(p.Questions) > MaxQuestions {
 		return Payload{}, fmt.Errorf("questions: at most %d questions per card; ask the rest after these are answered", MaxQuestions)
 	}
-	out := Payload{Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
+	out := Payload{Text: strings.TrimSpace(p.Text), Gate: strings.TrimSpace(p.Gate), Questions: make([]Question, 0, len(p.Questions))}
+	if out.Gate != "" && !slices.Contains(Gates, out.Gate) {
+		return Payload{}, fmt.Errorf("gate: must be one of %s", strings.Join(Gates, ", "))
+	}
 	if !utf8.ValidString(out.Text) {
 		return Payload{}, errors.New("text is not valid UTF-8")
 	}

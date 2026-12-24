@@ -36,6 +36,13 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   `unknown flag: --attachment` predates this: post the files with
   `multica issue comment add --attachment` first, then ask under the same
   `--parent`.
+- A workspace can turn on an ask guard (`settings.ask_guard_mode`). Put a
+  top-level `"gate"` next to `"questions"` to say what needs the person:
+  `design`, `preview`, `spend`, `production_deploy`, `client_release`, `access`,
+  `permissions`, `destructive` or `product` (any other decision that is really
+  theirs). With `block`, a card without a gate is refused; with `warn`, you are
+  only told. A merge or a next step your instructions already let you take has
+  no gate: do it and say what you chose.
 - Everyone you @mention in `--content-file` gets the card in their inbox. When
   the choice belongs to a particular person, mention them, above all in a run an
   autopilot started, which has no person waiting for it. Without a mention the
