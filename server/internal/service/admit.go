@@ -127,6 +127,20 @@ func heldNote(reason dispatch.ReasonCode) string {
 	return heldNotePrefix + string(reason) + ". The wakeup is kept and retried."
 }
 
+// lockRunAdmission takes the admission locks ahead of an issue row lock in a
+// gated workspace. An enqueue takes them first and locks the issue after (a run
+// cap), so a path that locks the issue and then admits must call this before.
+func lockRunAdmission(ctx context.Context, q *db.Queries, issueID, agentID pgtype.UUID) error {
+	row, err := q.GetRunAdmissionFacts(ctx, db.GetRunAdmissionFactsParams{IssueID: issueID, AgentID: agentID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !row.Gated) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("run admission: %w", err)
+	}
+	return q.LockRunAdmission(ctx, db.LockRunAdmissionParams{IssueID: issueID, AgentID: agentID})
+}
+
 // admitIssueRun applies Admit to one issue run inside the caller's insert
 // transaction q. In a gated workspace it first takes the issue and agent
 // admission locks, so the check and the insert are serialized. A run cap moves

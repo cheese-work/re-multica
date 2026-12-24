@@ -111,7 +111,11 @@ SELECT t.settings, t.gated::boolean AS gated,
     (CASE WHEN t.gated THEN (SELECT count(*) FROM issue o
         LEFT JOIN issue_status os ON os.workspace_id = o.workspace_id AND os.key = o.status
         WHERE o.workspace_id = t.workspace_id AND o.assignee_type = 'agent' AND o.assignee_id = $2 AND o.id <> t.id
-          AND COALESCE(os.category, CASE WHEN o.status IN ('in_progress', 'in_review', 'blocked') THEN 'started' END) = 'started'
+          -- A todo issue holds a slot from the moment its run is queued.
+          AND (COALESCE(os.category, CASE WHEN o.status IN ('in_progress', 'in_review', 'blocked') THEN 'started' END) = 'started'
+            OR (COALESCE(os.category, CASE WHEN o.status = 'todo' THEN 'unstarted' END) = 'unstarted'
+              AND EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = o.id AND q.agent_id = $2
+                AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))))
     ) ELSE 0 END)::int AS owner_started
 FROM t LEFT JOIN issue_status st ON st.workspace_id = t.workspace_id AND st.key = t.status
 `

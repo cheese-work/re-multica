@@ -197,3 +197,74 @@ func TestRunAdmissionKeptWaitBlocksOnRunCapOnce(t *testing.T) {
 		t.Fatalf("wait started %d runs after the cap was lifted, want 1", n)
 	}
 }
+
+// A person's "wake now" passes when a repeating timer is due in the same pass.
+func TestRunAdmissionWakeNowBesideADueTimer(t *testing.T) {
+	c := newWaitCase(t, `{"paused": true}`)
+	id := wakeCreate(t, c.principalFixture, c.s, c.issue, WakeupInput{AgentID: c.agent, Kind: "every", IntervalSeconds: 3600, Instruction: "Check"}).ID
+	c.Exec(t, `UPDATE issue_wakeup SET next_fire_at = now() - interval '1 second' WHERE id = $1`, id)
+	if err := c.s.Trigger(context.Background(), c.issue, id, parseTestUUID(t, c.UserID), pgtype.UUID{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := wakeRuns(t, c.principalFixture, id); n != 1 {
+		t.Fatalf("person's wake now started %d runs, want 1", n)
+	}
+}
+
+// A queued run on a todo issue holds its WIP slot before the issue starts.
+func TestRunAdmissionWIPCountsQueuedRuns(t *testing.T) {
+	c := newWaitCase(t, `{"wip_cap": 1}`)
+	second := c.Issue(t, "second", testutil.Cols{"status": "todo", "assignee_type": "agent", "assignee_id": c.agent})
+	c.Exec(t, `UPDATE issue SET assignee_type = 'agent', assignee_id = $2 WHERE id = $1`, c.issue, c.agent)
+	enqueue := func(id pgtype.UUID) error {
+		issue, err := c.s.Tasks.Queries.GetIssue(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.s.Tasks.EnqueueTaskForIssue(context.Background(), issue)
+		return err
+	}
+	if err := enqueue(c.issue); err != nil {
+		t.Fatal(err)
+	}
+	if reason, ok := AdmissionReason(enqueue(parseTestUUID(t, second))); !ok || reason != dispatch.ReasonWIPFull {
+		t.Fatalf("second enqueue reason = %q, %v; want %q", reason, ok, dispatch.ReasonWIPFull)
+	}
+}
+
+// An enqueue holds the admission locks and then locks the issue row, so wakeup
+// dispatch must not hold that row while it waits for them.
+func TestRunAdmissionDispatchLocksAdmissionBeforeIssue(t *testing.T) {
+	c := newWaitCase(t, `{"run_cap_7d": 9}`)
+	c.wait(t, "at")
+	ctx := t.Context()
+	tx, err := c.s.Tasks.TxStarter.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	key := "run-admission:issue:" + util.UUIDToString(c.issue)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = c.s.TickWorkspaces(context.Background(), parseTestUUID(t, c.WorkspaceID))
+	}()
+	defer func() { <-done }()
+	for waiting := false; !waiting; {
+		select {
+		case <-done:
+			t.Fatal("dispatch ended without waiting for the admission lock")
+		default:
+		}
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0))`, key).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = tx.Exec(ctx, `SELECT 1 FROM issue WHERE id = $1 FOR NO KEY UPDATE NOWAIT`, c.issue); err != nil {
+		t.Fatalf("dispatch holds the issue row while it waits: %v", err)
+	}
+}

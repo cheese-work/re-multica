@@ -431,6 +431,11 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	} else if _, err = q.LockWorkspaceForChatSessionCreate(ctx, prev.WorkspaceID); err != nil {
 		return err
 	}
+	if target.Agent.ID.Valid {
+		if err = lockRunAdmission(ctx, q, prev.IssueID, target.Agent.ID); err != nil {
+			return err
+		}
+	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return qCleanupMissingWakeup(ctx, tx, prev.ID)

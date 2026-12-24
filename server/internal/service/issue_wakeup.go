@@ -1098,6 +1098,9 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			return err
 		}
 	}
+	if err = lockRunAdmission(ctx, q, prev.IssueID, prev.AgentID); err != nil {
+		return err
+	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return qCleanupMissingWakeup(ctx, tx, prev.ID)
@@ -1342,8 +1345,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		clock = clock && r.EventType == "time.due"
 		timeout = timeout || r.EventType == wakeupTimeoutEventType
 	}
-	// A one-time wait keeps its inputs when declined, so a person's "wake now"
-	// can arrive beside them.
+	// A person's "wake now" passes whatever arrived beside it.
 	oneTime := w.Mode == "once" || timeout
 	if w.Mode == "once" {
 		enabled = false
@@ -1364,7 +1366,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		var reason dispatch.ReasonCode
 		var admitErr error
 		if !self {
-			fingerprint, admitErr = admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, Instruction: w.Instruction, HumanMention: manual || (oneTime && asked), ClockWakeup: clock, HeldNote: w.LastError.String})
+			fingerprint, admitErr = admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, Instruction: w.Instruction, HumanMention: asked, ClockWakeup: clock, HeldNote: w.LastError.String})
 			var declined bool
 			if reason, declined = AdmissionReason(admitErr); admitErr != nil && !declined {
 				return admitErr
