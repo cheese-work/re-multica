@@ -1778,7 +1778,7 @@ func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, 
 
 	ack, m, err := h.processHeartbeat(r.Context(), runtimeID, req.DaemonHeartbeatRequestPayload, redisRound)
 	if err == nil && ack != nil {
-		ack.PendingRestart = h.Restarts.heartbeat(r.Context(), beat, uuidToString(rt.ID), redisRound)
+		ack.PendingRestart, ack.PendingMaxConcurrentTasks = h.Restarts.heartbeat(r.Context(), beat, uuidToString(rt.ID), redisRound)
 	}
 	probeModelMs = m.ProbeModelMs
 	popModelMs = m.PopModelMs
@@ -1802,6 +1802,9 @@ func (h *Handler) daemonHeartbeatSingle(w http.ResponseWriter, r *http.Request, 
 	resp := map[string]any{"status": ack.Status}
 	if ack.PendingRestart != nil {
 		resp["pending_restart"] = ack.PendingRestart
+	}
+	if ack.PendingMaxConcurrentTasks > 0 {
+		resp["pending_max_concurrent_tasks"] = ack.PendingMaxConcurrentTasks
 	}
 	if ack.PendingUpdate != nil {
 		resp["pending_update"] = ack.PendingUpdate
@@ -1935,7 +1938,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 		if err != nil || ack == nil {
 			continue
 		}
-		ack.PendingRestart = h.Restarts.heartbeat(ctx, beats[j], entry.canonicalID, round)
+		ack.PendingRestart, ack.PendingMaxConcurrentTasks = h.Restarts.heartbeat(ctx, beats[j], entry.canonicalID, round)
 		ack.RuntimeID = entry.sentID
 		// Capabilities describe the WebSocket connection; the single HTTP
 		// form never sent them either.
@@ -2011,7 +2014,7 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	}
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	if err == nil && ack != nil {
-		ack.PendingRestart = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+		ack.PendingRestart, ack.PendingMaxConcurrentTasks = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
 	}
 	return ack, err
 }
