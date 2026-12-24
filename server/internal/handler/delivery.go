@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -46,6 +47,21 @@ func (h *Handler) deliveryClass(ctx context.Context, workspaceID pgtype.UUID, pr
 		class = ghsnapshot.StricterDelivery(class, one)
 	}
 	return class
+}
+
+// stepHandlerAssigned reports whether the issue is still assigned to the
+// handler of the step it is on: the run a held merge owes is that handler's.
+func (h *Handler) stepHandlerAssigned(ctx context.Context, issue db.Issue) bool {
+	def, project, err := issueworkflow.ForProject(ctx, h.Queries, issue.WorkspaceID, issue.ProjectID)
+	if err != nil || def == nil {
+		return false
+	}
+	step, ok := def.Step(issue.Status)
+	if !ok || !step.HandsOff() {
+		return false
+	}
+	kind, id, ok := issueworkflow.ResolveHandler(step, project, issue.CreatorType, issue.CreatorID)
+	return ok && issue.AssigneeType.String == kind && issue.AssigneeID == id
 }
 
 // releaseDeliveries finishes the held merges that are now deployed.
@@ -99,6 +115,9 @@ func (h *Handler) releaseDelivery(ctx context.Context, workspaceID, issueID pgty
 	}
 	if done {
 		h.moveIssueFromPullRequests(ctx, ws, issue, prAutoCompleteDecision{Target: issuestatus.Done, PRs: prs}, "")
+		return
+	}
+	if !h.stepHandlerAssigned(ctx, issue) {
 		return
 	}
 	trigger, willRun := h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{

@@ -186,6 +186,33 @@ func TestDeliveryClassPullRequestMergedWhileWaitingIsClassified(t *testing.T) {
 	d.held(issue, "")
 }
 
+// The run a held merge owes belongs to the step's handler. Anyone else holding
+// the issue at release was put there by a person, or there is no handler.
+func TestDeliveryClassReleaseRunsOnlyTheStepHandler(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	ci, web := d.repo("ci", "pipeline"), d.repo("web", "live")
+
+	// No project, so no handler: the pipeline hold turns out to need a live check.
+	unhandled := dbfx.Issue(t, "delivery class without handler", testutil.Cols{
+		"status": "in_progress", "assignee_type": "agent", "assignee_id": d.agent,
+	})
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", unhandled)
+	mergedPRForDeployTest(t, unhandled, 1, ci, 1)
+	testHandler.maybeAutoCompleteIssue(context.Background(), parseUUID(testWorkspaceID), parseUUID(unhandled), nil)
+	mergedPRForDeployTest(t, unhandled, 1, web, 2)
+
+	// A person took the held issue over from the handler.
+	taken := d.merge(web)
+	dbfx.Exec(t, "UPDATE issue SET assignee_type='member', assignee_id=$2 WHERE id=$1", taken, testUserID)
+
+	d.deploy(ci, "new")
+	d.deploy(web, "new")
+	for _, issue := range []string{unhandled, taken} {
+		d.expect(issue, "in_review", 0)
+		d.held(issue, "")
+	}
+}
+
 // Writing the platform's key by hand would release or lose a held merge.
 func TestDeliveryWaitKeyIsPlatformOwned(t *testing.T) {
 	d := newDeliveryClassTest(t)
