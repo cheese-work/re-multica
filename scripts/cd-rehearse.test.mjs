@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { load, summarize, tracked } from "./cd-rehearse.mjs";
+import { load, measure, summarize, tracked } from "./cd-rehearse.mjs";
 
 const at = (start, ok = true, ms = 5) => ({ at: start, ms, ok });
 
@@ -20,8 +20,9 @@ test("tracked finds the processes the runner would kill, and never the caller", 
 });
 
 test("summarize measures the longest outage between two requests that worked", () => {
-  assert.deepEqual(summarize([at(0), at(50), at(100, false), at(150, false), at(200, true, 40), at(250, false), at(300)]), { requests: 7, failed: 3, gapMs: 150, slowestMs: 40 });
+  assert.deepEqual(summarize([at(0), at(50), at(100, false), at(150, false), at(200, true, 40), at(250, false), at(300)]), { requests: 7, failed: 3, gapMs: 150, slowestMs: 40, pauseMs: 50 });
   assert.equal(summarize([at(0), at(50)]).gapMs, 0);
+  assert.equal(summarize([at(0), at(50), at(4000)]).pauseMs, 3950, "a load that stopped sending proves nothing about that time");
   assert.equal(summarize([at(200), at(0), at(100, false)]).gapMs, 200, "answers arrive out of order");
   assert.equal(summarize([at(0), at(50, false), at(100, false)]).gapMs, 100, "an outage that never ended still counts");
 });
@@ -37,6 +38,15 @@ test("load counts refusals as answers, and server or connection errors as failur
   assert.ok(m.ok.requests > 0);
   assert.deepEqual([m.ok.failed, m.refused.failed], [0, 0]);
   assert.deepEqual([m.broken.failed, m.dead.failed], [m.broken.requests, m.dead.requests]);
+});
+
+test("the load keeps sending while the cutover blocks this process, and counts refused connections", async () => {
+  const stop = measure([["closed port", "http://127.0.0.1:1/"]]);
+  await new Promise((r) => setTimeout(r, 1000));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000); // like spawnSync
+  const m = (await stop())["closed port"];
+  assert.ok(m.requests > 25 && m.pauseMs < 1500, JSON.stringify(m));
+  assert.equal(m.failed, m.requests);
 });
 
 test("the rehearsal runs only for CD changes, on a hosted runner, with read-only rights", () => {
