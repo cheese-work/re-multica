@@ -316,7 +316,9 @@ export function AgentAdvancedSettings({
                       key={agent.id}
                       agent={agent}
                       runtimes={runtimes}
+                      members={members}
                       currentUserId={currentUserId}
+                      onDirtyChange={setDirty}
                     />
                   )}
                   {active.id === "runtime_config" &&

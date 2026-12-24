@@ -2,18 +2,29 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { RuntimeOrder, RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
 import type { Agent, AgentRuntime } from "@multica/core/types";
+import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import enAgents from "../../../locales/en/agents.json";
 import enCommon from "../../../locales/en/common.json";
 
-const { getOrder } = vi.hoisted(() => ({ getOrder: vi.fn() }));
+const { getOrder, putOrder } = vi.hoisted(() => ({ getOrder: vi.fn(), putOrder: vi.fn() }));
 vi.mock("@multica/core/api", () => ({
-  api: { getAgentRuntimeOrder: getOrder },
+  api: { getAgentRuntimeOrder: getOrder, updateAgentRuntimeOrder: putOrder },
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("../inspector/runtime-picker", () => ({
+  RuntimePicker: ({ runtimes, onChange }: { runtimes: AgentRuntime[]; onChange: (id: string) => void }) => (
+    <>
+      {runtimes.map((r) => (
+        <button key={r.id} type="button" onClick={() => onChange(r.id)}>{`pick ${r.id}`}</button>
+      ))}
+    </>
+  ),
+}));
 
 import { RuntimeOrderTab } from "./runtime-order-tab";
 
@@ -25,16 +36,20 @@ const entry = (id: string, over: Partial<RuntimeOrderEntry> = {}): RuntimeOrderE
 });
 const order = (over: Partial<RuntimeOrder> = {}): RuntimeOrder => ({ enabled: true, held: false, entries: [], last_move: null, ...over });
 const agent = { id: "a-1", runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"] } as Agent;
+const onDirtyChange = vi.fn();
 
 async function renderTab(data: RuntimeOrder) {
   getOrder.mockResolvedValue(data);
+  putOrder.mockImplementation((_id: string, entries: RuntimeOrderEntry[]) => Promise.resolve(order({ entries })));
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
         <RuntimeOrderTab
           agent={agent}
           runtimes={[runtime("rt-1"), runtime("rt-2"), runtime("rt-3"), runtime("cloud", "qoder_cloud")]}
+          members={[]}
           currentUserId="u-1"
+          onDirtyChange={onDirtyChange}
         />
       </I18nProvider>
     </QueryClientProvider>,
@@ -45,12 +60,90 @@ async function renderTab(data: RuntimeOrder) {
 describe("RuntimeOrderTab", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("starts a list with the runtime in use and its settings, and never offers a managed cloud runtime", async () => {
+    await renderTab(order());
+    expect(screen.getByText(text.empty)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "pick cloud" })).toBeNull();
+    expect(screen.getByRole("button", { name: text.save })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "pick rt-2" }));
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder).toHaveBeenCalled());
+    expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
+      { runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"] },
+      { runtime_id: "rt-2", model: "" },
+    ]);
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it("leaves the settings of entries nobody edited to the server", async () => {
+    await renderTab(order({ entries: [entry("rt-1", { model: "old" }), entry("rt-2")] }));
+    fireEvent.click(screen.getByRole("button", { name: "pick rt-3" }));
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder).toHaveBeenCalled());
+    expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
+      { runtime_id: "rt-1", model: "model-x", keep_settings: true },
+      { runtime_id: "rt-2", keep_settings: true },
+      { runtime_id: "rt-3", keep_settings: false },
+    ]);
+  });
+
+  it("adds the runtime in use with the agent's settings after a manual move", async () => {
+    await renderTab(order({ held: true, entries: [entry("rt-2")] }));
+    expect(screen.getByRole("button", { name: text.resume })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "pick rt-1" }));
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder).toHaveBeenCalled());
+    expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
+      { runtime_id: "rt-2", keep_settings: true },
+      { runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"], keep_settings: true },
+    ]);
+  });
+
+  it("lets arrow keys reach the drag inside the settings dialog, which stops them", async () => {
+    getOrder.mockResolvedValue(order({ entries: [entry("rt-1"), entry("rt-2")] }));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
+          <Dialog open>
+            <DialogContent>
+              <RuntimeOrderTab agent={agent} runtimes={[]} members={[]} currentUserId="u-1" onDirtyChange={onDirtyChange} />
+            </DialogContent>
+          </Dialog>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    const grip = (await screen.findAllByRole("button", { name: /^Move / }))[1]!;
+    const seen = vi.fn();
+    const listener = (event: KeyboardEvent) => seen(event.code);
+    document.addEventListener("keydown", listener);
+    fireEvent.keyDown(grip, { key: " ", code: "Space" });
+    await waitFor(() => expect(grip).toHaveAttribute("aria-pressed", "true"));
+    seen.mockClear();
+    fireEvent.keyDown(grip, { key: "ArrowUp", code: "ArrowUp" });
+    document.removeEventListener("keydown", listener);
+    expect(seen.mock.calls).toEqual([["ArrowUp"]]);
+  });
+
   it("shows the state of each entry, also one this version does not know", async () => {
     await renderTab(order({ entries: [entry("rt-1"), entry("rt-2", { blocked: "paused" }), entry("rt-3", { blocked: "out_of_quota" })] }));
     expect(screen.getByText(text.in_use)).toBeInTheDocument();
     expect(screen.getByText(text.ready)).toBeInTheDocument();
     expect(screen.getByText(text.blocked.paused)).toBeInTheDocument();
     expect(screen.getByText(text.blocked_unknown)).toBeInTheDocument();
+  });
+
+  it("locks the runtime in use and says why, and states what clearing the list does", async () => {
+    await renderTab(order({ entries: [entry("rt-1"), entry("rt-2")] }));
+    const removes = () => screen.getAllByRole("button", { name: /^Remove / });
+    expect(removes()[0]).toBeDisabled();
+    expect(screen.getByText(text.remove_current_locked, { exact: false })).toBeInTheDocument();
+    fireEvent.click(removes()[1]!);
+    expect(removes()[0]).toBeEnabled();
+    fireEvent.click(removes()[0]!);
+    expect(screen.getByText(/Saving turns the order off/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder).toHaveBeenCalledWith("a-1", []));
   });
 
   it.each([
@@ -67,17 +160,24 @@ describe("RuntimeOrderTab", () => {
     expect(note.getByText(new RegExp(start))).toHaveTextContent(/was offline\./);
   });
 
+  it("offers to resume after a manual change by saving the same list", async () => {
+    await renderTab(order({ held: true, entries: [entry("rt-1"), entry("rt-2")] }));
+    expect(screen.getByText(text.state_held)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: text.resume }));
+    await waitFor(() => expect(putOrder.mock.calls[0]?.[1]).toHaveLength(2));
+  });
+
   it("does not show an empty list when loading fails", async () => {
     getOrder.mockRejectedValue(new Error("nope"));
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
-          <RuntimeOrderTab agent={agent} runtimes={[]} currentUserId="u-1" />
+          <RuntimeOrderTab agent={agent} runtimes={[]} members={[]} currentUserId="u-1" onDirtyChange={onDirtyChange} />
         </I18nProvider>
       </QueryClientProvider>,
     );
     expect(await screen.findByText(text.load_failed)).toBeInTheDocument();
-    expect(screen.queryByText(text.empty)).toBeNull();
+    expect(screen.queryByRole("button", { name: text.save })).toBeNull();
   });
 
   it("opens the help by click", async () => {

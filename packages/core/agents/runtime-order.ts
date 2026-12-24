@@ -1,5 +1,8 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { useWorkspaceId } from "../hooks";
+import { workspaceKeys } from "../workspace/queries";
+import type { RuntimeOrderEntry } from "./runtime-order-schema";
 
 export type { RuntimeOrder, RuntimeOrderEntry } from "./runtime-order-schema";
 
@@ -12,3 +15,20 @@ export const runtimeOrderOptions = (wsId: string, agentId: string) =>
     // The server checks the machines every 30 seconds and sends no event for it.
     refetchInterval: 30_000,
   });
+
+/** Replaces the whole list; an empty one turns the fallback off. */
+export function useSaveRuntimeOrder(agentId: string) {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: (entries: RuntimeOrderEntry[]) =>
+      api.updateAgentRuntimeOrder(agentId, entries.map((entry) => ({ keep_settings: true, ...entry }))),
+    onSuccess: (order) => qc.setQueryData(runtimeOrderKey(wsId, agentId), order),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: runtimeOrderKey(wsId, agentId) }),
+        // Saving gives the agent the settings of the entry it is on.
+        qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) }),
+      ]),
+  });
+}

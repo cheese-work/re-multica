@@ -34,6 +34,10 @@ type RuntimeOrderEntry struct {
 	// Since when the sweep last saw that change. Both are ignored on write.
 	Blocked string `json:"blocked"`
 	Since   string `json:"since"`
+	// KeepSettings, on write only, leaves the settings of a listed entry as the
+	// server has them now and ignores the ones sent. A client sets it for an
+	// entry nobody edited, so a list loaded earlier cannot undo a newer change.
+	KeepSettings bool `json:"keep_settings,omitempty"`
 }
 
 type RuntimeMoveResponse struct {
@@ -158,17 +162,19 @@ func (h *Handler) PutAgentRuntimeOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load the runtime order")
 		return
 	}
-	storedArgs := map[string][]string{}
-	for _, e := range current.Entries {
-		storedArgs[e.RuntimeID] = e.CustomArgs
-	}
-	if storedArgs[uuidToString(a.RuntimeID)], err = h.agentCustomArgs(a); err != nil {
+	inUse := RuntimeOrderEntry{Model: a.Model.String, ThinkingLevel: a.ThinkingLevel.String, ServiceTier: a.ServiceTier.String}
+	if inUse.CustomArgs, err = h.agentCustomArgs(a); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load the agent's settings")
 		return
 	}
+	stored := map[string]RuntimeOrderEntry{}
+	for _, e := range current.Entries {
+		stored[e.RuntimeID] = e
+	}
+	stored[uuidToString(a.RuntimeID)] = inUse
 	rows := make([]db.UpsertRuntimeOrderEntryParams, 0, len(req.Entries))
 	keep := make([]pgtype.UUID, 0, len(req.Entries))
-	hasCurrent := false
+	hasCurrent, keepCurrent := false, false
 	for i, e := range req.Entries {
 		runtimeID, ok := parseUUIDOrBadRequest(w, e.RuntimeID, "runtime_id")
 		if !ok {
@@ -193,8 +199,13 @@ func (h *Handler) PutAgentRuntimeOrder(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, errAgentOwnerNoRuntimeAccess.Error())
 			return
 		}
+		known, listed := stored[uuidToString(runtimeID)]
+		keepSettings := e.KeepSettings && listed
+		if keepSettings {
+			e = known
+		}
 		e.Model = strings.TrimSpace(e.Model)
-		args := agentsecret.RestoreMaskedArgs(e.CustomArgs, storedArgs[uuidToString(runtimeID)])
+		args := agentsecret.RestoreMaskedArgs(e.CustomArgs, known.CustomArgs)
 		if err := h.validateRuntimeSettings(r.Context(), runtime, e.Model, e.ThinkingLevel, e.ServiceTier, args); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -213,7 +224,9 @@ func (h *Handler) PutAgentRuntimeOrder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		keep = append(keep, runtimeID)
-		hasCurrent = hasCurrent || runtimeID == a.RuntimeID
+		if runtimeID == a.RuntimeID {
+			hasCurrent, keepCurrent = true, keepSettings
+		}
 		rows = append(rows, db.UpsertRuntimeOrderEntryParams{AgentID: a.ID, RuntimeID: runtimeID, WorkspaceID: a.WorkspaceID, Position: int32(i),
 			Model: strToText(e.Model), ThinkingLevel: strToText(e.ThinkingLevel), ServiceTier: strToText(e.ServiceTier),
 			CustomArgs: plain, CustomArgsSealed: sealed, AuthorizedBy: member.UserID})
@@ -222,7 +235,7 @@ func (h *Handler) PutAgentRuntimeOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the list must include the runtime the agent uses now")
 		return
 	}
-	updated, err := h.TaskService.SaveRuntimeOrder(r.Context(), a, rows, keep)
+	updated, err := h.TaskService.SaveRuntimeOrder(r.Context(), a, rows, keep, keepCurrent)
 	switch {
 	case errors.Is(err, service.ErrSwitchRuntimeInvalid):
 		writeError(w, http.StatusBadRequest, "choose a runtime for the agent first")

@@ -91,6 +91,64 @@ func TestRuntimeOrderSaveAndRead(t *testing.T) {
 	}
 }
 
+// A list loaded before someone changed the agent must not bring the old settings
+// back when only the order was edited.
+func TestRuntimeOrderKeepsNewerSettings(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	first, ownerID, _ := runtimeVisibilityFixture(t)
+	fx := testutil.New(testPool, testWorkspaceID, ownerID)
+	second := fx.Runtime(t, "second machine", testutil.Cols{"owner_id": ownerID, "provider": "claude"})
+	third := fx.Runtime(t, "third machine", testutil.Cols{"owner_id": ownerID, "provider": "claude"})
+	agentID := fx.Agent(t, "newer-settings-agent", first, testutil.Cols{"owner_id": ownerID})
+	fx.Cleanup(t, `DELETE FROM agent_runtime_pool_member WHERE agent_id = $1`, agentID)
+	fx.Cleanup(t, `DELETE FROM agent_runtime_move WHERE agent_id = $1`, agentID)
+	entry := func(id, model string, keep bool) map[string]any {
+		return map[string]any{"runtime_id": id, "model": model, "custom_args": []string{"--" + model}, "keep_settings": keep}
+	}
+	save := func(entries ...any) {
+		t.Helper()
+		if w := runtimeOrderRequest(ownerID, http.MethodPut, agentID, entries); w.Code != http.StatusOK {
+			t.Fatalf("got %d: %s", w.Code, w.Body.String())
+		}
+	}
+	want := func(models ...string) {
+		t.Helper()
+		a := mustAgent(t, agentID)
+		got, err := testHandler.runtimeOrder(t.Context(), a)
+		if err != nil || len(got.Entries) != len(models) {
+			t.Fatalf("order = %+v (err %v), want %v", got.Entries, err, models)
+		}
+		for i, m := range models {
+			if e := got.Entries[i]; e.Model != m || len(e.CustomArgs) != 1 || e.CustomArgs[0] != "--"+m {
+				t.Errorf("entry %d = %q %v, want %q", i, e.Model, e.CustomArgs, m)
+			}
+		}
+	}
+	save(entry(first, "old-a", false), entry(second, "old-b", false))
+	fx.Exec(t, `UPDATE agent SET model = 'new-a', custom_args = '["--new-a"]' WHERE id = $1`, agentID)
+	fx.Exec(t, `UPDATE agent_runtime_pool_member SET model = 'new-b', custom_args = '["--new-b"]' WHERE agent_id = $1 AND runtime_id = $2`, agentID, second)
+
+	// Reordered from the old list; an entry the server does not know is new.
+	save(entry(second, "old-b", true), entry(first, "old-a", true), entry(third, "c", true))
+	want("new-b", "new-a", "c")
+	if m := mustAgent(t, agentID).Model.String; m != "new-a" {
+		t.Fatalf("agent model = %q, want the newer one", m)
+	}
+	// Settings the user did edit are saved.
+	save(entry(first, "edited", false), entry(second, "old-b", true))
+	want("edited", "new-b")
+	// The agent was moved by hand to a runtime outside the list; adding that one
+	// keeps the settings the agent has there.
+	fx.Exec(t, `UPDATE agent SET runtime_id = $2, model = 'by-hand', custom_args = '["--by-hand"]' WHERE id = $1`, agentID, third)
+	save(entry(first, "edited", true), entry(third, "", true))
+	want("edited", "by-hand")
+	if m := mustAgent(t, agentID).Model.String; m != "by-hand" {
+		t.Fatalf("agent model = %q, want the one set by hand", m)
+	}
+}
+
 func TestRuntimeOrderRefusals(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
