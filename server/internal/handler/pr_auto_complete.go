@@ -327,7 +327,8 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, ws db.Workspace
 		wait = ""
 	}
 
-	tx, err := h.TxStarter.Begin(ctx)
+	// A request that led here carries its actor; a webhook has none.
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		slog.Warn("pr auto-complete: begin failed", "err", err)
 		return
@@ -643,8 +644,14 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	// An agent links for the person its run works for. The merge may arrive
+	// much later, when that run can no longer be looked up from the link.
+	linkerID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	if linkerID == "" {
+		linkerID = actorID
+	}
 	linkedBy := pgtype.UUID{}
-	if parsed, err := util.ParseUUID(actorID); err == nil {
+	if parsed, err := util.ParseUUID(linkerID); err == nil {
 		linkedBy = parsed
 	}
 	if !found && strings.TrimSpace(req.URL) != "" {
@@ -676,7 +683,7 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows > 0 {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_linked", pr.activityDetails())
-		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
+		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)
@@ -752,7 +759,7 @@ func (h *Handler) UnlinkIssuePullRequest(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		// Removing the last unmerged PR can leave only merged ones behind.
-		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
+		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)
