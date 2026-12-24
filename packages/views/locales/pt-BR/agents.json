@@ -266,6 +266,7 @@
     "skills": "Skills",
     "environment": "Ambiente",
     "custom_args": "Argumentos personalizados",
+    "runtime_order": "Ordem dos runtimes",
     "mcp_config": "MCP",
     "composio_mcp": "Apps",
     "integrations": "Integrações",
@@ -1174,5 +1175,50 @@
     "partial_toast": "Atualizados: {{updated}}; com falha: {{failed}}. Seus dados foram mantidos para tentar de novo.",
     "unconfirmed_toast": "Não foi possível confirmar o resultado. Confira as variáveis de ambiente dos agentes antes de tentar de novo.",
     "apply_failed_toast": "Falha ao atualizar as variáveis de ambiente"
+  },
+  "runtime_order": {
+    "list_title": "Runtimes, o melhor primeiro",
+    "help_label": "Como funciona a ordem dos runtimes",
+    "help_what": "O agente roda no primeiro runtime da lista que pode receber trabalho. Se ele ficar offline ou for pausado, o agente passa para o próximo e usa as configurações salvas para ele.",
+    "help_when": "Use quando o agente precisa continuar trabalhando com uma máquina desligada. Um runtime melhor volta a ser usado depois de ficar pronto por 10 minutos.",
+    "help_running": "Uma execução em andamento nunca é movida. As que esperam vão com o agente e começam uma nova sessão lá.",
+    "help_folder": "Execuções de uma pasta de projeto em outra máquina esperam o agente voltar para essa máquina.",
+    "unknown_runtime": "um runtime removido",
+    "load_failed": "Não foi possível carregar a ordem dos runtimes.",
+    "empty": "Sem ordem. O agente fica no runtime dele, mesmo offline.",
+    "add": "Adicionar um runtime",
+    "add_limit": "A lista está cheia ({{max}} runtimes).",
+    "add_none": "Todos os runtimes já estão na lista.",
+    "save": "Salvar ordem",
+    "discard": "Descartar alterações",
+    "resume": "Retomar mudanças automáticas",
+    "saved": "Ordem dos runtimes salva",
+    "save_failed": "Não foi possível salvar a ordem dos runtimes",
+    "missing_current": "Adicione {{name}} à lista. O agente usa esse runtime agora.",
+    "clear_effect": "Salvar desativa a ordem. O agente fica em {{name}}, e as configurações dos outros runtimes são excluídas.",
+    "remove_current_locked": "Em uso agora, não pode ser removido",
+    "in_use": "Em uso",
+    "ready": "Pronto",
+    "blocked": {
+      "offline": "Offline",
+      "paused": "Pausado",
+      "removed": "Removido",
+      "no_access": "Sem acesso"
+    },
+    "blocked_unknown": "Indisponível",
+    "drag": "Mover {{name}}",
+    "remove": "Remover {{name}}",
+    "state_held": "O runtime foi trocado manualmente, então o agente fica nele.",
+    "state_on": "O agente muda sozinho quando o runtime dele não pode receber trabalho.",
+    "state_off": "As mudanças automáticas estão desativadas neste workspace. Elas são apenas registradas.",
+    "last_move": "Última mudança: de {{from}} para {{to}}.",
+    "last_move_logged": "Teria mudado de {{from}} para {{to}}.",
+    "reason": {
+      "offline": "{{from}} estava offline.",
+      "paused": "{{from}} estava pausado.",
+      "removed": "{{from}} foi removido.",
+      "no_access": "{{from}} não podia mais ser usado.",
+      "recovered": "{{to}} estava pronto de novo."
+    }
   }
 }

@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { I18nProvider } from "@multica/core/i18n/react";
+import type { RuntimeOrder, RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
+import type { Agent, AgentRuntime } from "@multica/core/types";
+import enAgents from "../../../locales/en/agents.json";
+import enCommon from "../../../locales/en/common.json";
+
+const { getOrder } = vi.hoisted(() => ({ getOrder: vi.fn() }));
+vi.mock("@multica/core/api", () => ({
+  api: { getAgentRuntimeOrder: getOrder },
+}));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+
+import { RuntimeOrderTab } from "./runtime-order-tab";
+
+const text = enAgents.runtime_order;
+const runtime = (id: string, provider = "claude") =>
+  ({ id, name: `Claude (${id})`, provider, daemon_id: `d-${id}`, device_info: id, runtime_mode: "local", status: "online", owner_id: "u-1" }) as AgentRuntime;
+const entry = (id: string, over: Partial<RuntimeOrderEntry> = {}): RuntimeOrderEntry => ({
+  runtime_id: id, model: "", thinking_level: "", service_tier: "", custom_args: [], blocked: "", since: "2026-01-01T00:00:00Z", ...over,
+});
+const order = (over: Partial<RuntimeOrder> = {}): RuntimeOrder => ({ enabled: true, held: false, entries: [], last_move: null, ...over });
+const agent = { id: "a-1", runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"] } as Agent;
+
+async function renderTab(data: RuntimeOrder) {
+  getOrder.mockResolvedValue(data);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
+        <RuntimeOrderTab
+          agent={agent}
+          runtimes={[runtime("rt-1"), runtime("rt-2"), runtime("rt-3"), runtime("cloud", "qoder_cloud")]}
+          currentUserId="u-1"
+        />
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  await screen.findByText(text.list_title);
+}
+
+describe("RuntimeOrderTab", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("shows the state of each entry, also one this version does not know", async () => {
+    await renderTab(order({ entries: [entry("rt-1"), entry("rt-2", { blocked: "paused" }), entry("rt-3", { blocked: "out_of_quota" })] }));
+    expect(screen.getByText(text.in_use)).toBeInTheDocument();
+    expect(screen.getByText(text.ready)).toBeInTheDocument();
+    expect(screen.getByText(text.blocked.paused)).toBeInTheDocument();
+    expect(screen.getByText(text.blocked_unknown)).toBeInTheDocument();
+  });
+
+  it.each([
+    [true, "Last move: from"],
+    [false, "Would have moved from"],
+  ])("says why the agent moved (applied: %s)", async (applied, start) => {
+    await renderTab(order({
+      enabled: applied,
+      entries: [entry("rt-1"), entry("rt-2")],
+      last_move: { from_runtime_id: "rt-2", to_runtime_id: "rt-1", reason: "offline", applied, created_at: "2026-01-01T00:00:00Z" },
+    }));
+    const note = within(screen.getByRole("note"));
+    expect(note.getByText(applied ? text.state_on : text.state_off)).toBeInTheDocument();
+    expect(note.getByText(new RegExp(start))).toHaveTextContent(/was offline\./);
+  });
+
+  it("does not show an empty list when loading fails", async () => {
+    getOrder.mockRejectedValue(new Error("nope"));
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
+          <RuntimeOrderTab agent={agent} runtimes={[]} currentUserId="u-1" />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(text.load_failed)).toBeInTheDocument();
+    expect(screen.queryByText(text.empty)).toBeNull();
+  });
+
+  it("opens the help by click", async () => {
+    await renderTab(order());
+    fireEvent.click(screen.getByRole("button", { name: text.help_label }));
+    expect(await screen.findByText(text.help_running)).toBeInTheDocument();
+  });
+});

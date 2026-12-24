@@ -29,6 +29,7 @@ import { CustomArgsTab } from "./tabs/custom-args-tab";
 import { McpConfigTab } from "./tabs/mcp-config-tab";
 import { AgentAppsTab } from "./tabs/agent-apps-tab";
 import { QoderAgentTab } from "./tabs/qoder-agent-tab";
+import { RuntimeOrderTab } from "./tabs/runtime-order-tab";
 import { RuntimeConfigTab } from "./tabs/runtime-config-tab";
 import { AgentLifecycleSection } from "./agent-lifecycle-section";
 import { AgentDetailInspector } from "./agent-detail-inspector";
@@ -40,6 +41,7 @@ export type AdvancedSection =
   | "access"
   | "env"
   | "custom_args"
+  | "runtime_order"
   | "runtime_config"
   | "skills"
   | "mcp_config"
@@ -50,6 +52,7 @@ type SectionLabelKey =
   | "access"
   | "environment"
   | "custom_args"
+  | "runtime_order"
   | "runtime_config"
   | "qoder_agent"
   | "skills"
@@ -63,6 +66,7 @@ const SETTINGS_SECTIONS: SectionDef[] = [
   { id: "access", labelKey: "access" },
   { id: "env", labelKey: "environment" },
   { id: "custom_args", labelKey: "custom_args" },
+  { id: "runtime_order", labelKey: "runtime_order" },
   { id: "runtime_config", labelKey: "runtime_config" },
 ];
 
@@ -123,18 +127,21 @@ export function AgentAdvancedSettings({
     undefined,
   );
 
+  const archived = !!agent.archived_at;
   const qoderRuntime = runtime?.provider === "qoder_cloud";
 
   const settingsSections = useMemo(
     () =>
       SETTINGS_SECTIONS.filter((item) => {
-        if (qoderRuntime) return item.id !== "env" && item.id !== "custom_args";
+        if (qoderRuntime) return item.id !== "env" && item.id !== "custom_args" && item.id !== "runtime_order";
         // Env is the only section backed by a secret-bearing endpoint.
         // GET/PUT /api/agents/{id}/env admits the agent owner or a workspace
         // owner/admin (MUL-5438) — the same rule `canEdit` encodes — so
         // showing it to anyone else guarantees a 403 on "Reveal & edit".
         // The server stays the boundary; this only removes a dead entry point.
         if (item.id === "env") return canEdit;
+        // Its endpoint admits the same people, and an archived agent never runs.
+        if (item.id === "runtime_order") return canEdit && !archived;
         if (item.id === "runtime_config") return runtime?.provider === "openclaw";
         return true;
       }).map((item) =>
@@ -142,7 +149,7 @@ export function AgentAdvancedSettings({
           ? { ...item, labelKey: "qoder_agent" as const }
           : item,
       ),
-    [canEdit, qoderRuntime, runtime?.provider],
+    [archived, canEdit, qoderRuntime, runtime?.provider],
   );
 
   const capabilitySections = useMemo(() => {
@@ -302,6 +309,14 @@ export function AgentAdvancedSettings({
                       runtimeDevice={runtime ?? undefined}
                       onSave={save}
                       onDirtyChange={setDirty}
+                    />
+                  )}
+                  {active.id === "runtime_order" && (
+                    <RuntimeOrderTab
+                      key={agent.id}
+                      agent={agent}
+                      runtimes={runtimes}
+                      currentUserId={currentUserId}
                     />
                   )}
                   {active.id === "runtime_config" &&

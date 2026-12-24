@@ -364,6 +364,7 @@ import type {
   CreateCommentSubIssueRequest,
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
+import { RuntimeOrderSchema, type RuntimeOrder } from "../agents/runtime-order-schema";
 import type {
   CreateFeedbackResponse,
   FeedbackContext,
@@ -7456,6 +7457,18 @@ export class ApiClient {
   async listAppActivity(toolkitSlug: string, scope: AppAccountScope): Promise<{ calls: AppToolCall[] }> {
     const raw = await this.fetch<unknown>(`/api/apps/activity?toolkit_slug=${encodeURIComponent(toolkitSlug)}&scope=${scope}`);
     return parseWithFallback(raw, AppActivityResponseSchema, { calls: [] }, { endpoint: "GET /api/apps/activity" });
+  }
+
+  async getAgentRuntimeOrder(agentId: string): Promise<RuntimeOrder> {
+    return this.parseRuntimeOrder(await this.fetch<unknown>(`/api/agents/${agentId}/runtime-order`), "GET");
+  }
+
+  // An unreadable body is an error, not an empty list: that would look like an
+  // agent without an order.
+  private parseRuntimeOrder(raw: unknown, method: string): RuntimeOrder {
+    const order = parseWithFallback(raw, RuntimeOrderSchema, null, { endpoint: `${method} /api/agents/:id/runtime-order` });
+    if (!order) throw new Error("unreadable runtime order");
+    return order;
   }
 
   async listAgentApps(agentId: string): Promise<{ apps: AgentApp[] }> {

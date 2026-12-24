@@ -266,6 +266,7 @@
     "skills": "Skills",
     "environment": "Environnement",
     "custom_args": "Arguments personnalisés",
+    "runtime_order": "Ordre des runtimes",
     "mcp_config": "MCP",
     "composio_mcp": "Apps",
     "integrations": "Intégrations",
@@ -1174,5 +1175,50 @@
     "partial_toast": "Mis à jour : {{updated}} ; en échec : {{failed}}. Votre saisie est conservée pour réessayer.",
     "unconfirmed_toast": "Impossible de confirmer le résultat. Vérifiez les variables d'environnement des agents avant de réessayer.",
     "apply_failed_toast": "Échec de la mise à jour des variables d'environnement"
+  },
+  "runtime_order": {
+    "list_title": "Runtimes, le meilleur en premier",
+    "help_label": "Comment fonctionne l'ordre des runtimes",
+    "help_what": "L'agent s'exécute sur le premier runtime de la liste qui peut prendre du travail. Si celui-ci est hors ligne ou en pause, l'agent passe au suivant et utilise les réglages enregistrés pour lui.",
+    "help_when": "Utilisez-le quand l'agent doit continuer à travailler alors qu'une machine est éteinte. Un meilleur runtime est réutilisé après 10 minutes de disponibilité.",
+    "help_running": "Une exécution en cours n'est jamais déplacée. Celles en attente suivent l'agent et y démarrent une nouvelle session.",
+    "help_folder": "Les exécutions liées à un dossier de projet sur une autre machine attendent le retour de l'agent sur cette machine.",
+    "unknown_runtime": "un runtime supprimé",
+    "load_failed": "Impossible de charger l'ordre des runtimes.",
+    "empty": "Aucun ordre. L'agent reste sur son runtime, même hors ligne.",
+    "add": "Ajouter un runtime",
+    "add_limit": "La liste est pleine ({{max}} runtimes).",
+    "add_none": "Tous les runtimes sont déjà dans la liste.",
+    "save": "Enregistrer l'ordre",
+    "discard": "Annuler les modifications",
+    "resume": "Reprendre les changements automatiques",
+    "saved": "Ordre des runtimes enregistré",
+    "save_failed": "Impossible d'enregistrer l'ordre des runtimes",
+    "missing_current": "Ajoutez {{name}} à la liste. L'agent l'utilise en ce moment.",
+    "clear_effect": "L'enregistrement désactive l'ordre. L'agent reste sur {{name}} et les réglages des autres runtimes sont supprimés.",
+    "remove_current_locked": "Utilisé en ce moment, impossible de le retirer",
+    "in_use": "Utilisé",
+    "ready": "Prêt",
+    "blocked": {
+      "offline": "Hors ligne",
+      "paused": "En pause",
+      "removed": "Supprimé",
+      "no_access": "Pas d'accès"
+    },
+    "blocked_unknown": "Indisponible",
+    "drag": "Déplacer {{name}}",
+    "remove": "Retirer {{name}}",
+    "state_held": "Le runtime a été changé à la main, l'agent y reste donc.",
+    "state_on": "L'agent change de lui-même quand son runtime ne peut pas prendre de travail.",
+    "state_off": "Les changements automatiques sont désactivés dans cet espace de travail. Ils sont seulement consignés.",
+    "last_move": "Dernier changement : de {{from}} à {{to}}.",
+    "last_move_logged": "Serait passé de {{from}} à {{to}}.",
+    "reason": {
+      "offline": "{{from}} était hors ligne.",
+      "paused": "{{from}} était en pause.",
+      "removed": "{{from}} a été supprimé.",
+      "no_access": "{{from}} n'était plus utilisable.",
+      "recovered": "{{to}} était de nouveau prêt."
+    }
   }
 }
