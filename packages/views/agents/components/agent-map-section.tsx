@@ -80,7 +80,7 @@ export function AgentMapSection({
     <ObjectSection title={t(($) => $.agent_map.title)}>
       <div className="@container">
         <div className="grid gap-y-2 @2xl:grid-cols-[minmax(0,1fr)_3rem_11rem_3rem_minmax(0,1fr)] @2xl:items-center">
-          <div className="mb-2 min-w-0 rounded-lg border border-foreground bg-card px-3 py-2.5 @2xl:col-start-3 @2xl:row-start-2 @2xl:mb-0">
+          <div className="mb-2 min-w-0 rounded-lg border border-foreground bg-card px-3 py-2 @2xl:col-start-3 @2xl:row-start-2 @2xl:mb-0">
             <p className="flex min-w-0 items-center gap-2 text-body font-medium">
               <span className={cn("size-2 shrink-0 rounded-full", availabilityConfig[availability].dotClass)} aria-hidden="true" />
               {t(($) => $.availability[availability])}
