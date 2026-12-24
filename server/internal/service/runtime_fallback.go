@@ -273,8 +273,9 @@ func runtimeMoveAttrs(m db.InsertRuntimeMoveParams) []any {
 // the settings of the entry it is on. It takes the locks of a runtime switch,
 // so a sweep cannot move the agent in between; ErrSwitchFenced means one did
 // before. entries are already validated and authorized; keep lists their
-// runtimes.
-func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entries []db.UpsertRuntimeOrderEntryParams, keep []pgtype.UUID) (db.Agent, error) {
+// runtimes. With keepCurrent the agent's own settings win over those of the
+// entry it is on, also when they changed after entries were built.
+func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entries []db.UpsertRuntimeOrderEntryParams, keep []pgtype.UUID, keepCurrent bool) (db.Agent, error) {
 	updated := agent
 	err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		change, err := PrepareRuntimeSwitch(ctx, qtx, agent.WorkspaceID, agent.ID, agent.RuntimeID, func(db.AgentRuntime) error { return nil })
@@ -290,6 +291,11 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 		for _, entry := range entries {
 			if err := qtx.UpsertRuntimeOrderEntry(ctx, entry); err != nil {
 				return fmt.Errorf("save entry: %w", err)
+			}
+		}
+		if keepCurrent {
+			if err := qtx.SaveAgentSettingsToFallbackEntry(ctx, agent.ID); err != nil {
+				return fmt.Errorf("keep the agent's settings: %w", err)
 			}
 		}
 		if len(entries) > 0 {

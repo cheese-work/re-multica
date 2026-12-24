@@ -28,28 +28,30 @@ export const newRuntimeOrderEntry = (
   custom_args: [],
   blocked: "",
   since: "",
+  keep_settings: false,
   ...settings,
+});
+
+export const agentRuntimeSettings = (agent: Agent) => ({
+  model: agent.model ?? "",
+  thinking_level: agent.thinking_level ?? "",
+  service_tier: agent.service_tier ?? "",
+  custom_args: agent.custom_args ?? [],
 });
 
 /** A list has to contain the runtime in use, so an empty one starts with it. */
 export const startedRuntimeOrder = (agent: Agent, entries: RuntimeOrderEntry[]): RuntimeOrderEntry[] =>
   entries.length > 0
     ? entries
-    : [
-        newRuntimeOrderEntry(agent.runtime_id, {
-          model: agent.model ?? "",
-          thinking_level: agent.thinking_level ?? "",
-          service_tier: agent.service_tier ?? "",
-          custom_args: agent.custom_args ?? [],
-        }),
-      ];
+    : [newRuntimeOrderEntry(agent.runtime_id, { ...agentRuntimeSettings(agent), keep_settings: true })];
 
 /** Replaces the whole list; an empty one turns the fallback off. */
 export function useSaveRuntimeOrder(agentId: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: (entries: RuntimeOrderEntry[]) => api.updateAgentRuntimeOrder(agentId, entries),
+    mutationFn: (entries: RuntimeOrderEntry[]) =>
+      api.updateAgentRuntimeOrder(agentId, entries.map((entry) => ({ keep_settings: true, ...entry }))),
     onSuccess: (order) => qc.setQueryData(runtimeOrderKey(wsId, agentId), order),
     onSettled: () =>
       Promise.all([
