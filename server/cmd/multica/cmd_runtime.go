@@ -76,7 +76,8 @@ var runtimeDaemonConcurrencyCmd = &cobra.Command{
 	Short: "Change the max concurrent tasks of a runtime's daemon without a restart",
 	Long: "Ask the daemon behind a runtime to resize its machine-wide task slots (1-100) and save the\n" +
 		"value. It applies to every runtime on that machine. Running tasks are never stopped.\n\n" +
-		"Only a human runtime owner or workspace admin can do this, and the daemon must be online.",
+		"Only the runtime owner, signed in as a person, can do this (workspace admins cannot),\n" +
+		"and the daemon must be online.",
 	Args: exactArgs(2),
 	RunE: runRuntimeDaemonConcurrency,
 }

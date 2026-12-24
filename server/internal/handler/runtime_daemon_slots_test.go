@@ -203,8 +203,16 @@ func TestRuntimeDaemonSlots(t *testing.T) {
 				t.Fatalf("overrode a local change with %d", got)
 			}
 
-			promoteRuntimeTestMemberToAdmin(t, other)
-			patch(other, "", set(30), http.StatusOK)
+			// The limit is the machine's, across every workspace its daemon serves,
+			// so no workspace role lets anyone but its owner change it.
+			for _, role := range []string{"admin", "owner"} {
+				setRuntimeTestMemberRole(t, other, role)
+				patch(other, "", set(30), http.StatusForbidden)
+				if got := beat(24); got != 0 {
+					t.Fatalf("a workspace %s queued a change to %d", role, got)
+				}
+			}
+			patch(other, "", map[string]any{"custom_name": "renamed by a workspace owner"}, http.StatusOK)
 
 			// Two live daemons under one identity: neither can be targeted.
 			do(h.DaemonHeartbeat, owner, http.MethodPost, "", map[string]any{"runtime_id": id}, 200)
