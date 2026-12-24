@@ -5883,7 +5883,16 @@ SELECT (
     EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = $1
             AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))
     OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.issue_id = $1 AND w.workspace_id = $2
-               AND w.enabled AND w.system_rule IS NULL)
+               AND w.enabled AND w.paused_reason IS NULL
+               AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
+                   SELECT 1 FROM issue c
+                   WHERE c.workspace_id = w.workspace_id AND c.parent_issue_id = w.issue_id
+                     AND c.status NOT IN ('done', 'cancelled')
+                     AND NOT EXISTS (
+                         SELECT 1 FROM issue_status s
+                         WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
+                     )
+               ))))
     OR EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = $1 AND c.workspace_id = $2
                AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
     OR issue_has_open_blockers($2::uuid, $1::uuid)
@@ -5896,8 +5905,10 @@ type HasPendingResumeForIssueParams struct {
 }
 
 // Reports whether something will still resume the issue on its own: an
-// unfinished run (deferred included), a registered wakeup, an unanswered
-// question, or an open blocker.
+// unfinished run (deferred included), a wakeup that can still fire, an
+// unanswered question, or an open blocker. ListStrandedWaitIssues applies the
+// same wakeup rule: a system rule counts while it has a next fire time, and
+// child_done also counts while a child is still open.
 func (q *Queries) HasPendingResumeForIssue(ctx context.Context, arg HasPendingResumeForIssueParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasPendingResumeForIssue, arg.IssueID, arg.WorkspaceID)
 	var pending bool
