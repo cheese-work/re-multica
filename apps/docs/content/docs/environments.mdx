@@ -33,6 +33,8 @@ These are left out:
 - servers that already belong to a declared environment, which are listed once, under that environment;
 - servers from runs that are not on an issue, such as chat sessions.
 
+A detected server gets a link only when its port answers HTTP or HTTPS, with any status. Databases and other services are listed without one and are never bridged to your tailnet. A server that is still starting gets its link on a later scan.
+
 A desktop app (for example an Electron app) is listed once as an app instead of as a list of ports. It has no URL; from Multica Desktop on the same machine, **Switch to window** brings it forward. Its remote-debugging ports are not offered as links.
 
 A detected server is stopped when its run ends, together with every other process the run started (see [Processes a run starts](/daemon-runtimes#run-processes)). Until then, members can stop it from the sidebar, but the daemon does not know how it was started, so it has no log and cannot be restarted. To get those, and to keep it running after the run, declare it.
