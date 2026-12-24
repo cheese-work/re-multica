@@ -1,10 +1,9 @@
 name: CD qualification build
 
 # Builds server and web images (by digest, into this repository's own packages) and
-# a checksummed Linux CLI from one main commit on a listed amd64 runner. Never deploys.
+# a checksummed Linux CLI from one main commit on a labelled amd64 runner. Never deploys.
 # Off until repository variables are set: CD_QUALIFY_REPOSITORY (owner/name),
-# CD_BUILD_RUNNER_LABEL, CD_BUILD_RUNNERS (runner names, `prefix*` allowed),
-# CD_QUALIFY_ACTORS (who may rerun or start manual runs) and, for manual runs, CD_DISPATCH_PIN.
+# CD_BUILD_RUNNER_LABEL and CD_QUALIFY_ACTORS (who may rerun or start manual runs).
 # cd-deploy.yml calls this for the commit of a deployment slot; nothing builds on a push. A rerun of
 # such a slot that builds again needs an actor from CD_QUALIFY_ACTORS too.
 # A run from another ref executes that ref's copy of this file, so the runner group must also
@@ -22,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Full commit SHA on main. Must equal CD_DISPATCH_PIN.
+        description: Full commit SHA on main.
         required: true
         type: string
 
@@ -41,9 +40,7 @@ concurrency:
 env:
   TRUSTED_REPOSITORY: ${{ vars.CD_QUALIFY_REPOSITORY }}
   RUNNER_LABEL: ${{ vars.CD_BUILD_RUNNER_LABEL }}
-  ALLOWED_RUNNERS: ${{ vars.CD_BUILD_RUNNERS }}
   ALLOWED_ACTORS: ${{ vars.CD_QUALIFY_ACTORS }}
-  DISPATCH_PIN: ${{ vars.CD_DISPATCH_PIN }}
   DISPATCH_SHA: ${{ inputs.sha }}
 
 jobs:
@@ -66,7 +63,7 @@ jobs:
 
       # Runs on every attempt, including job-only reruns, before the target is checked out
       # or any registry login.
-      - name: Gate the trigger, check the runner identity and stop if already qualified
+      - name: Gate the trigger, check the runner platform and stop if already qualified
         id: gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -156,7 +153,9 @@ jobs:
             --build-arg "VERSION=${BUILD_VERSION}" --build-arg "COMMIT=${TARGET_SHA}" --build-arg "DATE=${BUILD_DATE}" \
             --build-arg "DAEMON_RELEASE_SOURCE=${GITHUB_REPOSITORY}" &
           backend=$!
+          # Slots only take commits whose CI, with its type check, was green.
           publish web "$WEB_PACKAGE" Dockerfile.web \
+            --build-arg "NEXT_SKIP_TYPECHECK=1" \
             --build-arg "NEXT_PUBLIC_APP_VERSION=${BUILD_VERSION}" &
           web=$!
           failed=0

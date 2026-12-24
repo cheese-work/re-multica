@@ -218,3 +218,81 @@ func TestToolSpoolHookReportsExitStatus(t *testing.T) {
 		}
 	}
 }
+
+// agy hands its hooks the text of a result and takes a replacement text back.
+// It expects a JSON object even when nothing changes.
+func TestToolSpoolHookAnswersAntigravity(t *testing.T) {
+	const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	t.Setenv(tooloutput.DirEnv, filepath.Join(t.TempDir(), "tool-output"))
+	payload := func(fields map[string]any) string {
+		fields["conversationId"], fields["stepIdx"], fields["hookEventName"] = "c1", 3, "PostToolUse"
+		fields["toolCall"] = map[string]any{"id": "t1", "name": "run_command", "args": map[string]any{"CommandLine": "make"}}
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	long := token + " " + strings.Repeat("x", 20000) + "THE END"
+	for name, tc := range map[string]struct {
+		fields map[string]any
+		status string
+	}{
+		"finished": {map[string]any{"result": long, "error": ""}, "Status: exit code unknown."},
+		"failed":   {map[string]any{"result": long, "error": "exit status 2"}, "Status: error."},
+	} {
+		out := runToolSpoolHook(t, payload(tc.fields))
+		var reply map[string]string
+		if err := json.Unmarshal([]byte(out), &reply); err != nil || len(reply) != 1 {
+			t.Fatalf("%s: hook answered %.300q, %v", name, out, err)
+		}
+		text := reply["overwriteResult"]
+		if len(text) > 3600 || strings.Contains(text, token) || !strings.Contains(text, tc.status) || !strings.HasSuffix(text, "THE END") {
+			t.Errorf("%s: overwriteResult = %.300q", name, text)
+		}
+	}
+	// A short result, and a CLI that sends no result, are left alone.
+	for _, fields := range []map[string]any{{"result": "short"}, {}} {
+		if out := runToolSpoolHook(t, payload(fields)); strings.TrimSpace(out) != "{}" {
+			t.Errorf("hook answered %q for %v", out, fields)
+		}
+	}
+	t.Setenv(tooloutput.DirEnv, "")
+	if out := runToolSpoolHook(t, payload(map[string]any{"result": long})); out != "" {
+		t.Errorf("hook answered %q outside a task", out)
+	}
+}
+
+func TestToolOutputReadGrepFlags(t *testing.T) {
+	t.Setenv(tooloutput.DirEnv, filepath.Join(t.TempDir(), "tool-output"))
+	stdin, err := json.Marshal(map[string]any{"tool_name": "Bash", "tool_response": map[string]any{
+		"stdout": strings.Repeat("filler line\n", 1000) + "FAIL: a.b\n" + strings.Repeat("filler line\n", 1000),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(runToolSpoolHook(t, string(stdin)), "tool-output read ")
+	handle, _, _ := strings.Cut(rest, " ")
+	for name, tc := range map[string]struct {
+		flags map[string]string
+		want  string
+	}{
+		"literal": {map[string]string{"grep": "a.b", "context": "1"}, "[1 of 2001 lines match]\n1000-filler line\n1001:FAIL: a.b\n1002-filler line\n"},
+		"regex":   {map[string]string{"grep": "^FAIL", "regex": "true", "context": "0"}, "[1 of 2001 lines match]\n1001:FAIL: a.b\n"},
+	} {
+		for flag, value := range tc.flags {
+			if err := toolOutputReadCmd.Flags().Set(flag, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := runToolOutputRead(t, handle)
+		for flag := range tc.flags {
+			f := toolOutputReadCmd.Flags().Lookup(flag)
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
+}
