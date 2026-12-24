@@ -115,7 +115,7 @@ func TestConfigureGHGuardOptOut(t *testing.T) {
 	t.Setenv(prTitleStrategyEnv, "required")
 	env := map[string]string{"MULTICA_CLI_PATH": "/opt/multica/multica", "PATH": "/opt/multica"}
 	dir := filepath.Join(t.TempDir(), "gh-guard")
-	if err := configureGHGuard(env, dir); err != nil {
+	if err := configureGHGuard(env, dir, ""); err != nil {
 		t.Fatal(err)
 	}
 	if env["PATH"] != "/opt/multica" || env[ghGuardDirEnv] != "" || env[ghGuardTitlesEnv] != "" {
@@ -144,7 +144,7 @@ func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
 		t.Setenv(prTitleStrategyEnv, tc.titles)
 		env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": inherited}
 		dir := filepath.Join(root, "gh-guard"+tc.titles)
-		if err := configureGHGuard(env, dir); err != nil {
+		if err := configureGHGuard(env, dir, ""); err != nil {
 			t.Fatal(err)
 		}
 		if env[ghGuardDirEnv] != dir || env["PATH"] != dir+string(os.PathListSeparator)+inherited || env[ghGuardTitlesEnv] != tc.want {
@@ -161,6 +161,25 @@ func TestConfigureGHGuardRoutesGHThroughTheCLIByDefault(t *testing.T) {
 	}
 }
 
+// The guard refuses PRs into an upstream by its -fork sibling among the
+// task's workspace repos and project github_repo resources.
+func TestConfigureGHGuardPassesTaskReposToTheGuard(t *testing.T) {
+	t.Setenv(ghGuardEnv, "")
+	repos := []RepoData{{URL: "https://github.com/acme/app-fork"}, {URL: ""}}
+	resources := []ProjectResourceData{
+		{ResourceType: "github_repo", ResourceRef: []byte(`{"url":"https://github.com/acme/tool"}`)},
+		{ResourceType: "doc", ResourceRef: []byte(`{"url":"https://example.com/x"}`)},
+		{ResourceType: "github_repo", ResourceRef: []byte(`not json`)},
+	}
+	env := map[string]string{"MULTICA_CLI_PATH": "/opt/multica/multica", "PATH": "/usr/bin"}
+	if err := configureGHGuard(env, filepath.Join(t.TempDir(), "gh-guard"), ghGuardRepos(repos, resources)); err != nil {
+		t.Fatal(err)
+	}
+	if want := "https://github.com/acme/app-fork\nhttps://github.com/acme/tool"; env[ghGuardReposEnv] != want {
+		t.Fatalf("%s = %q, want %q", ghGuardReposEnv, env[ghGuardReposEnv], want)
+	}
+}
+
 // RC-330: the guard directory also routes sleep and watch through the CLI, so
 // every runtime's shell meets the wait guard before a poll starts.
 func TestConfigureGHGuardRoutesWaitsThroughTheCLI(t *testing.T) {
@@ -172,7 +191,7 @@ func TestConfigureGHGuardRoutesWaitsThroughTheCLI(t *testing.T) {
 	cliPath := filepath.Join(root, "multica")
 	writeTestExecutable(t, cliPath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"))
 	env := map[string]string{"MULTICA_CLI_PATH": cliPath, "PATH": "/usr/bin" + string(os.PathListSeparator) + "/bin"}
-	if err := configureGHGuard(env, filepath.Join(root, "gh-guard")); err != nil {
+	if err := configureGHGuard(env, filepath.Join(root, "gh-guard"), ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ command, want string }{

@@ -1342,6 +1342,7 @@ jobs:
             '^(TestHermesGatewayWindowsCleanupOwnsDescendants|TestHermesGatewayReservation)$'
             '^TestWindowsRunCollect'
             '^TestPiSessionFileLock'
+            '^TestSweepRunTempKeepsEverythingOnWindows$'
           ) -join '|'
           go test ./pkg/agent -v -run $run -count=1 -timeout=15m
 

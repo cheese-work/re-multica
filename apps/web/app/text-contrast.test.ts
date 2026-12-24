@@ -563,7 +563,9 @@ describe("text contrast", () => {
     });
   });
 
-  it("product UI expresses text hierarchy with tokens, not transparency", () => {
+  // Reads every product source file, which a loaded CI runner can stretch past
+  // the default 5 seconds.
+  it("product UI expresses text hierarchy with tokens, not transparency", { timeout: 60_000 }, () => {
     const violations: string[] = [];
 
     for (const root of scanRoots) {

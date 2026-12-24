@@ -19,16 +19,50 @@ var updateCmd = &cobra.Command{
 	RunE:  runUpdate,
 }
 
+// daemonUpdateCmd is the same update under the name operators look for. A
+// running daemon picks the new binary up once it is idle.
+var daemonUpdateCmd = &cobra.Command{Use: "update", Short: updateCmd.Short, Args: cobra.NoArgs, RunE: runUpdate}
+
 func init() {
-	updateCmd.Flags().DurationVar(&updateDownloadTimeout, "download-timeout", cli.DefaultUpdateDownloadTimeout, "Maximum time to wait for the release archive download")
+	for _, c := range []*cobra.Command{updateCmd, daemonUpdateCmd} {
+		c.Flags().DurationVar(&updateDownloadTimeout, "download-timeout", cli.DefaultUpdateDownloadTimeout, "Maximum time to wait for the release archive download")
+	}
+	daemonCmd.AddCommand(daemonUpdateCmd)
 }
 
-func runUpdate(_ *cobra.Command, _ []string) error {
+// updateFromServer installs the build the server's release mirror pins,
+// verifying its SHA-256. It never falls back to a public release.
+func updateFromServer(cmd *cobra.Command) error {
+	serverURL, token := tryResolveServerURL(cmd), resolveToken(cmd)
+	m, err := cli.FetchMirrorManifest(cmd.Context(), serverURL, token)
+	if err != nil {
+		return fmt.Errorf("update from this server failed (public releases are not used): %w", err)
+	}
+	if m.Version == strings.TrimPrefix(version, "v") || cli.IsNewerMirrorVersion(version, m.Version) {
+		fmt.Fprintf(os.Stderr, "Already up to date (%s has %s).\n", serverURL, m.Version)
+		return nil
+	}
+	fmt.Fprintf(os.Stderr, "Downloading %s from %s...\n", m.Version, serverURL)
+	output, err := cli.UpdateViaMirror(cmd.Context(), serverURL, token, m.Version, updateDownloadTimeout)
+	if err != nil {
+		return fmt.Errorf("update failed: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "%s\nUpdate complete.\n", output)
+	return nil
+}
+
+func runUpdate(cmd *cobra.Command, _ []string) error {
 	if updateDownloadTimeout <= 0 {
 		return fmt.Errorf("download timeout must be greater than zero")
 	}
 
 	fmt.Fprintf(os.Stderr, "Current version: %s (commit: %s, built: %s)\n", version, commit, date)
+
+	// A fork build (stamped version) updates from its own server only: a public
+	// release would replace it with upstream.
+	if cli.IsMirrorVersion(version) || strings.EqualFold(strings.TrimSpace(os.Getenv("MULTICA_DAEMON_UPDATE_SOURCE")), "server") {
+		return updateFromServer(cmd)
+	}
 
 	// Check the configured release source.
 	latest, err := cli.FetchLatestRelease()
