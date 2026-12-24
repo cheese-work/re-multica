@@ -253,6 +253,12 @@ func newFakeBackend(t *testing.T, calls *[]recordedCall) http.Handler {
 			{"id": "ag-1", "name": "Coder", "status": "idle", "custom_env": map[string]string{"SECRET": "should-not-leak"}},
 		})
 	})
+	r.Get("/api/agents/{id}/tasks", func(w http.ResponseWriter, req *http.Request) {
+		record(req)
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{"id": "run-1", "agent_id": "ag-1", "status": "completed", "error": "should-not-leak"},
+		})
+	})
 	r.Get("/api/squads", func(w http.ResponseWriter, req *http.Request) {
 		record(req)
 		writeJSON(w, http.StatusOK, []map[string]any{
@@ -393,7 +399,7 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 		Scopes: []string{auth.PATScopeMCPRead},
 	}
 
-	// tools/list must expose only the 9 read tools.
+	// tools/list must expose only the 10 read tools.
 	rec := postMCP(t, svc, "/mcp", readOnlyPAT, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
@@ -409,8 +415,8 @@ func TestReadOnlyScopeHidesAndDeniesWriteTools(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
-	if len(listResp.Result.Tools) != 9 {
-		t.Fatalf("read-only tools count = %d, want 9", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 10 {
+		t.Fatalf("read-only tools count = %d, want 10", len(listResp.Result.Tools))
 	}
 	for _, tool := range listResp.Result.Tools {
 		if spec, _ := lookupTool(tool.Name); spec.write {
@@ -612,7 +618,7 @@ func TestCreateIssueDates(t *testing.T) {
 	}
 }
 
-func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
+func TestAll15ToolsHappyPathAndActorStamp(t *testing.T) {
 	var calls []recordedCall
 	svc := New(Config{Backend: newFakeBackend(t, &calls), AppURL: "https://multica.ai"})
 	rwPAT := middleware.PATAuth{
@@ -621,7 +627,7 @@ func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 		Scopes:      []string{auth.PATScopeMCPRead, auth.PATScopeMCPWrite},
 	}
 
-	// 1. tools/list returns all 14 tools
+	// 1. tools/list returns all 15 tools
 	rec := postMCP(t, svc, "/w/acme/mcp", rwPAT, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	var listResp struct {
 		Result struct {
@@ -629,8 +635,8 @@ func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 		} `json:"result"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
-	if len(listResp.Result.Tools) != 14 {
-		t.Fatalf("tools/list count = %d, want 14", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 15 {
+		t.Fatalf("tools/list count = %d, want 15", len(listResp.Result.Tools))
 	}
 
 	callTool := func(name string, args map[string]any) map[string]any {
@@ -708,6 +714,12 @@ func TestAll14ToolsHappyPathAndActorStamp(t *testing.T) {
 	}
 	if _, leaked := member0["project_ids"]; leaked {
 		t.Fatalf("list_members leaked project_ids")
+	}
+
+	// 8c. list_runs
+	run0 := callTool(toolListRuns, map[string]any{"agent_id": "ag-1"})["runs"].([]any)[0].(map[string]any)
+	if run0["id"] != "run-1" || run0["error"] != nil {
+		t.Fatalf("list_runs run0 = %v", run0)
 	}
 
 	// 9. create_issue
