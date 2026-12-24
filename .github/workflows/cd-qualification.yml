@@ -24,6 +24,8 @@ permissions:
   actions: read
   contents: read
   packages: write
+  # Read the merged PRs' Changelog lines for the web image's /changelog page.
+  pull-requests: read
 
 # Only a first-attempt main push shares the main group and cancels the older main build. Reruns and
 # manual runs are grouped apart: concurrency applies before the gate, so a refused one must not evict it.
@@ -106,6 +108,15 @@ jobs:
             docker buildx create --name "$BUILDER" --driver docker-container --bootstrap >/dev/null
           fi
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      # The web image lists the fork's own changes on /changelog from this file. Without it the
+      # page says they are unavailable; the script warns instead of stopping the build.
+      - name: Write the fork changelog entries into the web build context
+        timeout-minutes: 4
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
 
       - name: Build or reuse immutable server and web images
         run: |
