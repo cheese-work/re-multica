@@ -251,7 +251,10 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 				if !turn.understood {
 					unreadableAssistantCount++
 				}
-				lastAssistantText = turn.resolveFallback(lastAssistantText)
+				// Only the main thread's own text may stand in for the answer.
+				if msg.ParentToolUseID == "" {
+					lastAssistantText = turn.resolveFallback(lastAssistantText)
+				}
 			case "user":
 				sawStartedEvent = true
 				b.handleUser(msg, msgCh)

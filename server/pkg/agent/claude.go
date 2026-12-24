@@ -665,7 +665,11 @@ func (t *claudeTurn) handleMessage(msg claudeSDKMessage) {
 		if !turn.understood {
 			t.unreadableAssistantCount++
 		}
-		t.lastAssistantText = turn.resolveFallback(t.lastAssistantText)
+		// A subagent reports to the main thread; only the main thread's own
+		// text may stand in for the run's answer.
+		if msg.ParentToolUseID == "" {
+			t.lastAssistantText = turn.resolveFallback(t.lastAssistantText)
+		}
 		t.mu.Unlock()
 	case "user":
 		t.coalescer.flushAll()
