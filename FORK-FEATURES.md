@@ -67,6 +67,8 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S31 | Set up a working workspace from an existing one with one command | planned | public | — |
+| S38 | Remove temp folders of killed daemons and list shared tool caches in the gc dry run | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -279,18 +281,21 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
-<!-- PLACEHOLDER: replace S?? with the assigned number, move the row to the ledger table and uncomment the section.
+### S31 · Set up a working workspace from an existing one with one command
 
-Row (S??, without the outer bars): Remove temp folders of killed daemons and list shared tool caches in the gc dry run | planned | public | —
+- **Gap:** A new workspace has no agents. Copying a squad into it needs an agent there first, and that agent can stop to ask which runtime to use, so setup needs manual steps and has no time limit.
+- **Reproduce:** `multica workspace setup --help` shows the parent help instead of a setup command. On a new workspace, **Import squad** offers no agent to run the import.
+- **Scope:** CLI only, over existing endpoints. Every runtime is checked before the first write. The command copies enabled skills, agents and squads, points mentions at the copies, and waits for one check issue. Environment variables, MCP and runtime configs are listed, never copied; context needs a flag. `--resume` reuses items by name.
+- **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
+- **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
 
-Heading (S??, add the three hashes): S?? · Remove temp folders of killed daemons and list shared tool caches in the gc dry run
+### S38 · Remove temp folders of killed daemons and list shared tool caches in the gc dry run
 
 - **Gap:** Agent configuration, logs, pooled-session folders and the folders of probes, model discovery and delivery checks in the system temp dir are removed only by the process that made them, so a killed daemon leaves them forever. Daemon start removes every ZCode provider and Antigravity MCP credential folder, including those of a daemon that still runs. The Go, npm, pnpm, uv and Gradle caches that runs fill are not reported anywhere.
 - **Reproduce:** At the pin, `server/pkg/agent/run_temp_test.go`, `server/internal/daemon/run_temp_test.go` and `server/internal/daemon/gc_shared_caches_test.go` fail: nothing sweeps these entries, and `multica daemon gc --dry-run` lists neither them nor the caches.
 - **Scope:** Entries owned by the daemon's user whose daemon (named by PID) is gone and that did not change for 24 hours; MCP and provider credentials do not wait. Entries without a PID, credentials included, follow `MULTICA_GC_TASK_TEMP_LEGACY_TTL`. Nothing is swept on Windows. Shared caches are only listed, with size, last write and a prune command, and never deleted.
 - **Retire when:** Upstream removes the same leftovers without touching those of a live daemon, and reports the shared caches.
 - **Rollback:** Revert the PR. Entries named with a PID then stay until removed by hand.
--->
 
 ## Classified, not carried
 
@@ -330,12 +335,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 29 | 44 | 65.9% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 29 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -347,7 +352,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27, S38), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
