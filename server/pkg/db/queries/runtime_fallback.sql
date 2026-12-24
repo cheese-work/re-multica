@@ -10,9 +10,11 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
        (rt.paused_at IS NOT NULL)::bool AS paused,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
-               WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member
+               WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
+       COALESCE(w.settings->>'runtime_fallback_enabled' = 'true', false)::bool AS enabled
 FROM agent_runtime_pool_member p
 JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.archived_at IS NULL
+JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
 WHERE p.position IS NOT NULL
   AND (sqlc.narg('agent_id')::uuid IS NULL OR p.agent_id = sqlc.narg('agent_id')::uuid)
@@ -32,3 +34,35 @@ LIMIT 1;
 -- name: InsertRuntimeMove :exec
 INSERT INTO agent_runtime_move (agent_id, created_at, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
 VALUES (@agent_id, @created_at, @workspace_id, @from_runtime_id, @to_runtime_id, @reason, @applied);
+
+-- name: ListUnstartedDispatchedTasks :many
+-- Tasks handed to a daemon that has not started them. leased means the daemon
+-- was still preparing the task a moment ago, so a move has to wait for it.
+SELECT id, runtime_id, dispatched_at,
+       COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
+FROM agent_task_queue
+WHERE agent_id = @agent_id AND status = 'dispatched' AND started_at IS NULL;
+
+-- name: SaveAgentSettingsToFallbackEntry :exec
+-- The agent row is the truth for the entry it runs on, so an edit made in the
+-- agent settings is kept when the agent leaves that entry.
+UPDATE agent_runtime_pool_member p
+SET model = a.model, thinking_level = a.thinking_level, service_tier = a.service_tier,
+    custom_args = a.custom_args, custom_args_sealed = a.custom_args_sealed, updated_at = now()
+FROM agent a
+WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = a.runtime_id AND p.position IS NOT NULL;
+
+-- name: ApplyFallbackEntryToAgent :one
+-- Binds the agent to an entry and gives it that entry's settings. Sealed values
+-- are bound to the workspace, not the row, so they copy as they are.
+UPDATE agent a
+SET runtime_id = p.runtime_id, runtime_mode = rt.runtime_mode,
+    model = p.model, thinking_level = p.thinking_level, service_tier = p.service_tier,
+    custom_args = p.custom_args, custom_args_sealed = p.custom_args_sealed, updated_at = now()
+FROM agent_runtime_pool_member p
+JOIN agent_runtime rt ON rt.id = p.runtime_id
+WHERE a.id = @agent_id AND p.agent_id = a.id AND p.runtime_id = @runtime_id AND p.position IS NOT NULL
+RETURNING a.*;
+
+-- name: AgentHasRuntimeOrder :one
+SELECT EXISTS (SELECT 1 FROM agent_runtime_pool_member WHERE agent_id = $1 AND position IS NOT NULL);
