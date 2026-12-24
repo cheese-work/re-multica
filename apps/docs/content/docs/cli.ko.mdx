@@ -406,6 +406,7 @@ multica project resource add <project-id> --type github_repo \
   --url https://github.com/acme/brand-assets --default-branch-hint main
 
 multica workspace create --name "운영팀" --slug ops --issue-prefix OPS
+multica workspace setup --from ops --name "Support" --slug support
 multica workspace update --context-stdin < team-context.md
 
 multica autopilot create --title "주간 매출 보고" --agent "운영 도우미" \
@@ -417,6 +418,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 
 - `--lead`에는 멤버나 에이전트의 이름을 씁니다. `--default-branch-hint`는 저장소의 기본 브랜치를 에이전트에게 알려 줄 뿐 브랜치를 바꾸지는 않습니다.
 - 워크스페이스의 `--context`는 워크스페이스의 모든 에이전트에게 제공됩니다. `--slug`는 만든 뒤 바꿀 수 없습니다. `--issue-prefix`는 대문자로 바뀌며, 변경하면 기존 태스크 번호가 모두 다시 매겨져 외부에서 참조하던 예전 번호는 더 이상 연결되지 않습니다.
+- `workspace setup`은 같은 서버에 있는 기존 워크스페이스의 에이전트, 스킬, 스쿼드로 새 워크스페이스를 만들고, 에이전트가 확인용 태스크 하나를 끝낼 때까지 기다립니다. 만들기 전에 모든 에이전트의 런타임이 온라인이고 본인 소유여야 합니다. 환경 변수, MCP 설정, 런타임 설정은 복사하지 않으며, `--copy-context`를 쓰면 컨텍스트도 복사합니다. 중단된 설정은 `--resume`으로 다시 실행해 마칩니다.
 - `--issue-title-template`은 `{{date}}`(UTC, `YYYY-MM-DD`)만 치환하며 다른 `{{...}}`는 거부합니다. 일정 트리거의 `--timezone` 기본값은 UTC입니다.
 - `autopilot trigger-update <autopilot-id> <trigger-id>`에 `--cron` 또는 `--timezone`을 지정해 [일정](/autopilots)을 변경하세요. `--enabled=false`를 사용하면 해당 트리거만 비활성화됩니다. 생략한 필드는 기존 값을 유지합니다.
 
