@@ -107,7 +107,7 @@ ON CONFLICT (agent_id, runtime_id) DO UPDATE
 SET granted_tags = EXCLUDED.granted_tags,
     exclusive_tags = EXCLUDED.exclusive_tags,
     updated_at = now()
-RETURNING agent_id, runtime_id, workspace_id, granted_tags, exclusive_tags, created_at, updated_at
+RETURNING agent_id, runtime_id, workspace_id, granted_tags, exclusive_tags, created_at, updated_at, position, model, thinking_level, service_tier, custom_args, custom_args_sealed, authorized_by, healthy, health_changed_at
 `
 
 type UpsertAgentRuntimePoolMemberParams struct {
@@ -137,6 +137,15 @@ func (q *Queries) UpsertAgentRuntimePoolMember(ctx context.Context, arg UpsertAg
 		&i.ExclusiveTags,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Position,
+		&i.Model,
+		&i.ThinkingLevel,
+		&i.ServiceTier,
+		&i.CustomArgs,
+		&i.CustomArgsSealed,
+		&i.AuthorizedBy,
+		&i.Healthy,
+		&i.HealthChangedAt,
 	)
 	return i, err
 }
