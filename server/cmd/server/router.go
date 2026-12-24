@@ -2901,6 +2901,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/config-proposals", h.CreateAgentConfigProposal)
 					r.Get("/apps", h.ListAgentApps)
 					r.With(handler.RequireHumanActor).Put("/apps", h.UpdateAgentApps)
+					r.With(handler.RequireHumanActor).Get("/runtime-order", h.GetAgentRuntimeOrder)
+					r.With(handler.RequireHumanActor).Put("/runtime-order", h.PutAgentRuntimeOrder)
 					r.Post("/archive", h.ArchiveAgent)
 					r.Post("/restore", h.RestoreAgent)
 					r.Post("/cancel-tasks", h.CancelAgentTasks)
