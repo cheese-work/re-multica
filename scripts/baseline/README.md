@@ -9,6 +9,17 @@ under 99.99% equal (tolerance 2 of 255 per channel; do not raise it).
 
 Set `BASELINE_CHROMIUM` if Playwright's own Chromium is not installed.
 
+## Publish to Doop
+
+    node scripts/baseline/publish.mjs <out-dir>/<screen> "<frame name>" <width> <height> <x> <y> [frame id]
+
+Uses the Doop token in `~/.claude.json` (the owner allowed this for Baseline frames) and compares
+Doop's own export with `app.png`. Do not upload fonts from a capture: the canvas font library is
+shared by every frame, and a subset file under `Inter` removes Vietnamese from the others.
+
+Issue detail 1440 at 66d18dc46: 99.9985% locally, 98.6338% in Doop's export (same layout; text
+edges and the folder emoji differ). The other screens wait until the owner decides about that.
+
 ## Screens
 
 Done: Issue detail 1440.

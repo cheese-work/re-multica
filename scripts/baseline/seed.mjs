@@ -114,22 +114,18 @@ for (const title of ["Seed script for preview databases", "Teardown job on pull 
   await issue(title, { parent_issue_id: main.id, status: title.startsWith("Seed") ? "done" : "todo" });
 }
 
-// A comment history: people through the API, agents straight into the table.
+// A comment history, written straight into the table: the API would queue agent runs.
 let age = 300;
-const stamp = async (id) => db.query("UPDATE comment SET created_at=now()-make_interval(mins=>$2), updated_at=now()-make_interval(mins=>$2) WHERE id=$1", [id, (age -= 22)]);
-async function human(content, parent) {
-  const c = await api("POST", `/api/issues/${main.id}/comments`, { content, ...(parent && { parent_id: parent }) });
-  await stamp(c.id);
-  return c.id;
-}
-async function agent(name, content, parent) {
+async function comment(type, author, content, parent) {
   const c = await one(
-    `INSERT INTO comment (issue_id,workspace_id,author_type,author_id,content,type,parent_id) VALUES ($1,$2,'agent',$3,$4,'comment',$5) RETURNING id`,
-    [main.id, ws.id, agents[name], content, parent || null],
+    `INSERT INTO comment (issue_id,workspace_id,author_type,author_id,content,type,parent_id,created_at,updated_at)
+     VALUES ($1,$2,$3,$4,$5,'comment',$6,now()-make_interval(mins=>$7),now()-make_interval(mins=>$7)) RETURNING id`,
+    [main.id, ws.id, type, author, content, parent || null, (age -= 22)],
   );
-  await stamp(c.id);
   return c.id;
 }
+const human = (content, parent) => comment("member", user.id, content, parent);
+const agent = (name, content, parent) => comment("agent", agents[name], content, parent);
 const first = await human("Please start with the smallest version: one preview per pull request, no custom domains.");
 await agent("Planner", "Plan:\n\n1. Build the image from the pull request head.\n2. Start it with a fresh database and `make seed`.\n3. Post the link here and remove it on close.\n\nI will hand step 1 to Builder.", first);
 await human("Looks right. Keep the teardown in the same change.", first);
@@ -165,8 +161,6 @@ for (const title of ["Preview quota", "Import dry run"]) {
   await api("POST", "/api/chat/sessions", { agent_id: agents.Planner, title }).catch((e) => console.warn(e.message));
 }
 
-// Creating comments on an assigned issue queues runs that no daemon will ever take.
-await db.query("DELETE FROM agent_task_queue WHERE status<>'completed'");
 // History reads in order: the issue is older than its comments.
 await db.query("UPDATE issue SET created_at=now()-interval '6 hours' WHERE id=$1", [main.id]);
 await db.query("UPDATE activity_log SET created_at=now()-interval '5 hours 50 minutes' WHERE issue_id=$1", [main.id]);

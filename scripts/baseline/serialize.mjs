@@ -34,6 +34,8 @@ export function serialize() {
       .map((rule) => {
         if (rule instanceof CSSImportRule) return rule.styleSheet ? walk(rule.styleSheet.cssRules, rule.styleSheet.href || base) : "";
         if (rule instanceof CSSFontFaceRule) return fonts.has(fontKey(rule.style)) ? rewrite(rule.cssText, base) : "";
+        // The frame must not depend on who views it (hover, pointer, width): keep what matched here.
+        if (rule instanceof CSSMediaRule) return matchMedia(rule.media.mediaText).matches ? walk(rule.cssRules, base) : "";
         if (rule instanceof CSSStyleRule) return used(rule.selectorText) ? rewrite(rule.cssText, base) : "";
         if (rule instanceof CSSGroupingRule) {
           const inner = walk(rule.cssRules, base);
@@ -49,7 +51,7 @@ export function serialize() {
     .map((sheet) => {
       const body = walk(sheet.cssRules, sheet.href || location.href);
       const media = sheet.media?.mediaText;
-      return media ? `@media ${media} {\n${body}\n}` : body;
+      return !media || matchMedia(media).matches ? body : "";
     })
     .join("\n");
 
@@ -66,6 +68,19 @@ export function serialize() {
         .flatMap((sheet) => [...sheet.cssRules].map((rule) => rewrite(rule.cssText, location.href)));
       template.innerHTML = `${own.length ? `<style>${own.join("\n")}</style>` : ""}${el.shadowRoot.innerHTML.replace(/<style[\s\S]*?<\/style>/g, (m) => (own.length ? "" : m))}`;
       to.prepend(template);
+    }
+    // Scrollbar widths differ by browser: freeze the space this one reserves as padding.
+    const computed = getComputedStyle(el);
+    const gutter = el instanceof HTMLElement && el !== document.documentElement && /auto|scroll/.test(computed.overflowY)
+      ? el.offsetWidth - el.clientWidth - parseFloat(computed.borderLeftWidth) - parseFloat(computed.borderRightWidth)
+      : 0;
+    if (gutter > 0) {
+      const both = computed.scrollbarGutter.includes("both-edges");
+      const set = (name, value) => to.style.setProperty(name, value, "important");
+      set("scrollbar-width", "none");
+      set("scrollbar-gutter", "auto");
+      set("padding-left", `${parseFloat(computed.paddingLeft) + (both ? gutter / 2 : 0)}px`);
+      set("padding-right", `${parseFloat(computed.paddingRight) + (both ? gutter / 2 : gutter)}px`);
     }
     if (el.scrollTop || el.scrollLeft) warnings.push(`scrolled ${el.tagName}.${el.getAttribute("class")?.slice(0, 40)}`);
     if (el instanceof HTMLInputElement) {
