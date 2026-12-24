@@ -192,7 +192,7 @@ func prepareZcodeRuntimeEnv(executable string, env []string) ([]string, func(), 
 	if err != nil {
 		return nil, noop, fmt.Errorf("encode process-owned ZCode provider repository: %w", err)
 	}
-	temp, err := os.MkdirTemp("", zcodeProvidersTempPrefix)
+	temp, err := os.MkdirTemp("", RunTempPattern(zcodeProvidersTempPrefix, ""))
 	if err != nil {
 		return nil, noop, err
 	}
@@ -204,30 +204,4 @@ func prepareZcodeRuntimeEnv(executable string, env []string) ([]string, func(), 
 	}
 	env = zcodeRuntimeEnv(executable, env)
 	return append(env, zcodePersonalConfigEnv+"="+file), cleanup, nil
-}
-
-// CleanupStaleZcodeProviderSnapshots removes orphaned process-private provider
-// repository directories left under the process temp dir when a prior daemon
-// exited without running the per-session cleanup defer (crash / SIGKILL).
-// Best-effort: failures to remove individual matches are ignored; the count of
-// removed directories is returned for logging.
-func CleanupStaleZcodeProviderSnapshots() int {
-	matches, err := filepath.Glob(filepath.Join(os.TempDir(), zcodeProvidersTempPrefix+"*"))
-	if err != nil {
-		return 0
-	}
-	removed := 0
-	for _, dir := range matches {
-		info, err := os.Stat(dir)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		if !strings.HasPrefix(filepath.Base(dir), zcodeProvidersTempPrefix) {
-			continue
-		}
-		if err := os.RemoveAll(dir); err == nil {
-			removed++
-		}
-	}
-	return removed
 }
