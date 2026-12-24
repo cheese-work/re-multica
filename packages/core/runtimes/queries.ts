@@ -91,6 +91,16 @@ export function runtimeListOptions(wsId: string, owner?: "me", wsSlug?: string) 
   return queryOptions({
     queryKey: owner === "me" ? runtimeKeys.listMine(wsId) : runtimeKeys.list(wsId),
     queryFn: () => api.listRuntimes({ workspace_id: wsId, owner }, wsSlug),
+  });
+}
+
+/**
+ * The runtime list for the pages that show daemon slots. Every page subscribes
+ * to the plain list for agent presence, so polling must stay out of it.
+ */
+export function runtimeListWithSlotsOptions(wsId: string) {
+  return queryOptions({
+    ...runtimeListOptions(wsId),
     refetchInterval: (query) => daemonSlotsRefetchInterval(query.state.data),
   });
 }
