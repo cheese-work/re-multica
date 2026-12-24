@@ -56,7 +56,13 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	if err := checkGHRules(args, getenv); err != nil {
+	// With the managed proxy next, it decides which gh config the call uses and
+	// checks again with that environment.
+	check := checkGHRules
+	if getenv(agent.ManagedGHProxyEnv) == "1" {
+		check = checkBeforeProxy
+	}
+	if err := check(args, getenv); err != nil {
 		return 0, err
 	}
 	gh, err := findRealGH(getenv("PATH"), getenv("MULTICA_GH_GUARD_DIR"))
@@ -66,6 +72,23 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	c := exec.Command(gh, args...)
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
 	return runExitCode(c)
+}
+
+// checkBeforeProxy refuses, ahead of the managed proxy's auth request, only
+// what both gh configs it can pick refuse: the task's own, and the host config
+// that replaces the isolated one outside bot mode.
+func checkBeforeProxy(args []string, getenv func(string) string) error {
+	err := checkGHRules(args, getenv)
+	isolated := strings.TrimSpace(getenv("MULTICA_ISOLATED_GH_CONFIG_DIR"))
+	if err == nil || isolated == "" || strings.TrimSpace(getenv("GH_CONFIG_DIR")) != isolated {
+		return err
+	}
+	return checkGHRules(args, func(k string) string {
+		if k == "GH_CONFIG_DIR" {
+			return getenv("MULTICA_HOST_GH_CONFIG_DIR")
+		}
+		return getenv(k)
+	})
 }
 
 // checkGHRules applies the agent PR rules to gh arguments before gh contacts

@@ -491,6 +491,21 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 	gh := filepath.Join(t.TempDir(), "gh")
 	writeGHFixture(t, gh, "#!/bin/sh\nexit 0\n")
 	isolated := t.TempDir()
+
+	// Plain gh is the guard, with the proxy next on PATH: it must not refuse
+	// what the proxy's host config allows.
+	plain := env(isolated)
+	plain["PATH"] = filepath.Dir(gh)
+	plain["MULTICA_GH_PROXY"] = "1"
+	plain["MULTICA_ISOLATED_GH_CONFIG_DIR"] = isolated
+	plain["MULTICA_HOST_GH_CONFIG_DIR"] = enterprise
+	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err != nil {
+		t.Fatalf("plain gh with an Enterprise-only host config: %v; want allowed", err)
+	}
+	plain["MULTICA_HOST_GH_CONFIG_DIR"] = both
+	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err == nil {
+		t.Fatal("plain gh with two hosts: want the refusal")
+	}
 	for k, v := range env(isolated) {
 		t.Setenv(k, v)
 	}
