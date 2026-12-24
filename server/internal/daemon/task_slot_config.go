@@ -30,20 +30,36 @@ func (d *Daemon) slotLimiter() *taskSlotLimiter {
 // SetMaxConcurrentTasks saves n as this profile's max_concurrent_tasks and
 // resizes the live slot limiter. Running tasks keep their slots: a lower limit
 // takes effect as they finish. A flag or environment override still wins on
-// the next start.
-func (d *Daemon) SetMaxConcurrentTasks(n int) error {
+// the next start. It returns the limit it replaced.
+func (d *Daemon) SetMaxConcurrentTasks(n int) (previous int, err error) {
 	if n < 1 || n > maxDaemonConcurrentTasks {
-		return fmt.Errorf("max concurrent tasks must be between 1 and %d", maxDaemonConcurrentTasks)
+		return 0, fmt.Errorf("max concurrent tasks must be between 1 and %d", maxDaemonConcurrentTasks)
 	}
+	// Save and resize together, so concurrent changes cannot leave the saved
+	// limit and the live limit different.
+	d.configMu.Lock()
+	defer d.configMu.Unlock()
+	previous = d.slotLimiter().currentLimit()
 	fileCfg, err := cli.LoadCLIConfigForProfile(d.cfg.Profile)
 	if err != nil {
-		return err
+		return previous, err
 	}
 	fileCfg.MaxConcurrentTasks = n
 	if err := cli.SaveCLIConfigForProfile(fileCfg, d.cfg.Profile); err != nil {
-		return err
+		return previous, err
 	}
-	return d.slotLimiter().resize(n)
+	return previous, d.slotLimiter().resize(n)
+}
+
+// applyServerMaxConcurrentTasks applies a limit requested through the server.
+// A failure leaves the old limit reported, so the server offers it again.
+func (d *Daemon) applyServerMaxConcurrentTasks(n int) {
+	previous, err := d.SetMaxConcurrentTasks(n)
+	if err != nil {
+		d.logger.Warn("apply max concurrent tasks from server failed", "to", n, "error", err)
+	} else if previous != n {
+		d.logger.Info("max concurrent tasks changed", "from", previous, "to", n, "source", "server")
+	}
 }
 
 // maxConcurrentTasksHandler changes the live task slot limit. Like /gc it is
@@ -63,8 +79,8 @@ func (d *Daemon) maxConcurrentTasksHandler() http.HandlerFunc {
 			http.Error(w, fmt.Sprintf("max_concurrent_tasks must be between 1 and %d", maxDaemonConcurrentTasks), http.StatusBadRequest)
 			return
 		}
-		previous := d.slotLimiter().currentLimit()
-		if err := d.SetMaxConcurrentTasks(req.MaxConcurrentTasks); err != nil {
+		previous, err := d.SetMaxConcurrentTasks(req.MaxConcurrentTasks)
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
