@@ -138,7 +138,7 @@ Um daemon executa no máximo 20 execuções ao mesmo tempo por padrão; cada age
 
 Execuções aguardando um diretório local direto (Direct) não consomem um slot de execução do daemon. Elas readquirem um slot antes de iniciar e continuam contando como trabalho sob responsabilidade do daemon para segurança de desligamento e atualização.
 
-Quando um limite é atingido, novas execuções continuam entrando na fila. Ajuste a concorrência de um único agente nas configurações do agente e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo.
+Quando um limite é atingido, novas execuções continuam entrando na fila. Ajuste a concorrência de um único agente nas configurações do agente e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo. Para mudar o limite global sem reiniciar, execute `multica daemon concurrency <N>` na própria máquina, ou `multica runtime daemon-concurrency <runtime-id> <N>` de qualquer lugar. Uma flag ou variável de ambiente continua valendo na próxima inicialização.
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
@@ -212,6 +212,12 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 ```
 
 O login passa a valer a partir da próxima execução do agente; a execução atual não o aproveita. Adicione `--no-browser` em um computador sem navegador. Para sair, execute o mesmo comando com `logout` em vez de `login`. No Windows, `mcp_oauth_credentials_store = "keyring"` na sua configuração do Codex impede que as execuções compartilhem um login; remova essa configuração ou defina-a como `"auto"`.
+
+## Saídas grandes de ferramentas [#large-tool-output]
+
+Em uma tarefa do Claude Code, um resultado de Bash, Grep, WebFetch, tarefa em segundo plano ou ferramenta MCP com mais de 10.000 caracteres não entra inteiro no contexto do modelo. O daemon oculta formatos conhecidos de segredos, salva o texto em um diretório privado da tarefa e entrega ao agente os primeiros e os últimos 1.500 caracteres com um identificador. O agente lê o restante com `multica tool-output read <handle>`. Um identificador só funciona na tarefa que o criou, e o texto salvo é apagado junto com o diretório temporário da tarefa.
+
+Os resultados da ferramenta Read e de chamadas de ferramenta com falha são entregues sem alteração.
 
 ## Limpeza e retenção [#cleanup]
 

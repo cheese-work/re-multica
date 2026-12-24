@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dbreader"
+	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1009,7 +1010,7 @@ func (s *IssueWakeupService) pendingInputs(ctx context.Context, workspaceIDs []p
 			return out, fmt.Errorf("list pending wakeup inputs: %w", err)
 		}
 		for _, g := range groups {
-			held := g.Reserved || g.OwnClaimed || g.UserWaiting
+			held := g.Reserved || g.OwnClaimed || g.UserWaiting || g.AdmissionHeld
 			if !held && g.SystemRule {
 				waiting, known := systemWaiting[g.IssueID]
 				if !known {
@@ -1096,6 +1097,9 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if _, err = q.LockWorkspaceForChatSessionCreate(ctx, prev.WorkspaceID); err != nil {
 			return err
 		}
+	}
+	if err = lockRunAdmission(ctx, q, prev.IssueID, prev.AgentID); err != nil {
+		return err
 	}
 	issue, err := q.LockWakeupIssue(ctx, prev.IssueID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1329,11 +1333,20 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		return commit()
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
-	manual := true
+	// Only a repeating timer can be declined as unchanged: a one-time timer or a
+	// timeout asks once, so it must run even when nothing changed.
+	manual, clock, fingerprint := true, w.Mode != "once", ""
+	asked, timeout := false, false
 	for _, r := range receipts {
 		ids = append(ids, r.ID)
-		manual = manual && r.EventType == wakeupManualEventType
+		// "Wake now" is a person's request only when no agent asked for it.
+		person := r.EventType == wakeupManualEventType && !requestedByAgent(r.Payload)
+		manual, asked = manual && person, asked || person
+		clock = clock && r.EventType == "time.due"
+		timeout = timeout || r.EventType == wakeupTimeoutEventType
 	}
+	// A person's "wake now" passes whatever arrived beside it.
+	oneTime := w.Mode == "once" || timeout
 	if w.Mode == "once" {
 		enabled = false
 		next = pgtype.Timestamptz{}
@@ -1346,7 +1359,29 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if err != nil {
 			return err
 		}
-		if self {
+		// Run admission (RC-329) settles a declined firing of a repeating rule
+		// the same way as an acknowledged one: its inputs are consumed and no run
+		// starts. A one-time wait would end with nobody left to follow up, so it
+		// is kept and asked again on a later pass.
+		var reason dispatch.ReasonCode
+		var admitErr error
+		if !self {
+			fingerprint, admitErr = admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, Instruction: w.Instruction, HumanMention: asked, ClockWakeup: clock, HeldNote: w.LastError.String})
+			var declined bool
+			if reason, declined = AdmissionReason(admitErr); admitErr != nil && !declined {
+				return admitErr
+			}
+		}
+		if reason != "" && oneTime {
+			if err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: heldNote(reason), Valid: true}}); err != nil {
+				return err
+			}
+			if err = commit(); err == nil {
+				s.Tasks.publishAdmission(ctx, admitErr)
+			}
+			return err
+		}
+		if self || reason != "" {
 			// An acknowledged event leaves the rule waiting for its first run.
 			// An acknowledged condition has already been satisfied.
 			if w.Kind == "event" && w.Mode == "once" && len(w.Condition) == 0 && !timedOut {
@@ -1365,11 +1400,18 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			}
 			details := wakeupTriggerDetails(db.AgentTaskQueue{}, receipts)
 			details["outcome"] = wakeupOutcomeAcknowledged
+			if reason != "" {
+				// Shown as acknowledged: no run started. The reason is for audit.
+				details["admission"] = string(reason)
+			}
 			delete(details, "task_id")
 			if err = note(wakeupActivityTriggered, details); err != nil {
 				return err
 			}
-			return commit()
+			if err = commit(); err == nil {
+				s.Tasks.publishAdmission(ctx, admitErr)
+			}
+			return err
 		}
 		waiting, err := hasWaitingRun(ctx, q, issue.ID, w.AgentID, w.CreatedBy)
 		if err != nil {
@@ -1455,7 +1497,11 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 				}
 			}
 		}
-		contextJSON, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain})
+		wakeupContext := map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_revision": w.Revision, "wakeup_evidence": evidence, "wakeup_chain": chain}
+		if fingerprint != "" {
+			wakeupContext["input_fingerprint"] = fingerprint // compared by the next clock firing (RC-329)
+		}
+		contextJSON, _ := json.Marshal(wakeupContext)
 		task, err = q.CreateWakeupTask(ctx, db.CreateWakeupTaskParams{ID: dbid.NewV7(), AgentID: w.AgentID, RuntimeID: agent.RuntimeID, IssueID: w.IssueID, Priority: priorityToInt(issue.Priority), TriggerCommentID: w.ParentCommentID, TriggerSummary: pgtype.Text{String: "Wakeup: " + truncateForSummary(w.Instruction, 160), Valid: true}, HandoffNote: pgtype.Text{String: noteText, Valid: true}, IsLeaderTask: pgtype.Bool{Bool: leaderSquadID.Valid, Valid: true}, SquadID: leaderSquadID, UsageSquadID: usageSquadID, OriginatorUserID: w.CreatedBy, AccountableUserID: w.CreatedBy, OriginatorSource: pgtype.Text{String: "trigger_owner", Valid: true}, TriggerEvidenceKind: pgtype.Text{String: "issue_wakeup", Valid: true}, TriggerEvidenceRefID: w.ID, DelegatedFromTaskID: w.SourceTaskID, WakeupContext: contextJSON, RuntimeMcpOverlay: overlay.Overlay, RuntimeConnectedApps: overlay.ConnectedApps})
 	}
 	if err != nil {

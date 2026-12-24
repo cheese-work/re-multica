@@ -124,6 +124,15 @@ A verificação ocorre quando um evento de PR afeta a tarefa: um PR vinculado é
 
 A mudança de status é registrada na linha do tempo como uma ação do sistema citando os PRs, e membros inscritos na tarefa são notificados se tiverem ativado notificações de mudança de status.
 
+**Mudanças sem acompanhamento (opcional).** Com a configuração `delivery_gate` do espaço de trabalho definida como `true`, a tarefa vai para `Done` em vez do status escolhido quando todos os PRs vinculados alteram apenas arquivos listados em `none` no `.multica/delivery.toml` de cada repositório:
+
+```toml
+# .multica/delivery.toml
+none = ["docs/", "*.md"]
+```
+
+Um padrão terminado em `/` cobre tudo abaixo desse diretório, um padrão sem `/` corresponde a nomes de arquivo em qualquer diretório, e `*` não atravessa `/`. O arquivo é lido do branch padrão pelo GitHub App, que precisa de acesso de leitura a **Contents**. Um arquivo não listado, uma mudança em `.multica/` ou um arquivo ausente ou inválido mantêm o comportamento normal.
+
 ## Múltiplos espaços de trabalho
 
 A mesma instalação do GitHub App pode ser conectada a vários espaços de trabalho do Multica. Os eventos do GitHub fluem separadamente para cada espaço de trabalho e são comparados com o prefixo de tarefa próprio de cada espaço de trabalho.

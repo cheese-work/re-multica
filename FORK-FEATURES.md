@@ -11,7 +11,11 @@ merging or deployment.
 
 ## Rules
 
-- **One row per fork change**, added in the PR that makes the change.
+- **One entry per fork change**, added in the PR that makes the change as its
+  own file in [`fork-features/`](fork-features/README.md). Add no table rows and
+  edit no totals, so that two PRs never edit the same lines. The counts under
+  Architecture C check are a frozen snapshot: the check script prints the
+  current feature-row share.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
@@ -71,9 +75,9 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
 | S31 | Set up a working workspace from an existing one with one command | planned | public | — |
 | S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
-| S40 | Pause a runtime or machine: keep running work, take no new work, resume later | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -286,6 +290,14 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
+### S30 · Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap
+
+- **Gap:** Upstream has no workspace switch that stops agent runs, and nothing refuses a run whose input did not change. An agent can be woken again for a pull request head it already answered, an issue can draw runs without limit, and an agent can hold any number of started issues.
+- **Reproduce:** Set `settings.dispatch` to `{"paused": true}` on a workspace and assign an issue to an agent. A run is queued. `go test ./internal/service -run 'TestAdmit|TestRunAdmission'` fails without the patch.
+- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
+- **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
+- **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
+
 ### S31 · Set up a working workspace from an existing one with one command
 
 - **Gap:** A new workspace has no agents. Copying a squad into it needs an agent there first, and that agent can stop to ask which runtime to use, so setup needs manual steps and has no time limit.
@@ -301,13 +313,6 @@ merging or deployment.
 - **Scope:** Detected listeners only. The daemon sends one GET on loopback over TLS, then plain HTTP; any status counts and redirects are not followed. Other ports stay listed with no URL. Declared environments and the bridge address are unchanged.
 - **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
 - **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
-
-### S40 · Pause a runtime or machine: keep running work, take no new work, resume later
-
-- **Gap:** A runtime is only online or offline. To keep new work off a machine, its owner has to stop the daemon, which also ends or orphans the runs in progress, or rebind every agent by hand.
-- **Reproduce:** Send `PATCH /api/runtimes/{id}` with `{"paused": true}` for a runtime with one running and one queued task. At the pin the field is ignored and the next claim takes the queued task. `TestPausedRuntimeKeepsRunningWorkAndTakesNoNewWork` fails without the claim fence.
-- **Retire when:** Upstream has a per-runtime state that stops new claims without touching running work, and the same test passes on it.
-- **Rollback:** Resume every paused runtime, then revert the PR and run migration 990010 down, which drops both columns. Queued work on a runtime that is still paused becomes claimable again.
 
 ## Classified, not carried
 
@@ -347,12 +352,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 32 | 47 | 68.1% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 10 | gap | gap | gap |
+| Clusters | Feature area | 3 | 11 | gap | gap | gap |
 
-- **Feature rows:** 32 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -362,10 +367,10 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
   `deploy`.
-- **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S40), run failure recovery (S27), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
