@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -160,6 +162,18 @@ func TestAntigravitySupplementDeliversThroughHookRelay(t *testing.T) {
 	wantCommand := `'/opt/multica tools/multica' '` + AntigravityHookHelperArg + `'`
 	if got := hooks[antigravityHookName].PreInvocation; len(got) != 1 || got[0].Command != wantCommand || got[0].Type != "command" {
 		t.Fatalf("PreInvocation hooks = %#v, want command %q", got, wantCommand)
+	}
+
+	// The same file bounds large results. File reads are left whole.
+	post := hooks[antigravityHookName].PostToolUse
+	if len(post) != 1 || len(post[0].Hooks) != 1 || post[0].Hooks[0].Command != `"$MULTICA_CLI_PATH" tool-spool-hook` {
+		t.Fatalf("PostToolUse hooks = %#v", post)
+	}
+	matcher := regexp.MustCompile("^(?:" + post[0].Matcher + ")$")
+	for tool, want := range map[string]bool{"run_command": true, "manage_task": true, "search_web": true, "call_mcp_tool": true, "mcp_docs_search": true, "read_resource": true, "read_file": false, "edit_file": false} {
+		if matcher.MatchString(tool) != want {
+			t.Errorf("%s matched = %v", tool, !want)
+		}
 	}
 
 	if s.ready() {
@@ -389,6 +403,15 @@ func TestAntigravitySupplementKeepsUnmanagedHooksFile(t *testing.T) {
 		t.Fatalf("stale managed hooks.json blocked start: %v", err)
 	}
 	s.close()
+
+	// So does the file of a daemon that installed only the steering hook.
+	steeringOnly := fmt.Sprintf("{\n  %q: {\n    \"PreInvocation\": [\n      {\n        \"type\": \"command\",\n        \"command\": \"/old/multica %s\",\n        \"timeout\": 10\n      }\n    ]\n  }\n}\n", antigravityHookName, AntigravityHookHelperArg)
+	if err := os.WriteFile(path, []byte(steeringOnly), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AntigravityHooksInstallable(cwd); err != nil {
+		t.Fatalf("an earlier daemon's hooks.json blocks the run: %v", err)
+	}
 
 	// A hook the user added to the generated file makes the file theirs, even
 	// though it still names the relay: a later run must not overwrite it.
