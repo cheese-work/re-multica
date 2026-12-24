@@ -120,3 +120,48 @@ func TestBoundMergesLongContentBlocks(t *testing.T) {
 		t.Fatal("image data changed")
 	}
 }
+
+// The threshold covers the whole response: two medium streams are bounded
+// together, and a short stream beside a long one is still redacted.
+func TestBoundMeasuresAllTextTogether(t *testing.T) {
+	dir := t.TempDir()
+	got, changed := Bound(dir, "success", map[string]any{"stdout": strings.Repeat("o", 6000), "stderr": strings.Repeat("e", 6000)})
+	if !changed {
+		t.Fatal("12,000 characters over two streams were delivered whole")
+	}
+	for _, key := range []string{"stdout", "stderr"} {
+		if text := got.(map[string]any)[key].(string); len(text) > 3600 || handleIn(t, text) == "" {
+			t.Errorf("%s: %d bytes", key, len(text))
+		}
+	}
+	got, changed = Bound(dir, "success", map[string]any{"stdout": strings.Repeat("o", 11000), "stderr": "warn " + fakeToken})
+	if stderr := got.(map[string]any)["stderr"]; !changed || stderr != "warn [REDACTED GITHUB TOKEN]" {
+		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
+func TestBoundReachesBackgroundTaskOutput(t *testing.T) {
+	long := strings.Repeat("a", 20000)
+	got, changed := Bound(t.TempDir(), "success", decode(t, `{"retrieval_status":"success","task":{"task_id":"b1","task_type":"local_bash","status":"completed","description":"build","output":"`+long+`","exitCode":0}}`))
+	if !changed {
+		t.Fatal("the nested output was delivered whole")
+	}
+	task := got.(map[string]any)["task"].(map[string]any)
+	if text := task["output"].(string); len(text) > 3600 || handleIn(t, text) == "" || task["task_id"] != "b1" || task["exitCode"] != float64(0) {
+		t.Fatalf("task = %.300v", task)
+	}
+}
+
+func TestBoundKeepsBlockOrder(t *testing.T) {
+	long := quoted(t, strings.Repeat("a", 6000))
+	got, _ := Bound(t.TempDir(), "success", decode(t, `[{"type":"image","data":"1"},{"type":"text","text":`+long+`},{"type":"image","data":"2"},{"type":"text","text":`+long+`},{"type":"image","data":"3"}]`))
+	var order []string
+	for _, block := range got.([]any) {
+		m := block.(map[string]any)
+		data, _ := m["data"].(string)
+		order = append(order, m["type"].(string)+data)
+	}
+	if strings.Join(order, " ") != "image1 text image2 image3" {
+		t.Fatalf("order = %v", order)
+	}
+}

@@ -32,49 +32,78 @@ const (
 )
 
 // textKeys are the object fields of a tool result that carry text for the
-// model. Binary fields such as image data stay as they are.
-var textKeys = []string{"content", "output", "result", "stderr", "stdout", "text"}
+// model, or an object that does. Binary fields such as image data stay as they
+// are.
+var textKeys = []string{"content", "output", "result", "stderr", "stdout", "task", "text"}
 
-// Bound returns value, a decoded tool result of any shape, with each long text
-// replaced by a preview. A list of MCP content blocks counts as one text. The
-// shape is kept, because a client drops a replacement that does not match it.
+// Bound returns value, a decoded tool result of any shape, unchanged when all
+// its text together fits the threshold. Otherwise every text in it is redacted
+// and each long one replaced by a preview. A list of MCP content blocks counts
+// as one text. The shape is kept, because a client drops a replacement that
+// does not match it.
 func Bound(dir, status string, value any) (any, bool) {
-	switch v := value.(type) {
-	case string:
-		if utf8.RuneCountInString(v) > Threshold {
-			return preview(dir, status, v), true
-		}
-	case []any:
-		return boundBlocks(dir, status, v)
-	case map[string]any:
-		out, changed := maps.Clone(v), false
-		for _, key := range textKeys {
-			if child, ok := Bound(dir, status, v[key]); ok {
-				out[key], changed = child, true
-			}
-		}
-		if changed {
-			return out, true
-		}
+	if textRunes(value) <= Threshold {
+		return value, false
 	}
-	return value, false
+	return shorten(dir, status, value), true
 }
 
-func boundBlocks(dir, status string, blocks []any) ([]any, bool) {
+func textRunes(value any) int {
+	switch v := value.(type) {
+	case string:
+		return utf8.RuneCountInString(v)
+	case []any:
+		return utf8.RuneCountInString(blocksText(v))
+	case map[string]any:
+		total := 0
+		for _, key := range textKeys {
+			total += textRunes(v[key])
+		}
+		return total
+	}
+	return 0
+}
+
+func shorten(dir, status string, value any) any {
+	switch v := value.(type) {
+	case string:
+		return preview(dir, status, v)
+	case []any:
+		return replaceBlocks(v, preview(dir, status, blocksText(v)))
+	case map[string]any:
+		out := maps.Clone(v)
+		for _, key := range textKeys {
+			if child, ok := v[key]; ok {
+				out[key] = shorten(dir, status, child)
+			}
+		}
+		return out
+	}
+	return value
+}
+
+func blocksText(blocks []any) string {
 	var texts []string
-	var kept []any
 	for _, block := range blocks {
 		if text, ok := blockText(block); ok {
 			texts = append(texts, text)
-		} else {
-			kept = append(kept, block)
 		}
 	}
-	text := strings.Join(texts, "\n")
-	if utf8.RuneCountInString(text) <= Threshold {
-		return blocks, false
+	return strings.Join(texts, "\n")
+}
+
+// replaceBlocks puts text in place of the first text block and drops the other
+// text blocks. All other blocks keep their order.
+func replaceBlocks(blocks []any, text string) []any {
+	out, placed := make([]any, 0, len(blocks)), false
+	for _, block := range blocks {
+		if _, ok := blockText(block); !ok {
+			out = append(out, block)
+		} else if !placed {
+			out, placed = append(out, map[string]any{"type": "text", "text": text}), true
+		}
 	}
-	return append([]any{map[string]any{"type": "text", "text": preview(dir, status, text)}}, kept...), true
+	return out
 }
 
 func blockText(block any) (string, bool) {
