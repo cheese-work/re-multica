@@ -11,7 +11,11 @@ merging or deployment.
 
 ## Rules
 
-- **One row per fork change**, added in the PR that makes the change.
+- **One entry per fork change**, added in the PR that makes the change as its
+  own file in [`fork-features/`](fork-features/README.md). Add no table rows and
+  edit no totals, so that two PRs never edit the same lines. The counts under
+  Architecture C check are a frozen snapshot: the check script prints the
+  current feature-row share.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
