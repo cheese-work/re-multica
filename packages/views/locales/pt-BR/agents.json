@@ -1218,6 +1218,22 @@
       "removed": "{{from}} foi removido.",
       "no_access": "{{from}} não podia mais ser usado.",
       "recovered": "{{to}} estava pronto de novo."
-    }
+    },
+    "settings_open": "Configurações de {{name}}",
+    "settings_title": "Configurações em {{name}}",
+    "settings_description": "O agente usa estas configurações só enquanto roda neste runtime.",
+    "settings_apply": "Aplicar",
+    "args_help_label": "Como os argumentos funcionam aqui",
+    "args_help_what": "Um argumento por linha. Eles são adicionados ao comando que inicia o agente neste runtime.",
+    "args_help_masked": "Um valor mostrado como **** é uma credencial salva. Deixe assim para mantê-la.",
+    "switch_label": "Mover agentes automaticamente",
+    "switch_help_label": "O que a chave faz",
+    "switch_help_off": "Desativada: o servidor só registra as mudanças que faria. Nenhum agente se move.",
+    "switch_help_on": "Ativada: cada agente com uma ordem de runtimes neste workspace muda quando o runtime dele não pode receber trabalho.",
+    "switch_locked": "Só um proprietário ou administrador do workspace pode mudar isto.",
+    "switch_failed": "Não foi possível alterar as mudanças automáticas",
+    "switch_confirm_title": "Mover agentes automaticamente?",
+    "switch_confirm_effect": "Isso vale para todos os agentes com uma ordem de runtimes neste workspace. Um agente cujo runtime está offline ou pausado pode mudar em um minuto, junto com as execuções que esperam. As que estão em andamento ficam onde estão.",
+    "switch_confirm": "Ativar"
   }
 }

@@ -1218,6 +1218,22 @@
       "removed": "{{from}} was removed.",
       "no_access": "{{from}} could no longer be used.",
       "recovered": "{{to}} was ready again."
-    }
+    },
+    "settings_open": "Settings for {{name}}",
+    "settings_title": "Settings on {{name}}",
+    "settings_description": "The agent uses these only while it runs on this runtime.",
+    "settings_apply": "Apply",
+    "args_help_label": "How custom arguments work here",
+    "args_help_what": "One argument per line. They are added to the command that starts the agent on this runtime.",
+    "args_help_masked": "A value shown as **** is a stored credential. Leave it to keep it.",
+    "switch_label": "Move agents automatically",
+    "switch_help_label": "What the switch does",
+    "switch_help_off": "Off: the server only records the moves it would make. No agent moves.",
+    "switch_help_on": "On: every agent with a runtime order in this workspace moves when its runtime cannot take work.",
+    "switch_locked": "Only a workspace owner or admin can change this.",
+    "switch_failed": "Could not change automatic moves",
+    "switch_confirm_title": "Move agents automatically?",
+    "switch_confirm_effect": "This applies to every agent with a runtime order in this workspace. An agent whose runtime is offline or paused can move within a minute, together with its waiting runs. Runs in progress stay where they are.",
+    "switch_confirm": "Turn on"
   }
 }

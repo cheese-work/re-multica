@@ -5,17 +5,31 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { RuntimeOrder, RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
-import type { Agent, AgentRuntime } from "@multica/core/types";
 import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
+import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import enAgents from "../../../locales/en/agents.json";
 import enCommon from "../../../locales/en/common.json";
 
-const { getOrder, putOrder } = vi.hoisted(() => ({ getOrder: vi.fn(), putOrder: vi.fn() }));
+const { getOrder, putOrder, listWorkspaces, updateWorkspace } = vi.hoisted(() => ({
+  getOrder: vi.fn(),
+  putOrder: vi.fn(),
+  listWorkspaces: vi.fn(),
+  updateWorkspace: vi.fn(),
+}));
 vi.mock("@multica/core/api", () => ({
-  api: { getAgentRuntimeOrder: getOrder, updateAgentRuntimeOrder: putOrder },
+  api: { getAgentRuntimeOrder: getOrder, updateAgentRuntimeOrder: putOrder, listWorkspaces, updateWorkspace },
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("@multica/core/runtimes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/runtimes")>()),
+  runtimeModelsOptions: () => ({ queryKey: ["models"], queryFn: () => ({ supported: true, models: [] }) }),
+}));
+vi.mock("../inspector/model-picker", () => ({
+  ModelPicker: ({ value, onChange }: { value: string; onChange: (next: string) => void }) => (
+    <input aria-label="model" value={value} onChange={(event) => onChange(event.target.value)} />
+  ),
+}));
 vi.mock("../inspector/runtime-picker", () => ({
   RuntimePicker: ({ runtimes, onChange }: { runtimes: AgentRuntime[]; onChange: (id: string) => void }) => (
     <>
@@ -38,7 +52,7 @@ const order = (over: Partial<RuntimeOrder> = {}): RuntimeOrder => ({ enabled: tr
 const agent = { id: "a-1", runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"] } as Agent;
 const onDirtyChange = vi.fn();
 
-async function renderTab(data: RuntimeOrder) {
+async function renderTab(data: RuntimeOrder, role = "owner") {
   getOrder.mockResolvedValue(data);
   putOrder.mockImplementation((_id: string, entries: RuntimeOrderEntry[]) => Promise.resolve(order({ entries })));
   render(
@@ -47,7 +61,7 @@ async function renderTab(data: RuntimeOrder) {
         <RuntimeOrderTab
           agent={agent}
           runtimes={[runtime("rt-1"), runtime("rt-2"), runtime("rt-3"), runtime("cloud", "qoder_cloud")]}
-          members={[]}
+          members={[{ user_id: "u-1", role } as MemberWithUser]}
           currentUserId="u-1"
           onDirtyChange={onDirtyChange}
         />
@@ -160,5 +174,40 @@ describe("RuntimeOrderTab", () => {
     await renderTab(order());
     fireEvent.click(screen.getByRole("button", { name: text.help_label }));
     expect(await screen.findByText(text.help_running)).toBeInTheDocument();
+  });
+
+  it("keeps settings per entry until the order is saved, and sends a masked value back", async () => {
+    await renderTab(order({ entries: [entry("rt-1"), entry("rt-2", { custom_args: ["--api-key", "****"] })] }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Settings for / })[1]!);
+    fireEvent.change(await screen.findByLabelText("model"), { target: { value: "model-y" } });
+    const args = screen.getByRole("textbox", { name: enAgents.tabs.custom_args });
+    fireEvent.change(args, { target: { value: "--api-key\n****\n\n --verbose " } });
+    fireEvent.click(screen.getByRole("button", { name: text.settings_apply }));
+    expect(putOrder).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder).toHaveBeenCalled());
+    expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
+      { runtime_id: "rt-1", model: "" },
+      { runtime_id: "rt-2", model: "model-y", custom_args: ["--api-key", "****", "--verbose"] },
+    ]);
+  });
+
+  it("states the effect before turning automatic moves on, and keeps the other workspace settings", async () => {
+    listWorkspaces.mockResolvedValue([{ id: "ws-1", settings: { other: 1 } }]);
+    updateWorkspace.mockResolvedValue({});
+    await renderTab(order({ enabled: false }));
+    fireEvent.click(screen.getByRole("switch", { name: text.switch_label }));
+    expect(await screen.findByText(text.switch_confirm_effect)).toBeInTheDocument();
+    expect(updateWorkspace).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: text.switch_confirm }));
+    await waitFor(() =>
+      expect(updateWorkspace).toHaveBeenCalledWith("ws-1", { settings: { other: 1, runtime_fallback_enabled: true } }),
+    );
+  });
+
+  it("locks the switch for a member and says why", async () => {
+    await renderTab(order(), "member");
+    expect(screen.getByRole("switch", { name: text.switch_label })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText(text.switch_locked)).toBeInTheDocument();
   });
 });

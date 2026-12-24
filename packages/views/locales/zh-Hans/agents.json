@@ -1177,6 +1177,22 @@
       "removed": "{{from}} 已被移除。",
       "no_access": "{{from}} 已无法使用。",
       "recovered": "{{to}} 重新就绪。"
-    }
+    },
+    "settings_open": "{{name}} 的设置",
+    "settings_title": "在 {{name}} 上的设置",
+    "settings_description": "智能体只在此运行时上运行时使用这些设置。",
+    "settings_apply": "应用",
+    "args_help_label": "自定义参数在这里如何工作",
+    "args_help_what": "每行一个参数。它们会加到在此运行时上启动智能体的命令中。",
+    "args_help_masked": "显示为 **** 的值是已保存的凭据。保持不变即可保留。",
+    "switch_label": "自动移动智能体",
+    "switch_help_label": "这个开关的作用",
+    "switch_help_off": "关闭：服务器只记录本应进行的移动，智能体不会移动。",
+    "switch_help_on": "开启：此工作区中每个有运行时顺序的智能体，在其运行时不能接收工作时都会移动。",
+    "switch_locked": "只有工作区所有者或管理员可以更改。",
+    "switch_failed": "无法更改自动移动",
+    "switch_confirm_title": "自动移动智能体？",
+    "switch_confirm_effect": "这适用于此工作区中所有有运行时顺序的智能体。运行时离线或已暂停的智能体可能在一分钟内移动，等待中的运行会一起移动。进行中的运行留在原处。",
+    "switch_confirm": "开启"
   }
 }

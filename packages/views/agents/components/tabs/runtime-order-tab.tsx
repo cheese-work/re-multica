@@ -34,8 +34,10 @@ import {
   SettingsSection,
 } from "../../../settings/components/settings-layout";
 import { RuntimePicker } from "../inspector/runtime-picker";
+import { RuntimeOrderEntryDialog } from "./runtime-order-entry-dialog";
 import { RuntimeOrderRow } from "./runtime-order-row";
 import { RuntimeOrderStatus } from "./runtime-order-status";
+import { RuntimeOrderSwitch } from "./runtime-order-switch";
 
 /** The server refuses longer lists. */
 const MAX_ENTRIES = 10;
@@ -74,6 +76,7 @@ export function RuntimeOrderTab({
   const save = useSaveRuntimeOrder(agent.id);
   // `null` = no edits; the list then follows the server.
   const [draft, setDraft] = useState<RuntimeOrderEntry[] | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => onDirtyChange(draft !== null), [draft, onDirtyChange]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -99,6 +102,8 @@ export function RuntimeOrderTab({
   const entries = draft ?? order.entries;
   const listed = new Set(entries.map((entry) => entry.runtime_id));
   const addable = runtimes.filter((r) => !listed.has(r.id) && r.provider !== "qoder_cloud");
+  const edited = entries.find((entry) => entry.runtime_id === editing);
+  const role = members.find((m) => m.user_id === currentUserId)?.role;
   const missingCurrent = entries.length > 0 && !listed.has(agent.runtime_id);
 
   const add = (runtimeId: string) => {
@@ -132,6 +137,7 @@ export function RuntimeOrderTab({
   return (
     <div className="space-y-6">
       <RuntimeOrderStatus order={order} labelOf={labelOf} />
+      <RuntimeOrderSwitch enabled={order.enabled} canManage={role === "owner" || role === "admin"} />
       <SettingsSection
         title={
           <span className="flex items-center gap-1">
@@ -165,6 +171,7 @@ export function RuntimeOrderTab({
                       : null
                   }
                   disabled={save.isPending}
+                  onEdit={() => setEditing(entry.runtime_id)}
                   onRemove={() => setDraft(entries.filter((e) => e !== entry))}
                 />
               ))}
@@ -208,6 +215,18 @@ export function RuntimeOrderTab({
               : null}
         </p>
       </div>
+      {edited && (
+        <RuntimeOrderEntryDialog
+          key={edited.runtime_id}
+          agent={agent}
+          entry={edited}
+          label={labelOf(edited.runtime_id)}
+          runtimes={runtimes}
+          currentUserId={currentUserId}
+          onChange={(next) => setDraft(entries.map((e) => (e === edited ? next : e)))}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
   );
 }

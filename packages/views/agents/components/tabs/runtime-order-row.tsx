@@ -3,7 +3,7 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
-import { GripVertical, Trash2 } from "@multica/ui/icons";
+import { GripVertical, Settings2, Trash2 } from "@multica/ui/icons";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { useT } from "../../../i18n";
@@ -15,6 +15,7 @@ export function RuntimeOrderRow({
   current,
   lockedReason,
   disabled,
+  onEdit,
   onRemove,
 }: {
   entry: RuntimeOrderEntry;
@@ -23,6 +24,7 @@ export function RuntimeOrderRow({
   current: boolean;
   lockedReason: string | null;
   disabled: boolean;
+  onEdit: () => void;
   onRemove: () => void;
 }) {
   const { t } = useT("agents");
@@ -73,6 +75,14 @@ export function RuntimeOrderRow({
             : t(($) => $.runtime_order.ready)}
         </Badge>
       )}
+      <IconButton
+        label={t(($) => $.runtime_order.settings_open, { name: label })}
+        size="icon-sm"
+        disabled={disabled}
+        onClick={onEdit}
+      >
+        <Settings2 />
+      </IconButton>
       <IconButton
         label={t(($) => $.runtime_order.remove, { name: label })}
         size="icon-sm"
