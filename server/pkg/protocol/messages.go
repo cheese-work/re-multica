@@ -636,6 +636,8 @@ type DaemonHeartbeatRequestPayload struct {
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
+	// Resources is set only on the one heartbeat that carries a sample.
+	Resources Resources `json:"resources,omitempty"`
 }
 
 // DaemonHeartbeatAckPayload is the server's reply to DaemonHeartbeatRequestPayload.
@@ -712,6 +714,7 @@ type DaemonHeartbeatBatchRequest struct {
 	Reason               string           `json:"reason,omitempty"`
 	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
 	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
+	Resources            Resources        `json:"resources,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

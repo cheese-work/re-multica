@@ -46,6 +46,7 @@ vi.mock("../navigation", () => ({
   useNavigation: () => ({
     pathname: "/acme/issues",
     searchParams: new URLSearchParams(),
+    getShareableUrl: (path: string) => `https://instance.example${path}`,
   }),
 }));
 vi.mock("@multica/core/paths", async (importOriginal) => {

@@ -51,10 +51,13 @@ type AgentRuntimeResponse struct {
 	ProfileID *string `json:"profile_id"`
 	// MaxConcurrentTasks caps tasks running at once across every agent bound
 	// to this runtime (GitHub #9626); null means no runtime-wide cap.
-	MaxConcurrentTasks *int32  `json:"max_concurrent_tasks"`
-	LastSeenAt         *string `json:"last_seen_at"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
+	MaxConcurrentTasks *int32 `json:"max_concurrent_tasks"`
+	// PausedAt is set while the runtime takes no new work; null otherwise.
+	PausedAt    *string `json:"paused_at"`
+	PauseReason *string `json:"pause_reason"`
+	LastSeenAt  *string `json:"last_seen_at"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
 	// DaemonSlots is set on list and update responses while one daemon that
 	// can change its task limit live is heartbeating for this machine.
 	DaemonSlots *DaemonSlots `json:"daemon_slots,omitempty"`
@@ -107,6 +110,8 @@ func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 		SharedWith:         runtimeSharedWithStrings(rt.SharedWith),
 		ProfileID:          uuidToPtr(rt.ProfileID),
 		MaxConcurrentTasks: int4ToPtr(rt.MaxConcurrentTasks),
+		PausedAt:           timestampToPtr(rt.PausedAt),
+		PauseReason:        textToPtr(rt.PauseReason),
 		LastSeenAt:         timestampToPtr(rt.LastSeenAt),
 		CreatedAt:          timestampToString(rt.CreatedAt),
 		UpdatedAt:          timestampToString(rt.UpdatedAt),
@@ -513,10 +518,16 @@ type UpdateAgentRuntimeRequest struct {
 	// An empty / whitespace-only string clears it (revert to the
 	// daemon-proposed name). Owner / workspace admin only.
 	CustomName *string `json:"custom_name,omitempty"`
-	// ApplyToMachine, when true alongside CustomName, applies the name to
-	// every runtime sharing this runtime's daemon_id (a machine hosts one
-	// runtime per provider) instead of just this one. Ignored when the
-	// runtime has no daemon_id.
+	// Paused true stops the runtime from taking new work while the work it
+	// holds finishes; false resumes it. Owner / workspace admin only.
+	Paused *bool `json:"paused,omitempty"`
+	// PauseReason is an optional note shown while Paused is true. It is only
+	// valid together with Paused.
+	PauseReason *string `json:"pause_reason,omitempty"`
+	// ApplyToMachine, when true alongside CustomName or Paused, applies the
+	// change to every runtime sharing this runtime's daemon_id (a machine
+	// hosts one runtime per provider) instead of just this one. Ignored when
+	// the runtime has no daemon_id.
 	ApplyToMachine bool `json:"apply_to_machine,omitempty"`
 	// MaxConcurrentTasks sets the runtime-wide concurrency cap (GitHub
 	// #9626): an integer in the agent limit range, or null to remove the
@@ -548,6 +559,9 @@ func parseRuntimeMaxConcurrentTasks(raw json.RawMessage) (pgtype.Int4, error) {
 // short (e.g. "Claude (host.local)"); 100 chars is generous headroom while
 // keeping the picker rows and machine headers from overflowing.
 const maxRuntimeCustomNameLen = 100
+
+// maxRuntimePauseReasonLen keeps a pause note to one readable line.
+const maxRuntimePauseReasonLen = 200
 
 // UpdateAgentRuntime handles PATCH /api/runtimes/:id. Currently visibility
 // is editable; the request shape is open-ended so future fields (display
@@ -588,6 +602,16 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	if req.CustomName != nil {
 		if len([]rune(strings.TrimSpace(*req.CustomName))) > maxRuntimeCustomNameLen {
 			writeError(w, http.StatusBadRequest, "custom name is too long")
+			return
+		}
+	}
+	if req.PauseReason != nil {
+		if req.Paused == nil {
+			writeError(w, http.StatusBadRequest, "pause_reason needs paused")
+			return
+		}
+		if len([]rune(strings.TrimSpace(*req.PauseReason))) > maxRuntimePauseReasonLen {
+			writeError(w, http.StatusBadRequest, "pause reason is too long")
 			return
 		}
 	}
@@ -730,6 +754,17 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.Paused != nil {
+		updated, err := h.setRuntimesPaused(r.Context(), rt, member, req)
+		if err != nil {
+			slog.Error("SetAgentRuntimesPaused failed", "error", err, "runtime_id", runtimeID)
+			writeError(w, http.StatusInternalServerError, "failed to update runtime")
+			return
+		}
+		rt = updated
+		changed = true
+	}
+
 	if req.DaemonMaxConcurrentTasks != nil {
 		if err := h.Restarts.requestSlots(r.Context(), slotKey, reportedSlots, *req.DaemonMaxConcurrentTasks); err != nil {
 			slog.Error("queue daemon task limit failed", "error", err, "runtime_id", runtimeID)
@@ -783,6 +818,52 @@ func (h *Handler) updateRuntimeMaxConcurrentTasks(ctx context.Context, runtimeID
 		return db.AgentRuntime{}, fmt.Errorf("commit: %w", err)
 	}
 	return updated, nil
+}
+
+// setRuntimesPaused pauses or resumes one runtime, or the caller's runtimes on
+// the whole machine. Like the cap update it takes each runtime's claim lock
+// before committing, so once it returns no claim can still commit against the
+// old state; claims never wait on a runtime row, so the two cannot deadlock.
+func (h *Handler) setRuntimesPaused(ctx context.Context, rt db.AgentRuntime, member db.Member, req UpdateAgentRuntimeRequest) (db.AgentRuntime, error) {
+	params := db.SetAgentRuntimesPausedParams{ID: rt.ID, WorkspaceID: rt.WorkspaceID, Paused: *req.Paused}
+	if req.PauseReason != nil {
+		reason := strings.TrimSpace(*req.PauseReason)
+		params.PauseReason = pgtype.Text{String: reason, Valid: reason != ""}
+	}
+	if req.ApplyToMachine {
+		params.DaemonID = rt.DaemonID
+		if !roleAllowed(member.Role, "owner", "admin") {
+			params.OwnerID = member.UserID
+		}
+	}
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.AgentRuntime{}, fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.Queries.WithTx(tx)
+	rows, err := qtx.SetAgentRuntimesPaused(ctx, params)
+	if err != nil {
+		return db.AgentRuntime{}, err
+	}
+	for _, row := range rows {
+		if err := qtx.LockRuntimeClaimCapacity(ctx, row.ID); err != nil {
+			return db.AgentRuntime{}, fmt.Errorf("lock runtime claim capacity: %w", err)
+		}
+		if row.ID == rt.ID {
+			rt = row
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return db.AgentRuntime{}, fmt.Errorf("commit: %w", err)
+	}
+	if !*req.Paused && h.TaskService != nil {
+		// Queued work just became claimable; drop the cached empty verdicts.
+		for _, row := range rows {
+			h.TaskService.NotifyRuntimeCapacityChanged(row.ID)
+		}
+	}
+	return rt, nil
 }
 
 func (h *Handler) canEditRuntime(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
