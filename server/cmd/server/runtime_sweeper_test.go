@@ -833,8 +833,8 @@ func TestRuntimeReconnectRetryHasBoundedTerminalPath(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT status FROM issue WHERE id = $1`, issueID).Scan(&issueStatus); err != nil {
 		t.Fatalf("read issue status: %v", err)
 	}
-	if issueStatus != "todo" {
-		t.Fatalf("issue status = %q, want todo after terminal reconnect timeout", issueStatus)
+	if issueStatus != "blocked" {
+		t.Fatalf("issue status = %q, want blocked after terminal reconnect timeout", issueStatus)
 	}
 
 	var undrained, retryChildren int

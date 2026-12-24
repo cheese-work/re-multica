@@ -46,13 +46,13 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 ## 功能开关
 
-**设置 → 代码** 的 **PR 与任务联动** 中有以下设置。在 GitHub 一行的 **⋯** 菜单中选择 **暂停 GitHub 功能** 后，下面三项开关不再生效，但不会断开 GitHub App。
+**设置 → 代码** 的 **PR 与任务联动** 中有以下设置。在 GitHub 一行的 **⋯** 菜单中选择 **暂停 GitHub 功能** 后，会暂停 PR 同步和下述两种自动共同署名，但不会断开 GitHub App。
 
 | 设置 | 作用 |
 |---|---|
 | PR 侧栏 | 在任务详情中显示关联的 pull request。 |
 | 智能体 Git 身份 | 选择 **托管 Bot 身份（`multica[bot]`）**（新工作区默认：已连接仓库在本机与云端统一由 GitHub App 推送和创建 PR，智能体作为主作者并通过 `Co-authored-by` 归因触发者）或 **沿用运行节点本机身份**（存量工作区默认兼容模式）。 |
-| Co-authored-by | 在非托管仓库（本机兼容模式、未连接 GitHub App 或自托管 Git）的提交中追加 `Co-authored-by: multica-agent <github@multica.ai>`。托管 Bot 模式下已连接 GitHub 仓库独立使用成员在 **设置 → 个人资料** 中配置的触发者身份（未绑定或无人值守任务时自动省略），不受此开关影响。 |
+| Co-authored-by | 在非托管仓库（本机兼容模式、未连接 GitHub App 或自托管 Git）的提交中追加 `Co-authored-by: multica-agent <github@multica.ai>`。托管 Bot 模式下已连接 GitHub 仓库独立使用成员在 **设置 → 个人资料** 中配置的触发者身份（没有真人发起者或未配置 Git 身份时省略），不受此开关影响。 |
 | 自动关联 PR | 分支名或标题含任务编号、或正文中关闭语句后写了任务编号的 PR，会关联到对应任务。 |
 | PR 合并后，任务状态改为 | 任务关联的 PR 全部合并后，把任务改成某个状态（默认 `Done`），或者不改。见[PR 合并后怎样改状态](#pr-合并后怎样改状态)。 |
 | PR 卡片 → CI 与可合并性 | 对每个关联的 PR，Multica 以 App 身份从 GitHub API 拉取快照，把 CI 状态和可合并性显示在卡片上，见[在任务中查看 PR](#在任务中查看-pr)。 |
@@ -174,6 +174,7 @@ Repository permissions：
 
 - **Pull request**；
 - **Check suite**、**Check run** 和 **Status**，用于触发 CI 与可合并性刷新。
+- **Deployment status**（可选），为 [`deployed` 唤醒条件](/issue-wakeups)记录部署。需要 **Deployments** 只读权限，且该条件还需要 **Contents** 读取权限。
 
 仅获取 PR 快照时通过 Pull requests、Checks 和 Commit statuses 的 REST API 完成，不需要 Contents 权限；启用**托管 Bot 身份**则需要 Contents 与 Pull requests 的写权限（Issues 写权限可选）。授予可选的 Actions 权限后，还会读取该提交的工作流运行记录；未授予时，即使同一工作流的新运行已通过，被取消的旧运行仍按失败计算。由 webhook、CI 事件和定期扫描触发的刷新只读取关联到 Multica 任务、或有对话唤醒在等待其检查结束的 PR，因此其他 PR 较多的安装，其 API 速率限制消耗也会相应减少。
 

@@ -337,7 +337,7 @@ func TestRunBatchPollerSkipsClaimWhenAtCapacity(t *testing.T) {
 	d.workspaces["ws-1"] = &workspaceState{workspaceID: "ws-1", runtimeIDs: []string{"rt-1"}}
 
 	sem := newTaskSlotSemaphore(d.cfg.MaxConcurrentTasks)
-	<-sem // hold the only slot for the whole test
+	<-sem.ch // hold the only slot for the whole test
 
 	var taskWG sync.WaitGroup
 	ctx, cancel := context.WithCancel(context.Background())

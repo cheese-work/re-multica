@@ -231,6 +231,18 @@ func LabForProvider(provider string) string {
 	return ""
 }
 
+// LabForModel maps a model id to its lab by family prefix: claude-,
+// gpt- and gemini-. Anything else returns "", an unknown lab.
+func LabForModel(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for prefix, lab := range map[string]string{"claude-": "anthropic", "gpt-": "openai", "gemini-": "google"} {
+		if strings.HasPrefix(m, prefix) && len(m) > len(prefix) {
+			return lab
+		}
+	}
+	return ""
+}
+
 // PR is the pull request's current state as read from the forge.
 type PR struct {
 	HeadSHA, BaseSHA string

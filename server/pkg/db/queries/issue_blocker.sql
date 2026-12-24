@@ -7,7 +7,7 @@
 -- sub-issue in the workspace; DISTINCT keeps ANY's handling of a repeated id.
 -- A single issue reads through ListIssueBlockersForIssue instead.
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM (SELECT DISTINCT unnest(sqlc.arg('issue_ids')::uuid[])) AS t(issue_id)
 CROSS JOIN LATERAL (
  SELECT e.* FROM effective_issue_blocker e
@@ -24,7 +24,7 @@ ORDER BY b.issue_id,b.via,i.number;
 -- ten ids, and planning the view on every call costs more than running it.
 -- With a scalar id, the generic plan looks the issue up by key.
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = sqlc.arg('workspace_id') AND b.issue_id = sqlc.arg('issue_id')
@@ -41,6 +41,14 @@ ORDER BY b.via,i.number;
 
 -- name: HasOpenIssueBlockers :one
 SELECT issue_has_open_blockers(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid)::boolean AS blocked;
+
+-- name: IssueHasTypedWait :one
+-- A wait the platform tracks and ends by itself (RC-316): an open blocker, an
+-- enabled condition wakeup someone registered on the issue, or an unanswered
+-- question card. System rules are left out: every parent carries one.
+SELECT (issue_has_open_blockers(sqlc.arg('workspace_id')::uuid,sqlc.arg('issue_id')::uuid)
+ OR EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.workspace_id=sqlc.arg('workspace_id')::uuid AND w.issue_id=sqlc.arg('issue_id')::uuid AND w.enabled AND w.condition IS NOT NULL AND w.system_rule IS NULL)
+ OR EXISTS(SELECT 1 FROM comment c WHERE c.workspace_id=sqlc.arg('workspace_id')::uuid AND c.issue_id=sqlc.arg('issue_id')::uuid AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL))::boolean AS waiting;
 
 -- name: GetIssueRunAdmission :one
 SELECT triage_state,issue_has_open_blockers(workspace_id,id)::boolean AS blocked

@@ -79,6 +79,14 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 	if _, err := exec.LookPath(execPath); err != nil {
 		return nil, fmt.Errorf("claude executable not found at %q: %w", execPath, err)
 	}
+	if opts.ClaudeSettingsPath != "" {
+		// Before the warm fingerprint hashes the file: it must hold the agent's
+		// own settings, since buildClaudeArgs drops their --settings flags. A
+		// failed merge would launch without them, so refuse the launch.
+		if err := mergeAgentClaudeSettings(opts.ClaudeSettingsPath, opts.Cwd, opts.ExtraArgs, opts.CustomArgs); err != nil {
+			return nil, fmt.Errorf("claude: merge agent --settings into the managed settings file: %w", err)
+		}
+	}
 
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
@@ -388,6 +396,9 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 			if len(lastRawModelUsage) > 0 {
 				proc.lastCumulativeModelUsage = lastRawModelUsage
 			}
+			// The run is over even though its process stays warm: stop
+			// what it left behind, keeping the process's own children.
+			reapRunScopeOrphans(proc.cmd)
 			// Attach the already-unbound slot before publishing proc to WarmPool
 			// so an immediate follow-up turn sees the slot ready without racing.
 			if mcpBinding != nil && mcpBinding.Finish != nil {
@@ -1908,9 +1919,9 @@ func buildClaudeArgs(opts ExecOptions, logger *slog.Logger) []string {
 	}
 	blockedArgs := claudeBlockedArgs
 	if opts.ClaudeSettingsPath != "" {
-		// The daemon-owned --settings file is the enforcement layer for disabled
-		// inherited skills. Drop competing per-agent/default flags only while that
-		// policy is active, then append the managed file last.
+		// The daemon-owned --settings file enforces the CI wait hook and disabled
+		// inherited skills. Execute has merged per-agent/default --settings into
+		// it, so drop those flags and append the managed file last.
 		blockedArgs = make(map[string]blockedArgMode, len(claudeBlockedArgs)+1)
 		for key, mode := range claudeBlockedArgs {
 			blockedArgs[key] = mode
@@ -2034,6 +2045,60 @@ func resolveSessionID(requestedResume, emitted string, failed bool, texts ...str
 
 func buildEnv(extra map[string]string) []string {
 	return mergeEnv(os.Environ(), extra)
+}
+
+// withDefaultEnv appends each KEY=VALUE in defaults to env unless env already
+// carries a non-empty value for that key: a default fills a gap, it never
+// overrides what the agent's custom_env or the daemon's environment chose.
+// Keys compare the way the platform resolves them (envKeyEqual). An entry with
+// an empty value (`KEY=`) is not a choice; it is dropped so the default is the
+// only entry left. Order is otherwise preserved.
+func withDefaultEnv(env []string, defaults ...string) []string {
+	if len(defaults) == 0 {
+		return env
+	}
+	keys := make([]string, len(defaults))
+	satisfied := make([]bool, len(defaults))
+	for i, kv := range defaults {
+		keys[i], _, _ = strings.Cut(kv, "=")
+	}
+	out := make([]string, 0, len(env)+len(defaults))
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		keep := true
+		for i, defKey := range keys {
+			if !envKeyEqual(key, defKey) {
+				continue
+			}
+			if strings.TrimSpace(value) == "" {
+				keep = false
+				continue
+			}
+			satisfied[i] = true
+		}
+		if keep {
+			out = append(out, entry)
+		}
+	}
+	for i, kv := range defaults {
+		if !satisfied[i] {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// envKeyEqual reports whether two environment entries name the same variable.
+// Windows resolves names case-insensitively and a differently-cased duplicate
+// would be ambiguous, so `key=false` from a shell is the same variable there.
+// Elsewhere names are case-sensitive: a lowercase variant is a different
+// variable the CLI never reads, so it is no choice at all and the default is
+// still added.
+func envKeyEqual(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 func claudeRootSudoPreflight(args, env []string) error {
@@ -2404,8 +2469,11 @@ func runVersionProbe(ctx context.Context, runtimeCmd Command, args, env []string
 	} else {
 		cmd = runtimeCmd.exec(ctx, args...)
 	}
-	if len(env) > 0 {
-		cmd.Env = append(cmd.Environ(), env...)
+	if len(env) > 0 || len(runtimeCmd.versionEnv) > 0 {
+		// env (mise shim resolution) is appended last so it still wins over the
+		// inherited environment; versionEnv (Command.ForVersionProbe) only fills
+		// a key nothing else set.
+		cmd.Env = withDefaultEnv(append(cmd.Environ(), env...), runtimeCmd.versionEnv...)
 	}
 	hideAgentWindow(cmd)
 	cmd.WaitDelay = probeWaitDelay

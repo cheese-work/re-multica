@@ -66,7 +66,7 @@ Quando a tarefa já tem um agente ou squad como responsável, tirá-la de um sta
 
 Administradores podem alternar **Iniciar agentes automaticamente** em `backlog` e em qualquer [status personalizado](/issues#custom-statuses) não terminal (`todo` sempre inicia automaticamente, e status terminais `done` / `closed` nunca iniciam execuções). Novos espaços de trabalho trazem `backlog` com início automático ativado. Os espaços existentes mantêm a configuração atual. A mudança vale apenas para criações, atribuições e movimentações futuras, nunca disparando tarefas existentes retroativamente.
 
-Uma tarefa com [bloqueios](/issues#relations) não concluídos (bloqueios manuais ou etapas anteriores de subtarefas) também adia o início da execução após a atribuição até que todos os bloqueios atinjam um status `done` ou `closed` (incluindo `cancelled`) ou sejam removidos, iniciando automaticamente em seguida — a menos que a tarefa esteja em um status estacionado.
+Uma tarefa com [bloqueios](/issues#relations) não concluídos (bloqueios manuais ou etapas anteriores de subtarefas) também adia o início da execução após a atribuição até que todos os bloqueios atinjam um status `done` ou `closed` (incluindo `cancelled`) ou um status personalizado `merged`, ou sejam removidos, iniciando automaticamente em seguida — a menos que a tarefa esteja em um status estacionado.
 
 ## Permissões de atribuição
 

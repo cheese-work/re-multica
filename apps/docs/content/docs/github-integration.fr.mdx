@@ -46,13 +46,13 @@ La **connexion GitHub** détermine de quels dépôts Multica reçoit les événe
 
 ## Interrupteurs de fonctions
 
-La section **Pull requests et tâches** de **Paramètres → Code** comporte ces réglages. **Mettre en pause les fonctionnalités GitHub**, dans le menu **⋯** de la ligne GitHub, arrête les trois interrupteurs ci-dessous sans déconnecter la GitHub App.
+La section **Pull requests et tâches** de **Paramètres → Code** comporte ces réglages. **Mettre en pause les fonctionnalités GitHub**, dans le menu **⋯** de la ligne GitHub, suspend la synchronisation des PR et les deux formes d’attribution automatique des commits sans déconnecter la GitHub App.
 
 | Réglage | Effet |
 |---|---|
 | Barre latérale des pull requests | Affiche les pull requests associées dans le détail de la tâche. |
 | Identité Git des agents | Choisissez **Identité Bot gérée (`multica[bot]`)** (par défaut pour les nouveaux espaces : push et PR via la GitHub App en local et dans le cloud, l'agent comme auteur principal et le déclencheur en `Co-authored-by`) ou **Identité Git de la machine hôte** (mode compatibilité pour les espaces existants). |
-| Mention Co-authored-by | Ajoute `Co-authored-by: multica-agent <github@multica.ai>` aux commits des dépôts non gérés (mode compatibilité, dépôts non connectés ou Git auto-hébergé). En mode Bot géré, les dépôts GitHub connectés attribuent indépendamment l'identité Git du déclencheur depuis **Paramètres → Profil** (omis si non lié ou autonome). |
+| Mention Co-authored-by | Ajoute `Co-authored-by: multica-agent <github@multica.ai>` aux commits des dépôts non gérés (mode compatibilité, dépôts non connectés ou Git auto-hébergé). En mode Bot géré, les dépôts GitHub connectés attribuent indépendamment l'identité Git du déclencheur depuis **Paramètres → Profil** (omis en l’absence d’un utilisateur à l’origine de l’exécution ou de son identité Git). |
 | Lier automatiquement tâches et PR | Associe une PR à la tâche dont l'identifiant figure dans son nom de branche ou son titre, ou suit un mot-clé de clôture dans sa description. |
 | Après la fusion des PR, passer la tâche à | Ce que fait la fusion de toutes les PR liées à une tâche : la passer à un statut (`Done` par défaut) ou ne rien changer. Voir [Quand des PR fusionnées changent le statut d'une tâche](#quand-une-pr-fusionnée-fait-passer-une-tâche-à-terminé). |
 | Carte de PR → CI et possibilité de fusion | Pour chaque PR associée, Multica récupère un instantané via l'API GitHub en tant qu'App et affiche son statut CI et sa possibilité de fusion sur la carte. Voir [Voir les PR d'une tâche](#voir-les-pr-dune-tâche). |
@@ -174,6 +174,7 @@ Abonnez-vous à ces événements :
 
 - **Pull request** ;
 - **Check suite**, **Check run** et **Status**, qui déclenchent l'actualisation de la CI et de la possibilité de fusion.
+- **Deployment status** (facultatif), qui enregistre les déploiements pour les [conditions de réveil `deployed`](/issue-wakeups). Il nécessite la permission **Deployments** en lecture seule, et ces conditions nécessitent aussi l'accès en lecture à **Contents**.
 
 Les instantanés de PR seuls utilisent les API REST Pull requests, Checks et Commit statuses et ne nécessitent pas la permission Contents ; **Identité Bot gérée** exige l'écriture sur Contents et Pull requests (avec l'écriture sur Issues en option). Avec la permission facultative Actions, Multica lit aussi les exécutions de workflow du commit. Sans elle, une exécution annulée compte toujours comme un échec, même après la réussite d'une exécution plus récente du même workflow. Les actualisations déclenchées par les webhooks, les événements CI et le balayage périodique ne lisent que les PR associées à une tâche Multica ou surveillées par un réveil de conversation qui attend la fin de leurs vérifications, de sorte qu'une installation avec de nombreuses autres PR consomme proportionnellement moins de son quota d'API.
 

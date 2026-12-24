@@ -187,8 +187,8 @@ type ExecOptions struct {
 	// selected by Model. Other backends ignore this field.
 	OpenclawModelOverride string
 	// ClaudeSettingsPath is a daemon-owned, task-local settings file passed
-	// through Claude Code's --settings flag. It currently carries restrictive
-	// runtime-skill overrides only; other providers ignore it.
+	// through Claude Code's --settings flag. It carries the CI wait hook and any
+	// restrictive runtime-skill overrides; other providers ignore it.
 	ClaudeSettingsPath string
 	// ClaudeMcpOverlayOnly means McpConfig adds Connected Apps to an
 	// otherwise unmanaged run. Claude should still load its native sources.
@@ -219,6 +219,15 @@ type ExecOptions struct {
 	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
 	// NOT block.
 	OnRateLimits func(RateLimitSnapshot)
+	// McpLoginNotice optionally renders the transcript notice for an MCP server
+	// whose tools are missing from the run because it needs an OAuth login.
+	// Returning "" posts nothing. Backends whose CLI does not report a missing
+	// login (all but Codex) never call it.
+	//
+	// Like OnUsage it runs on the backend's protocol reader goroutine and MUST
+	// NOT block. A relaunch within the run may ask for the same server again;
+	// the same text is posted once.
+	McpLoginNotice func(server string) string
 	// WarmPoolBriefHash optionally fingerprints the workdir runtime brief
 	// (AGENTS.md / CLAUDE.md) for warm session pool invalidation. When the brief
 	// changes between turns (e.g. edited persona, skills, or workspace context),
