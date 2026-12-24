@@ -26,6 +26,7 @@ type runSummary struct {
 }
 
 type runUsage struct {
+	Provider         string `json:"provider"`
 	Model            string `json:"model"`
 	InputTokens      int64  `json:"input_tokens"`
 	OutputTokens     int64  `json:"output_tokens"`

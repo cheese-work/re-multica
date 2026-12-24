@@ -100,7 +100,7 @@ Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `li
 
 `list_members` finds visible workspace members by name or email (`query`) and returns `current_user_id`. Use a member's `user_id` as `assignee_id` with `assignee_type: member` when creating or updating an issue, or when filtering issues. Membership row IDs are not assignee IDs.
 
-`list_runs` lists the agent runs of one issue (`issue`) or one agent (`agent_id`), newest first: status, start and end times, failure reason, and input, output, cache read, and cache write tokens per model. It returns no prompts, messages, or error text. Pass `next_cursor` back as `cursor` for older runs; a page holds 20 runs by default and 50 at most.
+`list_runs` lists the agent runs of one issue (`issue`) or one agent (`agent_id`), newest first: status, start and end times, failure reason, and input, output, cache read, and cache write tokens per provider and model. It returns no prompts, messages, or error text. Pass `next_cursor` back as `cursor` for older runs; a page holds 20 runs by default and 50 at most.
 
 For a long `list_docs` result, keep `scope` unchanged and pass each `next_offset` back as `offset` until it disappears. This offset counts documents. Each page repeats the folders. Adding or removing documents between calls can skip or repeat entries.
 

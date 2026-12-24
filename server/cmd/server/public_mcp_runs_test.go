@@ -74,9 +74,10 @@ func TestPublicMCPListRuns(t *testing.T) {
 			"context": dbfx.Raw(fmt.Sprintf(`'{"prompt":%q}'::jsonb`, secret)),
 		})}, runs...)
 	}
-	for i, model := range []string{"model-a", "model-b"} {
+	// One model under two providers: each row has to say whose it is.
+	for i, row := range [][2]string{{"test", "model-a"}, {"test", "model-b"}, {"test-2", "model-a"}} {
 		fx.Insert(t, "task_usage", dbfx.Cols{
-			"task_id": runs[0], "provider": "test", "model": model,
+			"task_id": runs[0], "provider": row[0], "model": row[1],
 			"input_tokens": 10 + i, "output_tokens": 20 + i, "cache_read_tokens": 30 + i, "cache_write_tokens": 40 + i,
 		})
 	}
@@ -156,10 +157,16 @@ func TestPublicMCPListRuns(t *testing.T) {
 			if run["agent_id"] != shared || run["status"] != "failed" || run["failure_reason"] != "timeout" {
 				t.Fatalf("%v: run = %v", args, run)
 			}
-			usage, _ := json.Marshal(run["usage"])
-			if string(usage) != `[{"cache_read_tokens":30,"cache_write_tokens":40,"input_tokens":10,"model":"model-a","output_tokens":20},`+
-				`{"cache_read_tokens":31,"cache_write_tokens":41,"input_tokens":11,"model":"model-b","output_tokens":21}]` {
-				t.Fatalf("%v: usage = %s", args, usage)
+			var usage []string
+			for _, row := range run["usage"].([]any) {
+				line, _ := json.Marshal(row)
+				usage = append(usage, string(line))
+			}
+			slices.Sort(usage) // the two lists do not promise one row order
+			if got := strings.Join(usage, "\n"); got != `{"cache_read_tokens":30,"cache_write_tokens":40,"input_tokens":10,"model":"model-a","output_tokens":20,"provider":"test"}`+"\n"+
+				`{"cache_read_tokens":31,"cache_write_tokens":41,"input_tokens":11,"model":"model-b","output_tokens":21,"provider":"test"}`+"\n"+
+				`{"cache_read_tokens":32,"cache_write_tokens":42,"input_tokens":12,"model":"model-a","output_tokens":22,"provider":"test-2"}` {
+				t.Errorf("%v: usage = %s", args, got)
 			}
 		}
 	})

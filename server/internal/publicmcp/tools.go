@@ -251,7 +251,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolListRuns,
-				"description": "List the agent runs of one issue or one agent, newest first: id, agent_id, status, created_at, started_at, completed_at, failure_reason, and usage with input, output, cache read and cache write tokens per model. Pass either issue or agent_id. usage is missing when none is recorded, for example before a run reports it. When next_cursor is present, call again with it as cursor and the same issue or agent_id for older runs. If the call fails with result_too_large, use a smaller limit.",
+				"description": "List the agent runs of one issue or one agent, newest first: id, agent_id, status, created_at, started_at, completed_at, failure_reason, and usage with input, output, cache read and cache write tokens. A usage row is per provider and model, so one model can appear in more than one row. Pass either issue or agent_id. usage is missing when none is recorded, for example before a run reports it. When next_cursor is present, call again with it as cursor and the same issue or agent_id for older runs. If the call fails with result_too_large, use a smaller limit.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
