@@ -145,7 +145,7 @@ func (b *droidBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		}
 	}()
 	if opts.SystemPrompt != "" {
-		file, err := os.CreateTemp("", "multica-droid-system-*.md")
+		file, err := os.CreateTemp("", RunTempPattern("multica-droid-system-", ".md"))
 		if err != nil {
 			cancel()
 			return nil, fmt.Errorf("create droid system prompt file: %w", err)

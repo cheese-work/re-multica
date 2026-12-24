@@ -126,8 +126,9 @@ func TestManagedGHEntryPointsApplyAgentPRRules(t *testing.T) {
 		{"missing marker", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1)", "--body", "x"}, "[squash] or [merge]"},
 		{"dual marker", "main", true, []string{"pr", "create", "--title", "[squash] fix(x): y [merge]", "--body", "x"}, "[squash] or [merge]"},
 		{"missing marker on edit", "main", true, []string{"pr", "edit", "7", "--title", "fix(x): y"}, "[squash] or [merge]"},
-		{"agent rule added to workflows", "leak", true, []string{"pr", "create", "--title", "ci: x (RC-1) [merge]", "--body", "x"}, "pr-title-strategy.yml"},
-		{"valid merge marker", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "x"}, ""},
+		{"agent rule added to workflows", "leak", true, []string{"pr", "create", "--title", "ci: x (RC-1) [merge]", "--body", "Closes RC-1"}, "pr-title-strategy.yml"},
+		{"missing close line", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "x"}, "Closes RC-1"},
+		{"valid merge marker", "main", true, []string{"pr", "create", "--title", "fix(x): y (RC-1) [merge]", "--body", "Closes RC-1"}, ""},
 		{"guard off on the daemon", "main", false, []string{"pr", "create", "--title", "fix(x): y (RC-1)", "--body", "x"}, ""},
 	}
 	for _, entry := range entries {
