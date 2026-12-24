@@ -56,12 +56,11 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 		args = args[1:]
 	}
 	// Agents reach this through MULTICA_GH_PATH without the PATH gh guard, so
-	// the agent PR rules run here. The auth mode, still unknown, decides which
-	// gh config and so which default host the child uses: refuse now, before any
-	// auth request, only what both configs refuse.
-	hostEnv := envLookup(buildGHEnv(os.Environ(), ghProxyAuthResponse{Mode: "host"}))
-	if err := checkManagedGH(args, os.Getenv); err != nil && checkManagedGH(args, hostEnv) != nil {
-		return err
+	// the agent PR rules run here, before any auth request.
+	if strings.TrimSpace(os.Getenv("MULTICA_GH_GUARD_DIR")) != "" {
+		if err := checkBeforeProxy(args, os.Getenv); err != nil {
+			return err
+		}
 	}
 	realGH := resolveRealGHExecutable()
 	if realGH == "" {
