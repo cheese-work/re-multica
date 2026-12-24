@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/tooloutput"
+	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // toolSpoolHookCmd is the Claude Code PostToolUse hook the daemon installs in
@@ -36,7 +37,7 @@ var toolSpoolHookCmd = &cobra.Command{
 		// Only Claude Code writes these Bash fields; a command's output cannot.
 		if fields, ok := in.Response.(map[string]any); ok && in.ToolName == "Bash" {
 			if path, ok := fields["persistedOutputPath"].(string); ok {
-				useSavedOutput(fields, path)
+				status += useSavedOutput(fields, path)
 			}
 		}
 		output, changed := tooloutput.Bound(dir, status, in.Response)
@@ -71,24 +72,71 @@ func toolStatus(tool string, response any) string {
 	return "success"
 }
 
-// maxSavedOutputBytes bounds how much of Claude Code's saved output is spooled.
-const maxSavedOutputBytes = 16 << 20
+// maxSavedOutputBytes bounds how much of Claude Code's saved output is
+// spooled: redaction takes about a second per MiB, and the agent waits for it.
+var maxSavedOutputBytes int64 = 16 << 20
 
-// useSavedOutput swaps a Bash result's truncated stdout for the full output
-// Claude Code saved, and drops the pointer to that unredacted file.
-func useSavedOutput(fields map[string]any, path string) {
+// cutGuardBytes is how far a cut may move to keep a secret whole. It exceeds
+// the longest secret that spans lines, a private key.
+const cutGuardBytes = 16 << 10
+
+// useSavedOutput swaps a Bash result's truncated stdout for the output Claude
+// Code saved, and drops the pointer to that unredacted file. Above the limit it
+// keeps both ends and returns a note about the missing middle.
+func useSavedOutput(fields map[string]any, path string) string {
 	file, err := os.Open(path)
 	if err != nil {
-		return
+		return ""
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxSavedOutputBytes))
+	info, err := file.Stat()
 	if err != nil {
-		return
+		return ""
 	}
-	fields["stdout"] = string(data)
+	read := func(from, to int64) string {
+		data, readErr := io.ReadAll(io.NewSectionReader(file, from, to-from))
+		if readErr != nil {
+			err = readErr
+		}
+		return string(data)
+	}
+	size, text, note := info.Size(), "", ""
+	if size <= maxSavedOutputBytes {
+		text = read(0, size)
+	} else {
+		keep := maxSavedOutputBytes/2 - cutGuardBytes
+		head, tail := read(0, keep+cutGuardBytes), read(size-keep-cutGuardBytes, size)
+		head, tail = head[:secretFreeCut(head, int(keep))], tail[secretFreeCut(tail, cutGuardBytes):]
+		omitted := size - int64(len(head)+len(tail))
+		text = fmt.Sprintf("%s\n[… %d bytes omitted …]\n%s", head, omitted, tail)
+		note = fmt.Sprintf("; output truncated, %d middle bytes of %d bytes were not saved", omitted, size)
+	}
+	if err != nil {
+		return ""
+	}
+	fields["stdout"] = text
 	delete(fields, "persistedOutputPath")
 	delete(fields, "persistedOutputSize")
+	return note
+}
+
+// secretFreeCut returns the last offset at or up to cutGuardBytes before at
+// that no secret spans: redacting both sides alone then equals redacting them
+// together. A secret cut in two would escape redaction.
+func secretFreeCut(text string, at int) int {
+	at = min(at, len(text))
+	low := max(at-cutGuardBytes, 0)
+	window := text[low:min(at+cutGuardBytes, len(text))]
+	whole := redact.Text(window)
+	for cut := at - low; cut > 0; cut -= 1 << 10 {
+		for cut > 0 && cut < len(window) && !utf8.RuneStart(window[cut]) {
+			cut--
+		}
+		if redact.Text(window[:cut])+redact.Text(window[cut:]) == whole {
+			return low + cut
+		}
+	}
+	return low
 }
 
 var toolOutputCmd = &cobra.Command{
