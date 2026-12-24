@@ -425,6 +425,11 @@ var codexSessionStateGlobs = []string{
 // user's own thread list.
 const codexSessionStoreRoot = "multica-sessions"
 
+// CodexSessionStoresDir holds the Codex session stores of every profile.
+func CodexSessionStoresDir() string {
+	return filepath.Join(resolveSharedCodexHome(), codexSessionStoreRoot)
+}
+
 // codexSessionStoreDir returns the persistent, per-(agent, issue) Codex sessions
 // store for key, rooted on the shared Codex home's volume. It survives across
 // task IDs (unlike the task-scoped envRoot the GC reclaims) and holds only that
@@ -481,6 +486,14 @@ func codexSessionStoreKey(profile string, task TaskContextForEnv) string {
 		agent = "_"
 	}
 	return filepath.Join(codexSessionStoreNamespace(profile), agent, storeID)
+}
+
+// ConversationKey identifies the conversation a task belongs to: its agent plus
+// its issue, chat session or doc, within one daemon profile. Returns "" for a
+// task no later task will resume. It is the key that names Codex session
+// stores, so both agree on what one conversation is.
+func ConversationKey(profile string, task TaskContextForEnv) string {
+	return codexSessionStoreKey(profile, task)
 }
 
 // sanitizePathSegment reduces s to the characters a UUID uses (hex plus
