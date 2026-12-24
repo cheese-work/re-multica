@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -306,4 +307,27 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 	}
 	s.publishAgentStatus(updated)
 	return updated, nil
+}
+
+// BackupRuntime returns where an agent's work goes when the leaving runtimes
+// stop taking any: the runtime it already moved to, or the one the next sweep
+// picks. It is not valid when the work would stay.
+func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving []pgtype.UUID) (pgtype.UUID, error) {
+	if !slices.Contains(leaving, agent.RuntimeID) {
+		return agent.RuntimeID, nil
+	}
+	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, agent.ID)
+	if err != nil || len(entries) == 0 || !entries[0].Enabled {
+		return pgtype.UUID{}, err
+	}
+	if held, err := runtimeFallbackHeld(ctx, s.Queries, agent.ID); err != nil || held {
+		return pgtype.UUID{}, err
+	}
+	for i := range entries {
+		entries[i].Paused = entries[i].Paused || slices.Contains(leaving, entries[i].RuntimeID)
+	}
+	if _, to, _, ok := planRuntimeFallback(entries, time.Now()); ok {
+		return to.RuntimeID, nil
+	}
+	return pgtype.UUID{}, nil
 }

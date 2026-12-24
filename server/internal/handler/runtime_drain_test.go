@@ -1,0 +1,188 @@
+package handler
+
+import (
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+type drainFixture struct {
+	fx              *testutil.Fixture
+	machine, backup string // runtimes
+	owner, member   string
+}
+
+func newDrainFixture(t *testing.T) drainFixture {
+	t.Helper()
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	boot := testutil.New(testPool, testWorkspaceID, testUserID)
+	suffix := time.Now().UnixNano()
+	owner := boot.User(t, "drain-owner", fmt.Sprintf("drain-owner-%d@example.com", suffix))
+	member := boot.User(t, "drain-member", fmt.Sprintf("drain-member-%d@example.com", suffix))
+	ws := boot.Workspace(t, "drain", fmt.Sprintf("drain-%d", suffix), testutil.Cols{"settings": `{"runtime_fallback_enabled": true}`})
+	f := drainFixture{fx: testutil.New(testPool, ws, owner), owner: owner, member: member}
+	f.fx.Member(t, ws, owner, "owner")
+	f.fx.Member(t, ws, member, "member")
+	runtime := func(name string) string {
+		return f.fx.Runtime(t, name, testutil.Cols{"owner_id": owner, "provider": "claude", "status": "online", "daemon_id": fmt.Sprintf("%s-%d", name, suffix)})
+	}
+	f.machine, f.backup = runtime("machine"), runtime("backup")
+	t.Cleanup(func() {
+		for _, table := range []string{"task_supplement", "task_supplement_capability", "comment", "agent_task_queue", "agent_runtime_move", "agent_runtime_pool_member", "activity_log"} {
+			if table == "agent_task_queue" {
+				f.fx.Exec(t, `DELETE FROM agent_task_queue WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id = $1)`, ws)
+				continue
+			}
+			f.fx.Exec(t, `DELETE FROM `+table+` WHERE workspace_id = $1`, ws)
+		}
+	})
+	return f
+}
+
+// run starts a run on the machine for a new agent, with the runtimes as its order.
+func (f drainFixture) run(t *testing.T, name string, steer bool, over testutil.Cols, order ...string) (agentID, taskID string) {
+	t.Helper()
+	agentID = f.fx.Agent(t, name, f.machine, testutil.Cols{"owner_id": f.owner})
+	for i, rt := range order {
+		f.fx.Exec(t, `INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, position, custom_args, authorized_by)
+			VALUES ($1, $2, $3, $4, '[]', $5)`, agentID, rt, f.fx.WorkspaceID, i, f.owner)
+	}
+	cols := testutil.Cols{"runtime_id": f.machine, "issue_id": f.fx.Issue(t, name), "status": "running", "started_at": testutil.Raw("now()")}
+	for k, v := range over {
+		cols[k] = v
+	}
+	taskID = f.fx.Task(t, agentID, cols)
+	if steer {
+		f.fx.Exec(t, `INSERT INTO task_supplement_capability (task_id, workspace_id, issue_id, capability) VALUES ($1, $2, $3, $4)`,
+			taskID, f.fx.WorkspaceID, cols["issue_id"], protocol.DaemonCapabilityTaskSupplementV1)
+	}
+	return agentID, taskID
+}
+
+func (f drainFixture) call(t *testing.T, actor, method string) *testutil.Response {
+	t.Helper()
+	req := newRequestAs(actor, method, "/api/runtimes/"+f.machine+"/drain", nil)
+	req.Header.Set("X-Workspace-ID", f.fx.WorkspaceID)
+	handle := testHandler.GetMachineRuns
+	if method == http.MethodPost {
+		handle = testHandler.DrainMachine
+	}
+	return testutil.Call(t, handle, withURLParam(req, "runtimeId", f.machine))
+}
+
+func (f drainFixture) runs(t *testing.T, method string) map[string]machineRunResponse {
+	t.Helper()
+	var body struct{ Runs []machineRunResponse }
+	f.call(t, f.owner, method).Want(http.StatusOK).JSON(&body)
+	byTask := map[string]machineRunResponse{}
+	for _, run := range body.Runs {
+		byTask[run.TaskID] = run
+	}
+	return byTask
+}
+
+func (f drainFixture) want(t *testing.T, step string, run machineRunResponse, state, backup string) {
+	t.Helper()
+	got := ""
+	if run.BackupRuntimeID != nil {
+		got = *run.BackupRuntimeID
+	}
+	if run.State != state || got != backup || run.StaysReason != "" {
+		t.Fatalf("%s: got %+v (backup %q), want state %q, backup %q", step, run, got, state, backup)
+	}
+}
+
+func TestDrainHandsARunToTheBackupMachine(t *testing.T) {
+	f := newDrainFixture(t)
+	agentID, taskID := f.run(t, "mover", true, nil, f.machine, f.backup)
+
+	f.call(t, f.member, http.MethodPost).Want(http.StatusForbidden)
+	f.want(t, "before", f.runs(t, http.MethodGet)[taskID], "running", f.backup)
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_runtime WHERE id = $1 AND paused_at IS NOT NULL`, f.machine); n != 0 {
+		t.Fatal("reading the runs paused the machine")
+	}
+
+	// Draining twice must not ask twice or queue a second takeover.
+	for range 2 {
+		f.want(t, "drained", f.runs(t, http.MethodPost)[taskID], "moving", f.backup)
+	}
+	for what, query := range map[string]string{
+		"the run goes on":    `SELECT count(*) FROM agent_task_queue WHERE id = $1 AND status = 'running'`,
+		"one takeover":       `SELECT count(*) FROM agent_task_queue WHERE rerun_of_task_id = $1 AND status = 'queued'`,
+		"one message to run": `SELECT count(*) FROM task_supplement WHERE task_id = $1`,
+	} {
+		if n := f.fx.Count(t, query, taskID); n != 1 {
+			t.Fatalf("%s: got %d", what, n)
+		}
+	}
+
+	// Someone cancels the takeover: the run is not asked again, but it gets a new one.
+	f.fx.Exec(t, `UPDATE agent_task_queue SET status = 'cancelled', completed_at = now() WHERE rerun_of_task_id = $1`, taskID)
+	f.want(t, "takeover cancelled", f.runs(t, http.MethodGet)[taskID], "running", f.backup)
+	f.want(t, "drained again", f.runs(t, http.MethodPost)[taskID], "moving", f.backup)
+
+	if _, _, err := testHandler.TaskService.RunRuntimeFallback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id = $1 AND rerun_of_task_id = $2 AND runtime_id = $3`, agentID, taskID, f.backup); n != 1 {
+		t.Fatal("the takeover did not follow the agent to the backup")
+	}
+	f.want(t, "agent moved", f.runs(t, http.MethodGet)[taskID], "moving", f.backup)
+	f.fx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, taskID)
+	f.want(t, "run ended", f.runs(t, http.MethodGet)[taskID], "moved", f.backup)
+}
+
+func TestDrainLeavesRunsItCannotMove(t *testing.T) {
+	f := newDrainFixture(t)
+	want := map[string]string{}
+	stay := func(reason, name string, steer bool, over testutil.Cols, order ...string) string {
+		_, id := f.run(t, name, steer, over, order...)
+		want[id] = reason
+		return id
+	}
+	stay("no_backup", "no order", true, nil)
+	stay("no_backup", "only this machine", true, nil, f.machine)
+	stay("cannot_steer", "old cli", false, nil, f.machine, f.backup)
+	stay("not_an_issue", "chat", false, testutil.Cols{"issue_id": nil}, f.machine, f.backup)
+	agentID, busy := f.run(t, "follow up", true, nil, f.machine, f.backup)
+	want[busy] = "follow_up"
+	var issueID string
+	if err := testPool.QueryRow(t.Context(), `SELECT issue_id FROM agent_task_queue WHERE id = $1`, busy).Scan(&issueID); err != nil {
+		t.Fatal(err)
+	}
+	queued := f.fx.Task(t, agentID, testutil.Cols{"runtime_id": f.machine, "issue_id": issueID, "status": "queued"})
+
+	runs := f.runs(t, http.MethodPost)
+	for id, reason := range want {
+		if run := runs[id]; run.State != "running" || run.StaysReason != reason {
+			t.Errorf("got %+v, want it to stay for %q", run, reason)
+		}
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE runtime_id = $1 AND status = 'running'`, f.machine); n != len(want) {
+		t.Errorf("%d runs still going, want %d", n, len(want))
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = $1 AND status = 'queued'`, queued); n != 1 {
+		t.Error("the queued follow-up was replaced")
+	}
+	f.fx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, busy)
+	if got := f.runs(t, http.MethodGet)[busy].State; got != "finished" {
+		t.Errorf("an ended run that was not moved is %q, want finished", got)
+	}
+}
+
+// A run that ends while it is being handed over needs no takeover.
+func TestDrainKeepsNoTakeoverForARunItCouldNotAsk(t *testing.T) {
+	f := newDrainFixture(t)
+	_, taskID := f.run(t, "cannot be asked", true, nil, f.machine, f.backup)
+	f.fx.Exec(t, `UPDATE agent_runtime SET provider = 'gemini' WHERE id = $1`, f.machine)
+	f.want(t, "not asked", f.runs(t, http.MethodPost)[taskID], "running", f.backup)
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE rerun_of_task_id = $1 AND status <> 'cancelled'`, taskID); n != 0 {
+		t.Fatal("a takeover is left for a run nobody asked to finish")
+	}
+}
