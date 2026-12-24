@@ -57,6 +57,9 @@ ENV NEXT_PUBLIC_APP_COMMIT=$NEXT_PUBLIC_APP_COMMIT
 ARG NEXT_PUBLIC_BUILD_DATE
 ENV NEXT_PUBLIC_BUILD_DATE=$NEXT_PUBLIC_BUILD_DATE
 ENV STANDALONE=true
+# Set to 1 only when CI already type-checked this commit.
+ARG NEXT_SKIP_TYPECHECK
+ENV NEXT_SKIP_TYPECHECK=$NEXT_SKIP_TYPECHECK
 
 # Build the web app (standalone output for minimal runtime)
 # Raise the V8 heap limit to 6 GB for `next build` only; scoped to this RUN so
