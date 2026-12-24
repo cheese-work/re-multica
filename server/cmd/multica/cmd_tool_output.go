@@ -150,7 +150,7 @@ func trimSplitSecret(text string) string {
 
 var toolOutputCmd = &cobra.Command{
 	Use:    "tool-output",
-	Short:  "Read large tool output saved by the current task",
+	Short:  "Read large tool output saved in the current agent session",
 	Hidden: true,
 }
 

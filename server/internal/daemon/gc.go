@@ -162,6 +162,11 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) {
 	d.pruneRepoWorktreesWithContext(ctx, root, stats, rc)
 
 	if !dryRun {
+		if files, bytes := pruneToolOutputs(root, toolOutputMaxBytes, time.Now()); files > 0 {
+			d.logger.Info("gc: removed saved tool outputs", "files", files, "bytes", bytes)
+			stats.bytesReclaimed += bytes
+		}
+
 		// Reclaim per-issue Codex session stores idle past their TTL. These live
 		// under the shared ~/.codex home (outside WorkspacesRoot) so resume survives
 		// the task GC, which means they need their own bounded lifecycle (MUL-4424).
