@@ -43,6 +43,15 @@ export function RuntimeOrderRow({
         className="flex size-6 shrink-0 touch-none items-center justify-center rounded-md cursor-grab text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring active:cursor-grabbing [@media(pointer:coarse)]:size-11"
         {...attributes}
         {...listeners}
+        onKeyDown={(event) => {
+          listeners?.onKeyDown?.(event);
+          // The settings dialog stops arrow keys before they reach the
+          // document, where dnd-kit listens during a keyboard drag.
+          if (isDragging && (event.code === "ArrowUp" || event.code === "ArrowDown")) {
+            event.preventDefault();
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: event.key, code: event.code }));
+          }
+        }}
       >
         <GripVertical className="size-4" />
       </button>

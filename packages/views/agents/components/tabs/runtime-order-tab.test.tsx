@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { RuntimeOrder, RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
 import type { Agent, AgentRuntime } from "@multica/core/types";
+import { Dialog, DialogContent } from "@multica/ui/components/ui/dialog";
 import enAgents from "../../../locales/en/agents.json";
 import enCommon from "../../../locales/en/common.json";
 
@@ -73,6 +74,31 @@ describe("RuntimeOrderTab", () => {
       { runtime_id: "rt-2", model: "" },
     ]);
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it("lets arrow keys reach the drag inside the settings dialog, which stops them", async () => {
+    getOrder.mockResolvedValue(order({ entries: [entry("rt-1"), entry("rt-2")] }));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
+          <Dialog open>
+            <DialogContent>
+              <RuntimeOrderTab agent={agent} runtimes={[]} members={[]} currentUserId="u-1" onDirtyChange={onDirtyChange} />
+            </DialogContent>
+          </Dialog>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    const grip = (await screen.findAllByRole("button", { name: /^Move / }))[1]!;
+    const seen = vi.fn();
+    const listener = (event: KeyboardEvent) => seen(event.code);
+    document.addEventListener("keydown", listener);
+    fireEvent.keyDown(grip, { key: " ", code: "Space" });
+    await waitFor(() => expect(grip).toHaveAttribute("aria-pressed", "true"));
+    seen.mockClear();
+    fireEvent.keyDown(grip, { key: "ArrowUp", code: "ArrowUp" });
+    document.removeEventListener("keydown", listener);
+    expect(seen.mock.calls).toEqual([["ArrowUp"]]);
   });
 
   it("shows the state of each entry, also one this version does not know", async () => {
