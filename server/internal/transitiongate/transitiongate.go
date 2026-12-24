@@ -1,7 +1,5 @@
-// Package transitiongate is the shared check every issue status writer runs
-// before a move into a decision or acceptance status, when the workspace turns
-// on settings.transition_evidence_gate (RC-343). A refusal changes nothing. It
-// does not prove a deployment, a delivery class or a preview.
+// Package transitiongate checks moves into decision or acceptance statuses when
+// settings.transition_evidence_gate is on (RC-343). It does not prove a deployment or preview.
 package transitiongate
 
 import (
@@ -17,8 +15,7 @@ import (
 
 const SettingKey = "transition_evidence_gate"
 
-// DecisionKind routes a move into a decision status. It is the caller's
-// declaration, never evidence of delivery.
+// DecisionKind is the caller's declared route into a decision status, never delivery proof.
 type DecisionKind string
 
 const (
@@ -106,11 +103,9 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 			return nil
 		}
 	}
-	var cands []candidate
-	if issueID.Valid {
-		if cands, err = candidates(ctx, q, issueID); err != nil {
-			return err
-		}
+	cands, err := candidates(ctx, q, issueID) // an issue being created has none
+	if err != nil {
+		return err
 	}
 	for _, c := range cands {
 		if r := c.check(to); r != nil {

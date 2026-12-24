@@ -292,3 +292,37 @@ func TestTransitionGateSettingIsValidated(t *testing.T) {
 	patch(map[string]any{"enabled": true, "acceptance_statuses": []string{"done"}}).Want(http.StatusOK)
 	patch(map[string]any{"enabled": false}).Want(http.StatusOK)
 }
+
+// An open question parks the issue in cheese_decision. Answering it puts the
+// issue back, which must not re-enter acceptance on evidence gone stale.
+func TestTransitionGateCoversQuestionRestore(t *testing.T) {
+	seedTestCatalog(t)
+	createTestCustomStatus(t, "pilot_accept", "started")
+	gateOn(t)
+
+	for _, tc := range []struct{ name, snapshot, restored string }{
+		{"candidate still current", gateTestHead, "pilot_accept"},
+		{"candidate went stale", "2222222222222222222222222222222222222222", "in_progress"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defineCheeseDecision(t)
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+			dbfx.Exec(t, `UPDATE issue SET status = 'pilot_accept' WHERE id = $1`, f.issueID)
+			linkCandidatePRForTest(t, f.issueID, "open", gateTestHead, "SUCCESS")
+
+			question := askExportQuestion(t, f)
+			if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+				t.Fatalf("after the question the issue is %q, want cheese_decision", got)
+			}
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+			dbfx.Exec(t, `UPDATE github_pull_request SET snapshot_head_sha = $2
+				WHERE id IN (SELECT pull_request_id FROM issue_pull_request WHERE issue_id = $1)`, f.issueID, tc.snapshot)
+
+			answerExportQuestion(t, question.ID).Want(http.StatusCreated)
+			if got := issueStatusOf(t, f.issueID); got != tc.restored {
+				t.Fatalf("after the answer the issue is %q, want %q", got, tc.restored)
+			}
+		})
+	}
+}

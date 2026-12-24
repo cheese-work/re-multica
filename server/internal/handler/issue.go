@@ -4149,8 +4149,7 @@ type UpdateIssueRequest struct {
 	ParentIssueID           *string  `json:"parent_issue_id"`
 	ProjectID               *string  `json:"project_id"`
 	Stage                   *int32   `json:"stage"`
-	// DecisionKind (gate1_design, gate2_preview or risk) routes the transition
-	// check for a move into a decision status (RC-343). It is not stored.
+	// DecisionKind (gate1_design, gate2_preview, risk) is read by the transition check, not stored.
 	DecisionKind string `json:"decision_kind,omitempty"`
 	// AttachmentIDs lets the description editor bind newly uploaded files to
 	// this issue so they surface in `GET /api/issues/:id/attachments` and the

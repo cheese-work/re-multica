@@ -41,8 +41,7 @@ type workflowHandoff struct {
 	project db.Project
 }
 
-// applyIssueWorkflow applies the workflow rules, then the shared transition
-// check (RC-343) on the status the write would land on. It writes nothing.
+// applyIssueWorkflow runs the workflow rules, then the transition check on the resulting status.
 func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
 	hand, err := h.applyIssueWorkflowRules(ctx, prev, params, statusExplicit, assigneeTouched, enterOnMove, run)
 	if err == nil && params.Status.Valid {
@@ -490,8 +489,7 @@ func writeTransitionGateError(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// withDecisionKind validates a declared decision_kind and carries it to the
-// transition check. It answers 400 and returns nil for an unknown kind.
+// withDecisionKind puts decision_kind on r's context; an unknown kind answers 400 and returns nil.
 func withDecisionKind(w http.ResponseWriter, r *http.Request, raw string) *http.Request {
 	kind, err := transitiongate.ParseDecisionKind(raw)
 	if err != nil {

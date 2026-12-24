@@ -8,6 +8,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -119,7 +120,12 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	}
 	var p agentquestion.Payload
 	_ = json.Unmarshal(question.Question, &p)
-	updated, err := moveIssueStatus(ctx, q, current, statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, agentResumes), pgtype.UUID{})
+	status := statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, agentResumes)
+	// RC-343: the candidate may have gone stale while the question was open.
+	if transitiongate.Check(ctx, q, current.WorkspaceID, current.ID, current.Status, status, transitiongate.DecisionRisk) != nil {
+		status = issuestatus.InProgress
+	}
+	updated, err := moveIssueStatus(ctx, q, current, status, pgtype.UUID{})
 	if err != nil {
 		return updated, false, err
 	}
