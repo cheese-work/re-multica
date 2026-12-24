@@ -4,13 +4,11 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  newRuntimeOrderEntry,
   runtimeOrderOptions,
   startedRuntimeOrder,
   useSaveRuntimeOrder,
 } from "@multica/core/agents/runtime-order";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { isRuntimeUsableForUser } from "@multica/core/runtimes";
 import { runtimeRateLimitsOptions } from "@multica/core/runtimes/queries";
 import { runtimeReportsRateLimits, summarizeRateLimitViews } from "@multica/core/runtimes/rate-limits";
 import type { Agent, AgentRuntime } from "@multica/core/types";
@@ -27,7 +25,8 @@ import {
   useRateLimitText,
   useWindowViews,
 } from "../../runtimes/components/rate-limit-section";
-import { buildRuntimeMachines, runtimeMachineId, runtimeRowLabel } from "../../runtimes/components/runtime-machines";
+import { buildRuntimeMachines, runtimeRowLabel } from "../../runtimes/components/runtime-machines";
+import { backupCandidates, backupEntry } from "../backup-machines";
 
 /** More choices than this belong in the full order, which `onManage` opens. */
 const MAX_SUGGESTIONS = 2;
@@ -74,24 +73,10 @@ export function AgentWhereItRunsSection({
 
   // Saving also ends a hold, so while one is on only the full order offers it.
   const suggestions = order && !order.held && !hasBackup && current && currentIndex === 0
-    ? runtimes
-        .filter((runtime) =>
-          runtime.provider === current.provider &&
-          runtimeMachineId(runtime) !== runtimeMachineId(current) &&
-          runtime.status === "online" &&
-          !runtime.paused_at &&
-          isRuntimeUsableForUser(runtime, currentUserId))
-        .slice(0, MAX_SUGGESTIONS)
+    ? backupCandidates(runtimes, current, currentUserId).slice(0, MAX_SUGGESTIONS)
     : [];
   const addBackup = (id: string) => {
-    // The same tool runs there, so the model settings carry over. Arguments can
-    // hold paths and credentials of one machine, so they do not.
-    const backup = newRuntimeOrderEntry(id, {
-      model: agent.model ?? "",
-      thinking_level: agent.thinking_level ?? "",
-      service_tier: agent.service_tier ?? "",
-    });
-    void save.mutateAsync([...startedRuntimeOrder(agent, entries), backup]).then(
+    void save.mutateAsync([...startedRuntimeOrder(agent, entries), backupEntry(agent, id)]).then(
       () => toast.success(t(($) => $.runtime_order.where.added, { name: nameOf(id) })),
       (err: unknown) =>
         toast.error(err instanceof Error && err.message ? err.message : t(($) => $.runtime_order.save_failed)),

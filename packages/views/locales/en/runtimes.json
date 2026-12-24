@@ -178,7 +178,10 @@
       "stays_no_backup": "No backup machine is ready. Set one on the agent's page.",
       "stays_cannot_steer": "It cannot be asked to stop early.",
       "stays_follow_up": "Its next run on this issue is already waiting.",
-      "stays_no_access": "You cannot start runs for this agent."
+      "stays_no_access": "You cannot start runs for this agent.",
+      "move": "Move it to {{name}}",
+      "move_effect": "No backup machine is ready. {{name}} becomes a backup for this agent, and the run continues there.",
+      "move_failed": "Could not move the run. Try again."
     },
     "shutdown": {
       "running_one": "{{count}} run is going on this machine.",

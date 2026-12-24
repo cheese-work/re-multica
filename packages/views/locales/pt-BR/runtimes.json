@@ -178,7 +178,10 @@
       "stays_no_backup": "Nenhuma máquina reserva está pronta. Defina uma na página do agente.",
       "stays_cannot_steer": "Não é possível pedir que termine antes.",
       "stays_follow_up": "A próxima execução nesta tarefa já está na fila.",
-      "stays_no_access": "Você não pode iniciar execuções deste agente."
+      "stays_no_access": "Você não pode iniciar execuções deste agente.",
+      "move": "Mover para {{name}}",
+      "move_effect": "Nenhuma máquina reserva está pronta. {{name}} passa a ser uma máquina reserva do agente e a execução continua lá.",
+      "move_failed": "Não foi possível mover a execução. Tente novamente."
     },
     "shutdown": {
       "running_one": "{{count}} execução está em andamento nesta máquina.",

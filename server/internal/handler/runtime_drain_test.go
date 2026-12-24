@@ -65,9 +65,9 @@ func (f drainFixture) run(t *testing.T, name string, steer bool, over testutil.C
 	return agentID, taskID
 }
 
-func (f drainFixture) call(t *testing.T, actor, method string) *testutil.Response {
+func (f drainFixture) call(t *testing.T, actor, method string, body ...any) *testutil.Response {
 	t.Helper()
-	req := newRequestAs(actor, method, "/api/runtimes/"+f.machine+"/drain", nil)
+	req := newRequestAs(actor, method, "/api/runtimes/"+f.machine+"/drain", append(body, nil)[0])
 	req.Header.Set("X-Workspace-ID", f.fx.WorkspaceID)
 	handle := testHandler.GetMachineRuns
 	if method == http.MethodPost {
@@ -76,10 +76,10 @@ func (f drainFixture) call(t *testing.T, actor, method string) *testutil.Respons
 	return testutil.Call(t, handle, withURLParam(req, "runtimeId", f.machine))
 }
 
-func (f drainFixture) runs(t *testing.T, method string) map[string]machineRunResponse {
+func (f drainFixture) runs(t *testing.T, method string, req ...any) map[string]machineRunResponse {
 	t.Helper()
 	var body struct{ Runs []machineRunResponse }
-	f.call(t, f.owner, method).Want(http.StatusOK).JSON(&body)
+	f.call(t, f.owner, method, req...).Want(http.StatusOK).JSON(&body)
 	byTask := map[string]machineRunResponse{}
 	for _, run := range body.Runs {
 		byTask[run.TaskID] = run
@@ -153,6 +153,8 @@ func TestDrainLeavesRunsItCannotMove(t *testing.T) {
 	stay("no_backup", "no order", true, nil)
 	stay("no_backup", "only this machine", true, nil, f.machine)
 	stay("cannot_steer", "old cli", false, nil, f.machine, f.backup)
+	// Only a run that a backup would free says that it lacks one.
+	stay("cannot_steer", "old cli, no order", false, nil)
 	stay("not_an_issue", "chat", false, testutil.Cols{"issue_id": nil}, f.machine, f.backup)
 	agentID, busy := f.run(t, "follow up", true, nil, f.machine, f.backup)
 	want[busy] = "follow_up"
@@ -178,6 +180,20 @@ func TestDrainLeavesRunsItCannotMove(t *testing.T) {
 	if got := f.runs(t, http.MethodGet)[busy].State; got != "finished" {
 		t.Errorf("an ended run that was not moved is %q, want finished", got)
 	}
+}
+
+// Moving one run leaves the others where they are.
+func TestDrainMovesOnlyTheRunItIsAskedFor(t *testing.T) {
+	f := newDrainFixture(t)
+	_, asked := f.run(t, "asked", true, nil, f.machine, f.backup)
+	_, other := f.run(t, "other", true, nil, f.machine, f.backup)
+	f.call(t, f.owner, http.MethodPost, map[string]any{"task_id": "nope"}).Want(http.StatusBadRequest)
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_runtime WHERE id = $1 AND paused_at IS NOT NULL`, f.machine); n != 0 {
+		t.Fatal("a malformed request paused the machine")
+	}
+	runs := f.runs(t, http.MethodPost, map[string]any{"task_id": asked})
+	f.want(t, "asked", runs[asked], "moving", f.backup)
+	f.want(t, "other", runs[other], "running", f.backup)
 }
 
 // A run that ends while it is being handed over needs no takeover.
