@@ -1,6 +1,8 @@
 package service
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,6 +98,47 @@ func TestExhaustedTransientRetriesBlockPastSpentSystemWakeup(t *testing.T) {
 
 	if status, _ := workerIssueState(t, f); status != "blocked" {
 		t.Fatalf("issue status = %q, want blocked", status)
+	}
+}
+
+// One sweep can fail two agents' runs on the same issue. The outcome does not
+// depend on which one the sweep lists first.
+func TestSweepWithTwoFailuresOnOneIssueIgnoresTheirOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		attempt      int32
+		retried      int
+		want         string
+	}{
+		{"other run retried", "timeout", 1, 1, "in_progress"},
+		{"other run not retryable", "agent_error.process_failure", 1, 0, "blocked"},
+	} {
+		for _, exhaustedFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/exhausted first %v", tc.name, exhaustedFirst), func(t *testing.T) {
+				f, svc := seedDelegatedFailureFixture(t)
+				fx := dbfx.New(f.pool, f.workspaceID, f.userID)
+				fx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.workerIssue)
+				fail := func(agentID, reason string, attempt int32) db.AgentTaskQueue {
+					id := f.insertWorkerTask(t, "running", "comment", attempt, 2)
+					fx.Exec(t, `UPDATE agent_task_queue SET agent_id = $2, status = 'failed', completed_at = now(), failure_reason = $3, error = 'run failed' WHERE id = $1`, id, agentID, reason)
+					task, err := svc.Queries.GetAgentTask(t.Context(), id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return task
+				}
+				batch := []db.AgentTaskQueue{fail(f.worker, "timeout", 2), fail(f.coordinator, tc.reason, tc.attempt)}
+				if !exhaustedFirst {
+					slices.Reverse(batch)
+				}
+				if retried := svc.HandleFailedTasks(t.Context(), batch); retried != tc.retried {
+					t.Fatalf("retried = %d, want %d", retried, tc.retried)
+				}
+				if status, _ := workerIssueState(t, f); status != tc.want {
+					t.Fatalf("issue status = %q, want %q", status, tc.want)
+				}
+			})
+		}
 	}
 }
 

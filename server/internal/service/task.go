@@ -7452,20 +7452,26 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 	affectedAgents := make(map[string]pgtype.UUID)
 	processedIssues := make(map[string]bool)
 	retriedIssues := make(map[string]bool)
-	retried := 0
+	retriedTasks := make(map[pgtype.UUID]bool)
 
+	// Queue every follow-up run of the batch before any issue changes status:
+	// a later task's retry or recovery run can keep an earlier task's issue
+	// moving, so the outcome must not depend on the order of the batch.
 	for _, t := range tasks {
-		// Auto-retry first so the issue stays in_progress rather than
-		// flapping todo → in_progress within a tick.
-		retryPending := false
 		if child, _ := s.MaybeRetryFailedTask(ctx, t); child != nil {
-			retryPending = true
-			retried++
+			retriedTasks[t.ID] = true
 			if t.IssueID.Valid {
 				retriedIssues[util.UUIDToString(t.IssueID)] = true
 			}
 		}
-		if !retryPending {
+	}
+	for _, t := range tasks {
+		if !retriedTasks[t.ID] {
+			if exhaustedTransientFailure(t) {
+				// Never back to todo: the issue either blocks or waits for
+				// the work that still resumes it.
+				processedIssues[util.UUIDToString(t.IssueID)] = true
+			}
 			if t.FailureReason.String != taskfailure.ReasonProcessCleanupUnconfirmed.String() && t.FailureReason.String != taskfailure.ReasonProcessCleanupBlocked.String() {
 				if _, err := s.recoverDelegatedTaskFailure(ctx, t); err != nil {
 					slog.Warn("handle failed tasks: delegated failure recovery failed",
@@ -7475,6 +7481,12 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 					)
 				}
 			}
+		}
+	}
+
+	for _, t := range tasks {
+		retryPending := retriedTasks[t.ID]
+		if !retryPending {
 			// Same terminal-failure comment FailTaskWithTransition posts, so
 			// swept tasks are not silent on their issue.
 			if t.IssueID.Valid && t.Error.String != "" {
@@ -7505,9 +7517,6 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 				// a key comparison on purpose. (MUL-6243, MUL-7240)
 				effectiveStatus := issuestatus.Effective(ctx, s.Queries, issue.WorkspaceID, issue.Status)
 				if effectiveStatus == "in_progress" && !retryPending && exhaustedTransientFailure(t) {
-					// Never back to todo: the issue either blocks or waits
-					// for the work that still resumes it.
-					processedIssues[issueKey] = true
 					s.blockIssueAfterExhaustedRetries(ctx, t)
 				} else if effectiveStatus == "in_progress" && !processedIssues[issueKey] && !retriedIssues[issueKey] {
 					processedIssues[issueKey] = true
@@ -7554,7 +7563,7 @@ func (s *TaskService) HandleFailedTasks(ctx context.Context, tasks []db.AgentTas
 		s.ReconcileAgentStatus(ctx, agentID)
 	}
 	s.notifyTasksFinished(tasks)
-	return retried
+	return len(retriedTasks)
 }
 
 // exhaustedTransientFailure reports whether an issue task ended on a transient
