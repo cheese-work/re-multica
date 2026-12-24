@@ -62,18 +62,27 @@ const (
 func TestMain(m *testing.M) {
 	ctx := context.Background()
 	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
+	dbConfigured := dbURL != ""
+	if !dbConfigured {
 		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
 	}
 
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
+		if dbConfigured {
+			fmt.Fprintln(os.Stderr, "Failed to configure integration test database from DATABASE_URL")
+			os.Exit(1)
+		}
 		fmt.Printf("Skipping integration tests: could not connect to database: %v\n", err)
 		os.Exit(0)
 	}
 	if err := pool.Ping(ctx); err != nil {
-		fmt.Printf("Skipping integration tests: database not reachable: %v\n", err)
 		pool.Close()
+		if dbConfigured {
+			fmt.Fprintln(os.Stderr, "Failed to connect to integration test database configured by DATABASE_URL")
+			os.Exit(1)
+		}
+		fmt.Printf("Skipping integration tests: database not reachable: %v\n", err)
 		os.Exit(0)
 	}
 
