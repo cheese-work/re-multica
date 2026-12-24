@@ -2,12 +2,15 @@ package agent
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
@@ -21,6 +24,14 @@ import (
 // run-scoped temp directory passed with --add-dir, so it never touches the
 // task's working directory or a user's repository, and it is removed when the
 // process exits.
+//
+// The directory's path is part of what the provider's prompt cache matches on:
+// resuming a conversation with a path it has not seen reads nothing from the
+// cache (MUL-11997). So the contents are per run, but the name repeats when the
+// conversation is resumed. It must never repeat across conversations: agy
+// remembers the --add-dir paths a conversation was given and loads them again
+// on resume, ahead of the current one. A path another conversation can occupy
+// would hand over that conversation's servers and credentials.
 //
 // agy loads the other two files on every run and they win a same-name clash:
 // their entry starts, with its own command and credentials, and the managed
@@ -96,7 +107,7 @@ func (b *antigravityBackend) prepareAntigravityMcp(opts ExecOptions) (dir, notic
 	if err := antigravityMcpNameClash(servers, antigravityGlobalMcpConfigPath(), opts.Cwd); err != nil {
 		return "", "", err
 	}
-	dir, err = writeAntigravityMcpDir(servers)
+	dir, err = writeAntigravityMcpDir(servers, opts.ConversationKey)
 	return dir, notice, err
 }
 
@@ -381,17 +392,23 @@ func readAntigravityMcpNames(path string) map[string]bool {
 // is written, since agy does not expand ${VAR}), so the
 // directory is private to the daemon user and removeAntigravityMcpDir deletes
 // it when the run ends.
-func writeAntigravityMcpDir(servers map[string]any) (string, error) {
+func writeAntigravityMcpDir(servers map[string]any, conversationKey string) (string, error) {
 	encoded, err := json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	dir, err := os.MkdirTemp("", antigravityMcpDirPrefix)
+	dir, err := makeAntigravityMcpDir(conversationKey)
 	if err != nil {
 		return "", err
 	}
 	agentsDir := filepath.Join(dir, ".agents")
 	if err := os.Mkdir(agentsDir, 0o700); err != nil {
+		removeAntigravityMcpDir(dir)
+		return "", err
+	}
+	// A name that repeats per conversation cannot carry the PID SweepRunTemp
+	// needs. Written before the credentials, so they never lack an owner.
+	if err := os.WriteFile(filepath.Join(dir, runTempOwnerFile), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		removeAntigravityMcpDir(dir)
 		return "", err
 	}
@@ -402,6 +419,22 @@ func writeAntigravityMcpDir(servers map[string]any) (string, error) {
 	return dir, nil
 }
 
+// makeAntigravityMcpDir creates the run's directory under a name derived from
+// conversationKey, or a random one when the run belongs to no conversation.
+// Mkdir only succeeds for a path that does not exist, so a run never writes
+// into or removes a directory it did not create; if the name is taken it uses
+// a random one.
+func makeAntigravityMcpDir(conversationKey string) (string, error) {
+	if conversationKey != "" {
+		sum := sha256.Sum256([]byte(conversationKey))
+		dir := filepath.Join(os.TempDir(), antigravityMcpDirPrefix+hex.EncodeToString(sum[:16]))
+		if os.Mkdir(dir, 0o700) == nil {
+			return dir, nil
+		}
+	}
+	return os.MkdirTemp("", RunTempPattern(antigravityMcpDirPrefix, ""))
+}
+
 // removeAntigravityMcpDir deletes a directory writeAntigravityMcpDir created
 // and refuses any other path.
 func removeAntigravityMcpDir(dir string) {
@@ -409,25 +442,6 @@ func removeAntigravityMcpDir(dir string) {
 		return
 	}
 	_ = os.RemoveAll(dir)
-}
-
-// CleanupStaleAntigravityMcpDirs removes run directories a crashed or killed
-// daemon left behind. The daemon calls it once at startup, before any run.
-func CleanupStaleAntigravityMcpDirs() int {
-	matches, err := filepath.Glob(filepath.Join(os.TempDir(), antigravityMcpDirPrefix+"*"))
-	if err != nil {
-		return 0
-	}
-	removed := 0
-	for _, dir := range matches {
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			continue
-		}
-		if err := os.RemoveAll(dir); err == nil {
-			removed++
-		}
-	}
-	return removed
 }
 
 // antigravityMcpStillConnectingRe matches the line agy logs every 30s while
