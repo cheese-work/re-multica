@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,10 +44,10 @@ var replayRuns = []struct {
 	{"15:30:27", 1, true},
 }
 
-// Replays the day against the breaker with one worker: each first attempt is a
-// task arriving, a run takes a minute, the server retries a failure once, and a
-// run meets what the next real run met.
-func TestProviderBreakerReplaysOutage(t *testing.T) {
+// Replays the day with one worker: each first attempt is a task arriving, a run
+// takes a minute, the server retries a failure once, and a run or probe meets
+// what the next real run met. turnProbe picks the daemon probe over task probes.
+func replayOutage(turnProbe bool) (failed, completed, lost, probes, queued int, afterRecovery time.Duration) {
 	answers := func(now time.Time) bool {
 		for _, r := range replayRuns {
 			if !at(r.start).Before(now) {
@@ -55,8 +57,13 @@ func TestProviderBreakerReplaysOutage(t *testing.T) {
 		return true
 	}
 	var b providerBreaker
+	probeErr := errors.New("no reply")
+	if turnProbe {
+		b.setTurnProbe("codex/", func(context.Context) (int64, error) { return 0, nil })
+	}
 	var queue []int // attempt number of each queued task
-	var failed, completed, lost, next int
+	var next int
+	recovered := at("15:24:22") // just after the last failed run started
 	for now := at("10:33:00"); now.Before(at("16:30:00")); now = now.Add(time.Second) {
 		for ; next < len(replayRuns) && !at(replayRuns[next].start).After(now); next++ {
 			if replayRuns[next].attempt == 1 {
@@ -66,20 +73,34 @@ func TestProviderBreakerReplaysOutage(t *testing.T) {
 		if len(queue) == 0 {
 			continue
 		}
+		if _, due := b.startProbe("codex/", now); due {
+			probes++
+			if answers(now) {
+				now = now.Add(10 * time.Second)
+				b.finishProbe("codex/", nil, now)
+			} else {
+				now = now.Add(time.Minute)
+				b.finishProbe("codex/", probeErr, now)
+			}
+			continue
+		}
 		if n, restricted := b.allowance("codex/", now); restricted && n == 0 {
 			continue
 		}
 		attempt := queue[0]
 		queue = queue[1:]
 		b.admit("codex/", "t")
-		ok, end := answers(now), now.Add(time.Minute)
-		now = end
+		if afterRecovery == 0 && !now.Before(recovered) {
+			afterRecovery = now.Sub(recovered)
+		}
+		ok := answers(now)
+		now = now.Add(time.Minute)
 		if ok {
 			completed++
 			b.succeeded("codex/")
 		} else {
 			failed++
-			b.failed("codex/", "t", "no progress", end, time.Time{})
+			b.failed("codex/", "t", "no progress", now, time.Time{})
 			if attempt < 2 {
 				queue = append([]int{attempt + 1}, queue...)
 			} else {
@@ -88,9 +109,65 @@ func TestProviderBreakerReplaysOutage(t *testing.T) {
 		}
 		b.release("codex/", "t")
 	}
-	t.Logf("failed runs %d (29 as recorded), completed %d, tasks lost %d, still queued %d", failed, completed, lost, len(queue))
-	if len(queue) != 0 || failed > 17 {
-		t.Fatalf("failed=%d queued=%d, want at most 17 failed runs and a drained queue", failed, len(queue))
+	return failed, completed, lost, probes, len(queue), afterRecovery
+}
+
+func TestProviderBreakerReplaysOutage(t *testing.T) {
+	for _, turnProbe := range []bool{false, true} {
+		failed, completed, lost, probes, queued, after := replayOutage(turnProbe)
+		t.Logf("daemon probe %v: failed runs %d (29 recorded), completed %d, tasks lost %d, probes %d, first task %s after recovery",
+			turnProbe, failed, completed, lost, probes, after)
+		if queued != 0 {
+			t.Fatalf("daemon probe %v: %d tasks never drained", turnProbe, queued)
+		}
+		if turnProbe && (failed > 9 || lost > 3 || after > breakerMaxWait+time.Minute) {
+			t.Fatalf("failed=%d lost=%d after=%s, want at most 9, 3 and the delay cap", failed, lost, after)
+		}
+	}
+}
+
+// With a daemon probe no task is claimed while held, the probe needs a queued
+// task, and one real task goes first after it succeeds.
+func TestTurnProbeHoldsTasksAndDrains(t *testing.T) {
+	var queued atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if queued.Load() {
+			_, _ = w.Write([]byte(`[{"status":"queued"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"status":"dispatched"}]`))
+	}))
+	defer srv.Close()
+	d := New(Config{ServerBaseURL: srv.URL}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
+	var probes atomic.Int64
+	d.breaker.setTurnProbe("codex/", func(context.Context) (int64, error) { probes.Add(1); return 1, nil })
+	for range breakerThreshold {
+		d.breaker.failed("codex/", "old", "x", time.Now().Add(-time.Hour), time.Time{})
+	}
+	probe := func() {
+		d.maybeProbe(context.Background(), "codex/", []string{"a"})
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			d.breaker.mu.Lock()
+			running := d.breaker.scopes["codex/"].probing
+			d.breaker.mu.Unlock()
+			if !running || time.Now().After(deadline) {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if n, _ := d.breaker.allowance("codex/", time.Now()); n != 0 {
+		t.Fatalf("a task may be claimed while held: %d", n)
+	}
+	probe()
+	if probes.Load() != 0 {
+		t.Fatal("probed with nothing queued")
+	}
+	queued.Store(true)
+	probe()
+	if n, restricted := d.breaker.allowance("codex/", time.Now()); probes.Load() != 1 || n != 1 || !restricted {
+		t.Fatalf("probes=%d allowance=%d restricted=%v, want one task first", probes.Load(), n, restricted)
 	}
 }
 

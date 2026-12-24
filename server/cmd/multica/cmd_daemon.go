@@ -1824,11 +1824,6 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	if reason, ok := health["reload_pending_reason"].(string); ok && reason != "" {
 		rows = append(rows, row{"Restart pending", reason})
 	}
-	if held, ok := health["held_providers"].([]any); ok {
-		for _, h := range held {
-			rows = append(rows, row{"Queue held", fmt.Sprint(h)})
-		}
-	}
 	if agents, ok := health["agents"].([]any); ok && len(agents) > 0 {
 		parts := make([]string, len(agents))
 		for i, a := range agents {
@@ -1851,6 +1846,10 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 	}
 	if ws, ok := health["workspaces"].([]any); ok {
 		rows = append(rows, row{"Workspaces", strconv.Itoa(len(ws))})
+	}
+
+	for _, held := range heldQueues(health) {
+		rows = append(rows, row{"Queue held", held})
 	}
 
 	keyWidth := 0

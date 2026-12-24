@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -15,16 +17,18 @@ import (
 
 // Provider circuit breaker (RC-328). After repeated provider failures the daemon
 // stops claiming for that provider scope, so work stays queued instead of
-// failing. One queued task at a time probes; a success lifts the hold in steps.
+// failing. While held, Codex scopes are probed with a tiny turn of the daemon's
+// own; other providers let one queued task at a time probe. A success lifts the
+// hold in steps.
 const (
 	breakerThreshold = 3
 	// Five minutes, not two: a first-turn timeout takes a full minute, so three
 	// serial failures span just over two minutes.
 	breakerWindow    = 5 * time.Minute
 	breakerFirstWait = time.Minute
-	// ponytail: a failed probe is a failed run, so the cap trades failed runs
-	// for noticing recovery up to this late.
-	breakerMaxWait   = 30 * time.Minute
+	// Recovery is noticed at most this late. Going to 30 minutes would save few
+	// probes (23 against 17 over the replayed outage) and double that.
+	breakerMaxWait   = 15 * time.Minute
 	breakerDrainDone = 8 // in-flight allowance at which draining ends
 )
 
@@ -36,6 +40,9 @@ type breakerScope struct {
 	probe     string // task id of the probe in flight
 	limit     int    // in-flight allowance while draining; 0 means unlimited
 	inflight  map[string]bool
+
+	turnProbe agent.CodexTurnProbe // nil: a queued task probes instead
+	probing   bool
 }
 
 // providerBreaker is in memory on purpose: a restarted daemon starts closed and
@@ -62,7 +69,7 @@ func (b *providerBreaker) allowance(key string, now time.Time) (n int, restricte
 	s := b.scope(key)
 	switch {
 	case s.reason != "":
-		if s.probe == "" && !now.Before(s.nextProbe) {
+		if s.turnProbe == nil && s.probe == "" && !now.Before(s.nextProbe) {
 			return 1, true
 		}
 		return 0, true
@@ -78,7 +85,7 @@ func (b *providerBreaker) admit(key, taskID string) {
 	defer b.mu.Unlock()
 	s := b.scope(key)
 	s.inflight[taskID] = true
-	if s.reason != "" && s.probe == "" {
+	if s.reason != "" && s.probe == "" && s.turnProbe == nil {
 		s.probe = taskID
 	}
 }
@@ -93,6 +100,49 @@ func (b *providerBreaker) release(key, taskID string) {
 	if s.probe == taskID {
 		s.probe = ""
 	}
+}
+
+func (b *providerBreaker) setTurnProbe(key string, probe agent.CodexTurnProbe) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.scope(key).turnProbe = probe
+}
+
+// startProbe hands out the scope's probe when one is due and none is running.
+func (b *providerBreaker) startProbe(key string, now time.Time) (agent.CodexTurnProbe, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.scope(key)
+	if s.reason == "" || s.turnProbe == nil || s.probing || now.Before(s.nextProbe) {
+		return nil, false
+	}
+	s.probing = true
+	return s.turnProbe, true
+}
+
+// finishProbe applies a probe result. A success admits one real task first.
+func (b *providerBreaker) finishProbe(key string, err error, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.scope(key)
+	s.probing = false
+	switch {
+	case s.reason == "":
+	case err == nil:
+		s.reason, s.wait, s.limit = "", 0, 1
+	case errors.Is(err, agent.ErrProbeUnavailable):
+		s.turnProbe = nil
+	default:
+		s.wait = min(s.wait*2, breakerMaxWait)
+		s.nextProbe = now.Add(s.wait)
+	}
+}
+
+// skipProbe gives back a probe that was not run.
+func (b *providerBreaker) skipProbe(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.scope(key).probing = false
 }
 
 // succeeded reports whether this success lifted a hold.
@@ -156,7 +206,9 @@ func (b *providerBreaker) held() []string {
 			continue
 		}
 		next := "next probe at " + s.nextProbe.Format(time.RFC3339)
-		if s.probe != "" {
+		if s.probing {
+			next = "probe running"
+		} else if s.probe != "" {
 			next = "probe running: task " + s.probe
 		}
 		out = append(out, fmt.Sprintf("%s: provider failing (%s); queued tasks wait, %s", strings.TrimSuffix(key, "/"), s.reason, next))
@@ -217,6 +269,61 @@ func (d *Daemon) exhaustedUntil(runtimeID string) (reset time.Time) {
 	return reset
 }
 
+// captureTurnProbe remembers how to probe this runtime's provider the way the
+// task about to start reaches it.
+// ponytail: custom args that redirect the provider are not copied, and the last
+// started task's credential and model stand for the scope.
+func (d *Daemon) captureTurnProbe(runtimeID string, cmd agent.Command, env map[string]string, model, codexHome string) {
+	probe, err := agent.NewCodexTurnProbe(cmd, env, model, codexHome)
+	if err != nil {
+		d.logger.Warn("provider probe unavailable; a queued task will probe", "error", err)
+	}
+	d.breaker.setTurnProbe(d.breakerKey(runtimeID), probe)
+}
+
+// maybeProbe runs a due probe in the background, only while a task is queued.
+func (d *Daemon) maybeProbe(ctx context.Context, key string, runtimeIDs []string) {
+	probe, ok := d.breaker.startProbe(key, time.Now())
+	if !ok {
+		return
+	}
+	go func() {
+		queued, err := d.hasQueuedTask(ctx, runtimeIDs)
+		if !queued {
+			if err != nil {
+				d.logger.Debug("list queued tasks for probe", "scope", key, "error", err)
+			}
+			d.breaker.skipProbe(key)
+			return
+		}
+		tokens, err := probe(ctx)
+		if ctx.Err() != nil {
+			d.breaker.skipProbe(key)
+			return
+		}
+		d.logger.Info("provider probe", "scope", key, "ok", err == nil, "tokens", tokens, "error", err)
+		d.breaker.finishProbe(key, err, time.Now())
+		signalPollerWakeup(d.pollerWakeup)
+	}()
+}
+
+func (d *Daemon) hasQueuedTask(ctx context.Context, runtimeIDs []string) (bool, error) {
+	for _, id := range runtimeIDs {
+		var pending []struct {
+			Status string `json:"status"`
+		}
+		if err := d.client.getJSON(ctx, "/api/daemon/runtimes/"+url.PathEscape(id)+"/tasks/pending", &pending); err != nil {
+			return false, err
+		}
+		for _, task := range pending {
+			if task.Status == "queued" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // claimUnheld is claimTasksWSFirst minus held scopes. Unrestricted runtimes are
 // claimed together; each restricted scope gets its own claim capped at its
 // allowance, so a probe is exactly one task.
@@ -256,6 +363,7 @@ func (d *Daemon) claimUnheld(ctx context.Context, runtimeIDs []string, maxTasks 
 		}
 	}
 	for key, ids := range restricted {
+		d.maybeProbe(ctx, key, ids)
 		if n := min(allowed[key], maxTasks-len(out.Tasks)); n > 0 {
 			if err := claim(ids, n); err != nil {
 				// Tasks already claimed must still be dispatched.

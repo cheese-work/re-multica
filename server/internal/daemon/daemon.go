@@ -11181,6 +11181,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		prompt, skillInvocation = buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)
 		freshFallbackPrompt = ""
 	}
+	if provider == "codex" && env.CodexHome != "" {
+		var customEnv map[string]string
+		if task.Agent != nil {
+			customEnv = sanitizeAgentEnv(task.Agent.CustomEnv)
+		}
+		d.captureTurnProbe(task.RuntimeID, agent.Command{Path: entry.Path, Prefix: profileFixedArgs}, customEnv, model, env.CodexHome)
+	}
 	backend, err := agent.ResolveBackend(provider, backendConfig)
 	if err != nil {
 		return TaskResult{}, fmt.Errorf("create agent backend: %w", err)
