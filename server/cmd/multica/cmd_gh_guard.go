@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/internal/prtitle"
@@ -83,7 +84,7 @@ func checkGHRules(args []string, getenv func(string) string) error {
 			config, _ := gitOutput("", "config", "--get-regexp", `^remote\..*\.(url|gh-resolved)$`)
 			return upstreampr.BaseRemote(config)
 		})
-		if err := upstreampr.Check(target, strings.Split(repos, "\n"), getenv("GH_HOST")); err != nil {
+		if err := upstreampr.Check(target, strings.Split(repos, "\n"), ghDefaultHost(getenv)); err != nil {
 			return refuse(err)
 		}
 	}
@@ -102,6 +103,44 @@ func checkGHRules(args []string, getenv func(string) string) error {
 		}
 	}
 	return nil
+}
+
+// ghDefaultHost returns the host gh uses for a target that names none: GH_HOST,
+// else the only host in its hosts.yml, else "" (github.com). getenv must be the
+// environment gh will run with.
+func ghDefaultHost(getenv func(string) string) string {
+	if h := strings.TrimSpace(getenv("GH_HOST")); h != "" {
+		return h
+	}
+	dir := getenv("GH_CONFIG_DIR")
+	if dir == "" {
+		if x := getenv("XDG_CONFIG_HOME"); x != "" {
+			dir = filepath.Join(x, "gh")
+		} else if a := getenv("AppData"); runtime.GOOS == "windows" && a != "" {
+			dir = filepath.Join(a, "GitHub CLI")
+		} else {
+			home := getenv("HOME")
+			if runtime.GOOS == "windows" {
+				home = getenv("USERPROFILE")
+			}
+			if home == "" {
+				return ""
+			}
+			dir = filepath.Join(home, ".config", "gh")
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "hosts.yml"))
+	if err != nil {
+		return ""
+	}
+	var hosts map[string]any
+	if yaml.Unmarshal(data, &hosts) != nil || len(hosts) != 1 {
+		return ""
+	}
+	for h := range hosts {
+		return h
+	}
+	return ""
 }
 
 // checkManagedGH applies the same rules on the managed gh entry points

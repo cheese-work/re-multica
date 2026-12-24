@@ -460,3 +460,51 @@ func TestGHGuardRefusesPRsIntoAnUpstreamWithAnAgentFork(t *testing.T) {
 		}
 	})
 }
+
+// RC-455: with no GH_HOST, gh sends a hostless request to the only host in its
+// hosts.yml, so the upstream guard has to assume that host too.
+func TestGHGuardUsesGHDefaultHost(t *testing.T) {
+	config := func(hosts string) string {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(hosts), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	enterprise := config("github.example.com:\n    user: u\n")
+	both := config("github.com:\n    user: u\ngithub.example.com:\n    user: u\n")
+	args := []string{"api", "-X", "POST", "repos/acme/app/pulls"}
+	env := func(dir string) map[string]string {
+		return map[string]string{"MULTICA_GH_GUARD_DIR": dir, "MULTICA_GH_GUARD_REPOS": "https://github.com/acme/app-fork", "GH_CONFIG_DIR": dir}
+	}
+	if err := checkManagedGH(args, mapEnv(env(enterprise))); err != nil {
+		t.Fatalf("Enterprise-only setup: %v; want allowed", err)
+	}
+	if err := checkManagedGH(args, mapEnv(env(both))); err == nil {
+		t.Fatal("two hosts: gh uses github.com; want the refusal")
+	}
+
+	// gh-proxy swaps the isolated config dir for the host one before running gh.
+	if runtime.GOOS == "windows" {
+		return
+	}
+	gh := filepath.Join(t.TempDir(), "gh")
+	writeGHFixture(t, gh, "#!/bin/sh\nexit 0\n")
+	isolated := t.TempDir()
+	for k, v := range env(isolated) {
+		t.Setenv(k, v)
+	}
+	for _, k := range []string{"GH_HOST", "GH_REPO", "MULTICA_DAEMON_PORT", "MULTICA_TOKEN", "MULTICA_GH_PATH", "MULTICA_GH_PROXY"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("MULTICA_REAL_GH_PATH", gh)
+	t.Setenv("MULTICA_ISOLATED_GH_CONFIG_DIR", isolated)
+	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", enterprise)
+	if err := runRepoGHProxy(nil, args); err != nil {
+		t.Fatalf("gh-proxy with an Enterprise-only host config: %v; want allowed", err)
+	}
+	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", both)
+	if err := runRepoGHProxy(nil, args); err == nil {
+		t.Fatal("gh-proxy with two hosts: want the refusal")
+	}
+}
