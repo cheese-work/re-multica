@@ -35,11 +35,10 @@ const slot = (over = {}) => ({
   ...over,
 });
 const dispatch = (over = {}) =>
-  slot({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, DISPATCH_PIN: PIN, ALLOWED_ACTORS: "owner, ops", ...over });
+  slot({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, ALLOWED_ACTORS: "owner, ops", ...over });
 
 const goodHost = {
   RUNNER_NAME: "builder-07",
-  ALLOWED_RUNNERS: "builder-0*, spare",
   RUNNER_ENVIRONMENT: "self-hosted",
   RUNNER_OS: "Linux",
   RUNNER_ARCH: "X64",
@@ -65,7 +64,7 @@ test("a deployment slot qualifies the commit it chose into this repository's pac
   assert.deepEqual(gate(slot()), { sha: SHA, backend: "fork-backend", web: "fork-web" });
 });
 
-test("valid manual run from main qualifies only the configured pin", () => {
+test("a manual run from main by a listed actor qualifies the commit it names", () => {
   assert.equal(gate(dispatch()).sha, PIN);
 });
 
@@ -82,10 +81,8 @@ for (const [name, env, msg] of [
   ["label with spaces", slot({ RUNNER_LABEL: "a b" }), /host-specific runner label/],
   ["short slot SHA", slot({ DISPATCH_SHA: "eeadfcbe" }), /not a full lowercase commit SHA/],
   ["repository named like the release images", slot({ GITHUB_REPOSITORY: "acme/multica", TRUSTED_REPOSITORY: "acme/multica" }), /overwrite a release image/],
-  ["manual run of an arbitrary commit", dispatch({ DISPATCH_SHA: "b".repeat(40) }), /only qualify the configured pin/],
-  ["manual run of a branch name", dispatch({ DISPATCH_SHA: "main" }), /only qualify the configured pin/],
-  ["manual run without a pin", dispatch({ DISPATCH_PIN: "" }), /manual runs are off/],
-  ["manual run with a short pin", dispatch({ DISPATCH_PIN: "aaaa", DISPATCH_SHA: "aaaa" }), /manual runs are off/],
+  ["manual run of a branch name", dispatch({ DISPATCH_SHA: "main" }), /not a full lowercase commit SHA/],
+  ["manual run of a short SHA", dispatch({ DISPATCH_SHA: "aaaa" }), /not a full lowercase commit SHA/],
   ["manual run from a branch", dispatch({ GITHUB_REF: "refs/heads/other" }), /untrusted ref/],
   ["manual run by another actor", dispatch({ GITHUB_ACTOR: "bot" }), /may not start or rerun a manual run/],
   ["manual run with no allowed actors", dispatch({ ALLOWED_ACTORS: "" }), /may not start or rerun a manual run/],
@@ -101,9 +98,8 @@ for (const [name, env, msg] of [
   test(`gate refuses: ${name}`, () => assert.throws(() => gate(env), msg));
 }
 
-test("host accepts a listed self-hosted Linux amd64 runner, by exact name or prefix", () => {
+test("host accepts a self-hosted Linux amd64 runner with an amd64 Docker engine", () => {
   assert.doesNotThrow(() => host(goodHost));
-  assert.doesNotThrow(() => host({ ...goodHost, RUNNER_NAME: "spare" }));
 });
 
 test("push rerun by a listed actor and a manual rerun by a listed initiator still qualify", () => {
@@ -115,10 +111,6 @@ test("push rerun by a listed actor and a manual rerun by a listed initiator stil
 
 for (const [name, over, msg] of [
   ["hosted runner", { RUNNER_ENVIRONMENT: "github-hosted" }, /not self-hosted/],
-  ["amd64 runner that carries the label but is not listed", { RUNNER_NAME: "other-x64" }, /not a listed build runner/],
-  ["runner list unset", { ALLOWED_RUNNERS: "" }, /not a listed build runner/],
-  ["bare wildcard in the runner list", { ALLOWED_RUNNERS: "*" }, /not a listed build runner/],
-  ["exact entry is not a prefix", { ALLOWED_RUNNERS: "builder-0" }, /not a listed build runner/],
   ["macOS runner", { RUNNER_OS: "macOS" }, /not Linux/],
   ["arm64 runner", { RUNNER_ARCH: "ARM64" }, /not X64/],
   ["arm64 machine", { MACHINE: "aarch64" }, /not x86_64/],
@@ -382,11 +374,10 @@ for (const [mode, flags] of [["by default", []], ["with --preserve-symlinks-main
 }
 
 test("subprocess fixtures ignore the runner's own GitHub and qualification variables", () => {
-  const hostile = { PATH: process.env.PATH, GITHUB_TRIGGERING_ACTOR: "re-run-bot[bot]", GITHUB_REF_PROTECTED: "false", ALLOWED_RUNNERS: "x", CLI_PATH: "/nope" };
+  const hostile = { PATH: process.env.PATH, GITHUB_TRIGGERING_ACTOR: "re-run-bot[bot]", GITHUB_REF_PROTECTED: "false", CLI_PATH: "/nope" };
   const env = childEnv(slot(), hostile);
   assert.equal(env.GITHUB_TRIGGERING_ACTOR, "owner");
   assert.equal(env.GITHUB_REF_PROTECTED, "true");
-  assert.equal(env.ALLOWED_RUNNERS, undefined);
   assert.equal(env.CLI_PATH, undefined);
   assert.equal(run(["gate"], env).status, 0);
   assert.match(run(["gate"], childEnv(slot({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2" }), hostile)).stderr, /actor intruder may not rerun/);
@@ -614,6 +605,17 @@ test("nothing builds on a push, and no build cancels another commit's", { skip: 
   assert.equal(planned.cancel, false);
   assert.notEqual(planned.group, concurrency({ event_name: "schedule" }, { sha: PIN }).group);
   assert.notEqual(planned.group, concurrency({ event_name: "workflow_dispatch" }, { sha: SHA }).group, "a refused manual run cannot displace a slot's build");
+});
+
+test("a manual run still builds only commits of main", { skip: workflowSkip }, () => {
+  assert.ok(readFileSync(WORKFLOW, "utf8").includes('git -C src merge-base --is-ancestor "$TARGET_SHA" "$GITHUB_SHA"\n'));
+});
+
+test("only the qualification build skips the type check that CI did for the commit", { skip: workflowSkip }, () => {
+  assert.match(readFileSync(WORKFLOW, "utf8"), /publish web "\$WEB_PACKAGE" Dockerfile\.web \\\n +--build-arg "NEXT_SKIP_TYPECHECK=1"/);
+  const web = dockerfile("Dockerfile.web");
+  const arg = web.search(/^ARG NEXT_SKIP_TYPECHECK\nENV NEXT_SKIP_TYPECHECK=\$NEXT_SKIP_TYPECHECK$/m);
+  assert.ok(arg > web.indexOf(" AS builder") && arg < web.indexOf("@multica/web build"), "off by default, set before the build");
 });
 
 test("a cold cache can be seeded without any settings change, and a variable tightens the limit", { skip: workflowSkip }, () => {

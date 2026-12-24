@@ -42,6 +42,13 @@ const (
 	// (\u003c), so the hook reply stays inside the relay's response limit.
 	antigravityHookGuidanceLimit = 264 << 10
 	antigravityHookEmptyReply    = "{}"
+	// antigravitySpoolMatcher names the tools whose large results are spooled
+	// (`multica tool-spool-hook`): commands, web search and MCP. File reads are
+	// left whole, because an edit has to match the file's real text. agy sends
+	// the result to the hook since 1.5.22; an older one gets no change.
+	antigravitySpoolMatcher        = "run_command|manage_task|search_web|call_mcp_tool|read_resource|mcp_.*"
+	antigravitySpoolCommand        = `"$MULTICA_CLI_PATH" tool-spool-hook`
+	antigravitySpoolTimeoutSeconds = 30
 )
 
 // The relay must be able to carry the largest reply the session can build.
@@ -170,6 +177,10 @@ func antigravityManagedHooks(data []byte) bool {
 		return false
 	}
 	generated, err := antigravityHooksFileData(hooks[0].Command)
+	if err == nil && len(file[antigravityHookName].PostToolUse) == 0 {
+		// An earlier daemon installed only the steering hook.
+		generated, err = marshalAntigravityHooks(antigravityHookConfig{PreInvocation: hooks})
+	}
 	return err == nil && bytes.Equal(data, generated)
 }
 
@@ -425,15 +436,27 @@ type antigravityHookEntry struct {
 
 type antigravityHookConfig struct {
 	PreInvocation []antigravityHookEntry `json:"PreInvocation"`
+	PostToolUse   []antigravityToolHooks `json:"PostToolUse,omitempty"`
+}
+
+type antigravityToolHooks struct {
+	Matcher string                 `json:"matcher"`
+	Hooks   []antigravityHookEntry `json:"hooks"`
 }
 
 func antigravityHooksFileData(command string) ([]byte, error) {
-	file := map[string]antigravityHookConfig{
-		antigravityHookName: {PreInvocation: []antigravityHookEntry{{
+	return marshalAntigravityHooks(antigravityHookConfig{
+		PreInvocation: []antigravityHookEntry{{
 			Type: "command", Command: command, Timeout: antigravityHookTimeoutSeconds,
-		}}},
-	}
-	data, err := json.MarshalIndent(file, "", "  ")
+		}},
+		PostToolUse: []antigravityToolHooks{{Matcher: antigravitySpoolMatcher, Hooks: []antigravityHookEntry{{
+			Type: "command", Command: antigravitySpoolCommand, Timeout: antigravitySpoolTimeoutSeconds,
+		}}}},
+	})
+}
+
+func marshalAntigravityHooks(config antigravityHookConfig) ([]byte, error) {
+	data, err := json.MarshalIndent(map[string]antigravityHookConfig{antigravityHookName: config}, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("marshal antigravity hooks: %w", err)
 	}
