@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
@@ -122,8 +123,21 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	_ = json.Unmarshal(question.Question, &p)
 	status := statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, agentResumes)
 	// RC-343: the candidate may have gone stale while the question was open.
-	if transitiongate.Check(ctx, q, current.WorkspaceID, current.ID, current.Status, status, transitiongate.DecisionRisk) != nil {
+	// A workspace can gate in_progress too, so the fallback is checked the same
+	// way; when both are refused the issue stays in cheese_decision.
+	gate := func(to string) error {
+		return transitiongate.Check(ctx, q, current.WorkspaceID, current.ID, current.Status, to, transitiongate.DecisionRisk)
+	}
+	var refused *transitiongate.Rejection
+	if err = gate(status); errors.As(err, &refused) {
 		status = issuestatus.InProgress
+		err = gate(status)
+	}
+	if errors.As(err, &refused) {
+		return current, false, record("")
+	}
+	if err != nil {
+		return current, false, err
 	}
 	updated, err := moveIssueStatus(ctx, q, current, status, pgtype.UUID{})
 	if err != nil {

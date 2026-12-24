@@ -293,6 +293,26 @@ func TestTransitionGateSettingIsValidated(t *testing.T) {
 	patch(map[string]any{"enabled": false}).Want(http.StatusOK)
 }
 
+// A gated in_review must skip the Qoder status move, not roll back the run.
+func TestTransitionGateDoesNotRollBackQoderCompletion(t *testing.T) {
+	setTransitionGateForTest(t, map[string]any{"enabled": true, "decision_statuses": []string{"in_review"}})
+	runtimeID := dbfx.Runtime(t, "gated qoder runtime", testutil.Cols{"provider": "qoder_cloud"})
+	agentID := dbfx.Agent(t, "gated qoder agent", runtimeID)
+	issueID := dbfx.Issue(t, "gated qoder run", testutil.Cols{"status": "todo", "assignee_type": "agent", "assignee_id": agentID})
+	taskID := dbfx.Task(t, agentID, testutil.Cols{"issue_id": issueID, "runtime_id": runtimeID, "status": "dispatched", "dispatched_at": time.Now().UTC()})
+	if _, err := testHandler.TaskService.StartTask(context.Background(), parseUUID(taskID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := testHandler.TaskService.CompleteTaskWithTransition(context.Background(), parseUUID(taskID), []byte(`{"output":"done"}`), "", "", "", false, "", ""); err != nil {
+		t.Fatalf("completion: %v", err)
+	}
+	var taskStatus string
+	dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&taskStatus)
+	if got := issueStatusOf(t, issueID); taskStatus != "completed" || got != "in_progress" {
+		t.Fatalf("task = %q, issue = %q, want completed and in_progress", taskStatus, got)
+	}
+}
+
 // An open question parks the issue in cheese_decision. Answering it puts the
 // issue back, which must not re-enter acceptance on evidence gone stale.
 func TestTransitionGateCoversQuestionRestore(t *testing.T) {
@@ -300,11 +320,19 @@ func TestTransitionGateCoversQuestionRestore(t *testing.T) {
 	createTestCustomStatus(t, "pilot_accept", "started")
 	gateOn(t)
 
-	for _, tc := range []struct{ name, snapshot, restored string }{
-		{"candidate still current", gateTestHead, "pilot_accept"},
-		{"candidate went stale", "2222222222222222222222222222222222222222", "in_progress"},
+	const stale = "2222222222222222222222222222222222222222"
+	for _, tc := range []struct {
+		name, snapshot, restored string
+		acceptance               []string
+	}{
+		{"candidate still current", gateTestHead, "pilot_accept", nil},
+		{"candidate went stale", stale, "in_progress", nil},
+		{"fallback gated too", stale, "cheese_decision", []string{"pilot_accept", "in_progress"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.acceptance != nil {
+				setTransitionGateForTest(t, map[string]any{"enabled": true, "acceptance_statuses": tc.acceptance})
+			}
 			defineCheeseDecision(t)
 			f := newSupplementFixture(t, "claude", "running", false)
 			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
