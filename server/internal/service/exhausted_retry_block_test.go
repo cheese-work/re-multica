@@ -76,6 +76,29 @@ func TestExhaustedTransientRetriesBlockInProgressIssue(t *testing.T) {
 	}
 }
 
+// seedChildDoneWakeup gives the worker issue one sub-issue and the platform
+// rule that resumes the issue when its sub-issues are done.
+func seedChildDoneWakeup(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture, childStatus string) {
+	t.Helper()
+	fx.Exec(t, `INSERT INTO issue (workspace_id, title, status, creator_type, creator_id, parent_issue_id, number) VALUES ($1, 'child', $2, 'member', $3, $4, 3)`,
+		f.workspaceID, childStatus, f.userID, f.workerIssue)
+	fx.Exec(t, `INSERT INTO issue_wakeup (id, workspace_id, issue_id, instruction, kind, mode, event_types, condition, system_rule)
+		VALUES (gen_random_uuid(), $1, $2, '', 'event', 'continuous', '{child_done}', '{"type":"children_done"}', 'child_done')
+		ON CONFLICT (issue_id, system_rule) WHERE system_rule IS NOT NULL DO NOTHING`,
+		f.workspaceID, f.workerIssue)
+}
+
+// A platform rule with nothing left to fire resumes nothing.
+func TestExhaustedTransientRetriesBlockPastSpentSystemWakeup(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	seedChildDoneWakeup(t, f, dbfx.New(f.pool, f.workspaceID, f.userID), "done")
+	failWorkerTask(t, f, svc, true, "timeout", 2, 2)
+
+	if status, _ := workerIssueState(t, f); status != "blocked" {
+		t.Fatalf("issue status = %q, want blocked", status)
+	}
+}
+
 // A deliberate wait or an unfinished run still resumes the issue, so an
 // exhausted failure beside it leaves the status alone.
 func TestExhaustedTransientRetriesLeavePendingWorkAlone(t *testing.T) {
@@ -97,6 +120,13 @@ func TestExhaustedTransientRetriesLeavePendingWorkAlone(t *testing.T) {
 				INSERT INTO issue_blocker (workspace_id, issue_id, blocker_issue_id, created_by_type, created_by_id)
 				SELECT $1, $2, id, 'member', $3 FROM blocker`,
 				f.workspaceID, f.workerIssue, f.userID)
+		},
+		"sub-issue wakeup": func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture) {
+			seedChildDoneWakeup(t, f, fx, "in_progress")
+		},
+		"pending system wakeup": func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture) {
+			seedChildDoneWakeup(t, f, fx, "done")
+			fx.Exec(t, `UPDATE issue_wakeup SET next_fire_at = now() + interval '1 minute' WHERE issue_id = $1`, f.workerIssue)
 		},
 		"deferred run": func(t *testing.T, f *delegatedFailureFixture, fx *dbfx.Fixture) {
 			id := f.insertWorkerTask(t, "deferred", "comment", 1, 2)
