@@ -23,6 +23,10 @@ merging or deployment.
 - **Generic only.** No organization, person, agent, host or tracker names in
   rows. Rule values such as title tokens, issue-key patterns and line budgets
   come from workspace configuration. Private context stays on the tracking issue.
+- **Stay close to upstream.** Put fork code in its own files, reuse upstream
+  components and patterns, and keep edits to upstream files to a line or two.
+  `scripts/check-upstream-conflicts.mjs` fails a PR that adds merge conflicts
+  with upstream `main`.
 - **Retire on proof.** When upstream ships an equivalent, replay the row's
   reproduction without the patch. If it passes, remove the code and mark the
   row `retired`.
@@ -68,6 +72,7 @@ merging or deployment.
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 | S31 | Set up a working workspace from an existing one with one command | planned | public | — |
+| S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
 | S38 | Remove temp folders of killed daemons and list shared tool caches in the gc dry run | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
@@ -289,6 +294,14 @@ merging or deployment.
 - **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
 - **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
 
+### S32 · Give a detected server a link only when its port answers HTTP or HTTPS
+
+- **Gap:** Every detected listener is given an `http://localhost` URL, so a database is offered as a web page and, with the tailnet bridge on, is reachable from the tailnet.
+- **Reproduce:** At the pin, `server/internal/daemon/localenv/probe_test.go` does not build; with only the old URL line, a listener that closes on an HTTP request still gets a URL.
+- **Scope:** Detected listeners only. The daemon sends one GET on loopback over TLS, then plain HTTP; any status counts and redirects are not followed. Other ports stay listed with no URL. Declared environments and the bridge address are unchanged.
+- **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
+- **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
+
 ### S38 · Remove temp folders of killed daemons and list shared tool caches in the gc dry run
 
 - **Gap:** Agent configuration, logs, pooled-session folders and the folders of probes, model discovery and delivery checks in the system temp dir are removed only by the process that made them, so a killed daemon leaves them forever. Daemon start removes every ZCode provider and Antigravity MCP credential folder, including those of a daemon that still runs. The Go, npm, pnpm, uv and Gradle caches that runs fill are not reported anywhere.
@@ -335,12 +348,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 32 | 47 | 68.1% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 32 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no

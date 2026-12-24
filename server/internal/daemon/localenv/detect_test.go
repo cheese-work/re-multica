@@ -327,6 +327,7 @@ func fakeDetector(listeners *[]Listener, procs map[int]Process, isCDP func(port 
 		return out
 	}
 	d.isCDP = func(_ context.Context, port int) bool { return isCDP != nil && isCDP(port) }
+	d.webScheme = func(context.Context, int) string { return "http" }
 	return d
 }
 
