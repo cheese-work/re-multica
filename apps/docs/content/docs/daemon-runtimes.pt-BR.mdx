@@ -132,6 +132,10 @@ Na demonstração abaixo, uma execução atribuída enquanto o computador está 
 
 Os estados detalhados e as regras de nova tentativa estão em [Execuções](/tasks).
 
+## Quando um provedor de modelo está falhando [#provider-hold]
+
+Se um provedor falhar 3 vezes em 5 minutos (limite de taxa, erro de servidor, conexão interrompida ou Codex aceitando um turno e nunca respondendo), o daemon para de pegar tarefas desse provedor. As tarefas na fila continuam na fila. Uma tarefa por vez tenta o provedor de novo: no horário de redefinição informado por ele ou, sem isso, após 1 minuto, dobrando até 30 minutos. Uma tentativa que falha é uma execução com falha comum. Depois de um sucesso, a fila volta aos poucos. Outros provedores continuam rodando. `multica daemon status` mostra a linha `Queue held` com o motivo. Reiniciar o daemon remove a suspensão.
+
 ## Limites de concorrência [#concurrency-limits]
 
 Um daemon executa no máximo 20 execuções ao mesmo tempo por padrão; cada agente, no máximo 6. A concorrência efetiva é o menor dos dois valores.

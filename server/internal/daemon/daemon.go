@@ -661,6 +661,8 @@ type Daemon struct {
 	rateLimitMu         sync.Mutex
 	rateLimitLastPosted map[string]agent.RateLimitSnapshot
 
+	breaker providerBreaker // holds claims while a provider fails (RC-328)
+
 	// registerSerial holds one mutex per workspace (workspace_id ->
 	// *sync.Mutex), serializing the "send Register, record what it carried"
 	// critical section (workspaceRegisterLock). Entries are never deleted — a
@@ -6393,7 +6395,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		// queued task until the TTL (#7452). Intersect with the live runtime set
 		// so a runtime deleted since it was woken (#7969) is never force-rechecked.
 		forceRecheck := d.filterLiveRuntimes(d.drainWokenRuntimes())
-		claimResult, err := d.claimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots), forceRecheck...)
+		claimResult, err := d.claimUnheld(pollerCtx, runtimeIDs, len(slots), forceRecheck)
 		if err != nil {
 			d.exitClaim()
 			releaseSlots(slots)
@@ -6439,6 +6441,8 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 			// Held before the next claim can run, so a recovery claim never
 			// asks the server to redeliver a task this process already has.
 			d.holdTask(t.ID)
+			scope := d.breakerKey(t.RuntimeID)
+			d.breaker.admit(scope, t.ID)
 			taskWG.Add(1)
 			d.activeTasks.Add(1)
 			// Mark this task as pending its env-root registration BEFORE
@@ -6459,6 +6463,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 			go func(t Task, slot int) {
 				defer releasePendingEnvMark()
 				defer d.releaseHeldTask(t.ID)
+				defer d.breaker.release(scope, t.ID)
 				defer taskWG.Done()
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)
@@ -7025,6 +7030,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	if err != nil {
 		terminalSummaryPhase = "failed"
 		taskLog.Error("task failed", "error", err)
+		// Before the report: the server may queue a retry as soon as it lands.
+		d.observeProviderOutcome(task, false, taskRunFailureReason(err), err.Error())
 		// runTask may have reached worktree finalization before returning the
 		// error. Preserve any delivery metadata that defer attached to the named
 		// result, especially the actual/preserved workdir and delivered branch.
@@ -7088,6 +7095,13 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		terminalSummaryPhase = "cancelled"
 	}
 
+	if result.Status != "cancelled" {
+		reason := result.FailureReason
+		if reason == "" {
+			reason = taskfailure.Classify(result.Comment).String()
+		}
+		d.observeProviderOutcome(task, result.Status == "completed", reason, result.Comment)
+	}
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
 	// Write GC metadata after the task finishes so the periodic GC loop
