@@ -12,6 +12,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -34,6 +35,11 @@ const (
 	RuntimeMoveRecovered  = "recovered"
 	RuntimeMoveManual     = "manual"
 	RuntimeMoveOrderSaved = "order_saved"
+)
+
+var (
+	errFallbackStale = errors.New("the agent or runtime changed since the move was planned")
+	errFallbackBusy  = errors.New("a dispatched task has not started yet")
 )
 
 type fallbackEntry = db.ListRuntimeFallbackEntriesRow
@@ -100,10 +106,11 @@ func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallb
 	return from, to, "", false
 }
 
-// RunRuntimeFallback records, for every agent that has an ordered runtime list
-// and should run elsewhere, the move it would make. It changes no agent yet.
-// It returns how many entries it read and how many moves it recorded.
-func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, recorded int, err error) {
+// RunRuntimeFallback moves every agent that has an ordered runtime list and
+// should run elsewhere. In a workspace without runtime_fallback_enabled it only
+// records the move it would make. It returns how many entries it read and how
+// many agents it moved.
+func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, moved int, err error) {
 	now := time.Now()
 	if s.Now != nil {
 		now = s.Now()
@@ -118,14 +125,17 @@ func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, recor
 			end++
 		}
 		did, err := s.fallbackAgent(ctx, rows[start:end], now)
-		if err != nil {
+		switch {
+		case errors.Is(err, errFallbackBusy), errors.Is(err, errFallbackStale):
+			slog.Debug("runtime fallback: move postponed", "agent_id", util.UUIDToString(rows[start].AgentID), "reason", err)
+		case err != nil:
 			slog.Warn("runtime fallback: agent failed", "agent_id", util.UUIDToString(rows[start].AgentID), "error", err)
-		} else if did {
-			recorded++
+		case did:
+			moved++
 		}
 		start = end
 	}
-	return len(rows), recorded, nil
+	return len(rows), moved, nil
 }
 
 func (s *TaskService) fallbackAgent(ctx context.Context, entries []fallbackEntry, now time.Time) (bool, error) {
@@ -148,10 +158,13 @@ func (s *TaskService) fallbackAgent(ctx context.Context, entries []fallbackEntry
 	}
 	move := db.InsertRuntimeMoveParams{
 		AgentID: from.AgentID, WorkspaceID: from.WorkspaceID, CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		FromRuntimeID: from.RuntimeID, ToRuntimeID: to.RuntimeID, Reason: reason,
+		FromRuntimeID: from.RuntimeID, ToRuntimeID: to.RuntimeID, Reason: reason, Applied: from.Enabled,
 	}
 	if held, err := runtimeFallbackHeld(ctx, s.Queries, from.AgentID); err != nil || held {
 		return false, err
+	}
+	if from.Enabled {
+		return true, s.applyRuntimeFallback(ctx, to, move)
 	}
 	last, err := s.Queries.GetLastRuntimeMove(ctx, db.GetLastRuntimeMoveParams{AgentID: from.AgentID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -163,7 +176,7 @@ func (s *TaskService) fallbackAgent(ctx context.Context, entries []fallbackEntry
 		return false, nil
 	}
 	slog.Info("runtime fallback: would move agent (log only)", runtimeMoveAttrs(move)...)
-	return true, s.Queries.InsertRuntimeMove(ctx, move)
+	return false, s.Queries.InsertRuntimeMove(ctx, move)
 }
 
 // runtimeFallbackHeld reports whether a person changed the runtime by hand
@@ -174,6 +187,79 @@ func runtimeFallbackHeld(ctx context.Context, q *db.Queries, agentID pgtype.UUID
 		return false, nil
 	}
 	return err == nil && last.Reason == RuntimeMoveManual, err
+}
+
+// applyRuntimeFallback makes one planned move, rechecking under the locks
+// everything the plan assumed.
+func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry, move db.InsertRuntimeMoveParams) error {
+	var updated db.Agent
+	var requeued []db.AgentTaskQueue
+	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		change, err := PrepareRuntimeSwitch(ctx, qtx, move.WorkspaceID, move.AgentID, move.ToRuntimeID, func(rt db.AgentRuntime) error {
+			if rt.Status != "online" || rt.PausedAt.Valid || !fallbackAccessAllowed(to, rt) {
+				return errFallbackStale
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !change.Moved || change.Agent.RuntimeID != move.FromRuntimeID || change.Agent.OwnerID != to.AgentOwnerID {
+			return errFallbackStale
+		}
+		if held, err := runtimeFallbackHeld(ctx, qtx, move.AgentID); err != nil || held {
+			return errors.Join(errFallbackStale, err)
+		}
+		unstarted, err := qtx.ListUnstartedDispatchedTasks(ctx, move.AgentID)
+		if IsLockNotAvailable(err) {
+			return errFallbackBusy
+		}
+		if err != nil {
+			return fmt.Errorf("list dispatched tasks: %w", err)
+		}
+		for _, task := range unstarted {
+			if task.Leased {
+				return errFallbackBusy
+			}
+		}
+		if err := qtx.SaveAgentSettingsToFallbackEntry(ctx, move.AgentID); err != nil {
+			return fmt.Errorf("save settings of the entry left: %w", err)
+		}
+		updated, err = qtx.ApplyFallbackEntryToAgent(ctx, db.ApplyFallbackEntryToAgentParams{AgentID: move.AgentID, RuntimeID: move.ToRuntimeID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errFallbackStale
+		}
+		if err != nil {
+			return fmt.Errorf("bind agent: %w", err)
+		}
+		// The daemon that took these stopped renewing its lease before it
+		// started them. A late start is refused, because the claim no longer
+		// matches, so they can run on the new runtime.
+		for _, task := range unstarted {
+			row, err := qtx.RequeueAgentTaskAfterClaimFailure(ctx, db.RequeueAgentTaskAfterClaimFailureParams{
+				TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue // started, cancelled or redelivered meanwhile
+			}
+			if err != nil {
+				return fmt.Errorf("requeue undelivered task: %w", err)
+			}
+			requeued = append(requeued, row)
+		}
+		return qtx.InsertRuntimeMove(ctx, move)
+	})
+	if err != nil {
+		return err
+	}
+	slog.Info("runtime fallback: moved agent", append(runtimeMoveAttrs(move), "requeued", len(requeued))...)
+	for _, task := range requeued {
+		s.forgetTaskReclaim(task)
+		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	}
+	s.publishAgentStatus(updated)
+	s.NotifyRuntimeMayHaveWork(move.ToRuntimeID)
+	return nil
 }
 
 func runtimeMoveAttrs(m db.InsertRuntimeMoveParams) []any {
