@@ -590,7 +590,8 @@ function EnvironmentRow({
   const Icon = app ? AppWindow : env.url ? Globe : Server;
   const host = !app && env.url ? displayHost(env.url) : null;
   const title = environmentTitle(env);
-  const primary = declared ? host : app ? null : env.name;
+  // With no URL the title is already the name.
+  const primary = declared ? host : app || !host ? null : env.name;
   const meta = environmentMeta(env, pending, t, timeAgo, actorName);
   const expiry = live && !pending ? environmentExpiry(env, t) : null;
   const tooltip = [
