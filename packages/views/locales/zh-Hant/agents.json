@@ -253,6 +253,7 @@
     "skills": "Skills",
     "environment": "環境變數",
     "custom_args": "自定義引數",
+    "runtime_order": "執行時順序",
     "mcp_config": "MCP",
     "composio_mcp": "應用",
     "integrations": "整合",
@@ -1132,5 +1133,50 @@
     "partial_toast": "已更新 {{updated}} 個，{{failed}} 個失敗。輸入內容已保留，可以重試。",
     "unconfirmed_toast": "無法確認結果。重試前請先檢查這些 AI 代理的環境變數。",
     "apply_failed_toast": "更新環境變數失敗"
+  },
+  "runtime_order": {
+    "list_title": "執行時，優先的在前",
+    "help_label": "執行時順序如何運作",
+    "help_what": "代理使用清單中第一個能接收工作的執行時。如果它離線或被暫停，代理會移到下一個，並使用為它儲存的設定。",
+    "help_when": "當某臺機器關閉時仍需要代理繼續工作，就用它。更優先的執行時連續就緒 10 分鐘後會重新啟用。",
+    "help_running": "進行中的執行不會被移動。等待中的執行會跟著代理移動，並在那裡開始新工作階段。",
+    "help_folder": "如果專案資料夾在另一臺機器上，相關執行會等到代理回到那臺機器。",
+    "unknown_runtime": "已移除的執行時",
+    "load_failed": "無法載入執行時順序。",
+    "empty": "沒有順序。即使執行時離線，代理也會留在上面。",
+    "add": "新增執行時",
+    "add_limit": "清單已滿（最多 {{max}} 個執行時）。",
+    "add_none": "所有執行時都已在清單中。",
+    "save": "儲存順序",
+    "discard": "捨棄變更",
+    "resume": "恢復自動移動",
+    "saved": "執行時順序已儲存",
+    "save_failed": "無法儲存執行時順序",
+    "missing_current": "請把 {{name}} 加入清單。代理正在使用它。",
+    "clear_effect": "儲存後將關閉順序。代理留在 {{name}}，其他執行時的設定會被刪除。",
+    "remove_current_locked": "正在使用，不能移除",
+    "in_use": "使用中",
+    "ready": "就緒",
+    "blocked": {
+      "offline": "離線",
+      "paused": "已暫停",
+      "removed": "已移除",
+      "no_access": "無存取權限"
+    },
+    "blocked_unknown": "無法使用",
+    "drag": "移動 {{name}}",
+    "remove": "移除 {{name}}",
+    "state_held": "執行時被手動變更過，所以代理留在上面。",
+    "state_on": "當執行時不能接收工作時，代理會自動移動。",
+    "state_off": "此工作區已關閉自動移動，只做記錄。",
+    "last_move": "上次移動：從 {{from}} 到 {{to}}。",
+    "last_move_logged": "本應從 {{from}} 移到 {{to}}。",
+    "reason": {
+      "offline": "{{from}} 當時離線。",
+      "paused": "{{from}} 當時已暫停。",
+      "removed": "{{from}} 已被移除。",
+      "no_access": "{{from}} 已無法使用。",
+      "recovered": "{{to}} 重新就緒。"
+    }
   }
 }

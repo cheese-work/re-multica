@@ -272,6 +272,7 @@ describe("AgentAdvancedSettings section lists", () => {
       "Access",
       "Environment",
       "Custom Args",
+      "Runtime order",
       "Skills",
       "MCP",
     ]);

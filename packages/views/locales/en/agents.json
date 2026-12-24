@@ -266,6 +266,7 @@
     "skills": "Skills",
     "environment": "Environment",
     "custom_args": "Custom Args",
+    "runtime_order": "Runtime order",
     "mcp_config": "MCP",
     "composio_mcp": "Apps",
     "integrations": "Integrations",
@@ -1173,5 +1174,50 @@
     "partial_toast": "Updated {{updated}}; {{failed}} failed. Your input is kept so you can retry.",
     "unconfirmed_toast": "Couldn't confirm the result. Check the agents' environment variables before retrying.",
     "apply_failed_toast": "Failed to update environment variables"
+  },
+  "runtime_order": {
+    "list_title": "Runtimes, best first",
+    "help_label": "How the runtime order works",
+    "help_what": "The agent runs on the first runtime in the list that can take work. If that one goes offline or is paused, the agent moves to the next one and uses the settings saved for it.",
+    "help_when": "Use it when the agent has to keep working while a machine is off. A better runtime is used again once it has been ready for 10 minutes.",
+    "help_running": "A run in progress is never moved. Waiting runs move with the agent and start a new session there.",
+    "help_folder": "Runs for a project folder on another machine wait until the agent is back on that machine.",
+    "unknown_runtime": "a removed runtime",
+    "load_failed": "Could not load the runtime order.",
+    "empty": "No order. The agent stays on its runtime, even when that runtime is offline.",
+    "add": "Add a runtime",
+    "add_limit": "The list is full ({{max}} runtimes).",
+    "add_none": "Every runtime is already in the list.",
+    "save": "Save order",
+    "discard": "Discard changes",
+    "resume": "Resume automatic moves",
+    "saved": "Runtime order saved",
+    "save_failed": "Could not save the runtime order",
+    "missing_current": "Add {{name}} to the list. The agent uses it now.",
+    "clear_effect": "Saving turns the order off. The agent stays on {{name}}, and the settings of the other runtimes are deleted.",
+    "remove_current_locked": "In use now, so it cannot be removed",
+    "in_use": "In use",
+    "ready": "Ready",
+    "blocked": {
+      "offline": "Offline",
+      "paused": "Paused",
+      "removed": "Removed",
+      "no_access": "No access"
+    },
+    "blocked_unknown": "Not available",
+    "drag": "Move {{name}}",
+    "remove": "Remove {{name}}",
+    "state_held": "The runtime was changed by hand, so the agent stays on it.",
+    "state_on": "The agent moves by itself when its runtime cannot take work.",
+    "state_off": "Automatic moves are off in this workspace. They are only recorded.",
+    "last_move": "Last move: from {{from}} to {{to}}.",
+    "last_move_logged": "Would have moved from {{from}} to {{to}}.",
+    "reason": {
+      "offline": "{{from}} was offline.",
+      "paused": "{{from}} was paused.",
+      "removed": "{{from}} was removed.",
+      "no_access": "{{from}} could no longer be used.",
+      "recovered": "{{to}} was ready again."
+    }
   }
 }
