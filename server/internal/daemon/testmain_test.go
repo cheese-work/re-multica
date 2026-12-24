@@ -67,6 +67,8 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	testGoBuildCacheEnv = captureHostGoBuildCacheEnv()
+	// Tests start daemons and run GC; none may touch this machine's temp dir.
+	sweepRunTemp = func(agent.RunTempSweep) ([]agent.RunTempLeftover, int) { return nil, 0 }
 	for _, key := range []string{
 		"MULTICA_AGENT_ID",
 		"MULTICA_TASK_ID",

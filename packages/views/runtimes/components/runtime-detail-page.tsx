@@ -16,7 +16,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -139,7 +139,7 @@ export function RuntimeDetailPage({
   const navigation = useNavigation();
   const healthLabel = useHealthLabel();
   const currentUserId = useAuthStore((state) => state.user?.id);
-  const { data: runtimes = [], isLoading } = useQuery(runtimeListOptions(wsId));
+  const { data: runtimes = [], isLoading } = useQuery(runtimeListWithSlotsOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: tasks = [] } = useQuery(agentTaskSnapshotOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
@@ -374,7 +374,7 @@ export function RuntimeDetailPage({
               action={daemonActions}
             >
               {hasCliInfo && (
-                <ObjectSectionCard className="px-3 py-2.5 text-caption">{cliInfo}</ObjectSectionCard>
+                <ObjectSectionCard className="p-3 text-caption">{cliInfo}</ObjectSectionCard>
               )}
             </ObjectSection>
           )}

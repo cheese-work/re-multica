@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -242,6 +243,9 @@ func (s *IssueService) Create(ctx context.Context, p IssueCreateParams, opts Iss
 	p.Title = util.SanitizeTextForPostgres(p.Title)
 	p.Description.String = util.SanitizeTextForPostgres(p.Description.String)
 	if err := fieldlimit.CheckIssueDescription(p.Description.String, ""); err != nil {
+		return IssueCreateResult{}, err
+	}
+	if err := transitiongate.Check(ctx, s.Queries, p.WorkspaceID, pgtype.UUID{}, "", p.Status, transitiongate.DecisionKindFrom(ctx)); err != nil {
 		return IssueCreateResult{}, err
 	}
 	res, err := s.createOnce(ctx, p, opts)

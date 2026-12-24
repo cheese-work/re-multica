@@ -1,0 +1,55 @@
+name: CD rehearsal
+
+# Deploys two real releases on a throwaway hosted runner to reproduce the job-end cleanup and to
+# measure how long requests fail during a cutover. Reads images, changes nothing outside the runner.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/cd-deploy.yml
+      - .github/workflows/cd-rehearsal.yml
+      - deploy/cd/proxy/**
+      - scripts/cd-deploy.mjs
+      - scripts/cd-rehearse.mjs
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: cd-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    # The images are private, so a fork's token cannot pull them.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    # This image ships podman 4.9.3. The script fails when that changes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Install podman-compose
+        run: pipx install podman-compose==1.6.0
+      - name: Rehearse the outage, the repair and a cutover
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth.json
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          node scripts/cd-rehearse.mjs
+      - name: Container state and logs
+        if: ${{ failure() }}
+        run: |
+          podman ps -a
+          for c in rehearsal_postgres_1 rehearsal_backend_1 rehearsal_frontend_1 multica-proxy_proxy_1; do
+            echo "== $c"
+            podman logs --tail 60 "$c" 2>&1 || true
+          done
