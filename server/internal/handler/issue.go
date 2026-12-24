@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -1526,14 +1527,6 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// open_only=true used to return every open issue without pagination. Reject
-	// it instead of ignoring it: an ignored filter would answer 200 with
-	// finished issues mixed in.
-	if r.URL.Query().Get("open_only") == "true" {
-		writeError(w, http.StatusBadRequest, "open_only is no longer supported; use status_categories=unstarted,started and page with limit and offset")
-		return
-	}
-
 	// Explicit ?fields projection.
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
@@ -1613,6 +1606,10 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	openOnly := r.URL.Query().Get("open_only") == "true"
+	if openOnly {
+		r, fields, dateFilter = openOnlyIssuesRequest(r), nil, nil
+	}
 
 	limit := 100
 	offset := 0
@@ -1623,6 +1620,9 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	if limit > 100 {
 		limit = 100
+	}
+	if openOnly {
+		limit = math.MaxInt32 // never paginated
 	}
 	if o := r.URL.Query().Get("offset"); o != "" {
 		if v, err := strconv.Atoi(o); err == nil && v >= 0 {
@@ -1760,6 +1760,15 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		where = append(where, fmt.Sprintf("i.status = ANY(%s::text[])", addArg(keys)))
+	}
+	if openOnly {
+		// Negated, so an issue whose status key is not in the catalog stays listed.
+		keys, err := h.terminalIssueStatusKeys(ctx, wsUUID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
+			return
+		}
+		where = append(where, fmt.Sprintf("NOT (i.status = ANY(%s::text[]))", addArg(keys)))
 	}
 	if len(statusesFilter) > 0 {
 		where = append(where, fmt.Sprintf("i.status = ANY(%s::text[])", addArg(statusesFilter)))
