@@ -2243,6 +2243,11 @@ func (h *Handler) canManageAgent(w http.ResponseWriter, r *http.Request, agent d
 	return true
 }
 
+var (
+	errAgentRuntimePrivate       = errors.New("this runtime is private; ask its owner to grant you access before moving agents onto it")
+	errAgentOwnerNoRuntimeAccess = errors.New("the agent owner does not have access to this runtime")
+)
+
 func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	existing, ok := h.loadAgentForUser(w, r, id)
@@ -2772,52 +2777,34 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		defer bindingTx.Rollback(r.Context())
 		updateQueries = h.Queries.WithTx(bindingTx)
-		if _, err := updateQueries.LockWorkspaceForChatSessionCreate(r.Context(), existing.WorkspaceID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				writeError(w, http.StatusNotFound, "workspace not found")
-			} else {
-				writeError(w, http.StatusInternalServerError, "failed to lock workspace")
+		change, err := service.PrepareRuntimeSwitch(r.Context(), updateQueries, existing.WorkspaceID, existing.ID, params.RuntimeID, func(runtime db.AgentRuntime) error {
+			if !h.canUseRuntimeForAgent(r, member, runtime) {
+				return errAgentRuntimePrivate
 			}
-			return
-		}
-		runtime, err := updateQueries.LockAgentRuntimeForAccessChange(r.Context(), params.RuntimeID)
-		if err != nil || runtime.WorkspaceID != existing.WorkspaceID {
-			writeError(w, http.StatusBadRequest, "invalid runtime_id")
-			return
-		}
-		if !h.canUseRuntimeForAgent(r, member, runtime) {
-			writeError(w, http.StatusForbidden, "this runtime is private; ask its owner to grant you access before moving agents onto it")
-			return
-		}
-		if runtime.Visibility == "private" && !service.RuntimeAllowsUser(runtime, existing.OwnerID) {
-			writeError(w, http.StatusForbidden, "the agent owner does not have access to this runtime")
-			return
-		}
-		params.RuntimeMode = pgtype.Text{String: runtime.RuntimeMode, Valid: true}
-
-		// Runtime row, then agent row: the order teardown and revocation use.
-		// FOR UPDATE waits out an enqueue holding the agent FOR KEY SHARE, so its
-		// row is committed with the old runtime before the re-stamp below sees it.
-		locked, err := updateQueries.GetAgentForUpdate(r.Context(), existing.ID)
+			if runtime.Visibility == "private" && !service.RuntimeAllowsUser(runtime, existing.OwnerID) {
+				return errAgentOwnerNoRuntimeAccess
+			}
+			return nil
+		})
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to lock agent")
+			switch {
+			case errors.Is(err, service.ErrSwitchWorkspaceGone):
+				writeError(w, http.StatusNotFound, err.Error())
+			case errors.Is(err, service.ErrSwitchRuntimeInvalid):
+				writeError(w, http.StatusBadRequest, "invalid runtime_id")
+			case errors.Is(err, errAgentRuntimePrivate), errors.Is(err, errAgentOwnerNoRuntimeAccess):
+				writeError(w, http.StatusForbidden, err.Error())
+			case errors.Is(err, service.ErrSwitchFenced):
+				writeError(w, http.StatusConflict, err.Error())
+			default:
+				slog.Warn("update agent: switch runtime failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+				writeError(w, http.StatusInternalServerError, "failed to switch the agent's runtime")
+			}
 			return
 		}
-		if locked.RuntimeID != runtime.ID {
-			reassignment, err := updateQueries.ReassignPendingAgentTasksToRuntime(r.Context(), db.ReassignPendingAgentTasksToRuntimeParams{
-				AgentID:      existing.ID,
-				NewRuntimeID: runtime.ID,
-			})
-			if err != nil {
-				slog.Warn("update agent: reassign pending tasks failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-				writeError(w, http.StatusInternalServerError, "failed to move queued tasks to the new runtime")
-				return
-			}
-			if !reassignment.FenceOk {
-				writeError(w, http.StatusConflict, "the agent or runtime was removed while switching runtimes")
-				return
-			}
-			pendingMovedTo = runtime.ID
+		params.RuntimeMode = pgtype.Text{String: change.Runtime.RuntimeMode, Valid: true}
+		if change.Moved {
+			pendingMovedTo = change.Runtime.ID
 		}
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)
