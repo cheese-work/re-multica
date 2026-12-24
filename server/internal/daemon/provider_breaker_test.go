@@ -20,7 +20,7 @@ import (
 )
 
 func at(clock string) time.Time {
-	t, err := time.Parse("15:04:05", clock)
+	t, err := time.Parse(time.DateTime, "2000-01-01 "+clock)
 	if err != nil {
 		panic(err)
 	}
@@ -120,8 +120,8 @@ func TestProviderBreakerReplaysOutage(t *testing.T) {
 		if queued != 0 {
 			t.Fatalf("daemon probe %v: %d tasks never drained", turnProbe, queued)
 		}
-		if turnProbe && (failed > 9 || lost > 3 || after > breakerMaxWait+time.Minute) {
-			t.Fatalf("failed=%d lost=%d after=%s, want at most 9, 3 and the delay cap", failed, lost, after)
+		if turnProbe && (failed != 9 || lost != 3 || probes != 23 || after != 951*time.Second) {
+			t.Fatalf("failed=%d lost=%d probes=%d after=%s, want 9, 3, 23 and 15m51s", failed, lost, probes, after)
 		}
 	}
 }
