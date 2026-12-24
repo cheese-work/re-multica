@@ -194,7 +194,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 正規化された同一受信メールアドレスがワークスペースをまたいで 24 時間スライディングウィンドウ内に受け取れる招待数。`0` でこの制限を無効化 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 1 人の個人アクセストークンがワークスペースごとに 1 時間に送れる API リクエスト数。ワークスペースを伴わないリクエストは別枠。`0` で無制限。`REDIS_URL` が必要。[レート制限](/auth-tokens#rate-limits)を参照 |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | Web、Desktop、モバイルのサインインセッションの同じ上限。トークンとは別に数える。`0` で無制限 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行ごとの一時トークンが 1 時間に送れる API リクエスト数。`0` で無制限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | エージェント実行が 1 時間に送れる API リクエスト数。エージェント所有者 1 人につきワークスペースごとに数えます。`0` で無制限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 1 つのクライアント IP に 1 時間あたり許す認証失敗の回数。超えると API は `401` ではなく `429` を返す。`0` で無制限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` は `RATE_LIMIT_API_*` の上限を超えたリクエストを `429` で拒否、`observe` はメトリクスと `X-RateLimit-*` ヘッダーで報告するだけ、`off` は無効化 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | `X-Forwarded-For` の提供を許可するプロキシ CIDR。カンマ区切り |
@@ -271,10 +271,10 @@ collab インスタンスは必ず 1 つだけ動かしてください（開い�
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 互換の API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 互換の endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | リクエストがモデルを指定しない場合に使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 1 回の呼び出しあたりのリトライ上限。`0` はリトライ無効、`1`〜`5` は最大 N 回 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | リクエストごとの転送リトライ回数（`0`〜`5`）。`0` でもパラメータ調整後に再送する場合があります |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | すべてのリクエストに `chat_template_kwargs: {"enable_thinking": false}` を付加。このフィールドを解釈する gateway 用 |
 
-`MULTICA_LLM_MAX_RETRIES` はリトライポリシーの唯一の設定元です。未設定ならデフォルトの 2 回、`0` なら転送リトライを無効化、1〜5 ならリトライは最大その回数までになります。これは割り当てではなく上限です。消費するのはリトライ対象の失敗だけで、成功や呼び出し側自身のデッドラインによって早く終わることもあります。それ以外の値（負数、非数値、5 超過）は静かに補正されるのではなく起動に失敗します。上限はレイテンシ予算です。バックオフは 0.5 秒から始まり 8 秒を上限に倍増するため、これより大きい予算は呼び出し側自身のタイムアウトを超え、リトライ可能な失敗をタイムアウトに変えてしまいます。リトライの対象は接続失敗と HTTP 408、409、429、5xx で、それ以外の 4xx はそのまま返されます。ただし、この予算とは別の例外が 1 つあります。フォローアップ質問のリクエストが、上流の未対応パラメータ（`max_completion_tokens`、`reasoning_effort`、またはモデルがデフォルト値しか受け付けない `temperature`）を示す HTTP 400 を受け取った場合、サーバーはそのパラメータを調整してリクエストを再送します。回数は 1 回の呼び出しにつき最大 2 回で、予算が `0` でも同様です。サーバーは起動時に有効なポリシーを `llm retry policy` として記録しますが、その行に資格情報は含まれません。
+`MULTICA_LLM_MAX_RETRIES` はリトライポリシーの唯一の設定元です。未設定ならデフォルトの 2 回、`0` なら転送リトライを無効化、1〜5 ならリトライは最大その回数までになります。これは割り当てではなく上限です。消費するのはリトライ対象の失敗だけで、成功や呼び出し側自身のデッドラインによって早く終わることもあります。それ以外の値（負数、非数値、5 超過）は静かに補正されるのではなく起動に失敗します。上限はレイテンシ予算です。バックオフは 0.5 秒から始まり 8 秒を上限に倍増するため、これより大きい予算は呼び出し側自身のタイムアウトを超え、リトライ可能な失敗をタイムアウトに変えてしまいます。リトライの対象は接続失敗と HTTP 408、409、429、5xx で、それ以外の 4xx はそのまま返されます。ただし、この予算とは別の例外が 1 つあります。フォローアップ質問またはタスクの自動タイトル生成のリクエストが、上流の未対応パラメータ（`max_completion_tokens`、`reasoning_effort`、またはモデルがデフォルト値しか受け付けない `temperature`）を示す HTTP 400 を受け取った場合、サーバーはそのパラメータを調整してリクエストを再送します。回数は 1 回の呼び出しにつき最大 2 回で、予算が `0` でも同様です。サーバーは起動時に有効なポリシーを `llm retry policy` として記録しますが、その行に資格情報は含まれません。
 
 `MULTICA_LLM_DISABLE_THINKING` は、モデルが推論（thinking）パスを実行してアシスト呼び出しのレイテンシ予算を食いつぶす gateway 向けの設定です。`true`（または `1`）にすると、サーバーはすべてのリクエストボディに `chat_template_kwargs: {"enable_thinking": false}` を付加します。このフィールドを転送する gateway（vLLM/sglang 系のデプロイや、GLM/Qwen 系の一部 LiteLLM ルート）は、thinking パスを省略します。標準の OpenAI endpoint は未知のボディフィールドを拒否するため、上流が受け付ける場合のみ有効にしてください。GPT-5.6 系モデルと GPT-6 Luna は JSON アシスト要求（フォローアップ質問とタスクの自動タイトル生成）ではサーバーが既に `reasoning_effort: none` を付けます。チャットの自動タイトル生成は推論フィールドを送信しません。本設定がそれに影響するのは、構成された上流が `chat_template_kwargs` を受け付ける場合だけです。指定できる値は `true`/`false` と `1`/`0`（大文字小文字を区別しない）で、それ以外は起動に失敗します。起動ログにはリトライポリシーと併せて有効な状態が記録されます。
 
@@ -326,9 +326,10 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 帯域外で置き換えられた `multica` バイナリ（`brew upgrade`、再ダウンロード、ローカルビルド）へ再起動して追従するかどうか。`MULTICA_DAEMON_AUTO_UPDATE` とは独立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 実行用作業ディレクトリのルート |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | Linux/macOS 専用。作業ごとのプライベート一時ディレクトリの親ディレクトリ。既存かつ書き込み可能な絶対パスである必要があり、無効な値の場合は `/tmp` にフォールバックせず作業の開始に失敗します。短いパスを選んでください。子ツールがその配下に AF_UNIX ソケットを作成する場合があり、`sun_path` の上限は Linux で 108 バイト、macOS で 104 バイトです |
+| `MULTICA_TASK_CACHE_ISOLATION` | `false` | `true` にすると、作業ごとに作業ディレクトリ配下のプライベートなキャッシュディレクトリを使います。エージェントのカスタム環境変数で設定されていない限り、`XDG_CACHE_HOME`、`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`GRADLE_USER_HOME`、`PIP_CACHE_DIR` がそこを指し、作業終了時に削除されます。回収したバイト数はデーモンログに記録されます。キャッシュが空の状態で始まるため、ビルドは遅くなりダウンロードも増えます。`GRADLE_USER_HOME` により Gradle の `gradle.properties` と init スクリプトの場所も変わります |
 | `MULTICA_CA_BUNDLE` | 空 | CLI とデーモンが API 接続でシステムの証明書ストアに加えて信頼する認証局（CA）の PEM ファイル。TLS を傍受するプロキシの背後で使います。Windows と macOS では `SSL_CERT_FILE` が指す CA ファイルも信頼します。デーモンはこの変数を実行に引き継ぎます。[トラブルシューティング](/troubleshooting#x509-certificate-signed-by-unknown-authority)を参照 |
-| `MULTICA_GH_GUARD` | オン | 各実行の `PATH` の先頭に `gh` ラッパーを置きます。`gh` が GitHub に接続する前に、ブランチが `.github/workflows/` または `.github/actions/` にエージェントの PR ルール（`[squash]`/`[merge]` のタイトルチェック、`pr-title-strategy`、`merge-admission`）を追加している場合は `gh pr create` を拒否します。こうしたルールは各リポジトリではなく Multica に置くものだからです。ルールの削除は許可され、その他の `gh` コマンドはそのまま実行されます。また `gh run watch` と `gh pr checks --watch` を拒否し、Linux と macOS では `sleep`、`watch`、`timeout` のラッパーも置きます。これらは `watch`、20 秒以上の sleep、待機を 60 秒以上の `timeout` で包むコマンド、シェルのポーリングループ内の sleep を拒否し（そのループのシェルは停止します）、代わりに `multica issue wakeup create` を案内します。`off` にするとラッパーなしで実行します。エージェントを導くためのものでセキュリティ境界ではありません。PR 作成後の `git push`、`gh api`、絶対パスの `gh` は回避できます |
-| `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` ラッパーは、`--title` のない（または `--editor`、`--web`、`--recover` 付きの）`gh pr create`、`gh` 2.108 が `pr create`/`pr edit` に定義していないフラグ、そしてタイトルの先頭または末尾の語がちょうど 1 つの小文字の `[squash]` または `[merge]` でない `gh pr create` や `gh pr edit --title` を拒否します。対象リポジトリに workflow ファイルは不要です。`off` にするとタイトルルールを外します。`MULTICA_GH_GUARD=off` のときは効果がありません |
+| `MULTICA_GH_GUARD` | オン | 各実行の `PATH` の先頭に `gh` ラッパーを置きます。`gh` が GitHub に接続する前に、ブランチが `.github/workflows/` または `.github/actions/` にエージェントの PR ルール（`[squash]`/`[merge]` のタイトルチェック、`pr-title-strategy`、`merge-admission`）を追加している場合は `gh pr create` を拒否します。こうしたルールは各リポジトリではなく Multica に置くものだからです。ルールの削除は許可され、その他の `gh` コマンドはそのまま実行されます。イシュー向けの `gh pr create`（タイトル内の `(MUL-123)` のようなキー、または `MULTICA_ISSUE_IDENTIFIER`）は、`--body` か `--body-file` に `Closes`、`Fixes`、`Resolves`、部分的な作業なら `Part of` とそのキーで始まる行がない限り拒否します。また `gh run watch` と `gh pr checks --watch` を拒否し、Linux と macOS では `sleep`、`watch`、`timeout` のラッパーも置きます。これらは `watch`、20 秒以上の sleep、待機を 60 秒以上の `timeout` で包むコマンド、シェルのポーリングループ内の sleep を拒否し（そのループのシェルは停止します）、代わりに `multica issue wakeup create` を案内します。`off` にするとラッパーなしで実行します。エージェントを導くためのものでセキュリティ境界ではありません。PR 作成後の `git push`、`gh api`、絶対パスの `gh` は回避できます |
+| `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` ラッパーは、`--title` のない（または `--editor`、`--web`、`--recover` 付きの）`gh pr create`、`gh` 2.108 が `pr create`/`pr edit` に定義していないフラグ、そしてタイトルが慣例的な `type(scope): subject` ヘッダー（type は `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` のいずれか）で始まらない、または先頭か末尾の語がちょうど 1 つの小文字の `[squash]` または `[merge]` でない `gh pr create` や `gh pr edit --title` を拒否します。対象リポジトリに workflow ファイルは不要です。`off` にするとタイトルルールを外します。`MULTICA_GH_GUARD=off` のときは効果がありません |
 
 デーモンがエージェント作業に注入する内部コンテキストについては、[作業ランタイム環境](/daemon-runtimes#作業ランタイム環境)を参照してください。`MULTICA_REPO_CHECKOUT_MODE` もその一つです。デーモンは Linux と Windows の Codex 実行でだけ `isolated` を設定し、手動では設定できません。デーモン自身の環境にある `MULTICA_*` 変数は、`MULTICA_CA_BUNDLE` を除き実行に引き継がれません。
 
@@ -358,7 +359,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 対応する Multica タスクディレクトリが存在しなくなった Claude Code の孤立プロジェクト記録（`~/.claude/projects/` または `$CLAUDE_CONFIG_DIR/projects/`）を削除するまでの未使用時間。`0` で削除しない |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | 使われていない Hermes セッション記録を削除するまでの時間。`0` で削除しない |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | 使われていない Hermes メモリを削除するまでの時間。`0` で削除しない |
-| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 古いデーモンが残した、実行ロックのない一時ディレクトリだけが対象。変更がないまま何時間経ったら削除するか。`0` で削除しない。実行ロックのある一時ディレクトリは実行終了時に削除され、この設定の影響を受けない |
+| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 古いデーモンが残した、実行ロックのない一時ディレクトリだけが対象。変更がないまま何時間経ったら削除するか。`0` で削除しない。実行ロックのある一時ディレクトリは実行終了時に削除され、この設定の影響を受けない。古いデーモンのその他の `multica-*` 一時ファイルも対象（最低 24 時間）。Windows では、これらのその他のファイルは削除されない |
 | `MULTICA_RESOURCE_METRICS` | `false` | `true` にすると、ホストの CPU・メモリ・空きディスク（CPU とメモリは Linux のみ）、デーモン自身のメモリ、デーモンが書き込むフォルダーのサイズを報告する。ハートビートと一緒に送信し、ホストは 1 分ごと、フォルダーは 6 時間ごとに測定する。送るのは数値だけで、パスは送らない。`METRICS_ADDR` を設定したサーバーが `multica_daemon_*` メトリクスとして公開する |
 
 ### デーモンのログ [#daemon-logs]
