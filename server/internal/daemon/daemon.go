@@ -2463,11 +2463,11 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
-	go d.resourceLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
 	go d.runLocalGHPRSyncLoop(ctx)
+	go d.resourceLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
