@@ -95,11 +95,11 @@ func (f *fallbackFixture) sweep(after time.Duration) {
 	}
 }
 
-// at is the position the agent is bound to.
+// at is the position the agent is bound to, or -1 without a runtime.
 func (f *fallbackFixture) at() int {
 	f.t.Helper()
 	var rt string
-	if err := f.pool.QueryRow(context.Background(), `SELECT runtime_id::text FROM agent WHERE id = $1`, f.agentID).Scan(&rt); err != nil {
+	if err := f.pool.QueryRow(context.Background(), `SELECT COALESCE(runtime_id::text, '') FROM agent WHERE id = $1`, f.agentID).Scan(&rt); err != nil {
 		f.t.Fatal(err)
 	}
 	for i, id := range f.runtimes {
