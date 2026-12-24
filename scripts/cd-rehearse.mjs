@@ -12,16 +12,18 @@ import { cutover } from "./cd-deploy.mjs";
 
 const PINS = { podman: "4.9.3", "podman-compose": "1.6.0" };
 const image = (kind, digest) => `ghcr.io/cheese-work/re-multica-${kind}@sha256:${digest}`;
-// Two consecutive deployments. The second adds a migration.
+// Two consecutive releases, by the digests their cd-qualification records name. Only recorded
+// digests are certain to be in the registry. No migration lies between these two, so the backup and the
+// blocked rollback are not rehearsed.
 const FROM = {
-  sha: "09dc1adfdd80100ddbe72e57c7aba7fd49d51ba3",
-  backend: image("backend", "d874e3412925a14c0d307bff63a9bdd9de89da5e8b3c5fd6ce5cf48b2bb3c90b"),
-  web: image("web", "9f54004a1abb3115f7c7c6d426710862602a487a054db160663ccc3bc97f4645"),
-};
-const TO = {
   sha: "09f3c301a03db2a3e27fa9082313490354f7e867",
   backend: image("backend", "66c58a7a9ea16aa96402e2a5e94fc2878d96e25dd8b26a6388cd6bded05777a5"),
   web: image("web", "fc2bbb7301e6a9527678979c76cbfeb71b12f2be8cbd9f112efe3751c5905ac9"),
+};
+const TO = {
+  sha: "ca0a73a3b3dbf5ac397b996018a68d87d0cb2057",
+  backend: image("backend", "15be4d7422fb42d09294754594a860b2ec343ac3921f0b2f9d91a686e041cc7e"),
+  web: image("web", "105ecbd694aad89a69ee5c6c8bca8104fa7d25b19930ae9e58f0a98aa16d9a07"),
 };
 const API = "http://127.0.0.1:18080";
 const WEB = "http://127.0.0.1:13000";
@@ -108,6 +110,9 @@ async function main() {
     await sleep(2000);
     return pids.length;
   };
+
+  // podman-compose hangs instead of failing when an image is missing, so pull every one first.
+  for (const ref of [FROM.backend, FROM.web, TO.backend, TO.web]) sh("podman", ["pull", "-q", ref]);
 
   // The database predates the job, as it does on a real host.
   sh(compose, ["up", "-d", "postgres"]);
