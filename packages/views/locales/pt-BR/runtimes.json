@@ -138,6 +138,24 @@
       "local_daemon": "Daemon local"
     },
     "rename": "Renomear máquina",
+    "pause": {
+      "badge": "Em pausa",
+      "title": "Novas execuções",
+      "state_active": "Esta máquina aceita novas execuções.",
+      "state_paused": "Em pausa. As novas execuções esperam até alguém retomar esta máquina.",
+      "state_partial": "{{paused}} de {{total}} runtimes estão em pausa. As novas execuções deles esperam.",
+      "pause": "Pausar",
+      "resume": "Retomar",
+      "confirm_title": "Pausar {{name}}?",
+      "confirm_effect": "As execuções em andamento continuam até terminar. As novas esperam na fila até você retomar. Nada é cancelado.",
+      "reason_label": "Motivo (opcional, visível para todos)",
+      "no_permission": "Só o dono da máquina ou um administrador do workspace pode pausá-la ou retomá-la.",
+      "failed": "Não foi possível alterar a pausa. Tente de novo.",
+      "help_label": "O que a pausa faz",
+      "help_what": "A pausa impede que esta máquina aceite novas execuções. O daemon continua conectado.",
+      "help_when": "Use antes de uma atualização ou reinicialização, ou quando precisar da máquina.",
+      "help_running": "As execuções em andamento terminam normalmente. As que esperam ficam na fila e começam depois que você retomar."
+    },
     "rename_dialog": {
       "title": "Renomear máquina",
       "description": "Usado para esta máquina e todos os seus runtimes.",

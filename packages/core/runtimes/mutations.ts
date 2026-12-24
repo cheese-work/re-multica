@@ -92,6 +92,9 @@ export function useUpdateRuntime(wsId: string) {
         apply_to_machine?: boolean;
         // null removes the runtime-wide concurrency cap; omit to leave unchanged.
         max_concurrent_tasks?: number | null;
+        // true stops new work, false resumes it; running work is untouched.
+        paused?: boolean;
+        pause_reason?: string;
         /** Asks the runtime's daemon to change its machine-wide task limit. */
         daemon_max_concurrent_tasks?: number;
       };

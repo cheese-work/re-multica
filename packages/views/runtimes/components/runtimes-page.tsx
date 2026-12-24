@@ -942,12 +942,13 @@ function RuntimeStatusCell({
         <span className={cn("truncate", online && "text-foreground")}>
           {healthLabel(machine.health)}
           {!online && machine.lastSeenAt ? ` · ${timeAgo(machine.lastSeenAt)}` : ""}
+          {machine.paused ? ` · ${t(($) => $.machine.pause.badge)}` : ""}
         </span>
       );
       return (
         <>
           <HealthIcon health={machine.health} />
-          {online ? <MachineMirrorBadge machine={machine} fallback={label} /> : label}
+          {online && !machine.paused ? <MachineMirrorBadge machine={machine} fallback={label} /> : label}
         </>
       );
     }
