@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -48,6 +49,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer srv.Close()
+	var logs bytes.Buffer
 	d := &Daemon{
 		client: NewClient(srv.URL), logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		workspaces: make(map[string]*workspaceState), activeEnvRoots: make(map[string]int),
@@ -62,13 +64,17 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
 		Agent: &AgentData{ID: "agent-agy", Name: "Antigravity Agent", CustomEnv: map[string]string{"AGY_REPLY": reply}, AppsOverlayMerged: true,
 			McpConfig: []byte(`{"mcpServers":{"multica_apps":{"type":"http","url":"` + srv.URL + `/api/apps/mcp"}}}`)},
 	}
-	result, err := d.runTask(context.Background(), task, "antigravity", 0, d.logger)
+	result, err := d.runTask(context.Background(), task, "antigravity", 0, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil || result.Status != "completed" {
 		t.Fatalf("status %q %q, %v", result.Status, result.Comment, err)
 	}
 	got, err := os.ReadFile(reply)
 	if err != nil || len(got) > 4000 || !strings.Contains(string(got), "tool-output read ") || strings.Contains(string(got), token) {
 		t.Fatalf("agy received %d bytes: %.300s, %v", len(got), got, err)
+	}
+
+	if !strings.Contains(logs.String(), `msg="task tool output savings" results_cut=1 characters_removed=2`) {
+		t.Errorf("no savings in the log: %s", logs.String())
 	}
 
 	// The next run of the conversation still finds the saved text, and another

@@ -10814,7 +10814,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if err != nil {
 		return TaskResult{}, fmt.Errorf("prepare tool output directory: %w", err)
 	}
+	tooloutput.TakeCounts(toolOutputs.dir) // left by a run that did not end
 	defer func() {
+		if c := tooloutput.TakeCounts(toolOutputs.dir); c != (tooloutput.Counts{}) {
+			taskLog.Info("task tool output savings", "results_cut", c.Cut, "characters_removed", c.Removed,
+				"characters_read_back", c.Read, "net_characters_saved", c.Removed-c.Read, "repeated_calls", c.Repeated)
+		}
 		if err := toolOutputs.settle(taskResult.SessionID); err != nil {
 			taskLog.Warn("saved tool outputs are lost to this session", "error", err)
 		}
