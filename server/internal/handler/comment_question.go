@@ -228,7 +228,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return written{}, err
 		}
-		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, issue, marked)
+		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, issue, marked, true)
 		if err != nil {
 			return written{}, err
 		}
@@ -468,7 +468,7 @@ func (h *Handler) DismissCommentQuestion(w http.ResponseWriter, r *http.Request)
 		}
 		// A dismissed question no longer waits on anyone, so the issue must
 		// not stay parked for it.
-		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, prev, dismissed)
+		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, prev, dismissed, false)
 		if err != nil {
 			return written{}, err
 		}
