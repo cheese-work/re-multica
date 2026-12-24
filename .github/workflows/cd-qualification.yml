@@ -137,7 +137,8 @@ jobs:
           }
           # Both images build at once. Either failing fails the step, after both have finished.
           publish backend "$BACKEND_PACKAGE" Dockerfile \
-            --build-arg "VERSION=${BUILD_VERSION}" --build-arg "COMMIT=${TARGET_SHA}" --build-arg "DATE=${BUILD_DATE}" &
+            --build-arg "VERSION=${BUILD_VERSION}" --build-arg "COMMIT=${TARGET_SHA}" --build-arg "DATE=${BUILD_DATE}" \
+            --build-arg "DAEMON_RELEASE_SOURCE=${GITHUB_REPOSITORY}" &
           backend=$!
           publish web "$WEB_PACKAGE" Dockerfile.web \
             --build-arg "NEXT_PUBLIC_APP_VERSION=${BUILD_VERSION}" &

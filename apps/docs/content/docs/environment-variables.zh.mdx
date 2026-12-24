@@ -199,8 +199,8 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 用 `429` 拒绝超出 `RATE_LIMIT_API_*` 额度的请求；`observe` 只在指标和 `X-RateLimit-*` header 中报告；`off` 关闭 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允许提供 `X-Forwarded-For` 的代理 CIDR，逗号分隔 |
 | `MULTICA_TRUSTED_PROXIES` | 空 | 自动化 webhook 与实时连接使用的可信代理 CIDR |
-| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | 空 | daemon 发布镜像目录，存放 `manifest.json`（固定的带时间戳版本、来源 `owner/repo`、各目标的文件名和 `sha256`）及对应文件。未设置时 `/api/daemon/releases/*` 返回 `503` |
-| `MULTICA_DAEMON_RELEASE_SOURCE` | 空 | 镜像 manifest 唯一允许的 `owner/repo`。未设置时拒绝所有 manifest。上游仓库始终被拒绝 |
+| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | 空 | daemon 发布镜像目录，存放 `manifest.json`（固定的带时间戳版本、来源 `owner/repo`、各目标的文件名和 `sha256`）及对应文件。未设置时 `/api/daemon/releases/*` 返回 `503`。fork 的 backend 镜像自带镜像目录并自行设置此变量。 |
+| `MULTICA_DAEMON_RELEASE_SOURCE` | 空 | 镜像 manifest 唯一允许的 `owner/repo`。未设置时拒绝所有 manifest。上游仓库始终被拒绝。fork 的 backend 镜像会设为构建它的仓库。 |
 
 反向代理后的部署需要填写真实代理网段。不要直接信任所有来源，否则客户端可以伪造转发 IP。
 
@@ -322,7 +322,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任务取消后等待 Codex app-server 确认 `turn/interrupt` 并发出 `turn/completed` 的宽限期，以便在强制清理进程前保留最终 token 用量。主机异常缓慢时，可根据 daemon 日志记录的中断延迟调整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自托管 `false` | 是否自动检查并更新 CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 检查更新的间隔 |
-| `MULTICA_DAEMON_UPDATE_SOURCE` | 空 | 设为 `server` 时，daemon 只从服务器发布镜像更新并校验 SHA-256，不回退到 Homebrew 或公开发布。为空时使用公开发布 |
+| `MULTICA_DAEMON_UPDATE_SOURCE` | 空 | 设为 `server` 时，daemon 只从服务器发布镜像更新并校验 SHA-256，不回退到 Homebrew 或公开发布。为空时使用公开发布。带时间戳的 fork 版本（`X.Y.Z-YYYYMMDD-HHMM`）始终使用服务器镜像，`multica daemon update` 也一样。 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 是否在 `multica` 二进制被带外替换（`brew upgrade`、重新下载、本地构建）后重启到新二进制。与 `MULTICA_DAEMON_AUTO_UPDATE` 相互独立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 执行工作目录的根目录 |
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 仅适用于 Linux/macOS。每次运行的私有临时目录的父目录；必须是现有、可写的绝对路径，无效值会使运行启动失败，不会回退到 `/tmp`。请选择较短的路径——子工具可能会在其中绑定 AF_UNIX socket；Linux 的 `sun_path` 上限为 108 字节，macOS 为 104 字节 |
