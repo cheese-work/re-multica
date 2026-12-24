@@ -92,13 +92,14 @@ func moveIssueStatus(ctx context.Context, q *db.Queries, issue db.Issue, status 
 	return q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: issue.ID, Status: status, WorkspaceID: issue.WorkspaceID, SourceTaskID: source})
 }
 
-// restoreIssueAfterAnswer runs in the transaction that answers or dismisses a question, after the
-// question is marked answered. When the issue still waits in cheese_decision
-// and no other question is open, it returns to the status the card recorded;
-// todo, backlog, nothing recorded and a status that is gone or ended all
-// become in_progress, because the agent resumes work. The second result is
-// false when the issue was left alone.
-func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue, question db.Comment) (db.Issue, bool, error) {
+// restoreIssueAfterAnswer runs in the transaction that closes a question by
+// answer, dismissal or delete, after the question is closed. When the issue
+// still waits in cheese_decision and no other question is open, it returns to
+// the status the card recorded; nothing recorded and a status that is gone or
+// ended become in_progress. agentResumes is set for an answer, which starts the
+// asking agent, so todo and backlog become in_progress too. The second result
+// is false when the issue was left alone.
+func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue, question db.Comment, agentResumes bool) (db.Issue, bool, error) {
 	current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 	if err != nil || current.Status != cheeseDecisionStatus {
 		return current, false, err
@@ -110,8 +111,9 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	var p agentquestion.Payload
 	_ = json.Unmarshal(question.Question, &p)
 	target := p.PriorStatus
-	if category, cerr := issuestatus.CategoryWithError(ctx, q, current.WorkspaceID, target); target == "" || target == issuestatus.Todo ||
-		target == issuestatus.Backlog || cerr != nil || category == issuestatus.CategoryDone || category == issuestatus.CategoryClosed ||
+	notStarted := target == issuestatus.Todo || target == issuestatus.Backlog
+	if category, cerr := issuestatus.CategoryWithError(ctx, q, current.WorkspaceID, target); target == "" || (agentResumes && notStarted) ||
+		cerr != nil || category == issuestatus.CategoryDone || category == issuestatus.CategoryClosed ||
 		!statusDefined(ctx, q, current.WorkspaceID, target) {
 		target = issuestatus.InProgress
 	}

@@ -4321,10 +4321,12 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	opCtx := r.Context()
-	if comment.QuestionAnswer != nil {
+	if comment.QuestionAnswer != nil || comment.Question != nil {
 		// Cancelling an answer's run, deleting the answer and reopening its
 		// question must finish together: a client that disconnects halfway
 		// would otherwise leave the question closed with its run cancelled.
+		// Deleting a question must likewise still announce the status it
+		// releases.
 		var cancelOp context.CancelFunc
 		opCtx, cancelOp = context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
 		defer cancelOp()
@@ -4373,6 +4375,11 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		}
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
+	if deleted.Released != nil {
+		h.publishQuestionStatus(opCtx, db.Issue{Status: cheeseDecisionStatus}, *deleted.Released, actorType, actorID)
+		// Surviving comments are replayed against the status it is in now.
+		issue = *deleted.Released
+	}
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(opCtx, issue, deleted.CancelledTasks, comment.ID)
 	}
@@ -4406,6 +4413,9 @@ type commentDeletion struct {
 	// UndeliveredReminders are those of an unannounced answer, brought back in
 	// the same transaction. Their recipients have not heard of them yet.
 	UndeliveredReminders []db.InboxItem
+	// Released is the issue after deleting its last open question moved it
+	// out of cheese_decision; nil when the delete left the status alone.
+	Released *db.Issue
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4706,6 +4716,19 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 	}
 	out.IssueRevision = touched.Revision
 	out.IssueUpdatedAt, out.IssueLastActivityAt = touched.UpdatedAt, touched.LastActivityAt
+	// Deleting an open question closes it like a dismissal does, so the issue
+	// must not stay parked for it (RC-345). The delete locked the issue before
+	// the comment. The status moves after the touch, so clients see it as the
+	// newer revision.
+	if target.Question != nil && !target.QuestionAnsweredAt.Valid {
+		released, moved, err := restoreIssueAfterAnswer(ctx, qtx, db.Issue{ID: target.IssueID, WorkspaceID: target.WorkspaceID}, target, false)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, err
+		}
+		if moved {
+			out.Released = &released
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}
