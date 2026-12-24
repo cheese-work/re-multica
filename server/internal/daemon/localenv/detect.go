@@ -35,6 +35,8 @@ type Detector struct {
 	inspect func(ctx context.Context, pids []int) map[int]Process
 	isCDP   func(ctx context.Context, port int) bool
 	now     func() time.Time
+	// webScheme is "http" or "https" for a port that answers as a web server.
+	webScheme func(ctx context.Context, port int) string
 
 	mu   sync.Mutex
 	seen map[string]*sighting
@@ -48,6 +50,8 @@ type Detector struct {
 	procChecks  map[int]*recheck
 	probeChecks map[[2]int]*recheck
 	owned       map[Owned]bool
+	web         map[[2]int]string
+	webChecks   map[[2]int]*recheck
 }
 
 // Owned is a port an environment's own processes listen on.
@@ -86,9 +90,10 @@ func NewDetector(ignoreCommands []string) *Detector {
 		}
 	}
 	return &Detector{
-		ignore: ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, now: time.Now,
+		ignore: ignore, list: listListeners, inspect: inspectProcesses, isCDP: probeCDP, webScheme: probeWeb, now: time.Now,
 		seen: make(map[string]*sighting), procs: make(map[int]Process), cdp: make(map[[2]int]bool),
 		procChecks: make(map[int]*recheck), probeChecks: make(map[[2]int]*recheck),
+		web: make(map[[2]int]string), webChecks: make(map[[2]int]*recheck),
 	}
 }
 
@@ -131,6 +136,13 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		pids = append(pids, c.PID)
 	}
 	procs := d.processes(ctx, pids)
+	var servers [][2]int
+	for _, c := range candidates {
+		if c.owner == "" && !procs[c.PID].debugs(c.Port) {
+			servers = append(servers, [2]int{c.PID, c.Port})
+		}
+	}
+	web := d.webSchemes(ctx, servers)
 
 	now := d.now()
 	found := make(map[string]Environment)
@@ -173,9 +185,14 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		if _, dup := found[key]; dup {
 			continue
 		}
+		// Only a web server gets a URL, which is also what gets it bridged.
+		url := ""
+		if scheme := web[[2]int{c.PID, c.Port}]; scheme != "" {
+			url = fmt.Sprintf("%s://localhost:%d", scheme, c.Port)
+		}
 		found[key] = Environment{
 			Key: key, TaskID: c.task.TaskID, IssueID: c.task.IssueID, Source: SourceDetected, Kind: KindServer,
-			Name: truncateName(c.Command), URL: fmt.Sprintf("http://localhost:%d", c.Port), Port: c.Port, State: StateRunning,
+			Name: truncateName(c.Command), URL: url, Port: c.Port, State: StateRunning,
 			Dir: c.task.RootDir, pid: c.PID,
 		}
 	}
