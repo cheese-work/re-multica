@@ -679,6 +679,8 @@ type Daemon struct {
 	// queries do not rescan WorkspacesRoot back-to-back.
 	storageCache storageReportCache
 
+	folderSizes atomic.Pointer[protocol.Resources] // last resource folder walk
+
 	// agentsAvailable holds the current built-in agent CLI availability set —
 	// the same shape as cfg.Agents, which it supersedes as the read path.
 	//
@@ -2468,6 +2470,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
 	go d.runLocalGHPRSyncLoop(ctx)
+	go d.resourceLoop(ctx)
 
 	// Preflight succeeded and the background loops are up: the daemon has
 	// registered its runtimes and can now claim and run tasks. Flip /health
@@ -10624,6 +10627,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			}
 			taskLog.Info("task cache dir purged", "path", taskCacheDir, "bytes_reclaimed", reclaimed)
 		}()
+	}
+
+	if sessionProxy != nil {
+		sessionProxy.toolOutputDirs.Store(task.ID, toolOutputDir(taskTempDir))
+		defer sessionProxy.toolOutputDirs.Delete(task.ID)
 	}
 
 	// Issue #3999 race A: now that env.WorkDir is on disk, transition the

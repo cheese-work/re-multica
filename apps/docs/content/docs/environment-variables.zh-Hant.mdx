@@ -360,6 +360,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Hermes 會話記錄多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 記憶多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響。也適用於舊版守護程序留下的其他 `multica-*` 臨時檔案，至少 24 小時。Windows 上不會刪除這些其他檔案 |
+| `MULTICA_RESOURCE_METRICS` | `false` | 設為 `true` 後，回報主機的 CPU、記憶體和可用磁碟（CPU 和記憶體僅限 Linux）、守護程序自身的記憶體，以及它寫入的各目錄大小。資料隨心跳傳送：主機每分鐘取樣一次，目錄每六小時測量一次。只傳送數字，不傳送路徑；伺服器設定 `METRICS_ADDR` 後以 `multica_daemon_*` 指標公開 |
 
 ### 守護程序日誌 [#daemon-logs]
 

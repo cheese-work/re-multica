@@ -121,6 +121,29 @@ func TestBoundMergesLongContentBlocks(t *testing.T) {
 	}
 }
 
+func TestBoundMCPResponse(t *testing.T) {
+	dir := t.TempDir()
+	long := quoted(t, "token "+fakeToken+" "+strings.Repeat("r", 11000))
+	body := []byte(`{"jsonrpc":"2.0","id":9007199254740993,"result":{"isError":true,"content":[{"type":"text","text":` + long + `}],"structuredContent":{"rows":` + long + `}}}`)
+	got, changed := BoundMCPResponse(dir, body)
+	if !changed || len(got) > 4000 || strings.Contains(string(got), fakeToken) {
+		t.Fatalf("changed=%v bytes=%d", changed, len(got))
+	}
+	for _, want := range []string{`"id":9007199254740993`, `"isError":true`, "Status: error"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("response lacks %s: %s", want, got[:200])
+		}
+	}
+	if strings.Contains(string(got), "structuredContent") {
+		t.Error("the unbounded structured copy was delivered")
+	}
+	for _, untouched := range []string{`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}]}}`, `{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"no"}}`, `not json`} {
+		if got, changed := BoundMCPResponse(dir, []byte(untouched)); changed || string(got) != untouched {
+			t.Errorf("changed %s into %s", untouched, got)
+		}
+	}
+}
+
 // The threshold covers the whole response: two medium streams are bounded
 // together, and a short stream beside a long one is still redacted.
 func TestBoundMeasuresAllTextTogether(t *testing.T) {
@@ -163,5 +186,31 @@ func TestBoundKeepsBlockOrder(t *testing.T) {
 	}
 	if strings.Join(order, " ") != "image1 text image2 image3" {
 		t.Fatalf("order = %v", order)
+	}
+}
+
+// The connected apps gateway answers a JSON-RPC batch with an array. Each
+// result in it is bounded on its own, and the array keeps its shape.
+func TestBoundMCPResponseBoundsBatches(t *testing.T) {
+	long := quoted(t, fakeToken+" "+strings.Repeat("r", 11000))
+	short := `{"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"ok","type":"text"}]}}`
+	failed := `{"error":{"code":1,"message":"no"},"id":3,"jsonrpc":"2.0"}`
+	got, changed := BoundMCPResponse(t.TempDir(), []byte(`[{"jsonrpc":"2.0","id":9007199254740993,"result":{"isError":true,"content":[{"type":"text","text":`+long+`}]}},`+short+`,`+failed+`]`))
+	if !changed || len(got) > 4000 || strings.Contains(string(got), fakeToken) {
+		t.Fatalf("changed=%v bytes=%d", changed, len(got))
+	}
+	var messages []json.RawMessage
+	if err := json.Unmarshal(got, &messages); err != nil || len(messages) != 3 {
+		t.Fatalf("messages = %d, %v", len(messages), err)
+	}
+	if first := string(messages[0]); !strings.Contains(first, `"id":9007199254740993`) || !strings.Contains(first, "Status: error") || handleIn(t, first) == "" {
+		t.Errorf("first = %.200s", first)
+	}
+	if string(messages[1]) != short || string(messages[2]) != failed {
+		t.Errorf("other messages changed: %s %s", messages[1], messages[2])
+	}
+	batch := "[" + short + ", " + failed + "]"
+	if got, changed := BoundMCPResponse(t.TempDir(), []byte(batch)); changed || string(got) != batch {
+		t.Errorf("changed a short batch into %s", got)
 	}
 }
