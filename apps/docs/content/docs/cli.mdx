@@ -415,6 +415,7 @@ multica project resource add <project-id> --type github_repo \
   --url https://github.com/acme/brand-assets --default-branch-hint main
 
 multica workspace create --name "Operations" --slug ops --issue-prefix OPS
+multica workspace setup --from ops --name "Support" --slug support
 multica workspace update --context-stdin < team-context.md
 
 multica autopilot create --title "Weekly sales report" --agent "Ops helper" \
@@ -426,6 +427,7 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europ
 
 - `--lead` takes the name of a member or an agent. `--default-branch-hint` only tells the agent the repository's default branch; it does not switch branches.
 - A workspace's `--context` is provided to every agent in the workspace. `--slug` cannot be changed after creation. `--issue-prefix` is uppercased; changing it renumbers every existing issue, and old identifiers in external references stop resolving.
+- `workspace setup` creates a workspace with the agents, skills, and squads of one you already have on the same server, then waits for one agent to finish a check issue. Every agent's runtime must be online and yours before anything is created. Environment variables, MCP configs, and runtime configs are never copied; `--copy-context` also copies the context. Run it again with `--resume` to finish an interrupted setup.
 - `--issue-title-template` interpolates only `{{date}}` (UTC, `YYYY-MM-DD`) and rejects any other `{{...}}` token. A schedule trigger's `--timezone` defaults to UTC.
 - Use `autopilot trigger-update <autopilot-id> <trigger-id>` with `--cron` or `--timezone` to edit a [schedule](/autopilots), or `--enabled=false` to disable just that trigger. Omitted fields keep their values.
 

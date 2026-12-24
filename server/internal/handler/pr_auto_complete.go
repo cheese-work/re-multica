@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -672,6 +673,11 @@ func (h *Handler) UnlinkIssuePullRequest(w http.ResponseWriter, r *http.Request)
 	}
 	if rows > 0 {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_unlinked", pr.activityDetails())
+		if pr.github && featureflags.AgentReviewStatusEnabled(r.Context(), h.FeatureFlags) {
+			if row, err := h.Queries.GetGitHubPullRequestByID(r.Context(), pr.ID); err == nil {
+				h.evaluateAgentReview(r.Context(), row, row.HeadSha) // clears an agent-review success
+			}
+		}
 		// Removing the last unmerged PR can leave only merged ones behind.
 		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
 	}
