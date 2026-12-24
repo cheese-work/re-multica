@@ -65,6 +65,11 @@ func (h *Handler) DrainMachine(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// After the lookup, so a runtime of another workspace stays "not found".
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return
+	}
 	paused := true
 	req := UpdateAgentRuntimeRequest{Paused: &paused, PauseReason: textToPtr(rt.PauseReason), ApplyToMachine: true}
 	if _, err := h.setRuntimesPaused(r.Context(), rt, member, req); err != nil {

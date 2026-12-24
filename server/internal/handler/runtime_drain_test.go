@@ -103,9 +103,13 @@ func TestDrainHandsARunToTheBackupMachine(t *testing.T) {
 	agentID, taskID := f.run(t, "mover", true, nil, f.machine, f.backup)
 
 	f.call(t, f.member, http.MethodPost).Want(http.StatusForbidden)
+	agentReq := newRequestAs(f.owner, http.MethodPost, "/api/runtimes/"+f.machine+"/drain", nil)
+	agentReq.Header.Set("X-Workspace-ID", f.fx.WorkspaceID)
+	agentReq.Header.Set("X-Actor-Source", "task_token")
+	testutil.Call(t, testHandler.DrainMachine, withURLParam(agentReq, "runtimeId", f.machine)).Want(http.StatusForbidden)
 	f.want(t, "before", f.runs(t, http.MethodGet)[taskID], "running", f.backup)
 	if n := f.fx.Count(t, `SELECT count(*) FROM agent_runtime WHERE id = $1 AND paused_at IS NOT NULL`, f.machine); n != 0 {
-		t.Fatal("reading the runs paused the machine")
+		t.Fatal("a refused drain or a read paused the machine")
 	}
 
 	// Draining twice must not ask twice or queue a second takeover.
