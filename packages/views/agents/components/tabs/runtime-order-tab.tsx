@@ -19,6 +19,7 @@ import {
 } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import {
+  agentRuntimeSettings,
   newRuntimeOrderEntry,
   runtimeOrderOptions,
   startedRuntimeOrder,
@@ -90,7 +91,11 @@ export function RuntimeOrderTab({
   }
   if (!order) return null;
 
-  const entries = draft ?? order.entries;
+  // The loaded list can be older than the agent, whose own settings apply to the
+  // runtime in use until they are edited here.
+  const entries = (draft ?? order.entries).map((entry: RuntimeOrderEntry) =>
+    entry.runtime_id === agent.runtime_id && entry.keep_settings !== false ? { ...entry, ...agentRuntimeSettings(agent) } : entry,
+  );
   const listed = new Set(entries.map((entry) => entry.runtime_id));
   const addable = runtimes.filter((r) => !listed.has(r.id) && r.provider !== "qoder_cloud");
   const edited = entries.find((entry) => entry.runtime_id === editing);
@@ -206,7 +211,7 @@ export function RuntimeOrderTab({
           label={labelOf(edited.runtime_id)}
           runtimes={runtimes}
           currentUserId={currentUserId}
-          onChange={(next) => setDraft(entries.map((e) => (e === edited ? next : e)))}
+          onChange={(next) => setDraft(entries.map((e) => (e === edited ? { ...next, keep_settings: false } : e)))}
           onClose={() => setEditing(null)}
         />
       )}
