@@ -320,3 +320,73 @@ func TestDismissedQuestionLeavesCheeseDecision(t *testing.T) {
 		t.Fatalf("every question is closed, issue is %q", got)
 	}
 }
+
+func deleteQuestionComment(t *testing.T, commentID string) {
+	t.Helper()
+	req := newRequest(http.MethodDelete, "/api/comments/"+commentID, nil)
+	testutil.Call(t, testHandler.DeleteComment, withURLParam(req, "commentId", commentID)).Want(http.StatusNoContent)
+}
+
+// Dismissing or deleting the last open question starts no agent, so the issue
+// goes back to the status the card recorded, todo and backlog included. While
+// another question is open it keeps waiting.
+func TestClosingAQuestionWithoutAnAnswerRestoresTheRecordedStatus(t *testing.T) {
+	closers := []struct {
+		name  string
+		close func(t *testing.T, issueID, questionID string)
+	}{
+		{"dismiss", func(t *testing.T, _, questionID string) {
+			dismissQuestion(t, questionID).Want(http.StatusOK)
+		}},
+		{"delete", func(t *testing.T, _, questionID string) {
+			deleteQuestionComment(t, questionID)
+		}},
+		// A question with a reply stays behind as a tombstone.
+		{"delete with reply", func(t *testing.T, issueID, questionID string) {
+			dbfx.Comment(t, issueID, "let us talk first", testutil.Cols{"parent_id": questionID})
+			deleteQuestionComment(t, questionID)
+		}},
+	}
+	for _, closer := range closers {
+		for _, prior := range []string{"todo", "backlog", "in_progress", "blocked"} {
+			t.Run(closer.name+" from "+prior, func(t *testing.T) {
+				defineCheeseDecision(t)
+				f := newSupplementFixture(t, "claude", "running", false)
+				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+				dbfx.Exec(t, `UPDATE issue SET status = $2 WHERE id = $1`, f.issueID, prior)
+				first := askExportQuestion(t, f)
+				second := askExportQuestion(t, f)
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+				closer.close(t, f.issueID, first.ID)
+				if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+					t.Fatalf("one open question is left, issue is %q", got)
+				}
+				closer.close(t, f.issueID, second.ID)
+				if got := issueStatusOf(t, f.issueID); got != prior {
+					t.Fatalf("every question is closed, issue is %q, want %q", got, prior)
+				}
+				if n := questionTaskCount(t, f.issueID, f.agentID); n != 0 {
+					t.Fatalf("no agent may start, got %d runs", n)
+				}
+			})
+		}
+	}
+}
+
+// Deleting a question that was already closed releases nothing: a person who
+// put the issue in cheese_decision since then keeps it there.
+func TestDeletingAClosedQuestionLeavesTheStatus(t *testing.T) {
+	defineCheeseDecision(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
+	question := askExportQuestion(t, f)
+	dismissQuestion(t, question.ID).Want(http.StatusOK)
+	dbfx.Exec(t, `UPDATE issue SET status = 'cheese_decision' WHERE id = $1`, f.issueID)
+
+	deleteQuestionComment(t, question.ID)
+	if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+		t.Fatalf("deleting a closed question moved the issue to %q", got)
+	}
+}
