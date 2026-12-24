@@ -31,8 +31,8 @@ var (
 // can miss the result on a head that already had a red check when the rule was
 // created, so it always carries a timeout that wakes the agent.
 const WaitInstead = "register a wakeup and end the turn. For PR checks, including ones started by hand on the PR head: " +
-	"`multica issue wakeup create <issue> --until-pr checks --expires-in 1h --on-timeout wake`. " +
-	"For anything but PR checks: `--until-pr merged|conflicts`, `--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`)"
+	"`multica issue wakeup create <issue> --until-pr checks --expires-in 1h --on-timeout wake --instruction 'Report the PR check result or the timeout'`. " +
+	"For anything but PR checks: `--until-pr merged|conflicts`, `--until-children-done` or `--kind at --after 30m`, each with `--instruction` (in a chat, `multica chat wakeup create`)"
 
 // CheckCommand returns why a shell command must not run in a task, or "" to
 // allow it. It refuses `gh run watch`, `gh pr checks --watch`, `watch`, a
