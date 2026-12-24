@@ -137,6 +137,24 @@
       "local_daemon": "Daemon local"
     },
     "rename": "Renombrar máquina",
+    "pause": {
+      "badge": "En pausa",
+      "title": "Nuevas ejecuciones",
+      "state_active": "Esta máquina acepta nuevas ejecuciones.",
+      "state_paused": "En pausa. Las nuevas ejecuciones esperan hasta que alguien reanude esta máquina.",
+      "state_partial": "{{paused}} de {{total}} runtimes están en pausa. Sus nuevas ejecuciones esperan.",
+      "pause": "Pausar",
+      "resume": "Reanudar",
+      "confirm_title": "¿Pausar {{name}}?",
+      "confirm_effect": "Las ejecuciones en curso continúan hasta terminar. Las nuevas esperan en la cola hasta que reanudes. No se cancela nada.",
+      "reason_label": "Motivo (opcional, visible para todos)",
+      "no_permission": "Solo el propietario de la máquina o un administrador del espacio de trabajo puede pausarla o reanudarla.",
+      "failed": "No se pudo cambiar la pausa. Inténtalo de nuevo.",
+      "help_label": "Qué hace la pausa",
+      "help_what": "La pausa impide que esta máquina acepte nuevas ejecuciones. El daemon sigue conectado.",
+      "help_when": "Úsala antes de una actualización o un reinicio, o cuando necesites la máquina para ti.",
+      "help_running": "Las ejecuciones en curso terminan con normalidad. Las que esperan siguen en la cola y empiezan cuando reanudes."
+    },
     "rename_dialog": {
       "title": "Renombrar máquina",
       "description": "Se usa para esta máquina y todos sus runtimes.",

@@ -99,6 +99,9 @@ export interface RuntimeDevice {
    * own limit still applies. Older backends omit the field.
    */
   max_concurrent_tasks?: number | null;
+  /** Set while the runtime takes no new work; older backends omit it. */
+  paused_at?: string | null;
+  pause_reason?: string | null;
   /**
    * The daemon's machine-wide task limit and current use, shared by every
    * runtime on the machine. Absent when offline or the daemon cannot report it.
