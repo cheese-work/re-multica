@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Rehearses cd-deploy.mjs on a throwaway Linux runner with rootless podman and two real releases.
-// It first reproduces the runner cleanup that killed a finished deployment, then measures how long
-// requests fail during a cutover. Run by .github/workflows/cd-rehearsal.yml. Never run it on a host
+// It first reproduces the runner cleanup that killed a finished deployment, then repeats a cutover
+// under load: requests to the published ports fail for a while, requests through deploy/cd/proxy must not. Run by .github/workflows/cd-rehearsal.yml. Never run it on a host
 // that serves anyone: it kills processes and recreates containers.
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
@@ -31,6 +31,8 @@ const PROXY_API = "http://127.0.0.1:18180";
 const PROXY_WEB = "http://127.0.0.1:13100";
 const CONTAINERS = ["rehearsal_backend_1", "rehearsal_frontend_1"];
 const TRACKING_ID = "cd-rehearsal";
+// One clean cutover proves little: an earlier design lost nothing in one run and most requests in another.
+const ROUNDS = 10;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 
@@ -93,6 +95,18 @@ export function measure(targets) {
   return async () => (child.stdin.end(), await closed, JSON.parse(out));
 }
 
+// What is wrong with one measured cutover. One backend stops before the next starts, so requests to its
+// own port must fail; through the proxy none may.
+export function judge(measured) {
+  const errors = [];
+  for (const [name, m] of Object.entries(measured)) {
+    if (m.pauseMs >= 1000) errors.push(`${name}: the load paused for ${m.pauseMs} ms, so the numbers are not complete`);
+    if (name.startsWith("API") && !m.failed) errors.push(`control: ${name} shows no gap, so the load did not see the cutover`);
+    if (name.startsWith("Proxy") && (m.failed || !m.requests)) errors.push(`${name}: ${m.failed} of ${m.requests} requests failed`);
+  }
+  return errors;
+}
+
 const answers = async (url) => (await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null))?.ok ?? false;
 const serving = async () => (await answers(`${API}/readyz`)) && (await answers(`${WEB}/api/config`));
 async function until(what, check, seconds = 180) {
@@ -110,9 +124,13 @@ async function main() {
   const root = fileURLToPath(new URL("..", import.meta.url));
   const dir = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "cd-rehearsal-"));
   const file = (name, text, mode = 0o600) => (writeFileSync(join(dir, name), text, { mode }), join(dir, name));
+  const state = join(dir, "proxy");
+  mkdirSync(state);
+  const send = (to) => (writeFileSync(join(state, "upstream.tmp"), `${to}\n`), renameSync(join(state, "upstream.tmp"), join(state, "upstream")));
+  send("127.0.0.1");
   const envFile = file("stack.env", "JWT_SECRET=rehearsal-only-0123456789abcdef0123456789\nBACKEND_PORT=18080\nFRONTEND_PORT=13000\n");
   const compose = file("compose", `#!/bin/sh\ncd '${root}' && exec podman-compose --env-file '${envFile}' -p rehearsal -f docker-compose.selfhost.yml "$@"\n`, 0o700);
-  const config = file("host.env", `COMPOSE=${compose}\nBACKUP=true\nHEALTH_URL=${API}/health\nREADY_URL=${API}/readyz\nSTATE_DIR=${dir}/state\nBACKEND_CONTAINER=${CONTAINERS[0]}\nWEB_CONTAINER=${CONTAINERS[1]}\nOBSERVE_SECONDS=10\n`);
+  const config = file("host.env", `COMPOSE=${compose}\nBACKUP=true\nHEALTH_URL=${API}/health\nREADY_URL=${API}/readyz\nSTATE_DIR=${dir}/state\nBACKEND_CONTAINER=${CONTAINERS[0]}\nWEB_CONTAINER=${CONTAINERS[1]}\nOBSERVE_SECONDS=10\nPROXY_STATE_DIR=${state}\n`);
   mkdirSync(join(dir, "state"));
   const images = file("from.yml", `services:\n  backend:\n    image: ${FROM.backend}\n  frontend:\n    image: ${FROM.web}\n`);
   const deploy = (o) => cutover({ config, run: "rehearsal", attempt: "1", runner: "rehearsal", ...o });
@@ -146,46 +164,50 @@ async function main() {
   assert((await deploy({ sha: FROM.sha, verify: true })) === "verified", "the repaired containers died with the job");
 
   console.log("== the proxy holds a request until it is released");
-  const state = join(dir, "proxy");
-  mkdirSync(state);
-  const send = (name, to) => (writeFileSync(join(state, `${name}.tmp`), `${to}\n`), renameSync(join(state, `${name}.tmp`), join(state, name)));
-  send("api", "backend");
-  send("web", "frontend");
-  sh("podman-compose", ["-f", join(root, "deploy/cd/proxy/docker-compose.yml"), "up", "-d"], { ...env, PROXY_STATE_DIR: state, PROXY_NETWORK: "rehearsal_default" });
+  sh("podman-compose", ["-f", join(root, "deploy/cd/proxy/docker-compose.yml"), "up", "-d"], { ...env, PROXY_STATE_DIR: state, BACKEND_PORT: "18080", FRONTEND_PORT: "13000" });
   await until("the proxy", async () => (await answers(`${PROXY_API}/readyz`)) && (await answers(`${PROXY_WEB}/api/config`)), 30);
-  send("api", "127.0.0.1");
+  send("127.0.0.2");
   const asked = Date.now();
   const held = fetch(`${PROXY_API}/api/cd-rehearsal`, { method: "POST", body: "held" }).then((r) => ({ status: r.status, ms: Date.now() - asked }));
   await sleep(3000);
-  send("api", "backend");
+  send("127.0.0.1");
   const answer = await held;
   assert(answer.status < 500 && answer.ms >= 3000, `the proxy did not hold the request: ${JSON.stringify(answer)}`);
 
-  // Both paths, same cutover. Nothing holds the proxy here, so it can still lose a request that
-  // arrives while a container shuts down.
-  console.log("== cutover under load");
   const ids = () => CONTAINERS.map((c) => sh("podman", ["inspect", c, "--format", "{{.Id}}"]));
-  const before = ids();
-  const stop = measure([
-    ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`], ["Web to API", `${WEB}/api/config`],
-    ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`]]);
-  await sleep(3000);
-  const outcome = await deploy(TO).catch((err) => err.message);
-  const measured = await stop();
-  assert(outcome === "deployed", `cutover ended as ${outcome}`);
-  const after = ids();
-  assert(before.every((id, i) => id !== after[i]), "a container was not replaced, so there was no cutover to measure");
+  const rows = [];
+  const errors = [];
+  for (let round = 1; round <= ROUNDS; round++) {
+    console.log(`== cutover ${round} of ${ROUNDS} under load`);
+    if (round > 1) {
+      sh(compose, ["-f", images, "up", "-d", "--no-build", "backend", "frontend"]);
+      await until("the first release", serving);
+      assert((await deploy({ ...FROM, adopt: true })) === "current", "the first release was not adopted again");
+    }
+    const before = ids();
+    const stop = measure([
+      ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`],
+      ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`], ["Proxy: web to API", `${PROXY_WEB}/api/config`]]);
+    await sleep(3000);
+    const outcome = await deploy(TO).catch((err) => err.message);
+    const measured = await stop();
+    console.log(JSON.stringify(measured));
+    assert(outcome === "deployed", `cutover ${round} ended as ${outcome}`);
+    const after = ids();
+    assert(before.every((id, i) => id !== after[i]), "a container was not replaced, so there was no cutover to measure");
+    errors.push(...judge(measured).map((e) => `cutover ${round}: ${e}`));
+    const proxied = Object.entries(measured).filter(([n]) => n.startsWith("Proxy")).map(([, m]) => m);
+    const sum = (k) => proxied.reduce((n, m) => n + m[k], 0);
+    const s = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    rows.push(`| ${round} | ${measured["API GET"].failed} of ${measured["API GET"].requests} | ${s(measured["API GET"].gapMs)} | ${s(measured["Web page"].gapMs)} | ${sum("failed")} of ${sum("requests")} | ${s(Math.max(...proxied.map((m) => m.slowestMs)))} |`);
+  }
   await endJob();
   assert((await deploy({ sha: TO.sha, verify: true })) === "verified", "the deployed containers died with the job");
 
-  const rows = Object.entries(measured).map(([name, m]) => `| ${name} | ${m.requests} | ${m.failed} | ${(m.gapMs / 1000).toFixed(1)} s | ${(m.slowestMs / 1000).toFixed(1)} s |`);
-  const table = ["| Target | Requests | Failed | Longest gap | Slowest answer |", "|---|---|---|---|---|", ...rows].join("\n");
+  const table = ["| Cutover | Direct API: failed | Direct API gap | Direct web gap | Through the proxy: failed | Slowest proxied answer |", "|---|---|---|---|---|---|", ...rows].join("\n");
   console.log(table);
-  // One backend stops before the next starts, so requests to its own port must fail.
-  for (const [name, m] of Object.entries(measured)) assert(m.pauseMs < 1000, `${name}: the load paused for ${m.pauseMs} ms, so the numbers are not complete`);
-  for (const name of ["API GET", "API POST"]) assert(measured[name].failed > 0, `control: ${name} shows no gap, so the load did not see the cutover`);
-  for (const [name, m] of Object.entries(measured).filter(([n]) => n.startsWith("Proxy"))) assert(m.failed < measured["API GET"].failed, `${name}: the proxy lost ${m.failed} requests, no fewer than the direct port`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Cutover rehearsal\n\n${table}\n`);
+  assert(!errors.length, errors.join("\n"));
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {

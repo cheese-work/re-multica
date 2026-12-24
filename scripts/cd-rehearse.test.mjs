@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { load, measure, summarize, tracked } from "./cd-rehearse.mjs";
+import { judge, load, measure, summarize, tracked } from "./cd-rehearse.mjs";
 
 const at = (start, ok = true, ms = 5) => ({ at: start, ms, ok });
 
@@ -40,6 +40,15 @@ test("load counts refusals as answers, and server or connection errors as failur
   assert.deepEqual([m.broken.failed, m.dead.failed], [m.broken.requests, m.dead.requests]);
 });
 
+test("a cutover passes only when the direct API failed, the proxy lost nothing and the load never paused", () => {
+  const m = (failed, over = {}) => ({ requests: 100, failed, pauseMs: 60, ...over });
+  assert.deepEqual(judge({ "API GET": m(9), "Web page": m(0), "Proxy: API GET": m(0) }), []);
+  assert.match(judge({ "API GET": m(9), "Proxy: API GET": m(1) }).join(), /^Proxy: API GET: 1 of 100 requests failed$/);
+  assert.match(judge({ "API GET": m(0) }).join(), /^control: API GET shows no gap/);
+  assert.match(judge({ "Web page": m(0, { pauseMs: 4000 }) }).join(), /paused for 4000 ms/);
+  assert.match(judge({ "Proxy: API GET": m(0, { requests: 0 }) }).join(), /0 of 0/);
+});
+
 test("the load keeps sending while the cutover blocks this process, and counts refused connections", async () => {
   const stop = measure([["closed port", "http://127.0.0.1:1/"]]);
   await new Promise((r) => setTimeout(r, 1000));
@@ -57,11 +66,14 @@ test("the rehearsal runs only for CD changes, on a hosted runner, with read-only
   for (const path of ["scripts/cd-deploy.mjs", "scripts/cd-rehearse.mjs", ".github/workflows/cd-rehearsal.yml"]) assert.ok(wf.includes(`- ${path}\n`), path);
 });
 
-test("the hold proxy takes no live port, and holding never makes it call itself", () => {
+test("the hold proxy listens on loopback only, takes no live port and needs no DNS", () => {
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   const compose = read("deploy/cd/proxy/docker-compose.yml");
-  assert.deepEqual([...compose.matchAll(/- "(\S+)"/g)].map((m) => m[1]), ["127.0.0.1:${PROXY_API_PORT:-18180}:8180", "127.0.0.1:${PROXY_WEB_PORT:-13100}:3100"]);
   assert.match(compose, /image: \S+@sha256:[0-9a-f]{64}$/m);
-  const sites = [...read("deploy/cd/proxy/Caddyfile").matchAll(/^http:\/\/:(\d+) \{\n\timport held \w+ (\d+)$/gm)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(sites, [["8180", "8080"], ["3100", "3000"]]);
+  assert.match(compose, /network_mode: host$/m);
+  const caddy = read("deploy/cd/proxy/Caddyfile");
+  const sites = [...caddy.matchAll(/^http:\/\/:(\S+) \{\n\tbind 127\.0\.0\.1\n\timport held (\S+)$/gm)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(sites, [["{$PROXY_API_PORT:18180}", "{$BACKEND_PORT:8080}"], ["{$PROXY_WEB_PORT:13100}", "{$FRONTEND_PORT:3000}"]]);
+  assert.equal(caddy.match(/^http:/gm).length, 2);
+  assert.match(caddy, /reverse_proxy \{file\.\/state\/upstream\}:\{args\[0\]\} /);
 });
