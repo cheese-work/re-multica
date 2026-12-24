@@ -171,27 +171,25 @@ export function RuntimeOrderTab({
             </SortableContext>
           </DndContext>
         </SettingsCard>
-        <div className="space-y-1.5">
-          <p className="text-caption font-medium">{t(($) => $.runtime_order.add)}</p>
-          {entries.length >= MAX_ENTRIES || addable.length === 0 ? (
-            <p className="text-caption text-muted-foreground">
-              {entries.length >= MAX_ENTRIES
-                ? t(($) => $.runtime_order.add_limit, { max: MAX_ENTRIES })
-                : t(($) => $.runtime_order.add_none)}
-            </p>
-          ) : (
-            <RuntimePicker
-              variant="field"
-              showLabel={false}
-              value=""
-              runtimes={addable}
-              members={members}
-              currentUserId={currentUserId}
-              canEdit={!save.isPending}
-              onChange={add}
-            />
-          )}
-        </div>
+        {entries.length >= MAX_ENTRIES || addable.length === 0 ? (
+          <p className="text-caption text-muted-foreground">
+            {entries.length >= MAX_ENTRIES
+              ? t(($) => $.runtime_order.add_limit, { max: MAX_ENTRIES })
+              : t(($) => $.runtime_order.add_none)}
+          </p>
+        ) : (
+          <RuntimePicker
+            variant="field"
+            showLabel={false}
+            placeholder={t(($) => $.runtime_order.add)}
+            value=""
+            runtimes={addable}
+            members={members}
+            currentUserId={currentUserId}
+            canEdit={!save.isPending}
+            onChange={add}
+          />
+        )}
       </SettingsSection>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={save.isPending || missingCurrent || (draft === null && !order.held)} onClick={submit}>

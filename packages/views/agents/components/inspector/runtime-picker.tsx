@@ -48,6 +48,7 @@ export function RuntimePicker({
   canEdit = true,
   variant = "chip",
   showLabel = true,
+  placeholder,
   onChange,
 }: {
   value: string;
@@ -58,6 +59,8 @@ export function RuntimePicker({
   canEdit?: boolean;
   variant?: "chip" | "field";
   showLabel?: boolean;
+  /** Shown while nothing is selected. */
+  placeholder?: string;
   onChange: (runtimeId: string) => Promise<void> | void;
 }) {
   const { t } = useT("agents");
@@ -109,7 +112,7 @@ export function RuntimePicker({
     ? selectedMachine && selectedMachine.title !== selectedLabel
       ? `${selectedLabel} · ${selectedMachine.title}`
       : (selectedLabel ?? "")
-    : t(($) => $.pickers.runtime_none);
+    : (placeholder ?? t(($) => $.pickers.runtime_none));
 
   const isOnline = selected?.status === "online";
 
