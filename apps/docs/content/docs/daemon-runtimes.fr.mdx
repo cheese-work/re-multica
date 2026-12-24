@@ -142,6 +142,8 @@ Une fois une limite atteinte, les nouvelles exécutions restent en file d'attent
 
 Pour éviter tout nouveau travail sur une machine pendant un moment, ouvrez-la dans la page Runtimes et choisissez **Mettre en pause**. Les exécutions en cours se terminent, les nouvelles attendent dans la file, et **Reprendre** les laisse démarrer. Le propriétaire de la machine et les administrateurs de l'espace de travail peuvent la mettre en pause. Pendant la pause, la page leur indique si la machine peut être éteinte sans risque, en tenant compte de toutes ses exécutions et des autres espaces de travail qui l'utilisent.
 
+Pour éteindre une machine sans attendre la fin de longues exécutions, choisissez **Vider**. La machine est aussi mise en pause, et chaque exécution qui a une machine de secours est déplacée : elle est invitée à enregistrer son travail, à commenter sa tâche et à se terminer, puis une nouvelle exécution continue sur la machine de secours. Les exécutions qui ne peuvent pas être déplacées se terminent sur place. La page montre où en est chaque exécution, et rien n'est annulé. Choisissez **Reprendre** quand la machine est de retour.
+
 La consommation de tokens, les coûts et les échecs des exécutions sont regroupés par espace de travail sur la page [Statistiques](/analytics) ; `multica runtime usage <runtime-id>` affiche la consommation de tokens d'un seul runtime.
 
 Pour les runtimes Claude Code, Codex, Antigravity et Grok CLI, Multica affiche les **Limites** sous forme de **quota restant (%)** pour chaque fenêtre du forfait (session de 5 heures, hebdomadaire ou mensuelle), leur prochaine réinitialisation, et si la consommation avance plus vite que le temps écoulé.

@@ -142,6 +142,8 @@ Once a limit is reached, new runs keep queueing. Adjust a single agent's concurr
 
 To keep new work off a machine for a while, open it on the Runtimes page and choose **Pause**. Runs in progress finish, new runs wait in the queue, and **Resume** lets them start. The machine's owner and workspace admins can pause it. While it is paused, the page tells them whether the machine is safe to shut down, counting every run on it and any other workspace that uses it.
 
+To shut a machine down without waiting for long runs, choose **Drain**. It pauses the machine too, and moves each run that has a backup machine: the run is asked to save its work, comment on its issue and finish, and a new run continues on the backup. Runs that cannot move finish where they are. The page shows how far each run is, and nothing is cancelled. Choose **Resume** when the machine is back.
+
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 
 For Claude Code, Codex, Antigravity, and Grok CLI runtimes, Multica shows **Limits** as **remaining quota (%)** across each plan window (such as 5-hour session, weekly, or monthly), when each resets, and whether usage is running ahead of elapsed time.

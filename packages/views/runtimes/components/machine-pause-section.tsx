@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useUpdateRuntime } from "@multica/core/runtimes/mutations";
+import { machineRunsOptions } from "@multica/core/runtimes/queries";
 import type { AgentRuntime } from "@multica/core/types";
 import {
   AlertDialog,
@@ -19,6 +21,7 @@ import { Label } from "@multica/ui/components/ui/label";
 import { HelpPopover } from "../../common/help-popover";
 import { useT } from "../../i18n";
 import { ObjectSection, ObjectSectionCard } from "../../layout/object-page";
+import { canMove, DrainMachineButton, MachineRuns } from "./machine-drain";
 import { MachineShutdownState } from "./machine-shutdown-state";
 
 const REASON_MAX = 200;
@@ -51,6 +54,13 @@ export function MachinePauseSection({
     (runtime) =>
       runtime.id === editableRuntimeId && runtime.runtime_mode === "local" && runtime.daemon_id,
   );
+
+  const { data: runs, isError: runsFailed } = useQuery({
+    ...machineRunsOptions(wsId, machineRuntime?.id ?? ""),
+    enabled: !!machineRuntime,
+  });
+  const moved = runs?.filter((run) => run.state === "moved").length ?? 0;
+  const handedOver = runs?.some((run) => run.state === "moved" || run.state === "moving");
 
   const apply = (next: boolean) => {
     if (!editableRuntimeId) return;
@@ -89,16 +99,25 @@ export function MachinePauseSection({
             <p>{t(($) => $.machine.pause.help_what)}</p>
             <p>{t(($) => $.machine.pause.help_when)}</p>
             <p>{t(($) => $.machine.pause.help_running)}</p>
+            <p>{t(($) => $.machine.drain.help)}</p>
           </HelpPopover>
         </span>
       }
     >
       <ObjectSectionCard className="flex flex-wrap items-center gap-2 divide-y-0 px-3 py-2.5 text-caption">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-48">
           <p>{state}</p>
           {note && <p className="break-words text-muted-foreground">{note}</p>}
           {machineRuntime && (
             <MachineShutdownState wsId={wsId} runtimeId={machineRuntime.id} paused={paused.length > 0} />
+          )}
+          {runs && handedOver && (
+            <p className="text-muted-foreground">
+              {t(($) => $.machine.drain.progress, { moved, total: runs.length })}
+            </p>
+          )}
+          {machineRuntime && (runsFailed || runs === null) && (
+            <p className="text-muted-foreground">{t(($) => $.machine.drain.runs_failed)}</p>
           )}
           {!editableRuntimeId && (
             <p className="text-muted-foreground">{t(($) => $.machine.pause.no_permission)}</p>
@@ -122,7 +141,16 @@ export function MachinePauseSection({
             {t(($) => $.machine.pause.pause)}
           </Button>
         )}
+        {machineRuntime && runs && (paused.length < runtimes.length || runs.some(canMove)) && (
+          <DrainMachineButton
+            wsId={wsId}
+            runtimeId={machineRuntime.id}
+            machineName={machineName}
+            disabled={update.isPending}
+          />
+        )}
       </ObjectSectionCard>
+      {!!runs?.length && <MachineRuns wsId={wsId} runs={runs} paused={paused.length > 0} />}
 
       <AlertDialog open={confirming} onOpenChange={(open) => !update.isPending && setConfirming(open)}>
         <AlertDialogContent>
