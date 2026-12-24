@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -26,7 +27,14 @@ var runTempProcessStart = time.Now()
 // `multica daemon gc`, can take the files of such an agent. That is accepted: the
 // daemon that would receive its result is gone. Waiting would not protect it
 // either, because the files are written once, before the agent starts.
-var runTempCredentials = regexp.MustCompile(`^multica-(?:mcp|pi-mcp|zcode-providers|agy-mcp)-p\d+-`)
+var runTempCredentials = regexp.MustCompile(`^multica-(?:(?:mcp|pi-mcp|zcode-providers|agy-mcp)-p\d+-|agy-mcp-[0-9a-f]{32}$)`)
+
+// runTempOwnerFile holds the owner's PID in an Antigravity MCP folder. The name
+// of such a folder repeats when a conversation resumes, so it has no PID.
+var runTempOwnerFile = filepath.Join(".agents", "daemon.pid")
+
+// runTempNamedByConversation matches the names makeAntigravityMcpDir derives.
+var runTempNamedByConversation = regexp.MustCompile(`^multica-agy-mcp-[0-9a-f]{32}$`)
 
 // runTempName matches exactly the names RunTempPattern produces, plus the
 // ones older daemons made without the owner's PID. The temp dir is shared, so
@@ -35,6 +43,7 @@ var runTempName = regexp.MustCompile(`^multica-(?:` +
 	`(?:mcp|pi-mcp|omp-skills|copilot-usage|probe|zcode-providers|agy-mcp|lark-ca|daemon-lark-ca|(?:claude|codex)-w(?:arm)?|` +
 	`(?:codebuddy|copilot|devin|dim|grok|hermes|kimi|kiro|mcode|qoder|reasonix|traecli|zcode)-discovery|` +
 	`reasonix-discovery-state|repair-check|repair-index)-(?:p(\d+)-)?\d+` +
+	`|agy-mcp-[0-9a-f]{32}` +
 	`|agy-log-(?:p(\d+)-)?\d+\.log` +
 	`|droid-system-(?:p(\d+)-)?\d+\.md)$`)
 
@@ -98,9 +107,13 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 			continue
 		}
 		path, owner := filepath.Join(base, entry.Name()), match[1]+match[2]+match[3]
+		if owner == "" && runTempNamedByConversation.MatchString(entry.Name()) {
+			raw, _ := os.ReadFile(filepath.Join(path, runTempOwnerFile))
+			owner = strings.TrimSpace(string(raw))
+		}
 		size, newest, err := measureRunTemp(path)
 		age, minAge := time.Since(newest), runTempMinAge
-		if runTempCredentials.MatchString(entry.Name()) {
+		if owner != "" && runTempCredentials.MatchString(entry.Name()) {
 			minAge = 0
 			if owner == strconv.Itoa(os.Getpid()) {
 				minAge = time.Since(runTempProcessStart) // never what this process made

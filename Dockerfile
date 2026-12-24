@@ -38,7 +38,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o bin/ \
       ./cmd/server ./cmd/migrate ./cmd/maintenance \
       ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
-      ./cmd/agent_secrets ./cmd/rekey_secrets
+      ./cmd/agent_secrets ./cmd/rekey_secrets ./cmd/reset_two_factor
 
 # With DAEMON_RELEASE_SOURCE (owner/repo) and a stamped VERSION, the image also
 # carries the daemon release mirror for its own commit. Empty skips it.
@@ -65,6 +65,7 @@ COPY --from=builder /src/server/bin/backfill_task_usage_hourly .
 COPY --from=builder /src/server/bin/backfill_codex_usage_cache .
 COPY --from=builder /src/server/bin/agent_secrets .
 COPY --from=builder /src/server/bin/rekey_secrets .
+COPY --from=builder /src/server/bin/reset_two_factor .
 COPY server/migrations/ ./migrations/
 COPY LICENSE NOTICE ./
 # /app is the server root (/app/server is the server binary), so the ee
