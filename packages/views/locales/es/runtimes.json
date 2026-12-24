@@ -158,8 +158,7 @@
     "drain": {
       "drain": "Vaciar",
       "help": "Vaciar también pausa la máquina, pero traslada sus ejecuciones a máquinas de respaldo en lugar de esperar a que terminen.",
-      "confirm_title": "¿Vaciar {{name}}?",
-      "confirm_effect": "Esto pausa la máquina. A cada ejecución con máquina de respaldo se le pide que guarde su trabajo, comente en su tarea y termine, y una nueva ejecución continúa allí. Las demás terminan aquí. No se cancela nada.",
+      "effect": "Vaciar pausa la máquina y pasa sus ejecuciones a máquinas de respaldo. No se cancela nada.",
       "failed": "No se pudo vaciar la máquina. Inténtalo de nuevo.",
       "runs_label": "Ejecuciones en esta máquina",
       "runs_failed": "No se pudieron listar las ejecuciones de esta máquina.",

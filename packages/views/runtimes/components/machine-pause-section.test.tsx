@@ -73,20 +73,19 @@ describe("MachinePauseSection", () => {
     drainMachine.mockReset().mockResolvedValue(undefined);
   });
 
-  it("states the effect of a drain, then drains the machine", async () => {
+  it("states the effect of a drain and drains the machine in one click", async () => {
     getMachineRuns.mockResolvedValue([run()]);
     renderSection([runtime("rt-1")]);
     expect(await screen.findByText("Backup: maple-01")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Release writer" })).toHaveAttribute("href", "/acme/agents/a-1");
     expect(screen.getByRole("link", { name: "ORC-118 Write the notes" })).toHaveAttribute("href", "/acme/issues/ORC-118");
 
-    fireEvent.click(screen.getByRole("button", { name: drain.drain }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(dialog).toHaveTextContent(drain.confirm_effect);
-    expect(drainMachine).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: drain.drain }));
+    const button = screen.getByRole("button", { name: drain.drain });
+    expect(button).toHaveAccessibleDescription(drain.effect);
+    fireEvent.click(button);
     await waitFor(() => expect(drainMachine).toHaveBeenCalledWith("rt-1"));
     await waitFor(() => expect(getMachineRuns).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("shows how far each run is and why one stays", async () => {

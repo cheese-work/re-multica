@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { MachineRun } from "@multica/core/api/schemas";
@@ -8,15 +8,6 @@ import { issueRouteRef, useCurrentWorkspace, useWorkspacePaths } from "@multica/
 import { useDrainMachine } from "@multica/core/runtimes/mutations";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { agentListOptions } from "@multica/core/workspace/queries";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@multica/ui/components/ui/alert-dialog";
 import { Button } from "@multica/ui/components/ui/button";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
@@ -27,50 +18,34 @@ import { buildRuntimeMachines } from "./runtime-machines";
 /** A drain would still ask this run to move. */
 export const canMove = (run: MachineRun) => run.state === "running" && !run.stays_reason;
 
-/** Pause the machine and hand its runs to backup machines, after a confirmation. */
+/** Pause the machine and hand its runs to backup machines in one click, with the effect stated under it. */
 export function DrainMachineButton({
   wsId,
   runtimeId,
-  machineName,
   disabled,
 }: {
   wsId: string;
   runtimeId: string;
-  machineName: string;
   disabled: boolean;
 }) {
   const { t } = useT("runtimes");
   const drain = useDrainMachine(wsId);
-  const [confirming, setConfirming] = useState(false);
+  const effectId = useId();
   return (
     <>
-      <Button size="sm" disabled={disabled || drain.isPending} onClick={() => setConfirming(true)}>
+      <Button
+        size="sm"
+        aria-describedby={effectId}
+        disabled={disabled || drain.isPending}
+        onClick={() =>
+          void drain.mutateAsync(runtimeId).catch(() => toast.error(t(($) => $.machine.drain.failed)))
+        }
+      >
         {t(($) => $.machine.drain.drain)}
       </Button>
-      <AlertDialog open={confirming} onOpenChange={(open) => !drain.isPending && setConfirming(open)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t(($) => $.machine.drain.confirm_title, { name: machineName })}</AlertDialogTitle>
-            <AlertDialogDescription>{t(($) => $.machine.drain.confirm_effect)}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={drain.isPending}>
-              {t(($) => $.machine.rename_dialog.cancel)}
-            </AlertDialogCancel>
-            <Button
-              disabled={drain.isPending}
-              onClick={() =>
-                void drain.mutateAsync(runtimeId).then(
-                  () => setConfirming(false),
-                  () => toast.error(t(($) => $.machine.drain.failed)),
-                )
-              }
-            >
-              {t(($) => $.machine.drain.drain)}
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <p id={effectId} className="basis-full text-muted-foreground sm:text-right">
+        {t(($) => $.machine.drain.effect)}
+      </p>
     </>
   );
 }

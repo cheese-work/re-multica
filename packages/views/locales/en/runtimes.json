@@ -159,8 +159,7 @@
     "drain": {
       "drain": "Drain",
       "help": "Draining also pauses the machine, but moves its runs to backup machines instead of waiting for them to finish.",
-      "confirm_title": "Drain {{name}}?",
-      "confirm_effect": "This pauses the machine. Each run that has a backup machine is asked to save its work, comment on its issue and finish, and a new run continues there. The other runs finish here. Nothing is cancelled.",
+      "effect": "Drain pauses the machine and moves its runs to backup machines. Nothing is cancelled.",
       "failed": "Could not drain the machine. Try again.",
       "runs_label": "Runs on this machine",
       "runs_failed": "Could not list the runs on this machine.",

@@ -159,8 +159,7 @@
     "drain": {
       "drain": "Esvaziar",
       "help": "Esvaziar também pausa a máquina, mas move as execuções para máquinas reserva em vez de esperar que terminem.",
-      "confirm_title": "Esvaziar {{name}}?",
-      "confirm_effect": "Isto pausa a máquina. Cada execução que tem uma máquina reserva recebe o pedido de salvar o trabalho, comentar na tarefa e terminar, e uma nova execução continua lá. As outras terminam aqui. Nada é cancelado.",
+      "effect": "Esvaziar pausa a máquina e move as execuções dela para máquinas reservas. Nada é cancelado.",
       "failed": "Não foi possível esvaziar a máquina. Tente novamente.",
       "runs_label": "Execuções nesta máquina",
       "runs_failed": "Não foi possível listar as execuções desta máquina.",

@@ -159,8 +159,7 @@
     "drain": {
       "drain": "Vider",
       "help": "Vider met aussi la machine en pause, mais déplace ses exécutions vers des machines de secours au lieu d'attendre leur fin.",
-      "confirm_title": "Vider {{name}} ?",
-      "confirm_effect": "La machine est mise en pause. Chaque exécution qui a une machine de secours est invitée à enregistrer son travail, à commenter sa tâche et à se terminer, puis une nouvelle exécution continue là-bas. Les autres se terminent ici. Rien n'est annulé.",
+      "effect": "Vider met la machine en pause et déplace ses exécutions vers des machines de secours. Rien n'est annulé.",
       "failed": "Impossible de vider la machine. Réessayez.",
       "runs_label": "Exécutions sur cette machine",
       "runs_failed": "Impossible de lister les exécutions de cette machine.",

@@ -145,7 +145,6 @@ export function MachinePauseSection({
           <DrainMachineButton
             wsId={wsId}
             runtimeId={machineRuntime.id}
-            machineName={machineName}
             disabled={update.isPending}
           />
         )}
