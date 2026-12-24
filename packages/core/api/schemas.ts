@@ -2679,6 +2679,14 @@ export const RuntimeRateLimitsResponseSchema = z.object({
   rate_limits: RuntimeRateLimitsSchema.nullable().catch(null),
 }).loose();
 
+// Every field is required: a missing one must read as "unknown", never as free.
+export const MachineShutdownStateSchema = z.object({
+  running: z.number(),
+  taking_work: z.boolean(),
+  elsewhere: z.boolean(),
+}).loose();
+export type MachineShutdownState = z.infer<typeof MachineShutdownStateSchema>;
+
 export const WorkspaceRuntimeRateLimitsResponseSchema = z.object({
   rate_limits: z
     .record(z.string(), z.unknown())

@@ -140,7 +140,7 @@ Runs waiting for a Direct local directory do not use a daemon execution slot. Th
 
 Once a limit is reached, new runs keep queueing. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once.
 
-To keep new work off a machine for a while, open it on the Runtimes page and choose **Pause**. Runs in progress finish, new runs wait in the queue, and **Resume** lets them start. The machine's owner and workspace admins can pause it.
+To keep new work off a machine for a while, open it on the Runtimes page and choose **Pause**. Runs in progress finish, new runs wait in the queue, and **Resume** lets them start. The machine's owner and workspace admins can pause it. While it is paused, the page tells them whether the machine is safe to shut down, counting every run on it and any other workspace that uses it.
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 

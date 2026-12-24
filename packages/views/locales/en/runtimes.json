@@ -156,6 +156,15 @@
       "help_when": "Use it before an update or a restart, or when you need the machine for yourself.",
       "help_running": "Runs in progress finish as usual. Waiting runs stay in the queue and start after you resume."
     },
+    "shutdown": {
+      "running_one": "{{count}} run is going on this machine.",
+      "running_other": "{{count}} runs are going on this machine.",
+      "wait": "Do not shut it down yet.",
+      "taking_work": "Do not shut it down yet. New runs can still start here.",
+      "elsewhere": "Do not shut it down yet. It also works for another workspace. Pause it there and let its runs finish.",
+      "safe": "Safe to shut down. Nothing is running on this machine.",
+      "unknown": "Could not check what is running. Do not shut it down yet."
+    },
     "rename_dialog": {
       "title": "Rename machine",
       "description": "Used for this machine and all its runtimes.",

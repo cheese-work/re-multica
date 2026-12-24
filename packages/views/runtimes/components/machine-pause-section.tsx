@@ -19,6 +19,7 @@ import { Label } from "@multica/ui/components/ui/label";
 import { HelpPopover } from "../../common/help-popover";
 import { useT } from "../../i18n";
 import { ObjectSection, ObjectSectionCard } from "../../layout/object-page";
+import { MachineShutdownState } from "./machine-shutdown-state";
 
 const REASON_MAX = 200;
 
@@ -45,6 +46,11 @@ export function MachinePauseSection({
   const [reason, setReason] = useState("");
   const paused = runtimes.filter((runtime) => runtime.paused_at);
   const note = paused.find((runtime) => runtime.pause_reason)?.pause_reason;
+
+  const machineRuntime = runtimes.find(
+    (runtime) =>
+      runtime.id === editableRuntimeId && runtime.runtime_mode === "local" && runtime.daemon_id,
+  );
 
   const apply = (next: boolean) => {
     if (!editableRuntimeId) return;
@@ -87,10 +93,13 @@ export function MachinePauseSection({
         </span>
       }
     >
-      <ObjectSectionCard className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-caption">
+      <ObjectSectionCard className="flex flex-wrap items-center gap-2 divide-y-0 px-3 py-2.5 text-caption">
         <div className="min-w-0 flex-1">
           <p>{state}</p>
           {note && <p className="break-words text-muted-foreground">{note}</p>}
+          {machineRuntime && (
+            <MachineShutdownState wsId={wsId} runtimeId={machineRuntime.id} paused={paused.length > 0} />
+          )}
           {!editableRuntimeId && (
             <p className="text-muted-foreground">{t(($) => $.machine.pause.no_permission)}</p>
           )}

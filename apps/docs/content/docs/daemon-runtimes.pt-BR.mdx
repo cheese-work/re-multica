@@ -140,7 +140,7 @@ Execuções aguardando um diretório local direto (Direct) não consomem um slot
 
 Quando um limite é atingido, novas execuções continuam entrando na fila. Ajuste a concorrência de um único agente nas configurações do agente e o limite global da máquina com `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Execuções paralelas competem pela capacidade da máquina, pela cota da conta da ferramenta e pelo mesmo diretório de trabalho ao mesmo tempo.
 
-Para manter uma máquina sem trabalho novo por um tempo, abra-a na página Runtimes e escolha **Pausar**. As execuções em andamento terminam, as novas esperam na fila, e **Retomar** permite que comecem. O dono da máquina e os administradores do workspace podem pausá-la.
+Para manter uma máquina sem trabalho novo por um tempo, abra-a na página Runtimes e escolha **Pausar**. As execuções em andamento terminam, as novas esperam na fila, e **Retomar** permite que comecem. O dono da máquina e os administradores do workspace podem pausá-la. Durante a pausa, a página informa a eles se é seguro desligar a máquina, considerando todas as execuções nela e outros workspaces que a usam.
 
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
