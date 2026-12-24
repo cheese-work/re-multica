@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/tooloutput"
-	"github.com/multica-ai/multica/server/pkg/redact"
 )
 
 // toolSpoolHookCmd is the Claude Code PostToolUse hook the daemon installs in
@@ -76,13 +76,11 @@ func toolStatus(tool string, response any) string {
 // spooled: redaction takes about a second per MiB, and the agent waits for it.
 var maxSavedOutputBytes int64 = 16 << 20
 
-// cutGuardBytes is how far a cut may move to keep a secret whole. It exceeds
-// the longest secret that spans lines, a private key.
-const cutGuardBytes = 16 << 10
-
 // useSavedOutput swaps a Bash result's truncated stdout for the output Claude
 // Code saved, and drops the pointer to that unredacted file. Above the limit it
-// keeps both ends and returns a note about the missing middle.
+// keeps only the start and returns a note about the rest. The end is not kept:
+// a secret can begin any distance before it, so only text that is redacted from
+// the start on is safe to show.
 func useSavedOutput(fields map[string]any, path string) string {
 	file, err := os.Open(path)
 	if err != nil {
@@ -93,26 +91,16 @@ func useSavedOutput(fields map[string]any, path string) string {
 	if err != nil {
 		return ""
 	}
-	read := func(from, to int64) string {
-		data, readErr := io.ReadAll(io.NewSectionReader(file, from, to-from))
-		if readErr != nil {
-			err = readErr
-		}
-		return string(data)
-	}
-	size, text, note := info.Size(), "", ""
-	if size <= maxSavedOutputBytes {
-		text = read(0, size)
-	} else {
-		keep := maxSavedOutputBytes/2 - cutGuardBytes
-		head, tail := read(0, keep+cutGuardBytes), read(size-keep-cutGuardBytes, size)
-		head, tail = head[:secretFreeCut(head, int(keep))], tail[secretFreeCut(tail, cutGuardBytes):]
-		omitted := size - int64(len(head)+len(tail))
-		text = fmt.Sprintf("%s\n[… %d bytes omitted …]\n%s", head, omitted, tail)
-		note = fmt.Sprintf("; output truncated, %d middle bytes of %d bytes were not saved", omitted, size)
-	}
+	data, err := io.ReadAll(io.LimitReader(file, maxSavedOutputBytes))
 	if err != nil {
 		return ""
+	}
+	text, note := string(data), ""
+	if size := info.Size(); size > maxSavedOutputBytes {
+		text = trimSplitSecret(text)
+		omitted := size - int64(len(text))
+		text += fmt.Sprintf("\n[… %d bytes omitted …]", omitted)
+		note = fmt.Sprintf("; output truncated, the last %d of %d bytes were not saved", omitted, size)
 	}
 	fields["stdout"] = text
 	delete(fields, "persistedOutputPath")
@@ -120,23 +108,25 @@ func useSavedOutput(fields map[string]any, path string) string {
 	return note
 }
 
-// secretFreeCut returns the last offset at or up to cutGuardBytes before at
-// that no secret spans: redacting both sides alone then equals redacting them
-// together. A secret cut in two would escape redaction.
-func secretFreeCut(text string, at int) int {
-	at = min(at, len(text))
-	low := max(at-cutGuardBytes, 0)
-	window := text[low:min(at+cutGuardBytes, len(text))]
-	whole := redact.Text(window)
-	for cut := at - low; cut > 0; cut -= 1 << 10 {
-		for cut > 0 && cut < len(window) && !utf8.RuneStart(window[cut]) {
-			cut--
-		}
-		if redact.Text(window[:cut])+redact.Text(window[cut:]) == whole {
-			return low + cut
+var (
+	privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN[A-Z\s]*PRIVATE KEY-----.*?(-----END[A-Z\s]*PRIVATE KEY-----|\z)`)
+	// Base64 may be wrapped over lines. Any other secret, or the value of an
+	// assignment, has no spaces.
+	splitValue = regexp.MustCompile(`(?:[A-Za-z0-9+/_-]{20,}(?:\r?\n[A-Za-z0-9+/_-]{4,})*(?:\r?\n?[A-Za-z0-9+/_-]*)?={0,2}|\S+)\z`)
+)
+
+// trimSplitSecret drops the end of a cut text that can be the first part of a
+// secret. Redaction does not recognize a secret without its other part.
+func trimSplitSecret(text string) string {
+	if keys := privateKeyBlock.FindAllStringSubmatchIndex(text, -1); len(keys) > 0 {
+		if last := keys[len(keys)-1]; last[2] == last[3] { // no END line
+			text = text[:last[0]]
 		}
 	}
-	return low
+	if loc := splitValue.FindStringIndex(text); loc != nil {
+		text = text[:loc[0]]
+	}
+	return text
 }
 
 var toolOutputCmd = &cobra.Command{
