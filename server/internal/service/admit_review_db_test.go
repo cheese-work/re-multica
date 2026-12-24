@@ -193,7 +193,7 @@ func TestRunAdmissionRunCapSerializesParallelMentions(t *testing.T) {
 // firing; with nothing new the firing is declined.
 func TestRunAdmissionUnchangedComparesInputAcrossARun(t *testing.T) {
 	f, s, issue, agent := conditionFixture(t)
-	f.Exec(t, `UPDATE workspace SET settings = jsonb_set(COALESCE(settings, '{}'), '{dispatch}', '{}') WHERE id = $1`, f.WorkspaceID)
+	f.Exec(t, `UPDATE workspace SET settings = jsonb_set(COALESCE(settings, '{}'), '{dispatch}', '{"unchanged": true}') WHERE id = $1`, f.WorkspaceID)
 	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "Check"})
 	wakeTick(t, f, s, w.ID)
 	f.Comment(t, util.UUIDToString(issue), "posted during the run")
@@ -212,7 +212,7 @@ func TestRunAdmissionUnchangedComparesInputAcrossARun(t *testing.T) {
 // P1-7: head_answered declines only another agent's request on a head this
 // agent already answered with a comment.
 func TestRunAdmissionHeadAnsweredNeedsReviewRequestAndAnswer(t *testing.T) {
-	f := newAdmitFixture(t, `{}`)
+	f := newAdmitFixture(t, `{"head_answered": true}`)
 	ctx := context.Background()
 	f.linkPR(t, "head-1")
 	f.completedTask(t, f.issueID, "head-1")
@@ -247,6 +247,7 @@ func TestRunAdmissionPullNextTodoSkipsPendingAndWIPOff(t *testing.T) {
 	}{
 		{"deferred run", `{"wip_cap": 1}`, true, 0},
 		{"wip off", `{"wip_cap": 0}`, false, 0},
+		{"wip unset", `{}`, false, 0},
 		{"control", `{"wip_cap": 1}`, false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

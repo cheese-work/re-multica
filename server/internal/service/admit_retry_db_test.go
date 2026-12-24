@@ -236,7 +236,7 @@ func TestRunAdmissionAcceptedCommentUsesWriteHead(t *testing.T) {
 		want          dispatch.ReasonCode
 	}{{"head moved", "head-2", ""}, {"control", "head-1", dispatch.ReasonHeadAnswered}} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newAdmitFixture(t, `{}`)
+			f := newAdmitFixture(t, `{"head_answered": true}`)
 			ctx := context.Background()
 			f.linkPR(t, "head-1")
 			var answeredID string

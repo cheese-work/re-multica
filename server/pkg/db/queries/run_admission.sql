@@ -57,7 +57,7 @@ SELECT pg_advisory_xact_lock(hashtextextended('run-admission:issue:' || sqlc.arg
 SELECT i.* FROM issue i JOIN workspace w ON w.id = i.workspace_id
 WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.assignee_type = 'agent' AND i.assignee_id = sqlc.arg('agent_id')
   AND i.status = 'todo' AND jsonb_typeof(w.settings->'dispatch') = 'object'
-  AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 3) > 0
+  AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = i.id
       AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))
 ORDER BY i.created_at, i.id LIMIT 1;

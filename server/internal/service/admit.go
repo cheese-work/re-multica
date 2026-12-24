@@ -19,23 +19,24 @@ import (
 )
 
 // Run admission (RC-329) is one gate in front of the run queue, beside the
-// Triage door. A workspace opts in with a settings.dispatch object. A person
-// who names an agent (@mention, or "wake now") is never refused.
+// Triage door. A workspace opts in with a settings.dispatch object, one setting
+// per rule: a missing setting leaves its rule off. A person who names an agent
+// (@mention, or "wake now") is never refused.
 
 // DispatchPolicy is a workspace's settings.dispatch object.
 type DispatchPolicy struct {
+	// Paused refuses derived runs, until PausedUntil when that is set.
 	Paused       bool       `json:"paused"`
 	PausedReason string     `json:"paused_reason,omitempty"`
 	PausedUntil  *time.Time `json:"paused_until,omitempty"`
-	RunCap7d     int        `json:"run_cap_7d,omitempty"` // 0: off
-	WIPCap       *int       `json:"wip_cap,omitempty"`    // unset: 3, 0: off
-}
-
-func (p DispatchPolicy) wipCap() int {
-	if p.WIPCap == nil {
-		return 3
-	}
-	return *p.WIPCap
+	// Unchanged declines a repeating timer when nothing changed since the
+	// agent's last completed run on the issue.
+	Unchanged bool `json:"unchanged,omitempty"`
+	// HeadAnswered declines another agent's request for a pull request head the
+	// agent already answered.
+	HeadAnswered bool `json:"head_answered,omitempty"`
+	RunCap7d     int  `json:"run_cap_7d,omitempty"` // runs per issue in 7 days; 0: off
+	WIPCap       int  `json:"wip_cap,omitempty"`    // started issues per agent; 0: off
 }
 
 // AdmitFacts is everything Admit decides on.
@@ -60,13 +61,13 @@ func Admit(f AdmitFacts) dispatch.ReasonCode {
 		return ""
 	case p.Paused && (p.PausedUntil == nil || f.Now.Before(*p.PausedUntil)):
 		return dispatch.ReasonDispatchPaused
-	case f.ClockWakeup && f.InputUnchanged:
+	case p.Unchanged && f.ClockWakeup && f.InputUnchanged:
 		return dispatch.ReasonUnchanged
-	case f.ReviewRequest && f.HeadAnswered:
+	case p.HeadAnswered && f.ReviewRequest && f.HeadAnswered:
 		return dispatch.ReasonHeadAnswered
 	case p.RunCap7d > 0 && f.Runs7d >= p.RunCap7d:
 		return dispatch.ReasonRunCap
-	case p.wipCap() > 0 && f.Unstarted && f.OwnerStarted >= p.wipCap():
+	case p.WIPCap > 0 && f.Unstarted && f.OwnerStarted >= p.WIPCap:
 		return dispatch.ReasonWIPFull
 	}
 	return ""
@@ -83,7 +84,7 @@ func ParseDispatchPolicy(settings []byte) (*DispatchPolicy, error) {
 			return nil, fmt.Errorf("settings.dispatch: %w", err)
 		}
 	}
-	if p := s.Dispatch; p != nil && (p.RunCap7d < 0 || p.wipCap() < 0) {
+	if p := s.Dispatch; p != nil && (p.RunCap7d < 0 || p.WIPCap < 0) {
 		return nil, errors.New("settings.dispatch: caps must not be negative")
 	}
 	return s.Dispatch, nil
@@ -115,6 +116,15 @@ type admitRequest struct {
 	HumanMention     bool
 	ReviewRequest    bool
 	ClockWakeup      bool
+	HeldNote         string // the kept wakeup's note: a repeat is not a new decline
+}
+
+// heldNotePrefix starts the note on a wakeup that admission declined and kept.
+// ListPendingWakeupInputGroups matches it.
+const heldNotePrefix = "Run not admitted: "
+
+func heldNote(reason dispatch.ReasonCode) string {
+	return heldNotePrefix + string(reason) + ". The wakeup is kept and retried."
 }
 
 // admitIssueRun applies Admit to one issue run inside the caller's insert
@@ -155,9 +165,14 @@ func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string
 	if reason == "" {
 		return row.InputFingerprint, nil
 	}
+	declined := &RunNotAdmittedError{Reason: reason}
+	// Already counted, and a run cap already blocked the issue: a retry must not
+	// block it again after a person unblocked it.
+	if req.HeldNote == heldNote(reason) {
+		return "", declined
+	}
 	obsmetrics.RunAdmissionDeclined.WithLabelValues(string(reason)).Inc()
 	slog.Info("run not admitted", "issue_id", util.UUIDToString(req.IssueID), "agent_id", util.UUIDToString(req.AgentID), "reason", reason)
-	declined := &RunNotAdmittedError{Reason: reason}
 	if reason == dispatch.ReasonRunCap {
 		if err := blockOnRunCap(ctx, q, req.IssueID, declined); err != nil {
 			return "", err

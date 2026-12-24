@@ -1010,7 +1010,7 @@ func (s *IssueWakeupService) pendingInputs(ctx context.Context, workspaceIDs []p
 			return out, fmt.Errorf("list pending wakeup inputs: %w", err)
 		}
 		for _, g := range groups {
-			held := g.Reserved || g.OwnClaimed || g.UserWaiting
+			held := g.Reserved || g.OwnClaimed || g.UserWaiting || g.AdmissionHeld
 			if !held && g.SystemRule {
 				waiting, known := systemWaiting[g.IssueID]
 				if !known {
@@ -1331,14 +1331,20 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
 	// Only a repeating timer can be declined as unchanged: a one-time timer or a
-	// timeout never fires again, so a decline would end the wait.
+	// timeout asks once, so it must run even when nothing changed.
 	manual, clock, fingerprint := true, w.Mode != "once", ""
+	asked, timeout := false, false
 	for _, r := range receipts {
 		ids = append(ids, r.ID)
 		// "Wake now" is a person's request only when no agent asked for it.
-		manual = manual && r.EventType == wakeupManualEventType && !requestedByAgent(r.Payload)
+		person := r.EventType == wakeupManualEventType && !requestedByAgent(r.Payload)
+		manual, asked = manual && person, asked || person
 		clock = clock && r.EventType == "time.due"
+		timeout = timeout || r.EventType == wakeupTimeoutEventType
 	}
+	// A one-time wait keeps its inputs when declined, so a person's "wake now"
+	// can arrive beside them.
+	oneTime := w.Mode == "once" || timeout
 	if w.Mode == "once" {
 		enabled = false
 		next = pgtype.Timestamptz{}
@@ -1351,16 +1357,27 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		if err != nil {
 			return err
 		}
-		// Run admission (RC-329) settles a declined firing the same way as an
-		// acknowledged one: its inputs are consumed and no run starts.
+		// Run admission (RC-329) settles a declined firing of a repeating rule
+		// the same way as an acknowledged one: its inputs are consumed and no run
+		// starts. A one-time wait would end with nobody left to follow up, so it
+		// is kept and asked again on a later pass.
 		var reason dispatch.ReasonCode
 		var admitErr error
 		if !self {
-			fingerprint, admitErr = admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, Instruction: w.Instruction, HumanMention: manual, ClockWakeup: clock})
+			fingerprint, admitErr = admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: w.AgentID, Instruction: w.Instruction, HumanMention: manual || (oneTime && asked), ClockWakeup: clock, HeldNote: w.LastError.String})
 			var declined bool
 			if reason, declined = AdmissionReason(admitErr); admitErr != nil && !declined {
 				return admitErr
 			}
+		}
+		if reason != "" && oneTime {
+			if err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: heldNote(reason), Valid: true}}); err != nil {
+				return err
+			}
+			if err = commit(); err == nil {
+				s.Tasks.publishAdmission(ctx, admitErr)
+			}
+			return err
 		}
 		if self || reason != "" {
 			// An acknowledged event leaves the rule waiting for its first run.

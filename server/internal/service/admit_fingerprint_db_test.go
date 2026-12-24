@@ -45,7 +45,7 @@ func (c fingerprintCase) fires(t *testing.T, id pgtype.UUID) bool {
 func newFingerprintCase(t *testing.T) fingerprintCase {
 	t.Helper()
 	f, s, issue, agent := conditionFixture(t)
-	f.Exec(t, `UPDATE workspace SET settings = jsonb_set(COALESCE(settings, '{}'), '{dispatch}', '{"wip_cap": 0}') WHERE id = $1`, f.WorkspaceID)
+	f.Exec(t, `UPDATE workspace SET settings = jsonb_set(COALESCE(settings, '{}'), '{dispatch}', '{"unchanged": true}') WHERE id = $1`, f.WorkspaceID)
 	return fingerprintCase{principalFixture: f, s: s, issue: util.UUIDToString(issue), agent: agent}
 }
 

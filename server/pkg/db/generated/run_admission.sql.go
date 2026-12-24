@@ -15,7 +15,7 @@ const getNextTodoIssueForAgent = `-- name: GetNextTodoIssueForAgent :one
 SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision FROM issue i JOIN workspace w ON w.id = i.workspace_id
 WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND i.assignee_id = $2
   AND i.status = 'todo' AND jsonb_typeof(w.settings->'dispatch') = 'object'
-  AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 3) > 0
+  AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = i.id
       AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))
 ORDER BY i.created_at, i.id LIMIT 1

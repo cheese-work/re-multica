@@ -23,7 +23,12 @@ func TestAdmitDecisionTable(t *testing.T) {
 	}
 	busy := AdmitFacts{ClockWakeup: true, InputUnchanged: true, ReviewRequest: true, HeadAnswered: true, Runs7d: 99, Unstarted: true, OwnerStarted: 99}
 
-	wip := func(n int) *int { return &n }
+	unchanged := func(p *DispatchPolicy) { p.Unchanged = true }
+	answered := func(p *DispatchPolicy) { p.HeadAnswered = true }
+	wip3 := func(p *DispatchPolicy) { p.WIPCap = 3 }
+	everyRule := func(p *DispatchPolicy) {
+		p.Paused, p.Unchanged, p.HeadAnswered, p.RunCap7d, p.WIPCap = true, true, true, 1, 1
+	}
 	cases := []struct {
 		name  string
 		facts AdmitFacts
@@ -36,21 +41,21 @@ func TestAdmitDecisionTable(t *testing.T) {
 		{"pause expired", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.Paused, p.PausedUntil = true, &past })}, ""},
 		{"paused but a person named the agent", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.Paused = true }), HumanMention: true}, ""},
 		{"paused refuses another agent's mention", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.Paused = true }), ReviewRequest: true}, dispatch.ReasonDispatchPaused},
-		{"clock wakeup with an unchanged input", AdmitFacts{Policy: gated(nil), ClockWakeup: true, InputUnchanged: true}, dispatch.ReasonUnchanged},
-		{"clock wakeup after new input", AdmitFacts{Policy: gated(nil), ClockWakeup: true}, ""},
-		{"unchanged applies to clock wakeups only", AdmitFacts{Policy: gated(nil), InputUnchanged: true}, ""},
-		{"review request on an answered head", AdmitFacts{Policy: gated(nil), ReviewRequest: true, HeadAnswered: true}, dispatch.ReasonHeadAnswered},
-		{"assignment on an answered head", AdmitFacts{Policy: gated(nil), HeadAnswered: true}, ""},
-		{"head answered but a person asked", AdmitFacts{Policy: gated(nil), HeadAnswered: true, HumanMention: true}, ""},
+		{"clock wakeup with an unchanged input", AdmitFacts{Policy: gated(unchanged), ClockWakeup: true, InputUnchanged: true}, dispatch.ReasonUnchanged},
+		{"clock wakeup after new input", AdmitFacts{Policy: gated(unchanged), ClockWakeup: true}, ""},
+		{"unchanged applies to clock wakeups only", AdmitFacts{Policy: gated(unchanged), InputUnchanged: true}, ""},
+		{"review request on an answered head", AdmitFacts{Policy: gated(answered), ReviewRequest: true, HeadAnswered: true}, dispatch.ReasonHeadAnswered},
+		{"assignment on an answered head", AdmitFacts{Policy: gated(answered), HeadAnswered: true}, ""},
+		{"head answered but a person asked", AdmitFacts{Policy: gated(answered), HeadAnswered: true, HumanMention: true}, ""},
 		{"run cap reached", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.RunCap7d = 5 }), Runs7d: 5}, dispatch.ReasonRunCap},
 		{"run cap not reached", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.RunCap7d = 5 }), Runs7d: 4}, ""},
 		{"run cap off", AdmitFacts{Policy: gated(nil), Runs7d: 500}, ""},
-		{"wip default 3 is full", AdmitFacts{Policy: gated(nil), Unstarted: true, OwnerStarted: 3}, dispatch.ReasonWIPFull},
-		{"wip default 3 has a free slot", AdmitFacts{Policy: gated(nil), Unstarted: true, OwnerStarted: 2}, ""},
-		{"wip set to 1 is full", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.WIPCap = wip(1) }), Unstarted: true, OwnerStarted: 1}, dispatch.ReasonWIPFull},
-		{"wip ignores started issues", AdmitFacts{Policy: gated(nil), OwnerStarted: 9}, ""},
-		{"wip cap zero is off", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.WIPCap = wip(0) }), Unstarted: true, OwnerStarted: 9}, ""},
-		{"a person's mention passes every gate", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.Paused, p.RunCap7d = true, 1 }), HumanMention: true, ClockWakeup: true, InputUnchanged: true, HeadAnswered: true, Runs7d: 9, Unstarted: true, OwnerStarted: 9}, ""},
+		{"wip set to 3 is full", AdmitFacts{Policy: gated(wip3), Unstarted: true, OwnerStarted: 3}, dispatch.ReasonWIPFull},
+		{"wip set to 3 has a free slot", AdmitFacts{Policy: gated(wip3), Unstarted: true, OwnerStarted: 2}, ""},
+		{"wip set to 1 is full", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.WIPCap = 1 }), Unstarted: true, OwnerStarted: 1}, dispatch.ReasonWIPFull},
+		{"wip ignores started issues", AdmitFacts{Policy: gated(wip3), OwnerStarted: 9}, ""},
+		{"wip cap zero is off", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.WIPCap = 0 }), Unstarted: true, OwnerStarted: 9}, ""},
+		{"a person's mention passes every gate", AdmitFacts{Policy: gated(everyRule), HumanMention: true, ClockWakeup: true, InputUnchanged: true, HeadAnswered: true, Runs7d: 9, Unstarted: true, OwnerStarted: 9}, ""},
 		{"pause is checked first", AdmitFacts{Policy: gated(func(p *DispatchPolicy) { p.Paused, p.RunCap7d = true, 1 }), Runs7d: 9}, dispatch.ReasonDispatchPaused},
 	}
 	for _, tc := range cases {
