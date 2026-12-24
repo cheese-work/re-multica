@@ -25,13 +25,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # PRs and main pushes use the same paths. Merge queue runs validate every
+  # PRs and main pushes use the same paths. A main push filters everything since
+  # the last green push run, so its success covers the whole tree: CD slots rely
+  # on that and would otherwise take a commit after an unrelated red one.
+  # Merge queue runs validate every
   # product scope against the combined merge commit before landing on main.
   # Scheduled/manual full runs also run daily platform stress tests and bypass
   # Turbo cache replay without charging every merge for them.
   changes:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -67,14 +71,24 @@ jobs:
       - name: Test CI selection
         run: node --test scripts/ci-scope.test.mjs
 
+      - name: Find the last green main commit
+        id: green
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Filter paths
         id: filter
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: dorny/paths-filter@v3.0.4
         with:
-          # Pushes compare before/head SHAs. PRs use the pull-request file API;
+          # Pushes compare last-green/head SHAs (before/head until one run was
+          # green). PRs use the pull-request file API;
           # paths-filter ignores base/ref for pull_request events.
-          base: ${{ github.event_name == 'push' && github.event.before || github.base_ref }}
+          base: ${{ github.event_name == 'push' && (steps.green.outputs.sha || github.event.before) || github.base_ref }}
           ref: ${{ github.sha }}
           filters: .github/ci-paths.json
 
