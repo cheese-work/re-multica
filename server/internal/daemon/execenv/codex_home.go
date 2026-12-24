@@ -425,6 +425,11 @@ var codexSessionStateGlobs = []string{
 // user's own thread list.
 const codexSessionStoreRoot = "multica-sessions"
 
+// CodexSessionStoresDir holds the Codex session stores of every profile.
+func CodexSessionStoresDir() string {
+	return filepath.Join(resolveSharedCodexHome(), codexSessionStoreRoot)
+}
+
 // codexSessionStoreDir returns the persistent, per-(agent, issue) Codex sessions
 // store for key, rooted on the shared Codex home's volume. It survives across
 // task IDs (unlike the task-scoped envRoot the GC reclaims) and holds only that

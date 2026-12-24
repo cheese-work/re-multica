@@ -3371,6 +3371,7 @@ func readRuntimeCLIVersion(metadata []byte) string {
 }
 
 type CreateIssueRequest struct {
+	DecisionKind  string   `json:"decision_kind,omitempty"` // see UpdateIssueRequest
 	BlockedBy     []string `json:"blocked_by,omitempty"`
 	Title         string   `json:"title"`
 	Description   *string  `json:"description"`
@@ -3574,6 +3575,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req.Title = ""
+	}
+	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
+		return
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -3910,7 +3914,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
-	if writeIfFieldTooLong(w, err) {
+	if writeIfFieldTooLong(w, err) || writeTransitionGateError(w, err) {
 		return
 	}
 	if errors.Is(err, service.ErrActiveDuplicate) {
@@ -4047,6 +4051,8 @@ type UpdateIssueRequest struct {
 	ParentIssueID           *string  `json:"parent_issue_id"`
 	ProjectID               *string  `json:"project_id"`
 	Stage                   *int32   `json:"stage"`
+	// DecisionKind (gate1_design, gate2_preview, risk) is read by the transition check, not stored.
+	DecisionKind string `json:"decision_kind,omitempty"`
 	// AttachmentIDs lets the description editor bind newly uploaded files to
 	// this issue so they surface in `GET /api/issues/:id/attachments` and the
 	// editor's preview Eye keeps working past a refresh. Existing bindings
@@ -4396,6 +4402,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	req.DescriptionBase = sanitizeNullBytesPtr(req.DescriptionBase)
 	if req.Title != nil && *req.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
 		return
 	}
 
@@ -5381,6 +5390,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Updates.Title != nil && *req.Updates.Title == "" {
 		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	if r = withDecisionKind(w, r, req.Updates.DecisionKind); r == nil {
 		return
 	}
 

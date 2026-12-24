@@ -183,6 +183,7 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
   const run = (cmd, args, opts) => {
     if (cmd === "git") return spawnSync(cmd, ["-C", h.dir, ...args], opts);
     host.calls.push([cmd, ...args].join(" "));
+    host.onCall?.(args);
     // A real child with the caller's options: what podman, conmon and rootlessport would inherit.
     host.tracked.add(spawnSync("sh", ["-c", 'printf %s "${RUNNER_TRACKING_ID-none}"'], { ...opts, encoding: "utf8" }).stdout);
     if (args[0] === "port") return { status: 0, stdout: `3000/tcp -> 127.0.0.1:3000\n` };
@@ -235,6 +236,37 @@ test("an eligible candidate reaches E5 by pinned digest only and becomes the new
   assert.deepEqual([m.state, m.sha, m.backend, m.web], ["clear", h.plain, ref("backend", "1"), ref("web", "1")]);
   assert.deepEqual(m.job, { run: "200", attempt: "1", runner: "e5-1" });
   assert.equal(m.previous.sha, h.live, "keeps the rollback marker to the predecessor");
+});
+
+test("with a hold proxy, requests wait from just before the swap until the new release answers, and never longer", async () => {
+  const proxied = (o) => {
+    const e = e5(o);
+    const proxy = join(e.state, "proxy");
+    writeFileSync(join(e.state, "host.env"), `\nPROXY_STATE_DIR=${proxy}\n`, { flag: "a" });
+    const upstream = () => (existsSync(join(proxy, "upstream")) ? readFileSync(join(proxy, "upstream"), "utf8").trim() : "");
+    const seen = [];
+    e.host.onCall = (args) => seen.push([args.includes("up") ? "up" : args[0], upstream()]);
+    e.host.onSleep = () => seen.push(["observe", upstream()]);
+    return { ...e, seen, upstream, o: { sha: e.h.plain, backend: ref("backend", "1"), web: ref("web", "1") } };
+  };
+  const good = proxied();
+  assert.equal(await good.go(good.o), "deployed");
+  const at = good.seen.findIndex(([what]) => what === "up");
+  assert.ok(good.seen.slice(0, at).every(([, to]) => to !== "127.0.0.2"), "pulling images holds nobody");
+  const observed = good.seen.findIndex(([what]) => what === "observe");
+  assert.ok(good.seen.slice(at, observed).every(([, to]) => to === "127.0.0.2"), "held until the readback is done");
+  assert.deepEqual(good.seen[observed], ["observe", "127.0.0.1"]);
+
+  const bad = proxied({ broken: [dg("1")] });
+  await assert.rejects(bad.go(bad.o), /rolled back to/);
+  assert.deepEqual(bad.seen.filter(([what]) => what === "up").map(([, to]) => to), ["127.0.0.2", "127.0.0.2"], "the rollback is a swap too");
+  assert.equal(bad.upstream(), "127.0.0.1");
+
+  // The deploy job died while it held requests: the verify job lets them go before anything else.
+  writeFileSync(join(good.state, "proxy/upstream"), "127.0.0.2\n");
+  good.seen.length = 0;
+  assert.equal(await good.go({ sha: good.h.plain, verify: true }), "verified");
+  assert.ok(good.seen.every(([, to]) => to === "127.0.0.1"));
 });
 
 test("a failed cutover restores the predecessor by digest and suspends deployments", async () => {

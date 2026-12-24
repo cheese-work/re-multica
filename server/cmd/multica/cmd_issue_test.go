@@ -4586,6 +4586,7 @@ func newIssueStatusTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "status"}
 	cmd.Flags().Bool("no-start", false, "")
 	cmd.Flags().String("duplicate-of", "", "")
+	cmd.Flags().String("decision-kind", "", "")
 	cmd.Flags().String("output", "table", "")
 	return cmd
 }
