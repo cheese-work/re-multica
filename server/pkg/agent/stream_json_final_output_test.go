@@ -167,6 +167,10 @@ printf '%s\n' '{"type":"assistant","message":{"role":"assistant","model":"test-m
 printf '%s\n' '{"type":"assistant","message":{"role":"assistant","model":"test-model","content":[{"type":"text","text":"I WILL USE A TOOL"},{"type":"tool_use","id":"tool-1","name":"Read","input":{"path":"README.md"}}]}}'
 printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-1","content":"TOOL TRACE"}]}}'
 `
+	const subagentTextEvent = `printf '%s\n' '{"type":"assistant","parent_tool_use_id":"tool-1","message":{"role":"assistant","model":"test-model","content":[{"type":"text","text":"SUBAGENT TEXT"}]}}'
+`
+	const subagentToolEvent = `printf '%s\n' '{"type":"assistant","parent_tool_use_id":"tool-1","message":{"role":"assistant","model":"test-model","content":[{"type":"tool_use","id":"tool-2","name":"Read","input":{"path":"README.md"}}]}}'
+`
 
 	tests := []struct {
 		name            string
@@ -250,6 +254,22 @@ printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_
 				"TOOL TRACE",
 				"LAST ASSISTANT ANSWER",
 			},
+		},
+		{
+			// A subagent reports to the main thread, not to the user: its text
+			// must not stand in for an answer the main thread never gave.
+			name:       "subagent text is not the answer",
+			scriptBody: toolLastStream + subagentTextEvent + `printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"sess-boundary","result":""}'` + "\n",
+			wantStatus: "completed",
+			wantOutput: "",
+		},
+		{
+			// Nor may a subagent that is still working discard or replace the
+			// answer the main thread already gave.
+			name:       "subagent events leave the main answer alone",
+			scriptBody: multiTurnStream + subagentTextEvent + subagentToolEvent + `printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"sess-boundary","result":""}'` + "\n",
+			wantStatus: "completed",
+			wantOutput: "LAST ASSISTANT ANSWER",
 		},
 		{
 			name:       "clean exit without result fails closed",
