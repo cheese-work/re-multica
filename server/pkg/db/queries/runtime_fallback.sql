@@ -96,3 +96,15 @@ SELECT a.id, a.workspace_id, a.runtime_id, @to_runtime_id, 'manual', true
 FROM agent a
 WHERE a.id = @agent_id
   AND EXISTS (SELECT 1 FROM agent_runtime_pool_member p WHERE p.agent_id = a.id AND p.position IS NOT NULL);
+
+-- name: CountTasksOnLostRuntimes :one
+-- The agent's unfinished tasks on an offline runtime it is no longer bound to.
+-- They stay active until the reconnect grace ends, but must not use up the
+-- agent's limit on the machine it moved to. When that machine is online again
+-- its tasks count again, so no new work starts until the agent is back under
+-- its limit.
+SELECT count(*) FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE t.agent_id = @agent_id AND t.runtime_id <> @current_runtime_id
+  AND t.status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND rt.status = 'offline';
