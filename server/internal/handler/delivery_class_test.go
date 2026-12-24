@@ -442,13 +442,18 @@ func TestDeliveryClassReleaseKeepsTheHoldWhenTheMoveFails(t *testing.T) {
 	d := newDeliveryClassTest(t)
 	ci := d.repo("ci", "pipeline")
 	issue := d.merge(ci)
+	ddl := func(sql string) {
+		if err := testutil.ExecDDL(context.Background(), testPool, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
 	drop := func() {
-		dbfx.Exec(t, "DROP TRIGGER IF EXISTS delivery_release_fail ON issue")
-		dbfx.Exec(t, "DROP FUNCTION IF EXISTS delivery_release_fail()")
+		ddl("DROP TRIGGER IF EXISTS delivery_release_fail ON issue; DROP FUNCTION IF EXISTS delivery_release_fail()")
 	}
 	t.Cleanup(drop)
-	dbfx.Exec(t, `CREATE FUNCTION delivery_release_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
-	dbfx.Exec(t, fmt.Sprintf(`CREATE TRIGGER delivery_release_fail BEFORE UPDATE ON issue FOR EACH ROW
+	// Scoped to this issue: other packages write the same table.
+	ddl(fmt.Sprintf(`CREATE FUNCTION delivery_release_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+		CREATE TRIGGER delivery_release_fail BEFORE UPDATE ON issue FOR EACH ROW
 		WHEN (NEW.id = '%s' AND NEW.status = 'done') EXECUTE FUNCTION delivery_release_fail()`, uuidToString(parseUUID(issue))))
 
 	d.deploy(ci, "new")
