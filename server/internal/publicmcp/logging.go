@@ -282,6 +282,14 @@ func extractCallMetadata(toolName string, args map[string]any, payload any) call
 			meta.Summary = "scope=" + sc
 		}
 
+	case toolListRuns:
+		if strings.TrimSpace(stringArg(args, "issue")) != "" {
+			return extractCallMetadata(toolGetIssue, args, nil)
+		}
+		if id := strings.TrimSpace(stringArg(args, "agent_id")); id != "" {
+			meta.Summary = summarizeText("agent="+id, maxSummaryRunes)
+		}
+
 	case toolListMembers:
 		if resMap != nil {
 			if items, ok := resMap["members"].([]map[string]any); ok {

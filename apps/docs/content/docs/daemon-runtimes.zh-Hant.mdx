@@ -139,7 +139,7 @@ multica daemon autostart disable
 
 等待直接修改模式本地目錄的執行不佔用守護程序執行槽位。開始前會重新取得槽位；等待期間仍由守護程序持有，關閉和更新時的安全檢查仍會計入這些執行。
 
-達到上限後，新執行繼續排隊。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。
+達到上限後，新執行繼續排隊。單個 AI 代理的併發數在 AI 代理設定中調整，整臺電腦的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 調整。並行執行會同時佔用機器效能、工具帳號額度和同一工作目錄。不重新啟動即可變更整臺電腦的上限：在該電腦上執行 `multica daemon concurrency <N>`，或在任意位置執行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次啟動時，命令列參數或環境變數仍然優先。在網頁應用程式中，執行時列表會顯示每臺電腦正在執行的任務數與此上限，僅執行時擁有者（工作區管理員不可以）可以在執行時頁面的 **並行** 中變更。
 
 想讓一臺電腦暫時不接新任務，請在執行環境頁面開啟它並選擇**暫停**。進行中的執行會完成，新執行在佇列中等待，選擇**恢復**後開始。電腦擁有者和工作區管理員可以暫停它。
 
@@ -216,6 +216,14 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 登入從這個 AI 代理的下一次執行開始生效，目前這次執行用不上。電腦上沒有瀏覽器時，加上 `--no-browser`。要登出，把同一條指令裡的 `login` 換成 `logout`。在 Windows 上，如果 Codex 設定裡設了 `mcp_oauth_credentials_store = "keyring"`，執行無法共用登入，請刪掉這項設定或改成 `"auto"`。
 
+## 大型工具輸出 [#large-tool-output]
+
+在 Claude Code 執行任務中，超過 10,000 個字元的 Bash、Grep、WebFetch、背景任務或 MCP 工具結果不會整段進入模型上下文。守護程序會遮蔽已知格式的金鑰，把文字儲存到該任務的私有目錄，並只把開頭和結尾各 1,500 個字元連同一個代號交給智能體。智能體用 `multica tool-output read <handle>` 讀取其餘內容。代號只在建立它的任務中有效，儲存的文字會隨任務的暫存目錄一起刪除。
+
+在 Claude Code 中，Read 工具的結果和失敗的工具呼叫結果維持原樣。
+
+由守護程序管理的 MCP 伺服器（已連接應用程式、遠端 MCP、外掛掛鉤）傳回的結果，對所有執行環境都以同樣方式限制，錯誤結果也一樣。
+
 ## 清理與保留 [#cleanup]
 
 守護程序啟動約 30 秒後清理一次，之後每 2 小時一次。正在執行的執行用到的目錄不會被清理。`multica daemon disk-usage` 可以按工作區或按執行檢視佔用。下文的時長都是預設值，對應的 `MULTICA_GC_*` 變數見[環境變數](/environment-variables#gc)。
@@ -240,7 +248,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 未歸檔的聊天如果使用 Multica 管理的工作目錄，守護程序預設會在最後一次執行結束 12 小時後按同樣的規則清理可重新生成的內容，並在閒置超過 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）後回收乾淨且已推送的 `workdir/<repo>` 檢出，同時保留聊天中繼資料與歷史。建置產物清理成功後，守護程序會略過該次執行的重複掃描；後續執行結束並經過相同等待時間後就會再次符合清理條件。聊天直接在專案本地目錄執行時，只清理上述精確路徑中的 Codex 快取。
 
-當工作目錄根目錄總佔用超過 `MULTICA_GC_MAX_BYTES`（預設 `50GiB`，設 `0` 關閉）時，守護程序按 4 級安全優先級從最久未活躍開始 LRU 驅逐：已終態執行目錄 → 可再生建置產物 → 乾淨無改動/已合入 worktree → 最久未活躍的乾淨已推送 worktree。配額驅逐永遠不會移除執行中任務、活躍本地環境、直接執行記錄目錄，以及含未提交或未推送改動的檢出。你也可以透過 `multica daemon gc`（支援 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需預覽或執行清理。
+當工作目錄根目錄總佔用超過 `MULTICA_GC_MAX_BYTES`（預設 `50GiB`，設 `0` 關閉）時，守護程序按 4 級安全優先級從最久未活躍開始 LRU 驅逐：已終態執行目錄 → 可再生建置產物 → 乾淨無改動/已合入 worktree → 最久未活躍的乾淨已推送 worktree。配額驅逐永遠不會移除執行中任務、活躍本地環境、直接執行記錄目錄，以及含未提交或未推送改動的檢出。你也可以透過 `multica daemon gc`（支援 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需預覽或執行清理。預覽（`--dry-run`）還會列出執行過程中填充的共享工具快取（Go 建置快取和模組、npm、pnpm store、uv、Gradle），顯示大小、最後寫入時間和針對所列目錄的清理指令；這些快取永遠不會被刪除。主目錄以外的快取只顯示為 `custom location`，不顯示路徑和指令。
 
 因超出配額或分支已合併而刪除整個目錄前，守護程序會檢查找到的 Git 儲存庫，包括巢狀儲存庫和已初始化的子模組。無法確認變更都已提交並推送時，會略過該目錄。**到期清理仍可能捨棄本機變更**。請在到期前推送提交，並將需要保留的其他檔案複製到執行目錄之外。
 
@@ -279,6 +287,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | Cursor 的 MCP 登入（每個 AI 代理一份） | 同一目錄下的 `cursor-mcp-auth/` | 保留 |
 | Codex 的 MCP 登入（每個 AI 代理一份） | 工作區根目錄下的 `.codex-mcp-auth/` | 保留 |
 | 每次執行的私有臨時目錄（`TMPDIR`） | 系統臨時目錄下的 `multica-task-*` | 執行結束後刪除，守護程序被強制結束時由之後的清理補刪 |
+| 智慧代理的設定、日誌和重用工作階段目錄 | 系統臨時目錄下的 `multica-mcp-*`、`multica-claude-w-*` 等 | 執行或守護程序結束後刪除；守護程序被強制結束時，24 小時沒有改動後，由下次守護程序啟動或 `multica daemon gc` 刪除；MCP 和供應商憑證不等 24 小時；Windows 上不刪除 |
 
 Hermes 在任務和聊天中的執行會將會話持久目錄作為隔離的 `HERMES_HOME`，`state.db` 及其 SQLite 日誌檔案均為目錄內的普通檔案。這個佈局同時支援舊版程序內 ACP 和新版由 Gateway 執行的 ACP。已有會話記錄會直接重複使用，舊執行目錄中的會話歷史會在下次執行前遷移。
 
@@ -292,7 +301,7 @@ Codex 原生子 AI 代理同樣預設關閉：父執行緒結束時，Multica �
 
 ### Codex 使用者層級 Hooks [#codex-hooks]
 
-在 Desktop 的**設定 → 常駐程式 → 繼承 Codex 使用者層級 Hooks** 啟用，待工作結束後重新啟動常駐程式。只影響目前的 Desktop 設定檔。從終端機管理時，請使用下方命令，指定設定檔時加上 `--profile <名稱>`。
+在 Desktop 的**設定 → 常駐程式 → 進階 → 繼承 Codex 使用者層級 Hooks** 啟用，待工作結束後重新啟動常駐程式。只影響目前的 Desktop 設定檔。從終端機管理時，請使用下方命令，指定設定檔時加上 `--profile <名稱>`。
 
 在常駐程式所在機器執行 `multica config set codex_inherit_user_hooks true` 並重新啟動常駐程式後，所有 Codex 工作都會繼承使用者層級 Hooks。共用執行環境中，其他成員發起的工作也可能觸發你的本機命令，請確認後再啟用。預設關閉。將目前設定檔中的值改為 `false` 並重新啟動即可關閉。`MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` 優先於設定檔。
 

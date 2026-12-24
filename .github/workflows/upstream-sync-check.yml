@@ -1,0 +1,51 @@
+name: Upstream sync check
+
+# Lists places where an upstream merge can break a fork feature without a
+# conflict. It informs and never blocks. See "Upstream Sync" in CONTRIBUTING.md.
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Needs commits and trees only, so ordinary pull requests stop here quickly.
+  find:
+    runs-on: ubuntu-latest
+    outputs:
+      sync: ${{ steps.find.outputs.sync }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Find an upstream merge
+        id: find
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-upstream-sync.mjs --head "$HEAD_SHA" --find >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: find
+    if: ${{ needs.find.outputs.sync == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: List places to check
+        continue-on-error: true
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-upstream-sync.mjs --head "$HEAD_SHA"
