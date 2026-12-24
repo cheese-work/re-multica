@@ -95,6 +95,8 @@ export function useUpdateRuntime(wsId: string) {
         // true stops new work, false resumes it; running work is untouched.
         paused?: boolean;
         pause_reason?: string;
+        /** Asks the runtime's daemon to change its machine-wide task limit. */
+        daemon_max_concurrent_tasks?: number;
       };
     }) => api.updateRuntime(runtimeId, patch),
     onSettled: () => {

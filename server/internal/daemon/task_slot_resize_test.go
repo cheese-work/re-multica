@@ -115,7 +115,7 @@ func TestSetMaxConcurrentTasksPersistsAcrossReload(t *testing.T) {
 	}
 
 	d := &Daemon{cfg: Config{Profile: "p1", MaxConcurrentTasks: 20}}
-	if err := d.SetMaxConcurrentTasks(24); err != nil {
+	if _, err := d.SetMaxConcurrentTasks(24); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.slotLimiter().currentLimit(); got != 24 {
@@ -132,7 +132,7 @@ func TestSetMaxConcurrentTasksPersistsAcrossReload(t *testing.T) {
 	if reloaded.ServerURL != "https://example.test" {
 		t.Fatalf("persisting the cap dropped other settings: server_url = %q", reloaded.ServerURL)
 	}
-	if err := d.SetMaxConcurrentTasks(maxDaemonConcurrentTasks + 1); err == nil {
+	if _, err := d.SetMaxConcurrentTasks(maxDaemonConcurrentTasks + 1); err == nil {
 		t.Fatal("out-of-range cap was accepted")
 	}
 	if reloaded, _ := cli.LoadCLIConfigForProfile("p1"); reloaded.MaxConcurrentTasks != 24 {

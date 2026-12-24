@@ -33,7 +33,12 @@ vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({ runtimes: () => "/acme/runtimes", settings: () => "/acme/settings" }),
 }));
 
-vi.mock("../navigation", () => ({ useNavigation: () => ({ push: mocks.push }) }));
+vi.mock("../navigation", () => ({
+  useNavigation: () => ({
+    push: mocks.push,
+    getShareableUrl: (path: string) => `https://instance.example${path}`,
+  }),
+}));
 
 vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
   TooltipHint: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -191,7 +196,7 @@ describe("What's new from the Help menu", () => {
     expect(release("0.2.0")).not.toHaveTextContent("New");
     expect(screen.getByRole("link", { name: /v0.2.0 release notes/ })).toHaveAttribute(
       "href",
-      "https://multica.ai/changelog#release-0-2-0",
+      "https://instance.example/changelog#release-0-2-0",
     );
   });
 
