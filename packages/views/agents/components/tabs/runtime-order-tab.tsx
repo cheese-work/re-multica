@@ -103,8 +103,12 @@ export function RuntimeOrderTab({
   const missingCurrent = entries.length > 0 && !listed.has(agent.runtime_id);
 
   const add = (runtimeId: string) => {
-    const start = runtimeId === agent.runtime_id ? entries : startedRuntimeOrder(agent, entries);
-    setDraft([...start, newRuntimeOrderEntry(runtimeId)]);
+    // The runtime in use brings the agent's settings; blank ones would clear them.
+    setDraft(
+      runtimeId === agent.runtime_id
+        ? [...entries, ...startedRuntimeOrder(agent, [])]
+        : [...startedRuntimeOrder(agent, entries), newRuntimeOrderEntry(runtimeId)],
+    );
   };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
