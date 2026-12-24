@@ -725,6 +725,20 @@ That logic lives in `scripts/ensure-postgres.sh`.
 
 ## Testing
 
+Before you push, run the checks that need no database for the files you changed since `origin/main`:
+
+```bash
+make prepush
+```
+
+It takes about a minute once caches are warm. It covers `go vet`, `gofmt`, generated SQL, migration numbers, the tests that scan the source tree, unit tests of changed Go packages, and script, UI and type checks for changed frontend files. It does not run tests that need a database, frontend unit tests, or the race detector, and it names the changed Go packages it did not test.
+
+To run it on every `git push` from this clone and its worktrees (skip once with `git push --no-verify`; this replaces any existing `pre-push` hook):
+
+```bash
+hook=$(git rev-parse --git-path hooks/pre-push) && printf '#!/bin/sh\n[ ! -f scripts/prepush.mjs ] || exec make prepush\n' > "$hook" && chmod +x "$hook"
+```
+
 Run all local checks:
 
 ```bash

@@ -67,6 +67,7 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S29 | One command that runs the database-free CI checks for changed files before a push | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -279,6 +280,14 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
+### S29 · One command that runs the database-free CI checks for changed files before a push
+
+- **Gap:** Upstream has per-tool commands and a full `make check` that needs a database and browsers. Nothing local selects checks by changed file, so a compile error in a test, or a broken test that scans the source tree, first shows up in CI minutes after the push.
+- **Reproduce:** At the pin, add a test that sends `ALTER TABLE` through a raw `Exec`. No local command short of the Go suite reports it. With the patch, `make prepush` fails on `ddl_guard_test.go`.
+- **Scope:** `scripts/prepush.mjs` reuses the CI path filters and check list. The Git hook is opt-in. The two source scans in `workspace_write_fence_test.go` moved unchanged to `workspace_write_fence_scan_test.go` so they run without a database.
+- **Retire when:** Upstream ships a local command that runs the tree-scanning tests and `go vet` for changed files without a database.
+- **Rollback:** Revert the PR and delete the `pre-push` hook where it was installed. No runtime path changes.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -317,24 +326,24 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 29 | 44 | 65.9% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
+| Tree entries | Top-level repository entry touched | 3 | 14 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 29 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
   individual verdicts.
-- **Tree entries (unverified estimate):** 11/48 = 22.9%. The previous fork's delta
+- **Tree entries (unverified estimate):** 14/48 = 29.2%. The previous fork's delta
   touches 47 top-level entries, and none of them has a verdict. The planned public
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
-  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
-  `deploy`.
+  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION`,
+  `deploy`, `Makefile`, `AGENTS.md` and `CONTRIBUTING.md`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  evidence tooling (S0, S9, S29), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
