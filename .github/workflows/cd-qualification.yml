@@ -82,6 +82,15 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
+      - name: Write the fork changelog entries into the web build context
+        # The web image lists the fork's own changes on /changelog from this file. Without it the
+        # page says they are unavailable; the script warns instead of stopping the build.
+        timeout-minutes: 4
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
+
       # A job-scoped Docker config keeps credentials out of the host's shared Docker state and
       # the cleanup step removes it. The builder has one fixed name per runner: removing it with
       # its state kept and creating it again reattaches the same BuildKit cache.
@@ -108,15 +117,6 @@ jobs:
             docker buildx create --name "$BUILDER" --driver docker-container --bootstrap >/dev/null
           fi
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-
-      # The web image lists the fork's own changes on /changelog from this file. Without it the
-      # page says they are unavailable; the script warns instead of stopping the build.
-      - name: Write the fork changelog entries into the web build context
-        timeout-minutes: 4
-        working-directory: src
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
 
       - name: Build or reuse immutable server and web images
         run: |
