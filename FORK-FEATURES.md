@@ -11,7 +11,11 @@ merging or deployment.
 
 ## Rules
 
-- **One row per fork change**, added in the PR that makes the change.
+- **One entry per fork change**, added in the PR that makes the change as its
+  own file in [`fork-features/`](fork-features/README.md). Add no table rows and
+  edit no totals, so that two PRs never edit the same lines. The counts under
+  Architecture C check are a frozen snapshot: the check script prints the
+  current feature-row share.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
@@ -23,6 +27,10 @@ merging or deployment.
 - **Generic only.** No organization, person, agent, host or tracker names in
   rows. Rule values such as title tokens, issue-key patterns and line budgets
   come from workspace configuration. Private context stays on the tracking issue.
+- **Stay close to upstream.** Put fork code in its own files, reuse upstream
+  components and patterns, and keep edits to upstream files to a line or two.
+  `scripts/check-upstream-conflicts.mjs` fails a PR that adds merge conflicts
+  with upstream `main`.
 - **Retire on proof.** When upstream ships an equivalent, replay the row's
   reproduction without the patch. If it passes, remove the code and mark the
   row `retired`.
@@ -67,8 +75,9 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
 | S31 | Set up a working workspace from an existing one with one command | planned | public | — |
-| S29 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
+| S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -281,6 +290,14 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
+### S30 · Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap
+
+- **Gap:** Upstream has no workspace switch that stops agent runs, and nothing refuses a run whose input did not change. An agent can be woken again for a pull request head it already answered, an issue can draw runs without limit, and an agent can hold any number of started issues.
+- **Reproduce:** Set `settings.dispatch` to `{"paused": true}` on a workspace and assign an issue to an agent. A run is queued. `go test ./internal/service -run 'TestAdmit|TestRunAdmission'` fails without the patch.
+- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
+- **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
+- **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
+
 ### S31 · Set up a working workspace from an existing one with one command
 
 - **Gap:** A new workspace has no agents. Copying a squad into it needs an agent there first, and that agent can stop to ask which runtime to use, so setup needs manual steps and has no time limit.
@@ -289,13 +306,13 @@ merging or deployment.
 - **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
 - **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
 
-### S29 · Keep large tool output out of the model context and read it back by handle
+### S32 · Give a detected server a link only when its port answers HTTP or HTTPS
 
-- **Gap:** A large tool result enters the model context whole, with any secret it prints, and is paid for again on every later turn.
-- **Reproduce:** At the pin, `server/internal/daemon/execenv/runtime_skill_policy_test.go` fails: task settings carry no hook that bounds tool output.
-- **Scope:** In Claude Code task runs, a Bash, Grep, WebFetch, TaskOutput or MCP result above 10,000 characters is redacted, saved in the task's temp directory and replaced by its first and last 1,500 characters and a handle. Of a saved Bash log above 16 MiB, only the start is kept and the notice states the missing size. `multica tool-output read` returns ranges and finds only the current task's handles. Read results and failed tool calls are unchanged.
-- **Retire when:** Upstream or the runtime bounds and redacts large tool results before model delivery, with a range read.
-- **Rollback:** Revert the PR. Spooled files are removed with their task directories.
+- **Gap:** Every detected listener is given an `http://localhost` URL, so a database is offered as a web page and, with the tailnet bridge on, is reachable from the tailnet.
+- **Reproduce:** At the pin, `server/internal/daemon/localenv/probe_test.go` does not build; with only the old URL line, a listener that closes on an HTTP request still gets a URL.
+- **Scope:** Detected listeners only. The daemon sends one GET on loopback over TLS, then plain HTTP; any status counts and redirects are not followed. Other ports stay listed with no URL. Declared environments and the bridge address are unchanged.
+- **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
+- **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
 
 ## Classified, not carried
 
@@ -338,7 +355,7 @@ from the two tables above and requires `gap` for every other group.
 | Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 10 | gap | gap | gap |
+| Clusters | Feature area | 3 | 11 | gap | gap | gap |
 
 - **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
@@ -350,10 +367,10 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
   `deploy`.
-- **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29), run failure recovery (S27), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
