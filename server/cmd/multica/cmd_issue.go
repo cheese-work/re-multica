@@ -788,6 +788,7 @@ func init() {
 	issueUpdateCmd.Flags().Bool("allow-external-file", false, "Allow --description-file / --attachment to read a path outside the current working directory. Off by default so a stale temp file from another run/environment can't be picked up (MUL-4252).")
 	issueUpdateCmd.Flags().StringArray("attachment", nil, "Local file path to attach (one literal path per flag; repeat --attachment for multiple files); references are appended to the end of the description, except where the description already links the same path (e.g. ![shot](./a.png)), which is rewritten to the uploaded file in place")
 	issueUpdateCmd.Flags().String("status", "", "New status")
+	issueUpdateCmd.Flags().String("decision-kind", "", "Kind of a move into a decision status: gate1_design, gate2_preview or risk (required there when the workspace transition evidence gate is on)")
 	issueUpdateCmd.Flags().String("priority", "", "New priority")
 	issueUpdateCmd.Flags().String("pr-auto-complete", "", "Change status when linked PRs merge: on or off (on takes effect at the next PR event)")
 	issueUpdateCmd.Flags().String("assignee", "", "New assignee name (member, agent, or squad; fuzzy match)")
@@ -815,6 +816,7 @@ func init() {
 	// issue status
 	issueStatusCmd.Flags().Bool("no-start", false, "Change status without starting an agent run")
 	issueStatusCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID); the status must be cancelled")
+	issueStatusCmd.Flags().String("decision-kind", "", "Kind of a move into a decision status: gate1_design, gate2_preview or risk (required there when the workspace transition evidence gate is on)")
 	issueStatusCmd.Flags().String("output", "table", "Output format: table or json")
 
 	// issue delete
@@ -2256,6 +2258,9 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	if statusChanged {
 		body["status"] = statusFlag
 	}
+	if kind, _ := cmd.Flags().GetString("decision-kind"); kind != "" {
+		body["decision_kind"] = kind
+	}
 	if priorityChanged {
 		body["priority"] = priorityFlag
 	}
@@ -2629,6 +2634,9 @@ func runIssueStatus(cmd *cobra.Command, args []string) error {
 	}
 	if noStart {
 		body["suppress_run"] = true
+	}
+	if kind, _ := cmd.Flags().GetString("decision-kind"); kind != "" {
+		body["decision_kind"] = kind
 	}
 	var result map[string]any
 	if err := client.PutJSON(ctx, "/api/issues/"+issueRef.ID, body, &result); err != nil {
