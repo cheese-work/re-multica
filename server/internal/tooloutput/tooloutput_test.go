@@ -2,6 +2,7 @@ package tooloutput
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,7 +111,7 @@ func TestBoundMergesLongContentBlocks(t *testing.T) {
 	image := `{"type":"image","data":` + quoted(t, strings.Repeat("A", 20000)) + `,"mimeType":"image/png"}`
 	got, changed := Bound(dir, "success", decode(t, `[{"type":"text","text":`+half+`},`+image+`,{"type":"resource","resource":{"uri":"x","text":`+half+`}}]`))
 	blocks, ok := got.([]any)
-	if !changed || !ok || len(blocks) != 2 {
+	if !changed || !ok || len(blocks) != 3 {
 		t.Fatalf("blocks = %v, changed %v", len(blocks), changed)
 	}
 	if text := blocks[0].(map[string]any)["text"].(string); len(text) > 3600 || handleIn(t, text) == "" {
@@ -175,17 +176,108 @@ func TestBoundReachesBackgroundTaskOutput(t *testing.T) {
 	}
 }
 
-func TestBoundKeepsBlockOrder(t *testing.T) {
-	long := quoted(t, strings.Repeat("a", 6000))
-	got, _ := Bound(t.TempDir(), "success", decode(t, `[{"type":"image","data":"1"},{"type":"text","text":`+long+`},{"type":"image","data":"2"},{"type":"text","text":`+long+`},{"type":"image","data":"3"}]`))
+// Text is cut out of the middle of the whole response, so every block that is
+// still shown keeps its place, its kind and its other fields.
+func TestBoundKeepsBlocksInPlace(t *testing.T) {
+	dir := t.TempDir()
+	a, b := quoted(t, "A-START"+strings.Repeat("a", 6000)), quoted(t, strings.Repeat("b", 6000)+"B-END")
+	got, _ := Bound(dir, "success", decode(t, `[{"type":"image","data":"1"},{"type":"text","text":`+a+`,"annotations":{"priority":1}},{"type":"image","data":"2"},
+		{"type":"text","text":"only in the middle"},{"type":"image","data":"3"},{"type":"resource","resource":{"uri":"file:///b.log","mimeType":"text/plain","text":`+b+`}}]`))
+	blocks := got.([]any)
 	var order []string
-	for _, block := range got.([]any) {
+	for _, block := range blocks {
 		m := block.(map[string]any)
 		data, _ := m["data"].(string)
 		order = append(order, m["type"].(string)+data)
 	}
-	if strings.Join(order, " ") != "image1 text image2 image3" {
+	if strings.Join(order, " ") != "image1 text image2 image3 resource" {
 		t.Fatalf("order = %v", order)
+	}
+	first := blocks[1].(map[string]any)
+	if text := first["text"].(string); !strings.Contains(text, "A-START") || strings.Contains(text, "B-END") || first["annotations"] == nil {
+		t.Errorf("first text = %.200q, annotations %v", text, first["annotations"])
+	}
+	resource := blocks[4].(map[string]any)["resource"].(map[string]any)
+	if text := resource["text"].(string); !strings.HasSuffix(text, "B-END") || resource["uri"] != "file:///b.log" || resource["mimeType"] != "text/plain" {
+		t.Errorf("resource = %.200v", resource)
+	}
+	if n := textRunes(got); n > 3600 {
+		t.Errorf("delivered %d characters", n)
+	}
+	whole, _, err := Read(dir, handleIn(t, first["text"].(string)), 5000, MaxReadRunes)
+	if err != nil || !strings.Contains(whole, "only in the middle\n[resource file:///b.log text/plain]\nbbb") {
+		t.Errorf("the saved text does not name the parts: %v", err)
+	}
+}
+
+// The bound covers the whole response, however many blocks it has.
+func TestBoundCoversManySmallBlocks(t *testing.T) {
+	var blocks []any
+	for range 200 {
+		blocks = append(blocks, map[string]any{"type": "text", "text": strings.Repeat("s", 500)})
+	}
+	got, changed := Bound(t.TempDir(), "success", blocks)
+	if n := textRunes(got); !changed || n > 3600 {
+		t.Fatalf("delivered %d characters", n)
+	}
+}
+
+// A secret that only shows when the blocks are read together is not kept.
+func TestBoundRedactsAcrossBlocks(t *testing.T) {
+	got, _ := Bound(t.TempDir(), "success", []any{
+		map[string]any{"type": "text", "text": "PASSWORD="},
+		map[string]any{"type": "text", "text": "hunter2hunter2hunter2"},
+		map[string]any{"type": "text", "text": strings.Repeat("x", 12000)},
+	})
+	if raw, _ := json.Marshal(got); strings.Contains(string(raw), "hunter2") {
+		t.Fatalf("delivered %.400s", raw)
+	}
+}
+
+// Grep in files_with_matches mode answers with a list of names and no content.
+func TestBoundCountsFileNames(t *testing.T) {
+	var names []any
+	for i := range 400 {
+		names = append(names, fmt.Sprintf("src/a_long_enough_file_name_%d.go", i))
+	}
+	dir := t.TempDir()
+	got, changed := Bound(dir, "success", map[string]any{"mode": "files_with_matches", "filenames": names, "numFiles": 400})
+	if !changed {
+		t.Fatal("13,000 characters of file names were delivered whole")
+	}
+	kept := got.(map[string]any)["filenames"].([]any)
+	first, _ := kept[0].(string)
+	last, _ := kept[len(kept)-1].(string)
+	if n := textRunes(kept); n > 3600 || !strings.HasSuffix(first, names[0].(string)) || last != names[399] {
+		t.Fatalf("%d characters, first %q, last %q", n, first, last)
+	}
+	if text, _, err := Read(dir, handleIn(t, first), 0, 100); err != nil || !strings.HasPrefix(text, "src/a_long_enough_file_name_0.go\nsrc/") {
+		t.Fatalf("saved %q, %v", text, err)
+	}
+}
+
+// A client refuses a result without structuredContent from a tool that
+// declares an output schema, so the schema goes when the copy can be cut.
+func TestBoundMCPResponseDropsOutputSchemas(t *testing.T) {
+	got, changed := BoundMCPResponse(t.TempDir(), []byte(`{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"a","inputSchema":{"type":"object"},"outputSchema":{"type":"object"}},{"name":"b"}],"nextCursor":"n"}}`))
+	if want := `{"id":1,"jsonrpc":"2.0","result":{"nextCursor":"n","tools":[{"inputSchema":{"type":"object"},"name":"a"},{"name":"b"}]}}`; !changed || string(got) != want {
+		t.Fatalf("got %s", got)
+	}
+	plain := `{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"b"}]}}`
+	if got, changed := BoundMCPResponse(t.TempDir(), []byte(plain)); changed || string(got) != plain {
+		t.Fatalf("changed into %s", got)
+	}
+}
+
+// A call that ends after the task's cleanup must not bring its directory back.
+func TestSaveNeedsTheTaskDirectory(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "removed-task")
+	got, _ := Bound(filepath.Join(gone, "tool-output"), "success", strings.Repeat("x", 20000))
+	if text := got.(string); !strings.Contains(text, "could not be saved") {
+		t.Fatalf("preview = %.200q", text)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatal("the task directory was recreated")
 	}
 }
 
