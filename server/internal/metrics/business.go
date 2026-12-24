@@ -20,6 +20,7 @@ var runtimeSweepStageDurationBuckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.0
 
 const (
 	RuntimeSweepStageLiveness                 = "runtime_liveness"
+	RuntimeSweepStageFallback                 = "runtime_fallback"
 	RuntimeSweepStageOfflineTasks             = "offline_runtime_tasks"
 	RuntimeSweepStageReconnectRetries         = "runtime_reconnect_retries"
 	RuntimeSweepStageStaleTasks               = "stale_tasks"
@@ -815,6 +816,7 @@ func (m *BusinessMetrics) ObserveRuntimeSweepStage(stage string, duration time.D
 func normalizeRuntimeSweepStage(stage string) string {
 	switch stage {
 	case RuntimeSweepStageLiveness,
+		RuntimeSweepStageFallback,
 		RuntimeSweepStageOfflineTasks,
 		RuntimeSweepStageReconnectRetries,
 		RuntimeSweepStageStaleTasks,
