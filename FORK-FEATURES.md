@@ -68,6 +68,7 @@ merging or deployment.
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 | S31 | Pause a runtime or machine: keep running work, take no new work, resume later | planned | public | — |
+| S32 | Ordered runtime fallback: an agent lists runtimes in order and moves to the first usable one | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -287,6 +288,13 @@ merging or deployment.
 - **Retire when:** Upstream has a per-runtime state that stops new claims without touching running work, and the same test passes on it.
 - **Rollback:** Resume every paused runtime, then revert the PR and run migration 990010 down, which drops both columns. Queued work on a runtime that is still paused becomes claimable again.
 
+### S32 · Ordered runtime fallback: an agent lists runtimes in order and moves to the first usable one
+
+- **Gap:** An agent is bound to one runtime. When that machine is offline or paused, its queued tasks wait until someone changes the runtime by hand.
+- **Reproduce:** Bind an agent to a runtime, queue a task and take the runtime offline. At the pin nothing changes and nothing is recorded. `TestRuntimeFallbackLogOnlyPlan` fails without the sweep stage's planner.
+- **Retire when:** Upstream moves an agent along an ordered list with settings per entry, and the same tests pass on it.
+- **Rollback:** Revert the PR and run migration 990011 down, which drops the order, its settings and the move history. Every agent stays on the runtime it has at that moment.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -325,12 +333,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -342,7 +350,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S31), run failure recovery (S27), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S31, S32), run failure recovery (S27), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 

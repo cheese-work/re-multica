@@ -156,14 +156,34 @@ type AgentRuntime struct {
 	PauseReason        pgtype.Text        `json:"pause_reason"`
 }
 
-type AgentRuntimePoolMember struct {
+type AgentRuntimeMove struct {
 	AgentID       pgtype.UUID        `json:"agent_id"`
-	RuntimeID     pgtype.UUID        `json:"runtime_id"`
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	GrantedTags   []string           `json:"granted_tags"`
-	ExclusiveTags []string           `json:"exclusive_tags"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ID            pgtype.UUID        `json:"id"`
+	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
+	FromRuntimeID pgtype.UUID        `json:"from_runtime_id"`
+	ToRuntimeID   pgtype.UUID        `json:"to_runtime_id"`
+	Reason        string             `json:"reason"`
+	Applied       bool               `json:"applied"`
+}
+
+type AgentRuntimePoolMember struct {
+	AgentID          pgtype.UUID        `json:"agent_id"`
+	RuntimeID        pgtype.UUID        `json:"runtime_id"`
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	GrantedTags      []string           `json:"granted_tags"`
+	ExclusiveTags    []string           `json:"exclusive_tags"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	Position         pgtype.Int4        `json:"position"`
+	Model            pgtype.Text        `json:"model"`
+	ThinkingLevel    pgtype.Text        `json:"thinking_level"`
+	ServiceTier      pgtype.Text        `json:"service_tier"`
+	CustomArgs       []byte             `json:"custom_args"`
+	CustomArgsSealed []byte             `json:"custom_args_sealed"`
+	AuthorizedBy     pgtype.UUID        `json:"authorized_by"`
+	Healthy          bool               `json:"healthy"`
+	HealthChangedAt  pgtype.Timestamptz `json:"health_changed_at"`
 }
 
 type AgentSkill struct {
