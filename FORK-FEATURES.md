@@ -68,6 +68,7 @@ merging or deployment.
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 | S31 | Set up a working workspace from an existing one with one command | planned | public | — |
+| S32 | Flag a deployment whose UI changes the design baseline does not show | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -288,6 +289,14 @@ merging or deployment.
 - **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
 - **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
 
+### S32 · Flag a deployment whose UI changes the design baseline does not show
+
+- **Gap:** A design canvas that records what runs today goes stale after a deploy unless something compares it with the deployed commit.
+- **Reproduce:** At the pin, no workflow records or compares a design baseline. `node --test scripts/doop-baseline.test.mjs` fails.
+- **Scope:** `.github/workflows/cd-deploy.yml` (`baseline` job) and `scripts/doop-baseline.mjs`. The job runs only after a verified cutover, reads the recorded commit from the `doop-baseline` branch and fails when web UI paths differ. It changes nothing on the host.
+- **Retire when:** Upstream ships an equivalent, or the project stops keeping a design baseline.
+- **Rollback:** Delete the job, the script and its test.
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.
@@ -326,12 +335,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -344,7 +353,7 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24, S32). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
