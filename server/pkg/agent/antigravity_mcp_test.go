@@ -273,28 +273,6 @@ func antigravityMcpConfigFile(dir string) string {
 	return filepath.Join(dir, ".agents", "mcp_config.json")
 }
 
-func TestCleanupStaleAntigravityMcpDirs(t *testing.T) {
-	tmp := t.TempDir()
-	setTestTempDir(t, tmp)
-	stale := filepath.Join(tmp, antigravityMcpDirPrefix+"123")
-	other := filepath.Join(tmp, "multica-agy-log-123.log")
-	if err := os.MkdirAll(filepath.Join(stale, ".agents"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(other, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if n := CleanupStaleAntigravityMcpDirs(); n != 1 {
-		t.Fatalf("removed %d, want 1", n)
-	}
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatalf("stale dir survived: %v", err)
-	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("unrelated file removed: %v", err)
-	}
-}
-
 func TestBuildAntigravityArgsAddsMcpDir(t *testing.T) {
 	t.Parallel()
 

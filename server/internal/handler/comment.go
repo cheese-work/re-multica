@@ -2682,6 +2682,9 @@ func commentEnqueueFailureReason(err error) DispatchReasonCode {
 	if errors.Is(err, service.ErrProjectAccessDenied) {
 		return ReasonProjectAccessBlocked
 	}
+	if reason, ok := service.AdmissionReason(err); ok {
+		return reason
+	}
 	return ReasonInternalError
 }
 

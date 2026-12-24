@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // maxDaemonConcurrentTasks bounds a live resize of the daemon slot limiter.
-const maxDaemonConcurrentTasks = 100
+const maxDaemonConcurrentTasks = protocol.MaxDaemonConcurrentTasks
 
 // taskSlotLimiter hands out stable slot indices. Receive from ch to acquire a
 // slot and return it through put. resize changes the limit live: raising adds
