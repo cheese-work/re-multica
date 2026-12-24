@@ -19,7 +19,10 @@ import {
 } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import {
+  agentRuntimeSettings,
+  newRuntimeOrderEntry,
   runtimeOrderOptions,
+  startedRuntimeOrder,
   useSaveRuntimeOrder,
   type RuntimeOrderEntry,
 } from "@multica/core/agents/runtime-order";
@@ -41,25 +44,6 @@ import { RuntimeOrderSwitch } from "./runtime-order-switch";
 
 /** The server refuses longer lists. */
 const MAX_ENTRIES = 10;
-
-const newEntry = (runtimeId: string, settings: Partial<RuntimeOrderEntry> = {}): RuntimeOrderEntry => ({
-  runtime_id: runtimeId,
-  model: "",
-  thinking_level: "",
-  service_tier: "",
-  custom_args: [],
-  blocked: "",
-  since: "",
-  keep_settings: false,
-  ...settings,
-});
-
-const settingsOf = (agent: Agent) => ({
-  model: agent.model ?? "",
-  thinking_level: agent.thinking_level ?? "",
-  service_tier: agent.service_tier ?? "",
-  custom_args: agent.custom_args ?? [],
-});
 
 /**
  * The runtimes an agent may use, best first. Edits stay local until saved, so a
@@ -110,7 +94,7 @@ export function RuntimeOrderTab({
   // The loaded list can be older than the agent, whose own settings apply to the
   // runtime in use until they are edited here.
   const entries = (draft ?? order.entries).map((entry: RuntimeOrderEntry) =>
-    entry.runtime_id === agent.runtime_id && entry.keep_settings !== false ? { ...entry, ...settingsOf(agent) } : entry,
+    entry.runtime_id === agent.runtime_id && entry.keep_settings !== false ? { ...entry, ...agentRuntimeSettings(agent) } : entry,
   );
   const listed = new Set(entries.map((entry) => entry.runtime_id));
   const addable = runtimes.filter((r) => !listed.has(r.id) && r.provider !== "qoder_cloud");
@@ -120,10 +104,11 @@ export function RuntimeOrderTab({
 
   const add = (runtimeId: string) => {
     // The runtime in use brings the agent's settings; blank ones would clear them.
-    const inUse = newEntry(agent.runtime_id, { ...settingsOf(agent), keep_settings: true });
-    if (runtimeId === agent.runtime_id) return setDraft([...entries, inUse]);
-    // The list has to contain the runtime in use, so the first choice adds it.
-    setDraft([...(entries.length > 0 ? entries : [inUse]), newEntry(runtimeId)]);
+    setDraft(
+      runtimeId === agent.runtime_id
+        ? [...entries, ...startedRuntimeOrder(agent, [])]
+        : [...startedRuntimeOrder(agent, entries), newRuntimeOrderEntry(runtimeId)],
+    );
   };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;

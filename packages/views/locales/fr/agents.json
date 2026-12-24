@@ -1177,6 +1177,16 @@
     "apply_failed_toast": "Échec de la mise à jour des variables d'environnement"
   },
   "runtime_order": {
+    "where": {
+      "title": "Où il s'exécute",
+      "caption": "Utilise la première machine prête",
+      "runs_here": "S'exécute ici",
+      "next_backup": "Prochain secours",
+      "use_as_backup": "Utiliser en secours",
+      "added": "{{name}} sert maintenant de secours",
+      "no_backup": "Pas encore de secours. Si {{name}} est éteinte, les nouvelles exécutions attendent.",
+      "manage": "Autres machines"
+    },
     "list_title": "Runtimes, le meilleur en premier",
     "help_label": "Comment fonctionne l'ordre des runtimes",
     "help_what": "L'agent s'exécute sur le premier runtime de la liste qui peut prendre du travail. Si celui-ci est hors ligne ou en pause, l'agent passe au suivant et utilise les réglages enregistrés pour lui.",

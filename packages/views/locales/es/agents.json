@@ -1177,6 +1177,16 @@
     "apply_failed_toast": "No se pudieron actualizar las variables de entorno"
   },
   "runtime_order": {
+    "where": {
+      "title": "Dónde se ejecuta",
+      "caption": "Usa la primera máquina que esté lista",
+      "runs_here": "Se ejecuta aquí",
+      "next_backup": "Siguiente respaldo",
+      "use_as_backup": "Usar como respaldo",
+      "added": "{{name}} ahora es un respaldo",
+      "no_backup": "Aún no hay respaldo. Si {{name}} está apagada, las ejecuciones nuevas esperan.",
+      "manage": "Otras máquinas"
+    },
     "list_title": "Runtimes, el mejor primero",
     "help_label": "Cómo funciona el orden de runtimes",
     "help_what": "El agente se ejecuta en el primer runtime de la lista que puede aceptar trabajo. Si ese se desconecta o se pausa, el agente pasa al siguiente y usa los ajustes guardados para él.",

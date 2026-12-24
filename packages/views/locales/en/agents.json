@@ -1177,6 +1177,16 @@
     "apply_failed_toast": "Failed to update environment variables"
   },
   "runtime_order": {
+    "where": {
+      "title": "Where it runs",
+      "caption": "Uses the first machine that is ready",
+      "runs_here": "Runs here",
+      "next_backup": "Next backup",
+      "use_as_backup": "Use as backup",
+      "added": "{{name}} is now a backup",
+      "no_backup": "No backup yet. If {{name}} is off, new runs wait.",
+      "manage": "Other machines"
+    },
     "list_title": "Runtimes, best first",
     "help_label": "How the runtime order works",
     "help_what": "The agent runs on the first runtime in the list that can take work. If that one goes offline or is paused, the agent moves to the next one and uses the settings saved for it.",

@@ -2,6 +2,7 @@ import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query
 import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
 import { workspaceKeys } from "../workspace/queries";
+import type { Agent } from "../types";
 import type { RuntimeOrderEntry } from "./runtime-order-schema";
 
 export type { RuntimeOrder, RuntimeOrderEntry } from "./runtime-order-schema";
@@ -15,6 +16,34 @@ export const runtimeOrderOptions = (wsId: string, agentId: string) =>
     // The server checks the machines every 30 seconds and sends no event for it.
     refetchInterval: 30_000,
   });
+
+export const newRuntimeOrderEntry = (
+  runtimeId: string,
+  settings: Partial<RuntimeOrderEntry> = {},
+): RuntimeOrderEntry => ({
+  runtime_id: runtimeId,
+  model: "",
+  thinking_level: "",
+  service_tier: "",
+  custom_args: [],
+  blocked: "",
+  since: "",
+  keep_settings: false,
+  ...settings,
+});
+
+export const agentRuntimeSettings = (agent: Agent) => ({
+  model: agent.model ?? "",
+  thinking_level: agent.thinking_level ?? "",
+  service_tier: agent.service_tier ?? "",
+  custom_args: agent.custom_args ?? [],
+});
+
+/** A list has to contain the runtime in use, so an empty one starts with it. */
+export const startedRuntimeOrder = (agent: Agent, entries: RuntimeOrderEntry[]): RuntimeOrderEntry[] =>
+  entries.length > 0
+    ? entries
+    : [newRuntimeOrderEntry(agent.runtime_id, { ...agentRuntimeSettings(agent), keep_settings: true })];
 
 /** Replaces the whole list; an empty one turns the fallback off. */
 export function useSaveRuntimeOrder(agentId: string) {
