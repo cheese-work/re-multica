@@ -81,6 +81,31 @@ func (q *Queries) ApplyFallbackEntryToAgent(ctx context.Context, arg ApplyFallba
 	return i, err
 }
 
+const countTasksOnLostRuntimes = `-- name: CountTasksOnLostRuntimes :one
+SELECT count(*) FROM agent_task_queue t
+JOIN agent_runtime rt ON rt.id = t.runtime_id
+WHERE t.agent_id = $1 AND t.runtime_id <> $2
+  AND t.status IN ('dispatched', 'running', 'waiting_local_directory')
+  AND rt.status = 'offline'
+`
+
+type CountTasksOnLostRuntimesParams struct {
+	AgentID          pgtype.UUID `json:"agent_id"`
+	CurrentRuntimeID pgtype.UUID `json:"current_runtime_id"`
+}
+
+// The agent's unfinished tasks on an offline runtime it is no longer bound to.
+// They stay active until the reconnect grace ends, but must not use up the
+// agent's limit on the machine it moved to. When that machine is online again
+// its tasks count again, so no new work starts until the agent is back under
+// its limit.
+func (q *Queries) CountTasksOnLostRuntimes(ctx context.Context, arg CountTasksOnLostRuntimesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTasksOnLostRuntimes, arg.AgentID, arg.CurrentRuntimeID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getLastRuntimeMove = `-- name: GetLastRuntimeMove :one
 SELECT agent_id, created_at, id, workspace_id, from_runtime_id, to_runtime_id, reason, applied FROM agent_runtime_move
 WHERE agent_id = $1 AND (applied OR NOT $2::bool)
