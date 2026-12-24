@@ -35,7 +35,7 @@ func TestCheckCommandDeniesCIWaits(t *testing.T) {
 			t.Errorf("CheckCommand(%q) allowed a CI wait", command)
 			continue
 		}
-		for _, want := range []string{"multica issue wakeup create", "--until-pr", "gh pr checks <pr>"} {
+		for _, want := range []string{"multica issue wakeup create <issue> --until-pr checks --expires-in 1h --on-timeout wake --instruction 'Report the PR check result or the timeout'", "started by hand on the PR head", "anything but PR checks", "gh pr checks <pr>"} {
 			if !strings.Contains(reason, want) {
 				t.Errorf("CheckCommand(%q) reason lacks %q: %s", command, want, reason)
 			}

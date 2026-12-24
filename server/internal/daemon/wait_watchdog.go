@@ -21,8 +21,6 @@ import (
 // stops the run. A shim or hook refusal returns well within it.
 const pollingGrace = time.Minute
 
-const waitInstead = "register an event-driven wakeup and end the turn: `multica issue wakeup create <issue> --until-pr checks|merged|conflicts`, `--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`)"
-
 var (
 	psSleep  = regexp.MustCompile(`(?i)(?:^|[\s;{(|&])(?:start-sleep|sleep)\b([^;|}\n)]*)`)
 	psThread = regexp.MustCompile(`(?i)\]::sleep\(\s*([^)]*)\)`)
@@ -52,7 +50,7 @@ func pollingCommand(command string) string {
 	case !long:
 		return ""
 	}
-	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, then %s.", what, waitInstead)
+	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, then %s.", what, ciguard.WaitInstead)
 }
 
 // psSleepSeconds reads Start-Sleep's arguments, -Seconds:N and parameter
@@ -152,11 +150,11 @@ func (w *waitWatchdog) tick(now time.Duration) bool {
 	}
 	if last := w.lastActivity(); window > 0 && now-last >= window/2 && (!w.warned || last != w.warnedAt) {
 		w.warned, w.warnedAt = true, last
-		w.steer(fmt.Sprintf("Multica: this run has been silent for %s. The daemon stops it after %s of silence. Do not wait inside a tool call. If you are waiting for CI, a review or another run, %s.", (now - last).Round(time.Second), window, waitInstead))
+		w.steer(fmt.Sprintf("Multica: this run has been silent for %s. The daemon stops it after %s of silence. Do not wait inside a tool call. If you are waiting for CI, a review or another run, %s.", (now - last).Round(time.Second), window, ciguard.WaitInstead))
 	}
 	if w.timeout > 0 && !w.checkpointed && now-w.started >= w.timeout-max(5*time.Minute, w.timeout/10) {
 		w.checkpointed = true
-		w.steer(fmt.Sprintf("Multica: this run reaches its %s timeout soon. Checkpoint now: commit and push your work, post your result so far, and if work remains, %s.", w.timeout, waitInstead))
+		w.steer(fmt.Sprintf("Multica: this run reaches its %s timeout soon. Checkpoint now: commit and push your work, post your result so far, and if work remains, %s.", w.timeout, ciguard.WaitInstead))
 	}
 	return false
 }

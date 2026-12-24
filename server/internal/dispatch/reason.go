@@ -109,6 +109,14 @@ const (
 	// but the squad's handoff guard (round or daily limit) sent it to the squad
 	// leader instead. The leader's run covers the comment.
 	ReasonHandedToLeader ReasonCode = "handed_to_leader"
+	// Run admission declines (RC-329): the workspace's settings.dispatch
+	// policy refused the run, so nothing is queued. run_cap also moves the
+	// issue to Blocked; wip_full leaves it in todo until a slot frees.
+	ReasonDispatchPaused ReasonCode = "paused"
+	ReasonUnchanged      ReasonCode = "unchanged"
+	ReasonHeadAnswered   ReasonCode = "head_answered"
+	ReasonRunCap         ReasonCode = "run_cap"
+	ReasonWIPFull        ReasonCode = "wip_full"
 	// ReasonInternalError: an unexpected server error prevented a clean decision.
 	ReasonInternalError ReasonCode = "internal_error"
 )
