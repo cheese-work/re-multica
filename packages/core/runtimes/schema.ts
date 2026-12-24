@@ -20,6 +20,10 @@ export const AgentRuntimeSchema = z.object({
   max_concurrent_tasks: z.number().int().nullable().catch(null),
   paused_at: z.string().nullable().catch(null),
   pause_reason: z.string().nullable().catch(null),
+  daemon_slots: z
+    .object({ max: z.number().int(), active: z.number().int(), pending_max: z.number().int().optional() })
+    .optional()
+    .catch(undefined),
   last_seen_at: z.string().nullable().catch(null),
   created_at: z.string().catch(""),
   updated_at: z.string().catch(""),

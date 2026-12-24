@@ -49,6 +49,7 @@ import { ActorAvatar } from "../../common/actor-avatar";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
 import { Badge } from "@multica/ui/components/ui/badge";
 import { ProviderLogo } from "./provider-logo";
+import { DaemonSlotsCell } from "./runtime-daemon-slots";
 import { RateLimitCell } from "./rate-limit-section";
 import { HealthIcon, useHealthLabel } from "./shared";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
@@ -660,6 +661,16 @@ export function RuntimeList({
       width: 92,
       cell: (row) => <AgentStack agentIds={row.workload.agentIds} />,
     },
+    ...(runtimes.some((r) => r.daemon_slots)
+      ? [
+          {
+            key: "slots",
+            header: t(($) => $.list.col_slots),
+            width: 128,
+            cell: (row: RuntimeRow) => <DaemonSlotsCell runtime={row.runtime} />,
+          },
+        ]
+      : []),
     {
       key: "rate_limits",
       header: t(($) => $.list.col_rate_limits),

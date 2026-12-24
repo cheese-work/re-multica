@@ -23,8 +23,8 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 export class GateError extends Error {}
 const fail = (errors) => { if (errors.length) throw new GateError(errors.join("\n")); };
 
-// Decides which commit to qualify: the pushed commit of protected main, or by manual run
-// from main only the configured pin. Manual runs and every rerun (attempt > 1) need listed actors.
+// Decides which commit to qualify: the one a deployment slot of cd-deploy.yml chose, or by manual
+// run from main only the configured pin. Manual runs and every rerun (attempt > 1) need listed actors.
 export function gate(env) {
   const errors = [];
   const repo = env.GITHUB_REPOSITORY ?? "";
@@ -42,9 +42,9 @@ export function gate(env) {
   const attempt = env.GITHUB_RUN_ATTEMPT ?? "";
   if (!/^[1-9][0-9]*$/.test(attempt)) errors.push(`unknown run attempt ${attempt}`);
   let sha = "";
-  if (env.GITHUB_EVENT_NAME === "push") {
-    sha = env.GITHUB_SHA ?? "";
-    if ((attempt !== "1" || trigger !== env.GITHUB_ACTOR) && !allowed.includes(trigger)) errors.push(`actor ${trigger} may not rerun qualification`);
+  if (["schedule", "workflow_run"].includes(env.GITHUB_EVENT_NAME)) {
+    sha = env.DISPATCH_SHA ?? "";
+    if (attempt !== "1" && !allowed.includes(trigger)) errors.push(`actor ${trigger} may not rerun qualification`);
   } else if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
     sha = env.DISPATCH_SHA ?? "";
     if (!SHA.test(env.DISPATCH_PIN ?? "")) errors.push("manual runs are off: DISPATCH_PIN is not a full commit SHA");

@@ -38,7 +38,17 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o bin/ \
       ./cmd/server ./cmd/migrate ./cmd/maintenance \
       ./cmd/backfill_task_usage_hourly ./cmd/backfill_codex_usage_cache \
-      ./cmd/agent_secrets ./cmd/rekey_secrets
+      ./cmd/agent_secrets ./cmd/rekey_secrets ./cmd/reset_two_factor
+
+# With DAEMON_RELEASE_SOURCE (owner/repo) and a stamped VERSION, the image also
+# carries the daemon release mirror for its own commit. Empty skips it.
+ARG DAEMON_RELEASE_SOURCE=
+COPY docker/daemon-mirror.sh /usr/local/bin/daemon-mirror.sh
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod,from=modules,source=/go/pkg/mod \
+    mkdir -p /src/daemon-releases && \
+    if [ -n "$DAEMON_RELEASE_SOURCE" ]; then cd server && \
+      sh /usr/local/bin/daemon-mirror.sh /src/daemon-releases "$DAEMON_RELEASE_SOURCE" "$VERSION" "$COMMIT" "$DATE"; fi
 
 # --- Runtime stage ---
 FROM alpine:3.24
@@ -55,11 +65,17 @@ COPY --from=builder /src/server/bin/backfill_task_usage_hourly .
 COPY --from=builder /src/server/bin/backfill_codex_usage_cache .
 COPY --from=builder /src/server/bin/agent_secrets .
 COPY --from=builder /src/server/bin/rekey_secrets .
+COPY --from=builder /src/server/bin/reset_two_factor .
 COPY server/migrations/ ./migrations/
 COPY LICENSE NOTICE ./
 # /app is the server root (/app/server is the server binary), so the ee
 # LICENSE sits at ee/LICENSE, as it does under server/ in the repository.
 COPY server/ee/LICENSE ./ee/LICENSE
+COPY --from=builder /src/daemon-releases ./daemon-releases/
+# Both stay empty without the build arg, which leaves the mirror unconfigured.
+ARG DAEMON_RELEASE_SOURCE=
+ENV MULTICA_DAEMON_RELEASE_SOURCE=${DAEMON_RELEASE_SOURCE} \
+    MULTICA_DAEMON_RELEASE_MIRROR_DIR=${DAEMON_RELEASE_SOURCE:+/app/daemon-releases}
 COPY docker/entrypoint.sh .
 RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 

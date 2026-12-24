@@ -108,6 +108,8 @@ type daemonSessionMCPProxy struct {
 	discoveryCache *remoteMCPDiscoveryCache
 	logger         *slog.Logger
 	now            func() time.Time
+	// toolOutputDirs maps a running task ID to its spool directory.
+	toolOutputDirs sync.Map
 }
 
 func newDaemonSessionMCPProxy(persistent bool, logger *slog.Logger) *daemonSessionMCPProxy {
@@ -603,14 +605,19 @@ func (p *daemonSessionMCPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request
 	stopWatch := context.AfterFunc(active.ctx, fwdCancel)
 	defer stopWatch()
 
+	var next http.HandlerFunc
 	switch route.kind {
 	case sessionMCPRouteHandler:
-		route.handler.ServeHTTP(w, r.WithContext(fwdCtx))
+		next = route.handler.ServeHTTP
 	case sessionMCPRouteAppsGateway:
-		p.forwardAppsGateway(w, r.WithContext(fwdCtx), active.taskID, route)
+		next = func(w http.ResponseWriter, r *http.Request) { p.forwardAppsGateway(w, r, active.taskID, route) }
 	default:
 		http.Error(w, "unsupported session proxy route", http.StatusInternalServerError)
+		return
 	}
+	dir, _ := p.toolOutputDirs.Load(active.taskID)
+	spoolDir, _ := dir.(string)
+	serveSpooled(w, r.WithContext(fwdCtx), spoolDir, next)
 }
 
 func (p *daemonSessionMCPProxy) forwardAppsGateway(w http.ResponseWriter, r *http.Request, taskID string, route sessionMCPRoute) {

@@ -171,7 +171,13 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
 	"990003_agent_task_run_preset_issue_idx":                    "agent_task_run_preset_issue_idx",
+	"1043_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",
+	"1042_user_passkey_user_idx":                                "idx_user_passkey_user",
+	"1038_auth_login_challenge_expires_idx":                     "idx_auth_login_challenge_expires",
+	"1037_auth_login_challenge_user_idx":                        "idx_auth_login_challenge_user",
+	"1027_agent_task_queue_runtime_unfinished_idx":              "idx_agent_task_queue_runtime_unfinished",
 	"992_storage_cleanup_preview_created_at_idx":                "idx_storage_cleanup_preview_created_at",
+	"1032_project_channel_session":                              "project_channel_session_idx",
 	"990_agent_task_queue_active_session_idx":                   "idx_agent_task_queue_active_session",
 	"989_qoder_session_cleanup_workspace_idx":                   "idx_qoder_session_cleanup_workspace",
 	"986_qoder_session_cleanup_due_idx":                         "idx_qoder_session_cleanup_due",
