@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-// A junction is ModeDir|ModeIrregular with no ModeSymlink bit, so an IsDir
-// check alone takes it for a real directory and follows it out of the task
-// tree. mklink /J is used directly so the shape is exercised even on a runner
-// where symlinks are permitted.
+// From Go 1.23, Lstat reports a junction as ModeIrregular with neither ModeDir
+// nor ModeSymlink, so PurgeTaskCacheDir unlinks a junction root through its
+// "not a directory" branch. These tests pin that. mklink /J is used directly so
+// the shape is exercised even on a runner where symlinks are permitted.
 func createTaskCacheJunction(t *testing.T, link, target string) {
 	t.Helper()
 	if out, err := exec.Command("cmd", "/d", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
@@ -79,6 +79,14 @@ func TestTaskCacheJunction_ResetKeepsTargetAttributes(t *testing.T) {
 	claim.Release()
 	dirs, file := readOnlyHostDir(t)
 	createTaskCacheJunction(t, cacheDir, dirs[0])
+	info, err := os.Lstat(cacheDir)
+	if err != nil {
+		t.Fatalf("lstat junction: %v", err)
+	}
+	t.Logf("junction Lstat mode = %v, IsDir = %t", info.Mode(), info.IsDir())
+	if info.IsDir() {
+		t.Error("Lstat reports the junction as a directory, so the purge would enter it")
+	}
 
 	next, err := ClaimEnvRoot(params)
 	if err != nil {
@@ -89,6 +97,30 @@ func TestTaskCacheJunction_ResetKeepsTargetAttributes(t *testing.T) {
 		t.Errorf("junction survived the reset (err = %v)", err)
 	}
 	assertHostDirUntouched(t, dirs, file)
+}
+
+// Control for the two tests around it: entering the junction does clear the
+// attribute they check, so they would fail if the purge entered it.
+func TestTaskCacheJunction_EnteringItWouldClearAttributes(t *testing.T) {
+	link := filepath.Join(t.TempDir(), TaskCacheDirName)
+	dirs, _ := readOnlyHostDir(t)
+	createTaskCacheJunction(t, link, dirs[0])
+
+	root, err := os.OpenRoot(link)
+	if err != nil {
+		t.Fatalf("open through junction: %v", err)
+	}
+	defer root.Close()
+	if err := root.Chmod("sub", 0o700); err != nil {
+		t.Fatalf("chmod through junction: %v", err)
+	}
+	info, err := os.Lstat(dirs[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o200 == 0 {
+		t.Error("chmod through the junction left the target read-only")
+	}
 }
 
 func TestTaskCacheJunction_PurgeKeepsNestedTargetAttributes(t *testing.T) {
