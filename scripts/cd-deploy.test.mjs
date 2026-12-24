@@ -326,6 +326,7 @@ test("an eligible candidate reaches E5 by pinned digest only and becomes the new
   assert.equal(up.length, 1);
   assert.match(up[0], /-f \S+images\.yml up -d --no-build backend frontend$/);
   assert.ok(!host.calls.some((c) => /\bbuild\b/.test(c.replace("--no-build", ""))), "never builds on E5");
+  assert.match(readFileSync(up[0].match(/-f (\S+images\.yml)/)[1], "utf8"), /frontend:\n {4}image: \S+\n {4}stop_grace_period: 2s\n$/, "a web container that will not stop cannot keep the backend down");
   const m = read();
   assert.deepEqual([m.state, m.sha, m.backend, m.web], ["clear", h.plain, ref("backend", "1"), ref("web", "1")]);
   assert.deepEqual(m.job, { run: "200", attempt: "1", runner: "e5-1" });

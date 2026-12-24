@@ -98,9 +98,10 @@ const (
 	// is queued now; the issue's blockers_done rule starts its assignee once
 	// every blocker has ended (RC-308). RC-312 renamed it from blocked_by_issues.
 	ReasonOpenBlockers ReasonCode = "open_blockers"
-	// ReasonProjectAccessBlocked: the issue is in a private project that the
-	// run's member or the agent's owner cannot access (MUL-8472). The caller
-	// already sees the issue, so the code reveals nothing new about it.
+	// ReasonProjectAccessBlocked: the run's member or the agent's owner cannot
+	// access the issue's project: a private one without them (MUL-8472), or for
+	// a guest anything outside its projects. The caller already sees the issue,
+	// so the code reveals nothing new about it.
 	ReasonProjectAccessBlocked ReasonCode = "project_access_blocked"
 	// ReasonQuotaExceeded is a policy-neutral refusal for an exhausted
 	// Cloud-provided autopilot interval.
@@ -109,6 +110,14 @@ const (
 	// but the squad's handoff guard (round or daily limit) sent it to the squad
 	// leader instead. The leader's run covers the comment.
 	ReasonHandedToLeader ReasonCode = "handed_to_leader"
+	// Run admission declines (RC-329): the workspace's settings.dispatch
+	// policy refused the run, so nothing is queued. run_cap also moves the
+	// issue to Blocked; wip_full leaves it in todo until a slot frees.
+	ReasonDispatchPaused ReasonCode = "paused"
+	ReasonUnchanged      ReasonCode = "unchanged"
+	ReasonHeadAnswered   ReasonCode = "head_answered"
+	ReasonRunCap         ReasonCode = "run_cap"
+	ReasonWIPFull        ReasonCode = "wip_full"
 	// ReasonInternalError: an unexpected server error prevented a clean decision.
 	ReasonInternalError ReasonCode = "internal_error"
 )

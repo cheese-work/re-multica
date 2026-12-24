@@ -149,7 +149,7 @@ func TestTurnedOffChildDoneRuleLeavesARequeuedRun(t *testing.T) {
 			wakeRequeue(t, f, s, waiting)
 			off := false
 			if scope == "issue" {
-				if _, err := s.UpdateChildDoneRule(ctx, issue, SystemWakeupInput{Enabled: &off}); err != nil {
+				if _, err := s.UpdateChildDoneRule(ctx, issue, parseTestUUID(t, f.UserID), SystemWakeupInput{Enabled: &off}); err != nil {
 					t.Fatal(err)
 				}
 			} else if _, err := s.SetChildDoneDefault(ctx, parseTestUUID(t, f.WorkspaceID), &off, nil); err != nil {
@@ -213,7 +213,7 @@ func TestWakeupKeepsItsInputWhenTheWaitingRunDoesNotTakeIt(t *testing.T) {
 		f, s, issue, agent := conditionFixture(t)
 		member := parseTestUUID(t, f.UserID)
 		host := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "Scheduled check"})
-		if err := s.Trigger(ctx, issue, host.ID, member); err != nil {
+		if err := s.Trigger(ctx, issue, host.ID, member, pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Independent once-only work"})
@@ -234,7 +234,7 @@ func TestWakeupKeepsItsInputWhenTheWaitingRunDoesNotTakeIt(t *testing.T) {
 		f, s, issue, agent := conditionFixture(t)
 		member := parseTestUUID(t, f.UserID)
 		host := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "Scheduled check"})
-		if err := s.Trigger(ctx, issue, host.ID, member); err != nil {
+		if err := s.Trigger(ctx, issue, host.ID, member, pgtype.UUID{}); err != nil {
 			t.Fatal(err)
 		}
 		var waiting string
