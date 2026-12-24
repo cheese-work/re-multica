@@ -123,10 +123,13 @@ var (
 	parenthesized = regexp.MustCompile(`\(([^()]*)\)`)
 	issueKey      = regexp.MustCompile(`\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b`)
 	htmlComment   = regexp.MustCompile(`(?s)<!--.*?-->`)
+	// Standard names shaped like an issue key: UTF-8, SHA-256, CVE-2026-1234.
+	standardName = regexp.MustCompile(`^(?:AES|CRC|CVE|CWE|ECMA|HTTP|IEEE|ISO|PEP|RFC|RSA|SHA|SSL|TLS|UCS|UTF)-`)
 )
 
 // checkCloseIntent applies to a PR for an issue: one named by
-// MULTICA_ISSUE_IDENTIFIER or by a key in parentheses in the title. Its body
+// MULTICA_ISSUE_IDENTIFIER or by a key in parentheses in the title that is
+// not a standard name. Its body
 // needs a line that starts with Closes, Fixes, Resolves or, for partial work,
 // Part of, followed by one of those IDs.
 func checkCloseIntent(c prtitle.Call, getenv func(string) string) error {
@@ -139,7 +142,11 @@ func checkCloseIntent(c prtitle.Call, getenv func(string) string) error {
 		ids = append(ids, id)
 	}
 	for _, group := range parenthesized.FindAllStringSubmatch(title, -1) {
-		ids = append(ids, issueKey.FindAllString(group[1], -1)...)
+		for _, key := range issueKey.FindAllString(group[1], -1) {
+			if !standardName.MatchString(key) {
+				ids = append(ids, key)
+			}
+		}
 	}
 	if len(ids) == 0 {
 		return nil

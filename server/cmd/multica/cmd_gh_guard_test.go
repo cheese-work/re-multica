@@ -344,6 +344,10 @@ func TestGHGuardRequiresCloseIntent(t *testing.T) {
 		{"not an issue PR", "", create(plain, "--body", "x"), ""},
 		{"not an issue PR without a body", "", create(plain), ""},
 		{"an encoding name outside parentheses", "", create("fix(x): read UTF-8 [squash]", "-b", "x"), ""},
+		{"an encoding name in parentheses", "", create("fix(x): decode names (UTF-8) [squash]", "-b", "x"), ""},
+		{"a hash name in parentheses", "", create("fix(x): pin digests (SHA-256) [squash]", "-b", "x"), ""},
+		{"a CVE ID in parentheses", "", create("fix(x): bump dep (CVE-2026-1234) [squash]", "-b", "x"), ""},
+		{"a technical term beside the issue key", "", create("fix(x): y (UTF-8, RC-315) [squash]", "-b", "x"), "RC-315"},
 		{"help", "RC-315", []string{"pr", "create", "--help"}, ""},
 		{"edit is not create", "RC-315", []string{"pr", "edit", "1", "--title", keyed, "--body", "x"}, ""},
 	} {
