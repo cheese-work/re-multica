@@ -48,7 +48,15 @@ const newEntry = (runtimeId: string, settings: Partial<RuntimeOrderEntry> = {}):
   custom_args: [],
   blocked: "",
   since: "",
+  keep_settings: false,
   ...settings,
+});
+
+const settingsOf = (agent: Agent) => ({
+  model: agent.model ?? "",
+  thinking_level: agent.thinking_level ?? "",
+  service_tier: agent.service_tier ?? "",
+  custom_args: agent.custom_args ?? [],
 });
 
 /**
@@ -96,7 +104,11 @@ export function RuntimeOrderTab({
   }
   if (!order) return null;
 
-  const entries = draft ?? order.entries;
+  // The loaded list can be older than the agent, whose own settings apply to the
+  // runtime in use until they are edited here.
+  const entries = (draft ?? order.entries).map((entry: RuntimeOrderEntry) =>
+    entry.runtime_id === agent.runtime_id && entry.keep_settings !== false ? { ...entry, ...settingsOf(agent) } : entry,
+  );
   const listed = new Set(entries.map((entry) => entry.runtime_id));
   const addable = runtimes.filter((r) => !listed.has(r.id) && r.provider !== "qoder_cloud");
   const missingCurrent = entries.length > 0 && !listed.has(agent.runtime_id);
@@ -104,12 +116,7 @@ export function RuntimeOrderTab({
   const add = (runtimeId: string) => {
     // The list has to contain the runtime in use, so the first choice adds it.
     const start = entries.length > 0 || runtimeId === agent.runtime_id ? entries : [
-      newEntry(agent.runtime_id, {
-        model: agent.model ?? "",
-        thinking_level: agent.thinking_level ?? "",
-        service_tier: agent.service_tier ?? "",
-        custom_args: agent.custom_args ?? [],
-      }),
+      newEntry(agent.runtime_id, { ...settingsOf(agent), keep_settings: true }),
     ];
     setDraft([...start, newEntry(runtimeId)]);
   };

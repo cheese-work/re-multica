@@ -21,7 +21,8 @@ export function useSaveRuntimeOrder(agentId: string) {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
   return useMutation({
-    mutationFn: (entries: RuntimeOrderEntry[]) => api.updateAgentRuntimeOrder(agentId, entries),
+    mutationFn: (entries: RuntimeOrderEntry[]) =>
+      api.updateAgentRuntimeOrder(agentId, entries.map((entry) => ({ keep_settings: true, ...entry }))),
     onSuccess: (order) => qc.setQueryData(runtimeOrderKey(wsId, agentId), order),
     onSettled: () =>
       Promise.all([
