@@ -279,6 +279,17 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
+<!-- PLACEHOLDER: add the ledger row and give this section its number when it is assigned.
+
+Remove temp folders that a killed daemon left behind
+
+- **Gap:** Agent configuration, logs, probe folders and pooled-session folders in the system temp dir are removed only by the process that made them. A killed daemon leaves them forever.
+- **Reproduce:** At the pin, `server/pkg/agent/run_temp_test.go` and `server/internal/daemon/run_temp_test.go` fail: nothing sweeps these entries and `multica daemon gc --dry-run` does not list them.
+- **Scope:** Entries owned by the daemon's user, whose daemon (named by PID) is gone and that did not change for 24 hours. Entries without a PID follow `MULTICA_GC_TASK_TEMP_LEGACY_TTL`.
+- **Retire when:** Upstream removes the same leftovers without touching those of a live daemon.
+- **Rollback:** Revert the PR. Entries named with a PID then stay until removed by hand.
+-->
+
 ## Classified, not carried
 
 These units were classified alongside the ledger and stay out of this fork.

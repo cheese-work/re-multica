@@ -277,6 +277,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | Cursor 的 MCP 登录（每个智能体一份） | 同一目录下的 `cursor-mcp-auth/` | 保留 |
 | Codex 的 MCP 登录（每个智能体一份） | 工作区根目录下的 `.codex-mcp-auth/` | 保留 |
 | 每次运行的私有临时目录（`TMPDIR`） | 系统临时目录下的 `multica-task-*` | 运行结束后删除，守护进程被强制结束时由之后的清理补删 |
+| 智能体的配置、日志和复用会话目录 | 系统临时目录下的 `multica-mcp-*`、`multica-claude-w-*` 等 | 运行或守护进程结束后删除；守护进程被强制结束时，24 小时没有改动后，由下次守护进程启动或 `multica daemon gc` 删除 |
 
 Hermes 在任务和聊天中的运行会将会话持久目录作为隔离的 `HERMES_HOME`，`state.db` 及其 SQLite 日志文件均为目录内的普通文件。这个布局同时支持旧版进程内 ACP 和新版由 Gateway 执行的 ACP。已有会话记录会直接复用，旧运行目录中的会话历史会在下次运行前迁移。
 

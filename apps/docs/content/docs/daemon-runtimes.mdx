@@ -276,6 +276,7 @@ On Linux and macOS, the daemon recognizes a run's processes by the runtime's pro
 | Cursor MCP logins (one per agent) | `cursor-mcp-auth/` in the same directory | Kept |
 | Codex MCP logins (one per agent) | `.codex-mcp-auth/` in the workspaces root | Kept |
 | Each run's private temporary directory (`TMPDIR`) | `multica-task-*` in the system temp directory | Removed when the run ends; if the daemon was killed, a later cleanup removes it |
+| Agent configuration, logs, and pooled-session folders | `multica-mcp-*`, `multica-claude-w-*`, and similar in the system temp directory | Removed when the run or daemon ends; if the daemon was killed, removed at the next daemon start or by `multica daemon gc` once unchanged for 24 hours |
 
 Hermes issue and chat tasks use their conversation's session directory as an isolated `HERMES_HOME`, with a regular `state.db` and its SQLite journals inside it. This works with both in-process ACP and gateway-backed Hermes. Existing session stores are reused, and task-local history is migrated before the next run starts.
 

@@ -27,6 +27,7 @@ type ManualGCItem struct {
 	Action        string         `json:"action"`
 	Reason        string         `json:"reason"`
 	Bytes         int64          `json:"bytes"`
+	AgeSeconds    int64          `json:"age_seconds,omitempty"`
 	PatternCounts map[string]int `json:"pattern_counts,omitempty"`
 }
 
@@ -113,6 +114,7 @@ func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGC
 		maxBytes = opts.MaxBytes
 	}
 	d.runGCWithContext(ctx, newGCRunContext(opts.DryRun, maxBytes, &report))
+	d.sweepRunTempForReport(&report)
 	return report
 }
 
