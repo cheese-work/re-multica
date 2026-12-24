@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // sharedCacheScanTimeout bounds one scan of all shared caches. They are walked
@@ -21,14 +22,17 @@ type SharedCache struct {
 	Name    string `json:"name"`
 	Path    string `json:"path"`
 	Bytes   int64  `json:"bytes"`
-	Partial bool   `json:"partial,omitempty"` // Bytes and LastUsed are lower bounds
-	// LastUsed is the newest file write: access times are unreliable.
-	LastUsed     time.Time `json:"last_used,omitzero"`
-	PruneCommand string    `json:"prune_command,omitempty"`
+	Partial bool   `json:"partial,omitempty"` // Bytes and LastWrite are lower bounds
+	// LastWrite is the newest file write: access times are unreliable.
+	LastWrite time.Time `json:"last_write,omitzero"`
+	// PruneCommand names the folder in Path, because the owner's shell can have
+	// other settings than the daemon. It is for a POSIX shell.
+	PruneCommand string `json:"prune_command,omitempty"`
 }
 
 // sharedCacheLocations returns where each tool keeps its cache: the tool's own
-// environment variables first, then its Linux or macOS default.
+// environment variables first, then its Linux or macOS default. "%s" in a prune
+// command stands for the folder.
 func sharedCacheLocations(goos, home string, getenv func(string) string) []SharedCache {
 	env := func(names ...string) string {
 		for _, name := range names {
@@ -67,15 +71,16 @@ func sharedCacheLocations(goos, home string, getenv func(string) string) []Share
 	}
 
 	return []SharedCache{
-		{Name: "Go build cache", PruneCommand: "go clean -cache",
+		{Name: "Go build cache", PruneCommand: "GOCACHE=%s go clean -cache",
 			Path: cmp.Or(env("GOCACHE"), goCache)},
-		{Name: "Go modules", PruneCommand: "go clean -modcache",
+		{Name: "Go modules", PruneCommand: "GOMODCACHE=%s go clean -modcache",
 			Path: cmp.Or(env("GOMODCACHE"), filepath.Join(gopath, "pkg", "mod"))},
-		{Name: "npm", PruneCommand: "npm cache clean --force",
-			Path: cmp.Or(env("npm_config_cache", "NPM_CONFIG_CACHE"), filepath.Join(home, ".npm"))},
-		{Name: "pnpm store", PruneCommand: "pnpm store prune",
+		// npm cleans only _cacache in its cache folder.
+		{Name: "npm", PruneCommand: "npm_config_cache=%s npm cache clean --force",
+			Path: filepath.Join(cmp.Or(env("npm_config_cache", "NPM_CONFIG_CACHE"), filepath.Join(home, ".npm")), "_cacache")},
+		{Name: "pnpm store", PruneCommand: "pnpm store prune --store-dir %s",
 			Path: cmp.Or(env("pnpm_config_store_dir", "npm_config_store_dir", "NPM_CONFIG_STORE_DIR"), pnpmStore)},
-		{Name: "uv", PruneCommand: "uv cache prune",
+		{Name: "uv", PruneCommand: "UV_CACHE_DIR=%s uv cache prune",
 			Path: cmp.Or(env("UV_CACHE_DIR"), uvCache)},
 		// Gradle has no prune command; it expires unused entries on its own.
 		{Name: "Gradle",
@@ -101,6 +106,8 @@ func scanSharedCaches(ctx context.Context, goos, home string, getenv func(string
 			continue
 		}
 		cache.Path = displayCachePath(cache.Path, home)
+		folder := shellPath(strings.TrimSuffix(cache.Path, "/_cacache"))
+		cache.PruneCommand = strings.Replace(cache.PruneCommand, "%s", folder, 1)
 		found = append(found, cache)
 		roots = append(roots, root)
 	}
@@ -130,12 +137,28 @@ func measureSharedCache(ctx context.Context, root string, cache *SharedCache) {
 			return nil // removed during the scan
 		}
 		cache.Bytes += info.Size()
-		if info.ModTime().After(cache.LastUsed) {
-			cache.LastUsed = info.ModTime()
+		if info.ModTime().After(cache.LastWrite) {
+			cache.LastWrite = info.ModTime()
 		}
 		return nil
 	})
 	cache.Partial = cache.Partial || err != nil
+}
+
+// shellPath quotes a display path for a POSIX shell, which expands only an
+// unquoted "~/". A hidden "<user>" is quoted too: it then names no folder until
+// the owner fills it in.
+func shellPath(path string) string {
+	rest, inHome := strings.CutPrefix(path, "~/")
+	if strings.ContainsFunc(rest, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("/._-+@", r)
+	}) {
+		rest = "'" + strings.ReplaceAll(rest, "'", `'\''`) + "'"
+	}
+	if inHome {
+		return "~/" + rest
+	}
+	return rest
 }
 
 // displayCachePath writes the home folder as "~" and hides the user name in

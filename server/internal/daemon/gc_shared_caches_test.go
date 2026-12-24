@@ -5,7 +5,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,7 +62,8 @@ func TestManualGCDryRunReportsSharedCaches(t *testing.T) {
 	writeCacheFile(t, filepath.Join(home, "custom-go", "bb", "two"), 20, newer)
 	writeCacheFile(t, filepath.Join(home, ".cache", "go-build", "ignored"), 999, newer)
 	// A cache root that is a link to another disk is still measured.
-	writeCacheFile(t, filepath.Join(home, "disk", "npm", "pkg"), 7, older)
+	writeCacheFile(t, filepath.Join(home, "disk", "npm", "_cacache", "pkg"), 7, older)
+	writeCacheFile(t, filepath.Join(home, "disk", "npm", "_npx", "tool"), 500, newer) // npm cache clean keeps it
 	if err := os.Symlink(filepath.Join(home, "disk", "npm"), filepath.Join(home, ".npm")); err != nil {
 		t.Fatal(err)
 	}
@@ -68,17 +72,17 @@ func TestManualGCDryRunReportsSharedCaches(t *testing.T) {
 
 	// Go modules, pnpm, uv and Gradle have no folder, so they are skipped.
 	want := []SharedCache{
-		{Name: "Go build cache", Path: "~/custom-go", Bytes: 120, LastUsed: newer, PruneCommand: "go clean -cache"},
-		{Name: "npm", Path: "~/.npm", Bytes: 7, LastUsed: older, PruneCommand: "npm cache clean --force"},
+		{Name: "Go build cache", Path: "~/custom-go", Bytes: 120, LastWrite: newer, PruneCommand: "GOCACHE=~/custom-go go clean -cache"},
+		{Name: "npm", Path: "~/.npm/_cacache", Bytes: 7, LastWrite: older, PruneCommand: "npm_config_cache=~/.npm npm cache clean --force"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("shared caches = %+v, want %+v", got, want)
 	}
 	for i := range want {
-		if !got[i].LastUsed.Equal(want[i].LastUsed) {
-			t.Errorf("%s last used = %v, want %v", want[i].Name, got[i].LastUsed, want[i].LastUsed)
+		if !got[i].LastWrite.Equal(want[i].LastWrite) {
+			t.Errorf("%s last write = %v, want %v", want[i].Name, got[i].LastWrite, want[i].LastWrite)
 		}
-		got[i].LastUsed = want[i].LastUsed
+		got[i].LastWrite = want[i].LastWrite
 		if got[i] != want[i] {
 			t.Errorf("cache %d = %+v, want %+v", i, got[i], want[i])
 		}
@@ -108,7 +112,7 @@ func (c *stopAfter) Err() error {
 func TestSharedCacheStoppedScanIsPartial(t *testing.T) {
 	home := isolateSharedCacheEnv(t)
 	for _, name := range []string{"a", "b", "c", "d"} {
-		writeCacheFile(t, filepath.Join(home, ".npm", name), 10, time.Now())
+		writeCacheFile(t, filepath.Join(home, ".npm", "_cacache", name), 10, time.Now())
 	}
 
 	// Checks: the root, then files a and b.
@@ -131,18 +135,18 @@ func TestSharedCacheLocations(t *testing.T) {
 		want       []string
 	}{
 		{name: "linux defaults", goos: "linux", want: []string{
-			".cache/go-build", "go/pkg/mod", ".npm", ".local/share/pnpm/store", ".cache/uv", ".gradle/caches",
+			".cache/go-build", "go/pkg/mod", ".npm/_cacache", ".local/share/pnpm/store", ".cache/uv", ".gradle/caches",
 		}},
 		{name: "macOS defaults", goos: "darwin", want: []string{
-			"Library/Caches/go-build", "go/pkg/mod", ".npm", "Library/pnpm/store", ".cache/uv", ".gradle/caches",
+			"Library/Caches/go-build", "go/pkg/mod", ".npm/_cacache", "Library/pnpm/store", ".cache/uv", ".gradle/caches",
 		}},
 		{name: "tool variables", goos: "linux", env: map[string]string{
 			"GOCACHE": "/e/go", "GOPATH": "/e/gopath:/other", "npm_config_cache": "/e/npm",
 			"PNPM_HOME": "/e/pnpm", "UV_CACHE_DIR": "/e/uv", "GRADLE_USER_HOME": "/e/gradle",
-		}, want: []string{"/e/go", "/e/gopath/pkg/mod", "/e/npm", "/e/pnpm/store", "/e/uv", "/e/gradle/caches"}},
+		}, want: []string{"/e/go", "/e/gopath/pkg/mod", "/e/npm/_cacache", "/e/pnpm/store", "/e/uv", "/e/gradle/caches"}},
 		{name: "XDG and explicit dirs", goos: "linux", env: map[string]string{
 			"XDG_CACHE_HOME": "/x/cache", "XDG_DATA_HOME": "/x/data", "GOMODCACHE": "/e/mod",
-		}, want: []string{"/x/cache/go-build", "/e/mod", ".npm", "/x/data/pnpm/store", "/x/cache/uv", ".gradle/caches"}},
+		}, want: []string{"/x/cache/go-build", "/e/mod", ".npm/_cacache", "/x/data/pnpm/store", "/x/cache/uv", ".gradle/caches"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := sharedCacheLocations(tc.goos, home, func(name string) string { return tc.env[name] })
@@ -173,6 +177,59 @@ func TestSharedCachePathsHideHome(t *testing.T) {
 	} {
 		if got := displayCachePath(path, home); got != want {
 			t.Errorf("displayCachePath(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+// The owner runs a prune command in their own shell, whose settings can differ
+// from the daemon's. It must still act on the folder the report shows.
+func TestSharedCachePruneCommandsActOnTheShownFolder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the commands are for a POSIX shell")
+	}
+	home := isolateSharedCacheEnv(t)
+	odd := filepath.Join(home, "it's a $HOME cache")
+	t.Setenv("GOCACHE", filepath.Join(odd, "go"))
+	t.Setenv("npm_config_cache", filepath.Join(odd, "npm"))
+	t.Setenv("PNPM_HOME", filepath.Join(home, "pnpm"))
+	want := map[string]string{
+		"Go build cache": filepath.Join(odd, "go"),
+		"Go modules":     filepath.Join(home, "go", "pkg", "mod"),
+		"npm":            filepath.Join(odd, "npm"), // the tool adds _cacache itself
+		"pnpm store":     filepath.Join(home, "pnpm", "store"),
+		"uv":             filepath.Join(home, ".cache", "uv"),
+	}
+	for name, dir := range want {
+		if name == "npm" {
+			dir = filepath.Join(dir, "_cacache")
+		}
+		writeCacheFile(t, filepath.Join(dir, "f"), 1, time.Now())
+	}
+	caches := scanSharedCaches(context.Background(), "linux", home, os.Getenv)
+	if len(caches) != len(want) {
+		t.Fatalf("caches = %+v, want %d", caches, len(want))
+	}
+
+	bin := t.TempDir()
+	for tool, folder := range map[string]string{
+		"go":   `case "$2" in -cache) echo "$GOCACHE";; *) echo "$GOMODCACHE";; esac`,
+		"npm":  `echo "$npm_config_cache"`,
+		"pnpm": `while [ "$1" != --store-dir ]; do shift || exit 1; done; echo "$2"`,
+		"uv":   `echo "$UV_CACHE_DIR"`,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"+folder+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, cache := range caches {
+		cmd := exec.Command("/bin/sh", "-c", cache.PruneCommand)
+		cmd.Env = []string{"PATH=" + bin, "HOME=" + home, "GOCACHE=/other", "GOMODCACHE=/other", "npm_config_cache=/other", "UV_CACHE_DIR=/other"}
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(string(out)); err != nil || got != want[cache.Name] {
+			t.Errorf("%s: %q acted on %q (%v), want %q", cache.Name, cache.PruneCommand, got, err, want[cache.Name])
+		}
+		if strings.Contains(cache.PruneCommand, home) {
+			t.Errorf("%s: %q shows the home folder", cache.Name, cache.PruneCommand)
 		}
 	}
 }

@@ -263,7 +263,7 @@ func TestDaemonGC_DryRunListsSharedCaches(t *testing.T) {
 		t.Fatalf("daemon gc --dry-run failed: %v", execErr)
 	}
 
-	for _, want := range []string{"Nothing to reclaim.", "Go build cache", "~/custom-go", "2.0 KiB", "go clean -cache"} {
+	for _, want := range []string{"Nothing to reclaim.", "Go build cache", "~/custom-go", "2.0 KiB", "LAST WRITE", "GOCACHE=~/custom-go go clean -cache"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
@@ -276,7 +276,7 @@ func TestDaemonGC_DryRunListsSharedCaches(t *testing.T) {
 func TestPrintDaemonGCSharedCaches_PartialAndNoPruneCommand(t *testing.T) {
 	var out bytes.Buffer
 	err := renderDaemonGCReport(&out, daemon.ManualGCReport{DryRun: true, SharedCaches: []daemon.SharedCache{
-		{Name: "Gradle", Path: "~/.gradle/caches", Bytes: 1024, Partial: true, LastUsed: time.Now()},
+		{Name: "Gradle", Path: "~/.gradle/caches", Bytes: 1024, Partial: true, LastWrite: time.Now()},
 	}}, "table")
 	if err != nil {
 		t.Fatal(err)

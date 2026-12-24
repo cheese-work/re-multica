@@ -188,21 +188,21 @@ func printSharedCacheTable(w io.Writer, caches []daemon.SharedCache) {
 	}
 	rows := make([][]string, 0, len(caches))
 	for _, cache := range caches {
-		size, lastUsed := formatBytes(cache.Bytes), "-"
-		if !cache.LastUsed.IsZero() {
-			lastUsed = cache.LastUsed.Local().Format("2006-01-02 15:04")
+		size, lastWrite := formatBytes(cache.Bytes), "-"
+		if !cache.LastWrite.IsZero() {
+			lastWrite = cache.LastWrite.Local().Format("2006-01-02 15:04")
 		}
 		if cache.Partial { // the scan missed files, so both are lower bounds
 			size = "at least " + size
-			if lastUsed != "-" {
-				lastUsed = "on or after " + lastUsed
+			if lastWrite != "-" {
+				lastWrite = "on or after " + lastWrite
 			}
 		}
 		prune := cmp.Or(cache.PruneCommand, "none ("+cache.Name+" cleans up itself)")
-		rows = append(rows, []string{cache.Name, cache.Path, size, lastUsed, prune})
+		rows = append(rows, []string{cache.Name, cache.Path, size, lastWrite, prune})
 	}
 	fmt.Fprintln(w, "\nShared tool caches (report only, never deleted by this command):")
-	cli.PrintTable(w, []string{"CACHE", "PATH", "SIZE", "LAST USED", "PRUNE COMMAND"}, rows)
+	cli.PrintTable(w, []string{"CACHE", "PATH", "SIZE", "LAST WRITE", "PRUNE COMMAND"}, rows)
 }
 
 func printDaemonGCTable(w io.Writer, report daemon.ManualGCReport) {
