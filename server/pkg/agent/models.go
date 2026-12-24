@@ -2264,7 +2264,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 	var isolatedStateDir string
 	if p.isolatedStateEnv != "" {
 		var err error
-		isolatedStateDir, err = os.MkdirTemp("", p.tmpdirPrefix+"state-")
+		isolatedStateDir, err = os.MkdirTemp("", RunTempPattern(p.tmpdirPrefix+"state-", ""))
 		if err != nil {
 			return fail("temporary state", err)
 		}
@@ -2395,7 +2395,7 @@ func discoverACPModels(ctx context.Context, runtimeCmd Command, p acpDiscoveryPr
 	// session/new requires a valid cwd — use a temp directory we
 	// clean up afterwards, not the daemon's workdir (which might
 	// be in the middle of another task's worktree).
-	tmp, err := os.MkdirTemp("", p.tmpdirPrefix)
+	tmp, err := os.MkdirTemp("", RunTempPattern(p.tmpdirPrefix, ""))
 	if err != nil {
 		return fail("temporary cwd", err)
 	}
