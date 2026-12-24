@@ -4321,10 +4321,12 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	opCtx := r.Context()
-	if comment.QuestionAnswer != nil {
+	if comment.QuestionAnswer != nil || comment.Question != nil {
 		// Cancelling an answer's run, deleting the answer and reopening its
 		// question must finish together: a client that disconnects halfway
 		// would otherwise leave the question closed with its run cancelled.
+		// Deleting a question must likewise still announce the status it
+		// releases.
 		var cancelOp context.CancelFunc
 		opCtx, cancelOp = context.WithTimeout(context.WithoutCancel(r.Context()), questionFollowUpTimeout)
 		defer cancelOp()
@@ -4373,6 +4375,11 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		}
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
+	if deleted.Moved != nil {
+		h.publishQuestionStatus(opCtx, db.Issue{Status: deleted.MovedFrom}, *deleted.Moved, actorType, actorID)
+		// Surviving comments are replayed against the status it is in now.
+		issue = *deleted.Moved
+	}
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(opCtx, issue, deleted.CancelledTasks, comment.ID)
 	}
@@ -4406,6 +4413,11 @@ type commentDeletion struct {
 	// UndeliveredReminders are those of an unannounced answer, brought back in
 	// the same transaction. Their recipients have not heard of them yet.
 	UndeliveredReminders []db.InboxItem
+	// Moved is the issue after the delete moved it out of cheese_decision (its
+	// last open question went) or back into it (an answer went), and MovedFrom
+	// the status it left; nil when the delete left the status alone.
+	Moved     *db.Issue
+	MovedFrom string
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4706,6 +4718,32 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 	}
 	out.IssueRevision = touched.Revision
 	out.IssueUpdatedAt, out.IssueLastActivityAt = touched.UpdatedAt, touched.LastActivityAt
+	// Deleting an open question closes it like a dismissal does, so the issue
+	// must not stay parked for it (RC-345). The delete locked the issue before
+	// the comment. The status moves after the touch, so clients see it as the
+	// newer revision.
+	if target.Question != nil && !target.QuestionAnsweredAt.Valid {
+		released, moved, err := restoreIssueAfterAnswer(ctx, qtx, db.Issue{ID: target.IssueID, WorkspaceID: target.WorkspaceID}, target, false)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return out, err
+		}
+		if moved {
+			out.Moved, out.MovedFrom = &released, cheeseDecisionStatus
+		}
+	}
+	// A reopened question waits on a person again (RC-424). A withdrawn answer
+	// has its own guard, which also compares the revision.
+	if !opts.unannouncedAnswer {
+		for _, question := range out.ReopenedQuestions {
+			again, from, err := reparkForReopenedQuestion(ctx, qtx, question)
+			if err != nil {
+				return out, err
+			}
+			if again.moved {
+				out.Moved, out.MovedFrom = &again.issue, from
+			}
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}
