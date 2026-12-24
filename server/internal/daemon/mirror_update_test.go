@@ -137,3 +137,13 @@ func TestRegisterReportsTheUpdateSource(t *testing.T) {
 		})
 	}
 }
+
+// A fork build must not need MULTICA_DAEMON_UPDATE_SOURCE to stay off upstream.
+func TestAStampedBuildUpdatesFromTheMirrorWithoutTheSetting(t *testing.T) {
+	for version, want := range map[string]bool{"0.17.2-20261224-2114": true, "v0.17.2": false, "v0.1.13-235-gabcdef0": false} {
+		d := &Daemon{cfg: Config{CLIVersion: version}}
+		if got := d.updatesFromMirror(); got != want {
+			t.Errorf("updatesFromMirror() with %s = %v, want %v", version, got, want)
+		}
+	}
+}

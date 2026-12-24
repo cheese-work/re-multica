@@ -13,7 +13,7 @@ const QUALIFY = ".github/workflows/cd-qualification.yml";
 const DEPLOY = ".github/workflows/cd-deploy.yml";
 const SLOT_EVENTS = ["schedule", "workflow_run"];
 // What the Dockerfiles copy into the server and web images, without tests. git pathspecs.
-export const IMAGE_INPUTS = ["Dockerfile", "Dockerfile.web", ".dockerignore", "LICENSE", "NOTICE", "docker/entrypoint.sh", "server",
+export const IMAGE_INPUTS = ["Dockerfile", "Dockerfile.web", ".dockerignore", "LICENSE", "NOTICE", "docker/entrypoint.sh", "docker/daemon-mirror.sh", "server",
   "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "turbo.json", ".npmrc", "patches", "apps/mobile/patches", "apps/web", "packages",
   ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.test.tsx"];
 const list = (v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -178,7 +178,7 @@ export async function cutover(o, deps = {}) {
   const readySeconds = seconds(cfg.READY_SECONDS, 180);
   const settle = async (t, wait = readySeconds) => {
     let s = await live();
-    for (const end = Date.now() + wait * 1000; !same(s, t) && Date.now() < end; s = await live()) await sleep(5000);
+    for (const end = Date.now() + wait * 1000; !same(s, t) && Date.now() < end; s = await live()) await sleep(1000);
     return s;
   };
   const found = (s) => `commit ${s.sha || "none (unhealthy)"}, backend ${s.backend || "none"}, web ${s.web || "none (stopped or not answering)"}`;
@@ -202,8 +202,20 @@ export async function cutover(o, deps = {}) {
     }
   };
 
+  // With the proxy of deploy/cd/proxy, requests wait during a swap. Published ports listen on 127.0.0.1
+  // only, so 127.0.0.2 refuses every try until the release, without a DNS lookup.
+  const upstream = (to) => {
+    if (!cfg.PROXY_STATE_DIR) return;
+    mkdirSync(cfg.PROXY_STATE_DIR, { recursive: true });
+    const file = join(cfg.PROXY_STATE_DIR, "upstream");
+    writeFileSync(`${file}.tmp`, `${to}\n`);
+    renameSync(`${file}.tmp`, file);
+  };
+  const [hold, release] = [() => upstream("127.0.0.2"), () => upstream("127.0.0.1")];
+
   let m = existsSync(markerPath) ? JSON.parse(readFileSync(markerPath, "utf8")) : null;
   if (o.verify) {
+    release(); // a deploy job that was killed may have left requests held
     if (!m) fail(["no runner baseline on E5"]);
     const s = await settle(m, Math.min(readySeconds, 30));
     const errors = [];
@@ -256,15 +268,19 @@ export async function cutover(o, deps = {}) {
   save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
   if (migrations.length) exec(cfg.BACKUP, []);
   const apply = async (t) => {
+    let s;
     try {
       exec(podman, ["pull", t.backend]);
       exec(podman, ["pull", t.web]);
+      hold();
       up(t);
+      s = await settle(t);
     } catch (err) {
       if (!(err instanceof GateError)) throw err;
       return err.message;
+    } finally {
+      release();
     }
-    const s = await settle(t);
     if (!same(s, t)) return `readback found ${found(s)}`;
     for (let left = seconds(cfg.OBSERVE_SECONDS, 120); left > 0; left -= 10) {
       await sleep(10_000);

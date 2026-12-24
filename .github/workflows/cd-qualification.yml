@@ -29,6 +29,8 @@ permissions:
   actions: read
   contents: read
   packages: write
+  # Read the merged PRs' Changelog lines for the web image's /changelog page.
+  pull-requests: read
 
 # Concurrency applies before the gate, so a refused manual run must not share a slot's group.
 concurrency:
@@ -81,6 +83,15 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+
+      - name: Write the fork changelog entries into the web build context
+        # The web image lists the fork's own changes on /changelog from this file. Without it the
+        # page says they are unavailable; the script warns instead of stopping the build.
+        timeout-minutes: 4
+        working-directory: src
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
 
       # A job-scoped Docker config keeps credentials out of the host's shared Docker state and
       # the cleanup step removes it. The builder has one fixed name per runner: removing it with
@@ -139,7 +150,8 @@ jobs:
           }
           # Both images build at once. Either failing fails the step, after both have finished.
           publish backend "$BACKEND_PACKAGE" Dockerfile \
-            --build-arg "VERSION=${BUILD_VERSION}" --build-arg "COMMIT=${TARGET_SHA}" --build-arg "DATE=${BUILD_DATE}" &
+            --build-arg "VERSION=${BUILD_VERSION}" --build-arg "COMMIT=${TARGET_SHA}" --build-arg "DATE=${BUILD_DATE}" \
+            --build-arg "DAEMON_RELEASE_SOURCE=${GITHUB_REPOSITORY}" &
           backend=$!
           # Slots only take commits whose CI, with its type check, was green.
           publish web "$WEB_PACKAGE" Dockerfile.web \
