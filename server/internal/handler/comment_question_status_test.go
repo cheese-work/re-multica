@@ -400,6 +400,8 @@ func TestDeletingAnAnswerParksTheIssueAgain(t *testing.T) {
 		{"moved to review", "blocked", "in_review", "in_review"},
 		{"started by hand", "blocked", "in_progress", "in_progress"},
 		{"done", "in_progress", "done", "done"},
+		// The dismissal restored todo, so in_progress was set by hand.
+		{"started by hand after todo", "todo", "in_progress", "in_progress"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defineCheeseDecision(t)
@@ -426,4 +428,41 @@ func TestDeletingAnAnswerParksTheIssueAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The answer to the only question moved a todo issue to in_progress, so a todo
+// set afterwards is a person's choice and stands (RC-424).
+func TestDeletingTheOnlyAnswerKeepsAStatusSetByHand(t *testing.T) {
+	defineCheeseDecision(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Exec(t, `UPDATE issue SET status = 'todo' WHERE id = $1`, f.issueID)
+	question := askExportQuestion(t, f)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+	answer := func() string {
+		var out AnswerCommentQuestionResponse
+		answerExportQuestion(t, question.ID).Want(http.StatusCreated).JSON(&out)
+		return out.Answer.ID
+	}
+	setStatus := func(status string) {
+		dbfx.Exec(t, `UPDATE issue SET status = $2 WHERE id = $1`, f.issueID, status)
+	}
+	wantStatus := func(when, want string) {
+		t.Helper()
+		if got := issueStatusOf(t, f.issueID); got != want {
+			t.Fatalf("%s: issue is %q, want %q", when, got, want)
+		}
+	}
+
+	first := answer()
+	wantStatus("answered", "in_progress")
+	setStatus("todo")
+	deleteQuestionComment(t, first)
+	wantStatus("answer deleted after a manual todo", "todo")
+
+	// An answer that restored nothing must not reuse an earlier restore.
+	second := answer()
+	setStatus("in_progress")
+	deleteQuestionComment(t, second)
+	wantStatus("answer that moved nothing deleted", "in_progress")
 }

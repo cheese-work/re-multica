@@ -98,11 +98,20 @@ func moveIssueStatus(ctx context.Context, q *db.Queries, issue db.Issue, status 
 // the status the card recorded; nothing recorded and a status that is gone or
 // ended become in_progress. agentResumes is set for an answer, which starts the
 // asking agent, so todo and backlog become in_progress too. The second result
-// is false when the issue was left alone.
+// is false when the issue was left alone. The status set, or none when a
+// person had moved the issue, is recorded for a later delete of an answer.
 func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue, question db.Comment, agentResumes bool) (db.Issue, bool, error) {
 	current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
-	if err != nil || current.Status != cheeseDecisionStatus {
+	if err != nil {
 		return current, false, err
+	}
+	record := func(status string) error {
+		return q.SetCommentQuestionReleasedStatus(ctx, db.SetCommentQuestionReleasedStatusParams{
+			Status: status, IssueID: current.ID, WorkspaceID: current.WorkspaceID,
+		})
+	}
+	if current.Status != cheeseDecisionStatus {
+		return current, false, record("")
 	}
 	open, err := q.CountOpenQuestionsOnIssue(ctx, db.CountOpenQuestionsOnIssueParams{IssueID: current.ID, WorkspaceID: current.WorkspaceID})
 	if err != nil || open > 0 {
@@ -111,7 +120,10 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	var p agentquestion.Payload
 	_ = json.Unmarshal(question.Question, &p)
 	updated, err := moveIssueStatus(ctx, q, current, statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, agentResumes), pgtype.UUID{})
-	return updated, err == nil, err
+	if err != nil {
+		return updated, false, err
+	}
+	return updated, true, record(updated.Status)
 }
 
 // statusAfterQuestion is the status an issue returns to when its last open
@@ -128,17 +140,17 @@ func statusAfterQuestion(ctx context.Context, q *db.Queries, workspaceID pgtype.
 
 // reparkForReopenedQuestion runs in the transaction that deletes an answer,
 // with the issue locked, after its question is open again. The issue goes back
-// to cheese_decision only when the question had parked it and it still has a
-// status that closing the question sets: any other was set since, and stands.
+// to cheese_decision only when the question had parked it and it still has the
+// status the release set: any other was set since, and stands.
+// ponytail: compares values, so moving away and back to that status reads as
+// untouched; needs a status-change timestamp on issue to tell them apart.
 func reparkForReopenedQuestion(ctx context.Context, q *db.Queries, question db.Comment) (parkedAgain, string, error) {
 	var p agentquestion.Payload
-	if json.Unmarshal(question.Question, &p) != nil || p.PriorStatus == "" {
+	if json.Unmarshal(question.Question, &p) != nil || p.PriorStatus == "" || p.ReleasedStatus == "" {
 		return parkedAgain{}, "", nil
 	}
 	current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: question.IssueID, WorkspaceID: question.WorkspaceID})
-	if err != nil || !questionParksIssue(ctx, q, current) ||
-		(current.Status != statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, false) &&
-			current.Status != statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, true)) {
+	if err != nil || current.Status != p.ReleasedStatus || !questionParksIssue(ctx, q, current) {
 		return parkedAgain{}, "", err
 	}
 	moved, err := moveIssueStatus(ctx, q, current, cheeseDecisionStatus, pgtype.UUID{})
