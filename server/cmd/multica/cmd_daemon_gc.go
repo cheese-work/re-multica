@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -28,7 +29,7 @@ var daemonGCCmd = &cobra.Command{
 		"and repository locks are respected atomically. When the daemon is stopped, GC runs directly\n" +
 		"against the workspaces root using the profile's stored credentials when available.\n\n" +
 		"Use --dry-run to preview what would be reclaimed without modifying disk, or --artifacts-only\n" +
-		"to remove only regenerable build/dependency caches.",
+		"to remove only regenerable build/dependency caches. A dry run also lists shared tool caches.",
 	RunE: runDaemonGC,
 }
 
@@ -177,7 +178,31 @@ func renderDaemonGCReport(w io.Writer, report daemon.ManualGCReport, output stri
 		return cli.PrintJSON(w, report)
 	}
 	printDaemonGCTable(w, report)
+	printSharedCacheTable(w, report.SharedCaches)
 	return nil
+}
+
+func printSharedCacheTable(w io.Writer, caches []daemon.SharedCache) {
+	if len(caches) == 0 {
+		return
+	}
+	rows := make([][]string, 0, len(caches))
+	for _, cache := range caches {
+		size, lastUsed := formatBytes(cache.Bytes), "-"
+		if !cache.LastUsed.IsZero() {
+			lastUsed = cache.LastUsed.Local().Format("2006-01-02 15:04")
+		}
+		if cache.Partial { // the scan missed files, so both are lower bounds
+			size = "at least " + size
+			if lastUsed != "-" {
+				lastUsed = "on or after " + lastUsed
+			}
+		}
+		prune := cmp.Or(cache.PruneCommand, "none ("+cache.Name+" cleans up itself)")
+		rows = append(rows, []string{cache.Name, cache.Path, size, lastUsed, prune})
+	}
+	fmt.Fprintln(w, "\nShared tool caches (report only, never deleted by this command):")
+	cli.PrintTable(w, []string{"CACHE", "PATH", "SIZE", "LAST USED", "PRUNE COMMAND"}, rows)
 }
 
 func printDaemonGCTable(w io.Writer, report daemon.ManualGCReport) {

@@ -231,3 +231,59 @@ func TestDaemonGC_ForwardsToRunningDaemon(t *testing.T) {
 		t.Fatalf("expected explicit --workspaces-root matching daemon root to forward via /gc, got %+v", report2)
 	}
 }
+
+func TestDaemonGC_DryRunListsSharedCaches(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MULTICA_TASK_ID", "")
+	t.Setenv("MULTICA_DAEMON_PORT", "")
+	cache := filepath.Join(home, "custom-go")
+	t.Setenv("GOCACHE", cache)
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "entry"), bytes.Repeat([]byte("a"), 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	rootCmd.SetArgs([]string{"daemon", "gc", "--dry-run", "--artifacts-only=false", "--workspaces-root", t.TempDir(), "--output", "table"})
+	execErr := rootCmd.Execute()
+	w.Close()
+	os.Stdout = origStdout
+	var out bytes.Buffer
+	_, _ = out.ReadFrom(r)
+	r.Close()
+	if execErr != nil {
+		t.Fatalf("daemon gc --dry-run failed: %v", execErr)
+	}
+
+	for _, want := range []string{"Nothing to reclaim.", "Go build cache", "~/custom-go", "2.0 KiB", "go clean -cache"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), home) {
+		t.Errorf("output shows the home folder:\n%s", out.String())
+	}
+}
+
+func TestPrintDaemonGCSharedCaches_PartialAndNoPruneCommand(t *testing.T) {
+	var out bytes.Buffer
+	err := renderDaemonGCReport(&out, daemon.ManualGCReport{DryRun: true, SharedCaches: []daemon.SharedCache{
+		{Name: "Gradle", Path: "~/.gradle/caches", Bytes: 1024, Partial: true, LastUsed: time.Now()},
+	}}, "table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"at least 1.0 KiB", "on or after ", "none (Gradle cleans up itself)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+}
