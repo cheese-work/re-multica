@@ -16,6 +16,12 @@ import (
 // Name returns "owner/repo" in lowercase for OWNER/REPO, HOST/OWNER/REPO, an
 // https or ssh URL, or an scp-style git@host:owner/repo; "" otherwise.
 func Name(s string) string {
+	_, name := split(s)
+	return name
+}
+
+// split returns the GitHub host s names, "" when it names none, and Name(s).
+func split(s string) (host, name string) {
 	s = strings.TrimSpace(s)
 	if _, rest, ok := strings.Cut(s, "://"); ok {
 		s = rest
@@ -25,9 +31,26 @@ func Name(s string) string {
 	s = strings.TrimSuffix(strings.TrimSuffix(strings.TrimRight(s, "/"), ".git"), "/")
 	parts := strings.Split(s, "/")
 	if len(parts) < 2 || len(parts) > 3 || parts[len(parts)-2] == "" || parts[len(parts)-1] == "" {
-		return ""
+		return "", ""
 	}
-	return strings.ToLower(parts[len(parts)-2] + "/" + parts[len(parts)-1])
+	if len(parts) == 3 {
+		host = normalizeHost(parts[0])
+	}
+	return host, strings.ToLower(parts[len(parts)-2] + "/" + parts[len(parts)-1])
+}
+
+// normalizeHost folds the other names of github.com into it. A host without a
+// dot, or github.com-<account>, is an ssh config alias, which gh resolves; read
+// as github.com so an aliased remote cannot slip past the guard.
+func normalizeHost(h string) string {
+	h = strings.ToLower(h[strings.LastIndex(h, "@")+1:])
+	h, _, _ = strings.Cut(h, ":")
+	switch {
+	case h == "api.github.com", h == "ssh.github.com", h == "www.github.com",
+		strings.HasPrefix(h, "github.com-"), h != "" && !strings.Contains(h, "."):
+		return "github.com"
+	}
+	return h
 }
 
 // gh 2.108 `gh api` flags that take a value; every other flag is a bool.
@@ -36,7 +59,7 @@ var apiValueFlags = map[string]string{"X": "method", "F": "field", "f": "raw-fie
 	"preview": "preview", "input": "input", "hostname": "hostname", "cache": "cache"}
 
 var (
-	pullsEndpoint = regexp.MustCompile(`^/?(?:https?://[^/]+/(?:api/v3/)?)?repos/([^/]+)/([^/]+)/pulls/?(?:\?.*)?$`)
+	pullsEndpoint = regexp.MustCompile(`^/?(?:https?://([^/]+)/(?:api/v3/)?)?repos/([^/]+)/([^/]+)/pulls/?(?:\?.*)?$`)
 	// gh api fills both forms from the current repository.
 	repoPlaceholder = regexp.MustCompile(`\{(?:owner|repo)\}|:(?:owner|repo)\b`)
 )
@@ -58,7 +81,7 @@ func Target(args []string, getenv func(string) string, current func() string) st
 	if len(args) == 0 || args[0] != "api" {
 		return ""
 	}
-	method, endpoint, params := "", "", false
+	method, endpoint, hostname, params := "", "", "", false
 	for i := 1; i < len(args); i++ {
 		a := args[i]
 		name, v, hasValue := "", "", false
@@ -101,6 +124,8 @@ func Target(args []string, getenv func(string) string, current func() string) st
 		switch long {
 		case "method":
 			method = v
+		case "hostname":
+			hostname = v
 		case "field", "raw-field", "input":
 			params = true
 		}
@@ -112,7 +137,7 @@ func Target(args []string, getenv func(string) string, current func() string) st
 	if !strings.EqualFold(method, "POST") || m == nil {
 		return ""
 	}
-	target := m[1] + "/" + m[2]
+	target := m[2] + "/" + m[3]
 	if repoPlaceholder.MatchString(target) {
 		cur := getenv("GH_REPO")
 		if cur == "" {
@@ -125,6 +150,12 @@ func Target(args []string, getenv func(string) string, current func() string) st
 			}
 			return r
 		})
+	}
+	if m[1] != "" {
+		hostname = m[1] // a full URL endpoint wins over --hostname
+	}
+	if hostname != "" {
+		target = hostname + "/" + target
 	}
 	return target
 }
@@ -166,14 +197,25 @@ func BaseRemote(config string) string {
 }
 
 // Check refuses target when repos (URLs or names) include target's -fork
-// sibling under the same owner.
-func Check(target string, repos []string) error {
-	t := Name(target)
+// sibling under the same owner on the same host. ghHost (GH_HOST) is the host
+// of a reference that names none; empty means github.com.
+func Check(target string, repos []string, ghHost string) error {
+	if ghHost = normalizeHost(ghHost); ghHost == "" {
+		ghHost = "github.com"
+	}
+	id := func(s string) (string, string) {
+		host, name := split(s)
+		if host == "" {
+			host = ghHost
+		}
+		return host, name
+	}
+	host, t := id(target)
 	if t == "" {
 		return nil
 	}
 	for _, r := range repos {
-		if Name(r) == t+"-fork" {
+		if h, name := id(r); h == host && name == t+"-fork" {
 			return fmt.Errorf("refused: agent PRs go to %s-fork (base main); %s is updated only by the fork promotion workflow.", t, t)
 		}
 	}

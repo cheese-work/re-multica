@@ -83,7 +83,7 @@ func checkGHRules(args []string, getenv func(string) string) error {
 			config, _ := gitOutput("", "config", "--get-regexp", `^remote\..*\.(url|gh-resolved)$`)
 			return upstreampr.BaseRemote(config)
 		})
-		if err := upstreampr.Check(target, strings.Split(repos, "\n")); err != nil {
+		if err := upstreampr.Check(target, strings.Split(repos, "\n"), getenv("GH_HOST")); err != nil {
 			return refuse(err)
 		}
 	}

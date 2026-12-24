@@ -38,7 +38,8 @@ func TestTarget(t *testing.T) {
 		{[]string{"pr", "edit", "1", "-R", "acme/app", "-t", "x"}, ""},
 		{[]string{"api", "-X", "POST", "repos/acme/app/pulls"}, "acme/app"},
 		{[]string{"api", "-XPOST", "/repos/acme/app/pulls/"}, "acme/app"},
-		{[]string{"api", "--method", "post", "https://api.github.com/repos/acme/app/pulls"}, "acme/app"},
+		{[]string{"api", "--method", "post", "https://api.github.com/repos/acme/app/pulls"}, "api.github.com/acme/app"},
+		{[]string{"api", "--hostname", "ghe.example.com", "-X", "POST", "repos/acme/app/pulls"}, "ghe.example.com/acme/app"},
 		{[]string{"api", "repos/acme/app/pulls", "-f", "head=x"}, "acme/app"},
 		{[]string{"api", "repos/acme/app/pulls", "--input", "pr.json"}, "acme/app"},
 		{[]string{"api", "-H", "Accept: x", "--field=title=x", "repos/{owner}/{repo}/pulls"}, "acme/app"},
@@ -83,17 +84,36 @@ func TestBaseRemote(t *testing.T) {
 
 func TestCheck(t *testing.T) {
 	repos := []string{"https://github.com/acme/app-fork", "https://github.com/acme/tool", "", "other/lib-fork"}
-	err := Check("github.com/Acme/App", repos)
+	err := Check("github.com/Acme/App", repos, "")
 	want := "refused: agent PRs go to acme/app-fork (base main); acme/app is updated only by the fork promotion workflow."
 	if err == nil || err.Error() != want || strings.Contains(err.Error(), "\n") {
 		t.Fatalf("upstream with a fork: err=%v, want %q", err, want)
 	}
 	for _, target := range []string{"acme/app-fork", "acme/tool", "acme/lib", "", "not a repo"} {
-		if err := Check(target, repos); err != nil {
+		if err := Check(target, repos, ""); err != nil {
 			t.Errorf("Check(%q) = %v, want nil", target, err)
 		}
 	}
-	if err := Check("acme/app", nil); err != nil {
+	// The fork is on github.com: the same owner/name elsewhere is unrelated.
+	for _, tc := range []struct {
+		target, ghHost string
+		refuse         bool
+	}{
+		{"acme/app", "", true},
+		{"api.github.com/acme/app", "", true},
+		{"git@github.com:acme/app.git", "", true},
+		{"git@github-work:acme/app.git", "", true},
+		{"ssh://git@ssh.github.com:443/acme/app.git", "", true},
+		{"github.example.com/acme/app", "", false},
+		{"https://github.example.com/acme/app.git", "", false},
+		{"acme/app", "github.example.com", false},
+		{"github.com/acme/app", "github.example.com", true},
+	} {
+		if err := Check(tc.target, repos, tc.ghHost); (err != nil) != tc.refuse {
+			t.Errorf("Check(%q, GH_HOST=%q) = %v, want refused=%v", tc.target, tc.ghHost, err, tc.refuse)
+		}
+	}
+	if err := Check("acme/app", nil, ""); err != nil {
 		t.Errorf("no task repos: %v", err)
 	}
 }

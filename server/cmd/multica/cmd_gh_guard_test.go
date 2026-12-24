@@ -410,6 +410,8 @@ func TestGHGuardRefusesPRsIntoAnUpstreamWithAnAgentFork(t *testing.T) {
 		{"api with fields defaults to POST", []string{"api", "/repos/acme/app/pulls", "-F", "title=x"}, true},
 		{"api --method=post", []string{"api", "--method=post", "https://api.github.com/repos/acme/app/pulls"}, true},
 		{"pr into the fork", with([]string{"pr", "create", "-R", "acme/app-fork"}), false},
+		{"same name on another host", with([]string{"pr", "create", "-R", "github.example.com/acme/app"}), false},
+		{"api --hostname on another host", []string{"api", "--hostname", "github.example.com", "-X", "POST", "repos/acme/app/pulls"}, false},
 		{"default remote is the fork", create, false},
 		{"repo without a fork sibling", with([]string{"pr", "--repo=acme/tool", "create"}), false},
 		{"pr view on upstream", []string{"pr", "view", "301", "-R", "acme/app"}, false},
