@@ -271,6 +271,7 @@ export function HealthCell({
       <span className="min-w-0 truncate">
         <span className="text-foreground">{labelOf(health)}</span>
         {health !== "online" && lastSeen && <> · {lastSeen}</>}
+        {runtime.paused_at && <> · {t(($) => $.machine.pause.badge)}</>}
         {!offline && active > 0 && (
           <>
             {" · "}

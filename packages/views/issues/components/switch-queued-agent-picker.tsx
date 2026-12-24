@@ -260,6 +260,8 @@ function SwitchAgentOptions({
         : t(($) => $.inline_run.switch_meta_available)
       : bucket === "offline"
         ? t(($) => $.inline_run.switch_meta_offline)
+        : busyReason === "runtime_paused"
+          ? t(($) => $.inline_run.switch_meta_paused)
         : busyReason === "runtime_full"
           ? t(($) => $.inline_run.switch_meta_runtime_full)
           : busyReason === "busy_on_issue"

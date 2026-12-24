@@ -3,7 +3,7 @@ import type { AgentPresenceDetail } from "@multica/core/agents";
 import type { Agent, AgentRuntime, AgentTask, Issue } from "@multica/core/types";
 
 export type SwitchCandidateBucket = "available" | "busy" | "offline";
-export type SwitchBusyReason = "agent_full" | "runtime_full" | "busy_on_issue";
+export type SwitchBusyReason = "agent_full" | "runtime_paused" | "runtime_full" | "busy_on_issue";
 
 export interface SwitchAgentCandidate {
   agent: Agent;
@@ -20,6 +20,7 @@ export interface GroupedSwitchCandidates {
 
 export type QueuedWaitKind =
   | "offline"
+  | "paused"
   | "busy_same_issue"
   | "runtime_full"
   | "agent_busy"
@@ -118,6 +119,11 @@ export function classifySwitchCandidates(args: {
       continue;
     }
 
+    if (runtime?.paused_at) {
+      busy.push({ agent, presence, bucket: "busy", busyReason: "runtime_paused" });
+      continue;
+    }
+
     if (busyOnIssueAgents.has(agent.id)) {
       busy.push({ agent, presence, bucket: "busy", busyReason: "busy_on_issue" });
       continue;
@@ -174,6 +180,7 @@ export function deriveQueuedWaitKind(args: {
   if (presence && presence !== "loading" && (presence.availability === "offline" || presence.availability === "archived")) {
     return "offline";
   }
+  if (runtime?.paused_at) return "paused";
   const hasActiveOnSameIssue = issueTasks.some(
     (other) =>
       other.id !== task.id &&

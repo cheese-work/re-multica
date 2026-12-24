@@ -99,6 +99,9 @@ export interface RuntimeDevice {
    * own limit still applies. Older backends omit the field.
    */
   max_concurrent_tasks?: number | null;
+  /** Set while the runtime takes no new work; older backends omit it. */
+  paused_at?: string | null;
+  pause_reason?: string | null;
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
