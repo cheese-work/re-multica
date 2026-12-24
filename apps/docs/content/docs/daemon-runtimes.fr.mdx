@@ -221,6 +221,8 @@ Dans une tâche Claude Code, un résultat de Bash, Grep, WebFetch, tâche en arr
 
 Dans Claude Code, les résultats de l'outil Read et des appels d'outil en échec sont transmis sans changement.
 
+Dans une tâche Antigravity, les résultats de commande, de tâche en arrière-plan, de recherche web et d'outil MCP sont limités de la même façon, et les lectures de fichiers sont transmises sans changement. Il faut `agy` 1.5.22 ou une version ultérieure, et une exécution qui peut recevoir des messages pendant qu'elle travaille, car les deux utilisent le même [fichier de hooks](/providers).
+
 Les résultats des serveurs MCP gérés par le daemon (applications connectées, MCP distant, hooks de plugin) sont limités de la même façon pour tous les environnements d'exécution, y compris les résultats d'erreur.
 
 ## Nettoyage et conservation [#cleanup]

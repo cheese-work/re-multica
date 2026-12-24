@@ -218,3 +218,47 @@ func TestToolSpoolHookReportsExitStatus(t *testing.T) {
 		}
 	}
 }
+
+// agy hands its hooks the text of a result and takes a replacement text back.
+// It expects a JSON object even when nothing changes.
+func TestToolSpoolHookAnswersAntigravity(t *testing.T) {
+	const token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	t.Setenv(tooloutput.DirEnv, filepath.Join(t.TempDir(), "tool-output"))
+	payload := func(fields map[string]any) string {
+		fields["conversationId"], fields["stepIdx"], fields["hookEventName"] = "c1", 3, "PostToolUse"
+		fields["toolCall"] = map[string]any{"id": "t1", "name": "run_command", "args": map[string]any{"CommandLine": "make"}}
+		raw, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	long := token + " " + strings.Repeat("x", 20000) + "THE END"
+	for name, tc := range map[string]struct {
+		fields map[string]any
+		status string
+	}{
+		"finished": {map[string]any{"result": long, "error": ""}, "Status: exit code unknown."},
+		"failed":   {map[string]any{"result": long, "error": "exit status 2"}, "Status: error."},
+	} {
+		out := runToolSpoolHook(t, payload(tc.fields))
+		var reply map[string]string
+		if err := json.Unmarshal([]byte(out), &reply); err != nil || len(reply) != 1 {
+			t.Fatalf("%s: hook answered %.300q, %v", name, out, err)
+		}
+		text := reply["overwriteResult"]
+		if len(text) > 3600 || strings.Contains(text, token) || !strings.Contains(text, tc.status) || !strings.HasSuffix(text, "THE END") {
+			t.Errorf("%s: overwriteResult = %.300q", name, text)
+		}
+	}
+	// A short result, and a CLI that sends no result, are left alone.
+	for _, fields := range []map[string]any{{"result": "short"}, {}} {
+		if out := runToolSpoolHook(t, payload(fields)); strings.TrimSpace(out) != "{}" {
+			t.Errorf("hook answered %q for %v", out, fields)
+		}
+	}
+	t.Setenv(tooloutput.DirEnv, "")
+	if out := runToolSpoolHook(t, payload(map[string]any{"result": long})); out != "" {
+		t.Errorf("hook answered %q outside a task", out)
+	}
+}
