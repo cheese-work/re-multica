@@ -27,6 +27,13 @@ var (
 	commandPrefixes = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
 )
 
+// WaitInstead tells a run how to wait without holding its slot. A checks wakeup
+// can miss the result on a head that already had a red check when the rule was
+// created, so it always carries a timeout that wakes the agent.
+const WaitInstead = "register a wakeup and end the turn. For PR checks, including ones started by hand on the PR head: " +
+	"`multica issue wakeup create <issue> --until-pr checks --expires-in 1h --on-timeout wake`. " +
+	"For anything but PR checks: `--until-pr merged|conflicts`, `--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`)"
+
 // CheckCommand returns why a shell command must not run in a task, or "" to
 // allow it. It refuses `gh run watch`, `gh pr checks --watch`, `watch`, a
 // sleep of SleepLimitSeconds or more, a while, until or for loop that sleeps
@@ -49,8 +56,7 @@ func refusal(wait string) string {
 		return ""
 	}
 	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, for example `gh pr checks <pr>` without --watch. "+
-		"If the work is not finished, register an event-driven wakeup and end the turn: `multica issue wakeup create <issue> --until-pr checks|merged|conflicts`, "+
-		"`--until-children-done` or `--kind at --after 30m` (in a chat, `multica chat wakeup create`). The wakeup starts a new run when the event happens.", wait)
+		"If the work is not finished, %s. The wakeup starts a new run when the event happens.", wait, WaitInstead)
 }
 
 // findWait names the first wait in command inside `timeout` seconds.
