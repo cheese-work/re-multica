@@ -1176,6 +1176,16 @@
     "apply_failed_toast": "Falha ao atualizar as variáveis de ambiente"
   },
   "runtime_order": {
+    "where": {
+      "title": "Onde ele roda",
+      "caption": "Usa a primeira máquina que estiver pronta",
+      "runs_here": "Roda aqui",
+      "next_backup": "Próxima reserva",
+      "use_as_backup": "Usar como reserva",
+      "added": "{{name}} agora é uma reserva",
+      "no_backup": "Ainda não há reserva. Se {{name}} estiver desligada, novas execuções esperam.",
+      "manage": "Outras máquinas"
+    },
     "list_title": "Runtimes, o melhor primeiro",
     "help_label": "Como funciona a ordem dos runtimes",
     "help_what": "O agente roda no primeiro runtime da lista que pode receber trabalho. Se ele ficar offline ou for pausado, o agente passa para o próximo e usa as configurações salvas para ele.",

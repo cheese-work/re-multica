@@ -19,7 +19,9 @@ import {
 } from "@dnd-kit/sortable";
 import { toast } from "sonner";
 import {
+  newRuntimeOrderEntry,
   runtimeOrderOptions,
+  startedRuntimeOrder,
   useSaveRuntimeOrder,
   type RuntimeOrderEntry,
 } from "@multica/core/agents/runtime-order";
@@ -41,17 +43,6 @@ import { RuntimeOrderSwitch } from "./runtime-order-switch";
 
 /** The server refuses longer lists. */
 const MAX_ENTRIES = 10;
-
-const newEntry = (runtimeId: string, settings: Partial<RuntimeOrderEntry> = {}): RuntimeOrderEntry => ({
-  runtime_id: runtimeId,
-  model: "",
-  thinking_level: "",
-  service_tier: "",
-  custom_args: [],
-  blocked: "",
-  since: "",
-  ...settings,
-});
 
 /**
  * The runtimes an agent may use, best first. Edits stay local until saved, so a
@@ -107,16 +98,8 @@ export function RuntimeOrderTab({
   const missingCurrent = entries.length > 0 && !listed.has(agent.runtime_id);
 
   const add = (runtimeId: string) => {
-    // The list has to contain the runtime in use, so the first choice adds it.
-    const start = entries.length > 0 || runtimeId === agent.runtime_id ? entries : [
-      newEntry(agent.runtime_id, {
-        model: agent.model ?? "",
-        thinking_level: agent.thinking_level ?? "",
-        service_tier: agent.service_tier ?? "",
-        custom_args: agent.custom_args ?? [],
-      }),
-    ];
-    setDraft([...start, newEntry(runtimeId)]);
+    const start = runtimeId === agent.runtime_id ? entries : startedRuntimeOrder(agent, entries);
+    setDraft([...start, newRuntimeOrderEntry(runtimeId)]);
   };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;

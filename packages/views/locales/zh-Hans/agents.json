@@ -1135,6 +1135,16 @@
     "apply_failed_toast": "更新环境变量失败"
   },
   "runtime_order": {
+    "where": {
+      "title": "运行位置",
+      "caption": "使用第一台就绪的机器",
+      "runs_here": "在此运行",
+      "next_backup": "下一台备用",
+      "use_as_backup": "设为备用",
+      "added": "{{name}} 已设为备用",
+      "no_backup": "还没有备用机器。如果 {{name}} 关机，新运行会等待。",
+      "manage": "其他机器"
+    },
     "list_title": "运行时，优先的在前",
     "help_label": "运行时顺序如何工作",
     "help_what": "智能体使用列表中第一个能接收工作的运行时。如果它离线或被暂停，智能体会移到下一个，并使用为它保存的设置。",

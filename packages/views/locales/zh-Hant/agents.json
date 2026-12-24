@@ -1135,6 +1135,16 @@
     "apply_failed_toast": "更新環境變數失敗"
   },
   "runtime_order": {
+    "where": {
+      "title": "執行位置",
+      "caption": "使用第一臺就緒的機器",
+      "runs_here": "在此執行",
+      "next_backup": "下一臺備用",
+      "use_as_backup": "設為備用",
+      "added": "{{name}} 已設為備用",
+      "no_backup": "還沒有備用機器。如果 {{name}} 關機，新執行會等待。",
+      "manage": "其他機器"
+    },
     "list_title": "執行時，優先的在前",
     "help_label": "執行時順序如何運作",
     "help_what": "代理使用清單中第一個能接收工作的執行時。如果它離線或被暫停，代理會移到下一個，並使用為它儲存的設定。",
