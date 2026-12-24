@@ -9,7 +9,7 @@ O Multica expõe um **servidor MCP Streamable HTTP** público para que ferrament
 
 ## URL do endpoint
 
-Abra **Configurações → Multica MCP** no seu workspace para copiar a URL vinculada ao workspace:
+Abra **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** no seu workspace para copiar a URL vinculada ao workspace:
 
 ```text
 https://api.multica.ai/w/<workspace-slug>/mcp
@@ -58,7 +58,7 @@ url = "https://api.multica.ai/w/<workspace-slug>/mcp"
 
 ### Cursor e Claude.ai
 
-- **Cursor**: clique em **Adicionar ao Cursor** em **Configurações → Multica MCP** ou cole o JSON genérico em `mcp.json`.
+- **Cursor**: clique em **Adicionar ao Cursor** em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** ou cole o JSON genérico em `mcp.json`.
 - **Claude.ai**: abra **Settings → Connectors → Add custom connector** e cole a URL do endpoint.
 
 ### CLI local (stdio)
@@ -73,7 +73,7 @@ Um slug restringe a conexão a um único espaço de trabalho. Um UUID apenas def
 
 ## Alternativa com token estático (headless ou scripts)
 
-Para CI, scripts ou clientes sem suporte a OAuth via navegador, expanda a opção de token estático em **Configurações → Multica MCP**. O Multica emite um token `mul_` restrito ao workspace atual com escopo `mcp:read` (somente leitura) ou `mcp:read` + `mcp:write` (leitura e escrita). Esse token não acessa a API REST geral nem outros workspaces.
+Para CI, scripts ou clientes sem suporte a OAuth via navegador, expanda a opção de token estático em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)**. O Multica emite um token `mul_` restrito ao workspace atual com escopo `mcp:read` (somente leitura) ou `mcp:read` + `mcp:write` (leitura e escrita). Esse token não acessa a API REST geral nem outros workspaces.
 
 ```json
 {
@@ -89,16 +89,18 @@ Para CI, scripts ou clientes sem suporte a OAuth via navegador, expanda a opçã
 ```
 
 <Callout type="warning">
-Tokens MCP estáticos são exibidos apenas uma vez. Nunca os envie para repositórios nem os registre em logs. Revogue imediatamente qualquer token comprometido em **Configurações → Multica MCP**.
+Tokens MCP estáticos são exibidos apenas uma vez. Nunca os envie para repositórios nem os registre em logs. Revogue imediatamente qualquer token comprometido em **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)**.
 </Callout>
 
 ## Ferramentas e MCP Resources somente leitura
 
-### 14 ferramentas selecionadas
+### 15 ferramentas selecionadas
 
-Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`.
+Ferramentas de leitura (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`, `list_runs`.
 
 `list_members` encontra membros visíveis por nome ou e-mail (`query`) e retorna `current_user_id`. Use o `user_id` de um membro como `assignee_id` com `assignee_type: member` ao criar ou atualizar uma tarefa, ou ao filtrar tarefas. O ID do registro de associação não é o ID do responsável.
+
+`list_runs` lista as execuções de agentes de uma tarefa (`issue`) ou de um agente (`agent_id`), da mais recente para a mais antiga: status, horários de início e fim, motivo da falha e tokens de entrada, saída, leitura de cache e gravação de cache por provedor e modelo. A ferramenta não retorna prompts, mensagens nem textos de erro. Passe `next_cursor` em `cursor` para ler execuções mais antigas; uma página traz 20 execuções por padrão e no máximo 50.
 
 Enquanto `list_docs` retornar `next_offset`, passe esse valor em `offset` na chamada seguinte e mantenha o mesmo `scope`. Aqui o deslocamento conta documentos. Cada página repete a lista de pastas. Adicionar ou remover documentos entre chamadas pode omitir ou repetir itens.
 
@@ -130,8 +132,8 @@ Clientes com suporte a menções `@` ou listagem de recursos podem ler entidades
 
 ## Clientes conectados e logs
 
-- **Clientes conectados**: **Configurações → Multica MCP → Conexões** lista concessões OAuth 2.1 e tokens estáticos em um único lugar. Clicar em **Desconectar** revoga imediatamente a concessão e todos os tokens associados.
-- **Logs**: **Configurações → Multica MCP → Logs** registra chamadas de ferramentas e leituras de recursos MCP externos dos últimos 30 dias. Cada membro pode inspecionar suas próprias chamadas e filtrar por **Todos**, **Escritas** ou **Falhas** (incluindo chamadas negadas e com erro) e por cliente; **Owners** e **Admins** também podem alternar entre os escopos **Meus** e **Workspace**. Clique em qualquer linha para ver metadados de diagnóstico e resumos curtos (como títulos ou trechos de comentários); payloads completos de requisição/resposta e credenciais nunca são armazenados. Comentários publicados via `add_comment` também exibem o selo `via MCP` (ou `via MCP · <client>`) na linha do tempo da tarefa, com link direto para a entrada do log para o autor não convidado.
+- **Clientes conectados**: **Configurações → Acesso de desenvolvedor → Clientes externos (MCP)** lista concessões OAuth 2.1 e tokens estáticos em um único lugar. Clicar em **Desconectar** revoga imediatamente a concessão e todos os tokens associados.
+- **Logs**: **Configurações → Acesso de desenvolvedor → Logs** registra chamadas de ferramentas e leituras de recursos MCP externos dos últimos 30 dias. Cada membro pode inspecionar suas próprias chamadas e filtrar por **Todos**, **Escritas** ou **Falhas** (incluindo chamadas negadas e com erro) e por cliente; **Owners** e **Admins** também podem alternar entre os escopos **Meus** e **Workspace**. Clique em qualquer linha para ver metadados de diagnóstico e resumos curtos (como títulos ou trechos de comentários); payloads completos de requisição/resposta e credenciais nunca são armazenados. Comentários publicados via `add_comment` também exibem o selo `via MCP` (ou `via MCP · <client>`) na linha do tempo da tarefa, com link direto para a entrada do log para o autor não convidado.
 
 ## Próximos passos
 

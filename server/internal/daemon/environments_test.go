@@ -395,10 +395,13 @@ func TestEnvironmentBridgePortsAreOwnedRunningLoopbackURLs(t *testing.T) {
 		{Key: "config:remote", URL: "http://staging.example.com:8080", State: localenv.StateRunning},
 		{Key: "config:noport", URL: "http://localhost", State: localenv.StateRunning},
 		{Key: "detected:gone", URL: "http://localhost:3000", State: localenv.StateRunning},
+		// A detected database has a port but no URL.
+		{Key: "detected:db", Port: 55329, State: localenv.StateRunning},
 	}
 	owned := map[localenv.Owned]bool{
 		{Key: "config:web", Port: 41000}: true, {Key: "config:api", Port: 41030}: true, {Key: "detected:a", Port: 5173}: true,
 		{Key: "config:starting", Port: 41010}: true, {Key: "config:stopped", Port: 41020}: true, {Key: "config:remote", Port: 8080}: true,
+		{Key: "detected:db", Port: 55329}: true,
 	}
 	got := bridgePorts(envs, owned)
 	if fmt.Sprint(got) != "[41000 5173]" {

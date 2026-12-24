@@ -220,7 +220,7 @@ func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	rows, err := h.Queries.ListWorkspaceWaitingSummaryRows(r.Context(), db.ListWorkspaceWaitingSummaryRowsParams{
+	rows, err := service.ListWorkspaceWaitingSummaries(r.Context(), h.TxStarter, db.ListWorkspaceSelfWaitingSummaryRowsParams{
 		WorkspaceID:      parseUUID(workspaceID),
 		AgentIds:         ids,
 		HiddenProjectIds: hidden.Param(),
@@ -230,7 +230,7 @@ func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.R
 		return
 	}
 	type waitingRow struct {
-		db.ListWorkspaceWaitingSummaryRowsRow
+		db.ListWorkspaceSelfWaitingSummaryRowsRow
 		Condition json.RawMessage `json:"condition"`
 	}
 	out := make([]waitingRow, 0, len(rows))
@@ -242,7 +242,7 @@ func (h *Handler) ListWorkspaceWaitingSummaries(w http.ResponseWriter, r *http.R
 		if len(row.Condition) > 0 {
 			cond = json.RawMessage(row.Condition)
 		}
-		out = append(out, waitingRow{ListWorkspaceWaitingSummaryRowsRow: row, Condition: cond})
+		out = append(out, waitingRow{ListWorkspaceSelfWaitingSummaryRowsRow: row, Condition: cond})
 	}
 	writeJSON(w, 200, out)
 }
@@ -448,8 +448,12 @@ func (h *Handler) TriggerIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var requestingAgent pgtype.UUID
+	if actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID)); actorType == "agent" {
+		requestingAgent = parseUUID(actorID)
+	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
-	if err := svc.Trigger(r.Context(), issue.ID, id, member); err != nil {
+	if err := svc.Trigger(r.Context(), issue.ID, id, member, requestingAgent); err != nil {
 		wakeupError(w, err)
 		return
 	}

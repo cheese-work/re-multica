@@ -48,7 +48,7 @@ func (d *Daemon) restartInstance() *protocol.RestartInstance {
 	if d.bootID == "" {
 		return nil
 	}
-	return &protocol.RestartInstance{ID: d.bootID, Profile: d.cfg.Profile, PID: os.Getpid(), ActiveTasks: d.activeTasks.Load()}
+	return &protocol.RestartInstance{ID: d.bootID, Profile: d.cfg.Profile, PID: os.Getpid(), ActiveTasks: d.activeTasks.Load(), MaxTasks: d.slotLimiter().currentLimit()}
 }
 
 func (d *Daemon) RestartHandoff() *RestartHandoff {
