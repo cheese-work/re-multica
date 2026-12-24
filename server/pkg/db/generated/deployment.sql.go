@@ -14,6 +14,7 @@ import (
 const listDeployedDeliveryWaits = `-- name: ListDeployedDeliveryWaits :many
 SELECT i.id, i.workspace_id FROM issue i
 WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery_wait":"live"}')
+  AND ($1::uuid IS NULL OR i.id = $1::uuid)
   AND EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id)
   AND NOT EXISTS (
     SELECT 1 FROM issue_pull_request ipr
@@ -36,9 +37,9 @@ type ListDeployedDeliveryWaitsRow struct {
 }
 
 // Issues with a held merge (RC-308) whose linked pull requests are all merged
-// and in their repository's latest live deployment.
-func (q *Queries) ListDeployedDeliveryWaits(ctx context.Context) ([]ListDeployedDeliveryWaitsRow, error) {
-	rows, err := q.db.Query(ctx, listDeployedDeliveryWaits)
+// and in their repository's latest live deployment. issue_id narrows to one.
+func (q *Queries) ListDeployedDeliveryWaits(ctx context.Context, issueID pgtype.UUID) ([]ListDeployedDeliveryWaitsRow, error) {
+	rows, err := q.db.Query(ctx, listDeployedDeliveryWaits, issueID)
 	if err != nil {
 		return nil, err
 	}

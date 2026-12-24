@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -338,4 +339,126 @@ func TestDeliveryClassWebhookDroppedWhileClassifyingMovesEveryIssue(t *testing.T
 	for _, issue := range issues {
 		d.expect(issue, "in_review", 1)
 	}
+}
+
+// A release classifies through GitHub before it acts, so anything it decides on
+// can change meanwhile. It acts only on what still holds, else the hold stays.
+func TestDeliveryClassReleaseRechecksAfterClassifying(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		during func(d deliveryClassTest, issue, ci string)
+		status string
+		held   string
+	}{
+		{"nothing changes", func(deliveryClassTest, string, string) {}, "done", ""},
+		{"an undeployed live pull request is merged", func(d deliveryClassTest, issue, _ string) {
+			mergedPRForDeployTest(d.t, issue, 1, d.repo("web", "live"), 2)
+		}, "in_review", "pipeline"},
+		{"an earlier commit is deployed again", func(d deliveryClassTest, _, ci string) {
+			if err := testHandler.saveDeployment(d.t.Context(), parseUUID(testWorkspaceID), "acme", ci, "live", "old", time.Now(), time.Now().UnixNano()); err != nil {
+				d.t.Fatal(err)
+			}
+		}, "in_review", "pipeline"},
+		{"the gate is turned off", func(d deliveryClassTest, _, _ string) {
+			setDeliveryGateForTest(d.t, false)
+		}, "in_review", ""},
+		{"the issue's switch is turned off", func(d deliveryClassTest, issue, _ string) {
+			dbfx.Cleanup(d.t, "DELETE FROM issue_pr_automation WHERE issue_id=$1", issue)
+			if err := testHandler.Queries.SetIssuePRAutoCompleteDisabled(d.t.Context(), db.SetIssuePRAutoCompleteDisabledParams{
+				IssueID: parseUUID(issue), WorkspaceID: parseUUID(testWorkspaceID), AutoCompleteDisabled: true,
+			}); err != nil {
+				d.t.Fatal(err)
+			}
+		}, "in_review", ""},
+		{"the issue is moved", func(d deliveryClassTest, issue, _ string) {
+			dbfx.Exec(d.t, "UPDATE issue SET status='in_progress' WHERE id=$1", issue)
+		}, "in_progress", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDeliveryClassTest(t)
+			ci := d.repo("ci", "pipeline")
+			issue := d.merge(ci)
+			d.ancestry.onClassify = func() {
+				d.ancestry.onClassify = nil
+				tc.during(d, issue, ci)
+			}
+			d.deploy(ci, "new")
+			d.expect(issue, tc.status, 0)
+			d.held(issue, tc.held)
+		})
+	}
+}
+
+// A link being written when the release starts is part of what it decides on:
+// the release waits for it instead of finishing the issue around it.
+func TestDeliveryClassReleaseWaitsForALinkInFlight(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	ci := d.repo("ci", "pipeline")
+	issue := d.merge(ci)
+	other := d.issue()
+	late := mergedPRForDeployTest(t, other, 1, d.repo("web", "live"), 2)
+	if err := testHandler.saveDeployment(t.Context(), parseUUID(testWorkspaceID), "acme", ci, "live", "new", time.Now(), time.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	var backend int32
+	if err := tx.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&backend); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testHandler.Queries.WithTx(tx).LinkIssueToPullRequest(t.Context(), db.LinkIssueToPullRequestParams{IssueID: parseUUID(issue), PullRequestID: late}); err != nil {
+		t.Fatal(err)
+	}
+
+	swept := make(chan error, 1)
+	go func() { swept <- testHandler.checkDeployments(context.Background()) }()
+	waiting := func() (blocked bool) {
+		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))", backend).Scan(&blocked)
+		return blocked
+	}
+	for !waiting() {
+		select {
+		case err := <-swept:
+			t.Fatalf("release did not wait for the link: err = %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-swept; err != nil {
+		t.Fatal(err)
+	}
+	d.expect(issue, "in_review", 0)
+	d.held(issue, "pipeline")
+}
+
+// The claim and the move are one write: when it fails the merge stays held.
+func TestDeliveryClassReleaseKeepsTheHoldWhenTheMoveFails(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	ci := d.repo("ci", "pipeline")
+	issue := d.merge(ci)
+	drop := func() {
+		dbfx.Exec(t, "DROP TRIGGER IF EXISTS delivery_release_fail ON issue")
+		dbfx.Exec(t, "DROP FUNCTION IF EXISTS delivery_release_fail()")
+	}
+	t.Cleanup(drop)
+	dbfx.Exec(t, `CREATE FUNCTION delivery_release_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`)
+	dbfx.Exec(t, fmt.Sprintf(`CREATE TRIGGER delivery_release_fail BEFORE UPDATE ON issue FOR EACH ROW
+		WHEN (NEW.id = '%s' AND NEW.status = 'done') EXECUTE FUNCTION delivery_release_fail()`, uuidToString(parseUUID(issue))))
+
+	d.deploy(ci, "new")
+	d.expect(issue, "in_review", 0)
+	d.held(issue, "pipeline")
+
+	drop()
+	if err := testHandler.checkDeployments(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d.expect(issue, "done", 0)
+	d.held(issue, "")
 }

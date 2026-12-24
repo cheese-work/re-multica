@@ -304,12 +304,13 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 			wait = class
 		}
 	}
-	h.moveIssueFromPullRequests(ctx, ws, issue, d, wait)
+	h.moveIssueFromPullRequests(ctx, nil, ws, issue, d, wait)
 }
 
 // moveIssueFromPullRequests moves an issue whose pull requests are all merged
 // to d.Target. A wait marks the merge as held until deployed: no run starts now.
-func (h *Handler) moveIssueFromPullRequests(ctx context.Context, ws db.Workspace, issue db.Issue, d prAutoCompleteDecision, wait string) {
+// The write commits tx, or its own transaction when tx is nil.
+func (h *Handler) moveIssueFromPullRequests(ctx context.Context, tx pgx.Tx, ws db.Workspace, issue db.Issue, d prAutoCompleteDecision, wait string) {
 	issueID, workspaceID := issue.ID, issue.WorkspaceID
 	var err error
 	// With the workspace's delivery gate on, the merge enters the target step
@@ -332,12 +333,13 @@ func (h *Handler) moveIssueFromPullRequests(ctx context.Context, ws db.Workspace
 	}
 
 	// A request that led here carries its actor; a webhook has none.
-	tx, err := h.beginWakeupWrite(ctx)
-	if err != nil {
-		slog.Warn("pr auto-complete: begin failed", "err", err)
-		return
+	if tx == nil {
+		if tx, err = h.beginWakeupWrite(ctx); err != nil {
+			slog.Warn("pr auto-complete: begin failed", "err", err)
+			return
+		}
+		defer tx.Rollback(ctx)
 	}
-	defer tx.Rollback(ctx)
 	qtx := h.Queries.WithTx(tx)
 	updated, err := qtx.MoveIssueFromPullRequests(ctx, db.MoveIssueFromPullRequestsParams{
 		ID:             issue.ID,

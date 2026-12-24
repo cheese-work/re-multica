@@ -66,7 +66,7 @@ func (h *Handler) stepHandlerAssigned(ctx context.Context, issue db.Issue) bool 
 
 // releaseDeliveries finishes the held merges that are now deployed.
 func (h *Handler) releaseDeliveries(ctx context.Context) error {
-	waits, err := h.Queries.ListDeployedDeliveryWaits(ctx)
+	waits, err := h.Queries.ListDeployedDeliveryWaits(ctx, pgtype.UUID{})
 	for _, w := range waits {
 		h.releaseDelivery(ctx, w.WorkspaceID, w.ID)
 	}
@@ -75,17 +75,9 @@ func (h *Handler) releaseDeliveries(ctx context.Context) error {
 
 func (h *Handler) releaseDelivery(ctx context.Context, workspaceID, issueID pgtype.UUID) {
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspaceID})
-	var ws db.Workspace
 	var prs []db.ListIssueLinkedPullRequestStatesRow
-	var disabled bool
-	if err == nil {
-		ws, err = h.Queries.GetWorkspace(ctx, workspaceID)
-	}
 	if err == nil {
 		prs, err = h.Queries.ListIssueLinkedPullRequestStates(ctx, issueID)
-	}
-	if err == nil {
-		disabled, err = h.Queries.GetIssuePRAutoCompleteDisabled(ctx, issueID)
 	}
 	if err != nil {
 		slog.Warn("delivery: load held merge failed", "err", err, "issue_id", uuidToString(issueID))
@@ -99,26 +91,67 @@ func (h *Handler) releaseDelivery(ctx context.Context, workspaceID, issueID pgty
 		class := h.deliveryClass(ctx, workspaceID, prs)
 		done = class == ghsnapshot.DeliveryNone || class == ghsnapshot.DeliveryPipeline
 	}
-	// Removing the key claims the release, so it happens once.
-	claimed, err := h.Queries.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{ID: issueID, WorkspaceID: workspaceID, Key: deliveryWaitKey})
+	if err := h.claimDelivery(ctx, workspaceID, issueID, prs, done); err != nil {
+		slog.Warn("delivery: release failed", "err", err, "issue_id", uuidToString(issueID))
+	}
+}
+
+// claimDelivery removes the hold and acts on it under the issue's row lock.
+// Classification calls GitHub, so pull requests, deployments, the switches and
+// the issue may all have changed: what authorizes the release is read here.
+func (h *Handler) claimDelivery(ctx context.Context, workspaceID, issueID pgtype.UUID, classified []db.ListIssueLinkedPullRequestStatesRow, done bool) error {
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			slog.Warn("delivery: release failed", "err", err, "issue_id", uuidToString(issueID))
-		}
-		return
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	// The lock holds off new pull request links until the release is written.
+	issue, err := q.LockIssueByIDForUpdate(ctx, issueID)
+	if err != nil {
+		return err
+	}
+	ready, err := q.ListDeployedDeliveryWaits(ctx, issueID)
+	if err != nil {
+		return err
+	}
+	prs, err := q.ListIssueLinkedPullRequestStates(ctx, issueID)
+	// Not what was classified, or no longer deployed: the next sweep starts over.
+	if err != nil || len(ready) == 0 || !samePullRequests(classified, prs) {
+		return err
+	}
+	// Removing the key claims the release, so it happens once.
+	claimed, err := q.DeleteIssueMetadataKey(ctx, db.DeleteIssueMetadataKeyParams{ID: issueID, WorkspaceID: workspaceID, Key: deliveryWaitKey})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 	issue.Metadata, issue.Revision = claimed.Metadata, claimed.Revision
+	ws, err := q.GetWorkspace(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	disabled, err := q.GetIssuePRAutoCompleteDisabled(ctx, issueID)
+	if err != nil {
+		return err
+	}
 	// Someone moved the issue or turned the automation off since the merge:
 	// their choice wins.
-	if !deliveryGateOn(ws) || disabled || issue.Status != prMergeStatusSetting(ws) {
-		return
+	stays := !deliveryGateOn(ws) || disabled || issue.Status != prMergeStatusSetting(ws)
+	if !stays && done {
+		// Commits the claim with the move; a failed write rolls back both.
+		h.moveIssueFromPullRequests(ctx, tx, ws, issue, prAutoCompleteDecision{Target: issuestatus.Done, PRs: prs}, "")
+		// A move refused before writing leaves the claim to commit here, so a
+		// refusal is not retried on every sweep.
+		if err := tx.Commit(ctx); !errors.Is(err, pgx.ErrTxClosed) {
+			return err
+		}
+		return nil
 	}
-	if done {
-		h.moveIssueFromPullRequests(ctx, ws, issue, prAutoCompleteDecision{Target: issuestatus.Done, PRs: prs}, "")
-		return
-	}
-	if !h.stepHandlerAssigned(ctx, issue) {
-		return
+	if err := tx.Commit(ctx); err != nil || stays || !h.stepHandlerAssigned(ctx, issue) {
+		return err
 	}
 	trigger, willRun := h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
 		Issue: issue, PrevStatus: issue.Status, AssigneeChanged: true, EnteredHandoffStep: true,
@@ -127,4 +160,5 @@ func (h *Handler) releaseDelivery(ctx context.Context, workspaceID, issueID pgty
 	if willRun {
 		h.dispatchIssueRun(ctx, issue, trigger, "system", "", "")
 	}
+	return nil
 }
