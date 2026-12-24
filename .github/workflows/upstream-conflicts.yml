@@ -30,7 +30,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --no-tags --filter=blob:none https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+          # No blob filter here: with two partial remotes, git asks each one for
+          # blobs only the other has, and the merge fails with "not our ref".
+          git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
           # A branch opened before the check landed does not carry the script yet.
           [ -f scripts/check-upstream-conflicts.mjs ] || git checkout origin/main -- scripts/check-upstream-conflicts.mjs
           node scripts/check-upstream-conflicts.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
