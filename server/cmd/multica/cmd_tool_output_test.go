@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,7 +70,7 @@ func TestToolSpoolHookReplacesLongOutput(t *testing.T) {
 	if got.Interrupted == nil || got.IsImage == nil {
 		t.Fatalf("the Bash output shape was not kept: %s", out)
 	}
-	if strings.Contains(out, token) || len(got.Stdout) > 3600 || !strings.Contains(got.Stdout, "Status: success") {
+	if strings.Contains(out, token) || len(got.Stdout) > 3600 || !strings.Contains(got.Stdout, "Status: exit code unknown") {
 		t.Fatalf("stdout = %q", got.Stdout)
 	}
 
@@ -116,5 +117,65 @@ func TestToolSpoolHookReadsPersistedBashOutput(t *testing.T) {
 	out := runToolSpoolHook(t, string(stdin))
 	if !strings.Contains(out, "the real end") || strings.Contains(out, "persistedOutput") || len(out) > 4000 {
 		t.Fatalf("hook answered %d bytes: %.200q", len(out), out)
+	}
+}
+
+// A log above the save limit keeps its real end, says what is missing, and is
+// never cut inside a secret.
+func TestToolSpoolHookReportsTruncatedSavedOutput(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tool-output")
+	t.Setenv(tooloutput.DirEnv, dir)
+	const limit, guard = 256 << 10, 16 << 10
+	previous := maxSavedOutputBytes
+	maxSavedOutputBytes = limit
+	t.Cleanup(func() { maxSavedOutputBytes = previous })
+
+	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Repeat("MIIEkeybody0123456789abcdef\n", 60) + "-----END RSA PRIVATE KEY-----\n"
+	full := []byte(strings.Repeat("0123456789abcde\n", 3*limit/16))
+	// One key lies across each planned cut.
+	copy(full[limit/2-guard-len(key)/2:], key)
+	copy(full[len(full)-limit/2+guard-len(key)/2:], key)
+	full = append(full, "the real end"...)
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	if err := os.WriteFile(saved, full, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := json.Marshal(map[string]any{"tool_name": "Bash", "tool_response": map[string]any{
+		"stdout": "head", "stderr": "", "persistedOutputPath": saved, "persistedOutputSize": len(full),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runToolSpoolHook(t, string(stdin))
+	if !strings.Contains(out, "the real end") || !strings.Contains(out, fmt.Sprintf("of %d bytes were not saved", len(full))) {
+		t.Fatalf("hook answered %.400q", out)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("spool files = %v, %v", files, err)
+	}
+	text, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(text) > limit || len(text) < limit*3/4 || strings.Contains(string(text), "keybody") || !strings.Contains(string(text), "bytes omitted") {
+		t.Fatalf("spooled %d bytes, key leaked %v", len(text), strings.Contains(string(text), "keybody"))
+	}
+}
+
+func TestToolSpoolHookReportsExitStatus(t *testing.T) {
+	t.Setenv(tooloutput.DirEnv, filepath.Join(t.TempDir(), "tool-output"))
+	long := strings.Repeat("x", 20000)
+	for name, tc := range map[string]struct{ stdin, want string }{
+		"numeric code":    {`{"tool_name":"Bash","tool_response":{"stdout":"` + long + `","exitCode":1}}`, "Status: exit code 1."},
+		"no code":         {`{"tool_name":"Bash","tool_response":{"stdout":"` + long + `"}}`, "Status: exit code unknown."},
+		"interrupted":     {`{"tool_name":"Bash","tool_response":{"stdout":"` + long + `","interrupted":true}}`, "Status: interrupted."},
+		"background task": {`{"tool_name":"TaskOutput","tool_response":{"task":{"status":"failed","output":"` + long + `","exitCode":2}}}`, "Status: exit code 2."},
+		"running task":    {`{"tool_name":"TaskOutput","tool_response":{"task":{"status":"running","output":"` + long + `","exitCode":null}}}`, "Status: exit code unknown."},
+		"other tool":      {`{"tool_name":"WebFetch","tool_response":{"result":"` + long + `","code":200}}`, "Status: success."},
+	} {
+		if out := runToolSpoolHook(t, tc.stdin); !strings.Contains(out, tc.want) {
+			t.Errorf("%s: %.200q lacks %q", name, out, tc.want)
+		}
 	}
 }
