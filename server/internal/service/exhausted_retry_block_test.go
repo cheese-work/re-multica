@@ -1,14 +1,18 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/events"
 	dbfx "github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 // failWorkerTask fails one worker task on an in_progress issue through the
@@ -140,6 +144,54 @@ func TestSweepWithTwoFailuresOnOneIssueIgnoresTheirOrder(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The status and its explanation commit together: when the comment cannot be
+// written, the issue is not left blocked without a reason.
+func TestBlockedStatusRollsBackWithoutItsExplanation(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	fx := dbfx.New(f.pool, f.workspaceID, f.userID)
+	fx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.workerIssue)
+	fx.Exec(t, `CREATE FUNCTION reject_blocked_note_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected comment failure'; END $$`)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS reject_blocked_note_test ON comment; DROP FUNCTION IF EXISTS reject_blocked_note_test()`)
+	})
+	fx.Exec(t, `CREATE TRIGGER reject_blocked_note_test BEFORE INSERT ON comment FOR EACH ROW WHEN (NEW.issue_id = '`+f.workerIssue+`') EXECUTE FUNCTION reject_blocked_note_test()`)
+	task := failedTimeoutTask(t, f, svc)
+	published := 0
+	svc.Bus.SubscribeAll(func(events.Event) { published++ })
+
+	svc.blockIssueAfterExhaustedRetries(t.Context(), task)
+	if status, _ := workerIssueState(t, f); status != "in_progress" {
+		t.Fatalf("status = %q, want in_progress", status)
+	}
+	if published != 0 {
+		t.Fatalf("published %d events for a rolled back change", published)
+	}
+}
+
+// Deleting the comment that started the run must not stop the issue from
+// being blocked: the explanation then starts its own thread.
+func TestBlockedExplanationSurvivesDeletedTriggerComment(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	dbfx.New(f.pool, f.workspaceID, f.userID).Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.workerIssue)
+	task := failedTimeoutTask(t, f, svc)
+	task.TriggerCommentID = dbid.NewV7()
+
+	svc.blockIssueAfterExhaustedRetries(t.Context(), task)
+	if status, notes := workerIssueState(t, f); status != "blocked" || !strings.Contains(notes, "`timeout`") {
+		t.Fatalf("status = %q, comments = %q; want blocked with its explanation", status, notes)
+	}
+}
+
+func failedTimeoutTask(t *testing.T, f *delegatedFailureFixture, svc *TaskService) db.AgentTaskQueue {
+	t.Helper()
+	task, err := svc.Queries.GetAgentTask(t.Context(), f.insertWorkerTask(t, "failed", "comment", 2, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task.FailureReason = pgtype.Text{String: "timeout", Valid: true}
+	return task
 }
 
 // A deliberate wait or an unfinished run still resumes the issue, so an

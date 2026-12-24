@@ -7590,8 +7590,15 @@ func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.
 		slog.Warn("block after exhausted retries: load issue failed", "issue_id", util.UUIDToString(t.IssueID), "error", err)
 		return
 	}
+	reason := t.FailureReason.String
+	note := fmt.Sprintf(
+		"Blocked: automatic retries are exhausted. Failure class `%s`, attempt %d of %d. Next action: check the runtime and model provider connection, then rerun the task.",
+		reason, t.Attempt, retryAttemptCeiling(reason, t.MaxAttempts),
+	)
 	var blocked db.Issue
 	var prevStatus string
+	var comment db.CreateCommentRow
+	var threadRoot *db.Comment
 	err = s.runInTx(ctx, func(q *db.Queries) error {
 		current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 		if err != nil {
@@ -7608,6 +7615,24 @@ func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.
 		blocked, err = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
 			SourceTaskID: t.ID, ID: current.ID, Status: issuestatus.Blocked, WorkspaceID: current.WorkspaceID,
 		})
+		if err != nil {
+			return err
+		}
+		// The explanation commits with the status. A reply to a deleted
+		// comment is refused, so it then starts its own thread.
+		parentID := t.TriggerCommentID
+		if parentID.Valid {
+			root, err := q.GetThreadRoot(ctx, db.GetThreadRootParams{CommentID: parentID, WorkspaceID: current.WorkspaceID})
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				parentID = pgtype.UUID{}
+			case err != nil:
+				return err
+			default:
+				threadRoot = &root
+			}
+		}
+		comment, err = insertAgentComment(ctx, q, blocked, t.AgentID, note, "system", parentID, t.ID)
 		return err
 	})
 	if err != nil {
@@ -7618,11 +7643,7 @@ func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.
 		return
 	}
 	s.broadcastIssueUpdated(ctx, blocked, prevStatus)
-	reason := t.FailureReason.String
-	s.createAgentComment(ctx, t.IssueID, t.AgentID, fmt.Sprintf(
-		"Blocked: automatic retries are exhausted. Failure class `%s`, attempt %d of %d. Next action: check the runtime and model provider connection, then rerun the task.",
-		reason, t.Attempt, retryAttemptCeiling(reason, t.MaxAttempts),
-	), "system", t.TriggerCommentID, t.ID)
+	s.publishAgentComment(ctx, blocked, comment, threadRoot)
 }
 
 const (
@@ -9298,9 +9319,17 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 			rootComment = &root
 		}
 	}
-	created, err := s.Queries.CreateComment(ctx, db.CreateCommentParams{
+	created, err := insertAgentComment(ctx, s.Queries, issue, agentID, content, commentType, parentID, sourceTaskID)
+	if err != nil {
+		return
+	}
+	s.publishAgentComment(ctx, issue, created, rootComment)
+}
+
+func insertAgentComment(ctx context.Context, q *db.Queries, issue db.Issue, agentID pgtype.UUID, content, commentType string, parentID, sourceTaskID pgtype.UUID) (db.CreateCommentRow, error) {
+	return q.CreateComment(ctx, db.CreateCommentParams{
 		ID:           dbid.NewV7(),
-		IssueID:      issueID,
+		IssueID:      issue.ID,
 		WorkspaceID:  issue.WorkspaceID,
 		AuthorType:   "agent",
 		AuthorID:     agentID,
@@ -9309,9 +9338,10 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		ParentID:     parentID,
 		SourceTaskID: sourceTaskID,
 	})
-	if err != nil {
-		return
-	}
+}
+
+// publishAgentComment runs the side effects of a committed agent comment.
+func (s *TaskService) publishAgentComment(ctx context.Context, issue db.Issue, created db.CreateCommentRow, rootComment *db.Comment) {
 	comment := created.Comment()
 	commentFields := commentEventFields(comment)
 	commentFields["revision"] = comment.Revision
@@ -9326,10 +9356,10 @@ func (s *TaskService) createAgentComment(ctx context.Context, issueID, agentID p
 		Type:        protocol.EventCommentCreated,
 		WorkspaceID: util.UUIDToString(issue.WorkspaceID),
 		ActorType:   "agent",
-		ActorID:     util.UUIDToString(agentID),
+		ActorID:     util.UUIDToString(comment.AuthorID),
 		Payload:     payload,
 	})
-	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(agentID), sourceTaskID)
+	s.AutoUnresolveThreadOnReply(ctx, rootComment, util.UUIDToString(issue.WorkspaceID), "agent", util.UUIDToString(comment.AuthorID), comment.SourceTaskID)
 }
 
 // AutoUnresolveThreadOnReply clears resolved_at on the thread root when a
