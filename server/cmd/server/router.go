@@ -2228,6 +2228,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// steered by the content it works on.
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
+					// Drains merges stranded before or despite the delivery gate (RC-308).
+					r.With(handler.RequireHumanActor).Post("/delivery/reconcile", h.ReconcileDelivery)
 					// Who belongs to the workspace, and with what role, is decided by a
 					// human: an agent run would otherwise manage members with its
 					// runtime owner's authority.
