@@ -89,13 +89,13 @@ Lorsqu'un agent active **Restreindre les détails des outils** (dans **Paramètr
 
 ## Échecs et relances automatiques
 
-Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum.
+Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 503 ou 529 donne droit à quatre tentatives au maximum.
 
 Les erreurs renvoyées par l'agent lui-même ne sont généralement pas relancées automatiquement. Identifiants expirés, quota épuisé, mauvaise configuration ou modèle incapable de traiter la requête : il faut d'abord corriger la cause, puis relancer manuellement.
 
 Le mode **Exécution seule** d'une automatisation ne relance pas automatiquement, pour éviter tout chevauchement avec la prochaine exécution planifiée. Le mode **Créer une tâche** produit des exécutions de tâche ordinaires, donc les défaillances d'infrastructure sont toujours relancées selon les règles ci-dessus. Les deux modes affichent leur résultat final dans l'historique des exécutions de l'automatisation.
 
-Lorsqu'une tâche n'a aucune autre exécution active et aucune nouvelle relance en attente, un échec fait repasser une tâche `in_progress` à `todo`.
+Lorsqu'une tâche n'a aucune autre exécution active et aucune nouvelle relance en attente, un échec fait repasser une tâche `in_progress` à `todo`. Exception : après une panne passagère sans relance automatique restante, la tâche passe à `blocked`, avec un commentaire indiquant la raison de l'échec et la prochaine étape. Une tâche qui attend encore un réveil, une réponse à une question ou la levée d'un blocage conserve son statut.
 
 ## Référence des motifs d'échec
 
@@ -127,8 +127,8 @@ Le préfixe `agent_error.` est omis dans ce tableau.
 | --- | --- | --- |
 | `provider_auth_or_access` | Échec d'authentification ou accès refusé par le fournisseur du modèle (401/403) | Reconnectez-vous dans cet outil de codage IA, ou vérifiez la clé API |
 | `provider_quota_limit` | Quota ou solde épuisé | Rechargez le compte ou changez de compte |
-| `provider_capacity_or_rate_limit` | Limite de débit atteinte ou capacité insuffisante | Réessayez plus tard |
-| `provider_server_error` | Erreur serveur du fournisseur du modèle (5xx) | Réessayez plus tard |
+| `provider_capacity_or_rate_limit` | Limite de débit atteinte ou capacité insuffisante | 429 et 529 sont relancés automatiquement après 30 s, 2 min et 5 min ; sinon, réessayez plus tard |
+| `provider_server_error` | Erreur serveur du fournisseur du modèle (5xx) | 503 est relancé automatiquement après 30 s, 2 min et 5 min ; sinon, réessayez plus tard |
 | `provider_network` | Échec réseau lors de la connexion au fournisseur du modèle | Relance automatique ; vérifiez le réseau de la machine d'exécution si le problème persiste |
 | `provider_content_filter` | Le filtre de contenu du fournisseur du modèle a bloqué la requête ou la réponse | Pas de relance automatique ; reformulez la requête ou vérifiez les paramètres de filtrage du fournisseur |
 | `model_not_found_or_unavailable` | Le modèle n'existe pas ou est actuellement indisponible | Choisissez un modèle disponible dans les paramètres de l'agent |
@@ -191,6 +191,7 @@ La relance automatique ne couvre que les défaillances transitoires ci-dessous, 
 | Codex bloqué sans sortie utile | 2 par défaut |
 | Échec du téléchargement du bundle de skills | 2 par défaut (le processus de l'agent n'a pas encore démarré à ce stade ; les bundles déjà téléchargés proviennent du cache local) |
 | Interruption réseau de l'outil | Jusqu'à 3 ; la dernière tentative démarre après un délai d'environ 5 secondes |
+| Rejet du fournisseur avec HTTP 429, 503 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
 
 Tous les autres motifs d'échec (authentification, quota, configuration, modèle, etc.) ne sont jamais relancés automatiquement ; corrigez d'abord la cause, puis relancez manuellement.
 

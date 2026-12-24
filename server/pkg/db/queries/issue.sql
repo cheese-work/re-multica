@@ -113,6 +113,14 @@ SELECT id FROM issue
 WHERE id = $1 AND workspace_id = $2
 FOR NO KEY UPDATE;
 
+-- name: LockIssueForQuestionStatus :one
+-- A question decides on the locked row whether it moves the issue to
+-- cheese_decision, and an answer whether it moves it back, so a status a
+-- person set in the meantime is read, not overwritten (RC-345).
+SELECT * FROM issue
+WHERE id = $1 AND workspace_id = $2
+FOR UPDATE;
+
 -- name: LockIssueForDescriptionUpdate :one
 -- Serialize field-baseline checks and combined attachment binding on the
 -- owner row. The handler merges channel media that landed after the editor's
@@ -693,7 +701,9 @@ DELETE FROM issue WHERE issue.id IN (SELECT target.id FROM target);
 -- name: ListOpenIssues :many
 -- See ListIssues for the semantics of involves_user_id (mirrors the 2-branch
 -- filter; member-direct assignment is intentionally excluded).
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
+-- description is always NULL: the list does not return it, so the large
+-- column is never read from storage.
+SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
        i.revision, i.duplicate_of_issue_id
@@ -970,3 +980,51 @@ WHERE i.workspace_id = @workspace_id
         AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
   )
 ORDER BY idle_since, i.number;
+
+-- name: ListIssueAncestors :many
+-- Walks upward from an issue along parent_issue_id to find the highest visible
+-- ancestor within the same workspace. Every step, the starting issue included,
+-- skips hidden projects, so a start the reader cannot see returns no rows.
+-- Stops at cycles or max_depth so callers can detect upward depth truncation.
+WITH RECURSIVE ancestors AS (
+    SELECT i.id, i.workspace_id, i.number, i.title, i.status, i.priority,
+           i.assignee_type, i.assignee_id, i.parent_issue_id, i.project_id,
+           i.stage, 0::integer AS depth, ARRAY[i.id]::uuid[] AS visited_ids
+    FROM issue i
+    WHERE i.id = sqlc.arg(issue_id)::uuid
+      AND i.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+
+    UNION ALL
+
+    SELECT p.id, p.workspace_id, p.number, p.title, p.status, p.priority,
+           p.assignee_type, p.assignee_id, p.parent_issue_id, p.project_id,
+           p.stage, a.depth + 1, a.visited_ids || p.id
+    FROM issue p
+    JOIN ancestors a ON p.id = a.parent_issue_id
+    WHERE p.workspace_id = sqlc.arg(workspace_id)::uuid
+      AND a.depth < sqlc.arg(max_depth)::int
+      AND NOT (p.id = ANY(a.visited_ids))
+      AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+           OR NOT (COALESCE(p.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+)
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage, depth
+FROM ancestors
+ORDER BY depth DESC;
+
+-- name: ListIssueTreeLevel :many
+-- One level of the issue tree walk: the visible children of the given parents
+-- within the workspace, in ListChildIssues sibling order (number ASC). The
+-- caller passes its remaining node budget + 1 as row_limit, so a wide level
+-- reads at most one row past the cap and the walk never descends further.
+SELECT id, workspace_id, number, title, status, priority,
+       assignee_type, assignee_id, parent_issue_id, project_id, stage
+FROM issue
+WHERE workspace_id = sqlc.arg(workspace_id)::uuid
+  AND parent_issue_id = ANY(sqlc.arg(parent_ids)::uuid[])
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
+       OR NOT (COALESCE(project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+ORDER BY number ASC
+LIMIT sqlc.arg(row_limit)::int;

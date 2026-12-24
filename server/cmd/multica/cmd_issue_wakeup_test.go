@@ -178,6 +178,7 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 		{[]string{"--until-children-done", "--stage", "2"}, `{"stage":2,"type":"children_done"}`},
 		{[]string{"--until-pr", "checks", "--mode", "continuous", "--max-fires", "5"}, `{"event":"checks_finished","type":"pull_request"}`},
 		{[]string{"--until-pr", "conflicts", "--mode", "continuous", "--max-fires", "5"}, `{"event":"conflicts","type":"pull_request"}`},
+		{[]string{"--until-deployed", "live"}, `{"environment":"live","type":"deployed"}`},
 		{[]string{"--until-assignee", "agent:a1"}, `{"assignee_id":"a1","assignee_type":"agent","field":"assignee","type":"issue_field"}`},
 	} {
 		calls = nil
@@ -191,6 +192,20 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 		if tc.args[0] == "--until-pr" && calls[len(calls)-1].body["max_fires"] != float64(5) {
 			t.Errorf("max_fires not sent: %+v", calls[len(calls)-1].body)
 		}
+	}
+	before := len(calls)
+	for _, args := range [][]string{
+		{"create", issue, "--max-fires", "0"},
+		{"update", issue, "w1", "--max-fires", "0"},
+		{"create", issue, "--max-fires", "-1"},
+		{"create", issue, "--max-fires", "1001"},
+	} {
+		if err := run(append(args, "--instruction", "go", "--until-pr", "checks", "--mode", "continuous")...); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+	if len(calls) != before {
+		t.Errorf("invalid --max-fires sent %d requests", len(calls)-before)
 	}
 	for _, bad := range [][]string{
 		{"--until-status", "done", "--until-label", "l1"},

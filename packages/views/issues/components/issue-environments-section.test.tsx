@@ -363,6 +363,19 @@ describe("IssueEnvironmentsSection", () => {
     expect(control).toHaveBeenCalledWith({ action: "restart", environmentId: "env-3" }, expect.anything());
   });
 
+  it("lists a detected port that is not a web server without a link or a localhost hint", async () => {
+    mockEnvironments = [
+      environment({ source: "detected", name: "postgres", label: "", url: "", port: 55329, expires_at: null }),
+    ];
+    renderSection();
+
+    const row = await screen.findByTestId("environment-row");
+    expect(within(row).getAllByText("postgres")).toHaveLength(1);
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Copy URL" })).not.toBeInTheDocument();
+    expect(row.getAttribute("title")).not.toMatch(/localhost/i);
+  });
+
   describe("desktop apps", () => {
     const app = (overrides: Partial<IssueEnvironment> = {}) =>
       environment({

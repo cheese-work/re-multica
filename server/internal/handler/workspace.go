@@ -568,6 +568,11 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			dispatchRaw, _ := json.Marshal(map[string]any{"dispatch": incoming["dispatch"]})
+			if _, err := service.ParseDispatchPolicy(dispatchRaw); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			// Only an old client's flip of the retired PR switch needs the
 			// stored value; see reconcilePRMergeSettings.
 			var stored map[string]any
@@ -1699,6 +1704,14 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		{
 			name: "delete Qoder Cloud Agents connection",
 			run: func() error {
+				// The outbox rows cannot be drained after the credentials below
+				// are gone. Workspace teardown still cancels active runs in
+				// prepareQoderWorkspaceDeletion; remaining sessions are left to
+				// Qoder's retention, so drop the now-undrainable rows with the
+				// connection.
+				if _, err := tx.Exec(ctx, `DELETE FROM qoder_session_cleanup WHERE workspace_id=$1`, wsID); err != nil {
+					return err
+				}
 				if _, err := tx.Exec(ctx, `DELETE FROM daemon_token WHERE id IN (SELECT token_id FROM cloud_agent_connection WHERE provider='qoder_cloud' AND workspace_id=$1)`, wsID); err != nil {
 					return err
 				}
@@ -1741,6 +1754,16 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		{
 			name: "delete dashboard range views",
 			run:  func() error { return qtx.DeleteWorkspaceDashboardRangeViews(ctx, wsID) },
+		},
+		{
+			// Previews before their attachments: the order expiry
+			// (DeleteExpiredStorageCleanupPreviews) takes them in.
+			name: "delete storage cleanup previews",
+			run:  func() error { return qtx.DeleteWorkspaceStorageCleanupPreviews(ctx, wsID) },
+		},
+		{
+			name: "delete storage cleanup preview attachments",
+			run:  func() error { return qtx.DeleteWorkspaceStorageCleanupPreviewAttachments(ctx, wsID) },
 		},
 		{
 			name: "delete chat messages",

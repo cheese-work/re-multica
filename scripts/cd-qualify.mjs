@@ -20,7 +20,7 @@ const absent = (ref, err = "") => new RegExp(`^(ERROR: )?${ref.replace(/[.*+?^${
 const list = (v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-class GateError extends Error {}
+export class GateError extends Error {}
 const fail = (errors) => { if (errors.length) throw new GateError(errors.join("\n")); };
 
 // Decides which commit to qualify: the pushed commit of protected main, or by manual run
@@ -86,13 +86,21 @@ export function probe(ref, run = spawnSync) {
   return digest;
 }
 
-// Returns the run that already uploaded an unexpired tuple for the target, or "".
+// Returns the successful run that uploaded an unexpired tuple for the target, or "". A record
+// from a cancelled or failed run does not count: cd-deploy.mjs would refuse it.
 export async function completed(env, fetchImpl = fetch) {
-  const url = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/actions/artifacts?per_page=100&name=cd-qualification-${env.TARGET_SHA}`;
-  const res = await fetchImpl(url, { headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json" } });
-  if (!res.ok) throw new GateError(`artifact lookup failed with HTTP ${res.status}`);
-  const done = (await res.json()).artifacts?.find((a) => !a.expired);
-  return done ? String(done.workflow_run?.id ?? done.id) : "";
+  const read = async (path, what) => {
+    const url = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/actions/${path}`;
+    const res = await fetchImpl(url, { headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json" } });
+    if (!res.ok) throw new GateError(`${what} lookup failed with HTTP ${res.status}`);
+    return res.json();
+  };
+  const { artifacts = [] } = await read(`artifacts?per_page=100&name=cd-qualification-${env.TARGET_SHA}`, "artifact");
+  for (const a of artifacts.filter((a) => !a.expired)) {
+    const id = a.workflow_run?.id;
+    if ((await read(`runs/${id}`, "run")).conclusion === "success") return String(id);
+  }
+  return "";
 }
 
 // Fork version <release>-<YYYYMMDD-HHMM>: the tracked release (the web package version, bumped
