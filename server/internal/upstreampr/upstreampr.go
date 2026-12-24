@@ -35,7 +35,11 @@ var apiValueFlags = map[string]string{"X": "method", "F": "field", "f": "raw-fie
 	"method": "method", "field": "field", "raw-field": "raw-field", "header": "header", "jq": "jq", "template": "template",
 	"preview": "preview", "input": "input", "hostname": "hostname", "cache": "cache"}
 
-var pullsEndpoint = regexp.MustCompile(`^/?(?:https?://[^/]+/(?:api/v3/)?)?repos/([^/]+)/([^/]+)/pulls/?(?:\?.*)?$`)
+var (
+	pullsEndpoint = regexp.MustCompile(`^/?(?:https?://[^/]+/(?:api/v3/)?)?repos/([^/]+)/([^/]+)/pulls/?(?:\?.*)?$`)
+	// gh api fills both forms from the current repository.
+	repoPlaceholder = regexp.MustCompile(`\{(?:owner|repo)\}|:(?:owner|repo)\b`)
+)
 
 // Target returns the repository that gh opens a pull request in, or "" when
 // args do not open one: `gh pr create|new` (-R/--repo, else GH_REPO, else
@@ -68,8 +72,18 @@ func Target(args []string, getenv func(string) string, current func() string) st
 		case strings.HasPrefix(a, "--"):
 			name, v, hasValue = strings.Cut(a[2:], "=")
 		case len(a) > 1 && a[0] == '-':
-			name, v = a[1:2], strings.TrimPrefix(a[2:], "=")
-			hasValue = len(a) > 2
+			// A cluster such as -iX: bools, then one value flag (rest or next).
+			for j := 1; j < len(a); j++ {
+				name = a[j : j+1]
+				rest := a[j+1:]
+				if _, ok := apiValueFlags[name]; ok {
+					v, hasValue = strings.TrimPrefix(rest, "="), rest != ""
+					break
+				}
+				if strings.HasPrefix(rest, "=") {
+					break // a bool with an explicit value
+				}
+			}
 		default:
 			if endpoint == "" {
 				endpoint = a
@@ -98,17 +112,21 @@ func Target(args []string, getenv func(string) string, current func() string) st
 	if !strings.EqualFold(method, "POST") || m == nil {
 		return ""
 	}
-	owner, repo := m[1], m[2]
-	if owner == "{owner}" || repo == "{repo}" {
+	target := m[1] + "/" + m[2]
+	if repoPlaceholder.MatchString(target) {
 		cur := getenv("GH_REPO")
 		if cur == "" {
 			cur = current()
 		}
 		o, r, _ := strings.Cut(Name(cur), "/")
-		owner = strings.ReplaceAll(owner, "{owner}", o)
-		repo = strings.ReplaceAll(repo, "{repo}", r)
+		target = repoPlaceholder.ReplaceAllStringFunc(target, func(p string) string {
+			if strings.Contains(p, "owner") {
+				return o
+			}
+			return r
+		})
 	}
-	return owner + "/" + repo
+	return target
 }
 
 // BaseRemote picks gh's default repository from `git config --get-regexp
