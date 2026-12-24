@@ -99,6 +99,7 @@ import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
 import { CommentMcpBadge } from "./comment-mcp-badge";
+import { CommentOriginBadge } from "./comment-origin-badge";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
 import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
@@ -1086,6 +1087,7 @@ function CommentRow({
           {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
         </span>
         <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
+        <CommentOriginBadge entry={entry} />
         {isPendingEntry ? (
           <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
             <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden />
@@ -1963,6 +1965,7 @@ function CommentCardImpl({
                     {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
                   </span>
                   <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
+                  <CommentOriginBadge entry={entry} />
                   {isPendingEntry ? (
                     <span className="inline-flex shrink-0 items-center gap-1 text-caption text-muted-foreground">
                       <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden />

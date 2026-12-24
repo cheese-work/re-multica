@@ -3184,7 +3184,7 @@ func runIssueCommentList(cmd *cobra.Command, args []string) error {
 		rows = append(rows, []string{
 			strVal(c, "id"),
 			parentID,
-			actors.actor(strVal(c, "author_type"), strVal(c, "author_id")),
+			commentAuthorCell(actors, c),
 			strVal(c, "type"),
 			content,
 			created,

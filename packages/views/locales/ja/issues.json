@@ -968,6 +968,12 @@
     "sending": "送信中...",
     "retry_send": "再試行",
     "discard_failed": "破棄",
+    "origin": {
+      "session": "アプリ",
+      "session_hint": "サインイン中のウェブ、デスクトップ、モバイルアプリで作成",
+      "token": "トークン",
+      "token_hint": "個人アクセストークン（CLI または API）で作成"
+    },
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",

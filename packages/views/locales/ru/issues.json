@@ -1072,6 +1072,12 @@
     "sending": "Отправка...",
     "retry_send": "Повторить",
     "discard_failed": "Удалить",
+    "origin": {
+      "session": "В приложении",
+      "session_hint": "Написано в веб-, настольном или мобильном приложении после входа",
+      "token": "По токену",
+      "token_hint": "Написано с личным токеном доступа (CLI или API)"
+    },
     "mcp_source": {
       "badge": "через MCP",
       "badge_with_client": "через MCP · {{client}}",
