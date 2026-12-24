@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 )
@@ -87,5 +88,38 @@ func TestSessionMCPProxyPassesShortResponsesThrough(t *testing.T) {
 	})
 	if recorder.Code != http.StatusAccepted || recorder.Body.String() != reply || recorder.Header().Get("Mcp-Session-Id") != "s1" {
 		t.Fatalf("got %d %v %s", recorder.Code, recorder.Header(), recorder.Body)
+	}
+}
+
+// An event stream reaches the agent as it is produced, not when it ends.
+func TestSessionMCPProxyStreamsEvents(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveSpooled(w, r, t.TempDir(), func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "data: first\n\n")
+			<-release
+			_, _ = io.WriteString(w, "data: last\n\n")
+		})
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	defer close(release)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("no response while the stream was open: %v", err)
+	}
+	defer resp.Body.Close()
+	first := make([]byte, len("data: first\n\n"))
+	if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "data: first\n\n" {
+		t.Fatalf("read %q, %v", first, err)
 	}
 }

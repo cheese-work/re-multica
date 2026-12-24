@@ -87,7 +87,7 @@ export function MachinePauseSection({
         </span>
       }
     >
-      <ObjectSectionCard className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-caption">
+      <ObjectSectionCard className="flex flex-wrap items-center gap-2 px-3 py-2 text-caption">
         <div className="min-w-0 flex-1">
           <p>{state}</p>
           {note && <p className="break-words text-muted-foreground">{note}</p>}
