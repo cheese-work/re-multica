@@ -87,6 +87,7 @@ Une exécution possède une liaison à une étape de workflow en plus de son ide
 
 | Origine du travail | Liaison d'étape |
 |---|---|
+| Une attente de statut (`--until-status`) atteint son statut et démarre une nouvelle exécution | Le statut attendu, quel que soit le créateur du réveil. Une exécution déclenchée par l'expiration du délai ou par un réveil manuel suit les lignes ci-dessous. |
 | Réveil créé par un agent pendant une exécution | Hérite de l'étape de l'exécution source, lorsqu'elle en a une. |
 | Réveil créé par un membre qui démarre une nouvelle exécution | Le statut actuel de la tâche au moment où le réveil se déclenche. |
 | Nouvelle tentative automatique | Conserve la liaison de l'exécution parente. |
