@@ -83,6 +83,8 @@ export function MachineRuns({ wsId, runs, paused }: { wsId: string; runs: Machin
         return [here, t(($) => $.machine.drain.stays_follow_up)];
       case "no_access":
         return [here, t(($) => $.machine.drain.stays_no_access)];
+      case "project_folder":
+        return [here, t(($) => $.machine.drain.stays_project_folder)];
       default:
         return [here, t(($) => $.machine.drain.stays_cannot_steer)];
     }

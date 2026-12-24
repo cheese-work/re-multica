@@ -178,7 +178,8 @@
       "stays_no_backup": "Aucune machine de secours n'est prête. Définissez-en une sur la page de l'agent.",
       "stays_cannot_steer": "Impossible de lui demander de s'arrêter plus tôt.",
       "stays_follow_up": "Sa prochaine exécution sur cette tâche est déjà en attente.",
-      "stays_no_access": "Vous ne pouvez pas lancer d'exécutions pour cet agent."
+      "stays_no_access": "Vous ne pouvez pas lancer d'exécutions pour cet agent.",
+      "stays_project_folder": "Elle travaille dans un dossier du projet sur cette machine."
     },
     "shutdown": {
       "running_one": "{{count}} exécution est en cours sur cette machine.",

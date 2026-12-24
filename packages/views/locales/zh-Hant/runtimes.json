@@ -178,7 +178,8 @@
       "stays_no_backup": "沒有可用的備用機器。請在代理程式頁面設定。",
       "stays_cannot_steer": "無法請求它提前結束。",
       "stays_follow_up": "它在此任務上的下一個執行已在等待。",
-      "stays_no_access": "你無權啟動此代理程式的執行。"
+      "stays_no_access": "你無權啟動此代理程式的執行。",
+      "stays_project_folder": "它在這台機器上的專案資料夾中工作。"
     },
     "shutdown": {
       "running_other": "這臺機器上有 {{count}} 個執行正在進行。",

@@ -95,9 +95,10 @@ describe("MachinePauseSection", () => {
       run({ task_id: "t-3", backup_runtime_id: null, stays_reason: "no_backup" }),
       run({ task_id: "t-4", state: "finished", backup_runtime_id: null }),
       run({ task_id: "t-5", issue_id: null, issue_number: null, issue_title: null, stays_reason: "from_a_newer_server" }),
+      run({ task_id: "t-6", stays_reason: "project_folder" }),
     ]);
     renderSection([runtime("rt-1", paused)]);
-    expect(await screen.findByText("Runs moved: 1 of 5.")).toBeInTheDocument();
+    expect(await screen.findByText("Runs moved: 1 of 6.")).toBeInTheDocument();
     const rows = screen.getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("Moved to maple-01");
     expect(rows[1]).toHaveTextContent("Moving to maple-01");
@@ -105,6 +106,7 @@ describe("MachinePauseSection", () => {
     expect(rows[3]).toHaveTextContent(drain.finished);
     expect(rows[4]).toHaveTextContent(drain.no_issue);
     expect(rows[4]).toHaveTextContent(drain.stays_cannot_steer);
+    expect(rows[5]).toHaveTextContent(drain.stays_project_folder);
     // Nothing more can move, so there is nothing left to drain.
     expect(screen.queryByRole("button", { name: drain.drain })).not.toBeInTheDocument();
   });

@@ -178,7 +178,8 @@
       "stays_no_backup": "使える予備のマシンがありません。エージェントのページで設定してください。",
       "stays_cannot_steer": "途中で終了するよう依頼できません。",
       "stays_follow_up": "このタスクの次の実行がすでに待機しています。",
-      "stays_no_access": "このエージェントの実行を開始する権限がありません。"
+      "stays_no_access": "このエージェントの実行を開始する権限がありません。",
+      "stays_project_folder": "このマシンにあるプロジェクトのフォルダーで作業しています。"
     },
     "shutdown": {
       "running_other": "このマシンで {{count}} 件の実行が進行中です。",

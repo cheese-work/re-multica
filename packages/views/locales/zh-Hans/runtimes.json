@@ -178,7 +178,8 @@
       "stays_no_backup": "没有可用的备用机器。请在智能体页面设置。",
       "stays_cannot_steer": "无法请求它提前结束。",
       "stays_follow_up": "它在此任务上的下一个运行已在等待。",
-      "stays_no_access": "你无权启动此智能体的运行。"
+      "stays_no_access": "你无权启动此智能体的运行。",
+      "stays_project_folder": "它在这台机器上的项目文件夹中工作。"
     },
     "shutdown": {
       "running_other": "这台机器上有 {{count}} 个运行正在进行。",

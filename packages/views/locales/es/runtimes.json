@@ -177,7 +177,8 @@
       "stays_no_backup": "No hay ninguna máquina de respaldo lista. Configura una en la página del agente.",
       "stays_cannot_steer": "No se le puede pedir que termine antes.",
       "stays_follow_up": "Su próxima ejecución en esta tarea ya está en espera.",
-      "stays_no_access": "No puedes iniciar ejecuciones de este agente."
+      "stays_no_access": "No puedes iniciar ejecuciones de este agente.",
+      "stays_project_folder": "Trabaja en una carpeta del proyecto en esta máquina."
     },
     "shutdown": {
       "running_one": "{{count}} ejecución está en curso en esta máquina.",

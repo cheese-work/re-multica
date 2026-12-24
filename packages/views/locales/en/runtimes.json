@@ -178,7 +178,8 @@
       "stays_no_backup": "No backup machine is ready. Set one on the agent's page.",
       "stays_cannot_steer": "It cannot be asked to stop early.",
       "stays_follow_up": "Its next run on this issue is already waiting.",
-      "stays_no_access": "You cannot start runs for this agent."
+      "stays_no_access": "You cannot start runs for this agent.",
+      "stays_project_folder": "It works in a project folder on this machine."
     },
     "shutdown": {
       "running_one": "{{count}} run is going on this machine.",
