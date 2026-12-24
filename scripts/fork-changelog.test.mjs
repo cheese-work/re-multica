@@ -616,7 +616,8 @@ test("a live PR entry wins over a backfill entry with the same number", async ()
   assert.equal(got.entries[0].text, "Change 7 now works.");
 });
 
-test("the committed backfill file is well formed and ends before the live start date", async () => {
+// Entries are PRs merged without a Changelog line: before the rule, or missed up to the catch-up date.
+test("the committed backfill file is well formed and ends by the catch-up date", async () => {
   const { loadBackfill, parseChangelogLine } = await load();
   const entries = loadBackfill();
   assert.ok(entries.length > 0);
@@ -626,7 +627,7 @@ test("the committed backfill file is well formed and ends before the live start 
     numbers.add(e.number);
     assert.equal(e.id, `fork-pr-${e.number}`);
     assert.equal(e.group, "week");
-    assert.ok(e.date < "2026-12-21" && e.date >= "2026-12-19", `#${e.number} outside window`);
+    assert.ok(e.date <= "2026-12-24" && e.date >= "2026-12-19", `#${e.number} outside window`);
     assert.ok(["New Features", "Bug Fixes", "Improvements"].includes(e.section));
     const parsed = parseChangelogLine(`Changelog: ${e.text}`);
     assert.equal(parsed.status, "text", `#${e.number}`);

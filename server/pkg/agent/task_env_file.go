@@ -36,6 +36,7 @@ var TaskEnvVolatileKeys = []string{
 	"MULTICA_TASK_ID",
 	"MULTICA_TASK_CONFIG_ROOT",
 	"MULTICA_TASK_SLOT",
+	"MULTICA_TOOL_OUTPUT_DIR",
 	"MULTICA_AUTOPILOT_RUN_ID",
 	"MULTICA_AUTOPILOT_ID",
 	"MULTICA_QUICK_CREATE_TASK_ID",
@@ -206,7 +207,8 @@ func PreparePooledChildEnv(baseEnv map[string]string, taskEnvFile, sessionTempDi
 // the same long-name spelling as the daemon's per-task TMPDIR on Windows
 // (#12853).
 func prepareWarmSessionDir(provider string, env map[string]string) (sessionDir, taskEnvFile string, childEnv map[string]string, err error) {
-	sessionDir, err = os.MkdirTemp(util.CanonicalTempDir(), "multica-"+provider+"-warm-*")
+	// "-w-" keeps the child's TMPDIR short enough for Unix socket paths.
+	sessionDir, err = os.MkdirTemp(util.CanonicalTempDir(), RunTempPattern("multica-"+provider+"-w-", ""))
 	if err != nil {
 		return "", "", nil, fmt.Errorf("create warm %s session dir: %w", provider, err)
 	}
