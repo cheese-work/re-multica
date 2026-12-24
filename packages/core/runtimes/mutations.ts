@@ -92,6 +92,8 @@ export function useUpdateRuntime(wsId: string) {
         apply_to_machine?: boolean;
         // null removes the runtime-wide concurrency cap; omit to leave unchanged.
         max_concurrent_tasks?: number | null;
+        /** Asks the runtime's daemon to change its machine-wide task limit. */
+        daemon_max_concurrent_tasks?: number;
       };
     }) => api.updateRuntime(runtimeId, patch),
     onSettled: () => {

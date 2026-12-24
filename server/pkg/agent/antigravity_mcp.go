@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
@@ -405,6 +406,12 @@ func writeAntigravityMcpDir(servers map[string]any, conversationKey string) (str
 		removeAntigravityMcpDir(dir)
 		return "", err
 	}
+	// A name that repeats per conversation cannot carry the PID SweepRunTemp
+	// needs. Written before the credentials, so they never lack an owner.
+	if err := os.WriteFile(filepath.Join(dir, runTempOwnerFile), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		removeAntigravityMcpDir(dir)
+		return "", err
+	}
 	if err := os.WriteFile(filepath.Join(agentsDir, "mcp_config.json"), encoded, 0o600); err != nil {
 		removeAntigravityMcpDir(dir)
 		return "", err
@@ -425,7 +432,7 @@ func makeAntigravityMcpDir(conversationKey string) (string, error) {
 			return dir, nil
 		}
 	}
-	return os.MkdirTemp("", antigravityMcpDirPrefix)
+	return os.MkdirTemp("", RunTempPattern(antigravityMcpDirPrefix, ""))
 }
 
 // removeAntigravityMcpDir deletes a directory writeAntigravityMcpDir created
@@ -435,25 +442,6 @@ func removeAntigravityMcpDir(dir string) {
 		return
 	}
 	_ = os.RemoveAll(dir)
-}
-
-// CleanupStaleAntigravityMcpDirs removes run directories a crashed or killed
-// daemon left behind. The daemon calls it once at startup, before any run.
-func CleanupStaleAntigravityMcpDirs() int {
-	matches, err := filepath.Glob(filepath.Join(os.TempDir(), antigravityMcpDirPrefix+"*"))
-	if err != nil {
-		return 0
-	}
-	removed := 0
-	for _, dir := range matches {
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			continue
-		}
-		if err := os.RemoveAll(dir); err == nil {
-			removed++
-		}
-	}
-	return removed
 }
 
 // antigravityMcpStillConnectingRe matches the line agy logs every 30s while

@@ -3789,6 +3789,8 @@ export class ApiClient {
       apply_to_machine?: boolean;
       /** Runtime-wide concurrency cap; `null` removes it, omit to leave unchanged. */
       max_concurrent_tasks?: number | null;
+      /** Asks the runtime's daemon to change its machine-wide task limit. */
+      daemon_max_concurrent_tasks?: number;
     },
   ): Promise<AgentRuntime> {
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}`, {
