@@ -1,10 +1,20 @@
 import { render } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ReducedMotionProvider } from "../../../lib/reduced-motion"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "../input-otp"
 
 describe("InputOTP motion & invalid feedback", () => {
+  // input-otp starts 0, 10 and 50 ms timers on every value or focus change and
+  // never clears them. As real timers they can fire after jsdom is torn down
+  // and fail the run with "window is not defined".
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it("renders animated digit slots and propagates aria-invalid to every slot", () => {
     const { container, rerender } = render(
       <InputOTP maxLength={4} value="12" aria-invalid={false}>
