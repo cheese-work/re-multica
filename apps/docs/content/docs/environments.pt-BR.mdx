@@ -33,6 +33,8 @@ Ficam de fora:
 - servidores que já pertencem a um ambiente declarado, que são listados uma única vez sob aquele ambiente;
 - servidores de execuções que não pertencem a uma tarefa, como sessões de chat.
 
+Um servidor detectado só ganha um link quando a porta responde a HTTP ou HTTPS, com qualquer status. Bancos de dados e outros serviços são listados sem link e nunca são expostos na sua tailnet. Um servidor que ainda está iniciando ganha o link em uma verificação posterior.
+
 Um aplicativo desktop (por exemplo, um app Electron) é listado uma vez como aplicativo em vez de como uma lista de portas. Ele não tem URL; no Multica Desktop na mesma máquina, **Alternar para janela** o traz para a frente. Suas portas de depuração remota não são oferecidas como links.
 
 Um servidor detectado é encerrado quando a execução termina, junto com todos os outros processos que ela iniciou (veja [Processos iniciados por uma execução](/daemon-runtimes#run-processes)). Até lá, membros podem pará-lo pela barra lateral, mas o daemon não sabe como ele foi iniciado, portanto ele não tem log nem pode ser reiniciado. Para ter isso, e para mantê-lo rodando depois da execução, declare-o.
