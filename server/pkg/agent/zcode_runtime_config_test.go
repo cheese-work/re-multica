@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -44,6 +45,10 @@ func TestZcodeDesktopProviderRepositoryIsPrivateAndDoesNotModifyUserConfig(t *te
 	snapshot := zcodeEnvValue(env, zcodePersonalConfigEnv)
 	if snapshot == "" || snapshot == nativePath {
 		t.Fatal("expected a separate process-owned snapshot")
+	}
+	dir := filepath.Base(filepath.Dir(snapshot))
+	if m := runTempName.FindStringSubmatch(dir); m == nil || m[1] != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("%s does not name its owner", dir)
 	}
 	info, err := os.Stat(snapshot)
 	if err != nil {
@@ -90,35 +95,6 @@ func TestZcodeExplicitProviderRepositoryRemainsAuthoritative(t *testing.T) {
 	defer cleanup()
 	if strings.Join(got, "\n") != strings.Join(env, "\n") {
 		t.Fatal("explicit repository was replaced")
-	}
-}
-
-func TestCleanupStaleZcodeProviderSnapshotsRemovesLeftovers(t *testing.T) {
-	base := t.TempDir()
-	t.Setenv("TMPDIR", base)
-	// os.TempDir on Unix reads TMPDIR; recreate the leftover layout.
-	leftover := filepath.Join(base, zcodeProvidersTempPrefix+"orphan123")
-	if err := os.MkdirAll(leftover, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	secret := filepath.Join(leftover, "providers.json")
-	if err := os.WriteFile(secret, []byte(`{"apiKey":"x"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Unrelated temp dir must survive.
-	keep := filepath.Join(base, "unrelated-temp")
-	if err := os.MkdirAll(keep, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	removed := CleanupStaleZcodeProviderSnapshots()
-	if removed != 1 {
-		t.Fatalf("removed = %d, want 1", removed)
-	}
-	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
-		t.Fatalf("leftover still present: %v", err)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Fatalf("unrelated dir was removed: %v", err)
 	}
 }
 

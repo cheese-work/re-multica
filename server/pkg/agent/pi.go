@@ -1413,7 +1413,7 @@ func writePiMcpExtension(raw json.RawMessage) (string, error) {
 		"    }\n" +
 		"  }\n" +
 		"}\n"
-	dir, err := os.MkdirTemp("", piMcpExtensionDirPrefix)
+	dir, err := os.MkdirTemp("", RunTempPattern(piMcpExtensionDirPrefix, ""))
 	if err != nil {
 		return "", err
 	}

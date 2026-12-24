@@ -237,7 +237,7 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 		t.Skip("POSIX permission bits")
 	}
 
-	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}})
+	dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"command": "probe"}}, "agent/issue")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,30 +269,51 @@ func TestWriteAntigravityMcpDirIsPrivate(t *testing.T) {
 	}
 }
 
-func antigravityMcpConfigFile(dir string) string {
-	return filepath.Join(dir, ".agents", "mcp_config.json")
+// Resuming a conversation has to pass the same --add-dir path again, or the
+// provider's prompt cache misses (MUL-11997). agy also reloads the paths a
+// conversation used before, so no other conversation may ever get that path.
+func TestAntigravityMcpDirNameIsPerConversation(t *testing.T) {
+	setTestTempDir(t, t.TempDir())
+	write := func(conversationKey, token string) string {
+		t.Helper()
+		dir, err := writeAntigravityMcpDir(map[string]any{"probe": map[string]any{"url": token}}, conversationKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	first := write("agent/chat_a", "first-run")
+	taken := write("agent/chat_a", "name-taken")
+	if taken == first {
+		t.Fatalf("two live runs share %q", first)
+	}
+	removeAntigravityMcpDir(taken)
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(first)); err != nil || !strings.Contains(string(raw), "first-run") {
+		t.Fatalf("second run disturbed the first one's config: %s, %v", raw, err)
+	}
+
+	removeAntigravityMcpDir(first)
+	if other := write("agent/chat_b", "other-conversation"); other == first {
+		t.Fatalf("another conversation got the first one's path %q", first)
+	}
+	resumed := write("agent/chat_a", "second-run")
+	if resumed != first {
+		t.Fatalf("resumed run got %q, want the first run's %q", resumed, first)
+	}
+	if raw, err := os.ReadFile(antigravityMcpConfigFile(resumed)); err != nil || !strings.Contains(string(raw), "second-run") {
+		t.Fatalf("resumed run's config = %s, %v", raw, err)
+	}
+
+	unscoped := write("", "unscoped")
+	removeAntigravityMcpDir(unscoped)
+	if again := write("", "unscoped"); again == unscoped {
+		t.Fatalf("runs without a conversation reuse %q", unscoped)
+	}
 }
 
-func TestCleanupStaleAntigravityMcpDirs(t *testing.T) {
-	tmp := t.TempDir()
-	setTestTempDir(t, tmp)
-	stale := filepath.Join(tmp, antigravityMcpDirPrefix+"123")
-	other := filepath.Join(tmp, "multica-agy-log-123.log")
-	if err := os.MkdirAll(filepath.Join(stale, ".agents"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(other, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if n := CleanupStaleAntigravityMcpDirs(); n != 1 {
-		t.Fatalf("removed %d, want 1", n)
-	}
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatalf("stale dir survived: %v", err)
-	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("unrelated file removed: %v", err)
-	}
+func antigravityMcpConfigFile(dir string) string {
+	return filepath.Join(dir, ".agents", "mcp_config.json")
 }
 
 func TestBuildAntigravityArgsAddsMcpDir(t *testing.T) {

@@ -194,7 +194,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和壓縮檔（`.zip`、`.tar`、
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | 同一規範化收件信箱跨工作區在 24 小時滑動視窗內可收到的邀請數；設為 `0` 可關閉此項限流 |
 | `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | 每人的個人訪問令牌在每個工作區每小時可發出的 API 請求數，不帶工作區的請求另計一份；`0` 為不限。需要 `REDIS_URL`。見[限流](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | 網頁、桌面端、行動端登入會話的同類額度，和令牌分開計；`0` 為不限 |
-| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | 每次 AI 代理執行的臨時令牌每小時可發出的 API 請求數；`0` 為不限 |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | AI 代理執行每小時可發出的 API 請求數，按 AI 代理所有者在每個工作區計；`0` 為不限 |
 | `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | 同一客戶端 IP 每小時允許的認證失敗次數，超出後 API 回傳 `429` 而不是 `401`；`0` 為不限 |
 | `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` 以 `429` 拒絕超出 `RATE_LIMIT_API_*` 額度的請求；`observe` 只在指標和 `X-RateLimit-*` header 中回報；`off` 關閉 |
 | `RATE_LIMIT_TRUSTED_PROXIES` | 空 | 允許提供 `X-Forwarded-For` 的代理 CIDR，逗號分隔 |
@@ -271,10 +271,10 @@ collab 只能執行單一執行個體：每份開啟的文件狀態都存放在�
 | `MULTICA_LLM_API_KEY` | 空 | OpenAI 相容 API key |
 | `MULTICA_LLM_BASE_URL` | 空 | OpenAI 相容 endpoint |
 | `MULTICA_LLM_DEFAULT_MODEL` | `gpt-6-luna` | 請求未指定模型時使用 |
-| `MULTICA_LLM_MAX_RETRIES` | `2` | 單次呼叫的重試上限；`0` 表示禁用重試，`1`–`5` 表示最多重試 N 次 |
+| `MULTICA_LLM_MAX_RETRIES` | `2` | 每個請求的傳輸重試次數（`0`–`5`）。設為 `0` 時仍可在調整參數後重新傳送請求 |
 | `MULTICA_LLM_DISABLE_THINKING` | `false` | 在每個請求中附帶 `chat_template_kwargs: {"enable_thinking": false}`，供支援該欄位的閘道器關閉模型思考 |
 
-`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示關閉傳輸重試；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。有一個例外不佔用這個預算：後續提問建議請求收到 HTTP 400，且指明上游不支援某個參數時（`max_completion_tokens`、`reasoning_effort`，或模型只接受預設值的 `temperature`），服務端會調整該參數後重發，每次呼叫最多兩次。設為 `0` 時同樣如此。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
+`MULTICA_LLM_MAX_RETRIES` 是重試策略的唯一配置源。不設定時使用預設的 2 次；設為 `0` 表示關閉傳輸重試；設為 1–5 表示最多重試這麼多次。它是上限而不是配額：只有可重試的失敗才會消耗它，請求成功或呼叫方自身的超時都會讓呼叫提前結束。其它取值（負數、非數字、大於 5）會讓服務啟動失敗，不會被靜默糾正。上限是一個延遲預算：退避從 0.5s 開始翻倍，上限 8s，更大的預算會超出呼叫方自身的超時，把可重試的失敗變成超時失敗。重試覆蓋連線失敗以及 HTTP 408、409、429 和 5xx；其餘 4xx 直接返回。有一個例外不佔用這個預算：後續提問建議或任務自動成題的請求收到 HTTP 400，且指明上游不支援某個參數時（`max_completion_tokens`、`reasoning_effort`，或模型只接受預設值的 `temperature`），服務端會調整該參數後重發，每次呼叫最多兩次。設為 `0` 時同樣如此。服務啟動時會以 `llm retry policy` 列印生效策略，其中不包含任何憑據。
 
 `MULTICA_LLM_DISABLE_THINKING` 面向"模型會先跑一段推理（thinking）並吃掉輔助呼叫延遲預算"的閘道器。設為 `true`（或 `1`）時，服務端會在每個請求體中附帶 `chat_template_kwargs: {"enable_thinking": false}`；支援透傳該欄位的閘道器（vLLM/sglang 類部署、部分 GLM/Qwen 系的 LiteLLM 路由）會因此跳過思考階段。標準 OpenAI 端點會拒絕未知的請求體欄位，所以僅在上游接受時啟用。GPT-5.6 系模型和 GPT-6 Luna 在 JSON 輔助請求（後續提問建議和任務自動成題）中已由服務端附帶 `reasoning_effort: none`。會話自動命名不傳送推理欄位；只有當所配置的上游接受 `chat_template_kwargs` 時，此項才會影響它。可接受的取值為 `true`/`false` 和 `1`/`0`（不區分大小寫）；其它取值會讓服務啟動失敗。啟動日誌會在重試策略旁列印生效狀態。
 
@@ -328,8 +328,8 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_AGENT_TEMP_BASE` | `/tmp`（Linux/macOS） | 僅適用於 Linux/macOS。每次執行的私有臨時目錄的父目錄；必須是現有、可寫的絕對路徑，無效值會使執行啟動失敗，不會回退到 `/tmp`。請選擇較短的路徑——子工具可能會在其中繫結 AF_UNIX socket；Linux 的 `sun_path` 上限為 108 位元組，macOS 為 104 位元組 |
 | `MULTICA_TASK_CACHE_ISOLATION` | `false` | 設為 `true` 時，每次執行會在其執行目錄下取得私有快取目錄。除非代理程式的自訂環境變數已設定，`XDG_CACHE_HOME`、`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`GRADLE_USER_HOME` 和 `PIP_CACHE_DIR` 都會指向該目錄；執行結束後會刪除該目錄，常駐程式日誌會記錄回收的位元組數。執行從空快取開始，建置會更慢、下載更多。`GRADLE_USER_HOME` 也會讓 Gradle 的 `gradle.properties` 和 init 指令碼改用該目錄 |
 | `MULTICA_CA_BUNDLE` | 空 | CLI 和守護程序連線 API 時額外信任的憑證授權單位（CA）PEM 檔案，在系統憑證庫之外追加；適用於會攔截 TLS 的代理環境。Windows 和 macOS 上還會信任 `SSL_CERT_FILE` 指向的 CA 檔案。守護程序會把這個變數傳進執行。見[疑難排解](/troubleshooting#x509-certificate-signed-by-unknown-authority) |
-| `MULTICA_GH_GUARD` | 開啟 | 每次執行的 `PATH` 最前都會放一個 `gh` 包裝器。在 `gh` 連線 GitHub 之前，如果分支向 `.github/workflows/` 或 `.github/actions/` 新增了智能體 PR 規則（`[squash]`/`[merge]` 標題檢查、`pr-title-strategy`、`merge-admission`），它會拒絕 `gh pr create`，因為這類規則應放在 Multica 中，而不是每個倉庫裡。刪除這類規則是允許的；其他 `gh` 命令照常執行。它還會拒絕 `gh run watch` 和 `gh pr checks --watch`；在 Linux 和 macOS 上還會放置 `sleep`、`watch` 和 `timeout` 包裝器，拒絕 `watch`、20 秒及以上的 sleep、包住等待命令且不短於 60 秒的 `timeout`，以及 shell 輪詢迴圈中的 sleep（並停止該迴圈的 shell），引導智能體改用 `multica issue wakeup create`。設為 `off` 可不使用包裝器。它用於引導智能體，不是安全邊界：建立 PR 之後的 `git push`、`gh api` 和絕對路徑的 `gh` 可以繞過它 |
-| `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` 包裝器會拒絕沒有 `--title`（或帶有 `--editor`、`--web`、`--recover`）的 `gh pr create`、`gh` 2.108 未為 `pr create`/`pr edit` 定義的任何參數，以及標題不是恰好一個小寫 `[squash]` 或 `[merge]` 作為首詞或末詞的 `gh pr create` 或 `gh pr edit --title`。目標倉庫無需任何 workflow 檔案。設為 `off` 可取消標題規則；`MULTICA_GH_GUARD=off` 時無效 |
+| `MULTICA_GH_GUARD` | 開啟 | 每次執行的 `PATH` 最前都會放一個 `gh` 包裝器。在 `gh` 連線 GitHub 之前，如果分支向 `.github/workflows/` 或 `.github/actions/` 新增了智能體 PR 規則（`[squash]`/`[merge]` 標題檢查、`pr-title-strategy`、`merge-admission`），它會拒絕 `gh pr create`，因為這類規則應放在 Multica 中，而不是每個倉庫裡。刪除這類規則是允許的；其他 `gh` 命令照常執行。針對某個 issue 的 `gh pr create`（標題中有 `(MUL-123)` 這樣的鍵，或設定了 `MULTICA_ISSUE_IDENTIFIER`），如果 `--body` 或 `--body-file` 中沒有以 `Closes`、`Fixes`、`Resolves`（部分工作用 `Part of`）加該鍵開頭的行，也會被拒絕。它還會拒絕 `gh run watch` 和 `gh pr checks --watch`；在 Linux 和 macOS 上還會放置 `sleep`、`watch` 和 `timeout` 包裝器，拒絕 `watch`、20 秒及以上的 sleep、包住等待命令且不短於 60 秒的 `timeout`，以及 shell 輪詢迴圈中的 sleep（並停止該迴圈的 shell），引導智能體改用 `multica issue wakeup create`。設為 `off` 可不使用包裝器。它用於引導智能體，不是安全邊界：建立 PR 之後的 `git push`、`gh api` 和絕對路徑的 `gh` 可以繞過它 |
+| `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` 包裝器會拒絕沒有 `--title`（或帶有 `--editor`、`--web`、`--recover`）的 `gh pr create`、`gh` 2.108 未為 `pr create`/`pr edit` 定義的任何參數，以及標題不以約定式 `type(scope): subject` 開頭（type 為 `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` 之一）或不是恰好一個小寫 `[squash]` 或 `[merge]` 作為首詞或末詞的 `gh pr create` 或 `gh pr edit --title`。目標倉庫無需任何 workflow 檔案。設為 `off` 可取消標題規則；`MULTICA_GH_GUARD=off` 時無效 |
 
 守護程序注入 AI 代理 task 的內部上下文見 [Task 執行時環境](/daemon-runtimes#task-執行時環境)。`MULTICA_REPO_CHECKOUT_MODE` 也屬於這類變數：守護程序只在 Linux 和 Windows 的 Codex 執行中把它設為 `isolated`，不需要也無法手動配置。守護程序自身環境裡的 `MULTICA_*` 變數不會傳進執行，`MULTICA_CA_BUNDLE` 除外。
 
@@ -359,7 +359,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | 對應 Multica 任務目錄已刪除的 Claude Code 孤立專案記錄（`~/.claude/projects/` 或 `$CLAUDE_CONFIG_DIR/projects/`）多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Hermes 會話記錄多久未使用後刪除；`0` 表示不刪 |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Hermes 記憶多久未使用後刪除；`0` 表示不刪 |
-| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響 |
+| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響。也適用於舊版守護程序留下的其他 `multica-*` 臨時檔案，至少 24 小時。Windows 上不會刪除這些其他檔案 |
 
 ### 守護程序日誌 [#daemon-logs]
 

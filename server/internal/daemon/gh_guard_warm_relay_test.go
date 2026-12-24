@@ -96,9 +96,9 @@ while IFS= read -r line; do
   if [ "$turn" = 1 ]; then
     run invalid-path gh pr create --title "fix(x): y (RC-1)" --body x
     run invalid-managed "$MULTICA_GH_PATH" pr create --title "[squash] fix(x): y [merge]" --body x
-    run valid-path gh pr create --title "fix(x): y (RC-1) [merge]" --body x
+    run valid-path gh pr create --title "fix(x): y (RC-1) [merge]" --body "Closes RC-1"
   else
-    run valid-managed "$MULTICA_GH_PATH" pr create --title "fix(x): y (RC-2) [merge]" --body x
+    run valid-managed "$MULTICA_GH_PATH" pr create --title "fix(x): y (RC-2) [merge]" --body "Closes RC-2"
   fi
   printf '%s\n' '{"type":"result","subtype":"success","session_id":"guard-relay-1","result":"ok"}'
 done
@@ -173,7 +173,7 @@ done
 		}
 	}
 	calls, _ := os.ReadFile(filepath.Join(captureDir, "gh-calls.log"))
-	want := "pr create --title fix(x): y (RC-1) [merge] --body x\npr create --title fix(x): y (RC-2) [merge] --body x\n"
+	want := "pr create --title fix(x): y (RC-1) [merge] --body Closes RC-1\npr create --title fix(x): y (RC-2) [merge] --body Closes RC-2\n"
 	if string(calls) != want {
 		t.Fatalf("real gh calls = %q; want each valid [merge] exactly once and no invalid title:\n%s", calls, want)
 	}
