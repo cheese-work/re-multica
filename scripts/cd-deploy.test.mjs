@@ -174,7 +174,7 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
     "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
   const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed };
-  const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], onSleep: () => {} };
+  const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
   const lastJob = { run: "100", attempt: "1", runner: "e5-1" };
   if (marker) {
     mkdirSync(join(state, "cd"), { recursive: true });
@@ -183,20 +183,31 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
   const run = (cmd, args, opts) => {
     if (cmd === "git") return spawnSync(cmd, ["-C", h.dir, ...args], opts);
     host.calls.push([cmd, ...args].join(" "));
+    // A real child with the caller's options: what podman, conmon and rootlessport would inherit.
+    host.tracked.add(spawnSync("sh", ["-c", 'printf %s "${RUNNER_TRACKING_ID-none}"'], { ...opts, encoding: "utf8" }).stdout);
+    if (args[0] === "port") return { status: 0, stdout: `3000/tcp -> 127.0.0.1:3000\n` };
+    if (args[0] === "rm") {
+      host.running[args.at(-1)] = "";
+      return { status: 0, stdout: "" };
+    }
     if (cmd === "/opt/e5/podman" && args[0] === "inspect") {
       const r = host.running[args[1]];
+      if (!r) return { status: 125, stdout: "", stderr: "no such container" };
       // An exited container keeps its image digest, as podman reports it.
       return { status: 0, stdout: `${r.replace(/@.*/, ":sha-tag")}|${r.split("@")[1]}|${exited.includes(r.split("@")[1]) ? "exited" : "running"}\n` };
     }
     if (args[0] === "pull" && unpullable.includes(args[1].split("@")[1])) return { status: 125, stdout: "", stderr: "unauthorized" };
     if (cmd === "/opt/e5/compose") {
       const y = readFileSync(args[1], "utf8");
-      host.running.be = y.match(/backend:\n\s+image: (\S+)/)[1];
-      host.running.fe = y.match(/frontend:\n\s+image: (\S+)/)[1];
+      const want = { be: y.match(/backend:\n\s+image: (\S+)/)[1], fe: y.match(/frontend:\n\s+image: (\S+)/)[1] };
+      // Like podman-compose: an unchanged container stays, with its dead port forwarder.
+      for (const c of ["be", "fe"]) if (host.running[c] !== want[c]) { host.running[c] = want[c]; if (!host.stuck) host.dead.delete(c); }
     }
     return { status: 0, stdout: "", stderr: "" };
   };
   const fetchImpl = async (url) => {
+    if (host.dead.has(url.startsWith("http://127.0.0.1:3000/") ? "fe" : "be")) throw new TypeError("fetch failed");
+    if (url.startsWith("http://127.0.0.1:3000/")) return { ok: !(url.endsWith("/api/config") && host.dead.has("be")) };
     const d = host.running.be.split("@")[1];
     if (url.endsWith("/readyz")) return unready.includes(d) ? { ok: false, status: 503 } : { ok: true, json: async () => ({ status: "ok" }) };
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
@@ -206,6 +217,9 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
   return { h, host, go, read, state };
 }
+
+// Every host command that is not a read.
+const mutations = (host) => host.calls.filter((c) => !/ (inspect|port) /.test(c));
 
 test("an eligible candidate reaches E5 by pinned digest only and becomes the new baseline", async () => {
   const { h, host, go, read } = e5();
@@ -244,7 +258,7 @@ test("a candidate with new migrations takes a backup first and never rolls back 
 test("new migrations without a host backup command are refused before any pull", async () => {
   const { h, host, go, read } = e5({ backup: false });
   await assert.rejects(go({ sha: h.migrating, backend: ref("backend", "3"), web: ref("web", "3") }), /BACKUP/);
-  assert.deepEqual(host.calls.filter((c) => !c.includes(" inspect ")), []);
+  assert.deepEqual(mutations(host), []);
   assert.equal(read().state, "clear");
 });
 
@@ -266,7 +280,7 @@ test("a manual Compose deployment is detected, refused and suspends deployments"
 test("the dry run plans the cutover and changes nothing", async () => {
   const { h, host, go, read } = e5();
   assert.equal(await go({ sha: h.migrating, backend: ref("backend", "3"), web: ref("web", "3"), dryRun: true }), "planned");
-  assert.ok(!host.calls.some((c) => !c.includes(" inspect ")));
+  assert.deepEqual(mutations(host), []);
   assert.equal(read().state, "clear");
   const drifted = e5();
   drifted.host.running.fe = ref("web", "9");
@@ -295,6 +309,85 @@ test("adopt records the healthy running stack as the baseline, then deploys", as
   await assert.rejects(sick.go({ sha: sick.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), /cannot adopt/);
 });
 
+// ---- what happens to the containers when the deploy job ends ----
+
+test("nothing the cutover or its rollback starts carries the runner's tracking id", async (t) => {
+  // actions/runner kills every process with the job's RUNNER_TRACKING_ID in its environment when the job ends.
+  const before = process.env.RUNNER_TRACKING_ID;
+  process.env.RUNNER_TRACKING_ID = "github_job";
+  t.after(() => (before === undefined ? delete process.env.RUNNER_TRACKING_ID : (process.env.RUNNER_TRACKING_ID = before)));
+  const good = e5();
+  await good.go({ sha: good.h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+  assert.deepEqual([...good.host.tracked], ["none"]);
+  const bad = e5({ broken: [dg("1")] });
+  await assert.rejects(bad.go({ sha: bad.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /rolled back to/);
+  assert.deepEqual([...bad.host.tracked], ["none"]);
+});
+
+test("a web container that is Up but whose port does not answer is not healthy", async () => {
+  const { h, host, go, read } = e5();
+  host.dead.add("fe");
+  await assert.rejects(go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /E5 differs from the last runner deployment: web unreadable/);
+  assert.equal(read().state, "suspended");
+  const late = e5();
+  late.host.onSleep = () => { late.host.onSleep = () => {}; late.host.dead.add("fe"); };
+  await assert.rejects(late.go({ sha: late.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /observation window.*rolled back to/s);
+});
+
+test("verify passes only when the containers still serve the candidate, and changes nothing", async () => {
+  const { h, host, go, read } = e5();
+  const o = { sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") };
+  await go(o);
+  const [before, calls] = [read(), mutations(host).length];
+  assert.equal(await go({ sha: h.plain, verify: true }), "verified");
+  assert.deepEqual([read(), mutations(host).length], [before, calls]);
+});
+
+test("verify recreates containers that died with the deploy job once, from the pinned digests, and still fails", async () => {
+  for (const [dead, removed] of [[["be", "fe"], ["fe", "be"]], [["fe"], ["fe"]]]) {
+    const { h, host, go, read } = e5();
+    await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+    dead.forEach((c) => host.dead.add(c));
+    host.calls.length = 0;
+    await assert.rejects(go({ sha: h.plain, verify: true }), /does not serve its baseline.*recreated once.*serves again/s);
+    assert.deepEqual(mutations(host).map((c) => c.replace(/-f \S+images\.yml /, "")), [...removed.map((c) => `/opt/e5/podman rm -f --ignore ${c}`), "/opt/e5/compose up -d --no-build backend frontend"]);
+    assert.deepEqual(host.running, { be: ref("backend", "1"), fe: ref("web", "1") });
+    assert.equal(await go({ sha: h.plain, verify: true }), "verified", "the marker stays usable");
+    assert.equal(read().state, "clear");
+  }
+  const stuck = e5();
+  await stuck.go({ sha: stuck.h.plain, backend: ref("backend", "1"), web: ref("web", "1") });
+  stuck.host.stuck = true;
+  stuck.host.dead.add("be");
+  stuck.host.calls.length = 0;
+  await assert.rejects(stuck.go({ sha: stuck.h.plain, verify: true }), /recreated once.*still not serving/s);
+  assert.equal(stuck.host.calls.filter((c) => c.startsWith("/opt/e5/compose")).length, 1);
+});
+
+test("verify never touches containers after a failed cutover, another deployment or a digest change", async () => {
+  const refuses = async (e, sha, message) => {
+    e.host.dead.add("be");
+    e.host.calls.length = 0;
+    await assert.rejects(e.go({ sha, verify: true }), message);
+    assert.deepEqual(mutations(e.host), []);
+  };
+  const migrated = e5({ broken: [dg("3")] });
+  await assert.rejects(migrated.go({ sha: migrated.h.migrating, backend: ref("backend", "3"), web: ref("web", "3") }), /rollback blocked/);
+  await refuses(migrated, migrated.h.migrating, /does not serve.*deployments are suspended.*rollback blocked/s);
+  const rolledBack = e5({ broken: [dg("1")] });
+  await assert.rejects(rolledBack.go({ sha: rolledBack.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /rolled back/);
+  await refuses(rolledBack, rolledBack.h.plain, /does not serve.*deployments are suspended.*not recreated/s);
+  const other = e5();
+  await refuses(other, other.h.plain, /baseline is .* not the candidate/);
+  const changed = e5();
+  changed.host.running.fe = ref("web", "9");
+  await refuses(changed, changed.h.live, /web .*not the pinned/);
+  const unfinished = e5({ marker: "armed" });
+  await refuses(unfinished, unfinished.h.live, /deployments are armed/);
+  const none = e5({ marker: null });
+  await refuses(none, none.h.live, /no runner baseline/);
+});
+
 // ---- workflow wiring ----
 
 const workflowPath = repoFile(".github/workflows/cd-deploy.yml");
@@ -308,7 +401,17 @@ test("the workflow is off until configured and deploys only on the listed E5 run
   assert.match(wf, /environment: e5-production/);
   assert.match(wf, /cancel-in-progress: false/);
   assert.doesNotMatch(wf, /compose|buildx|docker|podman (build|pull|run)/, "the workflow never builds or runs Compose itself");
-  assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 2, "the deploy job rechecks the trigger on every attempt");
+  assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 3, "both runner jobs recheck the trigger on every attempt");
+});
+
+test("a second job verifies E5 after the deploy job ended, even when that job failed", { skip: workflowSkip }, () => {
+  const [deploy, verify] = workflow().split("\n  verify:\n");
+  assert.ok(verify, "verify job");
+  assert.match(verify, /^ {4}needs: \[authorize, deploy\]$/m);
+  assert.match(verify, /^ {4}if: \$\{\{ always\(\) && needs\.authorize\.outputs\.deploy == 'true' && !inputs\.dry_run \}\}$/m);
+  const runner = /^ {4}runs-on: \[self-hosted.*$/m;
+  assert.equal(verify.match(runner)[0], deploy.match(runner)[0]);
+  assert.match(verify, /node scripts\/cd-deploy\.mjs authorize[\s\S]*cd-qualify\.mjs host[\s\S]*node scripts\/cd-deploy\.mjs verify/);
 });
 
 test("the cutover step can pull the private images with the job's own token", { skip: workflowSkip }, () => {

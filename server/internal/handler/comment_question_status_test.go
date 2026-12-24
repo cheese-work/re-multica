@@ -300,3 +300,23 @@ func TestTwoQuestionsRestoreTheOriginalStatusInEitherOrder(t *testing.T) {
 		})
 	}
 }
+
+// Dismissing the last open question releases the issue like an answer does:
+// nobody can answer a closed card, so the issue must not stay parked for it.
+func TestDismissedQuestionLeavesCheeseDecision(t *testing.T) {
+	defineCheeseDecision(t)
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+	dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
+	first := askExportQuestion(t, f)
+	second := askExportQuestion(t, f)
+
+	dismissQuestion(t, first.ID).Want(http.StatusOK)
+	if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+		t.Fatalf("one open question is left, issue is %q", got)
+	}
+	dismissQuestion(t, second.ID).Want(http.StatusOK)
+	if got := issueStatusOf(t, f.issueID); got != "in_progress" {
+		t.Fatalf("every question is closed, issue is %q", got)
+	}
+}
