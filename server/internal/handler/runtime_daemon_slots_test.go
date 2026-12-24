@@ -173,6 +173,36 @@ func TestRuntimeDaemonSlots(t *testing.T) {
 				t.Fatalf("listed slots after apply = %+v", slots)
 			}
 
+			// The daemon applies an offer before its next heartbeat reports it. A
+			// request made in that gap, an undo included, must still reach it.
+			for _, next := range []int{40, 24} {
+				beat(24)
+				patch(owner, "", set(30), http.StatusOK)
+				if got := beat(24); got != 30 { // applied from here on
+					t.Fatalf("offered limit = %d, want 30", got)
+				}
+				patch(owner, "", set(next), http.StatusOK)
+				if got := beat(30); got != next {
+					t.Fatalf("limit asked for before 30 was reported: offered %d, want %d", got, next)
+				}
+				if got := beat(next); got != 0 {
+					t.Fatalf("still offering %d after the daemon applied %d", got, next)
+				}
+			}
+			patch(owner, "", set(30), http.StatusOK)
+			patch(owner, "", set(40), http.StatusOK)
+			patch(owner, "", set(50), http.StatusOK)
+			if got := beat(40); got != 50 {
+				t.Fatalf("offered limit = %d, want the latest request 50", got)
+			}
+			if slots := listed().DaemonSlots; slots == nil || slots.Max != 40 || slots.PendingMax != 50 {
+				t.Fatalf("listed slots = %+v, want 40 with 50 pending", slots)
+			}
+			// Back at a limit it had left: that change came from elsewhere and wins.
+			if got := beat(24); got != 0 {
+				t.Fatalf("overrode a local change with %d", got)
+			}
+
 			promoteRuntimeTestMemberToAdmin(t, other)
 			patch(other, "", set(30), http.StatusOK)
 

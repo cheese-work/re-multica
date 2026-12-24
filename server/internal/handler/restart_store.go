@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -126,13 +128,34 @@ type restartEntry struct {
 	slotsUntil  time.Time
 }
 
-// slotRequest is offered only while the daemon still reports From. A change
-// from anywhere else wins, so two requests cannot flip the limit back and
-// forth.
-type slotRequest struct{ From, To int }
+// slotRequest asks the daemon for To. From holds the limit reported when it was
+// first asked, then each limit asked for since: the daemon applies an offer
+// before it reports it, so a newer request must reach a daemon at any of them.
+// Any other report is a change from elsewhere, which wins. A report drops the
+// limits before it, so two requests cannot flip the limit back and forth.
+type slotRequest struct {
+	From []int
+	To   int
+}
 
+// pending returns what is left of the request once the daemon reports limit;
+// false when it is applied or overridden.
+func (r slotRequest) pending(limit int) (slotRequest, bool) {
+	i := slices.Index(r.From, limit)
+	if i < 0 || limit == r.To {
+		return slotRequest{}, false
+	}
+	return slotRequest{From: r.From[i:], To: r.To}, true
+}
+
+// parseSlotRequest reads the Redis form, "from[,from...]:to".
 func parseSlotRequest(raw string) (req slotRequest) {
-	_, _ = fmt.Sscanf(raw, "%d:%d", &req.From, &req.To)
+	from, to, _ := strings.Cut(raw, ":")
+	for _, limit := range strings.Split(from, ",") {
+		n, _ := strconv.Atoi(limit)
+		req.From = append(req.From, n)
+	}
+	req.To, _ = strconv.Atoi(to)
 	return req
 }
 
@@ -178,8 +201,12 @@ if not (op and string.find(op, '"status":"queued"', 1, true)) then op = '' end
 local want = ''
 local slots = ARGV[5] ~= '0' and redis.call('GET', KEYS[4])
 if slots then
- local from, to = string.match(slots, '^(%d+):(%d+)$')
- if from == ARGV[5] then want = to else redis.call('DEL', KEYS[4]) end
+ local from, to = string.match(slots, '^([%d,]+):(%d+)$')
+ local at = from and to ~= ARGV[5] and string.find(',' .. from .. ',', ',' .. ARGV[5] .. ',', 1, true)
+ if at then
+  want = to
+  if at > 1 then redis.call('SET', KEYS[4], string.sub(from, at) .. ':' .. to, 'KEEPTTL') end
+ else redis.call('DEL', KEYS[4]) end
 end
 return {op, want}
 `
@@ -228,33 +255,44 @@ func (s *RestartStore) heartbeat(ctx context.Context, b restartBeat, runtimeID s
 	}
 	var want int
 	if b.instance.MaxTasks > 0 && now.Before(e.slotsUntil) {
-		if b.instance.MaxTasks == e.slots.From {
-			want = e.slots.To
-		} else {
+		rest, ok := e.slots.pending(b.instance.MaxTasks)
+		if e.slots, want = rest, rest.To; !ok {
 			e.slotsUntil = time.Time{}
 		}
 	}
 	return b.offer(e.raw, runtimeID), want
 }
 
-// requestSlots queues a slot limit for the machine's next heartbeats. Asking
-// for the current limit withdraws an earlier request.
-func (s *RestartStore) requestSlots(ctx context.Context, key string, req slotRequest) error {
+// A pending request is extended, not replaced: see slotRequest.
+const restartSlotsLua = `
+local from, to = string.match(redis.call('GET', KEYS[1]) or '', '^([%d,]+):(%d+)$')
+if not from then from = ARGV[1] elseif to ~= ARGV[2] then from = from .. ',' .. to end
+if from == ARGV[2] then return redis.call('DEL', KEYS[1]) end
+redis.call('SET', KEYS[1], from .. ':' .. ARGV[2], 'PX', ARGV[3])
+return 1
+`
+
+// requestSlots queues limit to for the machine's next heartbeats, given the
+// limit the daemon last reported.
+func (s *RestartStore) requestSlots(ctx context.Context, key string, reported, to int) error {
 	if s.rdb != nil {
 		slotsKey := restartBeat{key: key}.keys()[3]
-		if req.From == req.To {
-			return s.rdb.Del(ctx, slotsKey).Err()
-		}
-		return s.rdb.Set(ctx, slotsKey, fmt.Sprintf("%d:%d", req.From, req.To), restartSlotsTTL).Err()
+		return s.rdb.Eval(ctx, restartSlotsLua, []string{slotsKey}, reported, to, restartSlotsTTL.Milliseconds()).Err()
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	e := s.entry(key, now)
-	e.slots, e.slotsUntil = req, now.Add(restartSlotsTTL)
-	if req.From == req.To {
-		e.slotsUntil = time.Time{}
+	from := []int{reported}
+	if now.Before(e.slotsUntil) {
+		from = e.slots.From
+		if e.slots.To != to {
+			from = append(from, e.slots.To)
+		}
+	} else if reported == to {
+		return nil
 	}
+	e.slots, e.slotsUntil = slotRequest{From: from, To: to}, now.Add(restartSlotsTTL)
 	if e.retainUntil.Before(e.slotsUntil) {
 		e.retainUntil = e.slotsUntil
 	}
@@ -316,8 +354,9 @@ func (s *RestartStore) access(ctx context.Context, key string, change restartCha
 			slots = mem.slots
 		}
 	}
-	if snap.Instance != nil && snap.Instance.MaxTasks > 0 && snap.Instance.MaxTasks == slots.From {
-		snap.PendingMaxTasks = slots.To
+	if snap.Instance != nil && snap.Instance.MaxTasks > 0 {
+		rest, _ := slots.pending(snap.Instance.MaxTasks)
+		snap.PendingMaxTasks = rest.To
 	}
 	snap.Ambiguous = count > 1
 	var record restartRecord
