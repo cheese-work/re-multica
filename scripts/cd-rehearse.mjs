@@ -184,6 +184,7 @@ async function main() {
   // One backend stops before the next starts, so requests to its own port must fail.
   for (const [name, m] of Object.entries(measured)) assert(m.pauseMs < 1000, `${name}: the load paused for ${m.pauseMs} ms, so the numbers are not complete`);
   for (const name of ["API GET", "API POST"]) assert(measured[name].failed > 0, `control: ${name} shows no gap, so the load did not see the cutover`);
+  for (const [name, m] of Object.entries(measured).filter(([n]) => n.startsWith("Proxy"))) assert(m.failed < measured["API GET"].failed, `${name}: the proxy lost ${m.failed} requests, no fewer than the direct port`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Cutover rehearsal\n\n${table}\n`);
 }
 
