@@ -221,6 +221,8 @@ Em uma tarefa do Claude Code, um resultado de Bash, Grep, WebFetch, tarefa em se
 
 No Claude Code, os resultados da ferramenta Read e de chamadas de ferramenta com falha são entregues sem alteração.
 
+Em uma tarefa do Antigravity, os resultados de comandos, tarefas em segundo plano, buscas na web e MCP são limitados da mesma forma, e as leituras de arquivos são entregues sem alteração. Isso exige o `agy` 1.5.22 ou posterior e uma execução que possa receber mensagens enquanto trabalha, porque os dois recursos usam o mesmo [arquivo de hooks](/providers).
+
 Os resultados de servidores MCP gerenciados pelo daemon (apps conectados, MCP remoto, hooks de plugin) são limitados da mesma forma em todos os runtimes, inclusive os resultados de erro.
 
 ## Limpeza e retenção [#cleanup]
