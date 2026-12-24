@@ -200,6 +200,8 @@ func TestSystemdUnitContent(t *testing.T) {
 		`Environment="PATH=/home/u/.local/bin:/usr/bin"`,
 		"Restart=on-failure",
 		"RestartSec=10",
+		// An OOM kill inside one agent task must not take the daemon down.
+		"OOMPolicy=continue",
 		// The binary-update handoff contract: runDaemonForeground exits with
 		// this status under our unit and systemd must restart the new binary.
 		"RestartForceExitStatus=" + strconv.Itoa(daemonHandoffExitStatus),
