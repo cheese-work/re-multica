@@ -2668,6 +2668,7 @@
         "get_doc": "读取文档",
         "list_agents_and_squads": "列出智能体与小队",
         "list_members": "列出成员",
+        "list_runs": "列出运行",
         "create_issue": "创建任务",
         "update_issue": "更新任务",
         "add_comment": "写入评论",

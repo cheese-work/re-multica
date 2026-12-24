@@ -3356,6 +3356,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 				r.Get("/comments/{commentId}", h.GetIssueComment)
 				r.Get("/pinned-comments", h.ListPinnedComments)
 				r.Post("/comments", h.CreateComment)
+				r.Get("/task-runs", h.ListTasksByIssue)
 			})
 		})
 
@@ -3381,6 +3382,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 		})
 
 		r.Get("/api/agents", h.ListAgents)
+		r.Get("/api/agents/{id}/tasks", h.ListAgentTasks)
 		r.Get("/api/squads", h.ListSquads)
 	})
 	return r
