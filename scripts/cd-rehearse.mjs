@@ -3,7 +3,7 @@
 // It first reproduces the runner cleanup that killed a finished deployment, then measures how long
 // requests fail during a cutover. Run by .github/workflows/cd-rehearsal.yml. Never run it on a host
 // that serves anyone: it kills processes and recreates containers.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,19 +47,20 @@ export function tracked(id, proc = "/proc", self = process.pid) {
 }
 
 // results: [{ at, ms, ok }] of one target. The gap runs from the last request that worked before a
-// failure to the next one that worked, by start time.
+// failure to the next one that worked, by start time. The pause is the longest time without a request.
 export function summarize(results) {
   const sorted = [...results].sort((a, b) => a.at - b.at);
   let gap = 0;
   let good = sorted[0]?.at ?? 0;
   let failing = false;
+  const pause = Math.max(0, ...sorted.slice(1).map((r, i) => r.at - sorted[i].at));
   for (const r of sorted) {
     if (r.ok && failing) gap = Math.max(gap, r.at - good);
     if (r.ok) good = r.at;
     failing = !r.ok;
   }
   if (failing) gap = Math.max(gap, sorted.at(-1).at - good);
-  return { requests: sorted.length, failed: sorted.filter((r) => !r.ok).length, gapMs: gap, slowestMs: Math.max(0, ...sorted.filter((r) => r.ok).map((r) => r.ms)) };
+  return { requests: sorted.length, failed: sorted.filter((r) => !r.ok).length, gapMs: gap, slowestMs: Math.max(0, ...sorted.filter((r) => r.ok).map((r) => r.ms)), pauseMs: pause };
 }
 
 // Sends each target a request every 50 ms, without waiting for answers, until stopped. Any answer
@@ -79,6 +80,17 @@ export function load(targets, fetchImpl = fetch) {
     await Promise.all(pending);
     return Object.fromEntries(Object.entries(results).map(([name, r]) => [name, summarize(r)]));
   };
+}
+
+// Runs load() in a process of its own: cutover() blocks this one while a host command runs, which is
+// exactly when requests fail. Returns the function that stops it and reads the summary.
+export function measure(targets) {
+  const { RUNNER_TRACKING_ID: _, ...env } = process.env;
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "load", JSON.stringify(targets)], { env, stdio: ["pipe", "pipe", "inherit"] });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  const closed = new Promise((r) => child.on("close", r));
+  return async () => (child.stdin.end(), await closed, JSON.parse(out));
 }
 
 const answers = async (url) => (await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null))?.ok ?? false;
@@ -152,20 +164,32 @@ async function main() {
   // Both paths, same cutover. Nothing holds the proxy here, so it can still lose a request that
   // arrives while a container shuts down.
   console.log("== cutover under load");
-  const stop = load([
+  const ids = () => CONTAINERS.map((c) => sh("podman", ["inspect", c, "--format", "{{.Id}}"]));
+  const before = ids();
+  const stop = measure([
     ["API GET", `${API}/readyz`], ["API POST", `${API}/api/cd-rehearsal`, "POST"], ["Web page", `${WEB}/login`], ["Web to API", `${WEB}/api/config`],
     ["Proxy: API GET", `${PROXY_API}/readyz`], ["Proxy: API POST", `${PROXY_API}/api/cd-rehearsal`, "POST"], ["Proxy: web page", `${PROXY_WEB}/login`]]);
   await sleep(3000);
   const outcome = await deploy(TO).catch((err) => err.message);
   const measured = await stop();
   assert(outcome === "deployed", `cutover ended as ${outcome}`);
+  const after = ids();
+  assert(before.every((id, i) => id !== after[i]), "a container was not replaced, so there was no cutover to measure");
   await endJob();
   assert((await deploy({ sha: TO.sha, verify: true })) === "verified", "the deployed containers died with the job");
 
   const rows = Object.entries(measured).map(([name, m]) => `| ${name} | ${m.requests} | ${m.failed} | ${(m.gapMs / 1000).toFixed(1)} s | ${(m.slowestMs / 1000).toFixed(1)} s |`);
   const table = ["| Target | Requests | Failed | Longest gap | Slowest answer |", "|---|---|---|---|---|", ...rows].join("\n");
   console.log(table);
+  // One backend stops before the next starts, so requests to its own port must fail.
+  for (const [name, m] of Object.entries(measured)) assert(m.pauseMs < 1000, `${name}: the load paused for ${m.pauseMs} ms, so the numbers are not complete`);
+  for (const name of ["API GET", "API POST"]) assert(measured[name].failed > 0, `control: ${name} shows no gap, so the load did not see the cutover`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Cutover rehearsal\n\n${table}\n`);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) await main();
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  if (process.argv[2] === "load") {
+    const stop = load(JSON.parse(process.argv[3]));
+    process.stdin.resume().on("end", async () => console.log(JSON.stringify(await stop())));
+  } else await main();
+}
