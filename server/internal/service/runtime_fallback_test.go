@@ -348,3 +348,44 @@ func TestRuntimeFallbackHoldsLocalFolderWork(t *testing.T) {
 		t.Fatalf("after a manual choice entry 1 claimed %q, want the folder task", got)
 	}
 }
+
+// Runs left on a lost machine do not use up the agent's limit on the backup.
+// They count again once that machine is back, so the limit holds from then on.
+func TestRuntimeFallbackLostRunsFreeTheLimit(t *testing.T) {
+	for _, limit := range []int{1, 3} {
+		t.Run(fmt.Sprintf("limit %d", limit), func(t *testing.T) {
+			f := newFallbackFixture(t, true)
+			f.exec(`UPDATE agent SET max_concurrent_tasks = $2 WHERE id = $1`, f.agentID, limit)
+			for range limit {
+				f.queue("running", testutil.Cols{"started_at": testutil.Raw("now()")})
+			}
+			for range limit + 1 {
+				f.queue("queued", nil)
+			}
+			f.setOnline(0, false)
+			f.sweep(30 * time.Second)
+			f.wantAt(1, "machine lost with the agent at its limit")
+			claim := func() bool {
+				t.Helper()
+				task, err := f.svc.ClaimTaskForRuntime(t.Context(), util.MustParseUUID(f.runtimes[1]))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return task != nil
+			}
+			f.setOnline(0, true)
+			if claim() {
+				t.Fatal("claimed while the old machine is online with its runs active")
+			}
+			f.setOnline(0, false)
+			for i := range limit {
+				if !claim() {
+					t.Fatalf("queued task %d was not claimed on the backup", i)
+				}
+			}
+			if claim() {
+				t.Fatal("claimed more than the limit on the backup")
+			}
+		})
+	}
+}
