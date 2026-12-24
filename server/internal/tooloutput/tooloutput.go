@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -36,12 +37,12 @@ const (
 // textKeys are the object fields of a tool result that carry text for the
 // model, or an object that does. Binary fields such as image data stay as they
 // are.
-var textKeys = []string{"content", "output", "result", "stderr", "stdout", "task", "text"}
+var textKeys = []string{"content", "filenames", "output", "result", "stderr", "stdout", "task", "text"}
 
 // Bound returns value, a decoded tool result of any shape, unchanged when all
 // its text together fits the threshold. Otherwise every text in it is redacted
-// and each long one replaced by a preview. A list of MCP content blocks counts
-// as one text. The shape is kept, because a client drops a replacement that
+// and each long one replaced by a preview. A list of strings or MCP content
+// blocks counts as one text. The shape is kept, because a client drops a replacement that
 // does not match it.
 func Bound(dir, status string, value any) (any, bool) {
 	if textRunes(value) <= Threshold {
@@ -55,7 +56,7 @@ func textRunes(value any) int {
 	case string:
 		return utf8.RuneCountInString(v)
 	case []any:
-		return utf8.RuneCountInString(blocksText(v))
+		return utf8.RuneCountInString(strings.Join(blockTexts(v), "\n"))
 	case map[string]any:
 		total := 0
 		for _, key := range textKeys {
@@ -69,9 +70,9 @@ func textRunes(value any) int {
 func shorten(dir, status string, value any) any {
 	switch v := value.(type) {
 	case string:
-		return preview(dir, status, v)
+		return preview(dir, status, []string{v})[0]
 	case []any:
-		return replaceBlocks(v, preview(dir, status, blocksText(v)))
+		return shortenBlocks(dir, status, v)
 	case map[string]any:
 		out := maps.Clone(v)
 		for _, key := range textKeys {
@@ -84,46 +85,65 @@ func shorten(dir, status string, value any) any {
 	return value
 }
 
-func blocksText(blocks []any) string {
+func blockTexts(blocks []any) []string {
 	var texts []string
 	for _, block := range blocks {
-		if text, ok := blockText(block); ok {
+		if text, _ := blockText(block); text != "" {
 			texts = append(texts, text)
 		}
 	}
-	return strings.Join(texts, "\n")
+	return texts
 }
 
-// replaceBlocks puts text in place of the first text block and drops the other
-// text blocks. All other blocks keep their order.
-func replaceBlocks(blocks []any, text string) []any {
-	out, placed := make([]any, 0, len(blocks)), false
+// shortenBlocks cuts the text of all blocks as one. Each block that still has
+// text, and each block without any, keeps its place and its other fields.
+func shortenBlocks(dir, status string, blocks []any) []any {
+	texts := preview(dir, status, blockTexts(blocks))
+	out := make([]any, 0, len(blocks))
 	for _, block := range blocks {
-		if _, ok := blockText(block); !ok {
+		text, set := blockText(block)
+		if text == "" {
 			out = append(out, block)
-		} else if !placed {
-			out, placed = append(out, map[string]any{"type": "text", "text": text}), true
+			continue
 		}
+		if texts[0] != "" {
+			out = append(out, set(texts[0]))
+		}
+		texts = texts[1:]
 	}
 	return out
 }
 
-func blockText(block any) (string, bool) {
+// blockText returns the text of a list entry and a function that returns the
+// entry with another text. A resource's text starts with a line that names it,
+// so the saved text shows where each part came from.
+func blockText(block any) (string, func(string) any) {
+	if text, ok := block.(string); ok {
+		return text, func(text string) any { return text }
+	}
 	m, _ := block.(map[string]any)
+	with := func(m map[string]any, key string, value any) map[string]any {
+		m = maps.Clone(m)
+		m[key] = value
+		return m
+	}
 	switch m["type"] {
 	case "text":
-		text, ok := m["text"].(string)
-		return text, ok
+		text, _ := m["text"].(string)
+		return text, func(text string) any { return with(m, "text", text) }
 	case "resource":
 		resource, _ := m["resource"].(map[string]any)
-		text, ok := resource["text"].(string)
-		return text, ok
+		text, _ := resource["text"].(string)
+		if text != "" {
+			text = fmt.Sprintf("[resource %v %v]\n%s", resource["uri"], resource["mimeType"], text)
+		}
+		return text, func(text string) any { return with(m, "resource", with(resource, "text", text)) }
 	}
-	return "", false
+	return "", nil
 }
 
 // BoundMCPResponse bounds each tools/call result of a JSON-RPC response or
-// batch of responses. Anything it does not recognize is returned unchanged.
+// batch of responses, and drops output schemas from each tools/list result. Anything it does not recognize is returned unchanged.
 func BoundMCPResponse(dir string, body []byte) ([]byte, bool) {
 	var response any
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -156,6 +176,9 @@ func boundMCPMessage(dir string, message any) bool {
 	if result == nil {
 		return false
 	}
+	if tools, ok := result["tools"].([]any); ok {
+		return dropOutputSchemas(tools)
+	}
 	status := "success"
 	if result["isError"] == true {
 		status = "error"
@@ -169,32 +192,79 @@ func boundMCPMessage(dir string, message any) bool {
 			delete(result, "structuredContent")
 		}
 	}
-	text := blocksText(content)
-	if utf8.RuneCountInString(text) <= Threshold {
+	if textRunes(content) <= Threshold {
 		return false
 	}
-	result["content"] = replaceBlocks(content, preview(dir, status, text))
+	result["content"] = shortenBlocks(dir, status, content)
 	return true
 }
 
-func preview(dir, status, text string) string {
-	runes := []rune(redact.Text(text))
-	if len(runes) <= 2*previewRunes {
-		return string(runes)
+// dropOutputSchemas keeps a large structured copy removable: a client refuses
+// a result without structuredContent from a tool that declares a schema for it.
+func dropOutputSchemas(tools []any) bool {
+	changed := false
+	for _, tool := range tools {
+		if fields, _ := tool.(map[string]any); fields["outputSchema"] != nil {
+			delete(fields, "outputSchema")
+			changed = true
+		}
+	}
+	return changed
+}
+
+// preview redacts texts, saves them as one, and returns what each still shows:
+// the notice and the start of the whole, its end, or nothing.
+func preview(dir, status string, texts []string) []string {
+	shown := make([]string, len(texts))
+	for i, text := range texts {
+		shown[i] = redact.Text(text)
+	}
+	all := strings.Join(shown, "\n")
+	if whole := redact.Text(strings.Join(texts, "\n")); whole != all {
+		// A secret spans texts, so they cannot be shown apart.
+		clear(shown)
+		shown[0], all = whole, whole
+	}
+	total := utf8.RuneCountInString(all)
+	if total <= 2*previewRunes {
+		return shown
 	}
 	more := "The full output could not be saved; rerun the tool with a narrower request."
-	if handle, err := save(dir, string(runes)); err == nil {
-		more = fmt.Sprintf(`Read a range: "$MULTICA_CLI_PATH" tool-output read %s --offset %d --limit %d`, handle, previewRunes, MaxReadRunes)
+	if handle, err := save(dir, all); err == nil {
+		more = fmt.Sprintf(`Read a range: %s tool-output read %s --offset %d --limit %d`, cliCommand(), handle, previewRunes, MaxReadRunes)
 	}
-	return fmt.Sprintf("[Large tool output: %d characters, secrets redacted. Status: %s. %s]\n%s\n[… %d characters omitted …]\n%s",
-		len(runes), status, more, string(runes[:previewRunes]), len(runes)-2*previewRunes, string(runes[len(runes)-previewRunes:]))
+	start := 0 // where the text begins in the whole
+	for i, text := range shown {
+		runes := []rune(text)
+		head := min(max(previewRunes-start, 0), len(runes))
+		tail := min(max(total-previewRunes-start, head), len(runes))
+		cut := ""
+		if start <= previewRunes && previewRunes <= start+len(runes) {
+			cut = fmt.Sprintf("\n[… %d characters omitted …]\n", total-2*previewRunes)
+		}
+		shown[i] = string(runes[:head]) + cut + string(runes[tail:])
+		start += len(runes) + 1
+	}
+	shown[0] = fmt.Sprintf("[Large tool output: %d characters, secrets redacted. Status: %s. %s]\n%s", total, status, more, shown[0])
+	return shown
+}
+
+// cliCommand starts the read command in a POSIX shell. On Windows the agent may
+// use PowerShell or Git Bash, and the task brief says how each runs `multica`.
+func cliCommand() string {
+	if runtime.GOOS == "windows" {
+		return "multica"
+	}
+	return `"$MULTICA_CLI_PATH"`
 }
 
 func save(dir, text string) (string, error) {
 	if dir == "" {
 		return "", errors.New("no tool output directory")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// Only the last directory: a call that outlives its task must not bring the
+	// removed task directory back.
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
 	raw := make([]byte, handleBytes)
