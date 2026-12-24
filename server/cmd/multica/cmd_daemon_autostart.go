@@ -797,6 +797,9 @@ func systemdUnitContent(spec autostartSpec) string {
 	}
 	b.WriteString("Restart=on-failure\n")
 	b.WriteString("RestartSec=10\n")
+	// The default (stop) ends the whole daemon when the kernel OOM-kills one
+	// agent process in the unit's cgroup.
+	b.WriteString("OOMPolicy=continue\n")
 	b.WriteString(fmt.Sprintf("RestartForceExitStatus=%d\n", daemonHandoffExitStatus))
 	b.WriteString("\n[Install]\n")
 	b.WriteString("WantedBy=default.target\n")
