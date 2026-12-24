@@ -1318,13 +1318,14 @@ WITH groups AS (
   EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.context->>'wakeup_id'=w.id::text AND t.status='dispatched')::bool AS own_claimed,
   (w.system_rule IS NULL AND EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id=w.issue_id AND t.status='queued'
     AND t.agent_id=w.agent_id AND t.originator_user_id=w.created_by))::bool AS user_waiting,
+  COALESCE(w.last_error LIKE 'Run not admitted: %', false)::bool AS admission_held,
   min(r.created_at)::timestamptz AS oldest, count(*)::int AS inputs
  FROM issue_wakeup_receipt r JOIN issue_wakeup w ON w.id=r.wakeup_id
  WHERE r.processed_at IS NULL
   AND ($5::uuid[] IS NULL OR w.workspace_id = ANY($5::uuid[]))
- GROUP BY 1,2,3,4,5,6
+ GROUP BY 1,2,3,4,5,6,7
 )
-SELECT g.wakeup_id, g.issue_id, g.system_rule, g.reserved, g.own_claimed, g.user_waiting, g.oldest, g.inputs FROM groups g
+SELECT g.wakeup_id, g.issue_id, g.system_rule, g.reserved, g.own_claimed, g.user_waiting, g.admission_held, g.oldest, g.inputs FROM groups g
 WHERE $1::timestamptz IS NULL
    OR (g.oldest, g.wakeup_id, g.reserved) > ($1::timestamptz, $2::uuid, $3::bool)
 ORDER BY g.oldest, g.wakeup_id, g.reserved LIMIT $4
@@ -1339,14 +1340,15 @@ type ListPendingWakeupInputGroupsParams struct {
 }
 
 type ListPendingWakeupInputGroupsRow struct {
-	WakeupID    pgtype.UUID        `json:"wakeup_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	SystemRule  bool               `json:"system_rule"`
-	Reserved    bool               `json:"reserved"`
-	OwnClaimed  bool               `json:"own_claimed"`
-	UserWaiting bool               `json:"user_waiting"`
-	Oldest      pgtype.Timestamptz `json:"oldest"`
-	Inputs      int32              `json:"inputs"`
+	WakeupID      pgtype.UUID        `json:"wakeup_id"`
+	IssueID       pgtype.UUID        `json:"issue_id"`
+	SystemRule    bool               `json:"system_rule"`
+	Reserved      bool               `json:"reserved"`
+	OwnClaimed    bool               `json:"own_claimed"`
+	UserWaiting   bool               `json:"user_waiting"`
+	AdmissionHeld bool               `json:"admission_held"`
+	Oldest        pgtype.Timestamptz `json:"oldest"`
+	Inputs        int32              `json:"inputs"`
 }
 
 // Scheduler observability over unprocessed inputs, grouped per rule and by
@@ -1361,6 +1363,7 @@ type ListPendingWakeupInputGroupsRow struct {
 //	user_waiting: a queued run of the rule's agent, run as its creator, will
 //	              take them along (hasWaitingRun). Platform rules wait for the
 //	              issue's current target instead; the caller resolves that.
+//	admission_held: run admission declined the one-time wait and kept it.
 //
 // Oldest groups first, one page at a time: the caller pages with the last
 // group's (oldest, wakeup_id, reserved) until a short page, so no group is
@@ -1387,6 +1390,7 @@ func (q *Queries) ListPendingWakeupInputGroups(ctx context.Context, arg ListPend
 			&i.Reserved,
 			&i.OwnClaimed,
 			&i.UserWaiting,
+			&i.AdmissionHeld,
 			&i.Oldest,
 			&i.Inputs,
 		); err != nil {

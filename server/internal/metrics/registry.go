@@ -62,6 +62,7 @@ func NewRegistry(opts RegistryOptions) *Registry {
 	reg.MustRegister(wecomMetrics.Collectors()...)
 	dbRoutingMetrics := NewDBRoutingMetrics()
 	reg.MustRegister(dbRoutingMetrics.Collectors()...)
+	reg.MustRegister(RunAdmissionDeclined)
 
 	if opts.Pool != nil {
 		reg.MustRegister(NewDBCollector(opts.Pool, opts.ReplicaPool), newDBTableCollector(opts.Pool))
