@@ -167,6 +167,7 @@ type AgentRuntime struct {
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
 	PausedAt           pgtype.Timestamptz `json:"paused_at"`
 	PauseReason        pgtype.Text        `json:"pause_reason"`
+	ResumedAt          pgtype.Timestamptz `json:"resumed_at"`
 }
 
 type AgentRuntimePoolMember struct {

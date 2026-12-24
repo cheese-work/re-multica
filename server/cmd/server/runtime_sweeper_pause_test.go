@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -55,8 +56,54 @@ func TestSweepsKeepWorkWaitingForPausedRuntime(t *testing.T) {
 	if failed := sweep(); failed[queued] || failed[retry] {
 		t.Fatalf("paused machine: queued task failed = %t, waiting retry failed = %t; want both kept", failed[queued], failed[retry])
 	}
-	fx.Exec(t, `UPDATE agent_runtime SET paused_at = NULL WHERE id = $1`, runtimeID)
+	// Resumed from the browser before the machine is switched on: it gets a full
+	// grace to come back. Resuming twice does not start another one.
+	resume := func() {
+		t.Helper()
+		if _, err := queries.SetAgentRuntimesPaused(t.Context(), db.SetAgentRuntimesPausedParams{ID: util.MustParseUUID(runtimeID), WorkspaceID: util.MustParseUUID(testWorkspaceID)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resume()
+	if failed := sweep(); failed[queued] || failed[retry] {
+		t.Fatalf("just resumed: queued task failed = %t, waiting retry failed = %t; want both kept", failed[queued], failed[retry])
+	}
+	fx.Exec(t, `UPDATE agent_runtime SET resumed_at = now() - interval '4 hours' WHERE id = $1`, runtimeID)
+	resume()
 	if failed := sweep(); !failed[queued] || !failed[retry] {
 		t.Fatalf("resumed but gone: queued task failed = %t, waiting retry failed = %t; want both failed", failed[queued], failed[retry])
+	}
+}
+
+// Deleting the row of a paused machine would lose the pause: the machine would
+// register again and take work.
+func TestRuntimeGCKeepsPausedRuntime(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+	fx := testutil.New(testPool, testWorkspaceID, testUserID)
+	runtimeID := fx.Runtime(t, "paused empty machine", testutil.Cols{
+		"owner_id": testUserID, "status": "offline", "paused_at": testutil.Raw("now()"),
+		"last_seen_at": testutil.Raw("now() - interval '100 years'"),
+	})
+	queries := db.New(testPool)
+	collectable := func() (listed, eligible bool) {
+		t.Helper()
+		ids, err := queries.ListStaleOfflineRuntimeGCCandidates(t.Context(), db.ListStaleOfflineRuntimeGCCandidatesParams{StaleSeconds: offlineRuntimeTTLSeconds, MaxPerTick: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eligible, err = queries.IsAgentRuntimeEligibleForGC(t.Context(), db.IsAgentRuntimeEligibleForGCParams{ID: util.MustParseUUID(runtimeID), StaleSeconds: offlineRuntimeTTLSeconds})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Contains(ids, util.MustParseUUID(runtimeID)), eligible
+	}
+	if listed, eligible := collectable(); listed || eligible {
+		t.Fatalf("paused: listed = %t, eligible = %t; want neither", listed, eligible)
+	}
+	fx.Exec(t, `UPDATE agent_runtime SET paused_at = NULL WHERE id = $1`, runtimeID)
+	if listed, eligible := collectable(); !listed || !eligible {
+		t.Fatalf("not paused: listed = %t, eligible = %t; want both", listed, eligible)
 	}
 }

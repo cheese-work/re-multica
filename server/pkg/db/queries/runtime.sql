@@ -255,6 +255,7 @@ WITH target AS (
 UPDATE agent_runtime rt
 SET paused_at = CASE WHEN @paused::bool THEN COALESCE(rt.paused_at, now()) END,
     pause_reason = CASE WHEN @paused::bool THEN sqlc.narg('pause_reason')::text END,
+    resumed_at = CASE WHEN NOT @paused::bool AND rt.paused_at IS NOT NULL THEN now() ELSE rt.resumed_at END,
     updated_at = now()
 FROM target
 WHERE rt.id = target.id
@@ -760,9 +761,11 @@ WHERE id = $1;
 -- excluded here so one permanently-deferred task cannot monopolise the front
 -- of every batch and starve otherwise-drainable runtimes. The per-runtime
 -- transaction re-checks every predicate after taking FOR UPDATE, so this is an
--- efficiency filter rather than the correctness boundary.
+-- efficiency filter rather than the correctness boundary. A paused runtime
+-- stays: deleting it would lose the pause when the machine registers again.
 SELECT id FROM agent_runtime
 WHERE status = 'offline'
+  AND paused_at IS NULL
   AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)
   AND NOT EXISTS (
     SELECT 1 FROM runtime_profile p
@@ -796,7 +799,8 @@ SELECT EXISTS (
   WHERE agent_runtime.id = @id
     AND status = 'offline'
     AND (@skip_retention_period::boolean
-         OR last_seen_at < now() - make_interval(secs => @stale_seconds::double precision))
+         OR (paused_at IS NULL
+             AND last_seen_at < now() - make_interval(secs => @stale_seconds::double precision)))
     AND NOT EXISTS (
       SELECT 1 FROM runtime_profile p
       WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id

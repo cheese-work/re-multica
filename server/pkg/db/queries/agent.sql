@@ -1969,7 +1969,8 @@ RETURNING *;
 -- Expire queued work only when the task has waited beyond reconnect grace AND
 -- its runtime has been offline for longer than that grace (last_seen_at on an
 -- offline row is the last moment it was known alive). A paused runtime's queue
--- waits however long the machine is shut down. Online runtimes keep
+-- waits however long the machine is shut down, and a resume starts a new grace,
+-- because the machine may be switched on after it. Online runtimes keep
 -- their queues regardless of length. Missing runtime references are handled
 -- defensively.
 --
@@ -1989,7 +1990,7 @@ WITH victims AS (
               SELECT 1 FROM agent_runtime r
               WHERE r.id = agent_task_queue.runtime_id
                 AND r.status <> 'online' AND r.paused_at IS NULL
-                AND COALESCE(r.last_seen_at, r.updated_at) <
+                AND GREATEST(COALESCE(r.last_seen_at, r.updated_at), r.resumed_at) <
                     now() - make_interval(secs => @reconnect_grace_secs::double precision)
           )
       )
@@ -2019,7 +2020,7 @@ WHERE t.id = v.id
           SELECT 1 FROM agent_runtime r
           WHERE r.id = t.runtime_id
             AND r.status <> 'online' AND r.paused_at IS NULL
-            AND COALESCE(r.last_seen_at, r.updated_at) <
+            AND GREATEST(COALESCE(r.last_seen_at, r.updated_at), r.resumed_at) <
                 now() - make_interval(secs => @reconnect_grace_secs::double precision)
       )
   )
@@ -2034,7 +2035,8 @@ RETURNING t.*;
 -- A runtime_offline retry waits in deferred until its runtime returns healthy.
 -- Give that recovery state a bounded exit: after one full reconnect grace,
 -- fail it with a non-retryable reason so issues, agents, and runtime GC can
--- converge. A runtime that is healthy or paused when this query runs wins the race and
+-- converge. A runtime that is healthy, paused or resumed within the grace when
+-- this query runs wins the race and
 -- remains deferred for the next daemon poll to promote. The parent join is the
 -- lineage discriminator; provider backoff and other deferred task types are
 -- intentionally excluded.
@@ -2048,7 +2050,8 @@ WITH victims AS (
       AND NOT EXISTS (
           SELECT 1 FROM agent_runtime runtime
           WHERE runtime.id = retry.runtime_id
-            AND (runtime.status = 'online' OR runtime.paused_at IS NOT NULL)
+            AND (runtime.status = 'online' OR runtime.paused_at IS NOT NULL
+             OR runtime.resumed_at >= now() - make_interval(secs => @reconnect_grace_secs::double precision))
       )
     ORDER BY retry.fire_at, retry.created_at
     LIMIT @max_per_tick::int
@@ -2073,7 +2076,8 @@ WHERE retry.id = victims.id
   AND NOT EXISTS (
       SELECT 1 FROM agent_runtime runtime
       WHERE runtime.id = retry.runtime_id
-        AND (runtime.status = 'online' OR runtime.paused_at IS NOT NULL)
+        AND (runtime.status = 'online' OR runtime.paused_at IS NOT NULL
+             OR runtime.resumed_at >= now() - make_interval(secs => @reconnect_grace_secs::double precision))
   )
 RETURNING retry.*;
 

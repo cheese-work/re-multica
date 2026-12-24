@@ -50,7 +50,7 @@ A run typically moves through these states:
 | `failed` | The run errored or was interrupted |
 | `cancelled` | The run was stopped manually |
 
-When the runtime is online, a new run usually starts quickly; if the runtime goes offline after the run enters the queue, the run stays queued until it recovers. Waiting a long time does not expire a queued run: a runtime that keeps heartbeating is busy, not gone, so its backlog can drain however long that takes. A queued run fails only when **both** are true: its runtime has been silent past the reconnect grace, **and** the run itself has been queued that long. The second condition covers work assigned to a machine that is already asleep: instead of failing straight away, the run gets a full grace period for you to wake the machine.
+When the runtime is online, a new run usually starts quickly; if the runtime goes offline after the run enters the queue, the run stays queued until it recovers. Waiting a long time does not expire a queued run: a runtime that keeps heartbeating is busy, not gone, so its backlog can drain however long that takes. A queued run fails only when **both** are true: its runtime has been silent past the reconnect grace, **and** the run itself has been queued that long. The second condition covers work assigned to a machine that is already asleep: instead of failing straight away, the run gets a full grace period for you to wake the machine. While a runtime is [paused](/daemon-runtimes), its queue waits however long the machine is off, and resuming it starts a new grace period.
 
 <Callout type="info">
 If the system already knows the target runtime is offline before triggering, some immediate actions report that the run cannot start right now instead of creating a run nothing can claim.
@@ -107,7 +107,7 @@ The failure reasons shown in the execution log and [Analytics](/analytics#errors
 | Reason | Meaning | What to do |
 | --- | --- | --- |
 | `runtime_offline` | The runtime went offline during the run | Restore the runtime and retry; see [Daemon and runtimes](/daemon-runtimes) |
-| `queued_expired` | The runtime stopped heartbeating for longer than the reconnect grace, and the run had also been queued that long | Confirm the runtime is online, then retry |
+| `queued_expired` | The runtime stopped heartbeating for longer than the reconnect grace, and the run had also been queued that long, and the runtime was not paused | Confirm the runtime is online, then retry |
 | `runtime_recovery` | The daemon reclaimed an interrupted run after restarting | Retry directly |
 | `environment_prepare_failed` | The daemon could not set up the execution environment for this run — its working directory, or the local runtime config written into it | Read the raw error to see which step failed, then check that machine: disk space, permissions, a directory still in use, or the AI coding tool's local config |
 | `local_directory_missing` | The local folder linked to the project no longer exists on the computer running the agent — it was deleted or moved after it was linked | Restore the folder at the same path, then retry. To use a new location, remove the old folder from **Resources** (its **⋯** menu → **Remove**) and link the new one from Desktop on that computer — browsers cannot pick folders; see [Project resources](/project-resources) |
