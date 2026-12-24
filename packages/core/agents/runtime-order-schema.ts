@@ -33,4 +33,8 @@ export const RuntimeOrderSchema = z.object({
 });
 
 export type RuntimeOrder = z.infer<typeof RuntimeOrderSchema>;
-export type RuntimeOrderEntry = RuntimeOrder["entries"][number];
+/**
+ * `keep_settings` is sent only. False means the settings were edited here;
+ * otherwise the server keeps the ones it has, which may be newer than ours.
+ */
+export type RuntimeOrderEntry = RuntimeOrder["entries"][number] & { keep_settings?: boolean };

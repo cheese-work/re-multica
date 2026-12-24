@@ -90,6 +90,18 @@ describe("RuntimeOrderTab", () => {
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
   });
 
+  it("leaves the settings of entries nobody edited to the server", async () => {
+    await renderTab(order({ entries: [entry("rt-1", { model: "old" }), entry("rt-2")] }));
+    fireEvent.click(screen.getByRole("button", { name: "pick rt-3" }));
+    fireEvent.click(screen.getByRole("button", { name: text.save }));
+    await waitFor(() => expect(putOrder).toHaveBeenCalled());
+    expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
+      { runtime_id: "rt-1", model: "model-x", keep_settings: true },
+      { runtime_id: "rt-2", keep_settings: true },
+      { runtime_id: "rt-3", keep_settings: false },
+    ]);
+  });
+
   it("lets arrow keys reach the drag inside the settings dialog, which stops them", async () => {
     getOrder.mockResolvedValue(order({ entries: [entry("rt-1"), entry("rt-2")] }));
     render(
@@ -127,7 +139,7 @@ describe("RuntimeOrderTab", () => {
     await renderTab(order({ entries: [entry("rt-1"), entry("rt-2")] }));
     const removes = () => screen.getAllByRole("button", { name: /^Remove / });
     expect(removes()[0]).toBeDisabled();
-    expect(screen.getByText(text.remove_current_locked)).toBeInTheDocument();
+    expect(screen.getByText(text.remove_current_locked, { exact: false })).toBeInTheDocument();
     fireEvent.click(removes()[1]!);
     expect(removes()[0]).toBeEnabled();
     fireEvent.click(removes()[0]!);
@@ -187,8 +199,8 @@ describe("RuntimeOrderTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: text.save }));
     await waitFor(() => expect(putOrder).toHaveBeenCalled());
     expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
-      { runtime_id: "rt-1", model: "" },
-      { runtime_id: "rt-2", model: "model-y", custom_args: ["--api-key", "****", "--verbose"] },
+      { runtime_id: "rt-1", model: "model-x", keep_settings: true },
+      { runtime_id: "rt-2", model: "model-y", custom_args: ["--api-key", "****", "--verbose"], keep_settings: false },
     ]);
   });
 
