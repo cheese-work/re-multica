@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
+import type { AgentRuntime } from "../types";
 
 export const runtimeKeys = {
   all: (wsId: string) => ["runtimes", wsId] as const,
@@ -33,6 +34,12 @@ export function machineRunsOptions(wsId: string, runtimeId: string) {
     queryFn: () => api.getMachineRuns(runtimeId),
     refetchInterval: 10 * 1000,
   });
+}
+
+// Daemon slots change with heartbeats, which emit no realtime event.
+export function daemonSlotsRefetchInterval(runtimes: AgentRuntime[] | undefined) {
+  if (!runtimes?.some((r) => r.daemon_slots)) return false;
+  return runtimes.some((r) => r.daemon_slots?.pending_max) ? 3_000 : 30_000;
 }
 
 // The server's pinned daemon build (RC-231). It changes only on redeploy.
@@ -103,5 +110,16 @@ export function runtimeListOptions(wsId: string, owner?: "me", wsSlug?: string) 
   return queryOptions({
     queryKey: owner === "me" ? runtimeKeys.listMine(wsId) : runtimeKeys.list(wsId),
     queryFn: () => api.listRuntimes({ workspace_id: wsId, owner }, wsSlug),
+  });
+}
+
+/**
+ * The runtime list for the pages that show daemon slots. Every page subscribes
+ * to the plain list for agent presence, so polling must stay out of it.
+ */
+export function runtimeListWithSlotsOptions(wsId: string) {
+  return queryOptions({
+    ...runtimeListOptions(wsId),
+    refetchInterval: (query) => daemonSlotsRefetchInterval(query.state.data),
   });
 }

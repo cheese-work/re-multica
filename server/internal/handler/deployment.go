@@ -15,8 +15,10 @@ import (
 )
 
 // deploymentAncestry reports a merged pull request's merge commit and whether
-// a deployed commit contains it (RC-308).
+// a deployed commit contains it, and what its files need before the work is
+// done (RC-308).
 type deploymentAncestry interface {
+	DeliveryClass(ctx context.Context, installationID int64, owner, repo string, number int32) (string, error)
 	MergedInto(ctx context.Context, installationID int64, owner, repo string, number int32, deployedSHA string) (mergeSHA string, included bool, err error)
 }
 

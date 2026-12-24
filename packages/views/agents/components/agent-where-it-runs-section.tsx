@@ -157,7 +157,7 @@ function MachineRow({
   children: React.ReactNode;
 }) {
   return (
-    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+    <li className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
       <span className="w-3 shrink-0 text-caption tabular-nums text-muted-foreground">{position}</span>
       <span
         className={cn(
