@@ -251,7 +251,10 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 				if !turn.understood {
 					unreadableAssistantCount++
 				}
-				lastAssistantText = turn.resolveFallback(lastAssistantText)
+				// Only the main thread's own text may stand in for the answer.
+				if msg.ParentToolUseID == "" {
+					lastAssistantText = turn.resolveFallback(lastAssistantText)
+				}
 			case "user":
 				sawStartedEvent = true
 				b.handleUser(msg, msgCh)
@@ -323,8 +326,7 @@ func (b *codebuddyBackend) Execute(ctx context.Context, prompt string, opts Exec
 		closeStdin()
 
 		// Wait for process exit.
-		exitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		exitErr := waitOwnedProcessTree(cmd)
 		duration := time.Since(startTime)
 		// writeDone is buffered (cap 1) and the writer always sends — by the
 		// time cmd has exited, the prompt write has either succeeded, hit a

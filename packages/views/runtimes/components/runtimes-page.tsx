@@ -518,6 +518,7 @@ export function RuntimesPage({
           <CollectionList
             embedded
             pageShortcuts
+            collapsibleGroups
             label={scopeLabels[statusFilter]}
             columns={columns}
             groups={groups}
@@ -936,7 +937,7 @@ function RuntimeStatusCell({
     case "qoder": {
       if (!row.connection.configured) {
         return (
-          <Badge variant="secondary" className="bg-warning/10 text-warning">
+          <Badge variant="warning">
             {t(($) => $.page.rows.not_connected)}
           </Badge>
         );
