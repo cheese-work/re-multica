@@ -115,6 +115,45 @@ func TestDeliveryClassNotReadWhenMergeAlreadyMeansDone(t *testing.T) {
 	}
 }
 
+// Classification calls GitHub, so the links and the issue's switch can change
+// while it runs. Only what was classified may finish the issue.
+func TestDeliveryClassRechecksTheDecisionAfterClassifying(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		during func(d deliveryClassTest, issue string)
+		status string
+		runs   int
+	}{
+		{"another merged pull request replaces the classified one", func(d deliveryClassTest, issue string) {
+			dbfx.Exec(d.t, "DELETE FROM issue_pull_request WHERE issue_id=$1", issue)
+			mergedPRForDeployTest(d.t, issue, 1, d.repo("app", "live"), 2)
+		}, "in_review", 1},
+		{"a merged pull request is added", func(d deliveryClassTest, issue string) {
+			mergedPRForDeployTest(d.t, issue, 1, d.repo("app", "live"), 2)
+		}, "in_review", 1},
+		{"the issue keeps its status", func(d deliveryClassTest, issue string) {
+			if err := testHandler.Queries.SetIssuePRAutoCompleteDisabled(d.t.Context(), db.SetIssuePRAutoCompleteDisabledParams{
+				IssueID: parseUUID(issue), WorkspaceID: parseUUID(testWorkspaceID), AutoCompleteDisabled: true,
+			}); err != nil {
+				d.t.Fatal(err)
+			}
+		}, "in_progress", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDeliveryClassTest(t)
+			issue := d.issue()
+			dbfx.Cleanup(t, "DELETE FROM issue_pr_automation WHERE issue_id=$1", issue)
+			mergedPRForDeployTest(t, issue, 1, d.repo("docs", "none"), 1)
+			d.ancestry.onClassify = func() { tc.during(d, issue) }
+			testHandler.maybeAutoCompleteIssue(t.Context(), parseUUID(testWorkspaceID), parseUUID(issue), nil)
+			if d.ancestry.classified != 1 {
+				t.Fatalf("classified %d pull requests, want 1", d.ancestry.classified)
+			}
+			d.expect(issue, tc.status, tc.runs)
+		})
+	}
+}
+
 // GitHub drops a webhook after ten seconds, which cancels the request. The
 // merge is stored by then and never decided again, so every linked issue must
 // still move: here GitHub hangs up while the first issue is classified.

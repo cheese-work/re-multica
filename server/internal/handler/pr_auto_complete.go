@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -280,9 +281,19 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		return
 	}
 	// Every workflow lists done, so it needs no CheckStatus.
-	if d.Target != issuestatus.Done && deliveryGateOn(ws) && h.deliveryClass(classifyCtx, workspaceID, d.PRs) == ghsnapshot.DeliveryNone {
-		// A pull request linked while classifying was not classified.
-		if now, err := h.Queries.ListIssueLinkedPullRequestStates(ctx, issue.ID); err == nil && len(now) == len(d.PRs) {
+	if d.Target != issuestatus.Done && deliveryGateOn(ws) {
+		class := h.deliveryClass(classifyCtx, workspaceID, d.PRs)
+		// Classification calls GitHub: links or the issue's switch may have
+		// changed meanwhile. Only the pull requests it read are classified.
+		classified := d.PRs
+		if d, err = h.decidePRAutoComplete(ctx, ws, issue, resolver); err != nil {
+			slog.Warn("pr auto-complete: decision after classifying failed", "err", err, "issue_id", uuidToString(issueID))
+			return
+		}
+		if d.State != prAutoCompleteAllMerged {
+			return
+		}
+		if class == ghsnapshot.DeliveryNone && samePullRequests(classified, d.PRs) {
 			d.Target = issuestatus.Done
 		}
 	}
@@ -385,6 +396,22 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 	if hand != nil {
 		h.followHandoffStep(ctx, issue, updated)
 	}
+}
+
+// samePullRequests compares by provider and id: rows with equal numbers come
+// back in no fixed order.
+func samePullRequests(a, b []db.ListIssueLinkedPullRequestStatesRow) bool {
+	type key struct {
+		provider string
+		id       pgtype.UUID
+	}
+	seen := make(map[key]bool, len(a))
+	for _, pr := range a {
+		seen[key{pr.Provider, pr.ID}] = true
+	}
+	return len(a) == len(b) && !slices.ContainsFunc(b, func(pr db.ListIssueLinkedPullRequestStatesRow) bool {
+		return !seen[key{pr.Provider, pr.ID}]
+	})
 }
 
 // deliveryGateOn reads the workspace's delivery_gate setting (RC-308). Only an
