@@ -47,6 +47,7 @@ import {
 } from "../../layout/collection-list";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { ProviderLogo } from "./provider-logo";
 import { DaemonSlotsCell } from "./runtime-daemon-slots";
 import { RateLimitCell } from "./rate-limit-section";
@@ -69,6 +70,7 @@ import {
 } from "./pending-runtime";
 import { canDeleteRuntime } from "./runtime-permissions";
 import { useT, useTimeAgo } from "../../i18n";
+import { DeferredTooltip } from "@multica/ui/components/common/deferred-tooltip";
 import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 
 // The machine detail's runtimes table. A machine hosts 1-5 runtimes, so no
@@ -172,17 +174,11 @@ function RuntimeKindBadge({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");
   const isCustom = !!runtime.profile_id;
   return (
-    <span
-      className={
-        isCustom
-          ? "inline-flex shrink-0 items-center rounded-xs bg-info/10 px-1 text-micro font-medium text-info"
-          : "inline-flex shrink-0 items-center rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground"
-      }
-    >
+    <Badge variant={isCustom ? "info" : "neutral"} size="sm">
       {isCustom
         ? t(($) => $.list.badge_custom)
         : t(($) => $.list.badge_builtin)}
-    </span>
+    </Badge>
   );
 }
 
@@ -191,15 +187,15 @@ function PendingRuntimeBadge({ runtime }: { runtime: AgentRuntime }) {
   if (!isPendingCustomRuntime(runtime)) return null;
   if (isDisabledCustomRuntime(runtime)) {
     return (
-      <span className="inline-flex shrink-0 items-center rounded-xs bg-muted px-1 text-micro font-medium text-muted-foreground">
+      <Badge variant="neutral" size="sm">
         {t(($) => $.list.badge_disabled)}
-      </span>
+      </Badge>
     );
   }
   return (
-    <span className="inline-flex shrink-0 items-center rounded-xs bg-warning/10 px-1 text-micro font-medium text-warning">
+    <Badge variant="warning" size="sm">
       {t(($) => $.list.badge_registering)}
-    </span>
+    </Badge>
   );
 }
 
@@ -210,7 +206,7 @@ function PendingRuntimeBadge({ runtime }: { runtime: AgentRuntime }) {
 // it (idle is the unremarkable default). If "queued but nothing running"
 // ever becomes a signal worth surfacing, it belongs to the HEALTH layer
 // (a new deriveRuntimeHealth state), not to vocabulary hints here.
-function HealthCell({
+export function HealthCell({
   runtime,
   workload,
   now,
@@ -228,13 +224,23 @@ function HealthCell({
   }
   const registrationFailure = customRuntimeRegistrationFailure(runtime);
   if (registrationFailure) {
+    const command = pendingRuntimeCommandName(runtime);
+    const detail = command
+      ? `${command}: ${registrationFailure}`
+      : registrationFailure;
     return (
-      <>
-        <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
-        <span className="min-w-0 truncate text-destructive" title={registrationFailure}>
-          {t(($) => $.list.pending_health_error)}
-        </span>
-      </>
+      <DeferredTooltip
+        content={detail}
+        contentClassName="max-w-xs break-words"
+        trigger={
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-destructive">
+            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate">
+              {t(($) => $.list.pending_health_error)}
+            </span>
+          </span>
+        }
+      />
     );
   }
   if (isPendingCustomRuntime(runtime)) {
@@ -667,7 +673,7 @@ export function RuntimeList({
     {
       key: "rate_limits",
       header: t(($) => $.list.col_rate_limits),
-      width: 88,
+      width: 116,
       cell: (row) =>
         isPendingCustomRuntime(row.runtime) ? (
           <CollectionEmptyValue />

@@ -313,7 +313,10 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 			return innerErr
 		}
 		issue, cancelledWakeups, innerErr = updateIssueStoppingWakeups(ctx, q, params)
-		return innerErr
+		if innerErr != nil {
+			return innerErr
+		}
+		return checkAgentBlockedWait(ctx, q, current, issue.Status)
 	})
 	if err != nil {
 		return issue, current, err
@@ -567,7 +570,8 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 	}
 }
 
-// issueListRowToResponse converts a list-query row (no description) to an IssueResponse.
+// issueListRowToResponse converts a list-query row to an IssueResponse. The
+// row's description is always NULL: the list does not return it.
 func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueResponse {
 	// Same pure built-in resolution as issueToResponse. (MUL-6243)
 	statusCategory := ""
@@ -1561,13 +1565,11 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Explicit ?fields projection. Parsed up front so the SQL can skip reading
-	// the description column when the response will not carry it.
+	// Explicit ?fields projection.
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	if !validateIssueFields(w, fields, issueListUnsupportedFields) {
 		return
 	}
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
 
 	// Parse optional filter params. Malformed UUIDs in filters return 400 —
 	// silently coercing them to a zero UUID would mask a client bug and let
@@ -2025,19 +2027,17 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	offsetRef := addArg(int64(offset))
 	limitRef := addArg(int64(limit))
 
-	descriptionColumn := "i.description"
-	if !selectDescription {
-		// The caller projected description out: skip reading the large column.
-		descriptionColumn = "NULL::text AS description"
-	}
-	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, %s, i.status, i.priority,
+	// description is selected as NULL: the list does not return it (the detail
+	// read does), so the column of up to 64k characters per issue is never
+	// read. The key stays in the row because installed clients require it.
+	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
 	   i.revision, i.duplicate_of_issue_id
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, descriptionColumn, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
@@ -2770,9 +2770,10 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	fields := parseFieldsParam(r.URL.Query().Get("fields"))
 	compact := parseBoolQuery(r, "compact")
-	// Determine whether this response can carry description before loading the
-	// row, so an explicit fields whitelist without it never reads the column.
-	selectDescription := len(fields) == 0 || slices.Contains(fields, "description")
+	// Determine whether this response needs the description before loading the
+	// row, so an explicit fields whitelist that does not never reads the column.
+	// attachments needs it to tell which files the description references.
+	selectDescription := len(fields) == 0 || slices.Contains(fields, "description") || slices.Contains(fields, "attachments")
 	issue, ok := h.loadIssueForUserWithDescription(w, r, id, selectDescription)
 	if !ok {
 		return
@@ -2781,8 +2782,8 @@ func (h *Handler) GetIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Agents quote the description back in edits; give them what people
-	// have typed, not the last autosave. Skipped when description is not in
-	// the response (the flush exists for the description value).
+	// have typed, not the last autosave. Skipped when the response does not
+	// depend on the description.
 	if selectDescription {
 		issue = h.flushIssueDescriptionCollab(r, issue)
 	}
@@ -2879,10 +2880,11 @@ func (h *Handler) issueDetailResponse(r *http.Request, issue db.Issue, hidden pr
 	if isQueryCancellation(r, detail.attachmentsErr) {
 		return IssueResponse{}, detail.attachmentsErr
 	}
-	if detail.attachmentsErr == nil && len(detail.attachments) > 0 {
-		resp.Attachments = make([]AttachmentResponse, len(detail.attachments))
-		for i, a := range detail.attachments {
-			resp.Attachments[i] = h.attachmentToResponse(a, attachmentMode)
+	if detail.attachmentsErr == nil {
+		// Only what the issue page shows. ListAttachments still returns every
+		// row, which the description editor needs to restore a file.
+		for _, a := range service.AttachmentsOnIssue(issue.Description.String, detail.attachments) {
+			resp.Attachments = append(resp.Attachments, h.attachmentToResponse(a, attachmentMode))
 		}
 	}
 
@@ -3498,6 +3500,10 @@ type CreateIssueRequest struct {
 	AllowDuplicate         bool `json:"allow_duplicate,omitempty"`
 	PRAutoCompleteDisabled bool `json:"pr_auto_complete_disabled,omitempty"`
 	SuppressRun            bool `json:"suppress_run,omitempty"`
+	// AutoTitle opts in to deriving the issue title from Description when Title
+	// is left blank (MUL-11737). Omitting it preserves the historical 400
+	// "title is required" contract for existing API/CLI/MCP callers.
+	AutoTitle bool `json:"auto_title,omitempty"`
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3642,10 +3648,30 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Title = sanitizeNullBytes(req.Title)
+	if req.Description != nil {
+		cleanedDesc := sanitizeNullBytes(*req.Description)
+		req.Description = &cleanedDesc
+	}
 
-	if req.Title == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
-		return
+	if strings.TrimSpace(req.Title) == "" {
+		if !req.AutoTitle {
+			writeError(w, http.StatusBadRequest, "title is required")
+			return
+		}
+		if req.Description == nil || strings.TrimSpace(*req.Description) == "" {
+			writeError(w, http.StatusBadRequest, "title or description is required")
+			return
+		}
+		if err := fieldlimit.CheckIssueDescription(*req.Description, ""); err != nil {
+			var tooLong *fieldlimit.TooLongError
+			if errors.As(err, &tooLong) {
+				writeFieldTooLong(w, tooLong)
+				return
+			}
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		req.Title = ""
 	}
 
 	workspaceID := h.resolveWorkspaceID(r)
@@ -3931,6 +3957,9 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.validateBlockerVisibility(w, r, wsUUID, blockerIDs) {
 		return
+	}
+	if req.Title == "" && req.AutoTitle {
+		req.Title, req.Description = h.resolveAutoIssueTitle(r.Context(), req.Description, nil, len(attachmentIDs) > 0)
 	}
 	res, err := h.IssueService.Create(r.Context(), service.IssueCreateParams{
 		BlockedBy:              blockerIDs,
@@ -4407,11 +4436,28 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			}
 		}
 	}
+	if err := checkAgentBlockedWait(ctx, qtx, current, issue.Status); err != nil {
+		return db.Issue{}, current, false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("commit atomic issue update: %w", err)
 	}
 	h.broadcastCancelledWakeups(ctx, workspaceID, cancelledWakeups)
 	return issue, current, attachmentsChanged, nil
+}
+
+// rejectOversizedHandoffNote refuses a person's over-long handoff note so
+// their words are never cut. A note written by an agent is bounded when the
+// run is queued instead.
+func (h *Handler) rejectOversizedHandoffNote(w http.ResponseWriter, r *http.Request, note, userID, workspaceID string) bool {
+	if len(note) <= service.MaxHandoffNoteBytes {
+		return false
+	}
+	if actorType, _ := h.resolveActor(r, userID, workspaceID); actorType != "member" {
+		return false
+	}
+	writeError(w, http.StatusBadRequest, fmt.Sprintf("handoff_note is limited to %d bytes", service.MaxHandoffNoteBytes))
+	return true
 }
 
 func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
@@ -4435,6 +4481,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	var req UpdateIssueRequest
 	if err := json.Unmarshal(bodyBytes, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if h.rejectOversizedHandoffNote(w, r, req.HandoffNote, userID, workspaceID) {
 		return
 	}
 	// PostgreSQL TEXT rejects NUL, which survives a JSON round trip. The bases
@@ -4762,6 +4811,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if writeIssueStatusRaceError(w, err) {
+			return
+		}
+		if errors.Is(err, errBlockedWithoutTypedWait) {
+			writeErrorCode(w, http.StatusUnprocessableEntity, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
 			return
 		}
 		if writeDuplicateMarkError(w, err) {
@@ -5335,6 +5388,16 @@ func (h *Handler) deleteIssuesAndCollectAttachmentURLs(ctx context.Context, issu
 // of these rows takes FOR KEY SHARE on the issue first, so none can add a row
 // between these statements and the commit.
 func deleteIssueRows(ctx context.Context, qtx *db.Queries, issue db.Issue) error {
+	// The task rows are deleted below (issue_id used to cascade with the
+	// issue), so collect the Qoder sessions the issue used before the mapping
+	// disappears.
+	qoderSessions, err := qtx.ListQoderSessionIDsByIssue(ctx, issue.ID)
+	if err != nil {
+		return fmt.Errorf("list Qoder sessions: %w", err)
+	}
+	if err := service.EnqueueQoderSessionCleanup(ctx, qtx, issue.WorkspaceID, "issue_delete", qoderSessions); err != nil {
+		return fmt.Errorf("queue Qoder session cleanup: %w", err)
+	}
 	if err := service.DeleteOwnerTasks(ctx, qtx, service.IssueTasks, issue.ID); err != nil {
 		return fmt.Errorf("delete issue tasks: %w", err)
 	}
@@ -5482,6 +5545,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
+		return
+	}
+	if h.rejectOversizedHandoffNote(w, r, req.Updates.HandoffNote, requestUserID(r), workspaceID) {
 		return
 	}
 	blockers, ok := h.parseIssueBlockerEdit(w, r, wsUUID, rawUpdates)
@@ -5753,6 +5819,17 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.DryRun {
+			// A dry run writes nothing, so it can only judge a request that
+			// leaves the waits as they are.
+			if params.Status.Valid && !issueBlockerGraphTouched(rawUpdates) {
+				if err := checkAgentBlockedWait(r.Context(), h.Queries, prevIssue, params.Status.String); errors.Is(err, errBlockedWithoutTypedWait) {
+					skip(issueID, identifier, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
+					continue
+				} else if err != nil {
+					skip(issueID, identifier, "internal_error", "failed to check the issue's waits")
+					continue
+				}
+			}
 			results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: batchOutcomeWouldUpdate})
 			continue
 		}
@@ -5821,6 +5898,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 			if errors.Is(err, errIssueParentGone) {
 				skip(issueID, identifier, "parent_not_found", errIssueParentGone.Error())
+				continue
+			}
+			if errors.Is(err, errBlockedWithoutTypedWait) {
+				skip(issueID, identifier, blockedWithoutTypedWaitCode, blockedWithoutTypedWaitHint)
 				continue
 			}
 			slog.Warn("batch update issue failed", "issue_id", issueID, "error", err)
