@@ -276,6 +276,7 @@ No Linux e no macOS, o daemon reconhece os processos de uma execução pelo grup
 | Logins MCP do Cursor (um por agente) | `cursor-mcp-auth/` no mesmo diretório | Mantidos |
 | Logins MCP do Codex (um por agente) | `.codex-mcp-auth/` na raiz dos workspaces | Mantidos |
 | Diretório temporário privado de cada execução (`TMPDIR`) | `multica-task-*` no diretório temporário do sistema | Removido quando a execução termina; se o daemon foi encerrado à força, uma limpeza posterior o remove |
+| Configuração, logs e diretórios de sessão reutilizada dos agentes | `multica-mcp-*`, `multica-claude-w-*` e similares no diretório temporário do sistema | Removidos quando a execução ou o daemon termina; se o daemon foi encerrado à força, removidos na próxima inicialização do daemon ou por `multica daemon gc` após 24 horas sem alterações |
 
 Execuções de tarefa e chat do Hermes usam o diretório de sessão da conversa como um `HERMES_HOME` isolado, com um `state.db` regular e seus journals SQLite dentro dele. Isso funciona tanto com ACP em processo quanto com Hermes via gateway. Armazenamentos de sessão existentes são reutilizados, e o histórico local da execução é migrado antes de a próxima execução começar.
 

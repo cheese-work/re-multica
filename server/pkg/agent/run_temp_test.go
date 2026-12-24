@@ -1,0 +1,233 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+)
+
+func newTestTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	setTestTempDir(t, dir)
+	return dir
+}
+
+// deadPID is the PID of a process that has exited.
+func deadPID(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd.Process.Pid
+}
+
+func ageTree(t *testing.T, root string, age time.Duration) {
+	t.Helper()
+	when := time.Now().Add(-age)
+	if err := filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(path, when, when)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tempEntry makes a folder with one 5-byte file, or just the file when name
+// has an extension.
+func tempEntry(t *testing.T, base, name string, age time.Duration) string {
+	t.Helper()
+	path := filepath.Join(base, name)
+	file := path
+	if filepath.Ext(name) == "" {
+		file = filepath.Join(path, "tmp", "data")
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(file, []byte("12345"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ageTree(t, path, age)
+	return path
+}
+
+func sweptNames(leftovers []RunTempLeftover) []string {
+	names := []string{}
+	for _, l := range leftovers {
+		names = append(names, filepath.Base(l.Path))
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestSweepRunTempRemovesOnlyOldLeftoversOfDeadDaemons(t *testing.T) {
+	base := newTestTempDir(t)
+	dead, day := deadPID(t), 24*time.Hour
+
+	want := []string{}
+	for _, format := range []string{
+		"multica-mcp-p%d-1", "multica-pi-mcp-p%d-1", "multica-omp-skills-p%d-1", "multica-copilot-usage-p%d-1",
+		"multica-probe-p%d-1", "multica-claude-w-p%d-1", "multica-codex-w-p%d-1", "multica-lark-ca-p%d-1",
+		"multica-daemon-lark-ca-p%d-1", "multica-agy-log-p%d-1.log", "multica-droid-system-p%d-1.md",
+	} {
+		name := fmt.Sprintf(format, dead)
+		tempEntry(t, base, name, 25*time.Hour)
+		want = append(want, name)
+	}
+	slices.Sort(want)
+
+	kept := []string{
+		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-2", dead), 23*time.Hour),
+		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-3", os.Getpid()), 30*day), // a live daemon's
+		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-4", os.Getppid()), 30*day),
+		tempEntry(t, base, "multica-mcp-123456", 30*day), // no PID: an older daemon's
+		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-notes", dead), 30*day),
+		tempEntry(t, base, fmt.Sprintf("multica-mcp-server-p%d-1", dead), 30*day),
+		tempEntry(t, base, "multica-task-123", 30*day),
+		tempEntry(t, base, "other", 30*day),
+	}
+	// Old folder, but something in it changed an hour ago.
+	busy := tempEntry(t, base, fmt.Sprintf("multica-claude-w-p%d-5", dead), 30*day)
+	recent := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(busy, "tmp", "data"), recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	kept = append(kept, busy)
+
+	preview, legacy := SweepRunTemp(RunTempSweep{DryRun: true})
+	if got := sweptNames(preview); !slices.Equal(got, want) {
+		t.Fatalf("dry run lists %v, want %v", got, want)
+	}
+	if legacy != 1 {
+		t.Fatalf("legacyKept = %d, want 1", legacy)
+	}
+	for _, l := range preview {
+		if l.Bytes != 5 || l.Age < 25*time.Hour || l.Age > 26*time.Hour {
+			t.Fatalf("leftover = %+v, want 5 bytes and an age of 25h", l)
+		}
+		if _, err := os.Stat(l.Path); err != nil {
+			t.Fatalf("dry run removed %s: %v", l.Path, err)
+		}
+	}
+
+	removed, _ := SweepRunTemp(RunTempSweep{})
+	if got := sweptNames(removed); !slices.Equal(got, want) {
+		t.Fatalf("sweep removed %v, want %v", got, want)
+	}
+	for _, l := range removed {
+		if _, err := os.Stat(l.Path); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists: %v", l.Path, err)
+		}
+	}
+	for _, path := range kept {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("sweep removed %s: %v", path, err)
+		}
+	}
+}
+
+// A daemon that replaces itself in place, or restarts in a container, can have
+// the PID of the one before it.
+func TestSweepRunTempAtStartupTakesOldEntriesWithOwnPID(t *testing.T) {
+	base := newTestTempDir(t)
+	path := tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-1", os.Getpid()), 25*time.Hour)
+	if got, _ := SweepRunTemp(RunTempSweep{}); len(got) != 0 {
+		t.Fatalf("a running daemon swept its own entry: %v", got)
+	}
+	if got, _ := SweepRunTemp(RunTempSweep{Startup: true}); len(got) != 1 || got[0].Path != path {
+		t.Fatalf("startup sweep = %v, want %s", got, path)
+	}
+}
+
+func TestSweepRunTempLegacyTTL(t *testing.T) {
+	base := newTestTempDir(t)
+	tempEntry(t, base, "multica-codex-warm-1", 72*time.Hour)
+	tempEntry(t, base, "multica-agy-log-2.log", 30*time.Hour)
+	tempEntry(t, base, "multica-mcp-3", time.Hour)
+
+	if got, kept := SweepRunTemp(RunTempSweep{}); len(got) != 0 || kept != 2 {
+		t.Fatalf("no TTL: swept %v, kept %d; want none and 2", got, kept)
+	}
+	got, kept := SweepRunTemp(RunTempSweep{LegacyTTL: 48 * time.Hour})
+	if !slices.Equal(sweptNames(got), []string{"multica-codex-warm-1"}) || kept != 1 {
+		t.Fatalf("48h TTL: swept %v, kept %d", got, kept)
+	}
+	// A TTL below the minimum age does not lower it.
+	got, _ = SweepRunTemp(RunTempSweep{LegacyTTL: time.Nanosecond})
+	if !slices.Equal(sweptNames(got), []string{"multica-agy-log-2.log"}) {
+		t.Fatalf("1ns TTL: swept %v", got)
+	}
+}
+
+func TestSweepRunTempIgnoresSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	base := newTestTempDir(t)
+	target := tempEntry(t, t.TempDir(), "keep", 30*24*time.Hour)
+	link := filepath.Join(base, fmt.Sprintf("multica-mcp-p%d-1", deadPID(t)))
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	// Prove the sweep runs at all.
+	tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-2", deadPID(t)), 25*time.Hour)
+	if got, _ := SweepRunTemp(RunTempSweep{}); len(got) != 1 {
+		t.Fatalf("swept %v, want only the real folder", got)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("symlink removed: %v", err)
+	}
+}
+
+// Every creator must use a name the sweep recognises and can tie to this
+// process.
+func TestRunTempCreatorsNameTheirOwner(t *testing.T) {
+	base := newTestTempDir(t)
+	mcp := json.RawMessage(`{"mcpServers":{}}`)
+	if _, err := writeMcpConfigToTemp(mcp); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := prepareWarmSessionDir("claude", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := prepareWarmSessionDir("codex", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := (Command{Path: os.Args[0]}).withProbeDirectory(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range [][2]string{
+		{piMcpExtensionDirPrefix, ""}, {"multica-omp-skills-", ""}, {"multica-copilot-usage-", ""},
+		{"multica-agy-log-", ".log"}, {"multica-droid-system-", ".md"},
+		{"multica-lark-ca-", ""}, {"multica-daemon-lark-ca-", ""},
+	} {
+		f, err := os.CreateTemp("", RunTempPattern(p[0], p[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 11 {
+		t.Fatalf("made %d entries, want 11", len(entries))
+	}
+	for _, e := range entries {
+		m := runTempName.FindStringSubmatch(e.Name())
+		if m == nil || m[1]+m[2]+m[3] != fmt.Sprint(os.Getpid()) {
+			t.Errorf("%s does not name its owner", e.Name())
+		}
+	}
+}

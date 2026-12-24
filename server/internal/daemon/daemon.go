@@ -2377,6 +2377,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if n := agent.CleanupStaleAntigravityMcpDirs(); n > 0 {
 		d.logger.Info("removed stale Antigravity MCP directories", "count", n)
 	}
+	d.sweepRunTempAtStart()
 	d.logger.Debug("daemon config resolved",
 		"daemon_id", d.cfg.DaemonID,
 		"device_name", d.cfg.DeviceName,

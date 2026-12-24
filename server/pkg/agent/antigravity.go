@@ -538,7 +538,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 
-	logFile, err := os.CreateTemp("", "multica-agy-log-*.log")
+	logFile, err := os.CreateTemp("", RunTempPattern("multica-agy-log-", ".log"))
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("create agy log file: %w", err)
