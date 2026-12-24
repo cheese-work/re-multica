@@ -1178,6 +1178,22 @@
       "removed": "{{from}} 已被移除。",
       "no_access": "{{from}} 已無法使用。",
       "recovered": "{{to}} 重新就緒。"
-    }
+    },
+    "settings_open": "{{name}} 的設定",
+    "settings_title": "在 {{name}} 上的設定",
+    "settings_description": "代理只在此執行時上執行時使用這些設定。",
+    "settings_apply": "套用",
+    "args_help_label": "自訂參數在這裡如何運作",
+    "args_help_what": "每行一個參數。它們會加到在此執行時上啟動代理的命令中。",
+    "args_help_masked": "顯示為 **** 的值是已儲存的憑證。保持不變即可保留。",
+    "switch_label": "自動移動代理",
+    "switch_help_label": "這個開關的作用",
+    "switch_help_off": "關閉：伺服器只記錄本應進行的移動，代理不會移動。",
+    "switch_help_on": "開啟：此工作區中每個有執行時順序的代理，在其執行時不能接收工作時都會移動。",
+    "switch_locked": "只有工作區擁有者或管理員可以變更。",
+    "switch_failed": "無法變更自動移動",
+    "switch_confirm_title": "自動移動代理？",
+    "switch_confirm_effect": "這適用於此工作區中所有有執行時順序的代理。執行時離線或已暫停的代理可能在一分鐘內移動，等待中的執行會一起移動。進行中的執行留在原處。",
+    "switch_confirm": "開啟"
   }
 }

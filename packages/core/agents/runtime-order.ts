@@ -32,3 +32,25 @@ export function useSaveRuntimeOrder(agentId: string) {
       ]),
   });
 }
+
+/**
+ * The workspace switch: on = move agents, off = only record the moves. The
+ * server replaces `settings` as a whole, so the stored keys go along, read
+ * fresh to keep a change made elsewhere.
+ */
+export function useSetRuntimeFallbackEnabled() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: async (enabled: boolean) => {
+      const workspace = (await api.listWorkspaces()).find((ws) => ws.id === wsId);
+      if (!workspace) throw new Error("workspace not found");
+      return api.updateWorkspace(wsId, { settings: { ...workspace.settings, runtime_fallback_enabled: enabled } });
+    },
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: workspaceKeys.list() }),
+        qc.invalidateQueries({ queryKey: ["agent-runtime-order", wsId] }),
+      ]),
+  });
+}
