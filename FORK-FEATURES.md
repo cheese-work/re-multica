@@ -23,6 +23,10 @@ merging or deployment.
 - **Generic only.** No organization, person, agent, host or tracker names in
   rows. Rule values such as title tokens, issue-key patterns and line budgets
   come from workspace configuration. Private context stays on the tracking issue.
+- **Stay close to upstream.** Put fork code in its own files, reuse upstream
+  components and patterns, and keep edits to upstream files to a line or two.
+  `scripts/check-upstream-conflicts.mjs` fails a PR that adds merge conflicts
+  with upstream `main`.
 - **Retire on proof.** When upstream ships an equivalent, replay the row's
   reproduction without the patch. If it passes, remove the code and mark the
   row `retired`.
