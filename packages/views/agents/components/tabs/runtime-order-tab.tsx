@@ -230,7 +230,7 @@ export function RuntimeOrderTab({
           label={labelOf(edited.runtime_id)}
           runtimes={runtimes}
           currentUserId={currentUserId}
-          onChange={(next) => setDraft(entries.map((e) => (e === edited ? next : e)))}
+          onChange={(next) => setDraft(entries.map((e) => (e === edited ? { ...next, keep_settings: false } : e)))}
           onClose={() => setEditing(null)}
         />
       )}

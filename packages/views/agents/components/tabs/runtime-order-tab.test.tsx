@@ -199,8 +199,8 @@ describe("RuntimeOrderTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: text.save }));
     await waitFor(() => expect(putOrder).toHaveBeenCalled());
     expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
-      { runtime_id: "rt-1", model: "" },
-      { runtime_id: "rt-2", model: "model-y", custom_args: ["--api-key", "****", "--verbose"] },
+      { runtime_id: "rt-1", model: "model-x", keep_settings: true },
+      { runtime_id: "rt-2", model: "model-y", custom_args: ["--api-key", "****", "--verbose"], keep_settings: false },
     ]);
   });
 
