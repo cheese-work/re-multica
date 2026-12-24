@@ -67,6 +67,7 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S29 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
 | S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
@@ -245,7 +246,7 @@ merging or deployment.
 
 - **Gap:** Upstream ships images and leaves deployment to the operator. Nothing deploys a commit only after an owner approved it, only by the image digests a trusted qualification run recorded, never building on the target host, and then reads the target back and restores the predecessor when it fails. Nothing notices a deployment made outside the runner.
 - **Reproduce:** At the pin, no workflow deploys. `node --test scripts/cd-deploy.test.mjs` fails 16 of 19 cases against a stub that admits everything.
-- **Scope:** `.github/workflows/cd-deploy.yml` and `scripts/cd-deploy.mjs`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. A run every 12 hours deploys main's head only when an owner merged its pull request; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` run of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
+- **Scope:** `.github/workflows/cd-deploy.yml` and `scripts/cd-deploy.mjs`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. A run every 12 hours deploys main's head only when an owner merged its pull request; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` run of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A second job on the same runner reads the host back after the deploy job ended, recreates dead containers once from the same digests, and fails if they had stopped serving. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
 - **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
 - **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
 
@@ -279,6 +280,14 @@ merging or deployment.
 - **Scope:** A member's note above 4,000 UTF-8 bytes is refused with 400, so it is never cut. An agent's note is shortened from the middle on rune boundaries, keeping its start and end. Notes the server composes for wakeups and app decisions keep their own budgets.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
+
+### S29 · Keep large tool output out of the model context and read it back by handle
+
+- **Gap:** A large tool result enters the model context whole, with any secret it prints, and is paid for again on every later turn.
+- **Reproduce:** At the pin, `server/internal/daemon/execenv/runtime_skill_policy_test.go` fails: task settings carry no hook that bounds tool output.
+- **Scope:** In Claude Code task runs, a Bash, Grep, WebFetch, TaskOutput or MCP result above 10,000 characters is redacted, saved in the task's temp directory and replaced by its first and last 1,500 characters and a handle. Of a saved Bash log above 16 MiB, only the start is kept and the notice states the missing size. `multica tool-output read` returns ranges and finds only the current task's handles. Read results and failed tool calls are unchanged. In every runtime, the daemon's MCP proxy bounds tool results above 10,000 characters from the servers it manages the same way, error results included.
+- **Retire when:** Upstream or the runtime bounds and redacts large tool results before model delivery, with a range read.
+- **Rollback:** Revert the PR. Spooled files are removed with their task directories.
 
 ### S30 · Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap
 
@@ -326,12 +335,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
 | Clusters | Feature area | 3 | 11 | gap | gap | gap |
 
-- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -343,7 +352,7 @@ from the two tables above and requires `gap` for every other group.
   `deploy`.
 - **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29), run failure recovery (S27), MCP reads (S11),
   usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
