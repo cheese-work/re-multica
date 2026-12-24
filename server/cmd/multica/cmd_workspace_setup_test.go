@@ -23,6 +23,7 @@ type setupServer struct {
 	members       map[string][]map[string]any
 	runtimeStatus string
 	checkStatus   string
+	checkComment  map[string]any
 	failSquads    bool
 	writes        int
 }
@@ -32,6 +33,7 @@ func newSetupServer(t *testing.T) *setupServer {
 	s := &setupServer{
 		runtimeStatus: "online",
 		checkStatus:   "done",
+		checkComment:  map[string]any{"author_type": "agent", "content": "READY"},
 		workspaces:    []map[string]any{{"id": "ws-src", "name": "Source", "slug": "src", "context": "Private notes"}},
 		members: map[string][]map[string]any{"squad-old": {
 			{"member_type": "agent", "member_id": "agent-old-1", "role": "leader"},
@@ -103,6 +105,8 @@ func (s *setupServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.members[parts[1]] = append(s.members[parts[1]], body)
 		}
 		reply(s.members[parts[1]])
+	case len(parts) == 3 && parts[2] == "comments":
+		reply([]any{s.checkComment})
 	case r.Method == http.MethodPost:
 		if kind == "squads" && s.failSquads {
 			http.Error(w, `{"error":"squads are down"}`, http.StatusInternalServerError)
@@ -244,5 +248,30 @@ func TestWorkspaceSetupReportsFailedCheck(t *testing.T) {
 	s.checkStatus = "todo"
 	if err := runSetupForTest(t, "--resume", "--timeout", "300ms"); err == nil || !strings.Contains(err.Error(), "did not finish in time") {
 		t.Fatalf("error = %v, want a timeout", err)
+	}
+}
+
+func TestWorkspaceSetupNeedsTheAgentsAnswer(t *testing.T) {
+	for _, tt := range []struct {
+		status, author, content string
+		ok                      bool
+	}{
+		{"done", "agent", "READY", true},
+		{"in_review", "agent", "**READY**\n", true},
+		{"in_review", "agent", "Not READY: no access", false},
+		{"done", "member", "READY", false},
+	} {
+		t.Run(tt.status+" "+tt.author+" "+tt.content, func(t *testing.T) {
+			s := newSetupServer(t)
+			s.checkStatus = tt.status
+			s.checkComment = map[string]any{"author_type": tt.author, "content": tt.content}
+			err := runSetupForTest(t, "--timeout", "300ms")
+			if tt.ok && err != nil {
+				t.Fatalf("error = %v, want success", err)
+			}
+			if !tt.ok && (err == nil || !strings.Contains(err.Error(), "did not finish in time")) {
+				t.Fatalf("error = %v, want a timeout", err)
+			}
+		})
 	}
 }

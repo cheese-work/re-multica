@@ -239,7 +239,14 @@ func (s *workspaceSetup) runCheck(ctx context.Context) error {
 		}
 		switch status := strVal(issue, "status"); status {
 		case "done", "in_review":
-			return nil
+			// Anyone can move the issue; only the agent's comment proves it ran.
+			ready, err := s.checkAnswered(ctx, id)
+			if err != nil && ctx.Err() == nil {
+				return fmt.Errorf("read check issue comments: %w", err)
+			}
+			if ready {
+				return nil
+			}
 		case "blocked", "cancelled":
 			return fmt.Errorf("check issue %s ended as %s; open it to see why", key, status)
 		}
@@ -247,4 +254,12 @@ func (s *workspaceSetup) runCheck(ctx context.Context) error {
 			return fmt.Errorf("check issue %s did not finish in time; open it to see the run", key)
 		}
 	}
+}
+
+func (s *workspaceSetup) checkAnswered(ctx context.Context, issueID string) (bool, error) {
+	var comments []map[string]any
+	err := s.dst.GetJSON(ctx, "/api/issues/"+issueID+"/comments", &comments)
+	return slices.ContainsFunc(comments, func(c map[string]any) bool {
+		return strVal(c, "author_type") == "agent" && strings.Trim(strVal(c, "content"), " \n*`.") == "READY"
+	}), err
 }
