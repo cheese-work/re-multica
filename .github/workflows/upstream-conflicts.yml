@@ -32,4 +32,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+          # A branch opened before the check landed does not carry the script yet.
+          [ -f scripts/check-upstream-conflicts.mjs ] || git checkout origin/main -- scripts/check-upstream-conflicts.mjs
           node scripts/check-upstream-conflicts.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
