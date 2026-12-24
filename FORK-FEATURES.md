@@ -67,7 +67,9 @@ merging or deployment.
 | S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
-| S30 | MCP `list_runs` lists the runs of an issue or agent with token usage | planned | public | — |
+| S29 | Keep large tool output out of the model context and read it back by handle | planned | public | — |
+| S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
+| S31 | MCP `list_runs` lists the runs of an issue or agent with token usage | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -280,7 +282,23 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
-### S30 · MCP `list_runs` lists the runs of an issue or agent with token usage
+### S29 · Keep large tool output out of the model context and read it back by handle
+
+- **Gap:** A large tool result enters the model context whole, with any secret it prints, and is paid for again on every later turn.
+- **Reproduce:** At the pin, `server/internal/daemon/execenv/runtime_skill_policy_test.go` fails: task settings carry no hook that bounds tool output.
+- **Scope:** In Claude Code task runs, a Bash, Grep, WebFetch, TaskOutput or MCP result above 10,000 characters is redacted, saved in the task's temp directory and replaced by its first and last 1,500 characters and a handle. Of a saved Bash log above 16 MiB, only the start is kept and the notice states the missing size. `multica tool-output read` returns ranges and finds only the current task's handles. Read results and failed tool calls are unchanged. In every runtime, the daemon's MCP proxy bounds tool results above 10,000 characters from the servers it manages the same way, error results included.
+- **Retire when:** Upstream or the runtime bounds and redacts large tool results before model delivery, with a range read.
+- **Rollback:** Revert the PR. Spooled files are removed with their task directories.
+
+### S30 · Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap
+
+- **Gap:** Upstream has no workspace switch that stops agent runs, and nothing refuses a run whose input did not change. An agent can be woken again for a pull request head it already answered, an issue can draw runs without limit, and an agent can hold any number of started issues.
+- **Reproduce:** Set `settings.dispatch` to `{"paused": true}` on a workspace and assign an issue to an agent. A run is queued. `go test ./internal/service -run 'TestAdmit|TestRunAdmission'` fails without the patch.
+- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object. In it, `run_cap_7d` is off until set and `wip_cap` defaults to 3. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
+- **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
+- **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
+
+### S31 · MCP `list_runs` lists the runs of an issue or agent with token usage
 
 - **Gap:** The public MCP server has no tool that reads agent runs, so a client cannot see whether a run finished, why it failed or what it used.
 - **Reproduce:** Call `tools/list` with a read-only MCP token. No tool returns runs, and `TestPublicMCPListRuns` in `server/cmd/server/public_mcp_runs_test.go` fails without the patch.
@@ -326,12 +344,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 30 | 45 | 66.7% | revisit |
+| Feature rows | Ledger row or classified unit | 3 | 32 | 47 | 68.1% | revisit |
 | PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 10 | gap | gap | gap |
+| Clusters | Feature area | 3 | 11 | gap | gap | gap |
 
-- **Feature rows:** 30 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 32 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -341,10 +359,10 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
   `deploy`.
-- **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11, S30),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28, S29), run failure recovery (S27), MCP reads (S11, S31),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
