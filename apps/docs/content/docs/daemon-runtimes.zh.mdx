@@ -139,7 +139,7 @@ multica daemon autostart disable
 
 等待直接修改模式本地目录的运行不占用守护进程执行槽位。开始前会重新获取槽位；等待期间仍由守护进程持有，关闭和更新时的安全检查仍会计入这些运行。
 
-达到上限后，新运行继续排队。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。
+达到上限后，新运行继续排队。单个智能体的并发数在智能体设置中调整，整台电脑的上限用 `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` 调整。并行执行会同时占用机器性能、工具账号额度和同一工作目录。无需重启即可修改整台电脑的上限：在该电脑上运行 `multica daemon concurrency <N>`，或在任意位置运行 `multica runtime daemon-concurrency <runtime-id> <N>`。下次启动时，命令行参数或环境变量仍然优先。在网页应用中，运行时列表会显示每台电脑正在运行的任务数与该上限，仅运行时所有者（工作区管理员不可以）可以在运行时页面的 **并发** 中修改。
 
 想让一台电脑暂时不接新任务，请在运行环境页面打开它并选择**暂停**。进行中的运行会完成，新运行在队列中等待，选择**恢复**后开始。电脑所有者和工作区管理员可以暂停它。暂停期间，页面会告诉他们能否安全关机，判断时会计入这台电脑上的所有运行，以及使用它的其他工作区。
 
@@ -218,6 +218,16 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 登录从这个智能体的下一次运行开始生效，当前这次运行用不上。电脑上没有浏览器时，加上 `--no-browser`。要退出登录，把同一条命令里的 `login` 换成 `logout`。在 Windows 上，如果 Codex 配置里设了 `mcp_oauth_credentials_store = "keyring"`，运行无法共用登录，请删掉这项设置或改成 `"auto"`。
 
+## 大型工具输出 [#large-tool-output]
+
+在 Claude Code 执行任务中，超过 10,000 个字符的 Bash、Grep、WebFetch、后台任务或 MCP 工具结果不会整段进入模型上下文。守护进程会遮盖已知格式的密钥，把文本保存到该智能体会话的私有目录，并只把开头和结尾各 1,500 个字符连同一个句柄交给智能体。智能体用 `multica tool-output read <handle>` 读取其余内容；加上 `--grep "文本"` 可查找匹配的行，并显示行号和上下文。句柄只在创建它的智能体会话中有效，之后恢复该会话的运行也能使用。保存的文本会在 7 天后删除；总量超过 1 GiB 时，会提前从最旧的开始删除。
+
+在 Claude Code 中，Read 工具的结果和失败的工具调用结果保持原样。
+
+在 Antigravity 执行任务中，命令、后台任务、网页搜索和 MCP 的结果按同样方式限制，文件读取结果保持原样。这需要 `agy` 1.5.22 或更高版本，并且该次运行能在工作期间接收消息，因为两者使用同一个[钩子文件](/providers)。
+
+由守护进程管理的 MCP 服务器（已连接应用、远程 MCP、插件钩子）返回的结果，对所有运行时都按同样方式限制，错误结果也一样。
+
 ## 清理与保留 [#cleanup]
 
 守护进程启动约 30 秒后清理一次，之后每 2 小时一次。正在执行的运行用到的目录不会被清理。`multica daemon disk-usage` 可以按工作区或按运行查看占用。下文的时长都是默认值，对应的 `MULTICA_GC_*` 变量见[环境变量](/environment-variables#gc)。
@@ -242,7 +252,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在项目本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
 
-当工作目录根目录总占用超过 `MULTICA_GC_MAX_BYTES`（默认 `50GiB`，设 `0` 关闭）时，守护进程按 4 级安全优先级从最久未活跃开始 LRU 驱逐：已终态运行目录 → 可再生构建产物 → 干净无改动/已合入 worktree → 最久未活跃的干净已推送 worktree。配额驱逐永远不会移除运行中任务、活跃本地环境、直接运行记录目录，以及含未提交或未推送改动的检出。你也可以通过 `multica daemon gc`（支持 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需预览或执行清理。
+当工作目录根目录总占用超过 `MULTICA_GC_MAX_BYTES`（默认 `50GiB`，设 `0` 关闭）时，守护进程按 4 级安全优先级从最久未活跃开始 LRU 驱逐：已终态运行目录 → 可再生构建产物 → 干净无改动/已合入 worktree → 最久未活跃的干净已推送 worktree。配额驱逐永远不会移除运行中任务、活跃本地环境、直接运行记录目录，以及含未提交或未推送改动的检出。你也可以通过 `multica daemon gc`（支持 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需预览或执行清理。预览（`--dry-run`）还会列出运行过程中填充的共享工具缓存（Go 构建缓存和模块、npm、pnpm store、uv、Gradle），显示大小、最后写入时间和针对所列目录的清理命令；这些缓存永远不会被删除。主目录以外的缓存只显示为 `custom location`，不显示路径和命令。
 
 因超出配额或分支已合入而删除整个目录前，守护进程会检查找到的 Git 仓库，包括嵌套仓库和已初始化的子模块。无法确认改动都已提交并推送时，会跳过该目录。**到期清理仍可能丢弃本地改动**。请在到期前推送提交，并把需要保留的其他文件复制到运行目录之外。
 
@@ -281,6 +291,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | Cursor 的 MCP 登录（每个智能体一份） | 同一目录下的 `cursor-mcp-auth/` | 保留 |
 | Codex 的 MCP 登录（每个智能体一份） | 工作区根目录下的 `.codex-mcp-auth/` | 保留 |
 | 每次运行的私有临时目录（`TMPDIR`） | 系统临时目录下的 `multica-task-*` | 运行结束后删除，守护进程被强制结束时由之后的清理补删 |
+| 智能体的配置、日志和复用会话目录 | 系统临时目录下的 `multica-mcp-*`、`multica-claude-w-*` 等 | 运行或守护进程结束后删除；守护进程被强制结束时，24 小时没有改动后，由下次守护进程启动或 `multica daemon gc` 删除；MCP 和提供商凭据不等 24 小时；Windows 上不删除 |
 
 Hermes 在任务和聊天中的运行会将会话持久目录作为隔离的 `HERMES_HOME`，`state.db` 及其 SQLite 日志文件均为目录内的普通文件。这个布局同时支持旧版进程内 ACP 和新版由 Gateway 执行的 ACP。已有会话记录会直接复用，旧运行目录中的会话历史会在下次运行前迁移。
 
@@ -294,7 +305,7 @@ Codex 原生子智能体同样默认关闭：父线程结束时，Multica 就把
 
 ### Codex 用户级 Hooks [#codex-hooks]
 
-在 Desktop 的**设置 → 守护进程 → 继承 Codex 用户级 Hooks** 中开启，等任务结束后重启守护进程。设置只影响当前 Desktop 配置档案。对于终端管理的守护进程，使用下方命令；有独立配置档案时请加上 `--profile <名称>`。
+在 Desktop 的**设置 → 守护进程 → 高级 → 继承 Codex 用户级 Hooks** 中开启，等任务结束后重启守护进程。设置只影响当前 Desktop 配置档案。对于终端管理的守护进程，使用下方命令；有独立配置档案时请加上 `--profile <名称>`。
 
 在守护进程所在机器上执行 `multica config set codex_inherit_user_hooks true` 并重启守护进程后，它启动的所有 Codex 任务都会继承用户级 Hooks。共享运行环境中，其他成员发起的任务也可能触发你的本地命令，请确认可以接受后再开启。默认关闭。将当前配置中的值改为 `false` 并重启即可关闭。`MULTICA_CODEX_INHERIT_USER_HOOKS=0` / `1` 优先于配置文件。
 

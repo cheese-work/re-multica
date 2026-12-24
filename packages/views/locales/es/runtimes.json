@@ -330,7 +330,12 @@
     "concurrency_title": "Concurrencia",
     "concurrency_none": "Sin límite",
     "concurrency_hint": "Máximo de ejecuciones simultáneas entre todos los agentes de este runtime ({{min}}–{{max}}). Déjalo vacío para no limitarlo.",
-    "toast_concurrency_failed": "No se ha podido actualizar el límite de concurrencia"
+    "toast_concurrency_failed": "No se ha podido actualizar el límite de concurrencia",
+    "daemon_limit_title": "Límite de la máquina",
+    "daemon_slots_usage": "{{active}} / {{max}} tareas en ejecución en esta máquina",
+    "daemon_limit_hint": "Compartido por todos los runtimes de esta máquina ({{min}}–{{max}}).",
+    "daemon_limit_pending": "Esperando a que el daemon aplique {{value}}.",
+    "daemon_cap_warning": "El límite del runtime ({{cap}}) supera el límite de la máquina ({{max}}), así que como máximo se ejecutan {{max}} a la vez."
   },
   "detail_page": {
     "not_found_title": "Runtime no encontrado",
@@ -413,6 +418,8 @@
     "col_health": "Salud",
     "col_owner": "Propietario",
     "col_agents": "Agentes",
+    "col_slots": "Tareas",
+    "slots_cap": "límite {{cap}}",
     "col_cost": "Coste · 7d",
     "col_cli": "CLI",
     "cost_delta_flat": "estable",

@@ -64,11 +64,19 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		addDeny("Skill(" + invocationName + ")")
 		addDeny("Skill(" + invocationName + " *)")
 	}
-	// Every task run gets the CI wait guard (`multica ci-wait-hook`). It acts
-	// only where MULTICA_TASK_CONFIG_ROOT is set and allows what it cannot read.
-	payload := map[string]any{"hooks": map[string]any{"PreToolUse": []any{map[string]any{
-		"matcher": "Bash", "hooks": []any{map[string]any{"type": "command", "command": `"$MULTICA_CLI_PATH" ci-wait-hook`}},
-	}}}}
+	// Every task run gets the CI wait guard (`multica ci-wait-hook`) and the
+	// tool output spool (`multica tool-spool-hook`). Both act only in task runs
+	// and allow what they cannot read. Read is not spooled: an edit has to
+	// match the file's real text.
+	hook := func(matcher, name string) []any {
+		return []any{map[string]any{
+			"matcher": matcher, "hooks": []any{map[string]any{"type": "command", "command": `"$MULTICA_CLI_PATH" ` + name}},
+		}}
+	}
+	payload := map[string]any{"hooks": map[string]any{
+		"PreToolUse":  hook("Bash", "ci-wait-hook"),
+		"PostToolUse": hook("Bash|Grep|WebFetch|TaskOutput|mcp__.*", "tool-spool-hook"),
+	}}
 	if len(overrides) > 0 || len(deny) > 0 {
 		payload["skillOverrides"] = overrides
 		payload["permissions"] = map[string]any{"deny": deny}

@@ -22,5 +22,9 @@
 
 <!-- Required for UI or interaction changes: attach screenshots or a screen recording from the running app showing the affected screens and states. Without either, these PRs are rejected by default. Before/after comparisons are strongly preferred; for a new screen, include the after screenshot. Upload with scripts/pr-shots (see CONTRIBUTING.md#screenshots-and-recordings) or GitHub's web editor. If there is no UI or interaction impact, write "N/A" and explain why. -->
 
+<!-- Shown on this server's /changelog. Write one short sentence for users (140 characters at most),
+     or "none". A PR with no line here is missing from the changelog. -->
+Changelog:
+
 <!-- Link the issue this PR resolves so it closes on merge. -->
 Closes #
