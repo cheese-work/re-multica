@@ -99,6 +99,11 @@ export interface RuntimeDevice {
    * own limit still applies. Older backends omit the field.
    */
   max_concurrent_tasks?: number | null;
+  /**
+   * The daemon's machine-wide task limit and current use, shared by every
+   * runtime on the machine. Absent when offline or the daemon cannot report it.
+   */
+  daemon_slots?: { max: number; active: number; pending_max?: number };
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
