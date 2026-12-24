@@ -90,7 +90,6 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     runtime_id: "rt-claude",
     name: "Agent",
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},
@@ -196,6 +195,17 @@ describe("RuntimesPage", () => {
   // Realtime sync refreshes the runtime list on daemon:register through the
   // coalesced refresh; a page listener would refetch it again at once, even
   // while the page is hidden.
+  it("shows each machine's running tasks against the daemon limit", () => {
+    renderPage({
+      runtimes: [
+        makeRuntime({ daemon_slots: { max: 10, active: 2 }, max_concurrent_tasks: 4 }),
+        makeRuntime({ id: "rt-codex", provider: "codex", daemon_slots: { max: 10, active: 2 }, max_concurrent_tasks: 16 }),
+      ],
+    });
+    expect(screen.getByText("2 / 10")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Runtime cap 16/ })).toBeInTheDocument();
+  });
+
   it("leaves daemon:register to realtime sync", () => {
     renderPage();
     expect(useWSEventMock).not.toHaveBeenCalledWith("daemon:register", expect.anything());
