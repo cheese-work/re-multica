@@ -152,11 +152,19 @@ func TestBlockedStatusRollsBackWithoutItsExplanation(t *testing.T) {
 	f, svc := seedDelegatedFailureFixture(t)
 	fx := dbfx.New(f.pool, f.workspaceID, f.userID)
 	fx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.workerIssue)
-	fx.Exec(t, `CREATE FUNCTION reject_blocked_note_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected comment failure'; END $$`)
+	// Named and filtered by this fixture's issue, so other packages' comments
+	// on the shared table are not touched.
+	name := "reject_blocked_note_" + strings.ReplaceAll(f.workerIssue, "-", "")
 	t.Cleanup(func() {
-		_, _ = f.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS reject_blocked_note_test ON comment; DROP FUNCTION IF EXISTS reject_blocked_note_test()`)
+		if err := dbfx.ExecDDL(context.Background(), f.pool, fmt.Sprintf(`DROP TRIGGER IF EXISTS %[1]s ON comment; DROP FUNCTION IF EXISTS %[1]s()`, name)); err != nil {
+			t.Errorf("drop comment failure trigger: %v", err)
+		}
 	})
-	fx.Exec(t, `CREATE TRIGGER reject_blocked_note_test BEFORE INSERT ON comment FOR EACH ROW WHEN (NEW.issue_id = '`+f.workerIssue+`') EXECUTE FUNCTION reject_blocked_note_test()`)
+	if err := dbfx.ExecDDL(t.Context(), f.pool, fmt.Sprintf(`
+		CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected comment failure'; END $$;
+		CREATE TRIGGER %[1]s BEFORE INSERT ON comment FOR EACH ROW WHEN (NEW.issue_id = '%[2]s') EXECUTE FUNCTION %[1]s()`, name, f.workerIssue)); err != nil {
+		t.Fatalf("install comment failure trigger: %v", err)
+	}
 	task := failedTimeoutTask(t, f, svc)
 	published := 0
 	svc.Bus.SubscribeAll(func(events.Event) { published++ })
