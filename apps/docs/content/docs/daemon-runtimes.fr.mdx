@@ -276,7 +276,7 @@ Sous Linux et macOS, le daemon reconnaît les processus d'une exécution à leur
 | Connexions MCP de Cursor (une par agent) | `cursor-mcp-auth/` dans le même répertoire | Conservées |
 | Connexions MCP de Codex (une par agent) | `.codex-mcp-auth/` à la racine des espaces de travail | Conservées |
 | Répertoire temporaire privé de chaque exécution (`TMPDIR`) | `multica-task-*` dans le répertoire temporaire du système | Supprimé à la fin de l'exécution ; si le daemon a été tué, un nettoyage ultérieur s'en charge |
-| Configuration, journaux et répertoires de session réutilisée des agents | `multica-mcp-*`, `multica-claude-w-*` et similaires dans le répertoire temporaire du système | Supprimés à la fin de l'exécution ou du daemon ; si le daemon a été tué, supprimés au prochain démarrage du daemon ou par `multica daemon gc` après 24 heures sans modification |
+| Configuration, journaux et répertoires de session réutilisée des agents | `multica-mcp-*`, `multica-claude-w-*` et similaires dans le répertoire temporaire du système | Supprimés à la fin de l'exécution ou du daemon ; si le daemon a été tué, supprimés au prochain démarrage du daemon ou par `multica daemon gc` après 24 heures sans modification ; les identifiants MCP et de fournisseur sont supprimés sans attendre 24 heures |
 
 Les exécutions Hermes liées à une tâche ou à un chat utilisent le répertoire persistant de leur conversation comme `HERMES_HOME` isolé, avec un fichier `state.db` ordinaire et ses journaux SQLite à l’intérieur. Cette disposition fonctionne aussi bien avec l’ACP exécuté dans le processus qu’avec l’ACP passant par la Gateway. Les historiques existants sont réutilisés et les historiques locaux sont migrés avant l’exécution suivante.
 

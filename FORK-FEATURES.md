@@ -279,14 +279,16 @@ merging or deployment.
 - **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
 - **Rollback:** Revert the PR. Stored notes are unchanged either way.
 
-<!-- PLACEHOLDER: add the ledger row and give this section its number when it is assigned.
+<!-- PLACEHOLDER: replace S?? with the assigned number, move the row to the ledger table and uncomment the section.
 
-Remove temp folders that a killed daemon left behind
+Row (S??, without the outer bars): Remove temp folders of killed daemons and list shared tool caches in the gc dry run | planned | public | —
 
-- **Gap:** Agent configuration, logs, pooled-session folders and the folders of probes, model discovery and delivery checks in the system temp dir are removed only by the process that made them. A killed daemon leaves them forever. Daemon start removed every ZCode provider and Antigravity MCP credential folder, including those of a daemon that still runs.
-- **Reproduce:** At the pin, `server/pkg/agent/run_temp_test.go` and `server/internal/daemon/run_temp_test.go` fail: nothing sweeps these entries and `multica daemon gc --dry-run` does not list them.
-- **Scope:** Entries owned by the daemon's user, whose daemon (named by PID) is gone and that did not change for 24 hours. Entries without a PID follow `MULTICA_GC_TASK_TEMP_LEGACY_TTL`.
-- **Retire when:** Upstream removes the same leftovers without touching those of a live daemon.
+Heading (S??, add the three hashes): S?? · Remove temp folders of killed daemons and list shared tool caches in the gc dry run
+
+- **Gap:** Agent configuration, logs, pooled-session folders and the folders of probes, model discovery and delivery checks in the system temp dir are removed only by the process that made them, so a killed daemon leaves them forever. Daemon start removes every ZCode provider and Antigravity MCP credential folder, including those of a daemon that still runs. The Go, npm, pnpm, uv and Gradle caches that runs fill are not reported anywhere.
+- **Reproduce:** At the pin, `server/pkg/agent/run_temp_test.go`, `server/internal/daemon/run_temp_test.go` and `server/internal/daemon/gc_shared_caches_test.go` fail: nothing sweeps these entries, and `multica daemon gc --dry-run` lists neither them nor the caches.
+- **Scope:** Entries owned by the daemon's user whose daemon (named by PID) is gone and that did not change for 24 hours; MCP and provider credentials do not wait. Entries without a PID follow `MULTICA_GC_TASK_TEMP_LEGACY_TTL`, except ZCode and Antigravity credentials, which go after 7 days. Shared caches are only listed, with size, last write and a prune command, and never deleted.
+- **Retire when:** Upstream removes the same leftovers without touching those of a live daemon, and reports the shared caches.
 - **Rollback:** Revert the PR. Entries named with a PID then stay until removed by hand.
 -->
 

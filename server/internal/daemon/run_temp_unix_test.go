@@ -52,7 +52,7 @@ func TestDaemonStartKeepsCredentialFoldersInUse(t *testing.T) {
 	for _, prefix := range []string{"multica-zcode-providers-", "multica-agy-mcp-"} {
 		folder(fmt.Sprintf("%sp%d-1", prefix, live), 48*time.Hour, true)
 		folder(fmt.Sprintf("%sp%d-2", prefix, dead), 25*time.Hour, false)
-		folder(fmt.Sprintf("%sp%d-3", prefix, dead), 23*time.Hour, true)
+		folder(fmt.Sprintf("%sp%d-3", prefix, dead), time.Minute, false)
 		folder(prefix+"123456", 48*time.Hour, true) // from before names had a PID
 	}
 

@@ -89,7 +89,7 @@ func TestSweepRunTempRemovesOnlyOldLeftoversOfDeadDaemons(t *testing.T) {
 	slices.Sort(want)
 
 	kept := []string{
-		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-2", dead), 23*time.Hour),
+		tempEntry(t, base, fmt.Sprintf("multica-probe-p%d-2", dead), 23*time.Hour),
 		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-3", os.Getpid()), 30*day), // a live daemon's
 		tempEntry(t, base, fmt.Sprintf("multica-mcp-p%d-4", os.Getppid()), 30*day),
 		tempEntry(t, base, "multica-mcp-123456", 30*day), // no PID: an older daemon's
@@ -170,6 +170,45 @@ func TestSweepRunTempLegacyTTL(t *testing.T) {
 	got, _ = SweepRunTemp(RunTempSweep{LegacyTTL: time.Nanosecond})
 	if !slices.Equal(sweptNames(got), []string{"multica-agy-log-2.log"}) {
 		t.Fatalf("1ns TTL: swept %v", got)
+	}
+}
+
+// Folders with credentials in clear text do not wait 24 hours once their daemon
+// is gone. A draining daemon still runs, so its folders stay at any age.
+func TestSweepRunTempCredentialFolders(t *testing.T) {
+	base := newTestTempDir(t)
+	dead, week := deadPID(t), 7*24*time.Hour
+	want := []string{}
+	for _, prefix := range []string{"multica-agy-mcp-", "multica-mcp-", "multica-pi-mcp-", "multica-zcode-providers-"} {
+		tempEntry(t, base, fmt.Sprintf("%sp%d-1", prefix, os.Getppid()), 30*24*time.Hour)
+		tempEntry(t, base, fmt.Sprintf("%sp%d-2", prefix, os.Getpid()), 0) // made by this process
+		want = append(want, filepath.Base(tempEntry(t, base, fmt.Sprintf("%sp%d-3", prefix, dead), time.Minute)))
+	}
+	// Daemon start used to remove these two at once. Without a PID their daemon
+	// may still be draining, so they get a week.
+	for _, prefix := range []string{"multica-agy-mcp-", "multica-zcode-providers-"} {
+		tempEntry(t, base, prefix+"4", week-time.Hour)
+		want = append(want, filepath.Base(tempEntry(t, base, prefix+"5", week+time.Hour)))
+	}
+	tempEntry(t, base, "multica-mcp-6", week+time.Hour) // was never removed without the setting
+	slices.Sort(want)
+
+	got, legacyKept := SweepRunTemp(RunTempSweep{Startup: true})
+	if !slices.Equal(sweptNames(got), want) || legacyKept != 3 {
+		t.Fatalf("swept %v, kept %d without a PID; want %v and 3", sweptNames(got), legacyKept, want)
+	}
+	// A shorter setting still applies.
+	if got, _ := SweepRunTemp(RunTempSweep{LegacyTTL: 48 * time.Hour}); len(got) != 3 {
+		t.Fatalf("48h TTL swept %v, want the three without a PID", sweptNames(got))
+	}
+}
+
+// An earlier process with this PID left its credentials just before a restart.
+func TestSweepRunTempAtStartupTakesCredentialsOfEarlierProcess(t *testing.T) {
+	base := newTestTempDir(t)
+	tempEntry(t, base, fmt.Sprintf("multica-agy-mcp-p%d-1", os.Getpid()), time.Since(runTempProcessStart)+time.Minute)
+	if got, _ := SweepRunTemp(RunTempSweep{Startup: true}); len(got) != 1 {
+		t.Fatalf("swept %v, want the earlier process's folder", got)
 	}
 }
 

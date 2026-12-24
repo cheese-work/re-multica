@@ -9,11 +9,24 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
 
-const runTempMinAge = 24 * time.Hour // unchanged for this long before a sweep
+const (
+	runTempMinAge = 24 * time.Hour // unchanged for this long before a sweep
+	// Daemon start used to remove ZCode and Antigravity folders at once. Those
+	// made then have no PID, so their daemon may still be draining.
+	runTempOldCredentialTTL = 7 * 24 * time.Hour
+)
+
+var runTempProcessStart = time.Now()
+
+// runTempCredentials matches folders whose files hold credentials in the clear.
+// They go as soon as their daemon does: a sweep only runs at daemon start or on
+// request, so one that waited 24 hours could stay for weeks.
+var runTempCredentials = regexp.MustCompile(`^multica-(?:mcp|pi-mcp|zcode-providers|agy-mcp)-p\d+-`)
 
 // runTempName matches exactly the names RunTempPattern produces, plus the
 // ones older daemons made without the owner's PID. The temp dir is shared, so
@@ -46,13 +59,14 @@ type RunTempSweep struct {
 	// its PID is then from an earlier one: a daemon that replaced itself in
 	// place, or one in a restarted container, keeps the PID.
 	Startup bool
-	// LegacyTTL is the age at which entries without a PID go; 0 keeps them.
+	// LegacyTTL is the age at which entries without a PID go. 0 keeps them,
+	// except for runTempOldCredentialTTL.
 	LegacyTTL time.Duration
 }
 
 // SweepRunTemp removes what killed daemons left in the system temp dir. An
 // entry goes only if a daemon of this user made it, that daemon is gone, and
-// nothing in it changed for runTempMinAge. Age alone is not enough: other
+// nothing in it changed for runTempMinAge, or any time for credentials. Age alone is not enough: other
 // daemons, such as a draining predecessor, can still have runs. legacyKept
 // counts entries kept for want of a PID.
 func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept int) {
@@ -70,11 +84,20 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 		}
 		path, owner := filepath.Join(base, entry.Name()), match[1]+match[2]+match[3]
 		size, newest, err := measureRunTemp(path)
-		age := time.Since(newest)
-		if err != nil || age <= runTempMinAge || (owner != "" && runTempOwnerAlive(owner, opts.Startup)) {
+		age, minAge, legacyTTL := time.Since(newest), runTempMinAge, opts.LegacyTTL
+		if runTempCredentials.MatchString(entry.Name()) {
+			minAge = 0
+			if owner == strconv.Itoa(os.Getpid()) {
+				minAge = time.Since(runTempProcessStart) // never what this process made
+			}
+		}
+		if err != nil || age <= minAge || (owner != "" && runTempOwnerAlive(owner, opts.Startup)) {
 			continue
 		}
-		if owner == "" && (opts.LegacyTTL <= 0 || age <= opts.LegacyTTL) {
+		if legacyTTL <= 0 && (strings.HasPrefix(entry.Name(), zcodeProvidersTempPrefix) || strings.HasPrefix(entry.Name(), antigravityMcpDirPrefix)) {
+			legacyTTL = runTempOldCredentialTTL
+		}
+		if owner == "" && (legacyTTL <= 0 || age <= legacyTTL) {
 			legacyKept++
 			continue
 		}

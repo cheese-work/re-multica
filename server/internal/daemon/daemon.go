@@ -2366,7 +2366,6 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	if d.cfg.CodexInheritUserHooks {
 		d.logger.Info("Codex user hook inheritance enabled for all Codex tasks; scripts and dependencies must be accessible to the daemon, hooks/ is not copied")
 	}
-	d.sweepRunTempAtStart()
 	d.logger.Debug("daemon config resolved",
 		"daemon_id", d.cfg.DaemonID,
 		"device_name", d.cfg.DeviceName,
@@ -2420,6 +2419,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	// Before the workspace sync below has the server retry the tasks of an
 	// earlier daemon.
 	d.stopLeftoverAgents(ctx)
+	d.sweepRunTempAtStart() // after the agents that may still read these files
 	defer d.recordRunningAgents()()
 
 	// Renew the PAT before the first API call, then do the initial

@@ -233,6 +233,7 @@ func TestDaemonGC_ForwardsToRunningDaemon(t *testing.T) {
 }
 
 func TestDaemonGC_DryRunListsSharedCaches(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir()) // leftovers of this machine's daemons would be listed too
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("MULTICA_TASK_ID", "")
