@@ -11,7 +11,11 @@ merging or deployment.
 
 ## Rules
 
-- **One row per fork change**, added in the PR that makes the change.
+- **One entry per fork change**, added in the PR that makes the change as its
+  own file in [`fork-features/`](fork-features/README.md). Add no table rows and
+  edit no totals, so that two PRs never edit the same lines. The counts under
+  Architecture C check are a frozen snapshot: the check script prints the
+  current feature-row share.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
@@ -23,6 +27,10 @@ merging or deployment.
 - **Generic only.** No organization, person, agent, host or tracker names in
   rows. Rule values such as title tokens, issue-key patterns and line budgets
   come from workspace configuration. Private context stays on the tracking issue.
+- **Stay close to upstream.** Put fork code in its own files, reuse upstream
+  components and patterns, and keep edits to upstream files to a line or two.
+  `scripts/check-upstream-conflicts.mjs` fails a PR that adds merge conflicts
+  with upstream `main`.
 - **Retire on proof.** When upstream ships an equivalent, replay the row's
   reproduction without the patch. If it passes, remove the code and mark the
   row `retired`.
@@ -68,7 +76,7 @@ merging or deployment.
 | S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
 | S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
 | S31 | Set up a working workspace from an existing one with one command | planned | public | — |
-| S32 | Flag a deployment whose UI changes the design baseline does not show | planned | public | — |
+| S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -289,13 +297,13 @@ merging or deployment.
 - **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
 - **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
 
-### S32 · Flag a deployment whose UI changes the design baseline does not show
+### S32 · Give a detected server a link only when its port answers HTTP or HTTPS
 
-- **Gap:** A design canvas that records what runs today goes stale after a deploy unless something compares it with the deployed commit.
-- **Reproduce:** At the pin, no workflow records or compares a design baseline. `node --test scripts/doop-baseline.test.mjs` fails.
-- **Scope:** `.github/workflows/cd-deploy.yml` (`baseline` job) and `scripts/doop-baseline.mjs`. The job runs only after a verified cutover, reads the recorded commit from the `doop-baseline` branch and fails when web UI paths differ. It changes nothing on the host.
-- **Retire when:** Upstream ships an equivalent, or the project stops keeping a design baseline.
-- **Rollback:** Delete the job, the script and its test.
+- **Gap:** Every detected listener is given an `http://localhost` URL, so a database is offered as a web page and, with the tailnet bridge on, is reachable from the tailnet.
+- **Reproduce:** At the pin, `server/internal/daemon/localenv/probe_test.go` does not build; with only the old URL line, a listener that closes on an HTTP request still gets a URL.
+- **Scope:** Detected listeners only. The daemon sends one GET on loopback over TLS, then plain HTTP; any status counts and redirects are not followed. Other ports stay listed with no URL. Declared environments and the bridge address are unchanged.
+- **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
+- **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
 
 ## Classified, not carried
 
@@ -353,7 +361,7 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24, S32). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
