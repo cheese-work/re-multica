@@ -252,7 +252,13 @@ func (h *Handler) decidePRAutoComplete(ctx context.Context, ws db.Workspace, iss
 // workspace's delivery gate is on and the target step hands the issue off. With
 // the gate on, a change the merged repositories' delivery.toml files call
 // "none" moves to done instead.
+//
+// The PR event is already stored and is not decided again, so the move outlives
+// ctx: GitHub hangs up on a webhook after ten seconds. Only classification stops
+// with ctx, which leaves the remaining issues unclassified, not unmoved.
 func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issueID pgtype.UUID, resolver *issuestatus.Resolver) {
+	classifyCtx := ctx
+	ctx = context.WithoutCancel(ctx)
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspaceID})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -274,7 +280,7 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		return
 	}
 	// Every workflow lists done, so it needs no CheckStatus.
-	if d.Target != issuestatus.Done && deliveryGateOn(ws) && h.deliveryClass(ctx, workspaceID, d.PRs) == ghsnapshot.DeliveryNone {
+	if d.Target != issuestatus.Done && deliveryGateOn(ws) && h.deliveryClass(classifyCtx, workspaceID, d.PRs) == ghsnapshot.DeliveryNone {
 		// A pull request linked while classifying was not classified.
 		if now, err := h.Queries.ListIssueLinkedPullRequestStates(ctx, issue.ID); err == nil && len(now) == len(d.PRs) {
 			d.Target = issuestatus.Done

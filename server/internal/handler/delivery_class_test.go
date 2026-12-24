@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -40,13 +42,20 @@ func (d deliveryClassTest) repo(name, class string) string {
 	return repo
 }
 
-// merge creates an issue in in_progress with a merged pull request in each repo
-// and runs the merge automation.
-func (d deliveryClassTest) merge(repos ...string) string {
+// issue creates an issue in in_progress in the handoff project.
+func (d deliveryClassTest) issue() string {
 	d.t.Helper()
 	issue := dbfx.Issue(d.t, "delivery class", testutil.Cols{"project_id": d.project, "status": "in_progress"})
 	dbfx.Cleanup(d.t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	dbfx.Cleanup(d.t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
+	return issue
+}
+
+// merge creates an issue in in_progress with a merged pull request in each repo
+// and runs the merge automation.
+func (d deliveryClassTest) merge(repos ...string) string {
+	d.t.Helper()
+	issue := d.issue()
 	for i, repo := range repos {
 		mergedPRForDeployTest(d.t, issue, 1, repo, int32(i+1))
 	}
@@ -103,5 +112,50 @@ func TestDeliveryClassNotReadWhenMergeAlreadyMeansDone(t *testing.T) {
 	d.expect(d.merge(d.repo("docs", "none")), "done", 0)
 	if d.ancestry.classified != 0 {
 		t.Fatalf("classified %d pull requests for a merge to done", d.ancestry.classified)
+	}
+}
+
+// GitHub drops a webhook after ten seconds, which cancels the request. The
+// merge is stored by then and never decided again, so every linked issue must
+// still move: here GitHub hangs up while the first issue is classified.
+func TestDeliveryClassWebhookDroppedWhileClassifyingMovesEveryIssue(t *testing.T) {
+	d := newDeliveryClassTest(t)
+	repo, inst := d.repo("docs", "none"), int64(8758314)
+	if _, err := testHandler.Queries.CreateGitHubInstallation(t.Context(), db.CreateGitHubInstallationParams{
+		WorkspaceID: parseUUID(testWorkspaceID), InstallationID: inst, AccountLogin: "acme", AccountType: "User",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM github_installation WHERE installation_id=$1", inst)
+	first := d.issue()
+	pr := mergedPRForDeployTest(t, first, inst, repo, 1)
+	dbfx.Exec(t, "UPDATE github_pull_request SET state='open', merged_at=NULL, pr_updated_at=now()-interval '1 hour' WHERE id=$1", pr)
+	issues := []string{first, d.issue()}
+	if _, err := testHandler.Queries.LinkIssueToPullRequestManually(t.Context(), db.LinkIssueToPullRequestManuallyParams{IssueID: parseUUID(issues[1]), PullRequestID: pr}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, hangUp := context.WithCancel(t.Context())
+	d.ancestry.onClassify = hangUp
+	now := time.Now().UTC().Format(time.RFC3339)
+	raw, err := json.Marshal(map[string]any{
+		"action":       "closed",
+		"installation": map[string]any{"id": inst},
+		"repository":   map[string]any{"name": repo, "owner": map[string]any{"login": "acme"}},
+		"pull_request": map[string]any{
+			"number": 1, "html_url": "https://github.com/acme/" + repo + "/pull/1", "title": "merged work", "state": "closed",
+			"merged": true, "merged_at": now, "closed_at": now, "created_at": now, "updated_at": now,
+			"head": map[string]any{"ref": "docs"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testHandler.handlePullRequestEvent(ctx, raw)
+	if ctx.Err() == nil {
+		t.Fatal("no pull request was classified")
+	}
+	for _, issue := range issues {
+		d.expect(issue, "in_review", 1)
 	}
 }
