@@ -246,6 +246,11 @@ func preview(dir, status string, texts []string) []string {
 		start += len(runes) + 1
 	}
 	shown[0] = fmt.Sprintf("[Large tool output: %d characters, secrets redacted. Status: %s. %s]\n%s", total, status, more, shown[0])
+	left := 0
+	for _, text := range shown {
+		left += utf8.RuneCountInString(text)
+	}
+	count(dir, "cut", total-left)
 	return shown
 }
 

@@ -24,11 +24,13 @@ var toolSpoolHookCmd = &cobra.Command{
 	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		var in struct {
-			ToolName string `json:"tool_name"`
-			Response any    `json:"tool_response"`
+			ToolName string          `json:"tool_name"`
+			Input    json.RawMessage `json:"tool_input"`
+			Response any             `json:"tool_response"`
 			// Antigravity's payload has these fields instead.
 			ToolCall struct {
-				Name string `json:"name"`
+				Name string          `json:"name"`
+				Args json.RawMessage `json:"args"`
 			} `json:"toolCall"`
 			Result string `json:"result"`
 			Error  string `json:"error"`
@@ -49,6 +51,7 @@ var toolSpoolHookCmd = &cobra.Command{
 			reply := map[string]any{}
 			if output, changed := tooloutput.Bound(dir, status, in.Result); changed {
 				reply["overwriteResult"] = output
+				tooloutput.CountCall(dir, in.ToolCall.Name, in.ToolCall.Args)
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(reply)
 		}
@@ -63,6 +66,7 @@ var toolSpoolHookCmd = &cobra.Command{
 		if !changed {
 			return nil
 		}
+		tooloutput.CountCall(dir, in.ToolName, in.Input)
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName": "PostToolUse", "updatedToolOutput": output,
 		}})
@@ -159,28 +163,32 @@ var toolOutputReadCmd = &cobra.Command{
 	Short: "Print a range of a saved tool output, or the lines that match --grep",
 	Args:  exactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		dir := os.Getenv(tooloutput.DirEnv)
+		show := func(text string) error {
+			tooloutput.CountRead(dir, text)
+			_, err := fmt.Fprint(cmd.OutOrStdout(), text)
+			return err
+		}
 		offset, _ := cmd.Flags().GetInt("offset")
 		limit, _ := cmd.Flags().GetInt("limit")
 		if cmd.Flags().Changed("grep") {
 			pattern, _ := cmd.Flags().GetString("grep")
 			regex, _ := cmd.Flags().GetBool("regex")
 			around, _ := cmd.Flags().GetInt("context")
-			text, err := tooloutput.Grep(os.Getenv(tooloutput.DirEnv), args[0], pattern, regex, around)
+			text, err := tooloutput.Grep(dir, args[0], pattern, regex, around)
 			if err != nil {
 				return err
 			}
-			fmt.Fprint(cmd.OutOrStdout(), text)
-			return nil
+			return show(text)
 		}
-		text, total, err := tooloutput.Read(os.Getenv(tooloutput.DirEnv), args[0], offset, limit)
+		text, total, err := tooloutput.Read(dir, args[0], offset, limit)
 		if err != nil {
 			return err
 		}
-		fmt.Fprint(cmd.OutOrStdout(), text)
 		if next := max(offset, 0) + utf8.RuneCountInString(text); next < total {
-			fmt.Fprintf(cmd.OutOrStdout(), "\n[%d more characters; continue with --offset %d]\n", total-next, next)
+			text += fmt.Sprintf("\n[%d more characters; continue with --offset %d]\n", total-next, next)
 		}
-		return nil
+		return show(text)
 	},
 }
 
