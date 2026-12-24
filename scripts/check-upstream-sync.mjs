@@ -116,7 +116,7 @@ export function checkSync({ fork, upstream, head, cwd = process.cwd() }) {
     const log = lines("log", "--reverse", "--format=%h %s", ...(text ? [`-S${text}`] : []), `${base}..${fork}`, "--", file);
     if (!log.length) return `no S-number (${file})`;
     const [, commit, subject] = log[0].match(/^(\S+) (.*)/);
-    const rows = run(["show", "--format=", commit, "--", LEDGER]).toString().matchAll(/^\+### (S\w+(?:-\d+)?) /gm);
+    const rows = run(["show", "--format=", commit, "--", LEDGER, "fork-features"]).toString().matchAll(/^\+### (\S+) · /gm);
     return `${[...rows].map(([, id]) => id).join(", ") || "no S-number"} (${subject})`;
   };
 
