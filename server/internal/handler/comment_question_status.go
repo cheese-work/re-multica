@@ -92,7 +92,7 @@ func moveIssueStatus(ctx context.Context, q *db.Queries, issue db.Issue, status 
 	return q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: issue.ID, Status: status, WorkspaceID: issue.WorkspaceID, SourceTaskID: source})
 }
 
-// restoreIssueAfterAnswer runs in the answer's transaction, after the
+// restoreIssueAfterAnswer runs in the transaction that answers or dismisses a question, after the
 // question is marked answered. When the issue still waits in cheese_decision
 // and no other question is open, it returns to the status the card recorded;
 // todo, backlog, nothing recorded and a status that is gone or ended all
