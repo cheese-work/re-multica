@@ -119,11 +119,11 @@ export function RuntimeOrderTab({
   const missingCurrent = entries.length > 0 && !listed.has(agent.runtime_id);
 
   const add = (runtimeId: string) => {
+    // The runtime in use brings the agent's settings; blank ones would clear them.
+    const inUse = newEntry(agent.runtime_id, { ...settingsOf(agent), keep_settings: true });
+    if (runtimeId === agent.runtime_id) return setDraft([...entries, inUse]);
     // The list has to contain the runtime in use, so the first choice adds it.
-    const start = entries.length > 0 || runtimeId === agent.runtime_id ? entries : [
-      newEntry(agent.runtime_id, { ...settingsOf(agent), keep_settings: true }),
-    ];
-    setDraft([...start, newEntry(runtimeId)]);
+    setDraft([...(entries.length > 0 ? entries : [inUse]), newEntry(runtimeId)]);
   };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
