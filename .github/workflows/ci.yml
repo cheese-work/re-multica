@@ -82,13 +82,13 @@ jobs:
 
       - name: Filter paths
         id: filter
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || steps.green.outputs.sha != ''
         uses: dorny/paths-filter@v3.0.4
         with:
-          # Pushes compare last-green/head SHAs (before/head until one run was
-          # green). PRs use the pull-request file API;
+          # Pushes compare last-green/head SHAs; with no green run yet every
+          # scope runs instead. PRs use the pull-request file API;
           # paths-filter ignores base/ref for pull_request events.
-          base: ${{ github.event_name == 'push' && (steps.green.outputs.sha || github.event.before) || github.base_ref }}
+          base: ${{ github.event_name == 'push' && steps.green.outputs.sha || github.base_ref }}
           ref: ${{ github.sha }}
           filters: .github/ci-paths.json
 
@@ -96,6 +96,7 @@ jobs:
         id: decide
         env:
           EVENT_NAME: ${{ github.event_name }}
+          NO_BASELINE: ${{ github.event_name == 'push' && steps.green.outputs.sha == '' }}
           FILTER_RESULTS: ${{ toJSON(steps.filter.outputs) }}
         run: node scripts/ci-scope.mjs decide
 
