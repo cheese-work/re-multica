@@ -44,7 +44,7 @@ type AdmitFacts struct {
 	Now            time.Time
 	HumanMention   bool // a person named the agent
 	ReviewRequest  bool // another agent named the agent
-	ClockWakeup    bool // an issue wakeup fired by time alone
+	ClockWakeup    bool // a repeating issue timer fired by time alone
 	InputUnchanged bool // the input fingerprint equals the agent's last completed run's
 	HeadAnswered   bool // the agent already answered the current pull request head
 	Runs7d         int  // runs created on the issue in the last 7 days

@@ -1330,12 +1330,14 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		return commit()
 	}
 	ids := make([]pgtype.UUID, 0, len(receipts))
-	manual, clock, fingerprint := true, true, ""
+	// Only a repeating timer can be declined as unchanged: a one-time timer or a
+	// timeout never fires again, so a decline would end the wait.
+	manual, clock, fingerprint := true, w.Mode != "once", ""
 	for _, r := range receipts {
 		ids = append(ids, r.ID)
 		// "Wake now" is a person's request only when no agent asked for it.
 		manual = manual && r.EventType == wakeupManualEventType && !requestedByAgent(r.Payload)
-		clock = clock && (r.EventType == "time.due" || r.EventType == wakeupTimeoutEventType)
+		clock = clock && r.EventType == "time.due"
 	}
 	if w.Mode == "once" {
 		enabled = false
