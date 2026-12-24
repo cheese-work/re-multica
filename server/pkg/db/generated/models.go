@@ -132,6 +132,19 @@ type AgentMcpServer struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgentReviewPass struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	PullRequestID   pgtype.UUID        `json:"pull_request_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	ReviewerAgentID pgtype.UUID        `json:"reviewer_agent_id"`
+	ReviewerLab     string             `json:"reviewer_lab"`
+	HeadSha         string             `json:"head_sha"`
+	BaseSha         string             `json:"base_sha"`
+	Labels          []string           `json:"labels"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
 type AgentRuntime struct {
 	ID                 pgtype.UUID        `json:"id"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
