@@ -106,6 +106,21 @@ func (q *Queries) CountTasksOnLostRuntimes(ctx context.Context, arg CountTasksOn
 	return count, err
 }
 
+const deleteRuntimeOrderEntriesExcept = `-- name: DeleteRuntimeOrderEntriesExcept :exec
+DELETE FROM agent_runtime_pool_member
+WHERE agent_id = $1 AND position IS NOT NULL AND NOT (runtime_id = ANY($2::uuid[]))
+`
+
+type DeleteRuntimeOrderEntriesExceptParams struct {
+	AgentID pgtype.UUID   `json:"agent_id"`
+	Keep    []pgtype.UUID `json:"keep"`
+}
+
+func (q *Queries) DeleteRuntimeOrderEntriesExcept(ctx context.Context, arg DeleteRuntimeOrderEntriesExceptParams) error {
+	_, err := q.db.Exec(ctx, deleteRuntimeOrderEntriesExcept, arg.AgentID, arg.Keep)
+	return err
+}
+
 const getLastRuntimeMove = `-- name: GetLastRuntimeMove :one
 SELECT agent_id, created_at, id, workspace_id, from_runtime_id, to_runtime_id, reason, applied FROM agent_runtime_move
 WHERE agent_id = $1 AND (applied OR NOT $2::bool)
@@ -243,6 +258,49 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, agentID pgtype
 	return items, nil
 }
 
+const listRuntimeOrderSettings = `-- name: ListRuntimeOrderSettings :many
+SELECT runtime_id, model, thinking_level, service_tier, custom_args, custom_args_sealed
+FROM agent_runtime_pool_member
+WHERE agent_id = $1 AND position IS NOT NULL
+ORDER BY position, runtime_id
+`
+
+type ListRuntimeOrderSettingsRow struct {
+	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	Model            pgtype.Text `json:"model"`
+	ThinkingLevel    pgtype.Text `json:"thinking_level"`
+	ServiceTier      pgtype.Text `json:"service_tier"`
+	CustomArgs       []byte      `json:"custom_args"`
+	CustomArgsSealed []byte      `json:"custom_args_sealed"`
+}
+
+func (q *Queries) ListRuntimeOrderSettings(ctx context.Context, agentID pgtype.UUID) ([]ListRuntimeOrderSettingsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeOrderSettings, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeOrderSettingsRow{}
+	for rows.Next() {
+		var i ListRuntimeOrderSettingsRow
+		if err := rows.Scan(
+			&i.RuntimeID,
+			&i.Model,
+			&i.ThinkingLevel,
+			&i.ServiceTier,
+			&i.CustomArgs,
+			&i.CustomArgsSealed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnstartedDispatchedTasks = `-- name: ListUnstartedDispatchedTasks :many
 SELECT id, runtime_id, dispatched_at,
        COALESCE(prepare_lease_expires_at > now(), false)::bool AS leased
@@ -287,6 +345,26 @@ func (q *Queries) ListUnstartedDispatchedTasks(ctx context.Context, agentID pgty
 	return items, nil
 }
 
+const recordManualRuntimeMove = `-- name: RecordManualRuntimeMove :exec
+INSERT INTO agent_runtime_move (agent_id, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
+SELECT a.id, a.workspace_id, a.runtime_id, $1, 'manual', true
+FROM agent a
+WHERE a.id = $2
+  AND EXISTS (SELECT 1 FROM agent_runtime_pool_member p WHERE p.agent_id = a.id AND p.position IS NOT NULL)
+`
+
+type RecordManualRuntimeMoveParams struct {
+	ToRuntimeID pgtype.UUID `json:"to_runtime_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+}
+
+// A person changed the runtime of an agent that has an order. Recording it
+// stops automatic moves until the order is saved again.
+func (q *Queries) RecordManualRuntimeMove(ctx context.Context, arg RecordManualRuntimeMoveParams) error {
+	_, err := q.db.Exec(ctx, recordManualRuntimeMove, arg.ToRuntimeID, arg.AgentID)
+	return err
+}
+
 const saveAgentSettingsToFallbackEntry = `-- name: SaveAgentSettingsToFallbackEntry :exec
 UPDATE agent_runtime_pool_member p
 SET model = a.model, thinking_level = a.thinking_level, service_tier = a.service_tier,
@@ -321,6 +399,44 @@ func (q *Queries) SetRuntimeFallbackHealth(ctx context.Context, arg SetRuntimeFa
 		arg.ChangedAt,
 		arg.AgentID,
 		arg.RuntimeID,
+	)
+	return err
+}
+
+const upsertRuntimeOrderEntry = `-- name: UpsertRuntimeOrderEntry :exec
+INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, position, model, thinking_level, service_tier, custom_args, custom_args_sealed, authorized_by)
+VALUES ($1, $2, $3, $4::int, $5, $6, $7, $8, $9, $10)
+ON CONFLICT (agent_id, runtime_id) DO UPDATE
+SET position = EXCLUDED.position, model = EXCLUDED.model, thinking_level = EXCLUDED.thinking_level, service_tier = EXCLUDED.service_tier,
+    custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, updated_at = now()
+`
+
+type UpsertRuntimeOrderEntryParams struct {
+	AgentID          pgtype.UUID `json:"agent_id"`
+	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
+	Position         int32       `json:"position"`
+	Model            pgtype.Text `json:"model"`
+	ThinkingLevel    pgtype.Text `json:"thinking_level"`
+	ServiceTier      pgtype.Text `json:"service_tier"`
+	CustomArgs       []byte      `json:"custom_args"`
+	CustomArgsSealed []byte      `json:"custom_args_sealed"`
+	AuthorizedBy     pgtype.UUID `json:"authorized_by"`
+}
+
+// Health is left alone, so reordering does not restart the stable period.
+func (q *Queries) UpsertRuntimeOrderEntry(ctx context.Context, arg UpsertRuntimeOrderEntryParams) error {
+	_, err := q.db.Exec(ctx, upsertRuntimeOrderEntry,
+		arg.AgentID,
+		arg.RuntimeID,
+		arg.WorkspaceID,
+		arg.Position,
+		arg.Model,
+		arg.ThinkingLevel,
+		arg.ServiceTier,
+		arg.CustomArgs,
+		arg.CustomArgsSealed,
+		arg.AuthorizedBy,
 	)
 	return err
 }

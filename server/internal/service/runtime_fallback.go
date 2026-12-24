@@ -268,3 +268,42 @@ func runtimeMoveAttrs(m db.InsertRuntimeMoveParams) []any {
 		"to_runtime_id", util.UUIDToString(m.ToRuntimeID), "reason", m.Reason,
 	}
 }
+
+// SaveRuntimeOrder replaces an agent's ordered runtime list and gives the agent
+// the settings of the entry it is on. It takes the locks of a runtime switch,
+// so a sweep cannot move the agent in between; ErrSwitchFenced means one did
+// before. entries are already validated and authorized; keep lists their
+// runtimes.
+func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entries []db.UpsertRuntimeOrderEntryParams, keep []pgtype.UUID) (db.Agent, error) {
+	updated := agent
+	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		change, err := PrepareRuntimeSwitch(ctx, qtx, agent.WorkspaceID, agent.ID, agent.RuntimeID, func(db.AgentRuntime) error { return nil })
+		if err != nil {
+			return err
+		}
+		if change.Moved {
+			return ErrSwitchFenced
+		}
+		if err := qtx.DeleteRuntimeOrderEntriesExcept(ctx, db.DeleteRuntimeOrderEntriesExceptParams{AgentID: agent.ID, Keep: keep}); err != nil {
+			return fmt.Errorf("remove entries: %w", err)
+		}
+		for _, entry := range entries {
+			if err := qtx.UpsertRuntimeOrderEntry(ctx, entry); err != nil {
+				return fmt.Errorf("save entry: %w", err)
+			}
+		}
+		if len(entries) > 0 {
+			if updated, err = qtx.ApplyFallbackEntryToAgent(ctx, db.ApplyFallbackEntryToAgentParams{AgentID: agent.ID, RuntimeID: agent.RuntimeID}); err != nil {
+				return fmt.Errorf("apply the current entry: %w", err)
+			}
+		}
+		now := time.Now()
+		return qtx.InsertRuntimeMove(ctx, db.InsertRuntimeMoveParams{AgentID: agent.ID, WorkspaceID: agent.WorkspaceID,
+			CreatedAt: pgtype.Timestamptz{Time: now, Valid: true}, ToRuntimeID: agent.RuntimeID, Reason: RuntimeMoveOrderSaved, Applied: true})
+	})
+	if err != nil {
+		return db.Agent{}, err
+	}
+	s.publishAgentStatus(updated)
+	return updated, nil
+}
