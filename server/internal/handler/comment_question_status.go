@@ -110,15 +110,39 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	}
 	var p agentquestion.Payload
 	_ = json.Unmarshal(question.Question, &p)
-	target := p.PriorStatus
-	notStarted := target == issuestatus.Todo || target == issuestatus.Backlog
-	if category, cerr := issuestatus.CategoryWithError(ctx, q, current.WorkspaceID, target); target == "" || (agentResumes && notStarted) ||
-		cerr != nil || category == issuestatus.CategoryDone || category == issuestatus.CategoryClosed ||
-		!statusDefined(ctx, q, current.WorkspaceID, target) {
-		target = issuestatus.InProgress
-	}
-	updated, err := moveIssueStatus(ctx, q, current, target, pgtype.UUID{})
+	updated, err := moveIssueStatus(ctx, q, current, statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, agentResumes), pgtype.UUID{})
 	return updated, err == nil, err
+}
+
+// statusAfterQuestion is the status an issue returns to when its last open
+// question closes.
+func statusAfterQuestion(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, prior string, agentResumes bool) string {
+	notStarted := prior == issuestatus.Todo || prior == issuestatus.Backlog
+	if category, err := issuestatus.CategoryWithError(ctx, q, workspaceID, prior); prior == "" || (agentResumes && notStarted) ||
+		err != nil || category == issuestatus.CategoryDone || category == issuestatus.CategoryClosed ||
+		!statusDefined(ctx, q, workspaceID, prior) {
+		return issuestatus.InProgress
+	}
+	return prior
+}
+
+// reparkForReopenedQuestion runs in the transaction that deletes an answer,
+// with the issue locked, after its question is open again. The issue goes back
+// to cheese_decision only when the question had parked it and it still has a
+// status that closing the question sets: any other was set since, and stands.
+func reparkForReopenedQuestion(ctx context.Context, q *db.Queries, question db.Comment) (parkedAgain, string, error) {
+	var p agentquestion.Payload
+	if json.Unmarshal(question.Question, &p) != nil || p.PriorStatus == "" {
+		return parkedAgain{}, "", nil
+	}
+	current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: question.IssueID, WorkspaceID: question.WorkspaceID})
+	if err != nil || !questionParksIssue(ctx, q, current) ||
+		(current.Status != statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, false) &&
+			current.Status != statusAfterQuestion(ctx, q, current.WorkspaceID, p.PriorStatus, true)) {
+		return parkedAgain{}, "", err
+	}
+	moved, err := moveIssueStatus(ctx, q, current, cheeseDecisionStatus, pgtype.UUID{})
+	return parkedAgain{issue: moved, moved: err == nil}, current.Status, err
 }
 
 // publishQuestionStatus tells clients the question or its answer moved the

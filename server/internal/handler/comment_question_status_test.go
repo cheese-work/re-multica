@@ -390,3 +390,40 @@ func TestDeletingAClosedQuestionLeavesTheStatus(t *testing.T) {
 		t.Fatalf("deleting a closed question moved the issue to %q", got)
 	}
 }
+
+// Deleting an answer opens its question again, so the issue must wait for it
+// again. A status set since the question closed stands (RC-424).
+func TestDeletingAnAnswerParksTheIssueAgain(t *testing.T) {
+	for _, tc := range []struct{ name, prior, change, want string }{
+		{"untouched", "blocked", "", "cheese_decision"},
+		{"untouched after todo", "todo", "", "cheese_decision"},
+		{"moved to review", "blocked", "in_review", "in_review"},
+		{"started by hand", "blocked", "in_progress", "in_progress"},
+		{"done", "in_progress", "done", "done"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defineCheeseDecision(t)
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
+			dbfx.Exec(t, `UPDATE issue SET status = $2 WHERE id = $1`, f.issueID, tc.prior)
+			first := askExportQuestion(t, f)
+			second := askExportQuestion(t, f)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+
+			var answered AnswerCommentQuestionResponse
+			answerExportQuestion(t, first.ID).Want(http.StatusCreated).JSON(&answered)
+			dismissQuestion(t, second.ID).Want(http.StatusOK)
+			if got := issueStatusOf(t, f.issueID); got != tc.prior {
+				t.Fatalf("every question is closed, issue is %q, want %q", got, tc.prior)
+			}
+			if tc.change != "" {
+				dbfx.Exec(t, `UPDATE issue SET status = $2 WHERE id = $1`, f.issueID, tc.change)
+			}
+
+			deleteQuestionComment(t, answered.Answer.ID)
+			if got := issueStatusOf(t, f.issueID); got != tc.want {
+				t.Fatalf("after the answer is deleted the issue is %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

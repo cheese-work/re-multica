@@ -4375,10 +4375,10 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 		}
 		h.publish(protocol.EventCommentDeleted, workspaceID, actorType, actorID, eventPayload)
 	}
-	if deleted.Released != nil {
-		h.publishQuestionStatus(opCtx, db.Issue{Status: cheeseDecisionStatus}, *deleted.Released, actorType, actorID)
+	if deleted.Moved != nil {
+		h.publishQuestionStatus(opCtx, db.Issue{Status: deleted.MovedFrom}, *deleted.Moved, actorType, actorID)
 		// Surviving comments are replayed against the status it is in now.
-		issue = *deleted.Released
+		issue = *deleted.Moved
 	}
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(opCtx, issue, deleted.CancelledTasks, comment.ID)
@@ -4413,9 +4413,11 @@ type commentDeletion struct {
 	// UndeliveredReminders are those of an unannounced answer, brought back in
 	// the same transaction. Their recipients have not heard of them yet.
 	UndeliveredReminders []db.InboxItem
-	// Released is the issue after deleting its last open question moved it
-	// out of cheese_decision; nil when the delete left the status alone.
-	Released *db.Issue
+	// Moved is the issue after the delete moved it out of cheese_decision (its
+	// last open question went) or back into it (an answer went), and MovedFrom
+	// the status it left; nil when the delete left the status alone.
+	Moved     *db.Issue
+	MovedFrom string
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4726,7 +4728,20 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 			return out, err
 		}
 		if moved {
-			out.Released = &released
+			out.Moved, out.MovedFrom = &released, cheeseDecisionStatus
+		}
+	}
+	// A reopened question waits on a person again (RC-424). A withdrawn answer
+	// has its own guard, which also compares the revision.
+	if !opts.unannouncedAnswer {
+		for _, question := range out.ReopenedQuestions {
+			again, from, err := reparkForReopenedQuestion(ctx, qtx, question)
+			if err != nil {
+				return out, err
+			}
+			if again.moved {
+				out.Moved, out.MovedFrom = &again.issue, from
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
