@@ -318,15 +318,11 @@ DELETE FROM task_token WHERE agent_id = $1;
 -- The task half of this step now lives in DetachTaskBatchReferences, which runs
 -- once per bounded batch instead of once for a whole workspace's task set.
 --
--- webhook_delivery.replayed_from_delivery_id needs no step here: migration 906
--- dropped its foreign key, and DeleteWorkspaceLeafData deletes every delivery
--- of the workspace in one statement, replays together with their originals.
-WITH detached_comments AS (
-    UPDATE comment
-    SET parent_id = NULL
-    WHERE comment.workspace_id = $1
-      AND parent_id IS NOT NULL
-)
+-- Two self-references need no step here, because their foreign keys are gone
+-- and teardown deletes the replies along with everything else of the
+-- workspace: webhook_delivery.replayed_from_delivery_id (migration 906,
+-- DeleteWorkspaceLeafData) and comment.parent_id (migration 974,
+-- DeleteWorkspaceComments).
 UPDATE issue
 SET parent_issue_id = NULL
 WHERE issue.workspace_id = $1
@@ -492,8 +488,14 @@ deleted_agent_runtime_pool_members AS (
 deleted_agent_task_run_presets AS (
     DELETE FROM agent_task_run_preset WHERE workspace_id = $1
 ),
+deleted_agent_task_run_preset_attempts AS (
+    DELETE FROM agent_task_run_preset_attempt WHERE workspace_id = $1
+),
 deleted_agent_config_proposals AS (
     DELETE FROM agent_config_proposal WHERE workspace_id = $1
+),
+deleted_agent_review_passes AS (
+    DELETE FROM agent_review_pass WHERE workspace_id = $1
 ),
 deleted_agent_invocation_targets AS (
     DELETE FROM agent_invocation_target
@@ -543,6 +545,9 @@ deleted_github_check_suites AS (
 ),
 deleted_pending_github_suites AS (
     DELETE FROM github_pending_check_suite WHERE workspace_id = $1
+),
+deleted_deployment_states AS (
+    DELETE FROM github_deployment_state WHERE workspace_id = $1
 ),
 deleted_channel_task_deliveries AS (
     DELETE FROM channel_task_delivery
@@ -767,6 +772,14 @@ WHERE entitlement_feature_attempt.workspace_id = $1;
 -- name: DeleteWorkspaceDashboardRangeViews :exec
 DELETE FROM dashboard_range_view
 WHERE dashboard_range_view.workspace_id = $1;
+
+-- name: DeleteWorkspaceStorageCleanupPreviews :exec
+DELETE FROM storage_cleanup_preview
+WHERE storage_cleanup_preview.workspace_id = $1;
+
+-- name: DeleteWorkspaceStorageCleanupPreviewAttachments :exec
+DELETE FROM storage_cleanup_preview_attachment
+WHERE storage_cleanup_preview_attachment.workspace_id = $1;
 
 -- name: DeleteWorkspaceAutopilotChildren :exec
 WITH

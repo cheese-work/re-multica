@@ -23,6 +23,10 @@ merging or deployment.
 - **Generic only.** No organization, person, agent, host or tracker names in
   rows. Rule values such as title tokens, issue-key patterns and line budgets
   come from workspace configuration. Private context stays on the tracking issue.
+- **Stay close to upstream.** Put fork code in its own files, reuse upstream
+  components and patterns, and keep edits to upstream files to a line or two.
+  `scripts/check-upstream-conflicts.mjs` fails a PR that adds merge conflicts
+  with upstream `main`.
 - **Retire on proof.** When upstream ships an equivalent, replay the row's
   reproduction without the patch. If it passes, remove the code and mark the
   row `retired`.
@@ -60,6 +64,15 @@ merging or deployment.
 | S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 | S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
 | S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
+| S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
+| S23 | Run a workflow step on the run preset tier it names | planned | public | — |
+| S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
+| S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
+| S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
+| S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
+| S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
+| S31 | Set up a working workspace from an existing one with one command | planned | public | — |
+| S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -193,7 +206,7 @@ merging or deployment.
 - **Gap:** The base can only change an agent's model for every later run. It cannot record, before claim, which approved tier one task should use, the work class and quality cohort that justified it, or when that choice lapses, so a cheaper tier cannot be scoped to one task.
 - **Reproduce:** At the pin there is no `agent_task_run_preset` table, and `server/internal/service/run_preset_reservation_test.go` fails to build without the patch. With the `CheckLaunch` call removed from `ReserveRunPreset`, the overprivileged, conflicting and over-cap launch cases write a reservation.
 - **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the launch-check-before-write, single-canary, duplicate, stale-policy, stale-tier, archived-agent, selector-revocation, scope-change, reassignment, expiry, cancellation and rerun fixtures pass on it without this table. It builds on S17.
-- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migrations 990003 and 990002 down, which drop the issue index, the scope trigger on `issue` and the table. No claim or launch path reads it, so no task runs differently.
+- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migrations 990003 and 990002 down, which drop the issue index, the scope trigger on `issue` and the table. Revert S22 first; without it no claim or launch path reads the table, so no task runs differently.
 
 ### S19 · Fork changelog on `/changelog` and build version readback
 
@@ -206,7 +219,7 @@ merging or deployment.
 
 - **Gap:** Upstream builds images only from release tags, on hosted runners, into the stock `multica-backend` and `multica-web` packages. Nothing builds a main commit on a dedicated runner and records one commit, two image digests and a checksummed CLI as a single candidate.
 - **Reproduce:** Push to `main` at the pin. No workflow builds images, and no record ties a commit to image digests and a CLI checksum. `node --test scripts/cd-qualify.test.mjs` fails without the patch.
-- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs` and `deploy/cd/cli.Dockerfile`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
+- **Scope:** `.github/workflows/cd-qualification.yml`, `scripts/cd-qualify.mjs`, `deploy/cd/cli.Dockerfile`, `Dockerfile` and `Dockerfile.web`. Off until repository variables name the repository, the runner label and the runner names it may run on. It builds pushed commits of protected `main` and, by manual run from `main`, only a configured pinned commit. Manual runs and reruns need a listed actor. It reuses an image already published for the commit, and stops when an unexpired record for the commit exists. Images go to `<repository>-backend` and `<repository>-web`, never to release packages. One builder per runner keeps its BuildKit cache (Go, pnpm and Next.js cache mounts) between jobs, the server and web images build at once, and the CLI is extracted from the server image, so the stock `Dockerfile` stamps `main.buildCommit` and `Dockerfile.web` declares the cache mounts. A newer push to `main` cancels the older main build; reruns and manual runs cannot. Only a record from a successful run counts as already qualified, so a cancelled run can be retried. Server, web and CLI carry one sortable version, `<release>-<YYYYMMDD-HHMM>`: the release tracked in `apps/web/package.json` and the commit time in ICT. It does not deploy.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
@@ -216,6 +229,77 @@ merging or deployment.
 - **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. With the tests from this change and a stub `Stage`, `go test ./internal/daemon/releasechannel` fails every case.
 - **Retire when:** Upstream verifies a signed, expiring release policy with generation replay protection, pins and quarantine, and stages the approved binary without installing it, so the same tests pass against upstream code.
 - **Rollback:** Revert the PR. The package has no callers, so no runtime path, schema or configuration changes. Delete any `channel-state.json` and `*.staged` files an administrator created in the private state directory.
+
+### S22 · Freeze a reserved run preset at claim and refuse lapsed or unsupported claims
+
+- **Gap:** The base claim hands a task to any daemon with the agent's current settings. It cannot recheck a task's preset reservation when the task is claimed against one consistent read of scope, policy and selector, pin it to that claim attempt so a redelivery or retry cannot change the tier or reserve its budget again, refuse a daemon that cannot apply it, or keep reserved work from starting on other settings once the check is gone.
+- **Reproduce:** At the pin there is no `agent_task_run_preset_attempt` table, and `server/internal/service/run_preset_claim_test.go` and `server/internal/handler/run_preset_claim_test.go` fail to build without the patch. With the `FreezeRunPreset` call removed from `finalizeClaimDelivery`, both claim paths deliver a reserved task to a daemon without `run-preset-v1`, deliver a lapsed reservation, and deliver a reserved task on the agent's own settings once run presets are switched off or the agent's policy is removed. With scope, policy and selector read in separate statements, a commit placed between them by `TestClaimRunPresetNeverMixesPolicyAndSelectorAcrossACommit` delivers a task that neither state allows. Without the start guard, `TestRunPresetAttemptRollbackFencesPendingWorkAndKeepsReceipts` starts a reserved task that has no attempt.
+- **Retire when:** Upstream rechecks a one-task preset at claim on the runtime and batch paths, stores one immutable snapshot per claim generation, reserves a task's budget on its first attempt only, refuses lapsed reservations, switched-off presets and daemons that cannot apply them before launch, never starts reserved work without its attempt, and the commit-placement, rollback, legacy, duplicate-claim, stale-generation, redelivery-budget, cancellation, scope-change, replaced-preset, lost-rights, expiry, opt-in-off, removed-policy and concurrent-issue fixtures pass on it without this code. It builds on S18.
+- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused, and each task that already holds one is failed before launch at its next claim instead of running on the agent's settings. Reservations and attempts stay as written. The code can then be reverted: the start guard from migration 990004 stays in the database and keeps any reserved task without an attempt for its claim from starting. Migration 990004 down refuses while any attempt or pending reserved task exists, so receipts are kept; it removes the guard and the table only when neither remains. No daemon advertises `run-preset-v1` yet, so no task runs with a preset.
+
+
+### S23 · Run a workflow step on the run preset tier it names
+
+- **Gap:** A workflow step can name a handler and instructions but not the compute its run uses. Every run of an agent uses the agent's one stored model and thinking level, so a routine step and a protected step cost the same unless the workspace keeps several copies of the agent. The stored `run_presets` policy (S17) has no caller that applies a tier.
+- **Reproduce:** At the pin, `PUT /api/issue-workflows/{id}/handoffs/{status}` drops `preset`, and a claimed run of a step-bound task carries the agent's own model. `server/internal/runpreset/step_test.go`, `server/internal/issueworkflow/preset_test.go` and `TestWorkflowStepPresetPicksTheRunModel` fail without the patch.
+- **Scope:** A step that runs an agent stores `preset` (`eco`, `balanced`, `deep`). At claim, a task bound to that step gets the tier `BindWork` picks for the step's work class on the agent's own runtime, when the workspace sets `run_preset_steps`, the agent has a policy, the runtime catalog lists the model and level, the model is in the agent's own lab (`agentreview.LabForModel`), and the task has no reservation. Only model and thinking level change. `multica workflow handoff set --preset` sets it.
+- **Retire when:** Upstream lets a workflow step choose a per-run model tier on the handler's own runtime, and the step, work-class and opt-in fixtures pass on it without this code.
+- **Rollback:** Set `run_preset_steps` to false; claims use the agent's own settings again. Then revert the PR. Stored `preset` fields are ignored.
+
+### S24 · Owner-gated deployment of a qualified commit by digest, with readback and rollback
+
+- **Gap:** Upstream ships images and leaves deployment to the operator. Nothing deploys a commit only after an owner approved it, only by the image digests a trusted qualification run recorded, never building on the target host, and then reads the target back and restores the predecessor when it fails. Nothing notices a deployment made outside the runner.
+- **Reproduce:** At the pin, no workflow deploys. `node --test scripts/cd-deploy.test.mjs` fails 16 of 19 cases against a stub that admits everything.
+- **Scope:** `.github/workflows/cd-deploy.yml` and `scripts/cd-deploy.mjs`. Off until repository variables name the repository, the owners, the runner label and names, and the host config path. A run every 12 hours deploys main's head only when an owner merged its pull request; any other merge stops with a notice holding the one command an allowed actor runs. Manual runs and reruns need a listed actor, and the deploy job rechecks this on every attempt. Manual runs default to a dry run. It admits only an unexpired record from a successful `cd-qualification.yml` run of protected `main` for that commit (S20), pulls the two recorded digests, starts them with `--no-build` and reads back the health commit and both running digests, then observes. A second job on the same runner reads the host back after the deploy job ended, recreates dead containers once from the same digests, and fails if they had stopped serving. A cutover starts only when the host state marker is clear and matches what the host runs; a mismatch suspends deployments. The candidate must descend from the running commit. New migrations need a host backup command first and block rollback; otherwise a failed cutover restores the predecessor by digest. Any failure suspends until an allowed actor dispatches with `adopt`. Host commands, paths and the health URL come from a private host config file.
+- **Retire when:** Upstream ships an owner-gated, digest-pinned deployment with readback and rollback that the fork can point at its own host.
+- **Rollback:** Unset `CD_DEPLOY_REPOSITORY` to stop runs, then revert the PR. The host keeps its state directory and its last `images.yml`; the host's own Compose files are unchanged.
+
+### S25 · Requeue transient provider rejections after a bounded, persisted cooldown
+
+- **Gap:** A task rejected with HTTP 429, 503 or 529 fails terminally and waits for a person to rerun it.
+- **Reproduce:** Fail a running issue task with `API Error: 529 Overloaded`. No retry task is created.
+- **Retire when:** Upstream retries these rejections with a bounded delay and this reproduction passes without the patch.
+- **Rollback:** Revert the PR. It adds no schema. Retries already deferred stay in the task table and still run once when due; cancel them to stop that.
+
+### S26 · Drain a daemon without interrupting running tasks, so a successor claims at once
+
+- **Gap:** Upstream replaces a daemon by stopping it, which waits for or cancels its running tasks, or by pausing every claim on the host. A long task then delays all new work, or is killed by the restart. Nothing lets the old process keep its tasks while a new one claims, and two daemons of one profile cannot share the host task limit.
+- **Reproduce:** At the pin, `multica daemon drain` does not exist and the daemon has no `/drain` endpoint. With the tests from this change and a stub that never pauses claims or reserves slots, `go test ./internal/daemon -run 'Drain|Successor'` fails.
+- **Scope:** `server/internal/daemon/drain.go`, the `/drain` health route and `multica daemon drain [--cancel] [--wait]`. A drained daemon stops claiming, keeps heartbeating and reporting terminal results, releases the profile lock and exits once no task, held task ID or pending terminal report is left. Its held task IDs go to a small ledger file. The successor leaves that many slots free, keeps those tasks out of its claim recovery, and the old daemon leaves the shared runtimes registered. A drain defers, with claiming still open, while a claim is in flight or claim recovery is pending. Linux under the generated systemd unit needs `KillMode=process`, written only when `MULTICA_DAEMON_ROLLING_DRAIN=1` is set, and the drain is refused unless systemd's effective value says so; launchd and Windows refuse the drain. Nothing calls it automatically.
+- **Retire when:** Upstream drains a daemon while keeping its tasks and shares the host task limit between the old and the new process.
+- **Rollback:** Do not run `multica daemon drain`; the endpoint and command are inert otherwise. If a drain has begun and no successor holds the profile lock, run `multica daemon drain --cancel` to resume claiming. Unset `MULTICA_DAEMON_ROLLING_DRAIN` and rewrite the unit to restore the default `KillMode`. Revert the PR; delete a stale `.drain/v1/*/ledger.json` under the workspaces root, which a dead PID already ignores.
+
+### S27 · Block an in-progress issue when its transient retries run out
+
+- **Gap:** When a run keeps failing on a timeout, a provider network error, a provider 429/503/529 rejection or a lost runtime connection until no retry is left, the sweeper moves the in-progress issue back to `todo` with only a comment, and the daemon report path leaves it `in_progress` with nothing running. Either way the work stops without saying so.
+- **Reproduce:** At the pin, `server/internal/service/exhausted_retry_block_test.go` fails: the issue ends as `todo` or `in_progress`, not `blocked`.
+- **Scope:** Only exhausted transient failures of an issue run on an effectively `in_progress` issue. An issue with an unfinished run, an enabled wakeup, an unanswered question or an open blocker keeps its status. The system comment names the failure class, the attempt count and the next action.
+- **Retire when:** Upstream marks an issue with exhausted transient retries as blocked, or another state that needs attention, and the fixtures pass on it without this code.
+- **Rollback:** Revert the PR. Issues already set to `blocked` keep that status until someone moves them.
+
+### S28 · Cap the handoff note an issue write can queue at 4,000 bytes
+
+- **Gap:** The `handoff_note` of an issue update has no size limit and is replayed into the run prompt on every resume.
+- **Reproduce:** At the pin, `server/internal/handler/handoff_note_cap_test.go` fails: a note above 4,000 bytes is accepted and stored whole.
+- **Scope:** A member's note above 4,000 UTF-8 bytes is refused with 400, so it is never cut. An agent's note is shortened from the middle on rune boundaries, keeping its start and end. Notes the server composes for wakeups and app decisions keep their own budgets.
+- **Retire when:** Upstream bounds the handoff note at write time without cutting a person's text.
+- **Rollback:** Revert the PR. Stored notes are unchanged either way.
+
+### S31 · Set up a working workspace from an existing one with one command
+
+- **Gap:** A new workspace has no agents. Copying a squad into it needs an agent there first, and that agent can stop to ask which runtime to use, so setup needs manual steps and has no time limit.
+- **Reproduce:** `multica workspace setup --help` shows the parent help instead of a setup command. On a new workspace, **Import squad** offers no agent to run the import.
+- **Scope:** CLI only, over existing endpoints. Every runtime is checked before the first write. The command copies enabled skills, agents and squads, points mentions at the copies, and waits for one check issue. Environment variables, MCP and runtime configs are listed, never copied; context needs a flag. `--resume` reuses items by name.
+- **Retire when:** Upstream can create a workspace with working agents from an existing one without an agent-led import.
+- **Rollback:** Revert the PR. Workspaces it created are ordinary workspaces and stay usable.
+
+### S32 · Give a detected server a link only when its port answers HTTP or HTTPS
+
+- **Gap:** Every detected listener is given an `http://localhost` URL, so a database is offered as a web page and, with the tailnet bridge on, is reachable from the tailnet.
+- **Reproduce:** At the pin, `server/internal/daemon/localenv/probe_test.go` does not build; with only the old URL line, a listener that closes on an HTTP request still gets a URL.
+- **Scope:** Detected listeners only. The daemon sends one GET on loopback over TLS, then plain HTTP; any status counts and redirects are not followed. Other ports stay listed with no URL. Declared environments and the bridge address are unchanged.
+- **Retire when:** Upstream gives a detected listener a URL only after it answers as a web server.
+- **Rollback:** Revert the PR. Detected listeners get `http://localhost` URLs again.
 
 ## Classified, not carried
 
@@ -255,12 +339,12 @@ from the two tables above and requires `gap` for every other group.
 
 | Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 22 | 37 | 59.5% | revisit |
-| PRs | Merged PR to this fork | 3 | 21 | gap | gap | gap |
+| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
+| PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
 | Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 9 | gap | gap | gap |
+| Clusters | Feature area | 3 | 10 | gap | gap | gap |
 
-- **Feature rows:** 22 ledger rows plus the 15 units classified above, each counted
+- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
   once. A handler family counts as one unit. S0 is counted. Rows in the previous
   fork's ledger have no individual verdicts, so they are not counted.
 - **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
@@ -270,10 +354,10 @@ from the two tables above and requires `gap` for every other group.
   rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
   `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
   `deploy`.
-- **Clusters:** The nine public areas are collaboration (S6), workflow and GitHub
+- **Clusters:** The ten public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18), MCP reads (S11),
-  usage analytics (S12), daemon release distribution (S14, S21), the fork changelog (S19) and build qualification (S20). The previous fork lacks per-area verdicts, so the
+  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
+  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19) and build qualification and deployment (S20, S24). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse

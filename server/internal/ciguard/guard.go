@@ -1,0 +1,229 @@
+// Package ciguard keeps agent task runs from spending tokens on CI: it trims
+// CI logs and refuses commands that watch or sleep on CI.
+package ciguard
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// SleepLimitSeconds is the shortest sleep CheckCommand refuses.
+const SleepLimitSeconds = 20
+
+// TimeoutLimitSeconds is the shortest `timeout` CheckCommand refuses around a
+// wait: it only bounds how long the run holds its concurrency slot.
+const TimeoutLimitSeconds = 60
+
+var (
+	assignment      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	heredoc         = regexp.MustCompile(`(?:^|[^<])<<-?\s*['"]?(\w+)`)
+	shells          = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
+	waitWords       = map[string]bool{"wait": true, "--wait": true, "--watch": true, "--follow": true}
+	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
+	commandPrefixes = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
+)
+
+// WaitInstead tells a run how to wait without holding its slot. A checks wakeup
+// can miss the result on a head that already had a red check when the rule was
+// created, so it always carries a timeout that wakes the agent.
+const WaitInstead = "register a wakeup and end the turn. For PR checks, including ones started by hand on the PR head: " +
+	"`multica issue wakeup create <issue> --until-pr checks --expires-in 1h --on-timeout wake --instruction 'Report the PR check result or the timeout'`. " +
+	"For anything but PR checks: `--until-pr merged|conflicts`, `--until-children-done` or `--kind at --after 30m`, each with `--instruction` (in a chat, `multica chat wakeup create`)"
+
+// CheckCommand returns why a shell command must not run in a task, or "" to
+// allow it. It refuses `gh run watch`, `gh pr checks --watch`, `watch`, a
+// sleep of SleepLimitSeconds or more, a while, until or for loop that sleeps
+// between checks, and a timeout of TimeoutLimitSeconds or more around a wait
+// or a while or until loop. Anything it cannot read is allowed.
+func CheckCommand(command string) string {
+	return refusal(findWait(command, 0))
+}
+
+// CheckArgs is CheckCommand for a PATH shim's argv; it splits only a timeout's.
+func CheckArgs(argv []string) string {
+	if len(argv) > 0 && filepath.Base(argv[0]) == "timeout" {
+		return refusal(findWait(strings.Join(argv, " "), 0))
+	}
+	return refusal(waitIn(argv))
+}
+
+func refusal(wait string) string {
+	if wait == "" {
+		return ""
+	}
+	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, for example `gh pr checks <pr>` without --watch. "+
+		"If the work is not finished, %s. The wakeup starts a new run when the event happens.", wait, WaitInstead)
+}
+
+// findWait names the first wait in command inside `timeout` seconds.
+func findWait(command string, timeout float64) string {
+	loops := 0
+	for _, segment := range segments(command) {
+		words, limit := commandWords(segment)
+		limit = max(limit, timeout)
+		if len(words) > 1 && words[0] == "eval" { // a quoted script, as for sh -c
+			words = append([]string{"sh", "-c"}, words[1:]...)
+		}
+		if len(words) > 2 && shells[filepath.Base(words[0])] && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
+			// segments adds an empty last piece; an unquoted script goes on in the next.
+			script := strings.Join(words[2:], " ")
+			if len(segments(script)) > 2 {
+				if wait := findWait(script, limit); wait != "" {
+					return wait
+				}
+				continue
+			}
+			words, _ = commandWords(script)
+		}
+		if len(words) == 0 {
+			continue
+		}
+		long := limit >= TimeoutLimitSeconds
+		switch words[0] {
+		case "while", "until", "for", "select":
+			if long && words[0] != "for" {
+				return "a long timeout around a poll loop"
+			}
+			loops++
+			words, _ = commandWords(strings.Join(words[1:], " "))
+		case "done":
+			loops = max(loops-1, 0)
+			continue
+		}
+		if loops > 0 && len(words) > 0 && filepath.Base(words[0]) == "sleep" {
+			return "a shell loop that sleeps between checks"
+		}
+		if wait := waitIn(words); wait != "" {
+			return wait
+		}
+		if long && len(words) > 0 && isWait(words) {
+			return "a long timeout around " + strings.Join(words, " ")
+		}
+	}
+	return ""
+}
+
+// isWait reports whether a command blocks until something else happens.
+func isWait(words []string) bool {
+	base := filepath.Base(words[0])
+	return base == "sleep" || base == "watch" || base == "tail" && (slices.Contains(words, "-f") || slices.Contains(words, "-F")) ||
+		slices.Contains(words, "rollout") && slices.Contains(words, "status") || slices.ContainsFunc(words[1:], func(w string) bool { return waitWords[w] })
+}
+
+// waitIn matches one simple command's words.
+func waitIn(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	switch filepath.Base(words[0]) {
+	case "sleep":
+		if s, ok := sleepSeconds(words[1:]); ok && s >= SleepLimitSeconds {
+			return strings.Join(words, " ")
+		}
+	case "watch":
+		return "watch"
+	case "gh":
+		var sub []string // gh's subcommand words, past flags such as -R owner/repo
+		for i := 1; i < len(words) && len(sub) < 2; i++ {
+			if words[i] == "-R" || words[i] == "--repo" {
+				i++
+			} else if !strings.HasPrefix(words[i], "-") {
+				sub = append(sub, words[i])
+			}
+		}
+		switch strings.Join(sub, " ") {
+		case "run watch":
+			return "gh run watch"
+		case "pr checks":
+			if slices.Contains(words, "--watch") || slices.Contains(words, "--watch=true") {
+				return "gh pr checks --watch"
+			}
+		}
+	}
+	return ""
+}
+
+// segments splits a shell command into simple commands at separators outside
+// quotes. Heredoc bodies are data, not commands, and are dropped.
+func segments(command string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote rune
+	lines := strings.Split(command, "\n")
+	for i := 0; i < len(lines); i++ {
+		for _, r := range lines[i] + "\n" {
+			switch {
+			case quote != 0 && r == quote:
+				quote = 0
+			case quote == 0 && (r == '\'' || r == '"'):
+				quote = r
+			case quote == 0 && strings.ContainsRune(";&|\n()`", r):
+				out = append(out, cur.String())
+				cur.Reset()
+				continue
+			}
+			cur.WriteRune(r)
+		}
+		if m := heredoc.FindStringSubmatch(lines[i]); m != nil && quote == 0 {
+			for i++; i < len(lines) && strings.TrimSpace(lines[i]) != m[1]; i++ {
+			}
+		}
+	}
+	return append(out, cur.String())
+}
+
+// commandWords splits one simple command into unquoted words and drops
+// leading assignments and wrappers such as `timeout 60`.
+func commandWords(segment string) (words []string, timeout float64) {
+	words = strings.Fields(segment)
+	for i := range words {
+		words[i] = strings.Trim(words[i], `"'`)
+	}
+	for len(words) > 0 {
+		switch w := words[0]; {
+		case commandPrefixes[w] || assignment.MatchString(w):
+			words = words[1:]
+		case filepath.Base(w) == "timeout" && len(words) > 1:
+			// timeout [-k DURATION] [-s SIGNAL] [--flags] DURATION COMMAND
+			for words = words[1:]; len(words) > 1 && strings.HasPrefix(words[0], "-"); words = words[1:] {
+				if words[0] == "-k" || words[0] == "-s" || words[0] == "--kill-after" || words[0] == "--signal" {
+					words = words[1:]
+				}
+			}
+			if len(words) == 0 {
+				return nil, timeout
+			}
+			if s, ok := sleepSeconds(words[:1]); ok {
+				timeout = max(timeout, s)
+			}
+			words = words[1:]
+		default:
+			return words, timeout
+		}
+	}
+	return nil, timeout
+}
+
+// sleepSeconds adds up sleep's operands as GNU sleep does, "infinity" too. ok
+// is false when an operand is missing or unreadable, such as a shell variable.
+func sleepSeconds(args []string) (total float64, ok bool) {
+	for _, arg := range args {
+		if arg == "" {
+			return 0, false
+		}
+		unit := 1.0
+		if u, found := sleepUnits[arg[len(arg)-1]]; found {
+			unit, arg = u, arg[:len(arg)-1]
+		}
+		n, err := strconv.ParseFloat(arg, 64)
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		total += n * unit
+	}
+	return total, len(args) > 0
+}

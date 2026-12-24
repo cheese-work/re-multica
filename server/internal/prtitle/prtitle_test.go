@@ -99,6 +99,7 @@ func TestCheckGH(t *testing.T) {
 		{"help=f then fill", []string{"pr", "create", "--help=f", "--fill"}, false},
 		{"help=T without a title", []string{"pr", "create", "--help=T"}, true},
 		{"recover file named false", []string{"pr", "create", "--recover", "false", "-t", good}, false},
+		{"empty recover value", []string{"pr", "create", "--recover=", "-t", good}, false},
 		{"editor=0 with a title", []string{"pr", "create", "--editor=0", "-t", good}, true},
 		{"bool flag with a value", []string{"pr", "create", "--draft=false", "--dry-run", "-t", good}, true},
 		{"other commands keep their own flags", []string{"repo", "view", "--json", "name"}, true},

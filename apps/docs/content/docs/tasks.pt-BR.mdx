@@ -89,13 +89,13 @@ Quando um agente tem **Restringir detalhes de ferramentas** ativado (em **Config
 
 ## Falhas e novas tentativas automáticas [#failures-and-automatic-retries]
 
-Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas.
+Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas. Uma rejeição do provedor com HTTP 429, 503 ou 529 recebe até quatro tentativas.
 
 Erros retornados pelo próprio agente geralmente não são repetidos automaticamente. Credenciais expiradas, cota esgotada, erro de configuração ou um modelo incapaz de atender à solicitação exigem corrigir a causa primeiro e depois acionar uma nova tentativa manual.
 
 O modo **apenas executar** de uma Automação não faz nova tentativa automática, para evitar sobreposição com o próximo disparo agendado. O modo **criar tarefa** produz execuções normais de tarefa, portanto falhas de infraestrutura continuam sendo repetidas segundo as regras acima. Ambos os modos mostram o resultado final no histórico de execuções da Automação.
 
-Quando uma tarefa não tem nenhuma outra execução ativa nem uma nova tentativa aguardando para rodar, uma falha move a tarefa de `in_progress` de volta para `todo`.
+Quando uma tarefa não tem nenhuma outra execução ativa nem uma nova tentativa aguardando para rodar, uma falha move a tarefa de `in_progress` de volta para `todo`. A exceção é uma falha transitória sem nenhuma nova tentativa automática restante: a tarefa vai para `blocked`, com um comentário informando o motivo da falha e o próximo passo. Uma tarefa que ainda aguarda um despertar, uma pergunta sem resposta ou um bloqueio em aberto mantém o status.
 
 ## Referência de motivos de falha [#failure-reason-reference]
 
@@ -127,8 +127,8 @@ O prefixo `agent_error.` é omitido nesta tabela.
 | --- | --- | --- |
 | `provider_auth_or_access` | Falha de autenticação ou acesso negado pelo provedor do modelo (401/403) | Faça login novamente nessa ferramenta de código com IA ou verifique a chave de API |
 | `provider_quota_limit` | Cota ou saldo esgotado | Recarregue o saldo ou troque de conta |
-| `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | Tente novamente mais tarde |
-| `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | Tente novamente mais tarde |
+| `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | 429 e 529 são repetidos automaticamente após 30 s, 2 min e 5 min; nos demais casos, tente mais tarde |
+| `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | 503 é repetido automaticamente após 30 s, 2 min e 5 min; nos demais casos, tente mais tarde |
 | `provider_network` | Falha de rede ao acessar o provedor do modelo | Repete automaticamente; verifique a rede da máquina executora se persistir |
 | `provider_content_filter` | O filtro de conteúdo do provedor do modelo bloqueou a solicitação ou a resposta | Não repete automaticamente; reformule a solicitação ou revise as configurações de filtro do provedor |
 | `model_not_found_or_unavailable` | O modelo não existe ou está indisponível no momento | Escolha um modelo disponível nas configurações do agente |
@@ -191,6 +191,7 @@ A nova tentativa automática cobre apenas as falhas transitórias abaixo e se ap
 | Codex travado sem saída útil | 2 por padrão |
 | Falha ao baixar o pacote de skill | 2 por padrão (o processo do agente ainda não começou nesse ponto; pacotes já baixados vêm do cache local) |
 | Interrupção de rede da ferramenta | Até 3; a última tentativa começa após um intervalo de cerca de 5 segundos |
+| Rejeição do provedor com HTTP 429, 503 ou 529 | Até 4 (primeira execução + 3 novas tentativas), iniciadas 30 segundos, 2 minutos e 5 minutos após cada falha |
 
 Todos os demais motivos de falha (autenticação, cota, configuração, modelo e assim por diante) nunca são repetidos automaticamente; corrija a causa primeiro e tente novamente manualmente.
 

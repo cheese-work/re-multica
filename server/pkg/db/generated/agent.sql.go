@@ -1726,7 +1726,7 @@ func (q *Queries) CancelQueuedAgentTasksForSession(ctx context.Context, chatSess
 }
 
 const cancelQueuedIssueTaskForReassign = `-- name: CancelQueuedIssueTaskForReassign :one
-UPDATE agent_task_queue
+UPDATE agent_task_queue AS task
 SET status = 'cancelled',
     completed_at = now(),
     prepare_lease_expires_at = NULL,
@@ -1736,7 +1736,14 @@ SET status = 'cancelled',
     context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
         'reassigned_cancelled_task_id', id::text,
         'reassigned_to_task_id', $4::text,
-        'reassigned_to_agent_id', $5::text
+        'reassigned_to_agent_id', $5::text,
+        'cancelled_comment_revisions', COALESCE((
+            SELECT jsonb_object_agg(c.id::text, c.revision)
+            FROM comment c
+            JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
+            WHERE i.id = task.issue_id
+              AND (c.id = task.trigger_comment_id OR c.id = ANY(task.coalesced_comment_ids))
+        ), '{}'::jsonb)
     )
 WHERE id = $6::uuid
   AND status = 'queued'
@@ -1755,6 +1762,8 @@ type CancelQueuedIssueTaskForReassignParams struct {
 // Cancels a still-queued task and records task-scoped reassignment provenance
 // in context JSONB so the inline comment timeline hides the superseded slot
 // while Execution Log retains an audit link to the replacement agent/task.
+// As in CancelAgentTaskByUser, acknowledge the source agent's planned
+// revisions so delivery retries cannot requeue the inputs just handed off.
 func (q *Queries) CancelQueuedIssueTaskForReassign(ctx context.Context, arg CancelQueuedIssueTaskForReassignParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, cancelQueuedIssueTaskForReassign,
 		arg.CancelledByType,
@@ -3721,11 +3730,13 @@ SELECT
         )
     END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+              OR COALESCE((p.context->>'isolated_session')::boolean, FALSE)
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE($3::int, p.max_attempts), p.id,
-    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity',
+    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+      OR COALESCE((p.context->>'isolated_session')::boolean, FALSE),
     p.is_leader_task,
     p.squad_id,
     p.usage_squad_id,
@@ -5693,6 +5704,59 @@ func (q *Queries) GetLatestTaskRolloutMissing(ctx context.Context, arg GetLatest
 	return session_rollout_missing, err
 }
 
+const getWorkerFailuresInRecoveryChain = `-- name: GetWorkerFailuresInRecoveryChain :one
+WITH RECURSIVE chain AS (
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, 1 AS depth
+    FROM agent_task_queue recovery
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.id = $4
+      AND recovery.trigger_evidence_kind = 'delegated_failure'
+    UNION ALL
+    SELECT prior.agent_id, prior.issue_id, prior.failure_reason, prior.delegated_from_task_id, later.depth + 1
+    FROM chain later
+    JOIN agent_task_queue recovery ON recovery.id = later.delegated_from_task_id
+    JOIN agent_task_queue prior ON prior.id = recovery.trigger_evidence_ref_id
+    WHERE recovery.trigger_evidence_kind = 'delegated_failure'
+      AND later.depth < 50
+)
+SELECT count(*) AS failures,
+       COALESCE(bool_or(chain.failure_reason = ANY($1::text[])), false)::boolean AS refused
+FROM chain
+WHERE chain.agent_id = $2::uuid
+  AND chain.issue_id IS NOT DISTINCT FROM $3::uuid
+`
+
+type GetWorkerFailuresInRecoveryChainParams struct {
+	RefusalReasons []string    `json:"refusal_reasons"`
+	WorkerID       pgtype.UUID `json:"worker_id"`
+	WorkerIssueID  pgtype.UUID `json:"worker_issue_id"`
+	SourceTaskID   pgtype.UUID `json:"source_task_id"`
+}
+
+type GetWorkerFailuresInRecoveryChainRow struct {
+	Failures int64 `json:"failures"`
+	Refused  bool  `json:"refused"`
+}
+
+// Counts the earlier failures of one worker on one issue in the automatic
+// recovery chain that led to @source_task_id: failed run -> the recovery run it
+// woke -> the run that recovery dispatched -> and so on. The walk covers other
+// workers' failures too, so a coordinator alternating between two workers is
+// still counted. Any run that is not a dedicated recovery run (a human request,
+// an ordinary worker reply) ends the chain. Each hop is an index lookup,
+// and the depth cap bounds chains left behind by an older server.
+func (q *Queries) GetWorkerFailuresInRecoveryChain(ctx context.Context, arg GetWorkerFailuresInRecoveryChainParams) (GetWorkerFailuresInRecoveryChainRow, error) {
+	row := q.db.QueryRow(ctx, getWorkerFailuresInRecoveryChain,
+		arg.RefusalReasons,
+		arg.WorkerID,
+		arg.WorkerIssueID,
+		arg.SourceTaskID,
+	)
+	var i GetWorkerFailuresInRecoveryChainRow
+	err := row.Scan(&i.Failures, &i.Refused)
+	return i, err
+}
+
 const getWorkspaceAgentActivity30d = `-- name: GetWorkspaceAgentActivity30d :many
 SELECT
     atq.agent_id,
@@ -5740,6 +5804,8 @@ type GetWorkspaceAgentActivity30dRow struct {
 // not the historical trend.
 // Keep total activity separate from outcomes: cancelled runs belong in the
 // history, but success rate is completed / (completed + failed).
+// idx_agent_task_queue_agent_completed_activity covers every column read
+// here; keep its INCLUDE list in step when this query reads another column.
 func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, workspaceID pgtype.UUID) ([]GetWorkspaceAgentActivity30dRow, error) {
 	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30d, workspaceID)
 	if err != nil {
@@ -5776,6 +5842,8 @@ SELECT
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
+  AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
+           AND atq.status IN ('deferred', 'cancelled'))
   AND atq.created_at > now() - INTERVAL '30 days'
 GROUP BY atq.agent_id
 `
@@ -5789,6 +5857,11 @@ type GetWorkspaceAgentRunCountsRow struct {
 // list RUNS column. 30-day window keeps the count meaningful (a long-dormant
 // agent shouldn't show "5,420 runs from 2 years ago") and keeps the scan
 // bounded as the workspace ages.
+// Counts the same rows the agent's run history lists (ListAgentTasks): the
+// visibility predicate is copied verbatim so the planner can prove
+// idx_agent_task_queue_history_page applies and count each agent's window
+// from that index alone, instead of reading the agent's whole task history
+// from the heap to filter on created_at.
 func (q *Queries) GetWorkspaceAgentRunCounts(ctx context.Context, workspaceID pgtype.UUID) ([]GetWorkspaceAgentRunCountsRow, error) {
 	rows, err := q.db.Query(ctx, getWorkspaceAgentRunCounts, workspaceID)
 	if err != nil {
@@ -5876,6 +5949,44 @@ func (q *Queries) HasActiveTaskForIssueAndAgentInThread(ctx context.Context, arg
 	var has_active bool
 	err := row.Scan(&has_active)
 	return has_active, err
+}
+
+const hasPendingResumeForIssue = `-- name: HasPendingResumeForIssue :one
+SELECT (
+    EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id = $1
+            AND t.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred'))
+    OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.issue_id = $1 AND w.workspace_id = $2
+               AND w.enabled AND w.paused_reason IS NULL
+               AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
+                   SELECT 1 FROM issue c
+                   WHERE c.workspace_id = w.workspace_id AND c.parent_issue_id = w.issue_id
+                     AND c.status NOT IN ('done', 'cancelled')
+                     AND NOT EXISTS (
+                         SELECT 1 FROM issue_status s
+                         WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
+                     )
+               ))))
+    OR EXISTS (SELECT 1 FROM comment c WHERE c.issue_id = $1 AND c.workspace_id = $2
+               AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL)
+    OR issue_has_open_blockers($2::uuid, $1::uuid)
+)::boolean AS pending
+`
+
+type HasPendingResumeForIssueParams struct {
+	IssueID     pgtype.UUID `json:"issue_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Reports whether something will still resume the issue on its own: an
+// unfinished run (deferred included), a wakeup that can still fire, an
+// unanswered question, or an open blocker. ListStrandedWaitIssues applies the
+// same wakeup rule: a system rule counts while it has a next fire time, and
+// child_done also counts while a child is still open.
+func (q *Queries) HasPendingResumeForIssue(ctx context.Context, arg HasPendingResumeForIssueParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPendingResumeForIssue, arg.IssueID, arg.WorkspaceID)
+	var pending bool
+	err := row.Scan(&pending)
+	return pending, err
 }
 
 const hasPendingTaskForIssueAndAgent = `-- name: HasPendingTaskForIssueAndAgent :one
@@ -7232,7 +7343,7 @@ func (q *Queries) ListNonOwnerAgentsByRuntimeForUpdate(ctx context.Context, arg 
 }
 
 const listPendingDelegatedFailureRecoveries = `-- name: ListPendingDelegatedFailureRecoveries :many
-SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id
+SELECT recovery.id, recovery.issue_id, recovery.author_type, recovery.author_id, recovery.content, recovery.type, recovery.created_at, recovery.updated_at, recovery.parent_id, recovery.workspace_id, recovery.resolved_at, recovery.resolved_by_type, recovery.resolved_by_id, recovery.source_task_id, recovery.quick_action_id, recovery.via_plugin_id, recovery.revision, recovery.recovery_settled_at, recovery.deleted_at, recovery.suppressed_agent_ids, recovery.pinned_at, recovery.pinned_by_type, recovery.pinned_by_id, recovery.actor_source, recovery.actor_source_label, recovery.question, recovery.question_answer, recovery.question_answered_at, recovery.question_answer_comment_id, recovery.reply_actions
 FROM comment recovery
 JOIN agent_task_queue failed ON failed.id = recovery.source_task_id
 JOIN agent_task_queue source ON source.id = failed.delegated_from_task_id
@@ -7385,6 +7496,7 @@ func (q *Queries) ListPendingDelegatedFailureRecoveries(ctx context.Context, max
 			&i.QuestionAnswer,
 			&i.QuestionAnsweredAt,
 			&i.QuestionAnswerCommentID,
+			&i.ReplyActions,
 		); err != nil {
 			return nil, err
 		}
@@ -9904,6 +10016,8 @@ WITH due AS (
 UPDATE agent_task_queue
 SET status = 'queued'
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
+  -- A row cancelled or claimed after "due" read it is re-checked here.
+  AND status = 'deferred'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -10042,6 +10156,8 @@ WITH due AS (
 UPDATE agent_task_queue
 SET status = 'queued'
 WHERE id IN (SELECT id FROM due WHERE issue_id IS NULL OR rn = 1)
+  -- A row cancelled or claimed after "due" read it is re-checked here.
+  AND status = 'deferred'
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -10194,8 +10310,10 @@ SET agent_id = $1,
     originator_source = $6,
     trigger_evidence_kind = $7,
     trigger_evidence_ref_id = $8
-WHERE id = $9
-  AND status IN ('queued', 'deferred')
+WHERE agent_task_queue.id = $9
+  AND agent_task_queue.status IN ('queued', 'deferred')
+  AND EXISTS (SELECT 1 FROM agent a WHERE a.id = $1 FOR KEY SHARE)
+  AND EXISTS (SELECT 1 FROM agent_runtime r WHERE r.id = $2 FOR KEY SHARE)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at
 `
 
@@ -10211,6 +10329,16 @@ type ReassignQueuedChatTaskToAgentParams struct {
 	ID                   pgtype.UUID `json:"id"`
 }
 
+// The new runtime comes from an agent read before the caller's transaction, so
+// it may have been unbound and deleted since. The EXISTS checks take FOR KEY
+// SHARE on the new agent and runtime, the locks the agent_id and runtime_id
+// foreign keys take, so the move either waits for a concurrent delete of either
+// row or writes nothing (pgx.ErrNoRows) once it is gone, and the caller cancels
+// the task. They deliberately skip lock_task_owner_rows: the Lead Agent swap
+// calls this while holding chat_session and agent FOR UPDATE, and that
+// function's FOR KEY SHARE on the workspace would invert DeleteWorkspace's
+// workspace -> chat_session order and deadlock with it. The swap does not
+// change the task's workspace, so the workspace lock adds nothing here.
 func (q *Queries) ReassignQueuedChatTaskToAgent(ctx context.Context, arg ReassignQueuedChatTaskToAgentParams) (AgentTaskQueue, error) {
 	row := q.db.QueryRow(ctx, reassignQueuedChatTaskToAgent,
 		arg.AgentID,

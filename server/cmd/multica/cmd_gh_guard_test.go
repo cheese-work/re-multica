@@ -78,6 +78,7 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "create", "--help=0", "--fill"},
 		{"pr", "create", "--help=f", "--fill"},
 		{"pr", "create", "--recover", "false", "-t", "test [merge]"},
+		{"pr", "create", "--recover=", "-t", "test [merge]"},
 	} {
 		code, err, got = run(args...)
 		if err == nil || !strings.Contains(err.Error(), "[squash] or [merge]") || got != "" {
@@ -245,5 +246,37 @@ func writeGHFixture(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// RC-330: the PATH gh shim refuses CI watches for every runtime before gh runs.
+func TestGHGuardRefusesCIWatches(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	root := t.TempDir()
+	guardDir, realDir := filepath.Join(root, "guard"), filepath.Join(root, "real")
+	for _, dir := range []string{guardDir, realDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGHFixture(t, filepath.Join(realDir, "gh"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$GH_CALLS\"\n")
+	calls := filepath.Join(root, "calls")
+	t.Setenv("GH_CALLS", calls)
+	env := mapEnv(map[string]string{"PATH": guardDir + string(os.PathListSeparator) + realDir, "MULTICA_GH_GUARD_DIR": guardDir})
+	for _, args := range [][]string{{"run", "watch", "12"}, {"pr", "checks", "5", "--watch"}} {
+		_ = os.Remove(calls)
+		_, err := ghGuard(args, env, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+		if got, _ := os.ReadFile(calls); err == nil || !strings.Contains(err.Error(), "--until-pr") || len(got) != 0 {
+			t.Fatalf("%q: err=%v gh calls=%q; want a wakeup-instead refusal before gh runs", args, err, got)
+		}
+	}
+	_ = os.Remove(calls)
+	if code, err := ghGuard([]string{"pr", "checks", "5"}, env, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}); err != nil || code != 0 {
+		t.Fatalf("single snapshot: code=%d err=%v; want pass-through", code, err)
+	}
+	if err := checkManagedGH([]string{"--", "run", "watch"}, env); err == nil {
+		t.Fatal("managed gh entry points must refuse gh run watch too")
 	}
 }

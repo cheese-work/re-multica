@@ -1,0 +1,160 @@
+name: CD deploy to E5
+
+# Deploys a commit that cd-qualification.yml already built, by its pinned image digests, on a
+# listed self-hosted deploy runner. Never builds. Off until repository variables are set:
+# CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (whose merges deploy on schedule),
+# CD_DEPLOY_ACTORS (who else may start or rerun runs), CD_DEPLOY_RUNNER_LABEL, CD_DEPLOY_RUNNERS
+# (runner names, `prefix*` allowed) and CD_DEPLOY_HOST_CONFIG (path of the host's private config).
+# The e5-production environment should allow only refs/heads/main.
+on:
+  schedule:
+    # 00:17 and 12:17 ICT, off the hour.
+    - cron: "17 5,17 * * *"
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA on main that cd-qualification.yml qualified.
+        required: true
+        type: string
+      dry_run:
+        description: Check gates, record and E5 state and print the plan without changing E5.
+        type: boolean
+        default: true
+      adopt:
+        description: Take the healthy running E5 stack as the baseline (first run or after a suspension).
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+  pull-requests: read
+
+concurrency:
+  group: cd-deploy-e5
+  cancel-in-progress: false
+
+env:
+  TRUSTED_REPOSITORY: ${{ vars.CD_DEPLOY_REPOSITORY }}
+  DEPLOY_OWNERS: ${{ vars.CD_DEPLOY_OWNERS }}
+  DEPLOY_ACTORS: ${{ vars.CD_DEPLOY_ACTORS }}
+  DISPATCH_SHA: ${{ inputs.sha }}
+
+jobs:
+  authorize:
+    if: ${{ vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+      deploy: ${{ steps.gate.outputs.deploy }}
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Check who may deploy which commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/cd-deploy.mjs authorize
+      - name: Owner approval needed
+        if: ${{ steps.gate.outputs.deploy != 'true' }}
+        env:
+          NOTICE: ${{ steps.gate.outputs.notice }}
+        run: |
+          echo "::warning::${NOTICE}"
+          printf '### Not deployed\n\n%s\n' "$NOTICE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Find the qualification run
+        id: find
+        if: ${{ steps.gate.outputs.deploy == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_SHA: ${{ steps.gate.outputs.sha }}
+        run: node scripts/cd-deploy.mjs find
+
+  deploy:
+    needs: authorize
+    if: ${{ needs.authorize.outputs.deploy == 'true' }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    environment: e5-production
+    timeout-minutes: 30
+    env:
+      CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
+      QUALIFY_RUN: ${{ needs.authorize.outputs.run }}
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Recheck the trigger on every attempt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/cd-deploy.mjs authorize
+      - name: Check the runner identity
+        env:
+          ALLOWED_RUNNERS: ${{ vars.CD_DEPLOY_RUNNERS }}
+        run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
+      - uses: actions/download-artifact@v4.3.0
+        with:
+          name: cd-qualification-${{ env.CANDIDATE_SHA }}
+          run-id: ${{ env.QUALIFY_RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/record
+      - name: Admit the qualification record
+        id: admit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/cd-deploy.mjs admit "$RUNNER_TEMP/record/cd-qualification.json"
+      - name: Cut over, read back, observe and roll back on failure
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+          BACKEND_REF: ${{ steps.admit.outputs.backend }}
+          WEB_REF: ${{ steps.admit.outputs.web }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ADOPT: ${{ inputs.adopt }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth.json
+        # The images are private. The login uses the job's own token and stays in the job's temp directory.
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
+          printf '%s' "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          node scripts/cd-deploy.mjs cutover
+
+  # Starts after the deploy job ended, because the runner kills that job's leftover processes at its
+  # very end, where no step can see it. Also reads E5 back after a failed or rolled back cutover.
+  verify:
+    needs: [authorize, deploy]
+    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && !inputs.dry_run }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    environment: e5-production
+    timeout-minutes: 15
+    env:
+      CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Recheck the trigger on every attempt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/cd-deploy.mjs authorize
+      - name: Check the runner identity
+        env:
+          ALLOWED_RUNNERS: ${{ vars.CD_DEPLOY_RUNNERS }}
+        run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
+      - name: Check E5 still serves the deployed digests, recreating dead containers once
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+        run: node scripts/cd-deploy.mjs verify

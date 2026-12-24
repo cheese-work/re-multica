@@ -137,8 +137,8 @@ func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, fakeBin string, bu
 	// parked task releases its original slot, waits for capacity when the
 	// directory unlocks, and resumes on a different reacquired slot.
 	slots := newTaskSlotSemaphore(2)
-	initialSlot := <-slots
-	replacementSlot := <-slots
+	initialSlot := <-slots.ch
+	replacementSlot := <-slots.ch
 	slotLease := newTaskSlotLease(slots, initialSlot, nil)
 
 	type runOutcome struct {
@@ -170,7 +170,7 @@ func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, fakeBin string, bu
 	// Parked worktree task must release its execution slot so sibling work can run.
 	var releasedSlot int
 	select {
-	case releasedSlot = <-slots:
+	case releasedSlot = <-slots.ch:
 	case <-time.After(2 * time.Second):
 		t.Fatal("parked worktree task did not release its execution slot")
 	}
@@ -212,7 +212,7 @@ func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, fakeBin string, bu
 	// Release the in_place holder while no execution slot is free, then return
 	// only replacementSlot so the task must resume on that reacquired slot.
 	releaseHolder()
-	slots <- replacementSlot
+	slots.put(replacementSlot)
 
 	select {
 	case out := <-done:
@@ -238,14 +238,14 @@ func runWorktreeSnapshotWaitPastDeadlineAttempt(t *testing.T, fakeBin string, bu
 		t.Fatalf("resourceWaitTasks = %d, want 0", got)
 	}
 	// replacementSlot was returned by slotLease.release(); we still hold releasedSlot.
-	if got := len(slots); got != 1 {
+	if got := len(slots.ch); got != 1 {
 		t.Fatalf("free slots after completion = %d, want 1", got)
 	}
-	if got := <-slots; got != replacementSlot {
+	if got := <-slots.ch; got != replacementSlot {
 		t.Fatalf("returned slot = %d, want %d", got, replacementSlot)
 	}
-	slots <- releasedSlot
-	slots <- replacementSlot
+	slots.put(releasedSlot)
+	slots.put(replacementSlot)
 	return true
 }
 
@@ -346,7 +346,7 @@ func runWorktreeSnapshotWaitCancelAttempt(t *testing.T, repo, realRepo, fakeBin 
 	}
 
 	slots := newTaskSlotSemaphore(1)
-	slotLease := newTaskSlotLease(slots, <-slots, nil)
+	slotLease := newTaskSlotLease(slots, <-slots.ch, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -374,8 +374,8 @@ func runWorktreeSnapshotWaitCancelAttempt(t *testing.T, repo, realRepo, fakeBin 
 
 	// Confirm the parked task released its slot while enqueued on the lock.
 	select {
-	case releasedSlot := <-slots:
-		slots <- releasedSlot
+	case releasedSlot := <-slots.ch:
+		slots.put(releasedSlot)
 	case <-time.After(2 * time.Second):
 		t.Fatal("parked worktree task did not release its execution slot")
 	}
@@ -419,7 +419,7 @@ func runWorktreeSnapshotWaitCancelAttempt(t *testing.T, repo, realRepo, fakeBin 
 	if got := d.resourceWaitTasks.Load(); got != 0 {
 		t.Fatalf("resourceWaitTasks = %d, want 0", got)
 	}
-	if got := len(slots); got != 1 {
+	if got := len(slots.ch); got != 1 {
 		t.Fatalf("free slots after cancel = %d, want 1", got)
 	}
 	return true
@@ -511,7 +511,7 @@ func TestHandleTask_WorktreeSnapshotWaitServerCancelUsesSinglePoller(t *testing.
 	}
 
 	slots := newTaskSlotSemaphore(1)
-	slotLease := newTaskSlotLease(slots, <-slots, nil)
+	slotLease := newTaskSlotLease(slots, <-slots.ch, nil)
 
 	done := make(chan struct{})
 	go func() {
@@ -542,7 +542,7 @@ func TestHandleTask_WorktreeSnapshotWaitServerCancelUsesSinglePoller(t *testing.
 	if got := d.resourceWaitTasks.Load(); got != 0 {
 		t.Fatalf("resourceWaitTasks = %d, want 0", got)
 	}
-	if got := len(slots); got != 1 {
+	if got := len(slots.ch); got != 1 {
 		t.Fatalf("free slots after server cancel = %d, want 1", got)
 	}
 }

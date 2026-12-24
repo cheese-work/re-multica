@@ -122,6 +122,9 @@ func (s *Service) handleGetIssue(ctx context.Context, cc *callContext, ws worksp
 		continued: !firstPage,
 	}
 	page.preview(issue, "description", issueDescriptionPreviewBytes)
+	if firstPage {
+		s.addPullRequests(ctx, cc, ws, page.out, stringVal(issue["id"]))
+	}
 	if !includeComments {
 		return page.fit()
 	}
@@ -264,6 +267,90 @@ func (s *Service) fetchIssue(ctx context.Context, cc *callContext, ws workspaceS
 		issue["url"] = u
 	}
 	return issue, pinned, nil
+}
+
+// maxLinkedPRs bounds linked_prs and blocking_prs so a long PR history
+// cannot push the first get_issue page over maxToolResultBytes.
+const maxLinkedPRs = 25
+
+// addPullRequests reports the PRs linked to the issue and what merging them
+// does to its status (RC-334): the issue page shows this beside the PR list,
+// and an agent reading the issue needs it to tell a stalled merge from one
+// still waiting. pr_auto_complete.blocking_prs names the PRs the state is
+// about: still open for waiting, closed unmerged for not_merged. Both lists
+// stop at maxLinkedPRs, blocking PRs first, with *_omitted counts. A backend
+// without the endpoint, or a failed read, leaves both fields out.
+func (s *Service) addPullRequests(ctx context.Context, cc *callContext, ws workspaceSummary, out map[string]any, issueID string) {
+	if issueID == "" {
+		return
+	}
+	var resp struct {
+		AutoComplete *struct {
+			State          string   `json:"state"`
+			TargetStatus   string   `json:"target_status"`
+			IssueDisabled  bool     `json:"issue_disabled"`
+			PullRequestIDs []string `json:"pull_request_ids"`
+		} `json:"auto_complete"`
+		PullRequests []struct {
+			ID        string `json:"id"`
+			RepoOwner string `json:"repo_owner"`
+			RepoName  string `json:"repo_name"`
+			Number    int    `json:"number"`
+			State     string `json:"state"`
+			Title     string `json:"title"`
+			URL       string `json:"html_url"`
+		} `json:"pull_requests"`
+	}
+	if err := s.invokeJSON(ctx, cc, http.MethodGet, "/api/issues/"+url.PathEscape(issueID)+"/pull-requests", ws.ID, nil, nil, &resp); err != nil || resp.AutoComplete == nil {
+		return
+	}
+	st := resp.AutoComplete.State
+	blockingIDs := map[string]bool{}
+	if st == "waiting" || st == "not_merged" {
+		for _, id := range resp.AutoComplete.PullRequestIDs {
+			blockingIDs[id] = true
+		}
+	}
+	// The PRs the merge waits on come first, then the rest in backend order,
+	// up to maxLinkedPRs; *_omitted counts what is left out.
+	ordered := make([]int, 0, len(resp.PullRequests))
+	for pass := range 2 {
+		for i, pr := range resp.PullRequests {
+			if blockingIDs[pr.ID] == (pass == 0) {
+				ordered = append(ordered, i)
+			}
+		}
+	}
+	prs := make([]map[string]any, 0, min(len(ordered), maxLinkedPRs))
+	blocking := make([]string, 0, min(len(blockingIDs), maxLinkedPRs))
+	blockingTotal := 0
+	for n, i := range ordered {
+		pr := resp.PullRequests[i]
+		repo := pr.RepoOwner + "/" + pr.RepoName
+		if blockingIDs[pr.ID] {
+			blockingTotal++
+			if len(blocking) < maxLinkedPRs {
+				blocking = append(blocking, fmt.Sprintf("%s#%d", repo, pr.Number))
+			}
+		}
+		if n < maxLinkedPRs {
+			prs = append(prs, map[string]any{"repo": repo, "number": pr.Number, "state": pr.State, "title": pr.Title, "url": pr.URL})
+		}
+	}
+	out["linked_prs"] = prs
+	if n := len(ordered) - len(prs); n > 0 {
+		out["linked_prs_omitted"] = n
+	}
+	ac := map[string]any{
+		"state":          st,
+		"target_status":  resp.AutoComplete.TargetStatus,
+		"issue_disabled": resp.AutoComplete.IssueDisabled,
+		"blocking_prs":   blocking,
+	}
+	if n := blockingTotal - len(blocking); n > 0 {
+		ac["blocking_prs_omitted"] = n
+	}
+	out["pr_auto_complete"] = ac
 }
 
 // fetchCommentThreads reads the summaries of the newest thread roots older
