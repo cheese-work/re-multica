@@ -1134,6 +1134,19 @@
     "unconfirmed_toast": "結果を確認できませんでした。再試行する前に agent の環境変数を確認してください。",
     "apply_failed_toast": "環境変数を更新できませんでした"
   },
+  "agent_map": {
+    "title": "使うもの",
+    "tools": "ツールとプラグイン",
+    "used": "{{total}} 件中 {{runs}} 件",
+    "not_seen": "使用記録なし",
+    "paused": "一時停止中",
+    "caption": "直近 {{total}} 件の終了した実行での回数です。",
+    "no_runs": "最初の実行が終わると回数が表示されます。",
+    "failed": "使用回数を読み込めませんでした。",
+    "add_skill": "スキルを追加",
+    "add_tool": "ツールを追加",
+    "no_tools": "割り当てられたツールがありません"
+  },
   "runtime_order": {
     "where": {
       "title": "実行する場所",

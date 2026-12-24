@@ -1134,6 +1134,19 @@
     "unconfirmed_toast": "无法确认结果。重试前请先检查这些智能体的环境变量。",
     "apply_failed_toast": "更新环境变量失败"
   },
+  "agent_map": {
+    "title": "使用的内容",
+    "tools": "工具和插件",
+    "used": "{{runs}} / {{total}} 次",
+    "not_seen": "未见使用",
+    "paused": "已暂停",
+    "caption": "统计范围：最近 {{total}} 次已结束的运行。",
+    "no_runs": "首次运行结束后会显示次数。",
+    "failed": "无法加载使用次数。",
+    "add_skill": "添加 skill",
+    "add_tool": "添加工具",
+    "no_tools": "尚未分配工具"
+  },
   "runtime_order": {
     "where": {
       "title": "运行位置",

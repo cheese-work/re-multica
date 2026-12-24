@@ -1175,6 +1175,19 @@
     "unconfirmed_toast": "No se pudo confirmar el resultado. Revisa las variables de entorno de los agentes antes de reintentar.",
     "apply_failed_toast": "No se pudieron actualizar las variables de entorno"
   },
+  "agent_map": {
+    "title": "Qué usa",
+    "tools": "Herramientas y plugins",
+    "used": "{{runs}} de {{total}}",
+    "not_seen": "Sin uso visto",
+    "paused": "En pausa",
+    "caption": "Los recuentos abarcan las últimas ejecuciones terminadas ({{total}}).",
+    "no_runs": "Los recuentos aparecen tras la primera ejecución terminada.",
+    "failed": "No se pudo cargar con qué frecuencia se usan.",
+    "add_skill": "Añadir skill",
+    "add_tool": "Añadir herramienta",
+    "no_tools": "Sin herramientas asignadas"
+  },
   "runtime_order": {
     "where": {
       "title": "Dónde se ejecuta",

@@ -1175,6 +1175,19 @@
     "unconfirmed_toast": "Não foi possível confirmar o resultado. Confira as variáveis de ambiente dos agentes antes de tentar de novo.",
     "apply_failed_toast": "Falha ao atualizar as variáveis de ambiente"
   },
+  "agent_map": {
+    "title": "O que ele usa",
+    "tools": "Ferramentas e plugins",
+    "used": "{{runs}} de {{total}}",
+    "not_seen": "Uso não visto",
+    "paused": "Pausada",
+    "caption": "As contagens abrangem as últimas execuções concluídas ({{total}}).",
+    "no_runs": "As contagens aparecem após a primeira execução concluída.",
+    "failed": "Não foi possível carregar a frequência de uso.",
+    "add_skill": "Adicionar skill",
+    "add_tool": "Adicionar ferramenta",
+    "no_tools": "Nenhuma ferramenta atribuída"
+  },
   "runtime_order": {
     "where": {
       "title": "Onde ele roda",
