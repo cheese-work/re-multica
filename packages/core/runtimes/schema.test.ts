@@ -33,3 +33,17 @@ describe("runtime concurrency cap response contract", () => {
     expect(parsed.name).toBe("Claude");
   });
 });
+
+describe("runtime daemon slots response contract", () => {
+  const base = { id: "r", workspace_id: "w" };
+  it("keeps reported slots and tolerates an older server", () => {
+    const daemon_slots = { max: 10, active: 2, pending_max: 24 };
+    expect(AgentRuntimeSchema.parse({ ...base, daemon_slots }).daemon_slots).toEqual(daemon_slots);
+    expect(AgentRuntimeSchema.parse(base).daemon_slots).toBeUndefined();
+  });
+  it.each([null, "10", { max: "10", active: 0 }, { active: 1 }])("drops malformed slots without dropping the runtime: %j", (daemon_slots) => {
+    const parsed = AgentRuntimeSchema.parse({ ...base, name: "Claude", daemon_slots });
+    expect(parsed.daemon_slots).toBeUndefined();
+    expect(parsed.name).toBe("Claude");
+  });
+});

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -52,6 +54,15 @@ func syncQoderIssue(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, 
 		if issue.TriageState.Valid || (issue.Status != "todo" && issue.Status != "backlog") {
 			return nil, nil
 		}
+	}
+	if err := transitiongate.Check(ctx, q, issue.WorkspaceID, issue.ID, issue.Status, target, ""); err != nil {
+		// RC-343: a refused move leaves the issue alone; returning it would roll back the run.
+		var refused *transitiongate.Rejection
+		if errors.As(err, &refused) {
+			slog.Warn("qoder: issue move refused", "issue_id", util.UUIDToString(issue.ID), "error", err)
+			return nil, nil
+		}
+		return nil, err
 	}
 	updated, err := q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{
 		ID: issue.ID, WorkspaceID: issue.WorkspaceID, Status: target, SourceTaskID: task.ID,

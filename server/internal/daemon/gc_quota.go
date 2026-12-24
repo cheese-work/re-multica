@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type ManualGCItem struct {
 	Action        string         `json:"action"`
 	Reason        string         `json:"reason"`
 	Bytes         int64          `json:"bytes"`
+	AgeSeconds    int64          `json:"age_seconds,omitempty"`
 	PatternCounts map[string]int `json:"pattern_counts,omitempty"`
 }
 
@@ -41,6 +43,7 @@ type ManualGCReport struct {
 	TotalBytesReclaimed int64          `json:"total_bytes_reclaimed"`
 	SkippedActive       int            `json:"skipped_active,omitempty"`
 	Errors              []string       `json:"errors,omitempty"`
+	SharedCaches        []SharedCache  `json:"shared_caches,omitempty"`
 }
 
 func (r *ManualGCReport) record(item ManualGCItem) {
@@ -93,6 +96,16 @@ func (rc *gcRunContext) dryRunBytesUnder(prefix string) int64 {
 // daemon's WorkspacesRoot, honoring all active-task, localenv, ownership, and
 // Git safety boundaries.
 func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGCReport {
+	// A dry run also sizes the tool caches, before taking the GC lock so the
+	// scan never delays the daemon's own cleanup.
+	var sharedCaches []SharedCache
+	if opts.DryRun {
+		scanCtx, cancel := context.WithTimeout(ctx, sharedCacheScanTimeout)
+		home, _ := os.UserHomeDir()
+		sharedCaches = scanSharedCaches(scanCtx, runtime.GOOS, home, os.Getenv)
+		cancel()
+	}
+
 	d.gcMu.Lock()
 	defer d.gcMu.Unlock()
 
@@ -101,6 +114,7 @@ func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGC
 		DryRun:         opts.DryRun,
 		ArtifactsOnly:  opts.ArtifactsOnly,
 		Items:          []ManualGCItem{},
+		SharedCaches:   sharedCaches,
 	}
 
 	if opts.ArtifactsOnly {
@@ -113,6 +127,7 @@ func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGC
 		maxBytes = opts.MaxBytes
 	}
 	d.runGCWithContext(ctx, newGCRunContext(opts.DryRun, maxBytes, &report))
+	d.sweepRunTempForReport(&report)
 	return report
 }
 

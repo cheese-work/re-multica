@@ -59,6 +59,7 @@
     "examples/plugins/**",
     ".env.example",
     "docker-compose.selfhost.yml",
+    "docker/daemon-mirror.sh",
     "scripts/agent-cli-command-names.txt",
     "scripts/go-test-with-agent-cli-guard.sh",
     "scripts/go-affected-packages.mjs",
