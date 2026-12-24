@@ -1,0 +1,270 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+const (
+	// runtimeFallbackStable is how long a better entry must stay usable before
+	// an agent moves back up to it, so a flapping machine cannot pull agents
+	// to and fro.
+	runtimeFallbackStable = 10 * time.Minute
+	// runtimeFallbackAgentTimeout keeps one contended agent from holding up
+	// the rest of a sweep.
+	runtimeFallbackAgentTimeout = 5 * time.Second
+)
+
+// Reasons stored on agent_runtime_move. The first four say why the runtime an
+// agent left could not be used.
+const (
+	RuntimeMoveOffline    = "offline"
+	RuntimeMovePaused     = "paused"
+	RuntimeMoveRemoved    = "removed"
+	RuntimeMoveNoAccess   = "no_access"
+	RuntimeMoveRecovered  = "recovered"
+	RuntimeMoveManual     = "manual"
+	RuntimeMoveOrderSaved = "order_saved"
+)
+
+var (
+	errFallbackStale = errors.New("the agent or runtime changed since the move was planned")
+	errFallbackBusy  = errors.New("a dispatched task has not started yet")
+)
+
+type fallbackEntry = db.ListRuntimeFallbackEntriesRow
+
+// RuntimeFallbackBlocked says why an entry cannot take work now, or "" when it
+// can. This is the only trigger for a fallback: a further one, such as a
+// provider account that is out of quota, belongs here.
+func RuntimeFallbackBlocked(e fallbackEntry) string {
+	switch {
+	case !e.RuntimePresent:
+		return RuntimeMoveRemoved
+	case !e.AuthorizerIsMember || !fallbackAccessAllowed(e, db.AgentRuntime{
+		OwnerID: e.OwnerID, Visibility: e.Visibility.String, SharedWith: e.SharedWith,
+	}):
+		return RuntimeMoveNoAccess
+	case !e.Online:
+		return RuntimeMoveOffline
+	case e.Paused:
+		return RuntimeMovePaused
+	}
+	return ""
+}
+
+// fallbackAccessAllowed is the identity rule of an automatic move. A sweep has
+// no requester, so it acts for the member who saved the entry, and that member
+// and the agent's owner must both still be admitted by the runtime.
+func fallbackAccessAllowed(e fallbackEntry, rt db.AgentRuntime) bool {
+	return RuntimeAllowsUser(rt, e.AuthorizedBy) && RuntimeAllowsUser(rt, e.AgentOwnerID)
+}
+
+// planRuntimeFallback picks the entry an agent should move to. entries are in
+// order. ok is false when the agent should stay: its runtime is usable and
+// nothing better has been stable long enough, no entry is usable, or its
+// runtime is not in the order (someone else put it there, and that wins).
+func planRuntimeFallback(entries []fallbackEntry, now time.Time) (from, to fallbackEntry, reason string, ok bool) {
+	current := -1
+	for i, e := range entries {
+		if e.RuntimeID == e.CurrentRuntimeID {
+			current = i
+		}
+	}
+	if current < 0 {
+		return from, to, "", false
+	}
+	from = entries[current]
+	blocked := RuntimeFallbackBlocked(from)
+	for i, e := range entries {
+		if i == current {
+			if blocked == "" {
+				break // only a better entry replaces a usable one
+			}
+			continue
+		}
+		if RuntimeFallbackBlocked(e) != "" {
+			continue
+		}
+		if blocked != "" {
+			return from, e, blocked, true
+		}
+		if e.Healthy && now.Sub(e.HealthChangedAt.Time) >= runtimeFallbackStable {
+			return from, e, RuntimeMoveRecovered, true
+		}
+	}
+	return from, to, "", false
+}
+
+// RunRuntimeFallback moves every agent that has an ordered runtime list and
+// should run elsewhere. In a workspace without runtime_fallback_enabled it only
+// records the move it would make. It returns how many entries it read and how
+// many agents it moved.
+func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, moved int, err error) {
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
+	rows, err := s.Queries.ListRuntimeFallbackEntries(ctx, pgtype.UUID{})
+	if err != nil {
+		return 0, 0, fmt.Errorf("list runtime fallback entries: %w", err)
+	}
+	for start := 0; start < len(rows); {
+		end := start
+		for end < len(rows) && rows[end].AgentID == rows[start].AgentID {
+			end++
+		}
+		did, err := s.fallbackAgent(ctx, rows[start:end], now)
+		switch {
+		case errors.Is(err, errFallbackBusy), errors.Is(err, errFallbackStale):
+			slog.Debug("runtime fallback: move postponed", "agent_id", util.UUIDToString(rows[start].AgentID), "reason", err)
+		case err != nil:
+			slog.Warn("runtime fallback: agent failed", "agent_id", util.UUIDToString(rows[start].AgentID), "error", err)
+		case did:
+			moved++
+		}
+		start = end
+	}
+	return len(rows), moved, nil
+}
+
+func (s *TaskService) fallbackAgent(ctx context.Context, entries []fallbackEntry, now time.Time) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, runtimeFallbackAgentTimeout)
+	defer cancel()
+	for i := range entries {
+		e := &entries[i]
+		if healthy := RuntimeFallbackBlocked(*e) == ""; healthy != e.Healthy {
+			e.Healthy, e.HealthChangedAt = healthy, pgtype.Timestamptz{Time: now, Valid: true}
+			if err := s.Queries.SetRuntimeFallbackHealth(ctx, db.SetRuntimeFallbackHealthParams{
+				AgentID: e.AgentID, RuntimeID: e.RuntimeID, Healthy: healthy, ChangedAt: e.HealthChangedAt,
+			}); err != nil {
+				return false, fmt.Errorf("record health: %w", err)
+			}
+		}
+	}
+	from, to, reason, ok := planRuntimeFallback(entries, now)
+	if !ok {
+		return false, nil
+	}
+	move := db.InsertRuntimeMoveParams{
+		AgentID: from.AgentID, WorkspaceID: from.WorkspaceID, CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		FromRuntimeID: from.RuntimeID, ToRuntimeID: to.RuntimeID, Reason: reason, Applied: from.Enabled,
+	}
+	if held, err := runtimeFallbackHeld(ctx, s.Queries, from.AgentID); err != nil || held {
+		return false, err
+	}
+	if from.Enabled {
+		return true, s.applyRuntimeFallback(ctx, to, move)
+	}
+	last, err := s.Queries.GetLastRuntimeMove(ctx, db.GetLastRuntimeMoveParams{AgentID: from.AgentID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("get last move: %w", err)
+	}
+	// One record per outage, not one per sweep.
+	if err == nil && !last.Applied && last.ToRuntimeID == to.RuntimeID && last.Reason == reason &&
+		!last.CreatedAt.Time.Before(from.HealthChangedAt.Time) && !last.CreatedAt.Time.Before(to.HealthChangedAt.Time) {
+		return false, nil
+	}
+	slog.Info("runtime fallback: would move agent (log only)", runtimeMoveAttrs(move)...)
+	return false, s.Queries.InsertRuntimeMove(ctx, move)
+}
+
+// runtimeFallbackHeld reports whether a person changed the runtime by hand
+// since the order was last saved. That choice stands until they save again.
+func runtimeFallbackHeld(ctx context.Context, q *db.Queries, agentID pgtype.UUID) (bool, error) {
+	last, err := q.GetLastRuntimeMove(ctx, db.GetLastRuntimeMoveParams{AgentID: agentID, AppliedOnly: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil && last.Reason == RuntimeMoveManual, err
+}
+
+// applyRuntimeFallback makes one planned move, rechecking under the locks
+// everything the plan assumed.
+func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry, move db.InsertRuntimeMoveParams) error {
+	var updated db.Agent
+	var requeued []db.AgentTaskQueue
+	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		change, err := PrepareRuntimeSwitch(ctx, qtx, move.WorkspaceID, move.AgentID, move.ToRuntimeID, func(rt db.AgentRuntime) error {
+			if rt.Status != "online" || rt.PausedAt.Valid || !fallbackAccessAllowed(to, rt) {
+				return errFallbackStale
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !change.Moved || change.Agent.RuntimeID != move.FromRuntimeID || change.Agent.OwnerID != to.AgentOwnerID {
+			return errFallbackStale
+		}
+		if held, err := runtimeFallbackHeld(ctx, qtx, move.AgentID); err != nil || held {
+			return errors.Join(errFallbackStale, err)
+		}
+		unstarted, err := qtx.ListUnstartedDispatchedTasks(ctx, move.AgentID)
+		if IsLockNotAvailable(err) {
+			return errFallbackBusy
+		}
+		if err != nil {
+			return fmt.Errorf("list dispatched tasks: %w", err)
+		}
+		for _, task := range unstarted {
+			if task.Leased {
+				return errFallbackBusy
+			}
+		}
+		if err := qtx.SaveAgentSettingsToFallbackEntry(ctx, move.AgentID); err != nil {
+			return fmt.Errorf("save settings of the entry left: %w", err)
+		}
+		updated, err = qtx.ApplyFallbackEntryToAgent(ctx, db.ApplyFallbackEntryToAgentParams{AgentID: move.AgentID, RuntimeID: move.ToRuntimeID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errFallbackStale
+		}
+		if err != nil {
+			return fmt.Errorf("bind agent: %w", err)
+		}
+		// The daemon that took these stopped renewing its lease before it
+		// started them. A late start is refused, because the claim no longer
+		// matches, so they can run on the new runtime.
+		for _, task := range unstarted {
+			row, err := qtx.RequeueAgentTaskAfterClaimFailure(ctx, db.RequeueAgentTaskAfterClaimFailureParams{
+				TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue // started, cancelled or redelivered meanwhile
+			}
+			if err != nil {
+				return fmt.Errorf("requeue undelivered task: %w", err)
+			}
+			requeued = append(requeued, row)
+		}
+		return qtx.InsertRuntimeMove(ctx, move)
+	})
+	if err != nil {
+		return err
+	}
+	slog.Info("runtime fallback: moved agent", append(runtimeMoveAttrs(move), "requeued", len(requeued))...)
+	for _, task := range requeued {
+		s.forgetTaskReclaim(task)
+		s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
+	}
+	s.publishAgentStatus(updated)
+	s.NotifyRuntimeMayHaveWork(move.ToRuntimeID)
+	return nil
+}
+
+func runtimeMoveAttrs(m db.InsertRuntimeMoveParams) []any {
+	return []any{
+		"agent_id", util.UUIDToString(m.AgentID), "from_runtime_id", util.UUIDToString(m.FromRuntimeID),
+		"to_runtime_id", util.UUIDToString(m.ToRuntimeID), "reason", m.Reason,
+	}
+}

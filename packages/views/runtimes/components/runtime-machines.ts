@@ -26,6 +26,8 @@ export interface RuntimeMachine {
   section: RuntimeMachineSection;
   isCurrent: boolean;
   health: RuntimeHealth;
+  /** Every runtime on the machine is paused, so it takes no new work. */
+  paused: boolean;
   runtimes: AgentRuntime[];
   onlineCount: number;
   issueCount: number;
@@ -145,6 +147,7 @@ function placeholderLocalMachine(
     section: "local",
     isCurrent: true,
     health: "offline",
+    paused: false,
     runtimes: [],
     onlineCount: 0,
     issueCount: 0,
@@ -273,6 +276,7 @@ function finalizeRuntimeMachine(
     section: isCurrent ? "local" : draft.mode === "cloud" ? "cloud" : "remote",
     isCurrent,
     health,
+    paused: runtimes.length > 0 && runtimes.every((runtime) => runtime.paused_at),
     runtimes,
     onlineCount,
     issueCount,
