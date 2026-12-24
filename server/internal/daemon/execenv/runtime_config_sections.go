@@ -1580,6 +1580,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		writeWorkflowIssue(&b, ctx)
 		if askQuestionsInBrief(ctx) {
 			writeAskingForDecision(&b)
+			writeDecideYourself(&b)
 		}
 		if replyActionsInBrief(ctx) {
 			writeReplyActionsGuidance(&b)
