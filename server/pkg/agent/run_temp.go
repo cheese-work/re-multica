@@ -26,6 +26,13 @@ var runTempProcessStart = time.Now()
 // runTempCredentials matches folders whose files hold credentials in the clear.
 // They go as soon as their daemon does: a sweep only runs at daemon start or on
 // request, so one that waited 24 hours could stay for weeks.
+//
+// A dead daemon does not prove that its agents are gone. On Linux and macOS they
+// run in their own process groups and outlive a SIGKILL until the next start of
+// the same daemon stops them. A sweep before that, by another daemon or by
+// `multica daemon gc`, can take the files of such an agent. That is accepted: the
+// daemon that would receive its result is gone. Waiting would not protect it
+// either, because the files are written once, before the agent starts.
 var runTempCredentials = regexp.MustCompile(`^multica-(?:mcp|pi-mcp|zcode-providers|agy-mcp)-p\d+-`)
 
 // runTempName matches exactly the names RunTempPattern produces, plus the
@@ -66,9 +73,9 @@ type RunTempSweep struct {
 
 // SweepRunTemp removes what killed daemons left in the system temp dir. An
 // entry goes only if a daemon of this user made it, that daemon is gone, and
-// nothing in it changed for runTempMinAge, or any time for credentials. Age alone is not enough: other
-// daemons, such as a draining predecessor, can still have runs. legacyKept
-// counts entries kept for want of a PID.
+// nothing in it changed for runTempMinAge; credentials do not wait. Age alone is
+// not enough: other daemons, such as a draining predecessor, can still have runs.
+// legacyKept counts entries kept for want of a PID.
 func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept int) {
 	base := os.TempDir()
 	entries, _ := os.ReadDir(base)
