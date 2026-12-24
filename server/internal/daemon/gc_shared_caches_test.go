@@ -165,19 +165,46 @@ func TestSharedCacheLocations(t *testing.T) {
 	}
 }
 
-func TestSharedCachePathsHideHome(t *testing.T) {
+func TestSharedCachePathsHideFoldersOutsideHome(t *testing.T) {
 	const home = "/home/someone"
 	for path, want := range map[string]string{
-		home:                              "~",
-		home + "/.npm":                    "~/.npm",
-		home + "2/.npm":                   home + "2/.npm",
-		"/var/home/someone/.npm":          "/var/home/<user>/.npm",
-		"/mnt/data/someone/go-build":      "/mnt/data/<user>/go-build",
-		"/mnt/data/someone-else/go-build": "/mnt/data/someone-else/go-build",
+		home:                   "~",
+		home + "/.npm":         "~/.npm",
+		home + "2/.npm":        "custom location",
+		"/var/home/someone/go": "custom location",
+		"/srv/someone-cache":   "custom location",
 	} {
 		if got := displayCachePath(path, home); got != want {
 			t.Errorf("displayCachePath(%q) = %q, want %q", path, got, want)
 		}
+	}
+}
+
+// A folder name can hold a user or project name, so no part of it is shown.
+func TestSharedCacheOutsideHomeHasNoPathOrCommand(t *testing.T) {
+	home := isolateSharedCacheEnv(t)
+	outside := filepath.Join(t.TempDir(), "someone-cache")
+	t.Setenv("GOCACHE", outside)
+	writeCacheFile(t, filepath.Join(outside, "f"), 7, time.Now())
+
+	got := scanSharedCaches(context.Background(), "linux", home, os.Getenv)
+	if len(got) != 1 || got[0].Path != "custom location" || got[0].PruneCommand != "" || got[0].Bytes != 7 {
+		t.Fatalf("caches = %+v, want 7 bytes in a custom location without a command", got)
+	}
+}
+
+// Only npm has a _cacache folder that its command adds itself. Stripping it for
+// another tool would aim the command at the parent folder.
+func TestSharedCachePruneCommandKeepsCacacheOfOtherTools(t *testing.T) {
+	home := isolateSharedCacheEnv(t)
+	dir := filepath.Join(home, "build", "_cacache")
+	t.Setenv("GOMODCACHE", dir)
+	writeCacheFile(t, filepath.Join(dir, "f"), 1, time.Now())
+
+	got := scanSharedCaches(context.Background(), "linux", home, os.Getenv)
+	const want = "GOMODCACHE=~/build/_cacache go clean -modcache"
+	if len(got) != 1 || got[0].PruneCommand != want {
+		t.Fatalf("caches = %+v, want command %q", got, want)
 	}
 }
 

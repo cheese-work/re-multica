@@ -278,13 +278,17 @@ func TestPrintDaemonGCSharedCaches_PartialAndNoPruneCommand(t *testing.T) {
 	var out bytes.Buffer
 	err := renderDaemonGCReport(&out, daemon.ManualGCReport{DryRun: true, SharedCaches: []daemon.SharedCache{
 		{Name: "Gradle", Path: "~/.gradle/caches", Bytes: 1024, Partial: true, LastWrite: time.Now()},
+		{Name: "uv", Path: "custom location", Bytes: 2048},
 	}}, "table")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"at least 1.0 KiB", "on or after ", "none (Gradle cleans up itself)"} {
+	for _, want := range []string{"at least 1.0 KiB", "on or after ", "none (Gradle cleans up itself)", "custom location"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
+	}
+	if strings.Contains(out.String(), "uv cleans up itself") {
+		t.Errorf("a custom location has no command, but uv does not clean up itself:\n%s", out.String())
 	}
 }

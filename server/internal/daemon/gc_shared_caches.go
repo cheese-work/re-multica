@@ -16,6 +16,9 @@ import (
 // in parallel, so a huge cache does not use up the time of the others.
 const sharedCacheScanTimeout = 10 * time.Second
 
+// CustomCacheLocation replaces the path of a cache outside the home folder.
+const CustomCacheLocation = "custom location"
+
 // SharedCache describes a tool cache that runs fill and that the daemon never
 // cleans. It is reported by a dry run so the owner can prune it.
 type SharedCache struct {
@@ -26,7 +29,8 @@ type SharedCache struct {
 	// LastWrite is the newest file write: access times are unreliable.
 	LastWrite time.Time `json:"last_write,omitzero"`
 	// PruneCommand names the folder in Path, because the owner's shell can have
-	// other settings than the daemon. It is for a POSIX shell.
+	// other settings than the daemon. It is for a POSIX shell, and empty for a
+	// CustomCacheLocation.
 	PruneCommand string `json:"prune_command,omitempty"`
 }
 
@@ -106,8 +110,15 @@ func scanSharedCaches(ctx context.Context, goos, home string, getenv func(string
 			continue
 		}
 		cache.Path = displayCachePath(cache.Path, home)
-		folder := shellPath(strings.TrimSuffix(cache.Path, "/_cacache"))
-		cache.PruneCommand = strings.Replace(cache.PruneCommand, "%s", folder, 1)
+		if cache.Path == CustomCacheLocation {
+			cache.PruneCommand = ""
+		} else {
+			folder := cache.Path
+			if cache.Name == "npm" { // npm adds _cacache itself
+				folder = strings.TrimSuffix(folder, "/_cacache")
+			}
+			cache.PruneCommand = strings.Replace(cache.PruneCommand, "%s", shellPath(folder), 1)
+		}
 		found = append(found, cache)
 		roots = append(roots, root)
 	}
@@ -146,8 +157,7 @@ func measureSharedCache(ctx context.Context, root string, cache *SharedCache) {
 }
 
 // shellPath quotes a display path for a POSIX shell, which expands only an
-// unquoted "~/". A hidden "<user>" is quoted too: it then names no folder until
-// the owner fills it in.
+// unquoted "~/".
 func shellPath(path string) string {
 	rest, inHome := strings.CutPrefix(path, "~/")
 	if strings.ContainsFunc(rest, func(r rune) bool {
@@ -161,18 +171,12 @@ func shellPath(path string) string {
 	return rest
 }
 
-// displayCachePath writes the home folder as "~" and hides the user name in
-// paths outside it, so a report can be shared.
+// displayCachePath writes the home folder as "~". A path outside it is not
+// shown at all, because any part of it can name a user or a project.
 func displayCachePath(path, home string) string {
-	if isPathWithin(home, path) {
-		rel, _ := filepath.Rel(home, path)
-		return filepath.ToSlash(filepath.Join("~", rel))
+	if !isPathWithin(home, path) {
+		return CustomCacheLocation
 	}
-	parts := strings.Split(filepath.ToSlash(path), "/")
-	for i, part := range parts {
-		if part == filepath.Base(home) {
-			parts[i] = "<user>"
-		}
-	}
-	return strings.Join(parts, "/")
+	rel, _ := filepath.Rel(home, path)
+	return filepath.ToSlash(filepath.Join("~", rel))
 }

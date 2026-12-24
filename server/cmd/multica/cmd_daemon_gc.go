@@ -199,6 +199,9 @@ func printSharedCacheTable(w io.Writer, caches []daemon.SharedCache) {
 			}
 		}
 		prune := cmp.Or(cache.PruneCommand, "none ("+cache.Name+" cleans up itself)")
+		if cache.Path == daemon.CustomCacheLocation {
+			prune = "-"
+		}
 		rows = append(rows, []string{cache.Name, cache.Path, size, lastWrite, prune})
 	}
 	fmt.Fprintln(w, "\nShared tool caches (report only, never deleted by this command):")

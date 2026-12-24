@@ -7,19 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
 
-const (
-	runTempMinAge = 24 * time.Hour // unchanged for this long before a sweep
-	// Daemon start used to remove ZCode and Antigravity folders at once. Those
-	// made then have no PID, so their daemon may still be draining.
-	runTempOldCredentialTTL = 7 * 24 * time.Hour
-)
+const runTempMinAge = 24 * time.Hour // unchanged for this long before a sweep
 
 var runTempProcessStart = time.Now()
 
@@ -40,9 +33,25 @@ var runTempCredentials = regexp.MustCompile(`^multica-(?:mcp|pi-mcp|zcode-provid
 // a looser match could take another program's files.
 var runTempName = regexp.MustCompile(`^multica-(?:` +
 	`(?:mcp|pi-mcp|omp-skills|copilot-usage|probe|zcode-providers|agy-mcp|lark-ca|daemon-lark-ca|(?:claude|codex)-w(?:arm)?|` +
-	`[a-z]+-discovery(?:-state)?|repair-check|repair-index)-(?:p(\d+)-)?\d+` +
+	`(?:codebuddy|copilot|devin|dim|grok|hermes|kimi|kiro|mcode|qoder|reasonix|traecli|zcode)-discovery|` +
+	`reasonix-discovery-state|repair-check|repair-index)-(?:p(\d+)-)?\d+` +
 	`|agy-log-(?:p(\d+)-)?\d+\.log` +
 	`|droid-system-(?:p(\d+)-)?\d+\.md)$`)
+
+// runTempMatch returns the runTempName submatches of an entry the sweep may
+// take, or nil.
+func runTempMatch(name string, mode fs.FileMode) []string {
+	want := fs.ModeDir
+	if ext := filepath.Ext(name); ext == ".log" || ext == ".md" {
+		want = 0 // a regular file
+	}
+	// The exact type: a symlink is neither, and neither is a Windows junction,
+	// which is a folder that is also irregular.
+	if mode.Type() != want {
+		return nil
+	}
+	return runTempName.FindStringSubmatch(name)
+}
 
 // RunTempPattern returns the os.MkdirTemp or os.CreateTemp pattern for an entry
 // this process removes itself. Its PID lets SweepRunTemp tell a leftover from an
@@ -66,13 +75,13 @@ type RunTempSweep struct {
 	// its PID is then from an earlier one: a daemon that replaced itself in
 	// place, or one in a restarted container, keeps the PID.
 	Startup bool
-	// LegacyTTL is the age at which entries without a PID go. 0 keeps them,
-	// except for runTempOldCredentialTTL.
+	// LegacyTTL is the age at which entries without a PID go. 0 keeps them.
 	LegacyTTL time.Duration
 }
 
 // SweepRunTemp removes what killed daemons left in the system temp dir. An
-// entry goes only if a daemon of this user made it, that daemon is gone, and
+// entry goes only if a daemon of this user made it (on Windows nothing shows
+// that, so nothing goes), that daemon is gone, and
 // nothing in it changed for runTempMinAge; credentials do not wait. Age alone is
 // not enough: other daemons, such as a draining predecessor, can still have runs.
 // legacyKept counts entries kept for want of a PID.
@@ -80,9 +89,8 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 	base := os.TempDir()
 	entries, _ := os.ReadDir(base)
 	for _, entry := range entries {
-		match := runTempName.FindStringSubmatch(entry.Name())
-		// Type does not follow links, so a planted symlink is neither.
-		if match == nil || (!entry.IsDir() && !entry.Type().IsRegular()) {
+		match := runTempMatch(entry.Name(), entry.Type())
+		if match == nil {
 			continue
 		}
 		info, err := entry.Info()
@@ -91,7 +99,7 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 		}
 		path, owner := filepath.Join(base, entry.Name()), match[1]+match[2]+match[3]
 		size, newest, err := measureRunTemp(path)
-		age, minAge, legacyTTL := time.Since(newest), runTempMinAge, opts.LegacyTTL
+		age, minAge := time.Since(newest), runTempMinAge
 		if runTempCredentials.MatchString(entry.Name()) {
 			minAge = 0
 			if owner == strconv.Itoa(os.Getpid()) {
@@ -101,10 +109,7 @@ func SweepRunTemp(opts RunTempSweep) (leftovers []RunTempLeftover, legacyKept in
 		if err != nil || age <= minAge || (owner != "" && runTempOwnerAlive(owner, opts.Startup)) {
 			continue
 		}
-		if legacyTTL <= 0 && (strings.HasPrefix(entry.Name(), zcodeProvidersTempPrefix) || strings.HasPrefix(entry.Name(), antigravityMcpDirPrefix)) {
-			legacyTTL = runTempOldCredentialTTL
-		}
-		if owner == "" && (legacyTTL <= 0 || age <= legacyTTL) {
+		if owner == "" && (opts.LegacyTTL <= 0 || age <= opts.LegacyTTL) {
 			legacyKept++
 			continue
 		}
@@ -127,8 +132,7 @@ func runTempOwnerAlive(owner string, startup bool) bool {
 		return !startup
 	}
 	process, err := os.FindProcess(pid)
-	if runtime.GOOS == "windows" || err != nil {
-		// Windows opens the process to find it and does not support signal 0.
+	if err != nil {
 		return err == nil || errors.Is(err, fs.ErrPermission)
 	}
 	err = process.Signal(syscall.Signal(0))

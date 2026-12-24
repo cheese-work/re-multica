@@ -355,7 +355,7 @@ Le daemon nettoie régulièrement les répertoires des exécutions, les caches d
 | `MULTICA_GC_CLAUDE_SESSION_TTL` | `14d` | Durée d'inutilisation avant suppression des transcriptions orphelines de projet Claude Code sous `~/.claude/projects/` (ou `$CLAUDE_CONFIG_DIR/projects/`) dont le répertoire de tâche Multica n'existe plus ; `0` les conserve |
 | `MULTICA_GC_HERMES_SESSION_TTL` | `14d` | Durée d'inutilisation avant suppression des historiques de session Hermes ; `0` les conserve |
 | `MULTICA_GC_HERMES_MEMORY_TTL` | `90d` | Durée d'inutilisation avant suppression de la mémoire Hermes ; `0` la conserve |
-| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Uniquement pour les répertoires temporaires laissés par d'anciens daemons, sans verrou d'exécution : durée sans modification avant suppression. `0` les conserve. Les répertoires temporaires avec verrou sont supprimés à la fin de l'exécution et ne sont pas concernés. Couvre aussi les autres fichiers temporaires `multica-*` des anciens daemons, après au moins 24 heures. Les répertoires d'identifiants ZCode et Antigravity sont supprimés après 7 jours même avec `0` |
+| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | Uniquement pour les répertoires temporaires laissés par d'anciens daemons, sans verrou d'exécution : durée sans modification avant suppression. `0` les conserve. Les répertoires temporaires avec verrou sont supprimés à la fin de l'exécution et ne sont pas concernés. Couvre aussi les autres fichiers temporaires `multica-*` des anciens daemons, après au moins 24 heures. Sous Windows, aucun de ces autres fichiers n'est supprimé |
 
 ### Journaux du daemon [#daemon-logs]
 
