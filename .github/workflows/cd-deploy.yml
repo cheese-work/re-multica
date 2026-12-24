@@ -28,6 +28,7 @@ on:
 permissions:
   actions: read
   contents: read
+  packages: read
   pull-requests: read
 
 concurrency:
@@ -119,4 +120,11 @@ jobs:
           WEB_REF: ${{ steps.admit.outputs.web }}
           DRY_RUN: ${{ inputs.dry_run }}
           ADOPT: ${{ inputs.adopt }}
-        run: node scripts/cd-deploy.mjs cutover
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth.json
+        # The images are private. The login uses the job's own token and stays in the job's temp directory.
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
+          printf '%s' "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          node scripts/cd-deploy.mjs cutover
