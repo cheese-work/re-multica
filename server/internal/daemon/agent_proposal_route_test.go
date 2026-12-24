@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -26,12 +27,16 @@ func TestRunTaskProposalToolFollowsTheBoundTurnOnTheSessionProxy(t *testing.T) {
 	redirectTestHome(t, t.TempDir())
 
 	var mu sync.Mutex
-	var submissions []string
+	var submissions, spoolDirs []string
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	proxy := newDaemonSessionMCPProxy(true, logger)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/config-proposals") {
 			mu.Lock()
 			submissions = append(submissions, r.Header.Get("Authorization")+" "+r.Header.Get("X-Task-ID"))
+			dir, _ := proxy.toolOutputDirs.Load(r.Header.Get("X-Task-ID"))
+			spoolDirs = append(spoolDirs, fmt.Sprint(dir))
 			mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"p1","status":"pending"}`))
@@ -62,14 +67,12 @@ while IFS= read -r line; do
 done
 `))
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	pool := agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
 	defer pool.Close()
 	workspacesRoot := t.TempDir()
 	if resolved, err := filepath.EvalSymlinks(workspacesRoot); err == nil {
 		workspacesRoot = resolved
 	}
-	proxy := newDaemonSessionMCPProxy(true, logger)
 	pool.SetOnEvict(func(provider, sessionID string) {
 		proxy.DetachSession(provider, sessionID)
 	})
@@ -133,4 +136,13 @@ done
 	if strings.Join(submissions, "|") != strings.Join(want, "|") {
 		t.Fatalf("submissions = %v; want each turn's own identity %v (calls: %v)", submissions, want, read("calls.log"))
 	}
+	// While a turn runs, the proxy spools into that task's own directory, and
+	// forgets it when the turn ends.
+	if len(spoolDirs) != 2 || spoolDirs[0] == spoolDirs[1] || !strings.HasSuffix(spoolDirs[0], "tool-output") {
+		t.Fatalf("spool directories = %v", spoolDirs)
+	}
+	proxy.toolOutputDirs.Range(func(task, dir any) bool {
+		t.Errorf("finished task %v kept %v", task, dir)
+		return true
+	})
 }

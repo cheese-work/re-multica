@@ -91,12 +91,16 @@ WITH candidates AS (
         w.condition,
         (w.source_task_id IS NOT NULL)::bool AS created_by_agent,
         w.created_at,
+        i.title::text AS issue_title,
+        (ws.issue_prefix || '-' || i.number)::text AS issue_identifier,
+        i.status::text AS issue_status,
         (CASE
             WHEN w.expires_at IS NOT NULL THEN w.expires_at
             WHEN w.kind = 'at' AND w.next_fire_at IS NOT NULL THEN w.next_fire_at
             ELSE NULL
         END)::timestamptz AS candidate_until
     FROM issue_wakeup w
+    JOIN workspace ws ON ws.id = w.workspace_id
     JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
     JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
     LEFT JOIN agent actor_agent ON w.filter_actor_type = 'agent' AND actor_agent.id = w.filter_actor_id AND actor_agent.workspace_id = w.workspace_id AND actor_agent.id = ANY(@agent_ids::uuid[])
@@ -132,7 +136,8 @@ SELECT
     filter_actor_type, filter_actor_id, filter_actor_name, filter_task_id, filter_agent_name,
     interval_seconds, cron_expression, timezone, next_fire_at, expires_at, condition,
     created_by_agent, created_at,
-    (CASE WHEN has_unbounded_wait THEN NULL ELSE max_waiting_until END)::timestamptz AS waiting_until
+    (CASE WHEN has_unbounded_wait THEN NULL ELSE max_waiting_until END)::timestamptz AS waiting_until,
+    issue_title, issue_identifier, issue_status
 FROM ranked
 WHERE rank = 1;
 
@@ -147,8 +152,12 @@ SELECT
     w.issue_id, w.id, w.system_rule::text AS system_rule, w.agent_id, w.kind, w.mode, w.event_types, w.timezone,
     (CASE WHEN w.system_rule = 'child_done' THEN COALESCE(w.condition, jsonb_build_object('type', 'children_done'))
           ELSE jsonb_build_object('type', 'blockers_done') END)::jsonb AS condition,
-    w.created_at
+    w.created_at,
+    i.title::text AS issue_title,
+    (ws.issue_prefix || '-' || i.number)::text AS issue_identifier,
+    i.status::text AS issue_status
 FROM issue_wakeup w
+JOIN workspace ws ON ws.id = w.workspace_id
 JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
 WHERE w.workspace_id = @workspace_id
   AND w.enabled
@@ -175,8 +184,7 @@ WHERE child.workspace_id = @workspace_id
 
 -- name: ListIssuesWithActiveWork :many
 -- Which of these issues have an active task (queued / dispatched / deferred
--- count only with an online or no runtime) or an active continuation wakeup:
--- conditions 1 and 2 of IssueHasActiveWork, without its system rules.
+-- count only with an online or no runtime) or an active continuation wakeup.
 -- The runtime check is an EXISTS because joining agent_runtime makes the
 -- statement about ten times slower to plan (MUL-11906).
 SELECT t.issue_id
@@ -284,6 +292,7 @@ SELECT w.* FROM due JOIN issue_wakeup w ON w.id=due.id ORDER BY due.updated_at,d
 --  user_waiting: a queued run of the rule's agent, run as its creator, will
 --                take them along (hasWaitingRun). Platform rules wait for the
 --                issue's current target instead; the caller resolves that.
+--  admission_held: run admission declined the one-time wait and kept it.
 -- Oldest groups first, one page at a time: the caller pages with the last
 -- group's (oldest, wakeup_id, reserved) until a short page, so no group is
 -- left unread however many there are.
@@ -294,13 +303,14 @@ WITH groups AS (
   EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.context->>'wakeup_id'=w.id::text AND t.status='dispatched')::bool AS own_claimed,
   (w.system_rule IS NULL AND EXISTS (SELECT 1 FROM agent_task_queue t WHERE t.issue_id=w.issue_id AND t.status='queued'
     AND t.agent_id=w.agent_id AND t.originator_user_id=w.created_by))::bool AS user_waiting,
+  COALESCE(w.last_error LIKE 'Run not admitted: %', false)::bool AS admission_held,
   min(r.created_at)::timestamptz AS oldest, count(*)::int AS inputs
  FROM issue_wakeup_receipt r JOIN issue_wakeup w ON w.id=r.wakeup_id
  WHERE r.processed_at IS NULL
   AND (sqlc.narg('workspace_ids')::uuid[] IS NULL OR w.workspace_id = ANY(sqlc.narg('workspace_ids')::uuid[]))
- GROUP BY 1,2,3,4,5,6
+ GROUP BY 1,2,3,4,5,6,7
 )
-SELECT g.wakeup_id, g.issue_id, g.system_rule, g.reserved, g.own_claimed, g.user_waiting, g.oldest, g.inputs FROM groups g
+SELECT g.wakeup_id, g.issue_id, g.system_rule, g.reserved, g.own_claimed, g.user_waiting, g.admission_held, g.oldest, g.inputs FROM groups g
 WHERE sqlc.narg('after_oldest')::timestamptz IS NULL
    OR (g.oldest, g.wakeup_id, g.reserved) > (sqlc.narg('after_oldest')::timestamptz, @after_wakeup_id::uuid, @after_reserved::bool)
 ORDER BY g.oldest, g.wakeup_id, g.reserved LIMIT @page_size;
