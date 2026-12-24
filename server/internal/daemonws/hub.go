@@ -70,6 +70,7 @@ type PersonalAccessToken struct {
 type RuntimeLease struct {
 	// MachineKey is derived from the authorized row at connect, never from a frame.
 	MachineKey string
+	DaemonID   string // the authorized row's daemon_id at connect
 	mu         sync.Mutex
 
 	workspaceID     string

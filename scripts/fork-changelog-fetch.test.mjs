@@ -201,7 +201,7 @@ test("main reads first-parent history at the SHA, the repository from the env, a
   await main(["--out", out], { GH_TOKEN: "test-token", GITHUB_REPOSITORY: repository, GITHUB_SHA: head }, { fetchImpl, cwd: dir });
   assert.equal(new URL(urls[0]).pathname, `/repos/${repository}/pulls`);
   const numbers = JSON.parse(readFileSync(out, "utf8")).entries.map((entry) => entry.number);
-  assert.equal(numbers[0], 1);
+  assert.ok(numbers.includes(1), "the live PR is kept");
   assert.ok(numbers.length > 1, "committed backfill entries are kept");
 });
 

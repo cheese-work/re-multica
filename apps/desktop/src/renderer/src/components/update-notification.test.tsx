@@ -72,7 +72,10 @@ vi.mock("@multica/core/permissions", () => ({
 }));
 
 vi.mock("@multica/views/navigation", () => ({
-  useNavigation: () => ({ pathname: mocks.pathname }),
+  useNavigation: () => ({
+    pathname: mocks.pathname,
+    getShareableUrl: (path: string) => `https://instance.example${path}`,
+  }),
 }));
 
 vi.mock("@multica/views/common/quiet-moment", async (importOriginal) => {
@@ -248,7 +251,7 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
 
     fireEvent.click(changelogButton);
     expect(mocks.openExternal).toHaveBeenCalledWith(
-      "https://multica.ai/changelog#release-0-18-2",
+      "https://instance.example/changelog#release-0-18-2",
     );
 
     // Deferring closes Stage 1; corner + updatePending release after exit completes.

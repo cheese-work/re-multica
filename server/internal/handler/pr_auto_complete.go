@@ -22,6 +22,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -308,6 +309,9 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 			slog.Warn("pr auto-complete: resolve workflow handoff failed", "err", err, "issue_id", uuidToString(issueID))
 			return
 		}
+	} else if err = transitiongate.Check(ctx, h.Queries, issue.WorkspaceID, issue.ID, issue.Status, d.Target, ""); err != nil {
+		slog.Warn("pr auto-complete: transition refused", "err", err, "issue_id", uuidToString(issueID))
+		return
 	}
 
 	// A request that led here carries its actor; a webhook has none.

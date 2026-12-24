@@ -25,6 +25,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
@@ -574,6 +575,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
 			if err := validateAgentGitIdentityModeSetting(incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err := transitiongate.ValidateSetting(incoming[transitiongate.SettingKey]); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
