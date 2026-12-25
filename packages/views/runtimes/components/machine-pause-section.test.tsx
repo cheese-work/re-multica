@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
-import { agentListOptions, workspaceListOptions } from "@multica/core/workspace/queries";
+import { agentListOptions, memberListOptions, workspaceListOptions } from "@multica/core/workspace/queries";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { AgentRuntime } from "@multica/core/types";
 import enRuntimes from "../../locales/en/runtimes.json";
@@ -15,9 +15,17 @@ const updateRuntime = vi.hoisted(() => vi.fn());
 const getMachineShutdownState = vi.hoisted(() => vi.fn());
 const getMachineRuns = vi.hoisted(() => vi.fn());
 const drainMachine = vi.hoisted(() => vi.fn());
+const getAgentRuntimeOrder = vi.hoisted(() => vi.fn());
+const updateAgentRuntimeOrder = vi.hoisted(() => vi.fn());
 vi.mock("@multica/core/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/api")>()),
-  api: { updateRuntime, getMachineShutdownState, getMachineRuns, drainMachine },
+  api: {
+    updateRuntime, getMachineShutdownState, getMachineRuns, drainMachine, getAgentRuntimeOrder, updateAgentRuntimeOrder,
+  },
+}));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (select: (state: object) => unknown) => select({ user: { id: "u-1" } }),
 }));
 
 const text = enRuntimes.machine.pause;
@@ -45,9 +53,12 @@ function run(patch: object = {}) {
   };
 }
 
-function renderSection(runtimes: AgentRuntime[], editableRuntimeId: string | null = "rt-1") {
+function renderSection(runtimes: AgentRuntime[], editableRuntimeId: string | null = "rt-1", agentOwner = "u-1") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
-  client.setQueryData(agentListOptions("ws-1").queryKey, [{ id: "a-1", name: "Release writer" }] as never);
+  client.setQueryData(agentListOptions("ws-1").queryKey, [
+    { id: "a-1", name: "Release writer", runtime_id: "rt-1", owner_id: agentOwner, model: "model-x", custom_args: ["--flag"] },
+  ] as never);
+  client.setQueryData(memberListOptions("ws-1").queryKey, [{ user_id: "u-1", role: "member" }] as never);
   client.setQueryData(workspaceListOptions().queryKey, [{ id: "ws-1", slug: "acme", issue_prefix: "ORC" }] as never);
   client.setQueryData(runtimeListOptions("ws-1").queryKey, [
     ...runtimes, runtime("rt-9", { daemon_id: "d-9", custom_name: "maple-01" }),
@@ -71,6 +82,8 @@ describe("MachinePauseSection", () => {
     getMachineShutdownState.mockReset().mockResolvedValue({ running: 0, taking_work: true, elsewhere: false });
     getMachineRuns.mockReset().mockResolvedValue([]);
     drainMachine.mockReset().mockResolvedValue(undefined);
+    getAgentRuntimeOrder.mockReset().mockResolvedValue({ enabled: true, held: false, entries: [], last_move: null });
+    updateAgentRuntimeOrder.mockReset().mockResolvedValue({ enabled: true, held: false, entries: [], last_move: null });
   });
 
   it("states the effect of a drain and drains the machine in one click", async () => {
@@ -83,7 +96,7 @@ describe("MachinePauseSection", () => {
     const button = screen.getByRole("button", { name: drain.drain });
     expect(button).toHaveAccessibleDescription(drain.effect);
     fireEvent.click(button);
-    await waitFor(() => expect(drainMachine).toHaveBeenCalledWith("rt-1"));
+    await waitFor(() => expect(drainMachine).toHaveBeenCalledWith("rt-1", undefined));
     await waitFor(() => expect(getMachineRuns).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
@@ -115,6 +128,48 @@ describe("MachinePauseSection", () => {
     getMachineRuns.mockResolvedValue([run()]);
     renderSection([runtime("rt-1", paused)]);
     expect(await screen.findByRole("button", { name: drain.drain })).toBeEnabled();
+  });
+
+  const stuck = run({ backup_runtime_id: null, stays_reason: "no_backup" });
+  const move = drain.move.replace("{{name}}", "maple-01");
+
+  it("gives the agent a backup and moves only that run, in one click", async () => {
+    getMachineRuns.mockResolvedValue([stuck]);
+    renderSection([runtime("rt-1", paused)]);
+    const button = await screen.findByRole("button", { name: move });
+    expect(button).toHaveAccessibleDescription(drain.move_effect.replace("{{name}}", "maple-01"));
+    fireEvent.click(button);
+    await waitFor(() => expect(drainMachine).toHaveBeenCalledWith("rt-1", "t-1"));
+    expect(updateAgentRuntimeOrder).toHaveBeenCalledWith("a-1", [
+      expect.objectContaining({ runtime_id: "rt-1", model: "model-x", custom_args: ["--flag"], keep_settings: true }),
+      expect.objectContaining({ runtime_id: "rt-9", model: "model-x", custom_args: [] }),
+    ]);
+  });
+
+  it("moves nothing when the backup could not be saved", async () => {
+    updateAgentRuntimeOrder.mockRejectedValue(new Error("no"));
+    getMachineRuns.mockResolvedValue([stuck]);
+    renderSection([runtime("rt-1", paused)]);
+    fireEvent.click(await screen.findByRole("button", { name: move }));
+    await waitFor(() => expect(updateAgentRuntimeOrder).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: move })).toBeEnabled());
+    expect(drainMachine).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the machine takes work", {}, {}, "u-1"],
+    ["moves are off", paused, { enabled: false }, "u-1"],
+    ["moves are held", paused, { held: true }, "u-1"],
+    ["the only other machine is listed already", paused, { entries: [{ runtime_id: "rt-1" }, { runtime_id: "rt-9" }] }, "u-1"],
+    ["the viewer may not edit the agent", paused, {}, "u-2"],
+  ])("offers no move when %s", async (_name, pause, orderPatch, owner) => {
+    getAgentRuntimeOrder.mockResolvedValue({ enabled: true, held: false, entries: [], last_move: null, ...orderPatch });
+    getMachineRuns.mockResolvedValue([stuck]);
+    renderSection([runtime("rt-1", pause)], "rt-1", owner);
+    expect(await screen.findByText(drain.stays_no_backup)).toBeInTheDocument();
+    if (pause === paused && owner === "u-1") await waitFor(() => expect(getAgentRuntimeOrder).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("button", { name: move })).not.toBeInTheDocument();
   });
 
   it("says so and offers no drain when the runs are unreadable", async () => {

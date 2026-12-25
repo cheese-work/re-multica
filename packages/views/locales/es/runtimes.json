@@ -178,7 +178,10 @@
       "stays_cannot_steer": "No se le puede pedir que termine antes.",
       "stays_follow_up": "Su próxima ejecución en esta tarea ya está en espera.",
       "stays_no_access": "No puedes iniciar ejecuciones de este agente.",
-      "stays_project_folder": "Trabaja en una carpeta del proyecto en esta máquina."
+      "stays_project_folder": "Trabaja en una carpeta del proyecto en esta máquina.",
+      "move": "Pasarla a {{name}}",
+      "move_effect": "No hay ninguna máquina de respaldo lista. {{name}} pasa a ser un respaldo del agente y la ejecución continúa allí.",
+      "move_failed": "No se pudo mover la ejecución. Inténtalo de nuevo."
     },
     "shutdown": {
       "running_one": "{{count}} ejecución está en curso en esta máquina.",

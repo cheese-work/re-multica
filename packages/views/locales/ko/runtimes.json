@@ -179,7 +179,10 @@
       "stays_cannot_steer": "일찍 끝내도록 요청할 수 없습니다.",
       "stays_follow_up": "이 태스크의 다음 실행이 이미 기다리고 있습니다.",
       "stays_no_access": "이 에이전트의 실행을 시작할 권한이 없습니다.",
-      "stays_project_folder": "이 기기에 있는 프로젝트 폴더에서 작업하고 있습니다."
+      "stays_project_folder": "이 기기에 있는 프로젝트 폴더에서 작업하고 있습니다.",
+      "move": "{{name}}(으)로 옮기기",
+      "move_effect": "준비된 예비 기기가 없습니다. {{name}}이(가) 이 에이전트의 예비 기기가 되고 실행은 그곳에서 이어집니다.",
+      "move_failed": "실행을 옮기지 못했습니다. 다시 시도하세요."
     },
     "shutdown": {
       "running_other": "이 기기에서 실행 {{count}}개가 진행 중입니다.",

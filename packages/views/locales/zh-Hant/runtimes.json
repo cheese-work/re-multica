@@ -179,7 +179,10 @@
       "stays_cannot_steer": "無法請求它提前結束。",
       "stays_follow_up": "它在此任務上的下一個執行已在等待。",
       "stays_no_access": "你無權啟動此代理程式的執行。",
-      "stays_project_folder": "它在這台機器上的專案資料夾中工作。"
+      "stays_project_folder": "它在這台機器上的專案資料夾中工作。",
+      "move": "移到 {{name}}",
+      "move_effect": "沒有可用的備用機器。{{name}} 會成為該代理程式的備用機器，執行會在那裡繼續。",
+      "move_failed": "無法移動執行。請再試一次。"
     },
     "shutdown": {
       "running_other": "這臺機器上有 {{count}} 個執行正在進行。",
