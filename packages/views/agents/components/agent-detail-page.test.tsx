@@ -57,6 +57,8 @@ vi.mock("./agent-properties-panel", () => ({
     </div>
   ),
 }));
+vi.mock("./agent-health-notices", () => ({ AgentHealthNotices: () => null }));
+
 vi.mock("./tabs/activity-tab", () => ({
   AgentWorkSections: ({ onViewAll }: { onViewAll: () => void }) => (
     <button type="button" onClick={onViewAll}>

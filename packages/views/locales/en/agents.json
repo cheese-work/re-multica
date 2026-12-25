@@ -193,6 +193,13 @@
     "manage": "Manage",
     "instructions_empty": "No instructions yet."
   },
+  "health": {
+    "model_unknown_provider": "The runtime's model list has no provider {{provider}}, so runs with {{model}} are likely to fail.",
+    "model_unlisted": "{{model}} is not in the runtime's model list. Runs may fail.",
+    "model_unverified": "Could not check {{model}} against the runtime's model list.",
+    "check_again": "Check again",
+    "runs_failing": "The last {{runs}} runs failed: {{reason}}. First failure {{time}}."
+  },
   "panel": {
     "status": "Status",
     "runs_7d": "Runs (7d)",

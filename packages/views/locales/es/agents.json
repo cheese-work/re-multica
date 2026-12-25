@@ -1062,6 +1062,13 @@
     "manage": "Gestionar",
     "instructions_empty": "Aún no hay instrucciones."
   },
+  "health": {
+    "model_unknown_provider": "La lista de modelos del entorno de ejecución no tiene el proveedor {{provider}}, así que es probable que fallen las ejecuciones con {{model}}.",
+    "model_unlisted": "{{model}} no está en la lista de modelos del entorno de ejecución. Las ejecuciones pueden fallar.",
+    "model_unverified": "No se pudo comprobar {{model}} en la lista de modelos del entorno de ejecución.",
+    "check_again": "Comprobar de nuevo",
+    "runs_failing": "Las últimas {{runs}} ejecuciones fallaron: {{reason}}. Primer fallo: {{time}}."
+  },
   "panel": {
     "status": "Estado",
     "runs_7d": "Ejecuciones (7 d)",

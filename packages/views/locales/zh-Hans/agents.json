@@ -182,6 +182,13 @@
     "manage": "管理",
     "instructions_empty": "还没有指令。"
   },
+  "health": {
+    "model_unknown_provider": "运行时的模型列表中没有提供商 {{provider}}，使用 {{model}} 的运行很可能失败。",
+    "model_unlisted": "运行时的模型列表中没有 {{model}}。运行可能失败。",
+    "model_unverified": "无法根据运行时的模型列表检查 {{model}}。",
+    "check_again": "重新检查",
+    "runs_failing": "最近 {{runs}} 次运行均失败：{{reason}}。首次失败于{{time}}。"
+  },
   "panel": {
     "status": "状态",
     "runs_7d": "运行（7 天）",
