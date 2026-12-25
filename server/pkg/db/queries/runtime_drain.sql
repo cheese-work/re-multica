@@ -2,6 +2,7 @@
 -- Runs a machine holds now, plus those that ended there since it was paused.
 -- owner_id narrows it to one member's runtimes, as for a machine-wide pause.
 -- next is the run that takes over: a rerun of this one that was not cancelled.
+-- No LIMIT: the drain hands over only what this returns.
 WITH machine AS (
     SELECT m.id, m.paused_at FROM agent_runtime m
     WHERE m.workspace_id = @workspace_id AND m.daemon_id = @daemon_id::text
@@ -33,8 +34,7 @@ LEFT JOIN LATERAL (
     ORDER BY n.created_at DESC, n.id DESC
     LIMIT 1
 ) next ON true
-ORDER BY t.created_at, t.id
-LIMIT 200;
+ORDER BY t.created_at, t.id;
 
 
 -- name: RunStaysWithProjectFolder :one

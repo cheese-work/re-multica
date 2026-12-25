@@ -66,7 +66,6 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) next ON true
 ORDER BY t.created_at, t.id
-LIMIT 200
 `
 
 type ListMachineRunsParams struct {
@@ -90,6 +89,7 @@ type ListMachineRunsRow struct {
 // Runs a machine holds now, plus those that ended there since it was paused.
 // owner_id narrows it to one member's runtimes, as for a machine-wide pause.
 // next is the run that takes over: a rerun of this one that was not cancelled.
+// No LIMIT: the drain hands over only what this returns.
 func (q *Queries) ListMachineRuns(ctx context.Context, arg ListMachineRunsParams) ([]ListMachineRunsRow, error) {
 	rows, err := q.db.Query(ctx, listMachineRuns, arg.WorkspaceID, arg.DaemonID, arg.OwnerID)
 	if err != nil {

@@ -316,11 +316,17 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 }
 
 // BackupRuntime returns where an agent's work goes when the leaving runtimes
-// stop taking any: the runtime it already moved to, or the one the next sweep
-// picks. It is not valid when the work would stay.
+// stop taking any: the usable runtime it already moved to, or the one the next
+// sweep picks. It is not valid when the work would stay.
 func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving []pgtype.UUID) (pgtype.UUID, error) {
 	if !slices.Contains(leaving, agent.RuntimeID) {
-		return agent.RuntimeID, nil
+		rt, err := s.Queries.GetAgentRuntime(ctx, agent.RuntimeID)
+		if err != nil {
+			return pgtype.UUID{}, err
+		}
+		if rt.Status == "online" && !rt.PausedAt.Valid {
+			return agent.RuntimeID, nil
+		}
 	}
 	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, agent.ID)
 	if err != nil || len(entries) == 0 || !entries[0].Enabled {
