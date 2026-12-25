@@ -58,6 +58,11 @@ func probeCDP(ctx context.Context, port int) bool {
 	return devTools
 }
 
+// metroBrowser is how Metro, the React Native bundler, names itself. It serves
+// the DevTools version on the same port as the web build, so it is a dev server
+// to link, not a debugger.
+const metroBrowser = "Mobile JavaScript"
+
 // askDevTools asks port for its DevTools version, which browsers and runtime
 // inspectors both serve. answered is false when the port gave no HTTP answer.
 func askDevTools(ctx context.Context, port int) (devTools, answered bool) {
@@ -76,10 +81,11 @@ func askDevTools(ctx context.Context, port int) (devTools, answered bool) {
 		return false, true
 	}
 	var version struct {
+		Browser  string `json:"Browser"`
 		Protocol string `json:"Protocol-Version"`
 	}
 	err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&version)
-	return err == nil && version.Protocol != "", true
+	return err == nil && version.Protocol != "" && version.Browser != metroBrowser, true
 }
 
 // Focus brings the desktop app the environment names to the front.

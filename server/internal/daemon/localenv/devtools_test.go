@@ -3,6 +3,7 @@ package localenv
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -59,5 +60,26 @@ func TestProbeWebLinksNothingUntilDevToolsIsRuledOut(t *testing.T) {
 	ruledOut.Store(true)
 	if got := probeWeb(context.Background(), port); got != "http" {
 		t.Fatalf("probeWeb = %q, want http once the port says it is no debugger", got)
+	}
+}
+
+// Metro, which serves Expo's web build, answers the version request on the same
+// port as the site, and must stay a link.
+func TestDetectorLinksMetroDevServer(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/version" {
+			io.WriteString(w, `{"Browser":"Mobile JavaScript","Protocol-Version":"1.1"}`)
+		}
+	}))
+	defer s.Close()
+	port := s.Listener.Addr().(*net.TCPAddr).Port
+	listeners := []Listener{{PID: 10, Port: port, Command: "node", Cwd: "/ws/task-a/workdir"}}
+	d := fakeDetector(&listeners, nil, nil)
+	d.webScheme = probeWeb
+
+	d.Detect(context.Background(), resolveTaskA, notOwned)
+	envs, err := d.Detect(context.Background(), resolveTaskA, notOwned)
+	if err != nil || len(envs) != 1 || envs[0].URL != fmt.Sprintf("http://localhost:%d", port) || !d.OwnedPorts()[Owned{envs[0].Key, port}] {
+		t.Fatalf("detected = %+v, %v; want Metro linked", envs, err)
 	}
 }
