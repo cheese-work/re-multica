@@ -324,14 +324,17 @@
           "visibility_workspace": "워크스페이스",
           "visibility_private": "비공개"
         }
-      }
+      },
+      "backup_loss": "{{names}}에서 이 머신 백업이 사라집니다.",
+      "backup_loss_unseen": "관리할 수 없는 에이전트도 백업을 잃을 수 있습니다."
     },
     "toast_deleted": "런타임을 삭제했습니다",
     "toast_delete_failed": "런타임을 삭제하지 못했습니다",
     "running_chip_other": "· 실행 중 {{count}}개",
     "queued_chip_other": "· 대기 중 {{count}}개",
     "registration_error_title": "사용자 지정 런타임 등록에 실패했습니다",
-    "registration_error_hint": "명령이 설치되어 있고 이 기기의 데몬이 사용하는 PATH에 있는지 확인한 뒤 데몬을 다시 시작하세요. 명령 자체가 잘못된 경우 워크스페이스 관리자가 사용자 지정 런타임에서 수정할 수 있습니다."
+    "registration_error_hint": "명령이 설치되어 있고 이 기기의 데몬이 사용하는 PATH에 있는지 확인한 뒤 데몬을 다시 시작하세요. 명령 자체가 잘못된 경우 워크스페이스 관리자가 사용자 지정 런타임에서 수정할 수 있습니다.",
+    "backup_title": "백업 대상"
   },
   "detail_page": {
     "not_found_title": "런타임을 찾을 수 없습니다",
@@ -430,7 +433,8 @@
     "pending_health_error": "등록 오류",
     "pending_health_disabled": "비활성화됨",
     "pending_cli_unknown": "대기 중",
-    "col_rate_limits": "한도"
+    "col_rate_limits": "한도",
+    "backup_count": "+{{count}} 백업"
   },
   "profiles": {
     "cta": "런타임 추가",

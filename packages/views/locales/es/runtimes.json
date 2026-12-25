@@ -295,7 +295,9 @@
           "visibility_workspace": "Espacio de trabajo",
           "visibility_private": "Privado"
         }
-      }
+      },
+      "backup_loss": "{{names}} perderán esta máquina como respaldo.",
+      "backup_loss_unseen": "Los agentes que no puedes gestionar también pueden perder un respaldo."
     },
     "toast_deleted": "Runtime eliminado",
     "toast_delete_failed": "No se ha podido eliminar el runtime",
@@ -338,7 +340,8 @@
     "daemon_slots_usage": "{{active}} / {{max}} tareas en ejecución en esta máquina",
     "daemon_limit_hint": "Compartido por todos los runtimes de esta máquina ({{min}}–{{max}}).",
     "daemon_limit_pending": "Esperando a que el daemon aplique {{value}}.",
-    "daemon_cap_warning": "El límite del runtime ({{cap}}) supera el límite de la máquina ({{max}}), así que como máximo se ejecutan {{max}} a la vez."
+    "daemon_cap_warning": "El límite del runtime ({{cap}}) supera el límite de la máquina ({{max}}), así que como máximo se ejecutan {{max}} a la vez.",
+    "backup_title": "Respaldo de"
   },
   "detail_page": {
     "not_found_title": "Runtime no encontrado",
@@ -440,7 +443,8 @@
     "pending_health_error": "Error de registro",
     "pending_health_disabled": "Desactivado",
     "pending_cli_unknown": "esperando",
-    "col_rate_limits": "Límites"
+    "col_rate_limits": "Límites",
+    "backup_count": "+{{count}} como respaldo"
   },
   "profiles": {
     "cta": "Añadir runtime",

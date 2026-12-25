@@ -19,6 +19,7 @@ import {
   type AgentPresenceDetail,
   useWorkspacePresenceMap,
 } from "@multica/core/agents";
+import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { useAuthStore } from "@multica/core/auth";
 import {
   AlertDialog,
@@ -207,6 +208,7 @@ export function DeleteRuntimeDialog({
       >
         {cascade ? (
           <CascadeBody
+            wsId={wsId}
             runtime={runtime}
             agents={planAgents}
             members={members}
@@ -221,6 +223,7 @@ export function DeleteRuntimeDialog({
           />
         ) : (
           <LightBody
+            wsId={wsId}
             runtime={runtime}
             submitting={submitting}
             onCancel={() => handleOpenChange(false)}
@@ -236,6 +239,27 @@ export function DeleteRuntimeDialog({
 // row may not permanently remove the runnable backend. Profile-backed custom
 // runtimes win over the generic local-daemon warning: stopping the daemon is
 // not sufficient when the workspace-level profile still exists.
+
+/** Who keeps this machine as a backup. Orders of agents the viewer cannot
+ *  manage are not sent, which the second line says. */
+function BackupLossNotice({ wsId, runtime }: { wsId: string; runtime: AgentRuntime }) {
+  const { t } = useT("runtimes");
+  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const { data: members = [] } = useQuery(memberListOptions(wsId));
+  const userId = useAuthStore((s) => s.user?.id);
+  const role = members.find((m) => m.user_id === userId)?.role;
+  const names = agentsBackedUpBy(agents, runtime.id).map((agent) => agent.name);
+  const seesAll = role === "owner" || role === "admin";
+  if (names.length === 0 && seesAll) return null;
+  return (
+    <div className="mt-2 space-y-1 text-body leading-5 text-muted-foreground">
+      {names.length > 0 && (
+        <p className="text-foreground">{t(($) => $.detail.delete_dialog.backup_loss, { names: names.join(", ") })}</p>
+      )}
+      {!seesAll && <p>{t(($) => $.detail.delete_dialog.backup_loss_unseen)}</p>}
+    </div>
+  );
+}
 
 function DeletePersistenceNotice({ runtime }: { runtime: AgentRuntime }) {
   const { t } = useT("runtimes");
@@ -267,11 +291,13 @@ function DeletePersistenceNotice({ runtime }: { runtime: AgentRuntime }) {
 // memory still apply.
 
 function LightBody({
+  wsId,
   runtime,
   submitting,
   onCancel,
   onConfirm,
 }: {
+  wsId: string;
   runtime: AgentRuntime;
   submitting: boolean;
   onCancel: () => void;
@@ -289,6 +315,7 @@ function LightBody({
             name: runtimeDisplayLabel(runtime),
           })}
         </p>
+        <BackupLossNotice wsId={wsId} runtime={runtime} />
         <DeletePersistenceNotice runtime={runtime} />
       </div>
       <div className="border-t bg-muted/25 px-5 py-3">
@@ -324,6 +351,7 @@ function LightBody({
 // squad lead's directive.
 
 function CascadeBody({
+  wsId,
   runtime,
   agents,
   members,
@@ -336,6 +364,7 @@ function CascadeBody({
   onCancel,
   onConfirm,
 }: {
+  wsId: string;
   runtime: AgentRuntime;
   agents: Agent[];
   members: MemberWithUser[];
@@ -363,6 +392,7 @@ function CascadeBody({
           })}
         </p>
 
+        <BackupLossNotice wsId={wsId} runtime={runtime} />
         <DeletePersistenceNotice runtime={runtime} />
 
         {/* Destructive banner — keep the user's eye on the irreversible

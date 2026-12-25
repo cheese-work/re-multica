@@ -86,7 +86,7 @@ func (f *fallbackFixture) queue(status string, cols testutil.Cols) string {
 func (f *fallbackFixture) sweep(after time.Duration) {
 	f.t.Helper()
 	f.now = f.now.Add(after)
-	rows, err := f.svc.Queries.ListRuntimeFallbackEntries(f.t.Context(), util.MustParseUUID(f.agentID))
+	rows, err := f.svc.Queries.ListRuntimeFallbackEntries(f.t.Context(), db.ListRuntimeFallbackEntriesParams{AgentID: util.MustParseUUID(f.agentID)})
 	if err != nil {
 		f.t.Fatal(err)
 	}

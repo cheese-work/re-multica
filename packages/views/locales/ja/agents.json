@@ -897,9 +897,9 @@
   "toolbar": {
     "section_availability": "可用性",
     "section_access": "アクセス",
-    "section_runtime": "ランタイム",
+    "section_runtime": "実行先",
     "section_owner": "オーナー",
-    "section_model": "モデル"
+    "section_model": "現在のモデル"
   },
   "creation_studio": {
     "title": "エージェントを作成",
@@ -958,7 +958,7 @@
     },
     "live_draft": "エージェント設定",
     "live_draft_hint": "下書きは直接編集できます。",
-    "duplicate_env_notice": "指示、スキル、コマンド引数がコピーされます。環境変数、MCP サーバー、マシンローカルのランタイム設定はコピーされません。",
+    "duplicate_env_notice": "指示、スキル、コマンド引数がコピーされます。環境変数、MCP サーバー、マシンローカルのランタイム設定はコピーされません。バックアップのランタイムもコピーされません。",
     "duplicate_restricted_skills_notice_other": "アクセス権のない制限付きスキル {{count}} 件はコピーされません。",
     "duplicate_runtime_reset_notice": "元のランタイムが利用できないため、このコピーは別のランタイムで実行されます。モデル・思考レベル・速度は選択したランタイムでのみ有効なため、クリアされました。",
     "create_agent": "エージェントを作成",
@@ -1156,7 +1156,13 @@
       "settings_short": "現在のランタイム用",
       "confirm_title": "ランタイムを手動で変更しますか？",
       "confirm_effect": "ランタイムの順序を保存し直すまで、このエージェントの自動移動は停止します。",
-      "confirm": "ランタイムを変更"
+      "confirm": "ランタイムを変更",
+      "list_moved": "{{name}} から移動",
+      "list_none": "バックアップなし",
+      "list_held": "固定中",
+      "list_off": "バックアップ無効",
+      "list_next": "次: {{name}}",
+      "list_unready": "バックアップ準備未完了"
     },
     "where": {
       "title": "実行する場所",

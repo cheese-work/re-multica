@@ -15,7 +15,9 @@ vi.mock("./inspector/runtime-picker", () => ({
   ),
 }));
 
-import { AgentRuntimePicker, RuntimePlaceNote, RuntimeSettingsNote } from "./agent-runtime-place";
+import {
+  AgentRuntimePicker, RuntimePlaceNote, RuntimeSettingsNote, runtimeNames, useDescribeRuntimePlace,
+} from "./agent-runtime-place";
 
 const agent = { id: "agent-1", workspace_id: "ws-1", runtime_id: "rt-a" } as Agent;
 const runtimes = ["a", "b", "c"].map((id) => ({
@@ -111,5 +113,32 @@ describe("AgentRuntimePicker", () => {
   it("changes at once when the agent has no order", async () => {
     const onChange = await pick(order({ entries: [] }));
     expect(onChange).toHaveBeenCalledWith("rt-b");
+  });
+});
+
+describe("agent list rows", () => {
+  function Row({ listed, quiet }: { listed?: RuntimeOrder; quiet?: boolean }) {
+    const names = runtimeNames(runtimes);
+    const place = useDescribeRuntimePlace()({ ...agent, runtime_order: listed }, names, quiet);
+    return <p>{place ? place.note : "nothing"}</p>;
+  }
+  const cases: [string, RuntimeOrder | undefined, string][] = [
+    ["a backup", order({ last_move: null }), "Next: box-c"],
+    ["a move", order(), "Moved from box-b · Next: box-c"],
+    ["a hold", order({ held: true, last_move: null }), "Held"],
+    ["no order", order({ entries: [], last_move: null }), "No backup"],
+    ["moves off", order({ enabled: false, last_move: null }), "Backup off"],
+    ["no usable backup", order({ entries: [entry("rt-a"), entry("rt-b", "offline")], last_move: null }), "Backup not ready"],
+    ["an order not sent", undefined, "nothing"],
+  ];
+
+  it.each(cases)("says %s", (_, listed, text) => {
+    show(<Row listed={listed} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it("stays quiet outside the list for an agent with no backup", () => {
+    show(<Row listed={order({ entries: [], last_move: null })} quiet />);
+    expect(screen.getByText("nothing")).toBeInTheDocument();
   });
 });

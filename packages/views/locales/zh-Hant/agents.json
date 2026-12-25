@@ -321,7 +321,7 @@
     },
     "live_draft": "AI 代理配置",
     "live_draft_hint": "可直接修改草稿。",
-    "duplicate_env_notice": "指令、skill 和命令列引數會被複制。環境變數、MCP 伺服器和本機執行時配置不會複製。",
+    "duplicate_env_notice": "指令、skill 和命令列引數會被複制。環境變數、MCP 伺服器和本機執行時配置不會複製。備用執行時也不會複製。",
     "duplicate_restricted_skills_notice_other": "有 {{count}} 個受限 skill 你沒有存取權限，不會被複製。",
     "duplicate_runtime_reset_notice": "原執行時當前不可用，副本已改用其他執行時。模型、思考等級和速度只在所選執行時上有效，因此已被清空。",
     "create_agent": "建立 AI 代理",
@@ -1040,9 +1040,9 @@
   "toolbar": {
     "section_availability": "可用性",
     "section_access": "訪問權限",
-    "section_runtime": "執行時",
+    "section_runtime": "目前執行於",
     "section_owner": "owner",
-    "section_model": "模型"
+    "section_model": "目前模型"
   },
   "intro": {
     "title": "招募第一位 AI 隊友",
@@ -1156,7 +1156,13 @@
       "settings_short": "目前執行環境的設定",
       "confirm_title": "要手動更換執行環境嗎？",
       "confirm_effect": "在重新儲存執行環境順序之前，此代理不會再自動移動。",
-      "confirm": "更換執行環境"
+      "confirm": "更換執行環境",
+      "list_moved": "從 {{name}} 移來",
+      "list_none": "無備用",
+      "list_held": "已固定",
+      "list_off": "備用已關閉",
+      "list_next": "下一個：{{name}}",
+      "list_unready": "備用未就緒"
     },
     "where": {
       "title": "執行位置",

@@ -334,7 +334,7 @@
     },
     "live_draft": "Agent configuration",
     "live_draft_hint": "You can edit the draft directly.",
-    "duplicate_env_notice": "Instructions, skills and command arguments are copied. Environment variables, MCP servers and machine-local runtime config are not.",
+    "duplicate_env_notice": "Instructions, skills and command arguments are copied. Environment variables, MCP servers and machine-local runtime config are not. Backup runtimes are not copied either.",
     "duplicate_restricted_skills_notice_one": "{{count}} restricted skill isn't copied because you don't have access to it.",
     "duplicate_restricted_skills_notice_other": "{{count}} restricted skills aren't copied because you don't have access to them.",
     "duplicate_runtime_reset_notice": "The original runtime is unavailable, so this copy runs on another one. Model, thinking level and speed were cleared because they only apply to the runtime they were chosen on.",
@@ -1071,9 +1071,9 @@
   "toolbar": {
     "section_availability": "Availability",
     "section_access": "Access",
-    "section_runtime": "Runtime",
+    "section_runtime": "Running on",
     "section_owner": "Owner",
-    "section_model": "Model"
+    "section_model": "Current model"
   },
   "intro": {
     "title": "Hire your first AI teammate",
@@ -1197,7 +1197,13 @@
       "settings_short": "For the current runtime",
       "confirm_title": "Change the runtime by hand?",
       "confirm_effect": "Automatic moves stop for this agent until its runtime order is saved again.",
-      "confirm": "Change runtime"
+      "confirm": "Change runtime",
+      "list_moved": "Moved from {{name}}",
+      "list_none": "No backup",
+      "list_held": "Held",
+      "list_off": "Backup off",
+      "list_next": "Next: {{name}}",
+      "list_unready": "Backup not ready"
     },
     "where": {
       "title": "Where it runs",

@@ -334,7 +334,7 @@
     },
     "live_draft": "Configuração do agente",
     "live_draft_hint": "Você pode editar o rascunho diretamente.",
-    "duplicate_env_notice": "Instruções, skills e argumentos de comando são copiados. Variáveis de ambiente, servidores MCP e configurações de runtime locais da máquina não são.",
+    "duplicate_env_notice": "Instruções, skills e argumentos de comando são copiados. Variáveis de ambiente, servidores MCP e configurações de runtime locais da máquina não são. Os runtimes de reserva também não são copiados.",
     "duplicate_restricted_skills_notice_one": "{{count}} skill restrita não é copiada porque você não tem acesso a ela.",
     "duplicate_restricted_skills_notice_other": "{{count}} skills restritas não são copiadas porque você não tem acesso a elas.",
     "duplicate_runtime_reset_notice": "O runtime original está indisponível, então esta cópia executa em outro. Modelo, nível de raciocínio e velocidade foram limpos porque se aplicam apenas ao runtime em que foram escolhidos.",
@@ -1071,9 +1071,9 @@
   "toolbar": {
     "section_availability": "Disponibilidade",
     "section_access": "Acesso",
-    "section_runtime": "Runtime",
+    "section_runtime": "Em execução em",
     "section_owner": "Proprietário",
-    "section_model": "Modelo"
+    "section_model": "Modelo atual"
   },
   "intro": {
     "title": "Contrate seu primeiro colega de equipe com IA",
@@ -1197,7 +1197,13 @@
       "settings_short": "Do runtime atual",
       "confirm_title": "Alterar o runtime manualmente?",
       "confirm_effect": "As movimentações automáticas deste agente param até que a ordem de runtimes seja salva novamente.",
-      "confirm": "Alterar runtime"
+      "confirm": "Alterar runtime",
+      "list_moved": "Movido de {{name}}",
+      "list_none": "Sem reserva",
+      "list_held": "Retido",
+      "list_off": "Reserva desativada",
+      "list_next": "Próximo: {{name}}",
+      "list_unready": "Reserva indisponível"
     },
     "where": {
       "title": "Onde ele roda",
