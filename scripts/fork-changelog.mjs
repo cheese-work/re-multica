@@ -164,6 +164,38 @@ function revertedShas(prs, commits) {
   return { isReverted, isReverter };
 }
 
+// --- deploys ----------------------------------------------------------------
+
+// Hidden reasons that mean "a user-facing PR may have shipped without a note".
+const COUNTED_HIDDEN = new Set(["none", "missing", "parse-error"]);
+
+// One divider per successful deploy whose SHA is in the first-parent history (newest
+// first). A redeploy or rollback of a SHA keeps its earliest success; the qualified build
+// (commits[0]) is the Live deploy. A PR belongs to the oldest deploy that contains it: the
+// deploy nearest to it at or after it in history, else Live.
+function planDeploys(commits, deployments, versionOf = (sha) => sha.slice(0, 7)) {
+  const index = new Map(commits.map((c, i) => [c.sha, i]));
+  const earliest = new Map();
+  for (const { sha, createdAt } of deployments) {
+    const at = Date.parse(createdAt);
+    if (!index.has(sha) || index.get(sha) === 0 || Number.isNaN(at)) continue;
+    if (at < (earliest.get(sha) ?? Infinity)) earliest.set(sha, at);
+  }
+  // Live is the newest build: never dated before a previous deploy that finished later.
+  const liveTime = Math.max(Date.parse(commits[0].time), ...earliest.values());
+  const deploy = (sha, at) => ({ sha, version: versionOf(sha), deployedAt: new Date(at).toISOString(), hiddenCount: 0 });
+  const deploys = [
+    { ...deploy(commits[0].sha, liveTime), live: true },
+    ...[...earliest].sort((a, b) => index.get(a[0]) - index.get(b[0])).map(([sha, at]) => deploy(sha, at)),
+  ];
+  const deployFor = (sha) => {
+    const position = index.get(sha);
+    if (position === undefined) return null;
+    return deploys.slice(1).findLast((d) => index.get(d.sha) <= position) ?? deploys[0];
+  };
+  return { deploys, deployFor };
+}
+
 // --- evaluation -------------------------------------------------------------
 
 export function optionsFromEnv(env) {
@@ -203,16 +235,22 @@ const startMs = (startDate) => {
 };
 const ictDate = (ms) => new Date(ms + ICT_OFFSET_MS).toISOString().slice(0, 10);
 
-export function generateEntries({ prs, firstParent = null }, options = {}) {
+export function generateEntries({ prs, firstParent = null, deployments = null }, options = {}) {
   const start = startMs(options.startDate ?? DEFAULT_START);
   const commits = (firstParent ?? []).map((c) => (typeof c === "string" ? { sha: c, message: "" } : c));
   const onMain = firstParent ? new Set(commits.map((c) => c.sha)) : null;
   const considered = prs.filter((pr) => !onMain || onMain.has(pr.mergeSha));
   const { isReverted, isReverter } = revertedShas(considered, commits);
 
+  // No deployment list (not read, or the read failed) leaves the page on its day grouping.
+  const plan = deployments && commits.length ? planDeploys(commits, deployments, options.versionOf) : null;
   const entries = [];
   const hiddenList = [];
-  const noteHidden = (pr, reason) => hiddenList.push({ number: pr.number, reason });
+  const noteHidden = (pr, reason) => {
+    hiddenList.push({ number: pr.number, reason });
+    const deploy = COUNTED_HIDDEN.has(reason) ? plan?.deployFor(pr.mergeSha) : null;
+    if (deploy) deploy.hiddenCount += 1;
+  };
   const warnings = [];
   for (const pr of considered) {
     const mergedMs = Date.parse(pr.mergedAt);
@@ -231,6 +269,7 @@ export function generateEntries({ prs, firstParent = null }, options = {}) {
       noteHidden(pr, evaluation.reason);
       continue;
     }
+    const deploy = plan?.deployFor(pr.mergeSha);
     entries.push({
       id: `fork-pr-${pr.number}`,
       number: pr.number,
@@ -238,6 +277,7 @@ export function generateEntries({ prs, firstParent = null }, options = {}) {
       date: ictDate(mergedMs),
       section: evaluation.section,
       text: evaluation.text,
+      ...(deploy && { deploy: deploy.live ? "live" : deploy.sha }),
     });
   }
   // Backfill entries predate the live rule; a live PR entry of the same number wins.
@@ -252,10 +292,11 @@ export function generateEntries({ prs, firstParent = null }, options = {}) {
   for (const { reason } of hiddenList) byReason[reason] = (byReason[reason] ?? 0) + 1;
   return {
     entries,
+    ...(plan && { deploys: plan.deploys }),
     hidden: hiddenList,
     warnings,
     counts: { shown: entries.length, hidden: hiddenList.length, byReason },
   };
 }
 
-export const serializeEntries = ({ entries }) => `${JSON.stringify({ entries }, null, 2)}\n`;
+export const serializeEntries = ({ entries, deploys }) => `${JSON.stringify({ entries, deploys }, null, 2)}\n`;
