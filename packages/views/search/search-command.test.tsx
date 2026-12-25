@@ -1505,7 +1505,7 @@ describe("SearchCommand", () => {
         {
           issue_id: issue.id,
           item_id: "inbox-1",
-          snoozed_until: new Date(Date.now() + 86_400_000).toISOString(),
+          snoozed_until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
           standalone: true,
         },
       ]);
