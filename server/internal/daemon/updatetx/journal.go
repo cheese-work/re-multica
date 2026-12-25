@@ -34,7 +34,7 @@ const (
 type journal struct {
 	ID, Phase, PriorSHA, SHA, From, To, Reason string
 	Quarantine                                 bool
-	Warning                                    string // added to the alert
+	Warning                                    string // raw quarantine error; the alert only names it
 	Alerted                                    bool   // the blocked incident is recorded
 }
 

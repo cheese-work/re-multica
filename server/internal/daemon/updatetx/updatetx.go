@@ -27,7 +27,7 @@ type Supervisor interface {
 // Ack is what the running daemon proved: which attempt it answered and which image it runs.
 type Ack struct{ AttemptID, SHA256 string }
 
-// Incident is the Ops alert. The collector deduplicates it by ID.
+// Incident is the Ops alert. The collector deduplicates it by ID and Result.
 type Incident struct{ ID, Host, From, To, Reason, Result, NextAction string }
 
 type Config struct {
@@ -157,7 +157,8 @@ func (cfg Config) restore(ctx context.Context, j *journal, reason string) error 
 	if j.Quarantine {
 		j.Warning = ""
 		if qerr := cfg.Quarantine(j.SHA); qerr != nil {
-			j.Warning = "; quarantine failed: " + qerr.Error()
+			j.Warning = qerr.Error()
+			fmt.Fprintf(os.Stderr, "multica update: quarantine failed: %v\n", qerr)
 		}
 	}
 	if got, herr := hashFile(cfg.Live); err == nil && (herr != nil || got != j.PriorSHA) {
@@ -238,14 +239,20 @@ func (cfg Config) alert(ctx context.Context, j *journal, result string) bool {
 	if result == "blocked" {
 		next = "restore the daemon by hand, then remove the update journal"
 	}
-	data, _ := json.Marshal(Incident{j.ID, cfg.Host, j.From, j.To, j.Reason + j.Warning, result, next})
+	reason := j.Reason
+	if j.Warning != "" {
+		reason += "; quarantine failed" // the raw error holds local paths
+	}
+	in := Incident{j.ID, cfg.Host, j.From, j.To, reason, result, next}
+	data, _ := json.Marshal(in)
 	fmt.Fprintf(os.Stderr, "multica update incident: %s\n", data)
 	err := writeDurable(cfg.dir().path("incident-"+j.ID+".json"), data, 0o600)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "multica update incident not saved: %v\n", err)
+		return cfg.send(ctx, in) // no outbox entry to retry from
 	}
 	cfg.flush(ctx)
-	return err == nil
+	return true
 }
 
 func (cfg Config) flush(ctx context.Context) {
@@ -256,12 +263,17 @@ func (cfg Config) flush(ctx context.Context) {
 		if err != nil || json.Unmarshal(data, &in) != nil {
 			continue
 		}
-		send, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		if cfg.Alert(send, in) == nil {
+		if cfg.send(ctx, in) {
 			os.Remove(name)
 		}
-		cancel()
 	}
+}
+
+// send reports whether the collector acknowledged the incident.
+func (cfg Config) send(ctx context.Context, in Incident) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return cfg.Alert(ctx, in) == nil
 }
 
 // restoreConfig puts the old config back but keeps a token refreshed since then.

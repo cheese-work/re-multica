@@ -298,12 +298,35 @@ func TestFailedQuarantineStillRestores(t *testing.T) {
 	s, a := newInstall(t, hungImage)
 	cfg := s.config()
 	cfg.HealthTimeout = time.Second
-	cfg.Quarantine = func(string) error { return errors.New("no channel state") }
+	cfg.Quarantine = func(string) error { return errors.New("open /private/channel.json: denied") }
+	journal, send := "", cfg.Alert
+	cfg.Alert = func(ctx context.Context, in Incident) error {
+		journal = s.read("state/journal.json") // still open while the alert is sent
+		return send(ctx, in)
+	}
 	if err := Run(context.Background(), cfg, a); !errors.Is(err, ErrRolledBack) {
 		t.Fatalf("Run = %v", err)
 	}
 	s.assertRuns(t, oldImage)
-	if got := s.read("alerts"); !strings.Contains(got, "a1 rolled_back") || !strings.Contains(got, "quarantine failed: no channel state") {
+	// Alerts leave the host, so the raw error and its paths stay in the journal.
+	if got := s.read("alerts"); got != "a1 rolled_back new daemon failed its health check; quarantine failed\n" {
+		t.Fatalf("alerts = %q", got)
+	}
+	if !strings.Contains(journal, "open /private/channel.json: denied") {
+		t.Fatalf("journal = %s", journal)
+	}
+}
+
+func TestAlertIsSentWhenTheIncidentCannotBeSaved(t *testing.T) {
+	s, a := newInstall(t, deadImage)
+	// A directory where the incident file goes makes the write fail.
+	if err := os.Mkdir(s.file("state/incident-a1.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), s.config(), a); !errors.Is(err, ErrRolledBack) {
+		t.Fatalf("Run = %v", err)
+	}
+	if got := s.read("alerts"); !strings.HasPrefix(got, "a1 rolled_back") {
 		t.Fatalf("alerts = %q", got)
 	}
 }
