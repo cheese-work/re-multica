@@ -236,7 +236,7 @@ func Code(command string) string {
 				i += len(m[0]) - 1
 				continue
 			}
-		case c == '\n' && !continued(command[:i]): // bodies follow the whole line
+		case c == '\n' && !continued(out.String()): // bodies follow the whole line
 			if len(ends) > 0 && feedsShell(out.String()) {
 				ends = nil // the body is a script: keep it
 			}
