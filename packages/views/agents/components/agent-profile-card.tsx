@@ -13,7 +13,7 @@ import { agentListOptions, memberListOptions } from "@multica/core/workspace/que
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
-import { useCurrentMember } from "@multica/core/permissions";
+import { useAgentPermissions, useCurrentMember } from "@multica/core/permissions";
 import { ActorAvatar as ActorAvatarBase } from "@multica/ui/components/common/actor-avatar";
 import { Settings2 } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
@@ -23,6 +23,7 @@ import { AppLink } from "../../navigation";
 import { HealthIcon } from "../../runtimes/components/shared";
 import { availabilityConfig } from "../presence";
 import { VisibilityBadge } from "./visibility-badge";
+import { RuntimePlaceNote } from "./agent-runtime-place";
 import { useT } from "../../i18n";
 
 interface AgentProfileCardProps {
@@ -43,6 +44,7 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
   });
 
   const agent = agents.find((a) => a.id === agentId);
+  const { canEdit } = useAgentPermissions(agent ?? null, wsId);
 
   if (agentsLoading && !agent) {
     return (
@@ -133,6 +135,9 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
           agent running?" without opening the detail page. */}
       <div className="flex flex-col gap-1.5 text-caption">
         <RuntimeRow agent={agent} runtime={runtime} />
+        {!isArchived && canOpenProfile && (
+          <RuntimePlaceNote agent={agent} runtimes={runtimes} canManage={canEdit.allowed} detail />
+        )}
         <ModelRow model={agent.model} thinkingLevel={agent.thinking_level} />
         {agent.skills.length > 0 && (
           <SkillsRow skills={agent.skills.map((s) => s.name)} />

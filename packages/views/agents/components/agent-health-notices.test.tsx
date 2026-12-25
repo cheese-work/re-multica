@@ -23,7 +23,16 @@ vi.mock("@multica/core/agents", async (importOriginal) => ({
     queryFn: () => Promise.resolve({ tasks: tasksRef.current, nextCursor: null }),
   }),
 }));
-vi.mock("@multica/core/runtimes", () => ({
+const orderRef = vi.hoisted(() => ({ entries: [] as { runtime_id: string; blocked: string }[] }));
+vi.mock("@multica/core/agents/runtime-order", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/agents/runtime-order")>()),
+  runtimeOrderOptions: () => ({
+    queryKey: ["runtime-order"],
+    queryFn: () => Promise.resolve({ enabled: true, held: false, entries: orderRef.entries, last_move: null }),
+  }),
+}));
+vi.mock("@multica/core/runtimes", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@multica/core/runtimes")>()),
   refreshRuntimeModels: vi.fn(),
   runtimeModelsOptions: (runtimeId: string | null) => ({
     queryKey: ["models", runtimeId],
@@ -32,8 +41,11 @@ vi.mock("@multica/core/runtimes", () => ({
   }),
 }));
 
-const agent = { id: "agent-1", model: "custom:beta:model-a", custom_args: [] } as unknown as Agent;
-const runtime = { id: "rt-1", status: "online", provider: "hermes" } as AgentRuntime;
+const agent = { id: "agent-1", runtime_id: "rt-1", model: "custom:beta:model-a", custom_args: [] } as unknown as Agent;
+const runtime = {
+  id: "rt-1", name: "box-a", device_info: "box-a", daemon_id: "d-a", runtime_mode: "local",
+  provider: "hermes", status: "online", metadata: {},
+} as unknown as AgentRuntime;
 
 function Notice({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
   return <div role="status">{children}{action}</div>;
@@ -61,6 +73,13 @@ describe("AgentHealthNotices", () => {
   beforeEach(() => {
     tasksRef.current = [];
     modelsRef.current = [{ id: "custom:alpha:model-a", label: "model-a" }];
+    orderRef.entries = [];
+  });
+
+  it("names the runtime a model warning was checked on when there is a backup", async () => {
+    orderRef.entries = [{ runtime_id: "rt-1", blocked: "" }, { runtime_id: "rt-2", blocked: "" }];
+    renderNotices();
+    expect(await screen.findByText("Checked on Hermes · box-a.")).toBeInTheDocument();
   });
 
   it("warns about an unknown provider and about runs that keep failing", async () => {

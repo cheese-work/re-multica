@@ -187,7 +187,8 @@
     "model_unlisted": "运行时的模型列表中没有 {{model}}。运行可能失败。",
     "model_unverified": "无法根据运行时的模型列表检查 {{model}}。",
     "check_again": "重新检查",
-    "runs_failing": "最近 {{runs}} 次运行均失败：{{reason}}。首次失败于{{time}}。"
+    "runs_failing": "最近 {{runs}} 次运行均失败：{{reason}}。首次失败于{{time}}。",
+    "checked_on": "已在 {{name}} 上检查。"
   },
   "panel": {
     "status": "状态",
@@ -328,7 +329,7 @@
     },
     "live_draft": "智能体配置",
     "live_draft_hint": "可直接修改草稿。",
-    "duplicate_env_notice": "指令、skill 和命令行参数会被复制。环境变量、MCP 服务器和本机运行时配置不会复制。",
+    "duplicate_env_notice": "指令、skill 和命令行参数会被复制。环境变量、MCP 服务器和本机运行时配置不会复制。备用运行时也不会复制。",
     "duplicate_restricted_skills_notice_other": "有 {{count}} 个受限 skill 你没有访问权限，不会被复制。",
     "duplicate_runtime_reset_notice": "原运行时当前不可用，副本已改用其他运行时。模型、思考等级和速度只在所选运行时上有效，因此已被清空。",
     "create_agent": "创建智能体",
@@ -1047,9 +1048,9 @@
   "toolbar": {
     "section_availability": "可用性",
     "section_access": "访问权限",
-    "section_runtime": "运行时",
+    "section_runtime": "当前运行于",
     "section_owner": "所有者",
-    "section_model": "模型"
+    "section_model": "当前模型"
   },
   "intro": {
     "title": "招第一位 AI 队友",
@@ -1156,6 +1157,22 @@
     "no_tools": "尚未分配工具"
   },
   "runtime_order": {
+    "place": {
+      "moved": "已从 {{from}} 移到这里。",
+      "next": "下一个备用：{{name}}",
+      "settings": "这些是 {{name}} 上的设置。移动后会使用为目标运行时保存的设置。",
+      "settings_short": "当前运行时的设置",
+      "confirm_title": "要手动更换运行时吗？",
+      "confirm_effect": "在重新保存运行时顺序之前，该智能体不会再自动移动。",
+      "confirm": "更换运行时",
+      "list_moved": "从 {{name}} 移来",
+      "list_none": "无备用",
+      "list_held": "已固定",
+      "list_off": "备用已关闭",
+      "list_next": "下一个：{{name}}",
+      "list_unready": "备用未就绪",
+      "list_backup": "备用：{{name}}"
+    },
     "where": {
       "title": "运行位置",
       "caption": "使用第一台就绪的机器",

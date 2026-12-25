@@ -177,8 +177,44 @@ func (q *Queries) InsertRuntimeMove(ctx context.Context, arg InsertRuntimeMovePa
 	return err
 }
 
+const listLastRuntimeMoves = `-- name: ListLastRuntimeMoves :many
+SELECT DISTINCT ON (agent_id, applied) agent_id, created_at, id, workspace_id, from_runtime_id, to_runtime_id, reason, applied FROM agent_runtime_move
+WHERE agent_id = ANY($1::uuid[])
+ORDER BY agent_id, applied, created_at DESC, id DESC
+`
+
+// Per agent, the newest applied move and the newest recorded-only one.
+func (q *Queries) ListLastRuntimeMoves(ctx context.Context, agentIds []pgtype.UUID) ([]AgentRuntimeMove, error) {
+	rows, err := q.db.Query(ctx, listLastRuntimeMoves, agentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRuntimeMove{}
+	for rows.Next() {
+		var i AgentRuntimeMove
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.CreatedAt,
+			&i.ID,
+			&i.WorkspaceID,
+			&i.FromRuntimeID,
+			&i.ToRuntimeID,
+			&i.Reason,
+			&i.Applied,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeFallbackEntries = `-- name: ListRuntimeFallbackEntries :many
-SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
+SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL)::bool AS runtime_present,
@@ -194,14 +230,21 @@ JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
 WHERE p.position IS NOT NULL
   AND ($1::uuid IS NULL OR p.agent_id = $1::uuid)
+  AND ($2::uuid IS NULL OR p.workspace_id = $2::uuid)
 ORDER BY p.agent_id, p.position, p.runtime_id
 `
+
+type ListRuntimeFallbackEntriesParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
 
 type ListRuntimeFallbackEntriesRow struct {
 	AgentID            pgtype.UUID        `json:"agent_id"`
 	RuntimeID          pgtype.UUID        `json:"runtime_id"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	Position           int32              `json:"position"`
+	Model              pgtype.Text        `json:"model"`
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
@@ -220,8 +263,8 @@ type ListRuntimeFallbackEntriesRow struct {
 // Every ordered entry of every live agent, with what the fallback planner needs
 // to judge it. An empty agent_id lists all agents (the sweep). LEFT JOIN keeps
 // entries whose runtime is gone; they read as unusable.
-func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, agentID pgtype.UUID) ([]ListRuntimeFallbackEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, agentID)
+func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntimeFallbackEntriesParams) ([]ListRuntimeFallbackEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, arg.AgentID, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +277,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, agentID pgtype
 			&i.RuntimeID,
 			&i.WorkspaceID,
 			&i.Position,
+			&i.Model,
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,

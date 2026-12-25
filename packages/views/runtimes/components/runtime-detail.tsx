@@ -31,6 +31,7 @@ import {
   type AgentPresenceDetail,
   useWorkspacePresenceMap,
 } from "@multica/core/agents";
+import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -168,6 +169,8 @@ export function RuntimeDetail({
     (a) => a.runtime_id === runtime.id && !a.archived_at,
   );
 
+  const backedUpAgents = agentsBackedUpBy(agents, runtime.id);
+
   const deleteDestination = afterDeleteHref ?? paths.runtimes();
 
   const handleRuntimeDeleted = () => {
@@ -303,6 +306,16 @@ export function RuntimeDetail({
                 agentHref={(id) => paths.agentDetail(id)}
               />
             </ObjectSection>
+
+            {backedUpAgents.length > 0 && (
+              <ObjectSection title={t(($) => $.detail.backup_title)} count={backedUpAgents.length}>
+                <ServingAgentList
+                  agents={backedUpAgents}
+                  presenceMap={presenceMap}
+                  agentHref={(id) => paths.agentDetail(id)}
+                />
+              </ObjectSection>
+            )}
 
             {canReadRuntime && runtimeReportsRateLimits(runtime.provider)
               ? <RateLimitSection runtime={runtime}>{usage}</RateLimitSection>

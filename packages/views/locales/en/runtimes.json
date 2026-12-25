@@ -329,7 +329,9 @@
           "visibility_workspace": "Workspace",
           "visibility_private": "Private"
         }
-      }
+      },
+      "backup_loss": "{{names}} will lose this machine as a backup.",
+      "backup_loss_unseen": "Agents you cannot manage may also lose a backup."
     },
     "toast_deleted": "Runtime deleted",
     "toast_delete_failed": "Failed to delete runtime",
@@ -338,7 +340,8 @@
     "queued_chip_one": "· {{count}} queued",
     "queued_chip_other": "· {{count}} queued",
     "registration_error_title": "Custom runtime failed to register",
-    "registration_error_hint": "Verify the command is installed and on the PATH used by this machine's daemon, then restart the daemon. If the command itself is wrong, a workspace admin can correct it in the custom runtime."
+    "registration_error_hint": "Verify the command is installed and on the PATH used by this machine's daemon, then restart the daemon. If the command itself is wrong, a workspace admin can correct it in the custom runtime.",
+    "backup_title": "Backup for"
   },
   "detail_page": {
     "not_found_title": "Runtime not found",
@@ -440,7 +443,8 @@
     "pending_health_error": "Registration error",
     "pending_health_disabled": "Disabled",
     "pending_cli_unknown": "waiting",
-    "col_rate_limits": "Limits"
+    "col_rate_limits": "Limits",
+    "backup_count": "+{{count}} as backup"
   },
   "profiles": {
     "cta": "Add runtime",

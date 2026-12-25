@@ -25,9 +25,9 @@ import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { useLocale, useT } from "../../i18n";
 import { AgentAppsProperty } from "./agent-apps-property";
 import { AgentPresenceIndicator } from "./agent-presence-indicator";
+import { AgentRuntimePicker, RuntimeSettingsNote, showsWhereItRuns } from "./agent-runtime-place";
 import { CHIP_CLASS } from "./inspector/chip";
 import { ModelPicker } from "./inspector/model-picker";
-import { RuntimePicker } from "./inspector/runtime-picker";
 import { ThinkingPropRow } from "./inspector/thinking-prop-row";
 import { useExecutionControls } from "./inspector/use-execution-controls";
 import { AgentPerformanceSummary, SuccessRate } from "./tabs/activity-tab";
@@ -39,8 +39,9 @@ const ACCESS_ICONS = {
 } as const;
 
 /**
- * The agent page's right panel: what it is and where it runs, with the
- * runtime, model, and thinking level editable in place.
+ * The agent page's right panel: what it is, with the model and thinking level
+ * editable in place. The runtime and CLI are listed only when the page has no
+ * Where it runs section to show them.
  */
 export function AgentPropertiesPanel({
   agent,
@@ -124,29 +125,33 @@ export function AgentPropertiesPanel({
           </Value>
         </ObjectProperty>
 
-        <ObjectProperty label={t(($) => $.inspector.prop_runtime)}>
-          <RuntimePicker
-            value={agent.runtime_id}
-            runtimes={runtimeOptions}
-            members={members}
-            currentUserId={currentUserId}
-            canEdit={canEdit && !qoderRuntime}
-            onChange={changeRuntime}
-          />
-        </ObjectProperty>
+        {showsWhereItRuns(agent, runtime, canEdit) ? null : (
+          <>
+            <ObjectProperty label={t(($) => $.inspector.prop_runtime)}>
+              <AgentRuntimePicker
+                agent={agent}
+                runtimes={runtimeOptions}
+                members={members}
+                currentUserId={currentUserId}
+                canEdit={canEdit && !qoderRuntime}
+                onChange={changeRuntime}
+              />
+            </ObjectProperty>
 
-        <ObjectProperty label={tr(($) => $.page.columns.harness)}>
-          <Value>
-            {runtime ? (
-              <>
-                <ProviderLogo provider={runtime.provider} className="size-3.5 shrink-0" />
-                <span className="truncate">{providerDisplayName(runtime.provider)}</span>
-              </>
-            ) : (
-              <span className="text-muted-foreground">—</span>
-            )}
-          </Value>
-        </ObjectProperty>
+            <ObjectProperty label={tr(($) => $.page.columns.harness)}>
+              <Value>
+                {runtime ? (
+                  <>
+                    <ProviderLogo provider={runtime.provider} className="size-3.5 shrink-0" />
+                    <span className="truncate">{providerDisplayName(runtime.provider)}</span>
+                  </>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
+              </Value>
+            </ObjectProperty>
+          </>
+        )}
 
         {/* A Qoder agent's model lives on its agent in Qoder Cloud Agents; the
             bound agent id is what identifies it here. */}
@@ -178,6 +183,7 @@ export function AgentPropertiesPanel({
               canEdit={canEdit}
               onChange={(thinkingLevel) => update({ thinking_level: thinkingLevel })}
             />
+            <RuntimeSettingsNote agent={agent} canManage={canEdit} />
           </>
         )}
 

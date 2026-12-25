@@ -64,12 +64,8 @@ func (h *Handler) runtimeOrder(ctx context.Context, a db.Agent) (RuntimeOrderRes
 	if err != nil {
 		return out, err
 	}
-	var settings struct {
-		Enabled bool `json:"runtime_fallback_enabled"`
-	}
-	_ = json.Unmarshal(ws.Settings, &settings)
-	out.Enabled = settings.Enabled
-	health, err := h.Queries.ListRuntimeFallbackEntries(ctx, a.ID)
+	out.Enabled = runtimeFallbackEnabled(ws)
+	health, err := h.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{AgentID: a.ID})
 	if err != nil {
 		return out, err
 	}
@@ -106,10 +102,87 @@ func (h *Handler) runtimeOrder(ctx context.Context, a db.Agent) (RuntimeOrderRes
 		if appliedOnly {
 			out.Held = last.Reason == service.RuntimeMoveManual
 		}
-		out.LastMove = &RuntimeMoveResponse{FromRuntimeID: uuidToPtr(last.FromRuntimeID), ToRuntimeID: uuidToString(last.ToRuntimeID),
-			Reason: last.Reason, Applied: last.Applied, CreatedAt: last.CreatedAt.Time.UTC().Format(time.RFC3339)}
+		out.LastMove = runtimeMoveResponse(last)
 	}
 	return out, nil
+}
+
+// ListedRuntimeOrder is the part of an agent's runtime order the agent list
+// shows. It carries no launch settings or arguments.
+type ListedRuntimeOrder struct {
+	Enabled  bool                 `json:"enabled"`
+	Held     bool                 `json:"held"`
+	Entries  []ListedRuntimeEntry `json:"entries"`
+	LastMove *RuntimeMoveResponse `json:"last_move"`
+}
+
+type ListedRuntimeEntry struct {
+	RuntimeID string `json:"runtime_id"`
+	Model     string `json:"model"`
+	Blocked   string `json:"blocked"`
+}
+
+// listedRuntimeOrders reads the orders of many agents of one workspace at once.
+// Every given agent gets a value, so "no order" differs from "not shown".
+func (h *Handler) listedRuntimeOrders(ctx context.Context, ws db.Workspace, agents []db.Agent) (map[pgtype.UUID]*ListedRuntimeOrder, error) {
+	enabled := runtimeFallbackEnabled(ws)
+	out := make(map[pgtype.UUID]*ListedRuntimeOrder, len(agents))
+	current := make(map[pgtype.UUID]db.Agent, len(agents))
+	ids := make([]pgtype.UUID, 0, len(agents))
+	for _, a := range agents {
+		out[a.ID] = &ListedRuntimeOrder{Enabled: enabled, Entries: []ListedRuntimeEntry{}}
+		current[a.ID] = a
+		ids = append(ids, a.ID)
+	}
+	rows, err := h.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{WorkspaceID: ws.ID})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		order, ok := out[row.AgentID]
+		if !ok {
+			continue
+		}
+		model := row.Model
+		// The agent row is the truth for the entry it runs on.
+		if row.RuntimeID == row.CurrentRuntimeID {
+			model = current[row.AgentID].Model
+		}
+		order.Entries = append(order.Entries, ListedRuntimeEntry{RuntimeID: uuidToString(row.RuntimeID),
+			Model: model.String, Blocked: service.RuntimeFallbackBlocked(row)})
+	}
+	moves, err := h.Queries.ListLastRuntimeMoves(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	// As the single-agent read: the newest applied move decides the hold, and a
+	// newer recorded-only move is the one reported.
+	latest := map[pgtype.UUID]db.AgentRuntimeMove{}
+	for _, move := range moves {
+		if move.Applied {
+			out[move.AgentID].Held = move.Reason == service.RuntimeMoveManual
+		}
+		if seen, ok := latest[move.AgentID]; !ok || move.CreatedAt.Time.After(seen.CreatedAt.Time) {
+			latest[move.AgentID] = move
+		}
+	}
+	for agentID, move := range latest {
+		out[agentID].LastMove = runtimeMoveResponse(move)
+	}
+	return out, nil
+}
+
+func runtimeFallbackEnabled(ws db.Workspace) bool {
+	var settings struct {
+		Enabled bool `json:"runtime_fallback_enabled"`
+	}
+	_ = json.Unmarshal(ws.Settings, &settings)
+	return settings.Enabled
+}
+
+func runtimeMoveResponse(move db.AgentRuntimeMove) *RuntimeMoveResponse {
+	return &RuntimeMoveResponse{FromRuntimeID: uuidToPtr(move.FromRuntimeID), ToRuntimeID: uuidToString(move.ToRuntimeID),
+		Reason: move.Reason, Applied: move.Applied, CreatedAt: move.CreatedAt.Time.UTC().Format(time.RFC3339)}
 }
 
 func (h *Handler) writeRuntimeOrder(w http.ResponseWriter, r *http.Request, a db.Agent) {

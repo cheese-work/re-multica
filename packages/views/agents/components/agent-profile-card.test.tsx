@@ -49,6 +49,7 @@ const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "me
 const seenQueryOptions = vi.hoisted(() => ({ runtimesEnabled: undefined as boolean | undefined }));
 
 vi.mock("@multica/core/permissions", () => ({
+  useAgentPermissions: () => ({ canEdit: { allowed: false } }),
   useCurrentMember: () => ({ role: mockViewer.role, userId: "viewer-1", member: null, isLoading: mockViewer.role === null }),
 }));
 
