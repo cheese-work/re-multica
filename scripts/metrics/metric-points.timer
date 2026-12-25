@@ -1,0 +1,11 @@
+[Unit]
+Description=ReCheese daily delivery metrics (RC-663)
+
+[Timer]
+# Just after the ICT day closes, and once in the evening so today is visible.
+OnCalendar=*-*-* 00:30:00 Asia/Ho_Chi_Minh
+OnCalendar=*-*-* 19:30:00 Asia/Ho_Chi_Minh
+Persistent=true
+
+[Install]
+WantedBy=timers.target

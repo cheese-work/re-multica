@@ -19,7 +19,7 @@ python3 -m unittest -v test_v2_scorecard
 
 ### Rate provenance
 
-`pricing/model_prices.json` = `cheese-work/sub2api` `main` @ `0b025d7889d628fb0f325928c276381930a3a222`, path `backend/resources/model-pricing/model_prices_and_context_window.json`, git blob `1e30e08da134bdc548db33a335f76fe188ce9466`, sha256 `9911588a19c6f0c5c895ce108cd66375160e64f870604835c279712d98e9b820`, 226 entries. Fetched read-only via `gh api`; the report prints the sha256 it actually loaded.
+`pricing/model_prices.json` = `cheese-work/sub2api` `main` @ `a0398a7a8e620b8cc4ef107b9acee8846fb9983a`, path `backend/resources/model-pricing/model_prices_and_context_window.json`, git blob `1a82a7e111c0ffbf1075cb3ff7985926e01a65de`, sha256 `83a60390565102cbdb9cfd963a7c8e6cd62ced1ed980642940d879235317ed13`, 229 entries. Refreshed for RC-663: the RC-146 r3 pin had no `claude-sonnet-5-6` or `claude-opus-5-6`.
 
 ### Pricing rules
 
@@ -63,3 +63,43 @@ WEI is n/a when any part is n/a; there is no partial index.
 ### Privacy
 
 The snapshot keeps ids, identifiers, statuses, timestamps, model names and token counts only. Run outputs, comment bodies, emails, titles and free-text metadata are never written (tested).
+
+## Daily delivery metrics (RC-663)
+
+`metric_points.py` turns a scorecard snapshot into `metric_point` rows: one per metric, maker and ICT day, upserted, so a re-run never duplicates. Read them with `GET /api/dashboard/metrics?since=2026-12-19&until=2026-12-26`. `value: null` means "no data", never 0.
+
+| Metric | Meaning (over the day's default-branch merges) |
+|---|---|
+| `usd_per_merged_pr` | Priced USD per PR; null unless every usage row is priced and every completed run has usage |
+| `usd_per_merged_pr_lower_bound` | The priced part only (sum per priced row) |
+| `runs_per_merged_pr` | Runs on the linked issues up to the merge |
+| `wasted_usd_pct` / `..._priced_only` | Failed and cancelled USD share; the second is set when the first cannot be |
+| `hours_start_to_merge` | Median hours from issue start (first `in_progress` or first run) to merge |
+| `reverted_or_reopened_pct` | PRs reverted by a default-branch PR, or whose issue left `done` after the merge |
+| `priced_coverage`, `unmetered_runs`, `merged_prs`, `pr_share` | Context to read beside the values |
+
+Maker comes from the PR body, then the branch name matched to a run id: `v2` (`Agent: … Requested by: … Issue: RC-n`, or a run-id branch), `orca` (names an Orca tool, chat, workspace or worktree), `v1` (`CHE-n` issue line), else `unknown`. Run and token figures are recorded only for `v2`.
+
+### Orca totals
+
+The Orca coordinator drops one file per ICT day into `~/.local/state/metric-points/orca-mac/` on E5, then the next job run reads it. Unknown amounts are `null`, not 0.
+
+`orca-mac-2026-12-26.json`:
+
+```json
+{"schema": "orca-mac/1", "date": "2026-12-26", "merged_prs": 4, "usd": 31.5, "wasted_usd": 2.1, "runs": 12}
+```
+
+### Daily job (E5)
+
+No model calls. Writes through `podman exec` into the self-host Postgres. Needs `gh` logged in (read access) and the Multica CLI logged in for the user running it.
+
+```sh
+mkdir -p ~/.local/lib/metric-points && cp -r scripts/metrics/. ~/.local/lib/metric-points/
+cp scripts/metrics/metric-points.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now metric-points.timer
+# one-off baseline
+~/.local/lib/metric-points/metric-points.sh --day 2026-12-19 --day 2026-12-20 --day 2026-12-21
+```
+
+Rollback: `systemctl --user disable --now metric-points.timer`, then revert the PR; the table can stay.

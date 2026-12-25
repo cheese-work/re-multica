@@ -219,6 +219,23 @@ def scrub_run(r, source):
     }
 
 
+def classify_maker(body, head_ref, run_tails):
+    """V1, V2, Orca or unknown, from the PR body's attribution line, then the run record. Never guessed."""
+    body = body or ""
+    if re.search(r"\bAgent: [^\n]*?Requested by: [^\n]*?Issue: RC-\d+", body):
+        return "v2"
+    if re.search(r"(?i)\bTool:[^\n]*\bOrca\b|\bOrca (?:chat|workspace|worktree)(?: name)?\s*[:\"`]", body):
+        return "orca"
+    if re.search(r"Issue: CHE-\d+", body):
+        return "v1"
+    m = re.match(r"agent/[^/]+/([0-9a-f]{12})$", head_ref or "")
+    return "v2" if m and m.group(1) in run_tails else "unknown"
+
+
+def revert_targets(repo, body):
+    return [f"{r or repo}#{n}" for r, n in re.findall(r"(?m)^Reverts ([\w.-]+/[\w.-]+)?#(\d+)", body or "")]
+
+
 def collect(args):
     live = Live(args.cli, args.gh, args.workers)
     captured = dt.datetime.now(dt.timezone.utc)
@@ -307,6 +324,8 @@ def collect(args):
     # GitHub verification of every linked PR (snapshot state can be stale, e.g. doop#264).
     pr_keys = sorted({p["key"] for x in issue_extra.values() for p in x["prs"]} | {i["submission_pr"] for i in issues if i.get("submission_pr")})
 
+    run_tails = {r.replace("-", "")[-12:] for r in runs}
+
     def gh_pr(key):
         owner_repo, num = key.split("#")
         out, err = live.run([args.gh, "api", f"repos/{owner_repo}/pulls/{num}"], allow_fail=True)
@@ -317,6 +336,8 @@ def collect(args):
                      "created_at": d.get("created_at"), "merge_commit_sha": d.get("merge_commit_sha") if d.get("merged_at") else None,
                      "author": (d.get("user") or {}).get("login"), "head_sha": (d.get("head") or {}).get("sha"),
                      "base_ref": (d.get("base") or {}).get("ref"),
+                     "maker": classify_maker(d.get("body"), (d.get("head") or {}).get("ref"), run_tails),
+                     "reverts": revert_targets(owner_repo, d.get("body")),
                      "default_branch": ((d.get("base") or {}).get("repo") or {}).get("default_branch")}
 
     gh = {}
