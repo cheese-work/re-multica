@@ -3222,6 +3222,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// walks these routes and fails on one that skips it.
 			r.Route("/api/inbox", func(r chi.Router) {
 				r.Get("/", h.ListInbox)
+				// Open gates, derived from the gates themselves (RC-605).
+				r.Get("/needs-you", h.ListNeedsYou)
 				// Archived notifications, for the inbox's "Archived" sub-view.
 				// Separate from "/" so the main list keeps its contract and
 				// never carries the unbounded archive.

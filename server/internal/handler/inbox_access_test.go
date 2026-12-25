@@ -41,6 +41,7 @@ var inboxOwnerReads = []inboxOwnerRead{
 	{"archived", "/api/inbox/archived", "ListArchivedInboxItems", (*Handler).ListArchivedInbox},
 	{"archived page", "/api/inbox/archived/page", "ListArchivedInboxPage", (*Handler).ListArchivedInboxPage},
 	{"archived facets", "/api/inbox/archived/facets", "ArchivedInboxFacets", (*Handler).GetArchivedInboxFacets},
+	{"needs you", "/api/inbox/needs-you", "ListNeedsYou", (*Handler).ListNeedsYou},
 }
 
 func (e inboxOwnerRead) serve(h *Handler) http.HandlerFunc {
