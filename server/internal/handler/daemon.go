@@ -1435,6 +1435,9 @@ func (h *Handler) mergeLegacyRuntime(ctx context.Context, newRuntimeID, oldRunti
 	}); err != nil {
 		return fmt.Errorf("record legacy daemon_id: %w", err)
 	}
+	if err := qtx.CarryRuntimePause(ctx, db.CarryRuntimePauseParams{NewRuntimeID: newRuntimeID, OldRuntimeID: oldRuntimeID}); err != nil {
+		return fmt.Errorf("carry the pause: %w", err)
+	}
 	if err := service.DeleteAgentRuntime(ctx, qtx, oldRuntimeID); err != nil {
 		return fmt.Errorf("delete old runtime: %w", err)
 	}

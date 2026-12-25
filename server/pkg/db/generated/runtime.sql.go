@@ -367,6 +367,26 @@ func (q *Queries) CancelNonOwnerTasksByRuntime(ctx context.Context, arg CancelNo
 	return items, nil
 }
 
+const carryRuntimePause = `-- name: CarryRuntimePause :exec
+UPDATE agent_runtime rt
+SET paused_at = old.paused_at, pause_reason = old.pause_reason, updated_at = now()
+FROM agent_runtime old
+WHERE rt.id = $1 AND old.id = $2
+  AND rt.paused_at IS NULL AND old.paused_at IS NOT NULL
+`
+
+type CarryRuntimePauseParams struct {
+	NewRuntimeID pgtype.UUID `json:"new_runtime_id"`
+	OldRuntimeID pgtype.UUID `json:"old_runtime_id"`
+}
+
+// A machine that registers under a new daemon_id is still the machine its owner
+// paused, so the pause moves to the row that replaces the old one.
+func (q *Queries) CarryRuntimePause(ctx context.Context, arg CarryRuntimePauseParams) error {
+	_, err := q.db.Exec(ctx, carryRuntimePause, arg.NewRuntimeID, arg.OldRuntimeID)
+	return err
+}
+
 const countActiveTasksByRuntime = `-- name: CountActiveTasksByRuntime :one
 SELECT count(*) FROM agent_task_queue
 WHERE runtime_id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
@@ -617,7 +637,7 @@ func (q *Queries) FailTasksForOfflineRuntimes(ctx context.Context, arg FailTasks
 }
 
 const findLegacyRuntimesByDaemonID = `-- name: FindLegacyRuntimesByDaemonID :many
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE workspace_id = $1
   AND provider = $2
   AND LOWER(daemon_id) = LOWER($3)
@@ -675,6 +695,7 @@ func (q *Queries) FindLegacyRuntimesByDaemonID(ctx context.Context, arg FindLega
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -735,7 +756,7 @@ func (q *Queries) ForceOfflineRuntimesByIDs(ctx context.Context, runtimeIds []pg
 }
 
 const getAgentRuntime = `-- name: GetAgentRuntime :one
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE id = $1
 `
 
@@ -764,12 +785,13 @@ func (q *Queries) GetAgentRuntime(ctx context.Context, id pgtype.UUID) (AgentRun
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
 
 const getAgentRuntimeForWorkspace = `-- name: GetAgentRuntimeForWorkspace :one
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -803,6 +825,7 @@ func (q *Queries) GetAgentRuntimeForWorkspace(ctx context.Context, arg GetAgentR
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
@@ -871,7 +894,7 @@ func (q *Queries) GetAgentRuntimeMaxConcurrentTasks(ctx context.Context, id pgty
 }
 
 const getAgentRuntimes = `-- name: GetAgentRuntimes :many
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE id = ANY($1::uuid[])
 `
 
@@ -911,6 +934,7 @@ func (q *Queries) GetAgentRuntimes(ctx context.Context, ids []pgtype.UUID) ([]Ag
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -928,7 +952,8 @@ SELECT EXISTS (
   WHERE agent_runtime.id = $1
     AND status = 'offline'
     AND ($2::boolean
-         OR last_seen_at < now() - make_interval(secs => $3::double precision))
+         OR (paused_at IS NULL
+             AND last_seen_at < now() - make_interval(secs => $3::double precision)))
     AND NOT EXISTS (
       SELECT 1 FROM runtime_profile p
       WHERE p.id = agent_runtime.profile_id AND p.workspace_id = agent_runtime.workspace_id
@@ -989,7 +1014,7 @@ func (q *Queries) ListAgentRuntimeIDsByWorkspace(ctx context.Context, workspaceI
 }
 
 const listAgentRuntimes = `-- name: ListAgentRuntimes :many
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE workspace_id = $1
 ORDER BY created_at ASC
 `
@@ -1025,6 +1050,7 @@ func (q *Queries) ListAgentRuntimes(ctx context.Context, workspaceID pgtype.UUID
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1037,7 +1063,7 @@ func (q *Queries) ListAgentRuntimes(ctx context.Context, workspaceID pgtype.UUID
 }
 
 const listAgentRuntimesByOwner = `-- name: ListAgentRuntimesByOwner :many
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE workspace_id = $1 AND owner_id = $2
 ORDER BY created_at ASC
 `
@@ -1078,6 +1104,7 @@ func (q *Queries) ListAgentRuntimesByOwner(ctx context.Context, arg ListAgentRun
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1438,7 +1465,7 @@ func (q *Queries) ListRuntimeOwnersByDaemon(ctx context.Context, arg ListRuntime
 }
 
 const listSharedAgentRuntimesForUpdate = `-- name: ListSharedAgentRuntimesForUpdate :many
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE workspace_id = $1 AND $2::uuid = ANY(shared_with)
 ORDER BY id
 FOR NO KEY UPDATE
@@ -1480,6 +1507,7 @@ func (q *Queries) ListSharedAgentRuntimesForUpdate(ctx context.Context, arg List
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1494,6 +1522,7 @@ func (q *Queries) ListSharedAgentRuntimesForUpdate(ctx context.Context, arg List
 const listStaleOfflineRuntimeGCCandidates = `-- name: ListStaleOfflineRuntimeGCCandidates :many
 SELECT id FROM agent_runtime
 WHERE status = 'offline'
+  AND paused_at IS NULL
   AND last_seen_at < now() - make_interval(secs => $1::double precision)
   AND NOT EXISTS (
     SELECT 1 FROM runtime_profile p
@@ -1527,7 +1556,8 @@ type ListStaleOfflineRuntimeGCCandidatesParams struct {
 // excluded here so one permanently-deferred task cannot monopolise the front
 // of every batch and starve otherwise-drainable runtimes. The per-runtime
 // transaction re-checks every predicate after taking FOR UPDATE, so this is an
-// efficiency filter rather than the correctness boundary.
+// efficiency filter rather than the correctness boundary. A paused runtime
+// stays: deleting it would lose the pause when the machine registers again.
 func (q *Queries) ListStaleOfflineRuntimeGCCandidates(ctx context.Context, arg ListStaleOfflineRuntimeGCCandidatesParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listStaleOfflineRuntimeGCCandidates, arg.StaleSeconds, arg.MaxPerTick)
 	if err != nil {
@@ -1549,7 +1579,7 @@ func (q *Queries) ListStaleOfflineRuntimeGCCandidates(ctx context.Context, arg L
 }
 
 const listVisibleAgentRuntimes = `-- name: ListVisibleAgentRuntimes :many
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE workspace_id = $1
   AND (owner_id = $2 OR visibility = 'public' OR (visibility = 'private' AND $2 = ANY(shared_with)))
 ORDER BY created_at ASC
@@ -1594,6 +1624,7 @@ func (q *Queries) ListVisibleAgentRuntimes(ctx context.Context, arg ListVisibleA
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1606,7 +1637,7 @@ func (q *Queries) ListVisibleAgentRuntimes(ctx context.Context, arg ListVisibleA
 }
 
 const lockAgentRuntime = `-- name: LockAgentRuntime :one
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE id = $1
 FOR UPDATE
 `
@@ -1649,12 +1680,13 @@ func (q *Queries) LockAgentRuntime(ctx context.Context, id pgtype.UUID) (AgentRu
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
 
 const lockAgentRuntimeForAccessChange = `-- name: LockAgentRuntimeForAccessChange :one
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime WHERE id = $1 FOR NO KEY UPDATE
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime WHERE id = $1 FOR NO KEY UPDATE
 `
 
 // Binding and visibility writers share this lock and recheck access under it.
@@ -1685,12 +1717,13 @@ func (q *Queries) LockAgentRuntimeForAccessChange(ctx context.Context, id pgtype
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
 
 const lockAgentRuntimeForClaimDelivery = `-- name: LockAgentRuntimeForClaimDelivery :one
-SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason FROM agent_runtime
+SELECT id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at FROM agent_runtime
 WHERE id = $1
 FOR NO KEY UPDATE
 `
@@ -1727,6 +1760,7 @@ func (q *Queries) LockAgentRuntimeForClaimDelivery(ctx context.Context, id pgtyp
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
@@ -2042,7 +2076,7 @@ const markAgentRuntimeOnline = `-- name: MarkAgentRuntimeOnline :one
 UPDATE agent_runtime
 SET status = 'online', last_seen_at = now(), updated_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at
 `
 
 // Used on the offline→online transition (and on first heartbeat after
@@ -2073,6 +2107,7 @@ func (q *Queries) MarkAgentRuntimeOnline(ctx context.Context, id pgtype.UUID) (A
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
@@ -2400,10 +2435,11 @@ WITH target AS (
 UPDATE agent_runtime rt
 SET paused_at = CASE WHEN $1::bool THEN COALESCE(rt.paused_at, now()) END,
     pause_reason = CASE WHEN $1::bool THEN $2::text END,
+    resumed_at = CASE WHEN NOT $1::bool AND rt.paused_at IS NOT NULL THEN now() ELSE rt.resumed_at END,
     updated_at = now()
 FROM target
 WHERE rt.id = target.id
-RETURNING rt.id, rt.workspace_id, rt.daemon_id, rt.name, rt.runtime_mode, rt.provider, rt.status, rt.device_info, rt.metadata, rt.last_seen_at, rt.created_at, rt.updated_at, rt.owner_id, rt.legacy_daemon_id, rt.visibility, rt.profile_id, rt.custom_name, rt.shared_with, rt.max_concurrent_tasks, rt.paused_at, rt.pause_reason
+RETURNING rt.id, rt.workspace_id, rt.daemon_id, rt.name, rt.runtime_mode, rt.provider, rt.status, rt.device_info, rt.metadata, rt.last_seen_at, rt.created_at, rt.updated_at, rt.owner_id, rt.legacy_daemon_id, rt.visibility, rt.profile_id, rt.custom_name, rt.shared_with, rt.max_concurrent_tasks, rt.paused_at, rt.pause_reason, rt.resumed_at
 `
 
 type SetAgentRuntimesPausedParams struct {
@@ -2459,6 +2495,7 @@ func (q *Queries) SetAgentRuntimesPaused(ctx context.Context, arg SetAgentRuntim
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2701,7 +2738,7 @@ const updateAgentRuntimeCustomName = `-- name: UpdateAgentRuntimeCustomName :one
 UPDATE agent_runtime
 SET custom_name = $1, updated_at = now()
 WHERE id = $2
-RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at
 `
 
 type UpdateAgentRuntimeCustomNameParams struct {
@@ -2739,6 +2776,7 @@ func (q *Queries) UpdateAgentRuntimeCustomName(ctx context.Context, arg UpdateAg
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
@@ -2749,7 +2787,7 @@ SET custom_name = $1, updated_at = now()
 WHERE workspace_id = $2
   AND daemon_id = $3
   AND ($4::uuid IS NULL OR owner_id = $4)
-RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at
 `
 
 type UpdateAgentRuntimeCustomNameByDaemonParams struct {
@@ -2801,6 +2839,7 @@ func (q *Queries) UpdateAgentRuntimeCustomNameByDaemon(ctx context.Context, arg 
 			&i.MaxConcurrentTasks,
 			&i.PausedAt,
 			&i.PauseReason,
+			&i.ResumedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2816,7 +2855,7 @@ const updateAgentRuntimeMaxConcurrentTasks = `-- name: UpdateAgentRuntimeMaxConc
 UPDATE agent_runtime
 SET max_concurrent_tasks = $1, updated_at = now()
 WHERE id = $2
-RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at
 `
 
 type UpdateAgentRuntimeMaxConcurrentTasksParams struct {
@@ -2855,6 +2894,7 @@ func (q *Queries) UpdateAgentRuntimeMaxConcurrentTasks(ctx context.Context, arg 
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
@@ -2863,7 +2903,7 @@ const updateAgentRuntimeVisibility = `-- name: UpdateAgentRuntimeVisibility :one
 UPDATE agent_runtime
 SET visibility = $1, shared_with = $2::uuid[], updated_at = now()
 WHERE id = $3
-RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at
 `
 
 type UpdateAgentRuntimeVisibilityParams struct {
@@ -2902,6 +2942,7 @@ func (q *Queries) UpdateAgentRuntimeVisibility(ctx context.Context, arg UpdateAg
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 	)
 	return i, err
 }
@@ -2935,7 +2976,7 @@ DO UPDATE SET
     updated_at = now()
 WHERE $10::uuid IS NULL
    OR agent_runtime.owner_id = $10::uuid
-RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, (xmax = 0) AS inserted
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at, (xmax = 0) AS inserted
 `
 
 type UpsertAgentRuntimeParams struct {
@@ -2973,6 +3014,7 @@ type UpsertAgentRuntimeRow struct {
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
 	PausedAt           pgtype.Timestamptz `json:"paused_at"`
 	PauseReason        pgtype.Text        `json:"pause_reason"`
+	ResumedAt          pgtype.Timestamptz `json:"resumed_at"`
 	Inserted           bool               `json:"inserted"`
 }
 
@@ -3029,6 +3071,7 @@ func (q *Queries) UpsertAgentRuntime(ctx context.Context, arg UpsertAgentRuntime
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 		&i.Inserted,
 	)
 	return i, err
@@ -3065,7 +3108,7 @@ DO UPDATE SET
     updated_at = now()
 WHERE $11::uuid IS NULL
    OR agent_runtime.owner_id = $11::uuid
-RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, (xmax = 0) AS inserted
+RETURNING id, workspace_id, daemon_id, name, runtime_mode, provider, status, device_info, metadata, last_seen_at, created_at, updated_at, owner_id, legacy_daemon_id, visibility, profile_id, custom_name, shared_with, max_concurrent_tasks, paused_at, pause_reason, resumed_at, (xmax = 0) AS inserted
 `
 
 type UpsertAgentRuntimeWithProfileParams struct {
@@ -3104,6 +3147,7 @@ type UpsertAgentRuntimeWithProfileRow struct {
 	MaxConcurrentTasks pgtype.Int4        `json:"max_concurrent_tasks"`
 	PausedAt           pgtype.Timestamptz `json:"paused_at"`
 	PauseReason        pgtype.Text        `json:"pause_reason"`
+	ResumedAt          pgtype.Timestamptz `json:"resumed_at"`
 	Inserted           bool               `json:"inserted"`
 }
 
@@ -3153,6 +3197,7 @@ func (q *Queries) UpsertAgentRuntimeWithProfile(ctx context.Context, arg UpsertA
 		&i.MaxConcurrentTasks,
 		&i.PausedAt,
 		&i.PauseReason,
+		&i.ResumedAt,
 		&i.Inserted,
 	)
 	return i, err
