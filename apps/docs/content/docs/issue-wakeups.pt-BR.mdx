@@ -87,6 +87,7 @@ Uma execução tem tanto um vínculo com uma etapa do fluxo de trabalho quanto u
 
 | Como o trabalho começa | Vínculo com a etapa |
 |---|---|
+| Uma espera por status (`--until-status`) atinge o status e inicia uma nova execução | O status aguardado, não importa quem criou o despertar. Uma execução iniciada por tempo esgotado ou acionamento manual segue as linhas abaixo. |
 | Um despertar criado por um agente durante uma execução | Herda a etapa da execução de origem, quando houver uma. |
 | Um despertar criado por um membro que inicia uma nova execução | O status atual da tarefa quando o despertar dispara. |
 | Uma nova tentativa automática | Mantém o vínculo da execução pai. |

@@ -408,7 +408,15 @@ SELECT
     -- would be. A wakeup a member registered starts from the issue's status.
     -- So does a merged or deployed wait under the workspace's delivery gate:
     -- the merge it waits for moves the issue on by design (RC-308).
+    -- A status wait that fired starts from the status it awaited: the change
+    -- it waits for has already left the registering run's step, and binding to
+    -- the awaited value still refuses the run once the issue leaves it
+    -- (RC-474). A timeout or "wake now" run never saw that change.
     COALESCE(
+        (SELECT w.condition ->> 'value' FROM issue_wakeup w
+         WHERE sqlc.narg(trigger_evidence_kind)::text = 'issue_wakeup' AND w.id = sqlc.narg(trigger_evidence_ref_id)::uuid
+           AND w.issue_id = sqlc.narg(issue_id) AND w.condition @> '{"type":"issue_field","field":"status"}'
+           AND @wakeup_context::jsonb @> '{"wakeup_evidence":{"facts":[{"event_type":"condition.met"}]}}'),
         (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = sqlc.narg(delegated_from_task_id) AND s.issue_id = sqlc.narg(issue_id)
            AND NOT EXISTS (
                SELECT 1 FROM issue_wakeup w JOIN workspace ws ON ws.id = w.workspace_id

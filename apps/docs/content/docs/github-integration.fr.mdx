@@ -124,14 +124,21 @@ La vérification a lieu lorsqu'un événement de PR touche la tâche : une PR as
 
 Le changement de statut est inscrit dans la chronologie comme une action système qui nomme les PR, et les membres abonnés à la tâche sont notifiés s'ils ont activé les notifications de changement de statut.
 
-**Changements sans suite à donner (sur activation).** Lorsque le réglage d'espace de travail `delivery_gate` vaut `true`, la tâche passe à `Done` au lieu du statut choisi si toutes les PR associées ne modifient que des fichiers listés sous `none` dans le `.multica/delivery.toml` de leur dépôt :
+**Ce qu'un changement fusionné demande encore (sur activation).** Lorsque le réglage d'espace de travail `delivery_gate` vaut `true`, le `.multica/delivery.toml` de chaque dépôt décide de la suite une fois toutes les PR associées fusionnées :
 
 ```toml
 # .multica/delivery.toml
 none = ["docs/", "*.md"]
+pipeline = [".github/"]
 ```
 
-Un motif terminé par `/` couvre tout le contenu de ce répertoire, un motif sans `/` correspond aux noms de fichiers dans n'importe quel répertoire, et `*` ne franchit pas `/`. La GitHub App lit le fichier sur la branche par défaut et a besoin de l'accès en lecture **Contents**. Un fichier non listé, un changement sous `.multica/`, ou un fichier absent ou invalide conserve le comportement normal.
+- **Tous les fichiers sous `none` :** la tâche passe à `Done` au lieu du statut choisi.
+- **Tous les fichiers sous `none` ou `pipeline` :** la tâche passe au statut choisi sans exécution d'agent, puis à `Done` quand toutes les PR associées sont déployées en `live`.
+- **Tout autre fichier :** la tâche passe au statut choisi, et l'exécution du responsable de ce statut ne démarre que quand toutes les PR associées sont déployées en `live`.
+
+Une PR est déployée quand son commit de fusion figure dans le dernier déploiement `live` réussi de son dépôt ([comment Multica connaît les déploiements](/issue-wakeups)) ; jusque-là la tâche attend. Si quelqu'un change le statut ou désactive l'automatisation pendant l'attente, ce choix l'emporte.
+
+Un motif terminé par `/` couvre tout le contenu de ce répertoire, un motif sans `/` correspond aux noms de fichiers dans n'importe quel répertoire, et `*` ne franchit pas `/`. La GitHub App lit le fichier sur la branche par défaut et a besoin de l'accès en lecture **Contents**. Un fichier non listé et tout changement sous `.multica/` comptent comme d'autres fichiers. Un fichier absent ou invalide conserve le comportement normal : le statut choisi, sans attente.
 
 ## Plusieurs espaces de travail
 

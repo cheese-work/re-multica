@@ -87,6 +87,7 @@ A run has a workflow step binding as well as an execution ID. A new execution ID
 
 | How work starts | Step binding |
 |---|---|
+| A status wait (`--until-status`) reaches its status and starts a new run | The awaited status, whoever created the wakeup. A timeout or **Wake now** run follows the rows below. |
 | A wakeup created by an agent during a run | Inherits the source run's step, when it has one. |
 | A wakeup created by a member that starts a new run | The issue's current status when the wakeup fires. |
 | An automatic retry | Keeps the parent run's binding. |
