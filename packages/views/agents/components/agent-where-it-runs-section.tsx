@@ -28,6 +28,7 @@ import {
 } from "../../runtimes/components/rate-limit-section";
 import { buildRuntimeMachines, runtimeRowLabel } from "../../runtimes/components/runtime-machines";
 import { backupCandidates, backupEntry } from "../backup-machines";
+import { runtimeNames, toolOn } from "./agent-runtime-place";
 
 /** More choices than this belong in the full order, which `onManage` opens. */
 const MAX_SUGGESTIONS = 2;
@@ -57,6 +58,11 @@ export function AgentWhereItRunsSection({
     return names;
   }, [runtimes, currentUserId]);
   const nameOf = (id: string) => byId.get(id)?.machine ?? t(($) => $.runtime_order.unknown_runtime);
+  // A move often stays on one machine, so the line about it names the tool too.
+  const movedName = (id: string) => {
+    const name = runtimeNames(runtimes).get(id);
+    return name ? toolOn(name) : nameOf(id);
+  };
 
   const entries = order?.entries ?? [];
   const current = byId.get(agent.runtime_id)?.runtime;
@@ -85,7 +91,7 @@ export function AgentWhereItRunsSection({
 
   const notes = order
     ? [
-        movedFromId && t(($) => $.runtime_order.place.moved, { from: nameOf(movedFromId) }),
+        movedFromId && t(($) => $.runtime_order.place.moved, { from: movedName(movedFromId) }),
         !hasBackup && t(($) => $.runtime_order.where.no_backup, { name: nameOf(agent.runtime_id) }),
         order.held && t(($) => $.runtime_order.state_held),
         !order.enabled && t(($) => $.runtime_order.state_off),

@@ -111,7 +111,7 @@ describe("AgentWhereItRunsSection", () => {
       entries: [entry("two"), entry("one")],
       last_move: { from_runtime_id: "two", to_runtime_id: "one", reason: "offline", applied: true, created_at: "" },
     }));
-    expect(await screen.findByText("Moved here from two.")).toBeInTheDocument();
+    expect(await screen.findByText("Moved here from Claude · two.")).toBeInTheDocument();
   });
 
   it("shows the quota left as upstream words it", async () => {

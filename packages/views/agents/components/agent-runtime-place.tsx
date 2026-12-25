@@ -37,7 +37,7 @@ export type RuntimeNames = ReturnType<typeof runtimeNames>;
 
 type RuntimeName = NonNullable<ReturnType<RuntimeNames["get"]>>;
 
-const toolOn = (name: RuntimeName) => `${providerDisplayName(name.provider)} · ${name.short}`;
+export const toolOn = (name: RuntimeName) => `${providerDisplayName(name.provider)} · ${name.short}`;
 
 /**
  * A row's name for what runs now. The tool comes first so it survives a narrow

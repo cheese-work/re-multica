@@ -40,7 +40,7 @@ import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
-import { runtimeListOptions } from "@multica/core/runtimes";
+import { providerDisplayName, runtimeListOptions } from "@multica/core/runtimes";
 import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -230,8 +230,10 @@ function NameCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
   const place = useDescribeRuntimePlace()(row.agent, names);
   const { t } = useT("agents");
   const { agent, isOwnedByMe } = row;
+  // Tool only: the machine would push the state off a phone's second line.
+  const here = names.get(agent.runtime_id);
   const phoneLine = isAgentRuntimeBound(agent)
-    ? [runtimeLabel(names, agent.runtime_id), place?.note].filter(Boolean).join(" · ")
+    ? [here && providerDisplayName(here.provider), place?.note].filter(Boolean).join(" · ")
     : t(($) => $.row.needs_runtime);
   const isArchived = !!agent.archived_at;
   const isPrivate = agent.visibility === "private";
@@ -256,7 +258,7 @@ function NameCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
       }
       muted={isArchived}
       badges={
-        <>
+        <span className="hidden items-center gap-2 @2xl:flex">
           {isPrivate && !isArchived && (
             <Tooltip>
               <TooltipTrigger
@@ -266,7 +268,7 @@ function NameCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
             </Tooltip>
           )}
           {isOwnedByMe && <CollectionTag>{t(($) => $.row.you)}</CollectionTag>}
-        </>
+        </span>
       }
       description={agent.description || undefined}
     />
@@ -664,7 +666,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
       {
         key: "runtime",
         header: t(($) => $.columns.runtime),
-        width: 220,
+        width: 180,
         hideable: true,
         cell: (row) => <RuntimeCell row={row} names={names} />,
       },
