@@ -101,7 +101,7 @@ export function MapBoxes({ drawing, components, selected, lit, states, onSelect 
                 onDoubleClick={(e) => e.stopPropagation()}
                 onClick={() => onSelect(c.id)}
                 className={cn(
-                  "absolute flex cursor-pointer flex-col gap-1 overflow-hidden rounded-lg border bg-card px-3 py-2.5 text-left hover:bg-accent",
+                  "absolute flex cursor-pointer flex-col gap-1 overflow-hidden rounded-lg border bg-card px-3 py-2 text-left hover:bg-accent",
                   "focus-visible:outline-2 focus-visible:outline-ring",
                   FADE,
                   state?.kind === "you" && "border-brand",
