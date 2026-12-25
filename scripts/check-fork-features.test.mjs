@@ -224,3 +224,39 @@ test("changing only Status and PR needs no new Upstream checked", (t) => {
   r.commit({ "fork-features/a.md": file("a", "delivered"), "fork-features/b.md": file("b", "delivered", "edited") });
   assert.deepEqual([...needsUpstreamCheck(r.ledger, "base")], ["b"]);
 });
+
+test("what the base changed after the branch was cut is not the branch's change", (t) => {
+  const r = repo(
+    t,
+    { "FORK-FEATURES.md": fixture(), "server/a/a.go": "package a\n" },
+    { "fork-features/late.md": file("late"), "server/b/b.go": "package b\n" },
+  );
+  r.git("checkout", "-qb", "base");
+  r.commit({
+    "FORK-FEATURES.md": fixture({ s1: "| S1 | Fix | delivered | public | #3 |" }),
+    "fork-features/late.md": file("late", "delivered"),
+  });
+  r.git("checkout", "-qb", "head", "HEAD~1");
+  r.commit({ "server/a/a.go": "package a // head\n" });
+  assert.deepEqual(mergedButPlanned(r.ledger, "base"), []);
+  r.commit({ "fork-features/late.md": file("late", "planned", "edited") });
+  assert.deepEqual([...needsUpstreamCheck(r.ledger, "base")], ["late"]);
+  assert.deepEqual(mergedButPlanned(r.ledger, "base").map((e) => e.split(":")[0]), ["late"]);
+});
+
+test("a new folder inside a recorded fork folder needs no entry of its own", (t) => {
+  const r = repo(t, {
+    "FORK-FEATURES.md": fixture(),
+    "fork-features/pool.md": `${file("pool", "delivered")}- **Scope:** \`server/internal/pool/\`, \`server/internal/theirs\`\n`,
+    "server/internal/theirs/a.go": "package theirs\n",
+    "server/internal/pool/a.go": "package pool\n",
+  });
+  r.git("branch", "upstream-main");
+  r.git("rm", "-qr", "server/internal/pool");
+  r.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "upstream has no pool");
+  r.git("branch", "-f", "upstream-main");
+  r.git("reset", "-q", "--hard", "HEAD~1");
+  r.git("tag", "base");
+  r.commit({ "server/internal/pool/sub/b.go": "package sub\n", "server/internal/theirs/mine/c.go": "package mine\n" });
+  assert.deepEqual(unrecordedFolders(r.ledger, "base", "upstream-main").map((e) => e.split(":")[0]), ["server/internal/theirs/mine"]);
+});

@@ -70,6 +70,8 @@ const gitIn = (ledgerPath, ...args) =>
   execFileSync("git", ["-C", dirname(ledgerPath), ...args], { encoding: "utf8", maxBuffer: 64 << 20 });
 const gitLines = (ledgerPath, ...args) => gitIn(ledgerPath, ...args).split("\n").filter(Boolean);
 const entryPath = (name) => `fork-features/${name}.md`;
+// Where the branch left the base: what the base gained since is not its change.
+const forkPoint = (ledgerPath, base) => gitLines(ledgerPath, "merge-base", base, "HEAD")[0];
 // The base copy of a file, or "" when the base does not have it.
 const atBase = (ledgerPath, base, path) =>
   gitLines(ledgerPath, "ls-tree", "--name-only", base, "--", path).length ? gitIn(ledgerPath, "show", `${base}:./${path}`) : "";
@@ -78,9 +80,10 @@ const atBase = (ledgerPath, base, path) =>
 // recording a merge is not new work.
 export function needsUpstreamCheck(ledgerPath, base) {
   const work = (text) => text.replace(/^- \*\*(Status|PR):\*\*.*$/gm, "");
+  const from = forkPoint(ledgerPath, base);
   return new Set(
     [...touchedEntries(ledgerPath, base)].filter(
-      (name) => work(atBase(ledgerPath, base, entryPath(name))) !== work(readFileSync(join(dirname(ledgerPath), entryPath(name)), "utf8")),
+      (name) => work(atBase(ledgerPath, from, entryPath(name))) !== work(readFileSync(join(dirname(ledgerPath), entryPath(name)), "utf8")),
     ),
   );
 }
@@ -102,15 +105,16 @@ function shipped(ledgerPath, ...logArgs) {
 // the commit that added them on the base already carried their code.
 export function mergedButPlanned(ledgerPath, base) {
   const text = readFileSync(ledgerPath, "utf8");
-  const before = atBase(ledgerPath, base, "FORK-FEATURES.md");
+  const from = forkPoint(ledgerPath, base);
+  const before = atBase(ledgerPath, from, "FORK-FEATURES.md");
   const changed = touchedEntries(ledgerPath, base);
   const files = readEntries(ledgerPath)
     .filter((e) => changed.has(e.name) && field(e.body, "Status") === "planned")
-    .filter((e) => shipped(ledgerPath, "--diff-filter=A", base, "--", entryPath(e.name)))
+    .filter((e) => shipped(ledgerPath, "--diff-filter=A", from, "--", entryPath(e.name)))
     .map((e) => e.name);
   const rows = (tableAfter(text, "Ledger")?.rows ?? [])
     .filter(([id, , status]) => status === "planned" && rowText(before, id) && rowText(before, id) !== rowText(text, id))
-    .filter(([id]) => shipped(ledgerPath, `-S### ${id} · `, base, "--", "FORK-FEATURES.md"))
+    .filter(([id]) => shipped(ledgerPath, `-S### ${id} · `, from, "--", "FORK-FEATURES.md"))
     .map(([id]) => id);
   return [...rows, ...files].map((id) => `${id}: its code is merged, so set Status to delivered (or retired) and cite the PR`);
 }
@@ -118,16 +122,24 @@ export function mergedButPlanned(ledgerPath, base) {
 // unrecordedFolders names new production folders that upstream does not have
 // and no ledger text mentions. A recorded folder covers the folders inside it.
 export function unrecordedFolders(ledgerPath, base, upstream) {
-  const from = gitLines(ledgerPath, "merge-base", base, "HEAD")[0];
+  const from = forkPoint(ledgerPath, base);
   const has = (ref, dir) => gitLines(ledgerPath, "ls-tree", "-d", "--name-only", ref, "--", dir).length > 0;
   const added = gitLines(ledgerPath, "diff", "--name-only", "--relative", "--diff-filter=AR", `${base}...HEAD`)
     .filter((f) => PRODUCTION.test(f) && !TEST_FILE.test(f));
   const folders = [...new Set(added.map((f) => dirname(f)))].filter((d) => !has(from, d) && !has(upstream, d)).sort();
   const ledger = [readFileSync(ledgerPath, "utf8"), ...readEntries(ledgerPath).map((e) => e.body)].join("\n");
-  const named = (dir) => new RegExp(`${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(ledger);
+  const mentions = (dir, end) => new RegExp(`${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${end}`).test(ledger);
+  const named = (dir) => mentions(dir, "(?![\\w-])");
+  // A fork-only parent counts only when named itself, not through another child.
+  const inRecorded = (dir) => {
+    for (let parent = dirname(dir); parent !== "."; parent = dirname(parent)) {
+      if (!has(upstream, parent) && mentions(parent, "(?!/?[\\w-])")) return true;
+    }
+    return false;
+  };
   const missing = [];
   for (const dir of folders) {
-    if (!named(dir) && !folders.some((d) => dir.startsWith(`${d}/`) && (named(d) || missing.includes(d)))) missing.push(dir);
+    if (!named(dir) && !inRecorded(dir) && !folders.some((d) => dir.startsWith(`${d}/`) && (named(d) || missing.includes(d)))) missing.push(dir);
   }
   return missing.map((dir) => `${dir}: new fork-only folder; add fork-features/<name>.md that names it`);
 }
