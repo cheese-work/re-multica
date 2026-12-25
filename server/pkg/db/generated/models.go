@@ -997,6 +997,17 @@ type CommentReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type ConfirmedAnswer struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ScopeRepo       string             `json:"scope_repo"`
+	ScopePath       string             `json:"scope_path"`
+	AnchorBlobSha   string             `json:"anchor_blob_sha"`
+	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
+	ContentMd5      string             `json:"content_md5"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
 type ContactSalesInquiry struct {
 	ID              pgtype.UUID        `json:"id"`
 	FirstName       string             `json:"first_name"`
