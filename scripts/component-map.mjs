@@ -19,10 +19,10 @@
 // Component tables under different headings become groups in the diagram. An
 // edge to another map stays in the table and is not drawn.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 export const MAX_BOXES = 12;
 export const MAX_PROBLEM_CHARS = 60;
@@ -47,6 +47,12 @@ const EDGE = {
 };
 const ID = /^`([a-z0-9-]+\/[a-z0-9-]+)`$/;
 const MAP_ID = /^(?:Mã bản đồ|Map id): `([a-z0-9-]+(?:\/[a-z0-9-]+)?)`\s*$/;
+// CommonMark: up to three spaces, three or more marks, then the info string.
+const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})\s*([\w-]*)/;
+// Mermaid has no such lines: a block with one ran past its end into the page.
+const MARKDOWN = /^\s*(?:\||#{1,6}\s|`{3}|~{3})/;
+// A line that only makes sense inside a table. The first bar is optional in Markdown.
+const TABLE_ROW = /^\s*(?:\||`[a-z0-9-]+\/[a-z0-9-]+`\s*\|)/;
 // Set by hand in the Mermaid block and kept when it is redrawn.
 const LAYOUT = /^%% layout: (TB|LR|rows)$/m;
 
@@ -67,14 +73,19 @@ export function parseMap(markdown, name = "map") {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = line.match(/^(`{3,})(\w*)/);
+    const fence = line.match(FENCE);
     if (fence) {
       const start = i;
-      while (++i < lines.length && lines[i].trim() !== fence[1]);
+      // The closing fence may be longer than the opening one.
+      const close = new RegExp(`^ {0,3}${fence[1]}${fence[1][0]}*\\s*$`);
+      while (++i < lines.length && !close.test(lines[i]));
+      if (i === lines.length) fail(start, "this code block is never closed");
       if (fence[2] === "mermaid" && !map.mermaid) {
         const source = lines.slice(start + 1, i).join("\n");
         map.mermaid = { source, start: start + 1, end: i };
         map.layout = source.match(LAYOUT)?.[1] ?? "TB";
+        const stray = lines.slice(start + 1, i).findIndex((text) => MARKDOWN.test(text));
+        if (stray >= 0) fail(start + 1 + stray, "the Mermaid block holds Markdown; close its fence above this line");
       }
       continue;
     }
@@ -82,7 +93,11 @@ export function parseMap(markdown, name = "map") {
     if (title) heading = title[1].trim();
     map.id ??= line.match(MAP_ID)?.[1] ?? null;
 
-    if (!line.trim().startsWith("|") || !/^\s*\|[\s|:-]+$/.test(lines[i + 1] ?? "")) continue;
+    if (!TABLE_ROW.test(line)) continue;
+    if (!line.trim().startsWith("|") || !/^\s*\|[\s|:-]+$/.test(lines[i + 1] ?? "")) {
+      fail(i, "this table row is outside a table; look for a blank line above it or a missing separator line");
+      continue;
+    }
     const header = cellsOf(line).join(" | ").normalize("NFC");
     const rows = [];
     for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i++) rows.push([i, cellsOf(lines[i])]);
@@ -222,9 +237,13 @@ export function checkMaps(maps) {
   return errors;
 }
 
-/** The doc with its Mermaid block redrawn. The block must exist, even empty. */
+/**
+ * The doc with its Mermaid block redrawn. The block must exist, even empty.
+ * A map that did not parse in full comes back unchanged: the diagram would lose
+ * boxes, and a block with a wrong end would take the tables with it.
+ */
 export function redraw(markdown, map) {
-  if (!map.mermaid) return markdown;
+  if (!map.mermaid || map.errors.length || !map.components.length) return markdown;
   const lines = markdown.replaceAll("\r\n", "\n").split("\n");
   lines.splice(map.mermaid.start, map.mermaid.end - map.mermaid.start, drawMap(map));
   return lines.join("\n");
@@ -237,36 +256,45 @@ function main([command, ...args]) {
   }
   const fromDocs = args[0] === "--docs";
   const flags = args.slice(1);
-  const cli = (...rest) => JSON.parse(execFileSync("multica", [...rest, ...flags, "--output", "json"], { encoding: "utf8", maxBuffer: 1 << 26 }));
+  const cli = (...rest) => JSON.parse(execFileSync("multica", [...rest, ...flags, "--output", "json"], { encoding: "utf8", maxBuffer: 1 << 26, stdio: "pipe" }));
   const sources = fromDocs
     ? cli("doc", "list", "--scope", "workspace").docs.map(({ id }) => cli("doc", "get", id)).map((doc) => ({ name: doc.title, body: doc.content, doc }))
     : args.map((file) => ({ name: file, body: readFileSync(file, "utf8"), file }));
   const read = () => sources.map((source) => ({ source, map: parseMap(source.body, source.name) })).filter(({ map }) => map);
 
+  const save = (source, next) => {
+    if (source.file) return writeFileSync(source.file, next);
+    const { id, revision } = source.doc;
+    const dir = mkdtempSync(join(tmpdir(), "component-map-"));
+    try {
+      writeFileSync(join(dir, "doc.md"), next);
+      cli("doc", "update", id, "--base-revision", String(revision), "--content-file", join(dir, "doc.md"), "--message", "Redraw the component map from its tables");
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  };
+
+  const failed = [];
   if (command === "write") {
     for (const { source, map } of read()) {
       const next = redraw(source.body, map);
-      // Never redraw from a table that did not parse: the diagram would lose boxes.
-      if (map.errors.length || next === source.body) continue;
-      if (source.file) writeFileSync(source.file, next);
-      else {
-        const dir = mkdtempSync(join(tmpdir(), "component-map-"));
-        try {
-          writeFileSync(join(dir, "doc.md"), next);
-          cli("doc", "update", source.doc.id, "--base-revision", String(source.doc.revision), "--content-file", join(dir, "doc.md"), "--message", "Redraw the component map from its tables");
-        } finally {
-          rmSync(dir, { recursive: true });
-        }
+      if (next === source.body) continue;
+      try {
+        save(source, next);
+        // The server merges an edit made since the read, so check what it saved.
+        source.body = source.file ? next : cli("doc", "get", source.doc.id).content;
+        console.log(`redrew ${source.name}`);
+      } catch (error) {
+        // One refused map must not keep the others stale.
+        failed.push(`${source.name}: write failed: ${(error.stderr || error.message).trim()}`);
       }
-      source.body = next;
-      console.log(`redrew ${source.name}`);
     }
   }
   const maps = read().map(({ map }) => map);
-  const errors = maps.length ? checkMaps(maps) : ["no component map found"];
+  const errors = [...failed, ...(maps.length ? checkMaps(maps) : ["no component map found"])];
   for (const error of errors) console.error(error);
   console.log(`${maps.length} maps, ${maps.flatMap((m) => m.components).length} components, ${maps.flatMap((m) => m.edges).length} edges, ${errors.length} problems`);
   return errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2));

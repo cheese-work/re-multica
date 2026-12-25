@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkMaps, drawMap, MAX_BOXES, parseMap, redraw } from "./component-map.mjs";
 
+const script = fileURLToPath(new URL("./component-map.mjs", import.meta.url));
 // Sample data only: a made-up shop.
 const row = (id, over = {}) => {
   const c = { name: id, problem: "Does its job", status: "xong", step: "-", links: "-", ...over };
@@ -98,11 +99,13 @@ test("a doc without a map id is not a map, and tables inside a code block are ig
 
 test("the command redraws files, then checks them", () => {
   const dir = mkdtempSync(join(tmpdir(), "component-map-test-"));
-  const script = fileURLToPath(new URL("./component-map.mjs", import.meta.url));
   try {
     const file = join(dir, "shop.md");
     writeFileSync(file, doc());
     assert.equal(spawnSync(process.execPath, [script, "check", file]).status, 1);
+    // Started through a symlink it must still run, not pass in silence.
+    symlinkSync(dirname(script), join(dir, "linked"));
+    assert.equal(spawnSync(process.execPath, [join(dir, "linked", "component-map.mjs"), "check", file]).status, 1);
     assert.match(execFileSync(process.execPath, [script, "write", file], { encoding: "utf8" }), /1 maps, 2 components, 1 edges, 0 problems/);
     assert.equal(spawnSync(process.execPath, [script, "check", file]).status, 0);
     // A table that does not parse must not cost the reader a drawn diagram.
@@ -113,4 +116,164 @@ test("the command redraws files, then checks them", () => {
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+// Runs the real command on one file and returns what it did to it.
+function writeFile(body) {
+  const dir = mkdtempSync(join(tmpdir(), "component-map-test-"));
+  try {
+    const file = join(dir, "shop.md");
+    writeFileSync(file, body);
+    const { status, stderr } = spawnSync(process.execPath, [script, "write", file], { encoding: "utf8" });
+    return { status, stderr, after: readFileSync(file, "utf8") };
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
+const CLOSED = "%% layout: TB\n```\n";
+
+test("a Mermaid block may close with a longer fence, and its tables survive a write", () => {
+  const { status, after } = writeFile(doc().replace(CLOSED, "%% layout: TB\n`````\n"));
+  assert.equal(status, 0);
+  assert.match(after, /flowchart TB[\s\S]*\n`````\n/);
+  for (const line of [row("cart"), row("stock"), edge("shop/cart", "shop/stock")]) assert.ok(after.includes(line), line);
+});
+
+test("a fence that never closes is an error, and write leaves the doc alone", () => {
+  // The second doc keeps a component table above the block, so only the fence is wrong.
+  const open = doc().replace(CLOSED, "%% layout: TB\n");
+  const tableFirst = `${doc().split("```mermaid")[0]}| Mã | Tên | Vấn đề | Trạng thái | Bước | Link |\n| --- | --- | --- | --- | --- | --- |\n${row("till")}\n\n\`\`\`mermaid${open.split("```mermaid")[1]}`;
+  for (const body of [open, tableFirst]) {
+    const { status, stderr, after } = writeFile(body);
+    assert.equal(after, body);
+    assert.equal(status, 1);
+    assert.match(stderr, /shop\.md:\d+: this code block is never closed/);
+  }
+});
+
+test("a Mermaid block that runs on to a later fence is an error, and write leaves the doc alone", () => {
+  // The bare fence of the last block closes the Mermaid block, with the edge table inside it.
+  const tables = doc({ edges: [] }).split("```\n")[1].split("## Quan hệ")[0];
+  const edges = doc().split("## Quan hệ")[1];
+  const body = `Mã bản đồ: \`shop\`\n${tables}\`\`\`mermaid\n%% layout: TB\n\n## Quan hệ${edges}\n\`\`\`\nnotes\n`;
+  // Here only text and a code block follow, and the end of that block closes the Mermaid block.
+  const prose = `Mã bản đồ: \`shop\`\n${tables}\`\`\`mermaid\n%% layout: TB\n\nHow to run it:\n\n\`\`\`sh\nmake\n\`\`\`\n`;
+  for (const text of [body, prose]) {
+    const { status, stderr, after } = writeFile(text);
+    assert.equal(after, text);
+    assert.equal(status, 1);
+    assert.match(stderr, /shop\.md:\d+: the Mermaid block holds Markdown/);
+  }
+});
+
+test("write refuses a map without components", () => {
+  const body = doc({ rows: [], edges: [] });
+  const { status, stderr, after } = writeFile(body);
+  assert.equal(after, body);
+  assert.equal(status, 1);
+  assert.match(stderr, /no component table/);
+});
+
+test("a row that fell out of its table is reported, and write leaves the doc alone", () => {
+  const separator = "| --- | --- | --- | --- | --- | --- |\n";
+  const cases = [
+    doc({ rows: [row("cart"), "", row("stock")], edges: [] }),
+    doc({ rows: [row("cart"), row("stock").slice(2)], edges: [] }),
+    doc({ edges: [edge("shop/cart", "shop/stock"), "", edge("shop/stock", "shop/cart")] }),
+    doc({ edges: [] }).replace(separator, ""),
+    doc().replace("| --- | --- | --- | --- |\n| `", "| `"),
+  ];
+  for (const body of cases) {
+    const { status, stderr, after } = writeFile(body);
+    assert.equal(after, body);
+    assert.equal(status, 1);
+    assert.match(stderr, /shop\.md:\d+: this table row is outside a table/);
+  }
+});
+
+// A stand-in for the multica CLI: docs live in a JSON file, and an update needs the current revision.
+const STUB = `#!/usr/bin/env node
+const fs = require("node:fs");
+const { join } = require("node:path");
+const args = process.argv.slice(2);
+const at = (flag) => args[args.indexOf(flag) + 1];
+const file = join(__dirname, "docs.json");
+const docs = JSON.parse(fs.readFileSync(file, "utf8"));
+fs.appendFileSync(join(__dirname, "calls.log"), JSON.stringify(args) + "\\n");
+if (at("--profile") !== "demo" || at("--output") !== "json") { console.error("missing flags"); process.exit(2); }
+const doc = docs.find((d) => d.id === args[2]);
+if (args[1] === "list" && at("--scope") === "workspace") console.log(JSON.stringify({ docs: docs.map(({ id, title }) => ({ id, title })) }));
+else if (args[1] === "get") {
+  console.log(JSON.stringify(doc));
+} else if (args[1] === "update") {
+  // "conflict" and "merge": someone else saved this doc after it was read.
+  if (doc.busy === "conflict" || at("--base-revision") !== String(doc.revision)) { console.error("Error: the doc changed since revision " + at("--base-revision")); process.exit(1); }
+  doc.content = fs.readFileSync(at("--content-file"), "utf8");
+  if (doc.busy === "merge") doc.content = doc.content.replace("| Does its job | xong |", "| Loses items | xong |");
+  doc.revision++;
+  fs.writeFileSync(file, JSON.stringify(docs));
+  console.log(JSON.stringify({ id: doc.id, revision: doc.revision }));
+} else process.exit(2);
+`;
+
+function withDocs(docs, use) {
+  const dir = mkdtempSync(join(tmpdir(), "component-map-test-"));
+  try {
+    writeFileSync(join(dir, "multica"), STUB);
+    chmodSync(join(dir, "multica"), 0o755);
+    writeFileSync(join(dir, "calls.log"), "");
+    writeFileSync(join(dir, "docs.json"), JSON.stringify(docs));
+    const env = { ...process.env, PATH: [dir, dirname(process.execPath), process.env.PATH].join(delimiter) };
+    const run = (command) => spawnSync(process.execPath, [script, command, "--docs", "--profile", "demo"], { encoding: "utf8", env });
+    const saved = () => Object.fromEntries(JSON.parse(readFileSync(join(dir, "docs.json"), "utf8")).map((d) => [d.id, d]));
+    const calls = () => readFileSync(join(dir, "calls.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    use({ run, saved, calls });
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
+const bank = () => doc({ id: "bank", rows: [row("pay").replace("shop/", "bank/")], edges: [] });
+
+test("--docs reads every doc and saves only the redrawn maps, on the revision it read", () => {
+  const notes = "# Notes\n\n```mermaid\nflowchart TB\n```\n";
+  withDocs([{ id: "d1", title: "Shop", content: doc(), revision: 4 }, { id: "d2", title: "Notes", content: notes, revision: 1 }], ({ run, saved, calls }) => {
+    assert.equal(run("check").status, 1);
+    assert.deepEqual(calls().map((args) => args[1]), ["list", "get", "get"]);
+    const written = run("write");
+    assert.equal(written.status, 0, written.stderr);
+    assert.match(written.stdout, /redrew Shop\n1 maps, 2 components, 1 edges, 0 problems/);
+    assert.equal(saved().d1.content, drawn());
+    assert.equal(saved().d1.revision, 5);
+    assert.equal(saved().d2.content, notes);
+    assert.equal(run("check").status, 0);
+    run("write");
+    assert.equal(calls().filter((args) => args[1] === "update").length, 1);
+  });
+});
+
+test("--docs goes on after a refused update, reports it and fails", () => {
+  const broken = bank().replaceAll("bank", "post").replace(CLOSED, "%% layout: TB\n");
+  withDocs([
+    { id: "d1", title: "Shop", content: doc(), revision: 4, busy: "conflict" },
+    { id: "d2", title: "Post", content: broken, revision: 2 },
+    { id: "d3", title: "Bank", content: bank(), revision: 7 },
+  ], ({ run, saved, calls }) => {
+    const { status, stdout, stderr } = run("write");
+    assert.equal(status, 1);
+    assert.match(stderr, /^Shop: write failed: Error: the doc changed since revision 4$/m);
+    assert.equal(saved().d1.content, doc());
+    assert.equal(saved().d2.content, broken);
+    assert.match(stdout, /redrew Bank/);
+    assert.doesNotMatch(stdout, /redrew Shop/);
+    assert.match(saved().d3.content, /flowchart TB/);
+    assert.deepEqual(calls().filter((args) => args[1] === "update").map((args) => args[2]), ["d1", "d3"]);
+  });
+});
+
+test("--docs checks what the server saved, not what it sent", () => {
+  withDocs([{ id: "d1", title: "Shop", content: doc(), revision: 4, busy: "merge" }], ({ run }) => {
+    const { status, stderr } = run("write");
+    assert.equal(status, 1);
+    assert.match(stderr, /Shop: the diagram differs from its tables/);
+  });
 });
