@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -105,5 +106,47 @@ func TestWarnUnservableModel(t *testing.T) {
 				t.Fatalf("warning = %q, want it to contain %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// The check can take up to 100s, so the saved result must be printed before it.
+func TestRunAgentUpdatePrintsResultBeforeModelWarning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "PUT /api/agents/agent-123":
+			json.NewEncoder(w).Encode(map[string]any{"id": "agent-123", "name": "TestAgent", "model": "model-x", "runtime_id": "rt-1"})
+		case "GET /api/runtimes":
+			json.NewEncoder(w).Encode([]map[string]any{{"id": "rt-1", "provider": "hermes"}})
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"status": "completed", "supported": true, "models": []map[string]string{{"id": "model-a"}}})
+		}
+	}))
+	defer srv.Close()
+
+	redirectTestHome(t, t.TempDir())
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	t.Setenv("MULTICA_AGENT_ID", "")
+	t.Setenv("MULTICA_TASK_ID", "")
+
+	cmd := &cobra.Command{Use: "update"}
+	cmd.Flags().String("model", "", "")
+	cmd.Flags().String("output", "table", "")
+	cmd.Flags().String("profile", "", "")
+	if err := cmd.Flags().Set("model", "model-x"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := captureStdout(t, func() error {
+		cmd.SetErr(os.Stdout) // one stream, so the order is observable
+		return runAgentUpdate(cmd, []string{"agent-123"})
+	})
+	if err != nil {
+		t.Fatalf("runAgentUpdate: %v", err)
+	}
+	saved, warned := strings.Index(out, "Agent updated:"), strings.Index(out, "Warning:")
+	if saved < 0 || warned < saved {
+		t.Fatalf("want the result, then the warning; got %q", out)
 	}
 }
