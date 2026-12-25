@@ -270,7 +270,8 @@ function NameCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
           {isOwnedByMe && <CollectionTag>{t(($) => $.row.you)}</CollectionTag>}
         </span>
       }
-      description={agent.description || undefined}
+      // Hidden on a narrow list: the phone line needs that width.
+      description={agent.description ? <span className="hidden @2xl:inline">{agent.description}</span> : undefined}
     />
   );
 }
