@@ -140,6 +140,8 @@ pipeline = [".github/"]
 
 以 `/` 结尾的模式涵盖该目录下的所有文件；不含 `/` 的模式匹配任意目录中的文件名；`*` 不跨越 `/`。该文件由 GitHub App 从默认分支读取，需要 **Contents** 读取权限。未列出的文件和 `.multica/` 下的任何改动都算作其他文件。文件缺失或无效时保持正常行为：改为选定的状态，不等待。
 
+**遗留的 issue。** 如果某个 issue 关联的 PR 已全部合并、仍停留在所选状态且没有任何等待，工作区所有者或管理员可以调用 `POST /api/workspaces/{id}/delivery/reconcile`（须由本人调用，不能来自智能体运行）。适用于开启该开关之前的合并、被拒绝的状态变更，以及失败或从未启动的运行。默认只返回报告。加上 `?dry_run=false` 后，全部为 `none` 的 issue 会进入 `Done`；`pipeline` 或 `live` 的 issue 会重新等待部署，部署之前不会启动运行。无法分类的 issue 和会被拒绝的变更只报告、不改动。每次调用处理 50 个 issue，把 `next_after` 传给 `?after=` 继续处理。
+
 ## 多个工作区
 
 同一个 GitHub App installation 可以连接到多个 Multica 工作区。GitHub 事件会分别进入每个工作区，再按照各自的任务前缀匹配。

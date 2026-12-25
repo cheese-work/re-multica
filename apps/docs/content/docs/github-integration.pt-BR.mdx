@@ -140,6 +140,8 @@ Um PR está implantado quando seu commit de mesclagem está na última implanta�
 
 Um padrão terminado em `/` cobre tudo abaixo desse diretório, um padrão sem `/` corresponde a nomes de arquivo em qualquer diretório, e `*` não atravessa `/`. O arquivo é lido do branch padrão pelo GitHub App, que precisa de acesso de leitura a **Contents**. Um arquivo não listado e qualquer mudança em `.multica/` contam como outros arquivos. Um arquivo ausente ou inválido mantém o comportamento normal: o status escolhido, sem espera.
 
+**Issues que ficaram para trás.** Um proprietário ou administrador do workspace pode chamar `POST /api/workspaces/{id}/delivery/reconcile` (como pessoa, não a partir de uma execução de agente) para issues que continuam no status escolhido com todos os PRs vinculados mesclados e nada em espera: merge anterior à ativação, movimentação recusada ou execução que falhou ou nunca começou. Por padrão, a chamada apenas informa. Com `?dry_run=false`, uma issue totalmente `none` vai para `Done`, e uma `pipeline` ou `live` volta a esperar o deploy, então nenhuma execução começa antes dele. Issues não classificadas e movimentações recusadas são informadas e mantidas como estão. Cada chamada cobre 50 issues; devolva `next_after` em `?after=`.
+
 ## Múltiplos espaços de trabalho
 
 A mesma instalação do GitHub App pode ser conectada a vários espaços de trabalho do Multica. Os eventos do GitHub fluem separadamente para cada espaço de trabalho e são comparados com o prefixo de tarefa próprio de cada espaço de trabalho.
