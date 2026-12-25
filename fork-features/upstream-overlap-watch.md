@@ -1,8 +1,8 @@
 ### upstream-overlap-watch · Warn when upstream ships what the fork is still building
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #201
 - **Gap:** Nothing compares upstream with fork work that is not merged yet, so the fork built an Inbox tab that upstream had already shipped.
 - **Reproduce:** At the pin, `scripts/check-upstream-overlap.test.mjs` does not exist and an entry without `Upstream checked` passes.
 - **Scope:** `scripts/check-upstream-overlap.mjs`, the `Upstream checked` rule in `scripts/check-fork-features.mjs` and one step in `.github/workflows/upstream-conflicts.yml`.

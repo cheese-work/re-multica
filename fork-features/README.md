@@ -20,8 +20,14 @@ name in the heading. `workspace-export.md` looks like this:
 ```
 
 `Status`, `Verdict` and `PR` take the same values as the table columns. Check
-with `node scripts/check-fork-features.mjs --base origin/main`.
+with `node scripts/check-fork-features.mjs --base origin/main --upstream upstream/main`.
 
 Before writing code, search upstream `main`, its open pull requests and issues.
 `Upstream checked` records that search. Every entry a pull request adds or
-changes needs it; older entries do not.
+changes needs it; older entries do not, and a change to only `Status` and `PR`
+does not count.
+
+With `--base`, the check also fails a changed entry that stays `planned` when the
+commit that added it already carried its code. Set it to `delivered` and cite the
+PR. With `--upstream upstream/main`, a new production folder that upstream does
+not have fails unless an entry names its path.

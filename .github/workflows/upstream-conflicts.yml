@@ -1,7 +1,7 @@
 name: Upstream conflicts
 
-# Fails a PR that changes a fork entry without saying what upstream has (see
-# fork-features/README.md), or that adds merge conflicts with upstream, so the fork stays easy to
+# Fails a PR that breaks the fork ledger rules (see fork-features/README.md and
+# scripts/check-fork-features.mjs), or that adds merge conflicts with upstream, so the fork stays easy to
 # sync. Conflicts already on the base branch are not counted. No branch filter:
 # stacked PRs are checked against their own base.
 on:
@@ -27,20 +27,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check that changed fork entries looked upstream
+      - name: Check fork entries
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # A branch opened before the check landed carries the old script.
-          grep -q touchedEntries scripts/check-fork-features.mjs || git checkout origin/main -- scripts/check-fork-features.mjs
-          node scripts/check-fork-features.mjs --base "$BASE_SHA"
+          grep -q unrecordedFolders scripts/check-fork-features.mjs || git checkout origin/main -- scripts/check-fork-features.mjs
+          git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+          node scripts/check-fork-features.mjs --base "$BASE_SHA" --upstream upstream/main
 
       - name: Compare with upstream main
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
           # A branch opened before the check landed does not carry the script yet.
           [ -f scripts/check-upstream-conflicts.mjs ] || git checkout origin/main -- scripts/check-upstream-conflicts.mjs
           node scripts/check-upstream-conflicts.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
