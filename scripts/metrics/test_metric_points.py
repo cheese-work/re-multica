@@ -118,16 +118,18 @@ class Points(unittest.TestCase):
         ws = "00000000-0000-4000-8000-000000000001"
         a = mp.sql(ws, {DAY: mp.points(model, DAY)})
         self.assertEqual(a, mp.sql(ws, {DAY: mp.points(model, DAY)}))
+        self.assertTrue(a.startswith("\\set ON_ERROR_STOP on\n"), "psql must exit non-zero on an SQL error")
         self.assertIn("ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE", a)
         self.assertIn("NULL", a)
 
 
     def test_no_real_workspace_id_is_committed(self):
         uuid_re = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-        for name in sorted(os.listdir(mp.HERE)):
-            path = os.path.join(mp.HERE, name)
-            if os.path.isfile(path):
-                with open(path, errors="ignore") as f:
+        for folder, _, names in os.walk(mp.HERE):
+            for name in names:
+                if name.endswith(".pyc"):
+                    continue
+                with open(os.path.join(folder, name), errors="ignore") as f:
                     found = [u for u in uuid_re.findall(f.read()) if not u.startswith("00000000-")]
                 self.assertEqual(found, [], f"{name}: use a synthetic 00000000- ID")
 
@@ -159,6 +161,11 @@ class Makers(unittest.TestCase):
             f.flush()
             with self.assertRaisesRegex(SystemExit, "nothing written"):
                 mp.main(["--snapshot", f.name, "--workspace-id", "x", "--psql", "false", "--apply"])
+
+    def test_v1_days_are_never_overwritten(self):
+        for day in ("2026-12-16", "20261216", "2026-W51-3"):
+            with self.subTest(day=day), self.assertRaisesRegex(SystemExit, "import_v1"):
+                mp.main(["--snapshot", "absent", "--workspace-id", "x", "--day", day, "--apply"])
 
     def test_404_on_a_pr_known_as_merged_writes_nothing(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json") as f:

@@ -12,8 +12,8 @@ import uuid
 import v2_scorecard as sc
 
 MAKERS = ("v1", "v2", "orca", "unknown")
+MOVE_DAY = "2026-12-17"  # earlier days hold V1 totals from import_v1.py
 FOLLOW_UP = dt.timedelta(days=7)
-MOVE_DAY = "2026-12-17"  # earlier days are V1's
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -106,7 +106,8 @@ def sql(workspace_id, by_day):
         f"('{ws}','{metric}','maker','{maker}','{dt.date.fromisoformat(day)}',"
         f"{'NULL' if value is None else repr(float(value))},'{source}')"
         for day, pts in sorted(by_day.items()) for metric, maker, value, source in pts)
-    return ("INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source) VALUES\n"
+    return ("\\set ON_ERROR_STOP on\n"  # plain psql exits 0 on an SQL error
+            "INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source) VALUES\n"
             f"{rows}\nON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE "
             "SET value = EXCLUDED.value, source = EXCLUDED.source;\n")
 
@@ -134,12 +135,15 @@ def main(argv=None):
     ap.add_argument("--snapshot", required=True)
     ap.add_argument("--workspace-id", required=True)
     ap.add_argument("--pricing", default=os.path.join(HERE, "pricing", "model_prices.json"))
-    ap.add_argument("--day", action="append", help="ICT date, repeatable (default: the last 8 days)")
+    ap.add_argument("--day", action="append", type=lambda d: str(dt.date.fromisoformat(d)),
+                    help="ICT date, repeatable (default: the last 8 days)")
     ap.add_argument("--orca-dir")
     ap.add_argument("--apply", action="store_true", help="write to the database; otherwise print the SQL")
     ap.add_argument("--psql", default=os.environ.get("METRICS_PSQL"),
                     help="shell command that runs SQL from stdin (env METRICS_PSQL)")
     a = ap.parse_args(argv)
+    if any(d < MOVE_DAY for d in a.day or []):
+        sys.exit(f"days before {MOVE_DAY} hold V1 totals (import_v1.py); nothing written")
     if a.apply and not a.psql:
         sys.exit("--apply needs METRICS_PSQL or --psql; nothing written")
     with open(a.snapshot) as f:
