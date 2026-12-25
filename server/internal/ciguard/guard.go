@@ -236,7 +236,7 @@ func Code(command string) string {
 				i += len(m[0]) - 1
 				continue
 			}
-		case c == '\n':
+		case c == '\n' && !continued(command[:i]): // bodies follow the whole line
 			if len(ends) > 0 && feedsShell(out.String()) {
 				ends = nil // the body is a script: keep it
 			}
@@ -255,10 +255,22 @@ func Code(command string) string {
 	return out.String()
 }
 
+// continued reports whether a backslash joins the line ending text to the next.
+func continued(text string) bool {
+	return (len(text)-len(strings.TrimRight(text, `\`)))%2 == 1
+}
+
+// joinedRedirects blanks each & and | that does not separate two commands.
+var joinedRedirects = strings.NewReplacer(">&", " ", "<&", " ", "&>", " ", "|&", "|")
+
 // feedsShell reports whether the last line of code, which opens a heredoc,
-// names a shell in that command or its pipe.
+// names a shell in that command or its pipe. Continued lines are one line.
 func feedsShell(code string) bool {
-	line := code[strings.LastIndexByte(code, '\n')+1:]
+	start := strings.LastIndexByte(code, '\n')
+	for start >= 0 && continued(code[:start]) {
+		start = strings.LastIndexByte(code[:start], '\n')
+	}
+	line := joinedRedirects.Replace(strings.ReplaceAll(code[start+1:], "\\\n", " "))
 	for _, command := range strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == '&' }) {
 		if strings.Contains(command, "<<") && shellWord.MatchString(command) {
 			return true
