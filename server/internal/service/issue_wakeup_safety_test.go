@@ -190,19 +190,14 @@ func TestWakeupTriggerDeleteAndCheckIn(t *testing.T) {
 	}
 }
 
-// Check-ins are allowed only for scheduled checks (every/cron) and
-// user-created continuous raw-event rules, and never for once rules, condition
-// rules, system rules, timeout wakes, joined runs or stale rule revisions.
+// Any wakeup run may report "nothing", whatever its rule or trigger, but only
+// for its own wakeup and only when no member follow-up is owed a reply.
 func TestWakeupCheckInBoundaries(t *testing.T) {
 	f, s, issue, agent := conditionFixture(t)
 	ctx := context.Background()
-	member := parseTestUUID(t, f.UserID)
 
-	checkInWithContext := func(w db.IssueWakeup, extra map[string]any) error {
-		payload := map[string]any{
-			"wakeup_id":       util.UUIDToString(w.ID),
-			"wakeup_revision": w.Revision,
-		}
+	checkIn := func(w db.IssueWakeup, id pgtype.UUID, extra map[string]any) error {
+		payload := map[string]any{"wakeup_id": util.UUIDToString(w.ID)}
 		for k, v := range extra {
 			payload[k] = v
 		}
@@ -213,190 +208,29 @@ func TestWakeupCheckInBoundaries(t *testing.T) {
 			"context":    string(raw),
 			"runtime_id": testutil.Raw("(SELECT runtime_id FROM agent WHERE id='" + agent + "')"),
 		})
-		return s.CheckIn(ctx, issue, w.ID, parseTestUUID(t, task), agent, "nothing needs attention")
+		return s.CheckIn(ctx, issue, id, parseTestUUID(t, task), agent, "nothing needs attention")
 	}
 
-	// Allowed: every, cron, and user-created continuous raw-event rules (including comment.created).
-	everyRule := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "Periodic check"})
-	if err := checkInWithContext(everyRule, nil); err != nil {
-		t.Fatalf("every rule check-in: %v", err)
-	}
-	cronRule := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "cron", CronExpression: "0 9 * * *", Instruction: "Daily check"})
-	if err := checkInWithContext(cronRule, nil); err != nil {
-		t.Fatalf("cron rule check-in: %v", err)
-	}
-	continuousStatus := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"issue.status_changed"}, Instruction: "Watch columns"})
-	if err := checkInWithContext(continuousStatus, map[string]any{
-		"wakeup_evidence": wakeupEvidence{Version: 1, Facts: []wakeupFact{{EventType: "issue.status_changed", Payload: json.RawMessage(`{"status":"todo"}`)}}},
-	}); err != nil {
-		t.Fatalf("continuous status event rule check-in: %v", err)
-	}
-	continuousComment := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.created"}, Instruction: "Listen for risks"})
-	if err := checkInWithContext(continuousComment, map[string]any{
-		"wakeup_evidence": wakeupEvidence{Version: 1, Facts: []wakeupFact{{EventType: "comment.created", Payload: json.RawMessage(`{"comment_id":"c1"}`)}}},
-	}); err != nil {
-		t.Fatalf("continuous comment event rule check-in: %v", err)
-	}
-
-	// Excluded: once event, single-time at, continuous condition (--until-*), and system rules.
-	onceEvent := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Reply once"})
-	if err := checkInWithContext(onceEvent, nil); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("once event rule check-in: %v, want ErrWakeupInput", err)
-	}
-	atRule := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "at", AfterSeconds: 600, Instruction: "One-shot reminder"})
-	if err := checkInWithContext(atRule, nil); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("at rule check-in: %v, want ErrWakeupInput", err)
-	}
-	continuousCond := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous",
+	once := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", EventTypes: []string{"comment.created"}, Instruction: "Reply once"})
+	condition := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Mode: "continuous",
 		Condition: json.RawMessage(`{"type":"issue_field","field":"status","value":"in_review"}`), Instruction: "Review"})
-	if err := checkInWithContext(continuousCond, nil); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("continuous condition rule check-in: %v, want ErrWakeupInput", err)
-	}
-	for _, sysName := range []string{SystemRuleChildDone, SystemRuleBlockersDone} {
-		sysRule, err := f.q.CreateSystemWakeup(ctx, db.CreateSystemWakeupParams{
-			ID:             dbid.NewV7(),
-			WorkspaceID:    parseTestUUID(t, f.WorkspaceID),
-			IssueID:        issue,
-			EventTypes:     []string{"issue.status_changed"},
-			Condition:      json.RawMessage(`{"type":"children_done","each_stage":true}`),
-			ConditionState: "",
-			Enabled:        true,
-			SystemRule:     pgtype.Text{String: sysName, Valid: true},
-		})
+	timedOut := map[string]any{"wakeup_evidence": wakeupEvidence{Version: 1, Facts: []wakeupFact{{EventType: wakeupTimeoutEventType, Payload: json.RawMessage(`{}`)}}}}
+	joined := map[string]any{"wakeup_joined": []joinedWakeup{{WakeupID: util.UUIDToString(once.ID), Revision: once.Revision, Note: "joined"}}}
+	for name, err := range map[string]error{
+		"once":      checkIn(once, once.ID, nil),
+		"condition": checkIn(condition, condition.ID, nil),
+		"timeout":   checkIn(condition, condition.ID, timedOut),
+		"joined":    checkIn(condition, condition.ID, joined),
+	} {
 		if err != nil {
-			t.Fatalf("create system rule %s: %v", sysName, err)
-		}
-		if err := checkInWithContext(sysRule, nil); !errors.Is(err, ErrWakeupInput) {
-			t.Fatalf("system rule %s check-in: %v, want ErrWakeupInput", sysName, err)
+			t.Errorf("%s check-in: %v", name, err)
 		}
 	}
-
-	// Excluded: timeout wake (--on-timeout wake), alone or mixed with an ordinary event.
-	if err := checkInWithContext(continuousStatus, map[string]any{
-		"wakeup_evidence": wakeupEvidence{Version: 1, Facts: []wakeupFact{{EventType: wakeupTimeoutEventType, Payload: json.RawMessage(`{"expires_at":"2026-01-01T00:00:00Z"}`)}}},
-	}); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("timeout wake check-in: %v, want ErrWakeupInput", err)
+	if err := checkIn(once, condition.ID, nil); !errors.Is(err, ErrWakeupForbidden) {
+		t.Errorf("another wakeup's check-in: %v, want ErrWakeupForbidden", err)
 	}
-	if err := checkInWithContext(continuousStatus, map[string]any{
-		"wakeup_evidence": wakeupEvidence{Version: 1, Facts: []wakeupFact{
-			{EventType: "issue.status_changed", Payload: json.RawMessage(`{"status":"todo"}`)},
-			{EventType: wakeupTimeoutEventType, Payload: json.RawMessage(`{"expires_at":"2026-01-01T00:00:00Z"}`)},
-		}},
-	}); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("mixed event+timeout wake check-in: %v, want ErrWakeupInput", err)
-	}
-
-	// Excluded: another wakeup joined this run (wakeup_joined non-empty).
-	if err := checkInWithContext(continuousStatus, map[string]any{
-		"wakeup_joined": []joinedWakeup{{WakeupID: util.UUIDToString(onceEvent.ID), Revision: onceEvent.Revision, Note: "joined once rule"}},
-	}); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("joined run check-in: %v, want ErrWakeupInput", err)
-	}
-
-	// Excluded: once rule updated to continuous while its earlier run is still in flight (revision mismatch).
-	oldRevision := onceEvent.Revision
-	updated, err := s.Save(ctx, issue, member, pgtype.UUID{}, onceEvent.ID, WakeupInput{
-		AgentID: agent, Kind: "event", Mode: "continuous", EventTypes: []string{"comment.created"}, Instruction: "Now continuous",
-	})
-	if err != nil {
-		t.Fatalf("update once rule to continuous: %v", err)
-	}
-	if updated.Revision == oldRevision {
-		t.Fatal("updating wakeup did not bump revision")
-	}
-	if err := checkInWithContext(updated, map[string]any{"wakeup_revision": oldRevision}); !errors.Is(err, ErrWakeupInput) {
-		t.Fatalf("stale-revision run check-in after once->continuous update: %v, want ErrWakeupInput", err)
-	}
-}
-
-// Prompt check-in instructions share wakeupAllowsCheckin with CheckIn: only
-// eligible rules without timeout/condition facts offer the check-in command,
-// and adding a timeout fact to a queued continuous run strips the offer.
-func TestWakeupPromptCheckInOfferMatchesBoundaries(t *testing.T) {
-	cases := []struct {
-		name     string
-		w        db.IssueWakeup
-		evidence wakeupEvidence
-		want     string
-	}{
-		{
-			name: "every",
-			w:    db.IssueWakeup{Kind: "every", Mode: "continuous", Instruction: "x"},
-			want: "This is a scheduled check.",
-		},
-		{
-			name: "cron",
-			w:    db.IssueWakeup{Kind: "cron", Mode: "continuous", Instruction: "x"},
-			want: "This is a scheduled check.",
-		},
-		{
-			name:     "continuous raw event",
-			w:        db.IssueWakeup{Kind: "event", Mode: "continuous", Instruction: "x"},
-			evidence: wakeupEvidence{Version: 1, Facts: []wakeupFact{{EventType: "issue.status_changed", Payload: json.RawMessage(`{}`)}}},
-			want:     "This is a repeating event rule.",
-		},
-		{
-			name: "once event",
-			w:    db.IssueWakeup{Kind: "event", Mode: "once", Instruction: "x"},
-		},
-		{
-			name: "at",
-			w:    db.IssueWakeup{Kind: "at", Mode: "once", Instruction: "x"},
-		},
-		{
-			name: "continuous condition",
-			w:    db.IssueWakeup{Kind: "event", Mode: "continuous", Condition: json.RawMessage(`{"type":"issue_field","field":"status","value":"in_review"}`), Instruction: "x"},
-		},
-		{
-			name: "system rule",
-			w:    db.IssueWakeup{Kind: "event", Mode: "continuous", SystemRule: pgtype.Text{String: SystemRuleChildDone, Valid: true}, Instruction: "x"},
-		},
-		{
-			name:     "continuous event with timeout fact",
-			w:        db.IssueWakeup{Kind: "event", Mode: "continuous", Instruction: "x"},
-			evidence: wakeupEvidence{Version: 1, Facts: []wakeupFact{{EventType: "issue.status_changed", Payload: json.RawMessage(`{}`)}, {EventType: wakeupTimeoutEventType, Payload: json.RawMessage(`{}`)}}},
-		},
-	}
-	for _, c := range cases {
-		rendered := renderWakeupEvidence(c.w, c.evidence)
-		hasOffer := strings.Contains(rendered, "wakeup checkin")
-		if hasOffer != (c.want != "") || (c.want != "" && !strings.Contains(rendered, c.want)) {
-			t.Errorf("%s: rendered check-in offer mismatch (hasOffer=%t, want=%q):\n%s", c.name, hasOffer, c.want, rendered)
-		}
-		if hasOffer && strings.Contains(rendered, "when something changed") {
-			t.Errorf("%s: prompt still says 'when something changed':\n%s", c.name, rendered)
-		}
-	}
-
-	// Merging a timeout receipt into a queued continuous event task removes the check-in offer cleanly without degrading to Legacy.
-	w := db.IssueWakeup{Kind: "event", Mode: "continuous", Instruction: "Watch status"}
-	note1, raw1 := mergeWakeupEvidence(w, db.AgentTaskQueue{}, []db.IssueWakeupReceipt{{EventType: "issue.status_changed", Payload: json.RawMessage(`{"status":"todo"}`)}})
-	if !strings.Contains(note1, "wakeup checkin") {
-		t.Fatalf("initial continuous event prompt lacks check-in offer:\n%s", note1)
-	}
-	ctx1, _ := json.Marshal(map[string]json.RawMessage{"wakeup_evidence": raw1})
-	note2, raw2 := mergeWakeupEvidence(w, db.AgentTaskQueue{Context: ctx1, HandoffNote: pgtype.Text{String: note1, Valid: true}}, []db.IssueWakeupReceipt{{EventType: wakeupTimeoutEventType, Payload: json.RawMessage(`{"expires_at":"2026-01-01T00:00:00Z"}`)}})
-	if strings.Contains(note2, "wakeup checkin") {
-		t.Fatalf("timeout-merged prompt still offers check-in:\n%s", note2)
-	}
-	var merged wakeupEvidence
-	if err := json.Unmarshal(raw2, &merged); err != nil || merged.Legacy != "" || len(merged.Facts) != 2 {
-		t.Fatalf("timeout merge lost structured evidence: %s (err=%v)", raw2, err)
-	}
-
-	// JoinedWakeupNotes tells primary-wakeup runs to post a comment instead of checking in.
-	withPrimary, _ := json.Marshal(map[string]any{
-		"wakeup_id":     "w-primary",
-		"wakeup_joined": []joinedWakeup{{WakeupID: "w-other", Revision: 1, Note: "Wakeup w-other fired."}},
-	})
-	if got := JoinedWakeupNotes(withPrimary); !strings.Contains(got, "rather than ending with a check-in") {
-		t.Fatalf("primary wakeup with joined rule lacks no-check-in note: %q", got)
-	}
-	withoutPrimary, _ := json.Marshal(map[string]any{
-		"wakeup_joined": []joinedWakeup{{WakeupID: "w-other", Revision: 1, Note: "Wakeup w-other fired."}},
-	})
-	if got := JoinedWakeupNotes(withoutPrimary); strings.Contains(got, "check-in") {
-		t.Fatalf("non-wakeup run with joined rule should not mention check-in: %q", got)
+	if err := checkIn(once, once.ID, map[string]any{"wakeup_supplement_inherited": true}); !errors.Is(err, ErrWakeupInput) {
+		t.Errorf("inherited follow-up check-in: %v, want ErrWakeupInput", err)
 	}
 }
 
@@ -560,8 +394,7 @@ func TestWakeupCheckInDoesNotCarryOverToRetry(t *testing.T) {
 		t.Fatalf("retry fallback comments = %d, want 1", n)
 	}
 
-	// Defense in depth: even if a task's context holds a wakeup_checkin stamped
-	// with another task_id (or paired with wakeup_joined), HasWakeupCheckin is false.
+	// Defense in depth: a check-in stamped with another task_id does not count.
 	otherTask := db.AgentTaskQueue{
 		ID:      dbid.NewV7(),
 		Context: json.RawMessage(`{"wakeup_id":"` + util.UUIDToString(w.ID) + `","wakeup_checkin":{"note":"old","task_id":"` + util.UUIDToString(attempt1) + `"}}`),
@@ -569,16 +402,9 @@ func TestWakeupCheckInDoesNotCarryOverToRetry(t *testing.T) {
 	if HasWakeupCheckin(otherTask) {
 		t.Fatal("HasWakeupCheckin accepted a check-in stamped for a different task ID")
 	}
-	joinedTask := db.AgentTaskQueue{
-		ID:      attempt1,
-		Context: json.RawMessage(`{"wakeup_id":"` + util.UUIDToString(w.ID) + `","wakeup_checkin":{"note":"old","task_id":"` + util.UUIDToString(attempt1) + `"},"wakeup_joined":[{"wakeup_id":"other","wakeup_revision":1,"note":"joined"}]}`),
-	}
-	if HasWakeupCheckin(joinedTask) {
-		t.Fatal("HasWakeupCheckin accepted a check-in on a task with wakeup_joined")
-	}
 }
 
-func TestEffectiveWakeupHandoffNoteStripsCheckInWhenJoined(t *testing.T) {
+func TestEffectiveWakeupHandoffNoteStripsCheckInAfterSupplement(t *testing.T) {
 	w := db.IssueWakeup{
 		ID:          dbid.NewV7(),
 		IssueID:     dbid.NewV7(),
@@ -591,20 +417,20 @@ func TestEffectiveWakeupHandoffNoteStripsCheckInWhenJoined(t *testing.T) {
 		Payload:   json.RawMessage(`{"status":"todo"}`),
 	}})
 	if !strings.Contains(note, "wakeup checkin") {
-		t.Fatalf("expected check-in offer in unjoined note:\n%s", note)
+		t.Fatalf("expected check-in offer in the note:\n%s", note)
 	}
-	unjoinedCtx, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_evidence": rawEv})
-	if got := EffectiveWakeupHandoffNote(note, unjoinedCtx); got != note {
-		t.Fatalf("unjoined note was unexpectedly modified:\n%s", got)
+	plainCtx, _ := json.Marshal(map[string]any{"wakeup_id": util.UUIDToString(w.ID), "wakeup_evidence": rawEv})
+	if got := EffectiveWakeupHandoffNote(note, plainCtx); got != note {
+		t.Fatalf("plain note was unexpectedly modified:\n%s", got)
 	}
-	joinedCtx, _ := json.Marshal(map[string]any{
-		"wakeup_id":       util.UUIDToString(w.ID),
-		"wakeup_evidence": rawEv,
-		"wakeup_joined":   []joinedWakeup{{WakeupID: "w-once", Revision: 1, Note: "Wakeup w-once fired."}},
+	inheritedCtx, _ := json.Marshal(map[string]any{
+		"wakeup_id":                   util.UUIDToString(w.ID),
+		"wakeup_evidence":             rawEv,
+		"wakeup_supplement_inherited": true,
 	})
-	stripped := EffectiveWakeupHandoffNote(note, joinedCtx)
+	stripped := EffectiveWakeupHandoffNote(note, inheritedCtx)
 	if strings.Contains(stripped, "wakeup checkin") {
-		t.Fatalf("joined note still contains check-in offer:\n%s", stripped)
+		t.Fatalf("inherited note still contains check-in offer:\n%s", stripped)
 	}
 	if !strings.Contains(stripped, "quoted in instruction") || !strings.Contains(stripped, `"status":"todo"`) {
 		t.Fatalf("stripping check-in offer damaged instruction or trigger facts:\n%s", stripped)

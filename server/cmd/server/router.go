@@ -2630,6 +2630,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Patch("/wakeups/{wakeupID}/instruction", h.EditIssueWakeupInstruction)
 					r.Delete("/wakeups/{wakeupID}", h.DeleteIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/trigger", h.TriggerIssueWakeup)
+					r.Post("/wakeups/checkin", h.CheckInIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/checkin", h.CheckInIssueWakeup)
 					r.Get("/wakeups/{wakeupID}/runs", h.ListIssueWakeupRuns)
 					r.Get("/system-wakeups", h.ListIssueSystemWakeups)

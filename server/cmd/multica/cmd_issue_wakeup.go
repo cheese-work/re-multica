@@ -40,9 +40,9 @@ func newIssueWakeupCommand() *cobra.Command {
 		case "delete":
 			short = "Delete a wakeup and withdraw its runs that have not started"
 		case "checkin":
-			short = "End a scheduled check or repeating event wakeup silently"
-			c := &cobra.Command{Use: use, Args: cobra.ExactArgs(count), Short: short, RunE: func(cmd *cobra.Command, args []string) error { return runIssueWakeup(cmd, args, action) }}
-			c.Long = "Run this from a run started by a scheduled check (every or cron) or a user-created continuous event rule, when the run found nothing that needs a reply. Once rules, condition rules (--until-*), system rules, timeout wakes (--on-timeout wake), and runs joined by another wakeup cannot check in. The note is shown on the rule and in the issue timeline, and the run then posts no comment. Anything else still ends with a comment."
+			short = "End a run with nothing to report without a comment"
+			c := &cobra.Command{Use: "checkin <issue-id> [wakeup-id]", Args: cobra.RangeArgs(1, 2), Short: short, RunE: func(cmd *cobra.Command, args []string) error { return runIssueWakeup(cmd, args, action) }}
+			c.Long = "Run this from a running task that found nothing to report; the run then posts no comment. Runs started by a member's comment, or that a member appended a comment to, cannot check in and must reply. Pass the wakeup id when a wakeup started the run. The note is kept on the run and shown with the wakeup rule."
 			c.Flags().String("note", "", "What the check found, e.g. \"CI still running\" (up to 500 characters)")
 			wake.AddCommand(c)
 			continue
@@ -142,7 +142,11 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 		if note == "" {
 			return fmt.Errorf("--note is required")
 		}
-		if err = client.PostJSON(ctx, path+"/"+url.PathEscape(args[1])+"/checkin", map[string]any{"note": note}, nil); err != nil {
+		target := path
+		if len(args) > 1 {
+			target += "/" + url.PathEscape(args[1])
+		}
+		if err = client.PostJSON(ctx, target+"/checkin", map[string]any{"note": note}, nil); err != nil {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "Checked in; this run will not post a comment.")

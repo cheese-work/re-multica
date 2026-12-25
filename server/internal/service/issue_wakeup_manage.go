@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -145,47 +146,11 @@ func (s *IssueWakeupService) Delete(ctx context.Context, issueID, id, member pgt
 	return nil
 }
 
-// wakeupRuleAllowsCheckin reports whether a rule's configuration allows its
-// runs to end silently with a check-in: scheduled checks (every/cron) and
-// user-created continuous raw-event subscriptions. Once rules, system rules
-// (child_done, blockers_done) and platform-evaluated condition rules
-// (--until-*) always report.
-func wakeupRuleAllowsCheckin(w db.IssueWakeup) bool {
-	if w.SystemRule.Valid || hasWakeupCondition(w.Condition) {
-		return false
-	}
-	return w.Kind == "every" || w.Kind == "cron" || (w.Kind == "event" && w.Mode == "continuous")
-}
-
-// wakeupEvidenceForbidsCheckin reports whether a run's trigger facts include
-// an event that always requires a comment: a deadline timeout wake
-// (--on-timeout wake) or a satisfied platform condition.
-func wakeupEvidenceForbidsCheckin(evidence wakeupEvidence) bool {
-	if strings.Contains(evidence.Legacy, wakeupTimeoutEventType) || strings.Contains(evidence.Legacy, wakeupConditionEventType) {
-		return true
-	}
-	for _, fact := range evidence.Facts {
-		if fact.EventType == wakeupTimeoutEventType || fact.EventType == wakeupConditionEventType {
-			return true
-		}
-	}
-	return false
-}
-
-// wakeupAllowsCheckin is the single source of truth shared between the
-// [WAKEUP] prompt header and CheckIn: a run may check in only when its rule
-// allows it and none of its trigger facts require a report.
-func wakeupAllowsCheckin(w db.IssueWakeup, evidence wakeupEvidence) bool {
-	return wakeupRuleAllowsCheckin(w) && !wakeupEvidenceForbidsCheckin(evidence)
-}
-
-// CheckIn lets a run of a scheduled check or a repeating raw-event rule end
-// without a comment when it found nothing that needs a reply. The note is kept
-// on the run and shown with the rule; the run completion then skips the
-// synthesized fallback comment. This is the only exception to "every run
-// leaves a comment": it needs a running task started by the rule at its
-// current revision, no timeout/condition trigger fact, and no other wakeup
-// joined into the run.
+// CheckIn lets a run that found nothing to report end without a comment. The
+// note is kept on the run (and shown with its wakeup rule, if it has one); run
+// completion then skips the synthesized fallback comment. Only a running run
+// that no member comment asked for can check in. id is optional: a run that no
+// wakeup started has none.
 func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pgtype.UUID, agentID string, note string) error {
 	note = strings.TrimSpace(note)
 	if note == "" || utf8.RuneCountInString(note) > maxWakeupCheckinRunes {
@@ -206,43 +171,33 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 	}
 	var taskCtx struct {
 		WakeupID            string         `json:"wakeup_id"`
-		WakeupRevision      int64          `json:"wakeup_revision"`
 		Evidence            wakeupEvidence `json:"wakeup_evidence"`
-		Joined              []joinedWakeup `json:"wakeup_joined"`
 		SupplementInherited bool           `json:"wakeup_supplement_inherited"`
 	}
 	_ = json.Unmarshal(rawContext, &taskCtx)
-	if taskIssue != issueID || taskCtx.WakeupID != util.UUIDToString(id) || util.UUIDToString(taskAgent) != agentID {
+	if taskIssue != issueID || util.UUIDToString(taskAgent) != agentID || (id.Valid && taskCtx.WakeupID != util.UUIDToString(id)) {
 		return ErrWakeupForbidden
 	}
 	if status != "running" {
-		return fmt.Errorf("%w: only a running check can check in", ErrWakeupConflict)
+		return fmt.Errorf("%w: only a running run can check in", ErrWakeupConflict)
 	}
-	w, err := q.LocklessWakeup(ctx, id)
-	if err != nil {
+	// A member is owed a reply to a comment that started this run or an earlier
+	// attempt of it, or that was appended to one of them. A wakeup run's trigger
+	// comment is only its delivery thread.
+	var owesReply bool
+	if err = tx.QueryRow(ctx, `WITH RECURSIVE attempt AS (
+		SELECT id,retry_of_task_id,parent_task_id,trigger_comment_id,coalesced_comment_ids FROM agent_task_queue WHERE id=$1
+		UNION
+		SELECT t.id,t.retry_of_task_id,t.parent_task_id,t.trigger_comment_id,t.coalesced_comment_ids
+		FROM agent_task_queue t JOIN attempt a ON t.id=COALESCE(a.retry_of_task_id,a.parent_task_id)
+	)
+	SELECT EXISTS(SELECT 1 FROM task_supplement s JOIN attempt a ON s.task_id=a.id)
+		OR ($2::bool AND EXISTS(SELECT 1 FROM comment c JOIN attempt a ON c.id=a.trigger_comment_id OR c.id=ANY(a.coalesced_comment_ids) WHERE c.author_type='member'))`,
+		taskID, taskCtx.WakeupID == "").Scan(&owesReply); err != nil {
 		return err
 	}
-	if taskCtx.WakeupRevision != w.Revision {
-		return fmt.Errorf("%w: wakeup changed after this run started; post a comment instead", ErrWakeupInput)
-	}
-	if !wakeupRuleAllowsCheckin(w) {
-		return fmt.Errorf("%w: check-ins are for scheduled checks and repeating event rules; post a comment instead", ErrWakeupInput)
-	}
-	if wakeupEvidenceForbidsCheckin(taskCtx.Evidence) {
-		return fmt.Errorf("%w: this run must report its result; post a comment instead", ErrWakeupInput)
-	}
-	if len(taskCtx.Joined) > 0 {
-		return fmt.Errorf("%w: another wakeup joined this run; post a comment instead", ErrWakeupInput)
-	}
-	if taskCtx.SupplementInherited {
-		return fmt.Errorf("%w: a comment was appended to an earlier attempt of this run; post a comment instead", ErrWakeupInput)
-	}
-	hasSupplement, err := q.TaskHasSupplement(ctx, taskID)
-	if err != nil {
-		return err
-	}
-	if hasSupplement {
-		return fmt.Errorf("%w: a comment was appended to this run; post a comment instead", ErrWakeupInput)
+	if owesReply || taskCtx.SupplementInherited {
+		return fmt.Errorf("%w: a member comment asked for this run; post a comment instead", ErrWakeupInput)
 	}
 	var now time.Time
 	if err = tx.QueryRow(ctx, "SELECT now()").Scan(&now); err != nil {
@@ -256,19 +211,33 @@ func (s *IssueWakeupService) CheckIn(ctx context.Context, issueID, id, taskID pg
 	if _, err = tx.Exec(ctx, "UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb)||jsonb_build_object('wakeup_checkin',$2::jsonb) WHERE id=$1", taskID, checkin); err != nil {
 		return err
 	}
-	details := map[string]any{"note": note, "task_id": util.UUIDToString(taskID)}
-	if actorType, actorID := wakeupManualTriggerActor(taskCtx.Evidence); actorType != "" && actorID != "" {
-		details["triggered_by_type"] = actorType
-		details["triggered_by_id"] = actorID
-	}
-	activity, err := recordWakeupActivity(ctx, q, w, wakeupActivityCheckin, "agent", taskAgent, details)
-	if err != nil {
-		return err
+	var activity []wakeupActivity
+	if taskCtx.WakeupID != "" {
+		ruleID, err := util.ParseUUID(taskCtx.WakeupID)
+		if err != nil {
+			return err
+		}
+		w, err := q.LocklessWakeup(ctx, ruleID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			details := map[string]any{"note": note, "task_id": util.UUIDToString(taskID)}
+			if actorType, actorID := wakeupManualTriggerActor(taskCtx.Evidence); actorType != "" && actorID != "" {
+				details["triggered_by_type"] = actorType
+				details["triggered_by_id"] = actorID
+			}
+			row, err := recordWakeupActivity(ctx, q, w, wakeupActivityCheckin, "agent", taskAgent, details)
+			if err != nil {
+				return err
+			}
+			activity = append(activity, row)
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.publishWakeupActivities(activity)
+	s.publishWakeupActivities(activity...)
 	return nil
 }
 
@@ -291,28 +260,17 @@ func wakeupManualTriggerActor(evidence wakeupEvidence) (string, string) {
 }
 
 // HasWakeupCheckin reports whether a completed run ended with a valid check-in
-// recorded for this specific task attempt (not carried over from a retry,
-// joined wakeup, or timeout/condition wake), in which case its completion posts
-// no fallback comment.
+// recorded for this specific task attempt (not carried over from a retry), in
+// which case its completion posts no fallback comment.
 func HasWakeupCheckin(task db.AgentTaskQueue) bool {
 	var ctx struct {
-		WakeupID string `json:"wakeup_id"`
-		Checkin  *struct {
-			Note   string `json:"note"`
+		Checkin *struct {
 			TaskID string `json:"task_id"`
 		} `json:"wakeup_checkin"`
-		Evidence            wakeupEvidence `json:"wakeup_evidence"`
-		Joined              []joinedWakeup `json:"wakeup_joined"`
-		SupplementInherited bool           `json:"wakeup_supplement_inherited"`
+		SupplementInherited bool `json:"wakeup_supplement_inherited"`
 	}
-	if json.Unmarshal(task.Context, &ctx) != nil || ctx.WakeupID == "" || ctx.Checkin == nil {
+	if json.Unmarshal(task.Context, &ctx) != nil || ctx.Checkin == nil || ctx.SupplementInherited {
 		return false
 	}
-	if len(ctx.Joined) > 0 || ctx.SupplementInherited || wakeupEvidenceForbidsCheckin(ctx.Evidence) {
-		return false
-	}
-	if ctx.Checkin.TaskID != "" && ctx.Checkin.TaskID != util.UUIDToString(task.ID) {
-		return false
-	}
-	return true
+	return ctx.Checkin.TaskID == "" || ctx.Checkin.TaskID == util.UUIDToString(task.ID)
 }
