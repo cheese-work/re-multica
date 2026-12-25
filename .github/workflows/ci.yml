@@ -1631,6 +1631,9 @@ jobs:
       - name: Test check script
         run: bash scripts/check.test.sh
 
+      - name: Test delivery metrics
+        run: python3 -m unittest discover -s scripts/metrics
+
       - name: Test worktree database cleanup
         run: bash scripts/worktree-db.test.sh
 

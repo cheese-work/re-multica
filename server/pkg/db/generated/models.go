@@ -1990,6 +1990,16 @@ type MemberSearchAccess struct {
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
 }
 
+type MetricPoint struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Metric      string        `json:"metric"`
+	ScopeType   string        `json:"scope_type"`
+	ScopeID     string        `json:"scope_id"`
+	At          pgtype.Date   `json:"at"`
+	Value       pgtype.Float8 `json:"value"`
+	Source      string        `json:"source"`
+}
+
 type NotificationPreference struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
