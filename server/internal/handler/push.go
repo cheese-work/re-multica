@@ -15,6 +15,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 )
@@ -60,6 +61,10 @@ func validPushEndpoint(raw string) bool {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
+	// Only an IPv6 literal has a colon, and its zone can end in any suffix.
+	if strings.Contains(host, ":") {
+		return false
+	}
 	for _, allowed := range pushServiceHosts {
 		if host == allowed || (strings.HasPrefix(allowed, ".") && strings.HasSuffix(host, allowed)) {
 			return true
@@ -98,6 +103,17 @@ func requestToken(r *http.Request) string {
 		return cookie.Value
 	}
 	return ""
+}
+
+// RequireLoginSession refuses every credential but a signed-in session.
+func RequireLoginSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !middleware.IsLoginSession(r.Context()) {
+			writeError(w, http.StatusForbidden, "this needs a signed-in session")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *Handler) GetPushConfig(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +200,7 @@ func (h *Handler) DeletePushSubscription(w http.ResponseWriter, r *http.Request)
 	}
 	var req pushSubscriptionRequest
 	r.Body = http.MaxBytesReader(w, r.Body, pushRequestMaxBytes)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Endpoint == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Endpoint == "" || strings.ContainsRune(req.Endpoint, 0) {
 		writeError(w, http.StatusBadRequest, "endpoint is required")
 		return
 	}

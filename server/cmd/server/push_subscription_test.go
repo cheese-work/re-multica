@@ -160,6 +160,10 @@ func TestPushSubscriptionRefusesUnsafeInput(t *testing.T) {
 		"https://evil.example.com/x", "https://fcm.googleapis.com.evil.example/x",
 		"https://user@fcm.googleapis.com/x", "https://fcm.googleapis.com:8080/x",
 		"https://fcm.googleapis.com/" + strings.Repeat("a", 2100),
+		// An IPv6 zone ends in an allowed suffix but dials the address before it.
+		"https://[::ffff:127.0.0.1%25.push.apple.com]/x",
+		"https://[::ffff:169.254.169.254%25.push.apple.com]/x",
+		"https://[fd00::1%25.notify.windows.com]/x",
 	} {
 		if code, body := pushCall(t, alice, "POST", pushPath, browserSubscription(endpoint)); code != http.StatusBadRequest {
 			t.Errorf("%.80s: %d %s", endpoint, code, body)
@@ -178,6 +182,9 @@ func TestPushSubscriptionRefusesUnsafeInput(t *testing.T) {
 	bad["keys"] = map[string]string{"p256dh": "short", "auth": "short"}
 	if code, _ := pushCall(t, alice, "POST", pushPath, bad); code != http.StatusBadRequest {
 		t.Errorf("bad keys accepted: %d", code)
+	}
+	if code, body := pushCall(t, alice, "DELETE", pushPath, map[string]string{"endpoint": "https://fcm.googleapis.com/\x00"}); code != http.StatusBadRequest {
+		t.Errorf("delete with a NUL: %d %s", code, body)
 	}
 }
 
@@ -216,5 +223,65 @@ func TestLogoutDropsOnlyThatSessionsPushSubscriptions(t *testing.T) {
 	}
 	if pushRows(t, onLaptop) != 0 || pushRows(t, onPhone) != 1 {
 		t.Fatalf("after logout: laptop=%d phone=%d", pushRows(t, onLaptop), pushRows(t, onPhone))
+	}
+}
+
+// Devices follow the person across workspaces, so only their own sign-in may
+// reach them: a token (which may be bound to one workspace) may not.
+func TestPushSubscriptionNeedsALoginSession(t *testing.T) {
+	enablePush(t)
+	userID, _ := pushUser(t)
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	pat := "mul_" + uuid.NewString()
+	f.Insert(t, "personal_access_token", dbfx.Cols{
+		"user_id": userID, "name": "push", "token_hash": auth.HashToken(pat), "token_prefix": pat[:12],
+	})
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		if code, body := pushCall(t, pat, method, pushPath, browserSubscription(pushEndpoint())); code != http.StatusForbidden {
+			t.Errorf("%s with a personal access token: %d %s", method, code, body)
+		}
+	}
+
+	// A sign-in token without a `sid` could never be cleaned up at logout.
+	noSID, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": userID, "exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString(auth.JWTSecret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body := pushCall(t, noSID, "POST", pushPath, browserSubscription(pushEndpoint())); code != http.StatusBadRequest {
+		t.Errorf("subscribe without a sid: %d %s", code, body)
+	}
+}
+
+func TestPushConfigNeverReturnsThePrivateKey(t *testing.T) {
+	enablePush(t)
+	_, alice := pushUser(t)
+	code, body := pushCall(t, alice, "GET", "/api/push/config", nil)
+	if code != http.StatusOK || strings.TrimSpace(body) != `{"enabled":true,"public_key":"test-public"}` {
+		t.Fatalf("config = %d %s", code, body)
+	}
+}
+
+// The web client authenticates by cookie.
+func TestCookieLogoutDropsPushSubscriptions(t *testing.T) {
+	enablePush(t)
+	_, session := pushUser(t)
+	endpoint := pushEndpoint()
+	if code, body := pushCall(t, session, "POST", pushPath, browserSubscription(endpoint)); code != http.StatusOK {
+		t.Fatalf("subscribe: %d %s", code, body)
+	}
+	req, err := http.NewRequest("POST", testServer.URL+"/auth/logout", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: auth.AuthCookieName, Value: session})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || pushRows(t, endpoint) != 0 {
+		t.Fatalf("cookie logout: %d, rows=%d", resp.StatusCode, pushRows(t, endpoint))
 	}
 }

@@ -2091,10 +2091,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// account records follow the person who started a run of their own
 		// agent (RequireTrigger).
 		r.With(h.RequireSelf).Patch("/api/me", h.UpdateMe)
-		// Web Push devices belong to the person across workspaces, so a
-		// workspace-scoped agent credential never reaches them.
+		// Web Push devices belong to the person across workspaces, so only their
+		// own sign-in reaches them: no token, which may be bound to one workspace.
 		r.Route("/api/push", func(r chi.Router) {
-			r.Use(handler.RequireHumanActor)
+			r.Use(handler.RequireLoginSession)
 			r.Get("/config", h.GetPushConfig)
 			r.Get("/subscriptions", h.ListPushSubscriptions)
 			r.Post("/subscriptions", h.UpsertPushSubscription)
