@@ -34,6 +34,8 @@ const (
 type journal struct {
 	ID, Phase, PriorSHA, SHA, From, To, Reason string
 	Quarantine                                 bool
+	Warning                                    string // added to the alert
+	Alerted                                    bool   // the blocked incident is recorded
 }
 
 var crashPoint = func(string) {} // tests kill the process here

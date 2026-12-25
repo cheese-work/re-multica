@@ -192,6 +192,10 @@ func TestHelperProcess(t *testing.T) {
 		}
 	}
 	s := service{root: root}
+	if _, err := os.Stat(s.file("state/journal.json")); err == nil {
+		_ = Recover(context.Background(), s.config()) // the helper died and came back
+		return
+	}
 	sha, _ := hashFile(s.file("bin/staged"))
 	_ = Run(context.Background(), s.config(), Attempt{ID: "a1", Staged: s.file("bin/staged"), SHA256: sha, From: "1.0.0", To: "1.1.0"})
 }
@@ -270,6 +274,37 @@ func TestConsumedBaselineStartIsNeverReplayed(t *testing.T) {
 	}
 	if got := strings.Count(s.read("alerts"), "a1 blocked"); got != 1 {
 		t.Fatalf("alerts = %q, want one", s.read("alerts"))
+	}
+}
+
+func TestCrashAfterBlockedStillAlerts(t *testing.T) {
+	s, _ := newInstall(t, deadImage)
+	crashAt(t, s, "baseline started")
+	if err := s.Stop(context.Background()); err != nil { // the restored daemon died
+		t.Fatal(err)
+	}
+	crashAt(t, s, "blocked saved")
+	for range 3 {
+		if err := Recover(context.Background(), s.config()); !errors.Is(err, ErrBlocked) {
+			t.Fatalf("Recover = %v", err)
+		}
+	}
+	if got := strings.Count(s.read("alerts"), "a1 blocked"); got != 1 {
+		t.Fatalf("alerts = %q, want one", s.read("alerts"))
+	}
+}
+
+func TestFailedQuarantineStillRestores(t *testing.T) {
+	s, a := newInstall(t, hungImage)
+	cfg := s.config()
+	cfg.HealthTimeout = time.Second
+	cfg.Quarantine = func(string) error { return errors.New("no channel state") }
+	if err := Run(context.Background(), cfg, a); !errors.Is(err, ErrRolledBack) {
+		t.Fatalf("Run = %v", err)
+	}
+	s.assertRuns(t, oldImage)
+	if got := s.read("alerts"); !strings.Contains(got, "a1 rolled_back") || !strings.Contains(got, "quarantine failed: no channel state") {
+		t.Fatalf("alerts = %q", got)
 	}
 }
 

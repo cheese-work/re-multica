@@ -119,6 +119,9 @@ func Recover(ctx context.Context, cfg Config) error {
 		case phaseCommitted: // work may have started on it: never roll back
 			return cfg.dir().clear()
 		case phaseBlocked:
+			if !j.Alerted { // the helper died before the incident was recorded
+				return cfg.block(ctx, j)
+			}
 			return ErrBlocked
 		case phaseBaseline:
 			// Never replay a consumed start: only verify what runs.
@@ -147,11 +150,15 @@ func (cfg Config) restore(ctx context.Context, j *journal, reason string) error 
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	if err == nil && j.Quarantine {
-		err = cfg.Quarantine(j.SHA)
-	}
 	if err == nil {
 		err = cfg.stop(ctx)
+	}
+	// After the stop, and never a gate: the prior binary comes back either way.
+	if j.Quarantine {
+		j.Warning = ""
+		if qerr := cfg.Quarantine(j.SHA); qerr != nil {
+			j.Warning = "; quarantine failed: " + qerr.Error()
+		}
 	}
 	if got, herr := hashFile(cfg.Live); err == nil && (herr != nil || got != j.PriorSHA) {
 		if got, err = hashFile(cfg.Live + ".prev"); err == nil && got != j.PriorSHA {
@@ -217,22 +224,28 @@ func (cfg Config) restored(ctx context.Context, j *journal) error {
 
 func (cfg Config) block(ctx context.Context, j *journal) error {
 	err := cfg.dir().save(j, phaseBlocked)
-	cfg.alert(ctx, j, "blocked")
+	if cfg.alert(ctx, j, "blocked") {
+		j.Alerted = true
+		err = errors.Join(err, cfg.dir().save(j, phaseBlocked))
+	}
 	return errors.Join(ErrBlocked, err)
 }
 
 // alert keeps one incident per attempt in the outbox until the collector takes it.
-func (cfg Config) alert(ctx context.Context, j *journal, result string) {
+// It reports whether the incident was recorded.
+func (cfg Config) alert(ctx context.Context, j *journal, result string) bool {
 	next := "check why the release failed before approving another"
 	if result == "blocked" {
 		next = "restore the daemon by hand, then remove the update journal"
 	}
-	data, _ := json.Marshal(Incident{j.ID, cfg.Host, j.From, j.To, j.Reason, result, next})
+	data, _ := json.Marshal(Incident{j.ID, cfg.Host, j.From, j.To, j.Reason + j.Warning, result, next})
 	fmt.Fprintf(os.Stderr, "multica update incident: %s\n", data)
-	if err := writeDurable(cfg.dir().path("incident-"+j.ID+".json"), data, 0o600); err != nil {
+	err := writeDurable(cfg.dir().path("incident-"+j.ID+".json"), data, 0o600)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "multica update incident not saved: %v\n", err)
 	}
 	cfg.flush(ctx)
+	return err == nil
 }
 
 func (cfg Config) flush(ctx context.Context) {
