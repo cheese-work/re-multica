@@ -35,8 +35,11 @@ git archive --format=tar "$commit" | remote "tar -xf - -C $dir"
 # The fork section of /changelog, written as CD writes it. The GitHub token stays in the
 # environment of this one command (the existing gh login), never on a command line.
 entries=$(mktemp -d)/entries.json
-GH_TOKEN=${GH_TOKEN:-$(gh auth token)} GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-cheese-work/re-multica} \
-  node "$here/../fork-changelog-fetch.mjs" --sha "$commit" --out "$entries"
+for _ in 1 2 3; do # the fetch gives up after 3 minutes, which a busy Mac can pass
+  GH_TOKEN=${GH_TOKEN:-$(gh auth token)} GITHUB_REPOSITORY=${GITHUB_REPOSITORY:-cheese-work/re-multica} \
+    node "$here/../fork-changelog-fetch.mjs" --sha "$commit" --out "$entries"
+  [ ! -s "$entries" ] || break
+done
 test -s "$entries" || { echo "no fork changelog entries: /changelog would differ from the deployment" >&2; exit 1; }
 remote "mkdir -p $dir/apps/web/.fork-changelog && cat > $dir/apps/web/.fork-changelog/entries.json" < "$entries"
 remote "cd $dir && umask 077 && cat > stack.env" <<EOF

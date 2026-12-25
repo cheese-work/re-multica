@@ -6,7 +6,7 @@
 <dict>
   <key>Label</key><string>work.cheese.doop-baseline</string>
   <key>ProgramArguments</key>
-  <array><string>/opt/homebrew/bin/node</string><string>REPO/scripts/baseline/auto.mjs</string></array>
+  <array><string>/usr/bin/caffeinate</string><string>-i</string><string>/opt/homebrew/bin/node</string><string>REPO/scripts/baseline/auto.mjs</string></array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
