@@ -2729,6 +2729,21 @@ export const MachineShutdownStateSchema = z.object({
 }).loose();
 export type MachineShutdownState = z.infer<typeof MachineShutdownStateSchema>;
 
+// `state` and `stays_reason` stay plain strings, so a newer server's value is
+// shown as a run that stays here instead of dropping the whole list.
+const MachineRunSchema = z.object({
+  task_id: z.string(),
+  agent_id: z.string(),
+  issue_id: z.string().nullable().default(null),
+  issue_number: z.number().nullable().default(null),
+  issue_title: z.string().nullable().default(null),
+  state: z.string(),
+  backup_runtime_id: z.string().nullable().default(null),
+  stays_reason: z.string().default(""),
+}).loose();
+export const MachineRunsResponseSchema = z.object({ runs: z.array(MachineRunSchema) }).loose();
+export type MachineRun = z.infer<typeof MachineRunSchema>;
+
 export const WorkspaceRuntimeRateLimitsResponseSchema = z.object({
   rate_limits: z
     .record(z.string(), z.unknown())
