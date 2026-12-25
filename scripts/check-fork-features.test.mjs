@@ -2,11 +2,19 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { checkLedger, featureShare, readEntries, touchedEntries } from "./check-fork-features.mjs";
+import {
+  checkLedger,
+  featureShare,
+  mergedButPlanned,
+  needsUpstreamCheck,
+  readEntries,
+  touchedEntries,
+  unrecordedFolders,
+} from "./check-fork-features.mjs";
 
 const row = (id) => `### ${id} · Change
 
@@ -67,7 +75,7 @@ const entry = (name, change = "Other fix") => ({
 
 test("a per-change file is validated and counted like a row", () => {
   assert.deepEqual(checkLedger(fixture(), [entry("other-fix")]), []);
-  assert.equal(featureShare(fixture(), [entry("other-fix")]), "3 public / 7 classified = 42.9% (revisit)");
+  assert.equal(featureShare(fixture(), [entry("other-fix")]), "3 public / 7 classified");
   const bad = { name: "other-fix", body: "### wrong · Fix\n" };
   const errors = checkLedger(fixture(), [bad]);
   assert.ok(errors.includes('fork-features/other-fix.md: heading must be "### other-fix · <change>"'), errors.join("\n"));
@@ -143,4 +151,76 @@ test("touched entries are the added or changed files since the base", () => {
   git("commit", "-qm", "head");
   assert.deepEqual([...touchedEntries(join(dir, "FORK-FEATURES.md"), "base")].sort(), ["edited", "new"]);
   rmSync(dir, { recursive: true, force: true });
+});
+
+// A repository whose base holds the given files, one commit per step.
+function repo(t, ...steps) {
+  const dir = mkdtempSync(join(tmpdir(), "fork-features-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+  const commit = (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    }
+    git("add", "-A");
+    git("commit", "-qm", "step");
+  };
+  git("init", "-q");
+  steps.forEach(commit);
+  return { ledger: join(dir, "FORK-FEATURES.md"), git, commit };
+}
+
+const file = (name, status = "planned", note = "g") =>
+  `### ${name} · ${name}\n\n- **Status:** ${status}\n- **Verdict:** public\n- **PR:** ${status === "planned" ? "—" : "#7"}\n- **Gap:** ${note}\n`;
+
+test("a touched planned entry whose code is already on the base fails", (t) => {
+  const r = repo(
+    t,
+    { "FORK-FEATURES.md": fixture() },
+    { "fork-features/shipped.md": file("shipped"), "server/a/a.go": "package a\n" },
+    { "fork-features/paper.md": file("paper") },
+    { "fork-features/untouched.md": file("untouched"), "server/b/b.go": "package b\n" },
+  );
+  r.git("tag", "base");
+  r.commit({
+    "fork-features/shipped.md": file("shipped", "planned", "edited"),
+    "fork-features/paper.md": file("paper", "planned", "edited"),
+    "fork-features/fresh.md": file("fresh"),
+    "server/c/c.go": "package c\n",
+  });
+  assert.deepEqual(mergedButPlanned(r.ledger, "base").map((e) => e.split(":")[0]), ["shipped"]);
+});
+
+test("a touched planned ledger row whose code is already on the base fails", (t) => {
+  const r = repo(t, { "FORK-FEATURES.md": fixture(), "server/a/a.go": "package a\n" });
+  r.git("tag", "base");
+  r.commit({ "FORK-FEATURES.md": fixture({ sections: row("S0") + "\n" + row("S1") + "- **Note:** n\n" }) });
+  assert.deepEqual(mergedButPlanned(r.ledger, "base").map((e) => e.split(":")[0]), ["S1"]);
+});
+
+test("a new fork-only production folder needs an entry that names it", (t) => {
+  const r = repo(t, { "FORK-FEATURES.md": fixture(), "server/old/old.go": "package old\n" });
+  r.git("checkout", "-qb", "upstream-main");
+  r.commit({ "server/theirs/theirs.go": "package theirs\n" });
+  r.git("checkout", "-qb", "head", "HEAD~1");
+  r.git("tag", "base");
+  r.commit({
+    "server/old/more.go": "package old\n",
+    "server/theirs/theirs.go": "package theirs\n",
+    "server/mine/mine.go": "package mine\n",
+    "server/mine/sub/sub.go": "package sub\n",
+    "server/named/named.go": "package named\n",
+    "apps/docs/content/notes/a.mdx": "text\n",
+    "packages/views/only-tests/a.test.ts": "test\n",
+    "fork-features/named.md": `${file("named")}- **Scope:** \`server/named\`\n`,
+  });
+  assert.deepEqual(unrecordedFolders(r.ledger, "base", "upstream-main").map((e) => e.split(":")[0]), ["server/mine"]);
+});
+
+test("changing only Status and PR needs no new Upstream checked", (t) => {
+  const r = repo(t, { "fork-features/a.md": file("a"), "fork-features/b.md": file("b") });
+  r.git("tag", "base");
+  r.commit({ "fork-features/a.md": file("a", "delivered"), "fork-features/b.md": file("b", "delivered", "edited") });
+  assert.deepEqual([...needsUpstreamCheck(r.ledger, "base")], ["b"]);
 });
