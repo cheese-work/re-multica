@@ -97,9 +97,8 @@ func claimRun(t *testing.T, taskID string, rendersJoined bool) string {
 }
 
 // When another wakeup joins a continuous event wakeup at claim time, the
-// claimed response strips the check-in offer from HandoffNote so the primary
-// [WAKEUP] block never contradicts [WAKEUP — joined this run].
-func TestClaimJoinedWakeupStripsCheckInOfferFromHandoffNote(t *testing.T) {
+// claimed response carries both instructions.
+func TestClaimJoinedWakeupKeepsPrimaryInstruction(t *testing.T) {
 	ctx := context.Background()
 	issueID := dbfx.Issue(t, "joined wakeup prompt consistency")
 	t.Cleanup(func() { cleanupChildDoneIssue(issueID) })
@@ -150,11 +149,8 @@ func TestClaimJoinedWakeupStripsCheckInOfferFromHandoffNote(t *testing.T) {
 	if failure != nil {
 		t.Fatalf("claim failed: %+v", failure)
 	}
-	if !strings.Contains(resp.WakeupJoined, "Answer the person's comment") || !strings.Contains(resp.WakeupJoined, "rather than ending with a check-in") {
-		t.Fatalf("WakeupJoined missing joined instruction or no-check-in guidance:\n%s", resp.WakeupJoined)
-	}
-	if strings.Contains(resp.HandoffNote, "wakeup checkin") {
-		t.Fatalf("HandoffNote still offers wakeup checkin after another wakeup joined:\n%s", resp.HandoffNote)
+	if !strings.Contains(resp.WakeupJoined, "Answer the person's comment") {
+		t.Fatalf("WakeupJoined missing joined instruction:\n%s", resp.WakeupJoined)
 	}
 	if !strings.Contains(resp.HandoffNote, "Check column exit criteria") {
 		t.Fatalf("HandoffNote lost primary instruction:\n%s", resp.HandoffNote)
@@ -312,13 +308,7 @@ func TestWakeupSupplementAndJoinedOnceSurviveTimeoutRetry(t *testing.T) {
 		if !strings.Contains(resp2.WakeupJoined, "Must report this once rule") {
 			t.Fatalf("attempt 2 lost joined once instruction after retry claim:\n%s", resp2.WakeupJoined)
 		}
-		if strings.Contains(resp2.HandoffNote, "wakeup checkin") {
-			t.Fatalf("attempt 2 HandoffNote offered check-in with inherited joined rule:\n%s", resp2.HandoffNote)
-		}
 		startRun(t, attempt2)
-		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt2), agent, "try silent"); err == nil {
-			t.Fatal("attempt 2 accepted check-in despite inherited joined once rule")
-		}
 		out, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Reporting the once wakeup on retry."})
 		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(attempt2), out, "", "", "", false, "", ""); err != nil {
 			t.Fatal(err)
@@ -433,16 +423,13 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 	})
 
 	t.Run("retry_claims_before_scheduler", func(t *testing.T) {
-		issueID, agent, continuousID, onceID, attempt1 := setupJoinedAttempt1(t, "claim-first")
+		issueID, _, _, onceID, attempt1 := setupJoinedAttempt1(t, "claim-first")
 		attempt2 := failBeforeStart(t, attempt1)
 
 		// Claim retry BEFORE the wakeup scheduler runs takenReceipts.
 		resp2 := claimWithJoined(t, attempt2)
 		if got := strings.Count(resp2.WakeupJoined, "Once instruction alpha"); got != 1 {
 			t.Fatalf("retry claim-first joined count = %d, want 1:\n%s", got, resp2.WakeupJoined)
-		}
-		if strings.Contains(resp2.HandoffNote, "wakeup checkin") {
-			t.Fatalf("retry HandoffNote offered check-in with re-reserved once rule:\n%s", resp2.HandoffNote)
 		}
 		// Scheduler runs while attempt2 is dispatched, then after attempt2 starts:
 		// must never spawn a separate task for onceID.
@@ -460,9 +447,6 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 		if onceEnabled {
 			t.Fatal("expected once rule disabled after retry started with its reservation")
 		}
-		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt2), agent, "try silent"); err == nil {
-			t.Fatal("retry accepted check-in despite joined once rule")
-		}
 		out, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Handled once rule on retry."})
 		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(attempt2), out, "", "", "", false, "", ""); err != nil {
 			t.Fatal(err)
@@ -473,7 +457,7 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 	})
 
 	t.Run("scheduler_runs_before_retry_claims", func(t *testing.T) {
-		issueID, agent, continuousID, onceID, attempt1 := setupJoinedAttempt1(t, "tick-first")
+		_, _, _, onceID, attempt1 := setupJoinedAttempt1(t, "tick-first")
 		attempt2 := failBeforeStart(t, attempt1)
 
 		// Scheduler runs FIRST (releases attempt1's reservation; attempt2 is queued).
@@ -486,16 +470,10 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 		if got := strings.Count(resp2.WakeupJoined, "Once instruction alpha"); got != 1 {
 			t.Fatalf("retry tick-first joined count = %d, want 1:\n%s", got, resp2.WakeupJoined)
 		}
-		if strings.Contains(resp2.HandoffNote, "wakeup checkin") {
-			t.Fatalf("retry HandoffNote offered check-in with joined once rule:\n%s", resp2.HandoffNote)
-		}
 		startRun(t, attempt2)
 		runWakeupTick(t)
 		if n := wakeupRunsOf(t, onceID); n != 0 {
 			t.Fatalf("once rule spawned %d extra runs", n)
-		}
-		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt2), agent, "try silent"); err == nil {
-			t.Fatal("retry accepted check-in despite joined once rule")
 		}
 	})
 
@@ -543,15 +521,12 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 				if n := wakeupRunsOf(t, onceID); n != 0 {
 					t.Fatalf("once rule spawned %d extra runs on attempt 3", n)
 				}
-				if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt3), agent, "try silent"); err == nil {
-					t.Fatal("attempt 3 accepted check-in despite joined once rule")
-				}
 			})
 		}
 	})
 
 	t.Run("mixed_started_and_unstarted_entries_across_retries", func(t *testing.T) {
-		issueID, agent, continuousID, onceA, attempt1 := setupJoinedAttempt1(t, "mixed")
+		issueID, agent, _, onceA, attempt1 := setupJoinedAttempt1(t, "mixed")
 		// Attempt 1 STARTS (consuming onceA) and then times out.
 		startRun(t, attempt1)
 		runWakeupTick(t)
@@ -598,9 +573,6 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 		if strings.Contains(resp3.WakeupJoined, "Once instruction beta") {
 			t.Fatalf("attempt 3 leaked unstarted disabled onceB:\n%s", resp3.WakeupJoined)
 		}
-		if strings.Contains(resp3.HandoffNote, "wakeup checkin") {
-			t.Fatalf("attempt 3 offered check-in despite inherited onceA:\n%s", resp3.HandoffNote)
-		}
 		if n := wakeupRunsOf(t, onceA); n != 0 {
 			t.Fatalf("onceA spawned %d extra runs", n)
 		}
@@ -608,9 +580,6 @@ func TestWakeupJoinedOncePreStartFailureAndMultiRoundRetry(t *testing.T) {
 			t.Fatalf("disabled onceB spawned %d runs", n)
 		}
 		startRun(t, attempt3)
-		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(continuousID), parseUUID(attempt3), agent, "try silent"); err == nil {
-			t.Fatal("attempt 3 accepted check-in despite inherited onceA")
-		}
 		out, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Covered inherited onceA."})
 		if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(attempt3), out, "", "", "", false, "", ""); err != nil {
 			t.Fatal(err)
@@ -817,7 +786,6 @@ func TestWakeupJoinedContinuousChainNotDuplicatedOnPreStartRetry(t *testing.T) {
 // task.failed receipt discarded by the scheduler (fire_count=1, 1 merged log).
 func TestWakeupJoinedOnceMultiEventNotDuplicatedOnStartedRetry(t *testing.T) {
 	ctx := context.Background()
-	svc := &service.IssueWakeupService{Tasks: testHandler.TaskService}
 	rt := dbfx.Runtime(t, "once-multievent-rt", testutil.Cols{"provider": "claude"})
 	agent := dbfx.Agent(t, "once-multievent-agent", rt)
 	issueID := dbfx.Issue(t, "once multievent started retry")
@@ -890,9 +858,6 @@ func TestWakeupJoinedOnceMultiEventNotDuplicatedOnStartedRetry(t *testing.T) {
 	if got := strings.Count(resp2.WakeupJoined, "Multi-event once instruction"); got != 1 {
 		t.Fatalf("attempt 2 joined once count = %d, want 1:\n%s", got, resp2.WakeupJoined)
 	}
-	if strings.Contains(resp2.HandoffNote, "wakeup checkin") {
-		t.Fatalf("attempt 2 offered check-in despite inherited once rule:\n%s", resp2.HandoffNote)
-	}
 
 	startRun(t, attempt2)
 	runWakeupTick(t)
@@ -908,9 +873,6 @@ func TestWakeupJoinedOnceMultiEventNotDuplicatedOnStartedRetry(t *testing.T) {
 	}
 	if n := wakeupRunsOf(t, onceID); n != 0 {
 		t.Fatalf("once rule spawned %d extra runs, want 0", n)
-	}
-	if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(statusRuleID), parseUUID(attempt2), agent, "try silent"); err == nil {
-		t.Fatal("attempt 2 accepted check-in despite inherited once rule")
 	}
 	out, _ := json.Marshal(protocol.TaskCompletedPayload{Output: "Handled once rule on retry."})
 	if _, err := testHandler.TaskService.CompleteTask(ctx, parseUUID(attempt2), out, "", "", "", false, "", ""); err != nil {
@@ -1005,13 +967,7 @@ func TestWakeupJoinedLegacyEntriesWithoutTaskID(t *testing.T) {
 		if got := strings.Count(resp.WakeupJoined, "Legacy locked once rule"); got != 1 {
 			t.Fatalf("reclaim under row lock dropped legacy joined entry (count=%d):\n%s", got, resp.WakeupJoined)
 		}
-		if strings.Contains(resp.HandoffNote, "wakeup checkin") {
-			t.Fatalf("reclaim under row lock restored check-in offer despite held receipt:\n%s", resp.HandoffNote)
-		}
 		startRun(t, taskID)
-		if err := svc.CheckIn(ctx, parseUUID(issueID), parseUUID(statusRuleID), parseUUID(taskID), agent, "try silent"); err == nil {
-			t.Fatal("check-in accepted despite legacy joined entry held on reclaim")
-		}
 		runWakeupTick(t)
 		if n := wakeupRunsOf(t, onceID); n != 0 {
 			t.Fatalf("once rule spawned %d extra runs", n)
@@ -1153,13 +1109,10 @@ func TestWakeupSameTaskReclaimRestoresCheckInOfferWhenJoinedRuleDisabled(t *test
 	commentOn(t, issueID, "Trigger temporary once rule", "", "")
 	runWakeupTick(t)
 
-	// Claim 1 joins onceID -> strips check-in offer.
+	// Claim 1 joins onceID.
 	resp1 := claimWithJoined(t, taskID)
 	if !strings.Contains(resp1.WakeupJoined, "Temporary once rule") {
 		t.Fatalf("claim 1 missing joined rule:\n%s", resp1.WakeupJoined)
-	}
-	if strings.Contains(resp1.HandoffNote, "wakeup checkin") {
-		t.Fatalf("claim 1 should strip check-in offer:\n%s", resp1.HandoffNote)
 	}
 
 	// Disable onceID before same-task reclaim.

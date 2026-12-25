@@ -752,8 +752,7 @@ func receiptIDs(receipts []db.IssueWakeupReceipt) []pgtype.UUID {
 // JoinedWakeupNotes renders the wakeups that joined a run, for its prompt.
 func JoinedWakeupNotes(context []byte) string {
 	var stored struct {
-		WakeupID string         `json:"wakeup_id"`
-		Joined   []joinedWakeup `json:"wakeup_joined"`
+		Joined []joinedWakeup `json:"wakeup_joined"`
 	}
 	if json.Unmarshal(context, &stored) != nil {
 		return ""
@@ -763,9 +762,6 @@ func JoinedWakeupNotes(context []byte) string {
 		if strings.TrimSpace(j.Note) != "" {
 			notes = append(notes, strings.TrimSpace(j.Note))
 		}
-	}
-	if len(notes) > 0 && stored.WakeupID != "" {
-		notes = append(notes, "Because another wakeup joined this run, post a comment covering every wakeup rather than ending with a check-in.")
 	}
 	return strings.Join(notes, "\n\n")
 }
