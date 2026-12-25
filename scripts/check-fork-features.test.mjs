@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-
 import { fileURLToPath } from "node:url";
 
-import { checkLedger, featureShare, readEntries } from "./check-fork-features.mjs";
+import { checkLedger, featureShare, readEntries, touchedEntries } from "./check-fork-features.mjs";
 
 const row = (id) => `### ${id} · Change
 
@@ -91,4 +93,54 @@ test("a missing ledger or unknown verdict fails", () => {
     .includes("S1: verdict must be public, private-config, plugin-<name> or drop"));
   assert.ok(checkLedger(fixture({ units: ["| Unit A | public |", "| Unit B | plugin-x |", "| Unit C | drop |", "| Unit D | drop |"] }))
     .includes('Classified unit "Unit A" needs a non-public verdict'));
+});
+
+const SHA = "8398936ae8ac2a9bde52dd9bb63392debbb6ec19";
+const checked = (value) => {
+  const e = entry("other-fix");
+  return { name: e.name, body: `${e.body}- **Upstream checked:** ${value}\n` };
+};
+const fieldErrors = (e, touched) =>
+  checkLedger(fixture(), [e], touched).filter((m) => m.includes("Upstream checked"));
+
+test("an entry the PR touches needs a well-formed Upstream checked field", () => {
+  const touched = new Set(["other-fix"]);
+  assert.equal(fieldErrors(entry("other-fix"), touched).length, 1);
+  for (const good of [
+    `${SHA} 2026-12-26; nearest: https://github.com/multica-ai/multica/pull/13519; lacks: open questions`,
+    `${SHA} 2026-12-26; nearest: none (searched: quiet window, debounce); lacks: any debounce`,
+  ]) assert.deepEqual(fieldErrors(checked(good), touched), [], good);
+  for (const bad of [
+    "yes",
+    `8398936 2026-12-26; nearest: none (searched: x); lacks: y`,
+    `${SHA} 2026-13-45; nearest: none (searched: x); lacks: y`,
+    `${SHA} 2026-12-26; nearest: none; lacks: y`,
+    `${SHA} 2026-12-26; nearest: none (searched: x); lacks:`,
+    `${SHA} 2026-12-26; nearest: something; lacks: y`,
+  ]) assert.equal(fieldErrors(checked(bad), touched).length, 1, bad);
+});
+
+test("an untouched old entry passes without Upstream checked", () => {
+  assert.deepEqual(checkLedger(fixture(), [entry("other-fix")], new Set()), []);
+  assert.deepEqual(checkLedger(fixture(), [entry("other-fix")]), []);
+});
+
+test("touched entries are the added or changed files since the base", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fork-features-"));
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+  const put = (name, text) => writeFileSync(join(dir, "fork-features", name), text);
+  git("init", "-q");
+  mkdirSync(join(dir, "fork-features"));
+  for (const name of ["old.md", "edited.md", "gone.md", "README.md"]) put(name, `${name}\n`);
+  git("add", "-A");
+  git("commit", "-qm", "base");
+  git("tag", "base");
+  put("edited.md", "more\n");
+  put("new.md", "new\n");
+  put("README.md", "docs\n");
+  rmSync(join(dir, "fork-features", "gone.md"));
+  git("add", "-A");
+  git("commit", "-qm", "head");
+  assert.deepEqual([...touchedEntries(join(dir, "FORK-FEATURES.md"), "base")].sort(), ["edited", "new"]);
+  rmSync(dir, { recursive: true, force: true });
 });

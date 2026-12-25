@@ -3,14 +3,20 @@
 // fork-features/): every fork change has a status, an Architecture C verdict and
 // the four retirement fields, and no unit is counted twice. Prints the public
 // share, which is computed so that no entry has to edit a shared total.
-// Usage: node scripts/check-fork-features.mjs [path]
+// Usage: node scripts/check-fork-features.mjs [path] [--base <ref>]
+// With --base, each entry file added or changed since that ref must also say
+// what upstream already has:
+//   - **Upstream checked:** <upstream main sha> <YYYY-MM-DD>; nearest: <link | none (searched: terms)>; lacks: <text>
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const STATUSES = new Set(["planned", "delivered", "retired"]);
 const FIELDS = ["Gap", "Reproduce", "Retire when", "Rollback"];
 const LIMIT = 33;
+const CHECKED = /^[0-9a-f]{40} (\d{4}-\d{2}-\d{2}); nearest: (https:\/\/\S+|none \(searched: [^)]+\)); lacks: \S.*$/;
 
 // One feature is one unit: the same name may not appear twice in or across tables.
 const unitKey = (name) => name.toLowerCase().replace(/[`*_]/g, "").replace(/[^a-z0-9@]+/g, " ").trim();
@@ -48,7 +54,22 @@ function field(body, name) {
   return body.match(new RegExp(`^- \\*\\*${name}:\\*\\* *(.*)$`, "m"))?.[1].trim() ?? "";
 }
 
-export function checkLedger(text, entries = []) {
+// touchedEntries names the entry files added or changed between base and HEAD.
+export function touchedEntries(ledgerPath, base) {
+  const out = execFileSync(
+    "git",
+    ["-C", dirname(ledgerPath), "diff", "--name-only", "--relative", "--diff-filter=d", "-z", `${base}...HEAD`, "--", "fork-features"],
+    { encoding: "utf8" },
+  );
+  return new Set(out.split("\0").filter((f) => f.endsWith(".md") && !f.endsWith("/README.md")).map((f) => f.slice("fork-features/".length, -3)));
+}
+
+const isChecked = (value) => {
+  const date = value.match(CHECKED)?.[1];
+  return Boolean(date) && new Date(`${date}T00:00:00Z`).toJSON()?.startsWith(date) === true;
+};
+
+export function checkLedger(text, entries = [], touched = new Set()) {
   const errors = [];
   const ledger = tableAfter(text, "Ledger");
   if (!ledger || ledger.header.join("|") !== "ID|Change|Status|Verdict|PR") {
@@ -95,6 +116,9 @@ export function checkLedger(text, entries = []) {
     const change = body.match(/^### (\S+) · (.*)$/m);
     if (change?.[1] !== name) errors.push(`fork-features/${name}.md: heading must be "### ${name} · <change>"`);
     checkRow([name, change?.[2].trim() ?? "", field(body, "Status"), field(body, "Verdict"), field(body, "PR")], body);
+    if (touched.has(name) && !isChecked(field(body, "Upstream checked"))) {
+      errors.push(`fork-features/${name}.md: needs "- **Upstream checked:** <40-char upstream sha> <YYYY-MM-DD>; nearest: <link | none (searched: terms)>; lacks: <text>"`);
+    }
   }
 
   const carried = tableAfter(text, "Classified, not carried");
@@ -107,7 +131,8 @@ export function checkLedger(text, entries = []) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const path = process.argv[2] ?? fileURLToPath(new URL("../FORK-FEATURES.md", import.meta.url));
+  const { values, positionals } = parseArgs({ options: { base: { type: "string" } }, allowPositionals: true });
+  const path = positionals[0] ?? fileURLToPath(new URL("../FORK-FEATURES.md", import.meta.url));
   let text;
   try {
     text = readFileSync(path, "utf8");
@@ -116,7 +141,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const entries = readEntries(path);
-  const errors = checkLedger(text, entries);
+  const errors = checkLedger(text, entries, values.base ? touchedEntries(path, values.base) : undefined);
   for (const e of errors) console.error(e);
   if (errors.length) process.exit(1);
   console.log(`${path}: ok, feature rows ${featureShare(text, entries)}`);
