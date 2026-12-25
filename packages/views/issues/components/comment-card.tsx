@@ -1220,7 +1220,7 @@ function CommentRowImpl({
           row box, so a LONG reply keeps its author + actions visible while you
           scroll its body, then releases once this reply ends. */}
       <StickyHeaderShell
-        className={cn("flex items-center gap-2 pt-[var(--comment-card-padding-y,0.75rem)] pb-1", COMMENT_CARD_PX)}
+        className={cn("flex items-center gap-2 pt-[var(--comment-card-padding-y,0.75rem)] pb-1 max-[760px]:has-[[data-run-model-only]]:flex-wrap", COMMENT_CARD_PX)}
       >
         <ActorAvatar
           actorType={entry.actor_type}
@@ -2041,7 +2041,7 @@ function CommentCardImpl({
                   : "pt-[var(--comment-card-padding-y,0.75rem)] pb-2",
             )}
           >
-            <div className="flex min-h-7 items-center gap-2">
+            <div className="flex min-h-7 items-center gap-2 max-[760px]:has-[[data-run-model-only]]:flex-wrap">
               {deleted ? (
                 // The thread's root was deleted; its replies still hang off it.
                 <span className="min-w-0 truncate text-body italic text-muted-foreground">

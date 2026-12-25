@@ -47,10 +47,13 @@ export function RunLabel({ issueId, taskId }: { issueId: string; taskId: string 
   return (
     <Popover>
       <PopoverTrigger
+        data-run-model-only={tier ? undefined : ""}
         className={cn(
           // The pseudo element gives the 22px chip a 44px press area.
-          "relative inline-flex h-[22px] min-w-0 cursor-pointer items-center gap-1 rounded-sm text-micro after:absolute after:inset-x-0 after:-inset-y-[11px] focus-visible:outline-2 focus-visible:outline-ring",
-          tier && "bg-muted px-1.5",
+          "relative inline-flex h-[22px] min-w-0 cursor-pointer items-center gap-1 rounded-sm text-micro after:absolute after:inset-x-0 after:-inset-y-[11px] hover:ring-1 hover:ring-border focus-visible:outline-2 focus-visible:outline-ring",
+          // A bare model has no room beside the header actions on a phone, so
+          // it takes its own line there (the header rows wrap for it).
+          tier ? "bg-muted px-1.5" : "max-[760px]:order-last max-[760px]:basis-full max-[760px]:pl-8 max-[760px]:after:top-0",
         )}
         aria-label={t(($) => $.run_label.button, {
           label: [tier, model && shortModel(model)].filter(Boolean).join(", "),
