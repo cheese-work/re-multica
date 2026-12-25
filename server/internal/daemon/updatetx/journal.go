@@ -67,6 +67,7 @@ func Guard(dir, live string) error {
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("%w: no journal directory: %v", ErrBlocked, err)
 	}
+	_ = mark(dir, live) // Run repeats this and does fail
 	cfg := journalDir(dir)
 	j, err := cfg.load()
 	if err != nil || j == nil || j.Phase == phaseCommitted {

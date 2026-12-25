@@ -11,6 +11,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"time"
 )
 
 // UpdateAck is what the helper compares with the attempt it is verifying.
@@ -25,14 +26,14 @@ type updateGate struct {
 	boot UpdateAck // set only when this process started under an open attempt
 
 	mu    sync.Mutex
-	acked map[string]bool // runtimes the server has answered since this start
+	acked map[string]time.Time // last server answer per runtime since this start
 }
 
 func newUpdateGate(dir string) *updateGate {
 	if dir == "" {
 		return nil
 	}
-	g := &updateGate{dir: dir, acked: map[string]bool{}}
+	g := &updateGate{dir: dir, acked: map[string]time.Time{}}
 	// An unreadable journal or image leaves boot empty: no acknowledgement, so
 	// the helper restores the previous release.
 	if id, err := pendingUpdate(dir); err == nil && id != "" {
@@ -58,12 +59,12 @@ func (g *updateGate) holdReason() string {
 }
 
 func (g *updateGate) serverAnswered(runtimeID string) {
-	if g == nil || g.boot.AttemptID == "" {
+	if g == nil {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.acked[runtimeID] = true
+	g.acked[runtimeID] = time.Now()
 }
 
 // ack is nil until the server has answered for every registered runtime.
@@ -77,7 +78,7 @@ func (g *updateGate) ack(runtimeIDs []string) *UpdateAck {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, id := range runtimeIDs {
-		if !g.acked[id] {
+		if g.acked[id].IsZero() {
 			return nil
 		}
 	}
@@ -103,6 +104,23 @@ func hashRunningImage() (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// ready names the journal this daemon obeys while the server has recently
+// answered for every runtime. Without that, a new release could not
+// acknowledge either, so the helper must not install one.
+func (g *updateGate) ready(runtimeIDs []string, fresh time.Duration) string {
+	if g == nil || len(runtimeIDs) == 0 {
+		return ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, id := range runtimeIDs {
+		if time.Since(g.acked[id]) > fresh {
+			return ""
+		}
+	}
+	return g.dir
 }
 
 // claimsPausedReason is why nothing is being claimed, for /health.

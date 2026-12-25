@@ -18,5 +18,8 @@ func Pending(dir string) (string, error) {
 	if err != nil || j == nil || j.Phase == phaseCommitted {
 		return "", err
 	}
+	if j.ID == "" { // "" would read as no open attempt
+		return "", fmt.Errorf("%w: open attempt without an ID", ErrBlocked)
+	}
 	return j.ID, nil
 }

@@ -32,6 +32,8 @@ type HealthResponse struct {
 	Draining bool `json:"draining,omitempty"`
 	// UpdateAck answers the update helper while an attempt is open (RC-190).
 	UpdateAck *UpdateAck `json:"update_ack,omitempty"`
+	// UpdateReady tells the helper this daemon could acknowledge a release.
+	UpdateReady string `json:"update_ready,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -694,6 +696,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			ReloadPendingReason: d.reloadPending(),
 			ClaimsPausedReason:  d.claimsPausedReason(),
 			UpdateAck:           d.updateGate.ack(d.allRuntimeIDs()),
+			UpdateReady:         d.updateGate.ready(d.allRuntimeIDs(), d.wsHeartbeatFreshness()),
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,

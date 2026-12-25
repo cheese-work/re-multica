@@ -34,6 +34,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -5912,6 +5913,10 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 		})
 		return
 	}
+	if d.updateGate != nil {
+		d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{"status": "failed", "error": "CLI is managed by the update helper on this machine"})
+		return
+	}
 	if update.Deferrable {
 		d.handleQueuedUpdate(ctx, runtimeID, update)
 		return
@@ -6030,7 +6035,15 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 // `updating` CAS guard and for reporting status back to the server / triggering
 // the restart — extracted so the server-triggered path (handleUpdate) and the
 // auto-update poller (autoUpdateLoop) share the exact same execution body.
-func (d *Daemon) runUpdate(targetVersion string) (string, error) {
+func (d *Daemon) runUpdate(targetVersion string) (out string, err error) {
+	_, err = updatetx.ExclusiveSelf(func() (err error) {
+		out, err = d.installUpdate(targetVersion)
+		return err
+	})
+	return out, err
+}
+
+func (d *Daemon) installUpdate(targetVersion string) (string, error) {
 	if d.updatesFromMirror() {
 		d.logger.Info("updating CLI from the server release mirror...", "target_version", targetVersion)
 		return updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
@@ -6202,6 +6215,11 @@ func (d *Daemon) scheduleRestart(target string, handoff *RestartHandoff) bool {
 }
 
 func (d *Daemon) scheduleRestartLocked(newBin string, handoff *RestartHandoff) bool {
+	// A restart in place skips the unit's launch guard.
+	if d.updateGate != nil {
+		d.logger.Warn("daemon restart refused on a managed install")
+		return false
+	}
 	d.logger.Info("scheduling daemon restart", "new_binary", newBin)
 	d.restartHandoff = handoff
 	d.restartBinary = newBin

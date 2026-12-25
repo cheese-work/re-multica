@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 )
 
 var updateDownloadTimeout time.Duration = cli.DefaultUpdateDownloadTimeout
@@ -58,6 +59,15 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 
 	fmt.Fprintf(os.Stderr, "Current version: %s (commit: %s, built: %s)\n", version, commit, date)
 
+	// A managed install shares one lock with the update helper.
+	managed, err := updatetx.ExclusiveSelf(func() error { return installUpdate(cmd) })
+	if managed && err == nil {
+		fmt.Fprintln(os.Stderr, "This install is managed: restart the daemon's service unit to run the installed binary.")
+	}
+	return err
+}
+
+func installUpdate(cmd *cobra.Command) error {
 	// A fork build (stamped version) updates from its own server only: a public
 	// release would replace it with upstream.
 	if cli.IsMirrorVersion(version) || strings.EqualFold(strings.TrimSpace(os.Getenv("MULTICA_DAEMON_UPDATE_SOURCE")), "server") {
