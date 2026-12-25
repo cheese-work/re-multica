@@ -437,6 +437,8 @@ multica autopilot create --title "每周销售周报" --agent "运营助手" \
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Shanghai
 ```
 
+`multica workspace update --ask-guard-mode block` 阻止智能体无故 @ 人：智能体的普通评论不再通知它提及的成员，提问卡片必须用 `gate` 说明为什么需要人来决定（可选值见 `multica issue question ask --help`）。`warn` 只提示智能体；默认值为 `off`。
+
 `project create --workflow <id|name|default>` 在创建时选择工作流，支持 ID 前缀或完整名称。省略此选项或传入 `default` 时使用工作区默认工作流。引用无效或有歧义时，不会创建项目。
 
 - `--lead` 接受成员或智能体的名称。`--default-branch-hint` 只告诉智能体仓库的默认分支，不会切换分支。
