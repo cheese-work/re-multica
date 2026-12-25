@@ -6648,7 +6648,7 @@ const (
 	providerNetworkFinalRetryWait = 5 * time.Second
 )
 
-// Transient provider rejections (429 / 503 / 529) wait out a cooldown instead:
+// Transient provider rejections (429, 529 and 500-504 gateway errors) wait out a cooldown instead:
 // three retries, each deferred longer. The deferred row's attempt and fire_at
 // are the whole cooldown state, so it survives a restart and ends with the task.
 const (

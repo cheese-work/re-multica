@@ -90,7 +90,7 @@ Lorsqu'un agent active **Restreindre les détails des outils** (dans **Paramètr
 
 ## Échecs et relances automatiques
 
-Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 503 ou 529 donne droit à quatre tentatives au maximum.
+Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 500, 502, 503, 504 ou 529 donne droit à quatre tentatives au maximum.
 
 Les erreurs renvoyées par l'agent lui-même ne sont généralement pas relancées automatiquement. Identifiants expirés, quota épuisé, mauvaise configuration ou modèle incapable de traiter la requête : il faut d'abord corriger la cause, puis relancer manuellement.
 
@@ -214,7 +214,7 @@ La relance automatique ne couvre que les défaillances transitoires ci-dessous, 
 | Codex bloqué sans sortie utile | 2 par défaut |
 | Échec du téléchargement du bundle de skills | 2 par défaut (le processus de l'agent n'a pas encore démarré à ce stade ; les bundles déjà téléchargés proviennent du cache local) |
 | Interruption réseau de l'outil | Jusqu'à 3 ; la dernière tentative démarre après un délai d'environ 5 secondes |
-| Rejet du fournisseur avec HTTP 429, 503 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
+| Rejet du fournisseur avec HTTP 429, 500, 502, 503, 504 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
 
 Tous les autres motifs d'échec (authentification, quota, configuration, modèle, etc.) ne sont jamais relancés automatiquement ; corrigez d'abord la cause, puis relancez manuellement.
 
