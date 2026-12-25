@@ -76,7 +76,7 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 		if err != nil || dropped == 0 {
 			return err
 		}
-		return recordReport(ctx, q, comment, canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)))
+		return recordReport(ctx, q, comment, canBeReport(storedCommentMentions(ctx, q, comment), isAgentQuestionPayload(comment.Question)))
 	})
 }
 
@@ -89,7 +89,7 @@ func announceOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Q
 	}
 	tasks.StartFinalReplyMentions(ctx, issue, reply)
 	workspaceID, issueID, authorID := util.UUIDToString(issue.WorkspaceID), util.UUIDToString(issue.ID), util.UUIDToString(reply.AuthorID)
-	mentions := parseMentions(reply.Content)
+	mentions := storedCommentMentions(ctx, queries, reply)
 	trackReport(ctx, pool, queries, tasks.Bus, commentNotice{
 		event:   events.Event{Type: protocol.EventCommentCreated, WorkspaceID: workspaceID, ActorType: "agent", ActorID: authorID},
 		issueID: issueID, issueTitle: issue.Title, issueStatus: issue.Status,

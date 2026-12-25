@@ -42,7 +42,7 @@ Depois que o prefixo de tarefas muda, todas as tarefas passam imediatamente a us
 
 `owner` e `admin` podem pausar as execuções em **Configurações → Workspace**, com um motivo opcional e um fim: até retomar, 1 hora, 4 horas ou amanhã às 09:00 (horário local). Todos no workspace (exceto convidados) veem um aviso enquanto a pausa estiver ativa.
 
-A pausa recusa novas execuções automáticas, inclusive a que a atribuição de uma issue iniciaria. Execuções em andamento ou na fila não são interrompidas. A `@menção` ou o “acordar agora” de uma pessoa ainda funciona. Despertares únicos são mantidos e tentados novamente; as demais execuções recusadas são ignoradas e não são feitas depois.
+A pausa recusa novas execuções automáticas, inclusive a que a atribuição de uma issue iniciaria. Execuções em andamento ou na fila não são interrompidas. A `@menção` ou o “acordar agora” de uma pessoa ainda funciona. Despertares únicos, e o que segue a conclusão de sub-issues ou bloqueios, são mantidos e tentados novamente; as demais execuções recusadas são ignoradas e não são feitas depois.
 
 ```bash
 multica workspace pause --reason "fixing CI" --for 2h

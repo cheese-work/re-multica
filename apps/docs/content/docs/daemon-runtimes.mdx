@@ -132,6 +132,10 @@ In the demo below, a run assigned while the computer is offline waits in the que
 
 Detailed states and retry rules are in [Runs](/tasks).
 
+## When a model provider is failing [#provider-hold]
+
+If a provider fails 3 times within 5 minutes (rate limit, server error, broken connection, or Codex accepting a turn and never answering), the daemon stops claiming tasks for that provider. Queued tasks stay queued. For Codex, the daemon then sends a tiny test turn of its own, only while a task is queued and never using a task's attempts; other providers are tried with one queued task, and a failed try is an ordinary failed run. If that test turn fails 3 times in a row, one queued task is tried instead; if it completes, the hold is lifted and the daemon stops using the test turn until it restarts. The try happens at the provider's reset time when it gives one, otherwise after 1 minute, doubling up to 15 minutes. After a success the queue resumes gradually. Other providers keep running. `multica daemon status` shows the line `Queue held` with the reason. Restarting the daemon clears the hold.
+
 ## Concurrency limits
 
 One daemon executes at most 20 runs at a time by default; each agent at most 6. Effective concurrency is the smaller of the two.
@@ -141,6 +145,8 @@ Runs waiting for a Direct local directory do not use a daemon execution slot. Th
 Once a limit is reached, new runs keep queueing. Adjust a single agent's concurrency in the agent settings, and the machine-wide cap with `MULTICA_DAEMON_MAX_CONCURRENT_TASKS`. Parallel runs compete for machine capacity, tool account quota, and the same working directory all at once. To change the machine-wide cap without a restart, run `multica daemon concurrency <N>` on that machine, or `multica runtime daemon-concurrency <runtime-id> <N>` from anywhere. A flag or environment variable still wins at the next start. In the web app, the Runtimes list shows each machine's running tasks against this cap, and only the runtime owner (not workspace admins) can change it on the runtime's page under **Concurrency**.
 
 To keep new work off a machine for a while, open it on the Runtimes page and choose **Pause**. Runs in progress finish, new runs wait in the queue, and **Resume** lets them start. The machine's owner and workspace admins can pause it. While it is paused, the page tells them whether the machine is safe to shut down, counting every run on it and any other workspace that uses it.
+
+To shut a machine down without waiting for long runs, choose **Drain**. It pauses the machine too, and moves each run that has a backup machine: the run is asked to save its work, comment on its issue and finish, and a new run continues on the backup. Runs that cannot move finish where they are. If a run stays only because its agent has no backup machine ready, choose **Move it to …** next to it: the machine named there becomes a backup for the agent, and that run moves. The page shows how far each run is, and nothing is cancelled. Choose **Resume** when the machine is back.
 
 Token usage, cost, and failures across runs are summarized per workspace on the [Analytics](/analytics) page; `multica runtime usage <runtime-id>` shows token usage for a single runtime.
 

@@ -1135,6 +1135,19 @@
     "unconfirmed_toast": "無法確認結果。重試前請先檢查這些 AI 代理的環境變數。",
     "apply_failed_toast": "更新環境變數失敗"
   },
+  "agent_map": {
+    "title": "使用的內容",
+    "tools": "工具和外掛程式",
+    "used": "{{runs}} / {{total}} 次",
+    "not_seen": "未見使用",
+    "paused": "已暫停",
+    "caption": "統計範圍：最近 {{total}} 次已結束的執行。",
+    "no_runs": "首次執行結束後會顯示次數。",
+    "failed": "無法載入使用次數。",
+    "add_skill": "新增 skill",
+    "add_tool": "新增工具",
+    "no_tools": "尚未分配工具"
+  },
   "runtime_order": {
     "where": {
       "title": "執行位置",

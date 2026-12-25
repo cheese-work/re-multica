@@ -3053,6 +3053,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/rate-limits", h.GetRuntimeRateLimits)
 					r.Get("/activity", h.GetRuntimeTaskActivity)
 					r.Get("/shutdown-state", h.GetMachineShutdownState)
+					r.Get("/machine-runs", h.GetMachineRuns)
+					r.Post("/drain", h.DrainMachine)
 					r.Get("/restart", h.RuntimeRestart)
 					r.Post("/restart", h.RuntimeRestart)
 					r.Post("/restart/{restartId}/cancel", h.RuntimeRestart)

@@ -1375,7 +1375,8 @@ type ListPendingWakeupInputGroupsRow struct {
 //	user_waiting: a queued run of the rule's agent, run as its creator, will
 //	              take them along (hasWaitingRun). Platform rules wait for the
 //	              issue's current target instead; the caller resolves that.
-//	admission_held: run admission declined the one-time wait and kept it.
+//	admission_held: run admission declined a one-time wait or a platform
+//	              signal and kept it.
 //
 // Oldest groups first, one page at a time: the caller pages with the last
 // group's (oldest, wakeup_id, reserved) until a short page, so no group is

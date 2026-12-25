@@ -365,6 +365,7 @@ import type {
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
 import { RuntimeOrderSchema, type RuntimeOrder, type RuntimeOrderEntry } from "../agents/runtime-order-schema";
+import { AgentToolUseSchema, type AgentToolUse } from "../agents/tool-use-schema";
 import type {
   CreateFeedbackResponse,
   FeedbackContext,
@@ -489,6 +490,8 @@ import {
   RuntimeRateLimitsResponseSchema,
   MachineShutdownStateSchema,
   type MachineShutdownState,
+  type MachineRun,
+  MachineRunsResponseSchema,
   WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
@@ -3907,6 +3910,22 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/shutdown-state`);
     return parseWithFallback<MachineShutdownState | null>(raw, MachineShutdownStateSchema, null, {
       endpoint: "GET /api/runtimes/:id/shutdown-state",
+    });
+  }
+
+  /** The runs a machine holds and where each would go; null when unreadable. */
+  async getMachineRuns(runtimeId: string): Promise<MachineRun[] | null> {
+    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/machine-runs`);
+    return parseWithFallback<{ runs: MachineRun[] } | null>(raw, MachineRunsResponseSchema, null, {
+      endpoint: "GET /api/runtimes/:id/machine-runs",
+    })?.runs ?? null;
+  }
+
+  /** Pauses the machine and hands its runs, or only `taskId`, to backup machines. */
+  async drainMachine(runtimeId: string, taskId?: string): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/drain`, {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId }),
     });
   }
 
@@ -7508,6 +7527,12 @@ export class ApiClient {
     const order = parseWithFallback(raw, RuntimeOrderSchema, null, { endpoint: `${method} /api/agents/:id/runtime-order` });
     if (!order) throw new Error("unreadable runtime order");
     return order;
+  }
+
+  /** What the agent's last runs used; null when the server's answer is unreadable. */
+  async getAgentToolUse(agentId: string): Promise<AgentToolUse | null> {
+    const raw = await this.fetch<unknown>(`/api/agents/${agentId}/tool-use`);
+    return parseWithFallback<AgentToolUse | null>(raw, AgentToolUseSchema, null, { endpoint: "GET /api/agents/:id/tool-use" });
   }
 
   async listAgentApps(agentId: string): Promise<{ apps: AgentApp[] }> {
