@@ -45,10 +45,12 @@ WHERE id = @id;
 
 -- name: ListDeployedDeliveryWaits :many
 -- Issues with a held merge (RC-308) whose linked pull requests are all merged
--- and in their repository's latest live deployment. issue_id narrows to one.
+-- and in their repository's latest live deployment, a page at a time by id.
+-- issue_id narrows to one.
 SELECT i.id, i.workspace_id FROM issue i
 WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery_wait":"live"}')
   AND (sqlc.narg(issue_id)::uuid IS NULL OR i.id = sqlc.narg(issue_id)::uuid)
+  AND i.id > @after::uuid
   AND EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id)
   AND NOT EXISTS (
     SELECT 1 FROM issue_pull_request ipr
@@ -62,4 +64,47 @@ WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery
     SELECT 1 FROM issue_vcs_pull_request ipr
     JOIN vcs_pull_request pr ON pr.id = ipr.pull_request_id
     WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+ORDER BY i.id
 LIMIT 50;
+
+-- name: ListStrandedDeliveries :many
+-- Issues in the merge status although every linked pull request is merged
+-- (RC-308), a page at a time by id.
+SELECT i.* FROM issue i
+WHERE i.workspace_id = @workspace_id AND i.status = @status AND i.id > @after::uuid AND i.triage_state IS NULL
+  AND (EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id)
+    OR EXISTS (SELECT 1 FROM issue_vcs_pull_request ipr WHERE ipr.issue_id = i.id))
+  AND NOT EXISTS (
+    SELECT 1 FROM issue_pull_request ipr JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+  AND NOT EXISTS (
+    SELECT 1 FROM issue_vcs_pull_request ipr JOIN vcs_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+ORDER BY i.id
+LIMIT 50;
+
+-- name: HasDeliveryRun :one
+-- Whether the handler has, or had, a run on this step since the last merge.
+-- A failed or cancelled run does not count.
+SELECT EXISTS (
+  SELECT 1 FROM agent_task_queue t
+  WHERE t.issue_id = @issue_id AND t.workflow_step = @step::text
+    AND (t.agent_id = @handler_id::uuid OR t.squad_id = @handler_id::uuid)
+    AND t.status NOT IN ('failed', 'cancelled')
+    AND t.created_at >= COALESCE((
+      SELECT max(pr.merged_at) FROM issue_pull_request ipr
+      JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+      WHERE ipr.issue_id = @issue_id), '-infinity'));
+
+-- name: HoldStrandedDelivery :one
+-- Puts a stranded issue under the deployment hold, handing it to the step's
+-- handler when given. Nothing is written if the issue changed since it was read.
+UPDATE issue SET
+    metadata = jsonb_set(metadata, '{delivery_wait}', to_jsonb(@class::text)),
+    assignee_type = COALESCE(sqlc.narg('assignee_type')::text, assignee_type),
+    assignee_id = COALESCE(sqlc.narg('assignee_id')::uuid, assignee_id),
+    revision = revision + 1,
+    last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now()),
+    updated_at = now()
+WHERE id = @id AND workspace_id = @workspace_id AND revision = @revision
+RETURNING *;

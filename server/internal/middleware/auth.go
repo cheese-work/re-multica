@@ -246,7 +246,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 			// (MUL-7436).
 			r = renewCookieSession(w, r, claims, fromCookie, cfSigner)
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(WithLoginSession(r.Context())))
 		})
 	}
 }

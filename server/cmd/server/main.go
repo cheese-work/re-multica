@@ -811,6 +811,7 @@ func main() {
 	// member_delegation_day exists only for self-host telemetry; DO_NOT_TRACK
 	// stops writing it as well as sending the snapshot.
 	h.TaskService.RecordMemberActivity = telemetryConfig.Enabled
+	h.TaskService.CommentQuietWindow = envNonNegativeDuration("MULTICA_COMMENT_QUIET_WINDOW", 10*time.Second)
 	h.InboxTrimmer = inboxTrimmer
 	// A nil *pgxpool.Pool must reach the selector as an untyped nil, which is
 	// how it knows no replica is configured.
@@ -993,6 +994,9 @@ func main() {
 	}
 	if err := schedulerMgr.Register(scheduler.ChildEventSweepJob(&service.IssueWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register child-done sweep", "error", err)
+	}
+	if err := schedulerMgr.Register(scheduler.StoppedIssueCheckJob((&service.IssueWakeupService{Tasks: taskSvc}).CheckStoppedIssues)); err != nil {
+		slog.Error("scheduler: register stopped-issue check", "error", err)
 	}
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)

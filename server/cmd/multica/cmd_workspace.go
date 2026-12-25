@@ -583,8 +583,8 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(body) == 0 {
-		return fmt.Errorf("no fields to update; use --name, --description, --context, or --issue-prefix")
+	if len(body) == 0 && !cmd.Flags().Changed("ask-guard-mode") {
+		return fmt.Errorf("no fields to update; use --name, --description, --context, --issue-prefix, or --ask-guard-mode")
 	}
 
 	client, err := newAPIClient(cmd)
@@ -595,6 +595,9 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	ctx, cancel := cli.APIContext(context.Background())
 	defer cancel()
 
+	if err := addAskGuardMode(ctx, cmd, client, wsID, body); err != nil {
+		return err
+	}
 	var ws map[string]any
 	if err := client.PatchJSON(ctx, "/api/workspaces/"+wsID, body, &ws); err != nil {
 		return fmt.Errorf("update workspace: %w", err)

@@ -31,6 +31,7 @@ import type { ChildProgress } from "./list-row";
 import { IssueActionsContextMenu } from "../actions";
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { LabelChip } from "../../labels/label-chip";
+import { IssueStoppedMarker, withoutStoppedMark } from "./issue-stopped-marker";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { CustomStatusChip, useIsCustomStatus } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
@@ -59,7 +60,8 @@ export const BoardCardContent = memo(function BoardCardContent({
   issue: Issue;
   editable?: boolean;
   childProgress?: ChildProgress;
-  project?: Project;
+  /** null while resolving an assigned project; undefined when no chip applies. */
+  project?: Project | null;
 }) {
   const { t } = useT("issues");
   const locale = useLocale();
@@ -86,7 +88,7 @@ export const BoardCardContent = memo(function BoardCardContent({
     .filter((id) => id !== groupedPropertyId)
     .map((id) => workspaceProperties.find((p) => p.id === id))
     .filter((p): p is IssueProperty => !!p && issue.properties?.[p.id] !== undefined);
-  const labels = issue.labels ?? [];
+  const labels = withoutStoppedMark(issue.labels);
 
   const surfaceActions = useIssueSurfaceActionsOptional();
   const { entryOf } = useIssueStatuses(cardWsId);
@@ -116,8 +118,15 @@ export const BoardCardContent = memo(function BoardCardContent({
   const showStartDate = storeProperties.startDate && issue.start_date;
   const showDueDate = storeProperties.dueDate && issue.due_date;
   const showProject =
-    storeProperties.project && cardGrouping !== "project" && project;
-  const showChildProgress = storeProperties.childProgress && childProgress;
+    storeProperties.project && cardGrouping !== "project" && project !== undefined;
+  const progress = storeProperties.childProgress && childProgress ? (
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <ProgressRing done={childProgress.done} total={childProgress.total} size={14} />
+      <span className="text-micro text-muted-foreground tabular-nums font-medium">
+        {childProgress.done}/{childProgress.total}
+      </span>
+    </span>
+  ) : null;
   const showLabels = storeProperties.labels && labels.length > 0;
   const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
   const showPullRequests = storeProperties.pullRequests && pullRequests.length > 0;
@@ -126,7 +135,7 @@ export const BoardCardContent = memo(function BoardCardContent({
   const showCustomStatus = useIsCustomStatus(issue.status);
 
   const showAssigneeName = showAssigneeSection && hasAssignee && !showStartDate && !showDueDate;
-  const showUpdatedHint = showAssigneeName && !showChildProgress;
+  const showUpdatedHint = showAssigneeName && !progress;
   const { getActorName } = useActorName();
   const assigneeName =
     showAssigneeName && issue.assignee_type && issue.assignee_id
@@ -201,8 +210,10 @@ export const BoardCardContent = memo(function BoardCardContent({
     )
   ) : null;
 
-  const showMetaRow = showAssigneeSection || showStartDate || showDueDate || showChildProgress;
-  const showRightMeta = !!showStartDate || !!showDueDate || !!showChildProgress || showUpdatedHint;
+  // Progress is fetched separately. When it is the only metadata, use
+  // the existing identifier row so its arrival cannot push down the column.
+  const showMetaRow = showAssigneeSection || showStartDate || showDueDate;
+  const showRightMeta = !!showStartDate || !!showDueDate || !!progress || showUpdatedHint;
 
   return (
     <div
@@ -218,9 +229,13 @@ export const BoardCardContent = memo(function BoardCardContent({
           <p className="text-caption tabular-nums text-muted-foreground truncate">{issue.identifier}</p>
           <IssueBlockedMarker className="relative z-10" issue={issue} />
           <IssueParkedMarker className="relative z-10" issue={issue} />
+          <IssueStoppedMarker issue={issue} />
           <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         </div>
-        <IssueAgentActivityIndicator className="relative z-10" issueId={issue.id} />
+        <div className="flex shrink-0 items-center gap-2 empty:hidden">
+          {!showMetaRow && progress}
+          <IssueAgentActivityIndicator className="relative z-10" issueId={issue.id} />
+        </div>
       </div>
 
       {/* Row 2: Title */}
@@ -244,10 +259,11 @@ export const BoardCardContent = memo(function BoardCardContent({
       {(showCustomStatus || showProject || showLabels || showPullRequests || cardCustomProperties.length > 0) && (
         <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
           <CustomStatusChip status={issue.status} />
-          {showProject && (
+          {showProject && !project && <span aria-hidden className="h-[1lh] w-20 rounded-full bg-muted py-0.5 box-content text-micro" />}
+          {showProject && project && (
             <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground max-w-[160px]">
               <ProjectIcon project={project} size="sm" />
-              <span className="truncate">{project!.title}</span>
+              <span className="truncate">{project.title}</span>
             </span>
           )}
           {showLabels && labels.slice(0, 2).map((label) => (
@@ -339,14 +355,7 @@ export const BoardCardContent = memo(function BoardCardContent({
                   </span>
                 )
               )}
-              {showChildProgress && (
-                <div className="inline-flex shrink-0 items-center gap-1">
-                  <ProgressRing done={childProgress!.done} total={childProgress!.total} size={14} />
-                  <span className="text-micro text-muted-foreground tabular-nums font-medium">
-                    {childProgress!.done}/{childProgress!.total}
-                  </span>
-                </div>
-              )}
+              {progress}
               {showUpdatedHint && (
                 <span className="shrink-0 text-caption text-muted-foreground">
                   {t(($) => $.card.updated_ago, { time: timeAgo(issue.updated_at) })}
@@ -374,7 +383,8 @@ export const DraggableBoardCard = memo(function DraggableBoardCard({
 }: {
   issue: Issue;
   childProgress?: ChildProgress;
-  project?: Project;
+  /** null while resolving an assigned project; undefined when no chip applies. */
+  project?: Project | null;
   disableSorting?: boolean;
 }) {
   const p = useWorkspacePaths();

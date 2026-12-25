@@ -70,9 +70,11 @@ WITH locked_task AS MATERIALIZED (
     RETURNING i.id, i.workspace_id, i.revision, i.updated_at, i.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (
-        issue_id, workspace_id, author_type, author_id, content, type, parent_id
+        issue_id, workspace_id, author_type, author_id, content, type, parent_id,
+        actor_source, actor_source_label
     )
-    SELECT i.id, i.workspace_id, 'member', @author_id, @content, 'comment', t.trigger_comment_id
+    SELECT i.id, i.workspace_id, 'member', @author_id, @content, 'comment', t.trigger_comment_id,
+           sqlc.narg(actor_source)::text, sqlc.narg(actor_source_label)::text
     FROM touched_issue i
     JOIN locked_task t ON t.issue_id = i.id
     RETURNING *
@@ -290,6 +292,14 @@ SELECT atq.status,
                          AND p.workspace_id = cs.workspace_id
                          AND p.archived_at IS NULL
                          AND p.lead_agent_id = atq.agent_id
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM project_member_chat mc
+                       JOIN project p ON p.id = mc.project_id
+                       WHERE mc.chat_session_id = cs.id
+                         AND mc.workspace_id = cs.workspace_id
+                         AND p.archived_at IS NULL
+                         AND mc.lead_agent_id = atq.agent_id
                    )
                )
                AND EXISTS (

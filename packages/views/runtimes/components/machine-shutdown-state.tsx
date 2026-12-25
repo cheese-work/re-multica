@@ -30,6 +30,7 @@ export function MachineShutdownState({
     data.running > 0 ? t(($) => $.machine.shutdown.running, { count: data.running }) : null;
   if (!paused) return running && <p className="text-muted-foreground">{running}</p>;
 
+  const safe = data.running === 0 && !data.taking_work && !data.elsewhere;
   const verdict = data.running > 0
     ? t(($) => $.machine.shutdown.wait)
     : data.taking_work
@@ -39,7 +40,7 @@ export function MachineShutdownState({
         : t(($) => $.machine.shutdown.safe);
   return (
     <p role="status" className="font-medium">
-      {verdict} {running}
+      <span className={safe ? "text-success" : "text-warning"}>{verdict}</span> {running}
     </p>
   );
 }

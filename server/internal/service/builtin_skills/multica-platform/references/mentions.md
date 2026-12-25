@@ -124,6 +124,11 @@ A `member` mention therefore does NOT make a person "run": it only notifies
 them (never the comment's author; their notification preferences apply). Only
 `agent` and `squad` mentions enqueue work.
 
+A workspace with `settings.ask_guard_mode` set to `block` does not notify the
+people an agent names in an ordinary comment (`member` or `@all`); the comment
+is posted and the response says so. To ask a person for something, post a
+question card (`questions.md`).
+
 ## Preview and per-comment suppression
 
 Newer clients can call `POST /api/issues/{id}/comments/trigger-preview` before
