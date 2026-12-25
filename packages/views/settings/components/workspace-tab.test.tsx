@@ -31,6 +31,7 @@ const membersRef = vi.hoisted(() => ({
 // The mirror summary has its own test and query (daemon-mirror-section.test.tsx).
 vi.mock("./daemon-mirror-section", () => ({ DaemonMirrorSection: () => null }));
 vi.mock("./dispatch-pause-section", () => ({ DispatchPauseSection: () => null }));
+vi.mock("@multica/core/projects/queries", () => ({ privateProjectOverviewOptions: () => ({}) }));
 
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({ data: membersRef.current, isFetched: true }),
