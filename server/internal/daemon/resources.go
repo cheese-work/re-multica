@@ -114,7 +114,10 @@ func parseProc(s protocol.Resources, read func(name string) string) {
 		mem[name] = kb * 1024
 	}
 	if mem["MemTotal:"] > 0 {
-		s["host_memory_total_bytes"], s["host_memory_available_bytes"] = mem["MemTotal:"], mem["MemAvailable:"]
+		s["host_memory_total_bytes"] = mem["MemTotal:"]
+		if available, ok := mem["MemAvailable:"]; ok {
+			s["host_memory_available_bytes"] = available
+		}
 		s["host_swap_total_bytes"], s["host_swap_used_bytes"] = mem["SwapTotal:"], mem["SwapTotal:"]-mem["SwapFree:"]
 	}
 }

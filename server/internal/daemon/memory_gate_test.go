@@ -52,6 +52,28 @@ func TestClaimsPausedForMemory(t *testing.T) {
 	}
 }
 
+func TestClaimsPausedForMemoryFromMeminfo(t *testing.T) {
+	t.Parallel()
+	d := New(Config{MinFreeMemory: 4 * testGiB}, slog.New(slog.DiscardHandler))
+	var meminfo string
+	d.memoryProbe = func() (int64, int64, bool) { return memoryFromMeminfo(meminfo) }
+	const total = "MemTotal: 67108864 kB\n" // 64 GiB
+	for i, step := range []struct {
+		meminfo string
+		paused  bool
+	}{
+		{total, false}, // no MemAvailable line: unreadable, claiming stays on
+		{total + "MemAvailable: 0 kB\n", true},
+		{total + "MemAvailable: 4194304 kB\n", true}, // at the floor, below the resume level
+		{total + "MemAvailable: 5242880 kB\n", false},
+	} {
+		meminfo = step.meminfo
+		if got := d.claimsPausedForMemory(); got != step.paused {
+			t.Errorf("step %d: paused = %v, want %v", i, got, step.paused)
+		}
+	}
+}
+
 func TestRunBatchPollerClaimsNothingWhileMemoryIsLow(t *testing.T) {
 	t.Parallel()
 

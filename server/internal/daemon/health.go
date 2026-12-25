@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -105,8 +106,8 @@ type HealthResponse struct {
 	// older consumers see no change. Diagnostic only: nothing keys off it.
 	ReloadPendingReason string `json:"reload_pending_reason,omitempty"`
 	// ClaimsPausedReason explains why the daemon is not claiming new tasks
-	// although it is running: the disk it works on is nearly full. Omitted
-	// when empty. Diagnostic only, and it names sizes, never a local path.
+	// although it is running: the disk it works on is nearly full, or the host
+	// is low on memory. Omitted when empty. Diagnostic only, and it names sizes, never a local path.
 	ClaimsPausedReason string            `json:"claims_paused_reason,omitempty"`
 	Workspaces         []healthWorkspace `json:"workspaces"`
 	// ActiveTasks lists sanitized metadata for in-flight tasks owned by this
@@ -690,7 +691,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			HeldProviders:       d.breaker.held(),
 			CommandFallbacks:    d.fallbackCount(),
 			ReloadPendingReason: d.reloadPending(),
-			ClaimsPausedReason:  d.claimsPausedForDisk(),
+			ClaimsPausedReason:  cmp.Or(d.claimsPausedForDisk(), d.memoryPauseReason()),
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,

@@ -24,16 +24,30 @@ const (
 // hostMemory returns available and total memory in bytes. Only Linux has
 // /proc/meminfo, so ok is false everywhere else.
 func hostMemory() (available, total int64, ok bool) {
+	raw, _ := os.ReadFile("/proc/meminfo")
+	return memoryFromMeminfo(string(raw))
+}
+
+func memoryFromMeminfo(text string) (available, total int64, ok bool) {
 	s := protocol.Resources{}
 	parseProc(s, func(name string) string {
 		if name != "meminfo" {
 			return ""
 		}
-		raw, _ := os.ReadFile("/proc/meminfo")
-		return string(raw)
+		return text
 	})
-	available, total = int64(s["host_memory_available_bytes"]), int64(s["host_memory_total_bytes"])
-	return available, total, available > 0 && total > 0
+	// Presence decides: 0 available is a real reading of an exhausted host.
+	free, ok := s["host_memory_available_bytes"]
+	return int64(free), int64(s["host_memory_total_bytes"]), ok
+}
+
+// memoryPauseReason explains a memory pause for the health endpoint. It reads
+// the poller's last decision and probes nothing.
+func (d *Daemon) memoryPauseReason() string {
+	if d.memoryGate.Load() != memoryGatePaused {
+		return ""
+	}
+	return "available memory on this machine is low"
 }
 
 // claimsPausedForMemory reports whether the host is too low on memory to start
