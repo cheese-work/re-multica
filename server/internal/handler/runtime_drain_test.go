@@ -343,3 +343,60 @@ func TestDrainTakesAdmissionLocksBeforeTheIssue(t *testing.T) {
 	// The workspace pause does not stop it: a person asked for the move.
 	f.want(t, "paused workspace", (<-drained)[taskID], drainMoving, f.backup)
 }
+
+// However much has ended since the pause, no run that is still going is left out.
+func TestDrainSeesEveryRunOnTheMachine(t *testing.T) {
+	f := newDrainFixture(t)
+	f.fx.Exec(t, `UPDATE agent_runtime SET paused_at = now() - interval '1 hour' WHERE id = $1`, f.machine)
+	agentID := f.fx.Agent(t, "busy", f.machine, testutil.Cols{"owner_id": f.owner})
+	f.fx.Exec(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, created_at, completed_at)
+		SELECT $1, $2, 'completed', 0, now() - interval '1 minute', now() FROM generate_series(1, 200)`, agentID, f.machine)
+	_, taskID := f.run(t, "still going", true, nil, f.machine, f.backup)
+
+	f.want(t, "201st run", f.runs(t, http.MethodPost)[taskID], "moving", f.backup)
+}
+
+// An agent that already moved off the machine takes a run over only if it can
+// work there. Otherwise the run is not asked to stop for nothing.
+func TestDrainDoesNotHandARunToAnUnusableRuntime(t *testing.T) {
+	for name, broken := range map[string]string{"offline": `status = 'offline'`, "paused": `paused_at = now()`} {
+		t.Run(name, func(t *testing.T) {
+			f := newDrainFixture(t)
+			moved, stuck := f.run(t, "nowhere to go", true, nil, f.machine, f.backup)
+			third := f.fx.Runtime(t, "third", testutil.Cols{"owner_id": f.owner, "provider": "claude", "status": "online", "daemon_id": "third-" + f.machine})
+			other, taskID := f.run(t, "one more entry", true, nil, f.machine, f.backup, third)
+			f.fx.Exec(t, `UPDATE agent SET runtime_id = $1 WHERE id IN ($2, $3)`, f.backup, moved, other)
+			f.fx.Exec(t, `UPDATE agent_runtime SET `+broken+` WHERE id = $1`, f.backup)
+
+			runs := f.runs(t, http.MethodPost)
+			if run := runs[stuck]; run.State != "running" || run.StaysReason != "no_backup" {
+				t.Errorf("got %+v, want it to stay for no_backup", run)
+			}
+			if n := f.fx.Count(t, `SELECT count(*) FROM task_supplement WHERE task_id = $1`, stuck); n != 0 {
+				t.Error("a run with nowhere to go was asked to stop")
+			}
+			f.want(t, "third entry", runs[taskID], "moving", third)
+			if _, _, err := testHandler.TaskService.RunRuntimeFallback(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE rerun_of_task_id = $1 AND runtime_id = $2`, taskID, third); n != 1 {
+				t.Error("the takeover did not reach the usable runtime")
+			}
+		})
+	}
+}
+
+// An agent can lose its runtime while a run of it is still here. That run has
+// nowhere to go, and the others are handed over as usual.
+func TestDrainGoesOnPastAnAgentWithoutARuntime(t *testing.T) {
+	f := newDrainFixture(t)
+	agentID, stuck := f.run(t, "no runtime", true, nil, f.machine, f.backup)
+	_, taskID := f.run(t, "mover", true, nil, f.machine, f.backup)
+	f.fx.Exec(t, `UPDATE agent SET runtime_id = NULL WHERE id = $1`, agentID)
+
+	runs := f.runs(t, http.MethodPost)
+	if run := runs[stuck]; run.State != "running" || run.StaysReason != "no_backup" {
+		t.Errorf("got %+v, want it to stay for no_backup", run)
+	}
+	f.want(t, "the other run", runs[taskID], "moving", f.backup)
+}

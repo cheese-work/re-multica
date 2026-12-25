@@ -628,7 +628,7 @@ var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), fun
 // emits it, never GetIssue.
 var validIssueDetailFields = append(append([]string{}, validIssueFields...),
 	"description_revision", "blocking", "reactions", "attachments",
-	"source_context", "autopilot_origin", "pinned_comments",
+	"source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout",
 )
 
 // directionalIssueSortColumns are the sort keys for which --direction is
@@ -3349,6 +3349,7 @@ func finishIssueCommentAdd(cmd *cobra.Command, issueDisplay string, steerTargets
 		fmt.Fprintf(os.Stderr, "Comment added to issue %s.\n", issueDisplay)
 		reportSteerOutcomes(os.Stderr, steerTargets, result)
 		reportBlockedMentions(os.Stderr, steerTargets, result)
+		reportAskGuardNotice(os.Stderr, result)
 		if result["no_agent_route"] == true {
 			fmt.Fprintln(os.Stderr, "This comment triggered no agent through mentions or squad routing. If a handoff was intended, check the link and any existing wakeup.")
 		}

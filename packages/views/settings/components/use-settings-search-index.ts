@@ -427,6 +427,12 @@ export function useSettingsSearchIndex(
       { tab: "workspace", anchor: "description", title: tr(($) => $.workspace.description_label) },
       {
         tab: "workspace",
+        anchor: "dispatch-pause",
+        title: tr(($) => $.dispatch_pause.title),
+        description: tr(($) => $.dispatch_pause.description),
+      },
+      {
+        tab: "workspace",
         anchor: "context",
         title: tr(($) => $.workspace.context_label),
         description: tr(($) => $.workspace.context_hint),

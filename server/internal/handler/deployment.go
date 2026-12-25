@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -24,16 +25,20 @@ type deploymentAncestry interface {
 
 // checkDeployments answers every pull request whose answer does not match its
 // repository's latest deployment, in batches, each at most once per sweep. A
-// failed check only moves the pull request to the back for the next sweep.
+// failed check only moves the pull request to the back for the next sweep. The
+// merges held for a deployment are then released.
 func (h *Handler) checkDeployments(ctx context.Context) error {
 	if h.DeployAncestry == nil {
 		return nil
 	}
 	sweep := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	for {
-		batch, err := h.Queries.ListStaleDeploymentChecks(ctx, sweep)
-		if err != nil || len(batch) == 0 {
+		batch, err := h.listDeploymentChecks(ctx, sweep)
+		if err != nil {
 			return err
+		}
+		if len(batch) == 0 {
+			return h.releaseDeliveries(ctx)
 		}
 		for _, c := range batch {
 			merge, included, err := h.DeployAncestry.MergedInto(ctx, c.InstallationID, c.RepoOwner, c.RepoName, c.PrNumber, c.Sha)
@@ -48,6 +53,46 @@ func (h *Handler) checkDeployments(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+}
+
+// listDeploymentChecks is the next batch of stale answers: those a wait or a
+// held merge needs, then those the transition evidence gate reads (RC-342).
+func (h *Handler) listDeploymentChecks(ctx context.Context, sweep pgtype.Timestamptz) ([]db.ListStaleDeploymentChecksRow, error) {
+	batch, err := h.Queries.ListStaleDeploymentChecks(ctx, sweep)
+	if err != nil || len(batch) > 0 {
+		return batch, err
+	}
+	gated, err := h.Queries.ListStaleAcceptanceDeploymentChecks(ctx, sweep)
+	for _, row := range gated {
+		batch = append(batch, db.ListStaleDeploymentChecksRow(row))
+	}
+	return batch, err
+}
+
+// recordDeliveryClass stores what a just-merged pull request still needs before
+// acceptance (RC-342), whatever delivery_gate and PR auto-completion say. It
+// calls GitHub only with the transition evidence gate on; on failure the class
+// stays unknown, which the gate refuses.
+func (h *Handler) recordDeliveryClass(ctx context.Context, pr db.GithubPullRequest) {
+	if h.DeployAncestry == nil || pr.InstallationID == 0 {
+		return
+	}
+	ws, err := h.Queries.GetWorkspace(ctx, pr.WorkspaceID)
+	if err != nil || !transitiongate.ParseSettings(ws.Settings).Enabled {
+		return
+	}
+	// The merge is acted on once, so GitHub hanging up on the webhook must not
+	// leave it unclassified.
+	ctx = context.WithoutCancel(ctx)
+	classifyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	class, err := h.DeployAncestry.DeliveryClass(classifyCtx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
+	if err == nil {
+		err = h.Queries.SetPullRequestDeliveryClass(ctx, db.SetPullRequestDeliveryClassParams{ID: pr.ID, DeliveryClass: class})
+	}
+	if err != nil {
+		slog.Warn("delivery: merged pull request not classified", "err", err, "pr_id", uuidToString(pr.ID))
 	}
 }
 

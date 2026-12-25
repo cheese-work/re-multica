@@ -107,6 +107,14 @@ multica workspace member invite teammate@example.com
 multica workspace member invite admin@example.com --role admin
 ```
 
+에이전트 실행 일시중지 및 재개(`owner`, `admin`):
+
+```bash
+multica workspace pause --reason "fixing CI" --for 2h
+multica workspace pause --until 2030-01-02T09:00:00+07:00
+multica workspace resume
+```
+
 ## 자주 사용하는 태스크 작업
 
 ```bash
@@ -428,6 +436,8 @@ multica autopilot create --title "주간 매출 보고" --agent "운영 도우�
   --mode create_issue --issue-title-template "매출 보고 {{date}}"
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Seoul
 ```
+
+`multica workspace update --ask-guard-mode block`은 에이전트가 불필요하게 사람을 멘션하지 못하게 합니다. 에이전트의 일반 댓글은 멘션한 멤버에게 알림을 보내지 않으며, 질문 카드는 사람이 필요한 이유를 `gate`로 밝혀야 합니다(값 목록은 `multica issue question ask --help`). `warn`은 에이전트에게 알리기만 하며, 기본값은 `off`입니다.
 
 `project create --workflow <id|name|default>`로 생성 시 워크플로를 선택합니다. ID 접두사나 정확한 이름도 사용할 수 있습니다. 생략하거나 `default`를 지정하면 워크스페이스 기본값을 사용합니다. 잘못되거나 모호한 참조는 프로젝트를 만들기 전에 거부합니다.
 

@@ -107,6 +107,14 @@ multica workspace member invite teammate@example.com
 multica workspace member invite admin@example.com --role admin
 ```
 
+暂停和恢复智能体运行（`owner` 和 `admin`）：
+
+```bash
+multica workspace pause --reason "fixing CI" --for 2h
+multica workspace pause --until 2030-01-02T09:00:00+07:00
+multica workspace resume
+```
+
 ## 常用任务操作
 
 ```bash
@@ -428,6 +436,8 @@ multica autopilot create --title "每周销售周报" --agent "运营助手" \
   --mode create_issue --issue-title-template "销售周报 {{date}}"
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Shanghai
 ```
+
+`multica workspace update --ask-guard-mode block` 阻止智能体无故 @ 人：智能体的普通评论不再通知它提及的成员，提问卡片必须用 `gate` 说明为什么需要人来决定（可选值见 `multica issue question ask --help`）。`warn` 只提示智能体；默认值为 `off`。
 
 `project create --workflow <id|name|default>` 在创建时选择工作流，支持 ID 前缀或完整名称。省略此选项或传入 `default` 时使用工作区默认工作流。引用无效或有歧义时，不会创建项目。
 

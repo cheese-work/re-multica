@@ -1256,6 +1256,7 @@ jobs:
             '^(TestSeedUserCodexSkills|TestHydrateCodexSkills)'
             '^TestPruneTaskTempDirsSurvivesRealSharingViolation$'
             '^Test(CodexMcp|PrepareCodexMcpLogin)'
+            '^TestTaskCacheJunction_'
           ) -join '|'
           go test ./internal/daemon/execenv -v -run $run -count=1 -timeout=10m
 
@@ -1289,7 +1290,7 @@ jobs:
         run: |
           $run = @(
             '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$'
-            '^(TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction|TestTaskSize_DoesNotCountDirectoryJunction)$'
+            '^(TestCleanTaskArtifacts_DoesNotFollowDirectoryJunction|TestTaskSize_DoesNotCountDirectoryJunction|TestGC_TaskCacheJunctionTargetSurvivesRemoval)$'
             '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)'
             '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot|TestResolveWorktreePriorEnvRootThroughShortNameWorkspacesRoot)$'
             '^TestCodexMcpLogin'

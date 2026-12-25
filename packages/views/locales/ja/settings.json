@@ -193,6 +193,9 @@
       "short_hint": "長いコメントを折りたたむ"
     },
     "comments_title": "コメントとディスカッション",
+    "layout_title": "レイアウト",
+    "classic_layout": "旧レイアウトを使用",
+    "classic_layout_description": "この端末にのみ適用されます。プロジェクトは新レイアウトのままです。旧レイアウトは将来廃止されます。",
     "region_title": "言語と時間",
     "issue_fields_title": "タスク作成時に表示するフィールド",
     "issue_fields": {
@@ -2795,6 +2798,28 @@
       "issue_labels": "イシューラベル",
       "skill_labels": "スキルラベル",
       "properties": "プロパティ"
+    }
+  },
+  "dispatch_pause": {
+    "title": "エージェント実行の一時停止",
+    "description": "イシューの割り当てで開始される実行を含め、新しい自動実行を停止します。実行中やキュー内の実行は継続します。自分による @メンションと「今すぐ起動」は引き続き使えます。スキップされた実行は後で実行されません。1 回限りの起動は保持され、再試行されます。",
+    "paused_title": "エージェント実行は一時停止中です",
+    "banner_title": "このワークスペースではエージェント実行が一時停止中です。",
+    "banner_body": "新しい自動実行は開始されません。実行中やキュー内の実行は継続します。",
+    "reason": "理由: {{reason}}",
+    "until": "{{time}} まで",
+    "until_resumed": "再開されるまで",
+    "reason_label": "理由（任意）",
+    "reason_placeholder": "一時停止する理由は？",
+    "end_label": "終了",
+    "pause": "一時停止",
+    "resume": "再開",
+    "toast_failed": "一時停止を更新できませんでした",
+    "ends": {
+      "resume": "自分で再開するまで",
+      "1h": "1 時間後",
+      "4h": "4 時間後",
+      "tomorrow": "明日の朝"
     }
   }
 }
