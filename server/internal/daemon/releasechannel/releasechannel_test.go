@@ -605,3 +605,26 @@ func TestProbeRejectsStagedFileChangedBeforeExecution(t *testing.T) {
 		t.Fatalf("changed staged file was executed: %v", err)
 	}
 }
+
+func TestQuarantinedBinaryIsNotStagedAgain(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	if _, p, err := f.stage(); err != nil {
+		t.Fatal(err)
+	} else {
+		for range 2 {
+			if err := Quarantine(f.cfg.StateDir, p.BinarySHA256); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := readState(t, f.cfg.StateDir).Quarantined; len(got) != 1 {
+			t.Fatalf("quarantined = %v", got)
+		}
+	}
+	if _, _, err := f.stage(); !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "quarantined") {
+		t.Fatalf("Stage = %v", err)
+	}
+	if err := Quarantine(t.TempDir(), "digest"); !errors.Is(err, ErrRejected) {
+		t.Fatalf("Quarantine without state = %v", err)
+	}
+}
