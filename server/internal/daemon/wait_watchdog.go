@@ -21,20 +21,44 @@ import (
 // stops the run. A shim or hook refusal returns well within it.
 const pollingGrace = time.Minute
 
+// The ps patterns read ciguard.Code, so a sleep or a loop keyword counts only
+// where a command starts: not in an argument, a string or a written file.
 var (
-	psSleep  = regexp.MustCompile(`(?i)(?:^|[\s;{(|&])(?:start-sleep|sleep)\b([^;|}\n)]*)`)
+	psSleep  = regexp.MustCompile(`(?im)(?:^|[;&|(){}])[ \t]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
 	psThread = regexp.MustCompile(`(?i)\]::sleep\(\s*([^)]*)\)`)
-	psLoop   = regexp.MustCompile(`(?i)\b(while|until|do|for|foreach)\b|\|\s*%\s*\{`)
+	psLoop   = regexp.MustCompile(`(?im)(?:^|[;&|(){}])[ \t]*(?:while|until|do|for|foreach)\b|\|\s*%\s*\{|\.foreach\s*[({]`)
+	// Only a POSIX shell closes a loop with done, and CheckCommand reads those.
+	shellDone = regexp.MustCompile(`(?m)(?:^|[;&])[ \t]*done\b`)
+	// Codex on Windows reports a command wrapped in its PowerShell launcher.
+	psLauncher = regexp.MustCompile(`(?is)^\s*(?:"[^"]*(?:powershell|pwsh)(?:\.exe)?"|\S*(?:powershell|pwsh)(?:\.exe)?)(?:\s.*?)?\s-c(?:ommand)?\s+(.*)$`)
 )
 
-// pollingCommand returns why a tool command polls, or "". Inside a PowerShell
+// psScript returns the script command runs: what follows -Command when command
+// starts a PowerShell, else command itself.
+func psScript(command string) string {
+	m := psLauncher.FindStringSubmatch(command)
+	if m == nil {
+		return command
+	}
+	script := strings.TrimSpace(m[1])
+	if n := len(script); n > 1 && (script[0] == '"' || script[0] == '\'') && script[n-1] == script[0] {
+		return script[1 : n-1]
+	}
+	return script
+}
+
+// PollingCommand returns why a tool command polls, or "". Inside a PowerShell
 // loop any sleep polls; outside one, a sleep of SleepLimitSeconds or more.
-func pollingCommand(command string) string {
+func PollingCommand(command string) string {
 	if reason := ciguard.CheckCommand(command); reason != "" {
 		return reason
 	}
-	sleeps := psSleep.FindAllStringSubmatch(command, -1)
-	for _, m := range psThread.FindAllStringSubmatch(command, -1) {
+	code := ciguard.Code(psScript(command))
+	if shellDone.MatchString(code) {
+		return ""
+	}
+	sleeps := psSleep.FindAllStringSubmatch(code, -1)
+	for _, m := range psThread.FindAllStringSubmatch(code, -1) {
 		sleeps = append(sleeps, []string{m[0], "-Milliseconds " + m[1]})
 	}
 	long := false
@@ -45,7 +69,7 @@ func pollingCommand(command string) string {
 	}
 	what := "a long Start-Sleep"
 	switch {
-	case len(sleeps) > 0 && psLoop.MatchString(command):
+	case len(sleeps) > 0 && psLoop.MatchString(code):
 		what = "a PowerShell loop that sleeps between checks"
 	case !long:
 		return ""
@@ -98,7 +122,7 @@ func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
 	switch msg.Type {
 	case agent.MessageToolUse:
 		command, _ := msg.Input["command"].(string)
-		if reason := pollingCommand(command); reason != "" && msg.CallID != "" {
+		if reason := PollingCommand(command); reason != "" && msg.CallID != "" {
 			if p.open == nil {
 				p.open = map[string]pollingCall{}
 			}

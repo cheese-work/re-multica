@@ -147,33 +147,70 @@ func waitIn(words []string) string {
 	return ""
 }
 
+// separators end a simple command when they are not quoted.
+const separators = ";&|\n()`"
+
 // segments splits a shell command into simple commands at separators outside
-// quotes. Heredoc bodies are data, not commands, and are dropped.
+// quotes.
 func segments(command string) []string {
 	var out []string
 	var cur strings.Builder
-	var quote rune
+	scan(command, func(r rune, quoted bool) {
+		if !quoted && strings.ContainsRune(separators, r) {
+			out = append(out, cur.String())
+			cur.Reset()
+			return
+		}
+		cur.WriteRune(r)
+	})
+	return append(out, cur.String())
+}
+
+// Code is command with its data made inert, for matching with patterns:
+// heredoc bodies and comments are gone, and quoted text holds no separator or
+// brace, so nothing in it reads as the start of a command.
+func Code(command string) string {
+	var out strings.Builder
+	scan(command, func(r rune, quoted bool) {
+		if quoted && strings.ContainsRune(separators+"{}", r) {
+			r = ' '
+		}
+		out.WriteRune(r)
+	})
+	return out.String()
+}
+
+// scan visits command's runes, a newline ending each line, and marks those
+// inside quotes. Heredoc bodies and comments are data and are not visited.
+func scan(command string, visit func(r rune, quoted bool)) {
+	var quote, prev rune
 	lines := strings.Split(command, "\n")
 	for i := 0; i < len(lines); i++ {
-		for _, r := range lines[i] + "\n" {
+		line := lines[i]
+		prev = ' '
+		for j, r := range line {
+			if quote == 0 && r == '#' && strings.ContainsRune(" \t;", prev) {
+				line = line[:j]
+				break
+			}
 			switch {
 			case quote != 0 && r == quote:
 				quote = 0
+				visit(r, false)
 			case quote == 0 && (r == '\'' || r == '"'):
 				quote = r
-			case quote == 0 && strings.ContainsRune(";&|\n()`", r):
-				out = append(out, cur.String())
-				cur.Reset()
-				continue
+				visit(r, false)
+			default:
+				visit(r, quote != 0)
 			}
-			cur.WriteRune(r)
+			prev = r
 		}
-		if m := heredoc.FindStringSubmatch(lines[i]); m != nil && quote == 0 {
+		visit('\n', quote != 0)
+		if m := heredoc.FindStringSubmatch(line); m != nil && quote == 0 {
 			for i++; i < len(lines) && strings.TrimSpace(lines[i]) != m[1]; i++ {
 			}
 		}
 	}
-	return append(out, cur.String())
 }
 
 // commandWords splits one simple command into unquoted words and drops

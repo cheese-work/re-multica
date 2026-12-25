@@ -37,23 +37,37 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		"Start-Sleep -ms 25000",
 		"sleep -s 30",
 		"[Threading.Thread]::Sleep(30000)",
+		`Start-Sleep -Seconds "30"`,
+		// A PowerShell launcher's script runs, quoted or not (codex on Windows).
+		`"C:\Program Files\PowerShell\7\pwsh.exe" -Command "while ($true) { Start-Sleep 5 }"`,
+		`powershell.exe -NoProfile -Command 'Start-Sleep -Seconds 30'`,
+		"$list.ForEach({ Start-Sleep 5 })",
 	} {
-		reason := pollingCommand(command)
+		reason := PollingCommand(command)
 		if reason == "" {
-			t.Errorf("pollingCommand(%q) missed a poll", command)
+			t.Errorf("PollingCommand(%q) missed a poll", command)
 			continue
 		}
 		if !strings.Contains(reason, "multica issue wakeup create") {
-			t.Errorf("pollingCommand(%q) reason lacks the wakeup hint: %s", command, reason)
+			t.Errorf("PollingCommand(%q) reason lacks the wakeup hint: %s", command, reason)
 		}
 	}
 	for _, command := range []string{
 		"", "Start-Sleep 5", "Start-Sleep -Milliseconds 500", "go test ./...", "Get-ChildItem | ForEach-Object { $_.Name }", "gh pr checks 1",
 		// Like CheckCommand, a duration it cannot read is allowed outside a loop.
 		"Start-Sleep -Seconds $delay", "Start-Sleep -Seconds:5", "Start-Sleep -Milliseconds 500 -Verbose", "[Threading.Thread]::Sleep(500)",
+		// Text a command writes, searches for or lists is not run.
+		"cat > poll.mjs <<'EOF'\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nfor (const id of ids) { await sleep(1500); }\nEOF\nnode poll.mjs",
+		"for t in sleep timeout watch gh; do command -v $t; done",
+		`echo "retry; sleep 30 for the server"`,
+		`grep -rn "]::Sleep(30000)" src`,
+		"go build ./... # then; Start-Sleep 30",
+		"$s = @'\nwhile ($true) { Start-Sleep 30 }\n'@",
+		// A sleep after a finished shell loop is not inside it.
+		"for f in *.go; do gofmt -l $f; done; sleep 2",
 	} {
-		if reason := pollingCommand(command); reason != "" {
-			t.Errorf("pollingCommand(%q) = %q, want no poll", command, reason)
+		if reason := PollingCommand(command); reason != "" {
+			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
 		}
 	}
 }

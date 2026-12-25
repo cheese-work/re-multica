@@ -60,6 +60,8 @@ func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
 		{bashHookInput("sleep 30; echo BGDONE"), true},
 		{bashHookInput("gh pr checks 66"), false},
 		{bashHookInput("sleep 5"), false},
+		{bashHookInput(`pwsh -Command "while ($true) { Start-Sleep 5 }"`), true},
+		{bashHookInput("for t in sleep watch; do command -v $t; done"), false},
 		{`{"tool_name":"Read","tool_input":{"command":"sleep 60"}}`, false},
 		{`{"tool_name":"Bash","tool_input":{"command":60}}`, false},
 		{`not json`, false},
