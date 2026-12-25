@@ -52,6 +52,7 @@ import { useNavigation } from "../../navigation";
 import { DaemonMirrorSection } from "./daemon-mirror-section";
 import { DispatchPauseSection } from "./dispatch-pause-section";
 import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
+import { daemonMirrorOptions } from "@multica/core/runtimes";
 import { PrivateProjectsSection } from "./private-projects-section";
 import { useT } from "../../i18n";
 import {
@@ -170,8 +171,13 @@ export function WorkspaceTab() {
   const currentMember = members.find((m) => m.user_id === user?.id) ?? null;
   const canManageWorkspace = currentMember?.role === "owner" || currentMember?.role === "admin";
   const isOwner = currentMember?.role === "owner";
-  // The optional owner-only section sits immediately above destructive
-  // actions. Keep those targets out of the way until its presence is known.
+  // The optional sections sit immediately above destructive actions. Keep
+  // those targets out of the way until their presence is known. The daemon
+  // mirror query shares its cache with DaemonMirrorSection.
+  const { isLoading: daemonMirrorLoading } = useQuery({
+    ...daemonMirrorOptions(wsId ?? ""),
+    enabled: !!wsId,
+  });
   const { isLoading: privateProjectsLoading } = useQuery({
     ...privateProjectOverviewOptions(wsId ?? ""),
     enabled: !!wsId && membersFetched && isOwner,
@@ -545,7 +551,7 @@ export function WorkspaceTab() {
 
       <DaemonMirrorSection />
 
-      {membersFetched && !privateProjectsLoading && (
+      {membersFetched && !privateProjectsLoading && !daemonMirrorLoading && (
         <SettingsSection title={t(($) => $.workspace.danger_zone)}>
           <SettingsCard>
             <SettingsRow
