@@ -1409,7 +1409,7 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 		WorkspaceID: issue.WorkspaceID,
 	})
 	if err != nil {
-		return DispatchBlocked, ReasonTargetUnavailable
+		return squadReadFailure(ctx, issue, err, ReasonTargetUnavailable)
 	}
 
 	// The gate must judge the SAME top-of-chain human the enqueue path will
@@ -1428,7 +1428,11 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 	} else {
 		leaderOriginator = uuidToString(h.TaskService.OriginatorForIssueTask(ctx, issue, pgtype.UUID{}))
 	}
-	if !h.canEnqueueSquadLeader(ctx, squad.LeaderID, authorType, authorID, leaderOriginator, uuidToString(issue.WorkspaceID)) {
+	leader, err := h.Queries.GetAgent(ctx, squad.LeaderID)
+	if err != nil {
+		return squadReadFailure(ctx, issue, err, ReasonInvocationNotAllowed)
+	}
+	if !h.canInvokeAgent(ctx, leader, authorType, authorID, leaderOriginator, uuidToString(issue.WorkspaceID)) {
 		return DispatchBlocked, ReasonInvocationNotAllowed
 	}
 
@@ -1465,6 +1469,16 @@ func (h *Handler) enqueueSquadLeaderTask(ctx context.Context, issue db.Issue, au
 		return issueEnqueueFailure(issue, squad.LeaderID, err)
 	}
 	return DispatchQueued, ReasonQueued
+}
+
+// squadReadFailure reports a squad or leader that does not exist as refused. A
+// read that failed says nothing about either, so it stays retryable.
+func squadReadFailure(ctx context.Context, issue db.Issue, err error, missing DispatchReasonCode) (DispatchStatus, DispatchReasonCode) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DispatchBlocked, missing
+	}
+	slog.WarnContext(ctx, "issue write: squad leader lookup failed", "issue_id", uuidToString(issue.ID), "error", err)
+	return DispatchBlocked, ReasonInternalError
 }
 
 type SquadBriefResponse struct {

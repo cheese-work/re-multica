@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -89,6 +92,21 @@ func (f drainFixture) runs(t *testing.T, method string, req ...any) map[string]m
 	return byTask
 }
 
+// sessionDrain drains from a signed-in session, as the app does.
+func (f drainFixture) sessionDrain(t *testing.T) map[string]machineRunResponse {
+	t.Helper()
+	req := newRequestAs(f.owner, http.MethodPost, "/api/runtimes/"+f.machine+"/drain", nil)
+	req.Header.Set("X-Workspace-ID", f.fx.WorkspaceID)
+	req = req.WithContext(middleware.WithLoginSession(req.Context()))
+	var body struct{ Runs []machineRunResponse }
+	testutil.Call(t, testHandler.DrainMachine, withURLParam(req, "runtimeId", f.machine)).Want(http.StatusOK).JSON(&body)
+	byTask := map[string]machineRunResponse{}
+	for _, run := range body.Runs {
+		byTask[run.TaskID] = run
+	}
+	return byTask
+}
+
 func (f drainFixture) want(t *testing.T, step string, run machineRunResponse, state, backup string) {
 	t.Helper()
 	got := ""
@@ -116,7 +134,7 @@ func TestDrainHandsARunToTheBackupMachine(t *testing.T) {
 
 	// Draining twice must not ask twice or queue a second takeover.
 	for range 2 {
-		f.want(t, "drained", f.runs(t, http.MethodPost)[taskID], "moving", f.backup)
+		f.want(t, "drained", f.sessionDrain(t)[taskID], "moving", f.backup)
 	}
 	for what, query := range map[string]string{
 		"the run goes on":    `SELECT count(*) FROM agent_task_queue WHERE id = $1 AND status = 'running'`,
@@ -126,6 +144,12 @@ func TestDrainHandsARunToTheBackupMachine(t *testing.T) {
 		if n := f.fx.Count(t, query, taskID); n != 1 {
 			t.Fatalf("%s: got %d", what, n)
 		}
+	}
+
+	// The message is the member's comment, so it records how the drain was asked.
+	if n := f.fx.Count(t, `SELECT count(*) FROM comment c JOIN task_supplement s ON s.comment_id = c.id
+		WHERE s.task_id = $1 AND c.actor_source = 'session'`, taskID); n != 1 {
+		t.Fatalf("drain message with a session origin: got %d", n)
 	}
 
 	// Someone cancels the takeover: the run is not asked again, but it gets a new one.
@@ -242,7 +266,7 @@ func TestDrainKeepsWorkQueuedSinceItReadTheRun(t *testing.T) {
 		}
 		nextID := f.fx.Task(t, agentID, next)
 
-		if testHandler.handOverRun(t.Context(), stale, member) {
+		if testHandler.handOverRun(t.Context(), stale, member, pgtype.Text{}, pgtype.Text{}) {
 			t.Errorf("%s: the run was handed over", name)
 		}
 		if n := f.fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id = $1 AND status = 'queued'`, nextID); n != 1 {

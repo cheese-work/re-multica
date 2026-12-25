@@ -287,6 +287,7 @@ type AgentTaskQueue struct {
 	TranscriptPurgedAt pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
+	NotBefore          pgtype.Timestamptz `json:"not_before"`
 }
 
 type AgentTaskRunPreset struct {
@@ -2254,6 +2255,17 @@ type ProjectSubscriber struct {
 	ProjectID   pgtype.UUID        `json:"project_id"`
 	UserID      pgtype.UUID        `json:"user_id"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type PushSubscription struct {
+	ID                pgtype.UUID        `json:"id"`
+	UserID            pgtype.UUID        `json:"user_id"`
+	Endpoint          string             `json:"endpoint"`
+	P256dh            string             `json:"p256dh"`
+	Auth              string             `json:"auth"`
+	SessionID         string             `json:"session_id"`
+	SessionValidUntil pgtype.Timestamptz `json:"session_valid_until"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 }
 
 type QoderSessionCleanup struct {

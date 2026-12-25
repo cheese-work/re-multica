@@ -128,7 +128,9 @@ func (h *Handler) reconcileDelivery(ctx context.Context, ws db.Workspace, issue 
 		return nil
 	}
 	if item.Class != ghsnapshot.DeliveryLive {
-		if err := transitiongate.Check(ctx, h.Queries, ws.ID, issue.ID, issue.Status, issuestatus.Done, ""); err != nil {
+		err := transitiongate.Check(ctx, h.Queries, ws.ID, issue.ID, issue.Status, issuestatus.Done, "")
+		// A pipeline merge that only lacks its deployment waits for it in a hold.
+		if err != nil && !(item.Class == ghsnapshot.DeliveryPipeline && awaitsDeployment(err)) {
 			item.Outcome, item.Detail = reconcileRefused, err.Error()
 			return nil
 		}
@@ -140,7 +142,10 @@ func (h *Handler) reconcileDelivery(ctx context.Context, ws db.Workspace, issue 
 		if dryRun {
 			return nil
 		}
-		h.moveIssueFromPullRequests(ctx, nil, ws, issue, prAutoCompleteDecision{Target: issuestatus.Done, PRs: prs}, "")
+		if changed, err := h.completeStrandedDelivery(ctx, ws, issue, prs); err != nil || changed {
+			item.Outcome = reconcileChanged
+			return err
+		}
 		moved, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issue.ID, WorkspaceID: ws.ID})
 		if err == nil && moved.Status != issuestatus.Done {
 			item.Outcome = reconcileFailed
@@ -196,4 +201,33 @@ func (h *Handler) reconcileDelivery(ctx context.Context, ws db.Workspace, issue 
 		"creator_type": issue.CreatorType, "creator_id": uuidToString(issue.CreatorID),
 	})
 	return nil
+}
+
+// awaitsDeployment reports a transition gate refusal that a deployment clears.
+func awaitsDeployment(err error) bool {
+	var rejection *transitiongate.Rejection
+	return errors.As(err, &rejection) && (rejection.Code == "merge_not_deployed" || rejection.Code == "deployment_check_pending")
+}
+
+// completeStrandedDelivery moves the issue to done under its row lock. The
+// classification called GitHub, so it reports changed, and moves nothing, when
+// the issue or its pull requests are no longer what was classified.
+func (h *Handler) completeStrandedDelivery(ctx context.Context, ws db.Workspace, issue db.Issue, classified []db.ListIssueLinkedPullRequestStatesRow) (changed bool, err error) {
+	tx, err := h.beginWakeupWrite(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	// The lock holds off new pull request links until the move is written.
+	locked, err := q.LockIssueByIDForUpdate(ctx, issue.ID)
+	if err != nil {
+		return false, err
+	}
+	prs, err := q.ListIssueLinkedPullRequestStates(ctx, issue.ID)
+	if err != nil || locked.Revision != issue.Revision || !samePullRequests(classified, prs) {
+		return true, err
+	}
+	h.moveIssueFromPullRequests(ctx, tx, ws, locked, prAutoCompleteDecision{Target: issuestatus.Done, PRs: prs}, "")
+	return false, nil
 }

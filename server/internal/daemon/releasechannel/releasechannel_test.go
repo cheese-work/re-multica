@@ -605,3 +605,49 @@ func TestProbeRejectsStagedFileChangedBeforeExecution(t *testing.T) {
 		t.Fatalf("changed staged file was executed: %v", err)
 	}
 }
+
+func TestQuarantinedBinaryIsNotStagedAgain(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	if _, p, err := f.stage(); err != nil {
+		t.Fatal(err)
+	} else {
+		for range 2 {
+			if err := Quarantine(f.cfg.StateDir, p.BinarySHA256); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := readState(t, f.cfg.StateDir).Quarantined; len(got) != 1 {
+			t.Fatalf("quarantined = %v", got)
+		}
+	}
+	if _, _, err := f.stage(); !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "quarantined") {
+		t.Fatalf("Stage = %v", err)
+	}
+	if err := Quarantine(t.TempDir(), "digest"); !errors.Is(err, ErrRejected) {
+		t.Fatalf("Quarantine without state = %v", err)
+	}
+}
+
+// A quarantine that may not survive power loss must not be reported as done.
+func TestQuarantineSyncsItsDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can open an unreadable directory")
+	}
+	f := newFixture(t)
+	f.publish()
+	_, p, err := f.stage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Files can still be replaced here, but the directory cannot be opened to sync it.
+	if err := os.Chmod(f.cfg.StateDir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.cfg.StateDir, 0o700) })
+	for range 2 { // a retry finds the entry and still has to sync it
+		if err := Quarantine(f.cfg.StateDir, p.BinarySHA256); !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("Quarantine = %v, want the sync failure", err)
+		}
+	}
+}

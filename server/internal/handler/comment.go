@@ -2808,6 +2808,8 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		NewRuntimeMcpOverlay:    overlay,
 		NewRuntimeConnectedApps: connectedApps,
 		HeadSha:                 headSha,
+		QuietSecs:               h.TaskService.CommentQuietSecs(issue.Priority),
+		MaxQuietSecs:            service.MaxCommentQuietWait.Seconds(),
 	}
 	var row db.AgentTaskQueue
 	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
@@ -2844,6 +2846,12 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 	// The run's status is unchanged, so no lifecycle event tells clients that it
 	// now answers this comment.
 	h.TaskService.BroadcastTaskCoalesced(ctx, row)
+	// The merge restarted or flushed the run's quiet window.
+	if row.NotBefore.Valid {
+		h.TaskService.WakeAfterQuietWindow(row)
+	} else {
+		h.TaskService.NotifyRuntimeMayHaveWork(row.RuntimeID)
+	}
 	return commentMergeSucceeded
 }
 
@@ -3994,8 +4002,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil && changed > 0 && oldContent == req.Content {
 				comment, err = qtx.BumpCommentRevision(r.Context(), db.BumpCommentRevisionParams{
-					ID:          comment.ID,
-					WorkspaceID: existing.WorkspaceID,
+					ID:                   comment.ID,
+					WorkspaceID:          existing.WorkspaceID,
+					EditActorSource:      updateParams.EditActorSource,
+					EditActorSourceLabel: updateParams.EditActorSourceLabel,
 				})
 			}
 		}
