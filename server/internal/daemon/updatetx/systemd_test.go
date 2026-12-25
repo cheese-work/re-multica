@@ -29,6 +29,7 @@ func (u *unit) answer(key string, value any) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.health[key] = value
+}
 
 // newUnit is a correctly set up unit with a ready, idle daemon.
 func newUnit(t *testing.T) *unit {
