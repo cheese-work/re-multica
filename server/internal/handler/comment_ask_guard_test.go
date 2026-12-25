@@ -52,3 +52,45 @@ func TestCreateCommentAskGuard(t *testing.T) {
 		t.Fatalf("gated card: notice %q, question %s", asked.AskGuardNotice, asked.Question)
 	}
 }
+
+// warn holds nothing back and tells the agent how to ask.
+func TestCreateCommentAskGuardWarns(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
+
+	var previous []byte
+	if err := testPool.QueryRow(context.Background(), `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous); err != nil {
+		t.Fatalf("read workspace settings: %v", err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings = $2 WHERE id = $1`, testWorkspaceID, previous)
+	})
+	dbfx.Exec(t, `UPDATE workspace SET settings = '{"ask_guard_mode":"warn"}'::jsonb WHERE id = $1`, testWorkspaceID)
+
+	tagged := postAgentComment(t, f.issueID, f.agentID, f.taskID, map[string]any{
+		"content":   "[@Owner](mention://member/" + testUserID + ") please merge the pull request.",
+		"parent_id": f.triggerID,
+	})
+	if tagged.AskGuardNotice != warnedMentionNotice {
+		t.Fatalf("mention notice = %q", tagged.AskGuardNotice)
+	}
+
+	req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", exportQuestionBody(f.triggerID), f.agentID, f.taskID)
+	var asked CommentResponse
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&asked)
+	if asked.AskGuardNotice != ungatedQuestionNotice {
+		t.Fatalf("card notice = %q", asked.AskGuardNotice)
+	}
+}
+
+func TestUpdateWorkspaceRejectsInvalidAskGuardMode(t *testing.T) {
+	const stored = `SELECT count(*) FROM workspace WHERE id = $1 AND settings->>'ask_guard_mode' = 'strict'`
+	req := newRequest(http.MethodPatch, "/api/workspaces/"+testWorkspaceID, map[string]any{"settings": map[string]any{"ask_guard_mode": "strict"}})
+	res := testutil.Call(t, testHandler.UpdateWorkspace, withURLParam(req, "id", testWorkspaceID)).Want(http.StatusBadRequest)
+	if !strings.Contains(res.Body.String(), "ask_guard_mode must be off, warn or block") {
+		t.Fatalf("refusal = %s", res.Body)
+	}
+	if n := dbfx.Count(t, stored, testWorkspaceID); n != 0 {
+		t.Fatal("the invalid mode was stored")
+	}
+}

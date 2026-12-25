@@ -1295,7 +1295,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		notice := commentNotice{
 			event:   e,
 			issueID: issueID, issueTitle: issueTitle, issueStatus: issueStatus,
-			commentID: commentID, content: commentContent, mentions: commentMentions(ctx, queries, e.WorkspaceID, commentContent, authorType, isQuestion),
+			commentID: commentID, content: commentContent, mentions: parseMentions(commentContent),
 			isQuestion: isQuestion,
 		}
 		if authorType == "agent" {
@@ -1327,7 +1327,8 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		if authorID == "" {
 			authorID = e.ActorID
 		}
-		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID, notice.mentions)
+		subscribeCommentMentionedMembers(bus, queries, e.WorkspaceID, issueID, authorID,
+			commentMentions(ctx, queries, e.WorkspaceID, commentContent, authorType, isQuestion))
 
 		// A quick action posts its prompt as the member's own comment, so
 		// running one counts the same as replying.

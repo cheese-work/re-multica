@@ -195,7 +195,7 @@ func TestProjectCheckinDailyTimeSchedule(t *testing.T) {
 func TestBuildProjectCheckinPrompt_Manual(t *testing.T) {
 	prompt := buildProjectCheckinPrompt(db.Project{ID: util.MustParseUUID("01020304-0000-0000-0000-000000000000"), Title: "Launch"},
 		projectCheckinChangeSummary{Manual: true, Instructions: defaultCheckinInstructions()}, time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC))
-	for _, want := range []string{"Manual review", "including unchanged issues", "Send at most one brief", "Write the brief in this order"} {
+	for _, want := range []string{"Manual review", "including unchanged issues", "Send at most one brief", "Write the brief in this order", "`multica issue question ask <issue-id>`"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("missing %q in:\n%s", want, prompt)
 		}
