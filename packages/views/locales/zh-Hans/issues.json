@@ -971,6 +971,12 @@
     "sending": "发送中...",
     "retry_send": "重试",
     "discard_failed": "放弃",
+    "origin": {
+      "session": "应用内",
+      "session_hint": "在已登录的网页、桌面或移动应用中撰写",
+      "token": "访问令牌",
+      "token_hint": "使用个人访问令牌撰写（CLI 或 API）"
+    },
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",

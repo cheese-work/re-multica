@@ -1006,6 +1006,12 @@
     "sending": "Enviando...",
     "retry_send": "Tentar novamente",
     "discard_failed": "Descartar",
+    "origin": {
+      "session": "No app",
+      "session_hint": "Escrito em um app web, desktop ou móvel com sessão iniciada",
+      "token": "Via token",
+      "token_hint": "Escrito com um token de acesso pessoal (CLI ou API)"
+    },
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",

@@ -84,6 +84,8 @@ export function CodeTab() {
   const configured = installationData?.configured ?? false;
   const canManageGitHub = installationData?.can_manage === true;
   const connected = installations.length > 0;
+  const botLogin = installationData?.bot_login;
+  const bot = botLogin || t(($) => $.code.agent_git_identity.bot_fallback_name);
 
   const flags = deriveGitHubSettings(workspace);
   const [savingKey, setSavingKey] = useState<GitHubSettingsKey | "agent_git_identity_mode" | null>(null);
@@ -409,10 +411,12 @@ export function CodeTab() {
               [
                 {
                   mode: "bot" as const,
-                  label: t(($) => $.code.agent_git_identity.bot_label),
+                  label: botLogin
+                    ? t(($) => $.code.agent_git_identity.bot_label_named, { bot: botLogin })
+                    : t(($) => $.code.agent_git_identity.bot_label),
                   badge: t(($) => $.code.agent_git_identity.bot_badge),
                   badgeTone: "success" as const,
-                  description: t(($) => $.code.agent_git_identity.bot_description),
+                  description: t(($) => $.code.agent_git_identity.bot_description, { bot }),
                 },
                 {
                   mode: "host" as const,
@@ -485,7 +489,7 @@ export function CodeTab() {
                   <span className="font-medium text-foreground">
                     {t(($) => $.code.agent_git_identity.upgrade_title)}
                   </span>{" "}
-                  — {t(($) => $.code.agent_git_identity.upgrade_description)}
+                  — {t(($) => $.code.agent_git_identity.upgrade_description, { bot })}
                 </div>
               </div>
               <Button

@@ -32,6 +32,8 @@ Cliquez sur l'icône **Ouvrir le journal complet** dans l'en-tête d'un commenta
 
 Les commentaires publiés depuis un client externe via [Multica MCP](/multica-mcp) affichent un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie. Tous les lecteurs voient le badge et l'infobulle ; l'auteur du commentaire (hors invité) peut aussi cliquer dessus pour ouvrir l'entrée correspondante dans **Paramètres → Accès développeur → Journaux**.
 
+Le commentaire d’un membre indique aussi comment il a été écrit : **Dans l’app** (application web, de bureau ou mobile avec une session ouverte) ou **Par jeton** (jeton d’accès personnel, utilisé par la CLI et les scripts API). Le serveur le déduit des identifiants et l’expose dans `actor_source` (`session`, `token` ou `mcp`). Sans badge, l’origine est inconnue, y compris pour les anciens commentaires. **Dans l’app** désigne les identifiants utilisés, pas la saisie : un outil qui pilote un navigateur connecté ou détient un jeton de session affiche la même chose.
+
 Dès qu'une tâche compte un fil de discussion ou des sous-tâches, sa page sur Web et Desktop affiche une colonne de repères à droite : un repère long par fil, un court par réponse visible (les passages de relais internes d'escouade repliés n'encombrent pas la colonne et apparaissent comme une ligne de résumé dépliable dans le plan). Survolez-la pour ouvrir le plan de tous les fils, et cliquez sur une entrée pour aller au commentaire, y compris dans un fil résolu replié. Dans les volets desktop étroits, cette colonne cède la place au bouton **Navigation rapide** en haut à droite, qui ouvre le même plan avec les actions pour revenir en haut ou descendre tout en bas.
 
 ## Replier les passages de relais internes
@@ -143,6 +145,8 @@ Tapez `@` et choisissez une cible dans la liste :
 | **Tâche** | Insère un lien vers une autre tâche — aucune notification, aucun déclenchement d'agent. |
 | **Projet** | Insère un lien vers un projet — aucune notification, aucun déclenchement d'agent. |
 | **@all** | Notifie tous les membres de l'espace de travail ; la mention elle-même ne lance aucun agent. Le commentaire d'un agent worker revient toujours au chef du squad assigné, ou au chef du squad invité dans son fil de délégation, sauf si un agent ou un squad est explicitement mentionné. |
+
+Lorsque vous lisez un commentaire, les mentions qui vous visent et **@all** sont mises en évidence par une puce colorée ; les mentions d'autres personnes gardent le style normal.
 
 Avant la saisie d'un terme de recherche, la liste affiche d'abord jusqu'à trois agents, squads ou membres sélectionnés en dernier dans cet espace de travail sur cet appareil, puis les agents et squads séparés des membres par un filet. À mesure que vous tapez, les résultats (membres, agents, squads, documents, projets et tâches) sont classés par pertinence dans une liste unique.
 

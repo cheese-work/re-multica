@@ -157,8 +157,17 @@ func (h *Handler) claimDelivery(ctx context.Context, workspaceID, issueID pgtype
 		Issue: issue, PrevStatus: issue.Status, AssigneeChanged: true, EnteredHandoffStep: true,
 	}, service.IssueTriggerProbe{})
 	logDeclinedIssueRun(ctx, issue, trigger)
-	if willRun {
-		h.dispatchIssueRun(ctx, issue, trigger, "system", "", "")
+	if !willRun {
+		return nil
 	}
-	return nil
+	if status, _ := h.dispatchIssueRun(ctx, issue, trigger, "system", "", ""); status != DispatchBlocked {
+		return nil
+	}
+	// Nothing was queued: hold again so the next sweep retries.
+	live, _ := json.Marshal(ghsnapshot.DeliveryLive)
+	_, err = h.Queries.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{ID: issueID, WorkspaceID: workspaceID, Key: deliveryWaitKey, Value: live})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
 }

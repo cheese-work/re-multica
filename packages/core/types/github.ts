@@ -208,6 +208,9 @@ export interface ListGitHubInstallationsResponse {
    * Older backends predating MUL-2413 omit the field; treat absence as
    * `false` for read-only safety. */
   can_manage?: boolean;
+  /** Bot login of the server's GitHub App, e.g. `my-app[bot]`. Empty or absent
+   * when unknown (no App, or an older backend): name no bot then. */
+  bot_login?: string;
 }
 
 export interface GitHubConnectResponse {

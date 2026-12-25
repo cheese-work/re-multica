@@ -32,6 +32,8 @@ Click the **Open full log** icon in the header of an agent’s comment to see th
 
 Comments posted from an external client through [Multica MCP](/multica-mcp) display a `via MCP` (or `via MCP · <client>`) badge in the timeline. Every viewer sees the source badge and tooltip; the comment's own non-guest author can also click it to open the matching entry under **Settings → Developer access → Logs**.
 
+A person's comment also shows how it was written: **In app** (a signed-in web, desktop or mobile app) or **Via token** (a personal access token, which the CLI and API scripts use). The server records this from the credential and exposes it as `actor_source` (`session`, `token` or `mcp`). No badge means unknown, including older comments. **In app** identifies the credential, not the keyboard: a tool that drives a signed-in browser or holds a session token shows the same.
+
 Once an issue has a thread or sub-issues, the issue page on Web and Desktop shows a column of ticks on the right: a long tick per thread and a short one per visible reply (folded internal squad handoffs omit noisy ticks and appear as a single expandable summary row in the outline). Hover it to open an outline of every thread, and click any entry to jump to that comment, including comments inside folded, resolved threads. In narrow desktop panes, the ticks move to the **Quick navigation** button in the top-right header, opening the same outline along with top and bottom jump actions.
 
 ## Fold internal squad handoffs
@@ -143,6 +145,8 @@ Type `@` and pick a target from the list:
 | **Issue** | Inserts a link to another issue — no notification, no agent trigger. |
 | **Project** | Inserts a link to a project — no notification, no agent trigger. |
 | **@all** | Notifies every workspace member; the mention itself starts no agent. A worker agent's comment still returns to the assigned squad leader, or the guest squad leader in its delegation thread, unless an agent or squad is explicitly mentioned. |
+
+When you read a comment, mentions of you and **@all** are highlighted with a filled chip; mentions of other people keep the normal style.
 
 Before you type a search term, the list shows up to three agents, squads, or members you last picked in this workspace on this device, followed by agents and squads above a divider and members below. As you type, results across members, agents, squads, docs, projects, and issues are ranked by relevance in a single flat list.
 
