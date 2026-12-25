@@ -803,7 +803,7 @@ node scripts/check-upstream-overlap.mjs --post   # and comment each once on its 
 
 It matches upstream commits of the last 7 days (`--since`) with open pull
 requests and `planned` entries, by shared files and title words. The issue is
-the `RC-<n>` in the pull request title, or in the last commit of the entry. No
+the `RC-<n>` in the pull request title, or in the commit that added the entry. No
 match, no output. It does not read upstream pull requests or issues.
 
 For another fork, run it from that checkout with `--repo`, `--upstream`,

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
-import { findOverlaps, postReports } from "./check-upstream-overlap.mjs";
+import { findOverlaps, multicaClient, plannedEntries, postReports } from "./check-upstream-overlap.mjs";
 
 // The real case: upstream shipped "Needs me" (#13519) while the fork built a
 // "Needs you" tab (re-multica #194) without comparing the two.
@@ -77,4 +81,71 @@ test("each overlap is posted once, on the matching issue", () => {
   assert.match(comments[0], /https:\/\/github\.com\/multica-ai\/multica\/commit\/ade0b019/);
   assert.equal(postReports(overlaps, multica, options), 0);
   assert.equal(postReports([], multica, options), 0);
+});
+
+// Stands in for the real CLI, which refuses a content file outside the working
+// directory unless told otherwise.
+const STUB = `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require("node:fs");
+const { resolve, sep } = require("node:path");
+const args = process.argv.slice(2);
+const file = args[args.indexOf("--content-file") + 1];
+if (args[2] === "list") process.stdout.write("[]");
+else if (!resolve(file).startsWith(process.cwd() + sep) && !args.includes("--allow-external-file")) process.exit(1);
+else appendFileSync(process.env.STUB_LOG, args[3] + " " + readFileSync(file, "utf8"));
+`;
+
+test("the real client can post its comment through the CLI", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "multica-stub-"));
+  const saved = { ...process.env };
+  t.after(() => {
+    process.env = saved;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writeFileSync(join(dir, "multica"), STUB);
+  chmodSync(join(dir, "multica"), 0o755);
+  Object.assign(process.env, { MULTICA_CLI_PATH: join(dir, "multica"), STUB_LOG: join(dir, "log") });
+  const multica = multicaClient();
+  assert.equal(multica.read("RC-605"), "[]");
+  multica.post("RC-605", "body");
+  assert.equal(readFileSync(join(dir, "log"), "utf8"), "RC-605 body");
+});
+
+test("one failed read or post does not stop the later reports", () => {
+  const overlaps = ["RC-1", "RC-2", "RC-3"].map((issue) => ({ target: { ...rc605, issue }, commit: upstream13519, paths: [], words: [] }));
+  const posted = [];
+  const multica = {
+    read: (issue) => {
+      if (issue === "RC-1") throw new Error("no such issue");
+      return "";
+    },
+    post: (issue) => {
+      if (issue === "RC-2") throw new Error("refused");
+      posted.push(issue);
+    },
+  };
+  const options = { repo: "a/b", upstreamRepo: "c/d" };
+  assert.throws(() => postReports(overlaps, multica, options), /posted 1.*RC-1: no such issue.*RC-2: refused/s);
+  assert.deepEqual(posted, ["RC-3"]);
+});
+
+test("a planned entry belongs to the issue of the commit that added it", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "entries-"));
+  const cwd = process.cwd();
+  t.after(() => {
+    process.chdir(cwd);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.chdir(dir);
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args]);
+  const commit = (body, message) => {
+    writeFileSync("fork-features/quiet.md", body);
+    git("add", "-A");
+    git("commit", "-qm", message);
+  };
+  git("init", "-q");
+  mkdirSync("fork-features");
+  commit("### quiet · Wait\n- **Status:** planned\n", "feat: add (RC-354)");
+  commit("### quiet · Wait\n- **Status:** planned\nwording\n", "docs: reword (RC-669)");
+  assert.deepEqual(plannedEntries("fork-features").map((e) => e.issue), ["RC-354"]);
 });

@@ -83,15 +83,22 @@ function report(overlap, { repo, upstreamRepo }) {
   ].join("\n");
 }
 
-// Returns how many comments it wrote. An overlap with no issue key stays in the log.
+// Returns how many comments it wrote. An overlap with no issue key stays in the
+// log. A failure is reported after every other overlap has had its turn.
 export function postReports(overlaps, multica, options) {
   let posted = 0;
+  const failed = [];
   for (const overlap of overlaps) {
     const { issue } = overlap.target;
-    if (!issue || multica.read(issue).includes(marker(overlap))) continue;
-    multica.post(issue, report(overlap, options));
-    posted++;
+    try {
+      if (!issue || multica.read(issue).includes(marker(overlap))) continue;
+      multica.post(issue, report(overlap, options));
+      posted++;
+    } catch (error) {
+      failed.push(`${issue}: ${error.message}`);
+    }
   }
+  if (failed.length) throw new Error(`posted ${posted}, failed ${failed.length}\n${failed.join("\n")}`);
   return posted;
 }
 
@@ -122,20 +129,22 @@ function openPulls(repo) {
     .map((pull) => ({ id: `PR#${pull.number}`, issue: issueKey(pull.title), title: pull.title, files: pull.files.map((f) => f.path) }));
 }
 
-// A planned entry's issue is the one named by the last commit that touched it.
-function plannedEntries(dir) {
+// A planned entry's issue is the one named by the commit that added it.
+export function plannedEntries(dir) {
   if (dir === "none" || !existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".md") && f !== "README.md").flatMap((file) => {
     const body = readFileSync(join(dir, file), "utf8");
     const title = body.match(/^### \S+ · (.*)$/m)?.[1];
     if (!title || !/^- \*\*Status:\*\* *planned *$/m.test(body)) return [];
-    const issue = issueKey(run("git", ["log", "-1", "--format=%B", "--", join(dir, file)]));
+    // Newest first, so the last block is the first time the file was added.
+    const added = run("git", ["log", "--diff-filter=A", "--format=%B%x01", "--", join(dir, file)]).split("\x01");
+    const issue = issueKey(added.filter((message) => message.trim()).at(-1) ?? "");
     const files = [...body.matchAll(/`([\w.-]+(?:\/[\w.-]+)+\.\w+)`/g)].map((m) => m[1]);
     return [{ id: file.slice(0, -3), issue, title, files }];
   });
 }
 
-function multicaClient() {
+export function multicaClient() {
   const cli = process.env.MULTICA_CLI_PATH || "multica";
   return {
     read: (issue) => run(cli, ["issue", "comment", "list", issue, "--full", "--output", "json"]),
@@ -143,7 +152,7 @@ function multicaClient() {
       const dir = mkdtempSync(join(tmpdir(), "upstream-overlap-"));
       try {
         writeFileSync(join(dir, "comment.md"), body);
-        run(cli, ["issue", "comment", "add", issue, "--content-file", join(dir, "comment.md")]);
+        run(cli, ["issue", "comment", "add", issue, "--content-file", join(dir, "comment.md"), "--allow-external-file"]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
