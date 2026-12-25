@@ -212,6 +212,12 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		// Codex reports a script inside its shell launcher.
 		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30\nEOF'",
 		"/bin/bash -lc \"cat > w.sh <<'EOF'\ncheck; sleep 30; check\nEOF\"",
+		"/bin/bash -lc 'cat > w.sh <<EOF\nwhile true; do sleep 5; done\nEOF'",
+		// Separators inside quoted text start no command when no shell reads it.
+		`git commit -m "wait; sleep 30"`,
+		"echo 'example; gh run watch 42'",
+		`grep -rn 'while true; do gh pr checks 1; sleep 5; done' .`,
+		`grep -rnE "(wait|sleep 60)" .`,
 	} {
 		if reason := PollingCommand(command); reason != "" {
 			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
