@@ -57,6 +57,8 @@ vi.mock("./agent-properties-panel", () => ({
     </div>
   ),
 }));
+vi.mock("./agent-health-notices", () => ({ AgentHealthNotices: () => null }));
+
 vi.mock("./tabs/activity-tab", () => ({
   AgentWorkSections: ({ onViewAll, children }: React.PropsWithChildren<{ onViewAll: () => void }>) => (
     <>

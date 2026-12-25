@@ -193,6 +193,13 @@
     "manage": "Gerenciar",
     "instructions_empty": "Nenhuma instrução ainda."
   },
+  "health": {
+    "model_unknown_provider": "A lista de modelos do ambiente de execução não tem o provedor {{provider}}, então é provável que as execuções com {{model}} falhem.",
+    "model_unlisted": "{{model}} não está na lista de modelos do ambiente de execução. As execuções podem falhar.",
+    "model_unverified": "Não foi possível verificar {{model}} na lista de modelos do ambiente de execução.",
+    "check_again": "Verificar novamente",
+    "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}."
+  },
   "panel": {
     "status": "Status",
     "runs_7d": "Execuções (7d)",
