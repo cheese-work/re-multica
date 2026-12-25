@@ -364,3 +364,18 @@ func TestDrainDoesNotHandARunToAnUnusableRuntime(t *testing.T) {
 		})
 	}
 }
+
+// An agent can lose its runtime while a run of it is still here. That run has
+// nowhere to go, and the others are handed over as usual.
+func TestDrainGoesOnPastAnAgentWithoutARuntime(t *testing.T) {
+	f := newDrainFixture(t)
+	agentID, stuck := f.run(t, "no runtime", true, nil, f.machine, f.backup)
+	_, taskID := f.run(t, "mover", true, nil, f.machine, f.backup)
+	f.fx.Exec(t, `UPDATE agent SET runtime_id = NULL WHERE id = $1`, agentID)
+
+	runs := f.runs(t, http.MethodPost)
+	if run := runs[stuck]; run.State != "running" || run.StaysReason != "no_backup" {
+		t.Errorf("got %+v, want it to stay for no_backup", run)
+	}
+	f.want(t, "the other run", runs[taskID], "moving", f.backup)
+}

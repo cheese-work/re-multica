@@ -321,10 +321,11 @@ func (s *TaskService) SaveRuntimeOrder(ctx context.Context, agent db.Agent, entr
 func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving []pgtype.UUID) (pgtype.UUID, error) {
 	if !slices.Contains(leaving, agent.RuntimeID) {
 		rt, err := s.Queries.GetAgentRuntime(ctx, agent.RuntimeID)
-		if err != nil {
+		// The agent may have no runtime left, which is as unusable as an offline one.
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return pgtype.UUID{}, err
 		}
-		if rt.Status == "online" && !rt.PausedAt.Valid {
+		if err == nil && rt.Status == "online" && !rt.PausedAt.Valid {
 			return agent.RuntimeID, nil
 		}
 	}
