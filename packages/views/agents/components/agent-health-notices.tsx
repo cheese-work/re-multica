@@ -52,7 +52,7 @@ export function AgentHealthNotices({
   const models = useQuery(runtimeModelsOptions(checkModel ? runtime.id : null));
   const warning =
     checkModel && (models.data || models.isError) && models.data?.supported !== false
-      ? modelWarning(agent.model, models.data?.models, agent.custom_args)
+      ? modelWarning(agent, runtime.provider, models.data?.models)
       : null;
 
   if (!streak && !warning) return null;

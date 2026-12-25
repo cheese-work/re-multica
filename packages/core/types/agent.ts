@@ -658,6 +658,8 @@ export interface Agent {
    * alongside `has_custom_env`. Treat `undefined` as zero. MUL-2600.
    */
   custom_env_key_count?: number;
+  /** custom_env sets HERMES_HOME. Omitted by older backends. */
+  has_custom_hermes_home?: boolean;
   /**
    * MCP server configuration forwarded to runtimes that consume
    * `agent.mcp_config` (see providerSupportsMcpConfig). Each backend
