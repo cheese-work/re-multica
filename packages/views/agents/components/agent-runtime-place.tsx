@@ -75,7 +75,7 @@ export function RuntimeSettingsNote({ agent, canManage }: { agent: Agent; canMan
   const { data: order } = useRuntimeOrder(agent, canManage);
   if (!order || order.entries.length <= 1) return null;
   return (
-    <p className="truncate pl-22 text-caption text-muted-foreground">
+    <p className="truncate pl-23.5 text-caption text-muted-foreground">
       {t(($) => $.runtime_order.place.settings_short)}
     </p>
   );
