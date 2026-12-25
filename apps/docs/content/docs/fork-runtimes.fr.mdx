@@ -1,0 +1,38 @@
+---
+title: Ajouts du daemon dans ce fork
+description: Comportements d’exécution que ce fork ajoute à Multica en amont.
+---
+
+## Quand un fournisseur de modèle est en panne [#provider-hold]
+
+Si un fournisseur échoue 3 fois en 5 minutes (limite de débit, erreur serveur, connexion coupée, ou Codex qui accepte un tour sans jamais répondre), le démon cesse de prendre les tâches de ce fournisseur. Les tâches en attente le restent. Pour Codex, le démon envoie ensuite lui-même un très petit tour de test, seulement quand une tâche est en attente et sans consommer les essais d'une tâche ; les autres fournisseurs sont réessayés avec une tâche en attente, et un essai raté compte comme une exécution en échec ordinaire. Si ce tour de test échoue 3 fois de suite, une tâche en attente est essayée à la place ; dès que le fournisseur lui répond (première réponse ou premier appel d'outil, pas la fin de l'exécution), la suspension est levée et le démon n'utilise plus le tour de test jusqu'à son redémarrage. L'essai a lieu à l'heure de réinitialisation indiquée par le fournisseur, sinon après 1 minute, avec un délai qui double jusqu'à 15 minutes. Après un succès, la file reprend progressivement. Les autres fournisseurs continuent. `multica daemon status` affiche la ligne `Queue held` avec la raison. Redémarrer le démon lève la suspension.
+
+## Limite de tâches de la machine [#machine-task-limit]
+
+Pour changer le plafond global sans redémarrage, exécutez `multica daemon concurrency <N>` sur la machine, ou `multica runtime daemon-concurrency <runtime-id> <N>` depuis n'importe où. Une option de ligne de commande ou une variable d'environnement reste prioritaire au prochain démarrage. Dans l'application web, la liste des runtimes affiche les tâches en cours sur chaque machine par rapport à ce plafond, et seul le propriétaire du runtime (pas les administrateurs de l'espace de travail) peut le modifier sur la page du runtime, sous **Concurrence**.
+
+## Mettre une machine en pause ou la vidanger [#pause-and-drain]
+
+Pour éviter tout nouveau travail sur une machine pendant un moment, ouvrez-la dans la page Runtimes et choisissez **Mettre en pause**. Les exécutions en cours se terminent, les nouvelles attendent dans la file, et **Reprendre** les laisse démarrer. Le propriétaire de la machine et les administrateurs de l'espace de travail peuvent la mettre en pause. Pendant la pause, la page leur indique si la machine peut être éteinte sans risque, en tenant compte de toutes ses exécutions et des autres espaces de travail qui l'utilisent.
+
+Pour éteindre une machine sans attendre la fin de longues exécutions, choisissez **Vider**. La machine est aussi mise en pause, et chaque exécution qui a une machine de secours est déplacée : elle est invitée à enregistrer son travail, à commenter sa tâche et à se terminer, puis une nouvelle exécution continue sur la machine de secours. Les exécutions qui ne peuvent pas être déplacées se terminent sur place. Si une exécution reste seulement parce que son agent n'a pas de machine de secours prête, choisissez **Déplacer vers …** à côté d'elle : la machine indiquée devient une machine de secours de l'agent, et cette exécution est déplacée. La page montre où en est chaque exécution, et rien n'est annulé. Choisissez **Reprendre** quand la machine est de retour.
+
+## Sorties d'outil volumineuses [#large-tool-output]
+
+Dans une tâche Claude Code, un résultat de Bash, Grep, WebFetch, tâche en arrière-plan ou outil MCP de plus de 10 000 caractères n'entre pas en entier dans le contexte du modèle. Le daemon masque les formats de secrets connus, enregistre le texte dans un répertoire privé de la session de l'agent et transmet à l'agent les 1 500 premiers et derniers caractères avec un identifiant. L'agent lit la suite avec `multica tool-output read <handle>`, ou cherche des lignes avec `--grep "texte"`, qui affiche les lignes numérotées avec leur contexte. Un identifiant ne fonctionne que dans la session d'agent qui l'a créé, y compris dans les exécutions suivantes qui la reprennent. Le texte enregistré est supprimé après 7 jours, ou plus tôt, en commençant par le plus ancien, quand l'ensemble dépasse 1 Gio.
+
+Dans Claude Code, les résultats de l'outil Read et des appels d'outil en échec sont transmis sans changement.
+
+Dans une tâche Antigravity, les résultats de commande, de tâche en arrière-plan, de recherche web et d'outil MCP sont limités de la même façon, et les lectures de fichiers sont transmises sans changement. Il faut `agy` 1.5.22 ou une version ultérieure, et une exécution qui peut recevoir des messages pendant qu'elle travaille, car les deux utilisent le même [fichier de hooks](/providers).
+
+Les résultats des serveurs MCP gérés par le daemon (applications connectées, MCP distant, hooks de plugin) sont limités de la même façon pour tous les environnements d'exécution, y compris les résultats d'erreur.
+
+## Caches d’outils partagés (`multica daemon gc --dry-run`) [#shared-tool-caches]
+
+L'aperçu (`--dry-run`) liste aussi les caches d'outils partagés que les exécutions remplissent (cache de build et modules Go, npm, pnpm store, uv, Gradle) avec leur taille, leur dernière écriture et une commande de purge du dossier affiché ; il ne les supprime jamais. Un cache situé hors du dossier personnel est affiché comme `custom location`, sans chemin ni commande.
+
+## Dossiers temporaires [#temporary-folders]
+
+| Donnée | Emplacement | Conservation |
+|---|---|---|
+| Configuration, journaux et répertoires de session réutilisée des agents | `multica-mcp-*`, `multica-claude-w-*` et similaires dans le répertoire temporaire du système | Supprimés à la fin de l'exécution ou du daemon ; si le daemon a été tué, supprimés au prochain démarrage du daemon ou par `multica daemon gc` après 24 heures sans modification ; les identifiants MCP et de fournisseur sont supprimés sans attendre 24 heures. Non supprimés sous Windows |
