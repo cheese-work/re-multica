@@ -455,7 +455,7 @@ SELECT id, agent_id, issue_id, status, priority, dispatched_at, started_at,
        channel_context_revision, comment_thread_id, cancelled_by_type,
        cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step,
        usage_squad_id, doc_id, doc_thread_id, doc_comment_id,
-       transcript_purged_at, transcript_purged_by, first_dispatched_at
+       transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before
 FROM agent_task_queue
 WHERE agent_id = @agent_id
   -- Apply visibility before LIMIT so hidden fallbacks cannot end a page early.
@@ -508,7 +508,7 @@ INSERT INTO agent_task_queue (
     coalesced_comment_ids, trigger_summary, force_fresh_session, is_leader_task, handoff_note,
     squad_id, usage_squad_id, context, originator_user_id, accountable_user_id, runtime_mcp_overlay, runtime_connected_apps,
     originator_source, delegated_from_task_id, rule_version_id, rerun_of_task_id, trigger_evidence_kind, trigger_evidence_ref_id,
-    workflow_step, fire_at, id
+    workflow_step, fire_at, id, not_before
 )
 SELECT
     sqlc.arg(agent_id), enqueue_agent.runtime_id, sqlc.narg(issue_id),
@@ -547,7 +547,9 @@ SELECT
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     COALESCE(sqlc.narg(workflow_step)::text, (SELECT i.status FROM issue i WHERE i.id = sqlc.narg(issue_id))),
     sqlc.narg(fire_at),
-    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+    CASE WHEN sqlc.narg('quiet_secs')::double precision IS NULL THEN NULL
+        ELSE now() + make_interval(secs => sqlc.narg('quiet_secs')::double precision) END
 FROM enqueue_agent
 WHERE sqlc.narg(trigger_comment_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -1295,6 +1297,9 @@ WHERE id = (
     WHERE atq.agent_id = @agent_id
       AND atq.runtime_id = @runtime_id
       AND atq.status = 'queued'
+      -- Quiet window: a merge that holds this row restarts it, and Postgres
+      -- rechecks the predicate against the committed row.
+      AND (atq.not_before IS NULL OR atq.not_before <= now())
       AND (atq.context->>'wakeup_id' IS NULL OR EXISTS (SELECT 1 FROM issue_wakeup w WHERE w.id=(atq.context->>'wakeup_id')::uuid AND w.disabled_at IS NULL AND w.revision=(atq.context->>'wakeup_revision')::bigint))
       AND EXISTS (
           SELECT 1
@@ -2625,7 +2630,12 @@ SET coalesced_comment_ids = (
     trigger_evidence_kind = sqlc.narg('new_trigger_evidence_kind'),
     trigger_evidence_ref_id = sqlc.narg('new_trigger_evidence_ref_id')::uuid,
     runtime_mcp_overlay = sqlc.narg('new_runtime_mcp_overlay'),
-    runtime_connected_apps = sqlc.narg('new_runtime_connected_apps')
+    runtime_connected_apps = sqlc.narg('new_runtime_connected_apps'),
+    -- Each follow-up restarts the quiet window, capped from the run's creation.
+    -- A NULL quiet_secs (urgent, or the window is off) flushes the wait.
+    not_before = CASE WHEN not_before IS NULL OR sqlc.narg('quiet_secs')::double precision IS NULL THEN NULL
+        ELSE LEAST(now() + make_interval(secs => sqlc.narg('quiet_secs')::double precision),
+                   created_at + make_interval(secs => @max_quiet_secs::double precision)) END
 -- The new trigger has no foreign key to lean on (MUL-11572): lock it FOR KEY
 -- SHARE, as the key did, and merge nothing once it is gone.
 WHERE EXISTS (

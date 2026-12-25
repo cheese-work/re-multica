@@ -111,6 +111,9 @@ type TaskService struct {
 	// process-wide ceiling. Both zero values are usable, so a TaskService built
 	// without NewTaskService still gates correctly rather than deadlocking or
 	// shedding everything.
+	// CommentQuietWindow holds a comment run unclaimed until its thread has been
+	// quiet this long, so a burst becomes one run. Zero claims at once.
+	CommentQuietWindow     time.Duration
 	quickActionsInFlight   sync.Map
 	quickActionsRunning    atomic.Int64
 	rollingSummaryInFlight sync.Map
@@ -1600,6 +1603,10 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headSha,
 	}
+	// A rerun is a deliberate request, so only a new comment waits.
+	if triggerCommentID.Valid && !rerunOfTaskID.Valid {
+		createParams.QuietSecs = s.CommentQuietSecs(issue.Priority)
+	}
 	if workflowHandoff {
 		task, reused, err := s.createDirectWorkflowHandoffTask(ctx, issue, createParams, admitWith(ctx, admit, &declined))
 		if err == nil && declined != nil {
@@ -1853,6 +1860,10 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		// Stamp the reviewed head so dedup can distinguish this run's target
 		// from a later request against a new HEAD (TEN-356).
 		HeadSha: headSha,
+	}
+	// A rerun is a deliberate request, so only a new comment waits.
+	if triggerCommentID.Valid && !rerunOfTaskID.Valid {
+		params.QuietSecs = s.CommentQuietSecs(issue.Priority)
 	}
 	var task db.AgentTaskQueue
 	if acceptedComment != nil {
@@ -8996,6 +9007,7 @@ func priorityToInt(p string) int32 {
 func (s *TaskService) NotifyTaskEnqueued(ctx context.Context, task db.AgentTaskQueue) {
 	s.captureTaskQueued(ctx, task)
 	s.notifyTaskAvailable(task)
+	s.WakeAfterQuietWindow(task)
 }
 
 // NotifyTaskFinished invalidates a runtime's empty-claim verdict and emits a
