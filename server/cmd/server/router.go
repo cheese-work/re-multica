@@ -2091,6 +2091,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// account records follow the person who started a run of their own
 		// agent (RequireTrigger).
 		r.With(h.RequireSelf).Patch("/api/me", h.UpdateMe)
+		// Web Push devices belong to the person across workspaces, so a
+		// workspace-scoped agent credential never reaches them.
+		r.Route("/api/push", func(r chi.Router) {
+			r.Use(handler.RequireHumanActor)
+			r.Get("/config", h.GetPushConfig)
+			r.Get("/subscriptions", h.ListPushSubscriptions)
+			r.Post("/subscriptions", h.UpsertPushSubscription)
+			r.Delete("/subscriptions", h.DeletePushSubscription)
+		})
 		r.With(handler.RequireHumanActor).Get("/api/me/github/connect", h.MyGitHubConnect)
 		r.With(handler.RequireHumanActor).Delete("/api/me/github", h.DisconnectMyGitHub)
 		r.With(h.RequireTrigger).Patch("/api/me/onboarding", h.PatchOnboarding)

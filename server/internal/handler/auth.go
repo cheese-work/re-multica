@@ -930,6 +930,14 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	// Before the cookie goes: a failure keeps it, so logout can be retried.
+	if err := h.dropSessionPushSubscriptions(r); err != nil {
+		slog.Warn("Logout: could not remove push subscriptions", append(logger.RequestAttrs(r), "error", err)...)
+		if pushConfigFromEnv().enabled() {
+			writeError(w, http.StatusServiceUnavailable, "could not remove this device's push subscription; try again")
+			return
+		}
+	}
 	auth.ClearAuthCookies(w)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
 }
