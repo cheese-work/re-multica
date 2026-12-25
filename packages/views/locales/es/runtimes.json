@@ -155,6 +155,15 @@
       "help_when": "Úsala antes de una actualización o un reinicio, o cuando necesites la máquina para ti.",
       "help_running": "Las ejecuciones en curso terminan con normalidad. Las que esperan siguen en la cola y empiezan cuando reanudes."
     },
+    "shutdown": {
+      "running_one": "{{count}} ejecución está en curso en esta máquina.",
+      "running_other": "{{count}} ejecuciones están en curso en esta máquina.",
+      "wait": "No la apagues todavía.",
+      "taking_work": "No la apagues todavía. Aún pueden empezar nuevas ejecuciones aquí.",
+      "elsewhere": "No la apagues todavía. También trabaja para otro espacio de trabajo. Ponla en pausa allí y deja que terminen sus ejecuciones.",
+      "safe": "Puedes apagarla. No hay nada en ejecución en esta máquina.",
+      "unknown": "No se pudo comprobar qué se está ejecutando. No la apagues todavía."
+    },
     "rename_dialog": {
       "title": "Renombrar máquina",
       "description": "Se usa para esta máquina y todos sus runtimes.",

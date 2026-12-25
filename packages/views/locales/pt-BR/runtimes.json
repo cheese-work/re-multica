@@ -156,6 +156,15 @@
       "help_when": "Use antes de uma atualização ou reinicialização, ou quando precisar da máquina.",
       "help_running": "As execuções em andamento terminam normalmente. As que esperam ficam na fila e começam depois que você retomar."
     },
+    "shutdown": {
+      "running_one": "{{count}} execução está em andamento nesta máquina.",
+      "running_other": "{{count}} execuções estão em andamento nesta máquina.",
+      "wait": "Não a desligue ainda.",
+      "taking_work": "Não a desligue ainda. Novas execuções ainda podem começar aqui.",
+      "elsewhere": "Não a desligue ainda. Ela também trabalha para outro workspace. Pause-a lá e espere as execuções terminarem.",
+      "safe": "Pode desligar. Nada está em execução nesta máquina.",
+      "unknown": "Não foi possível verificar o que está em execução. Não a desligue ainda."
+    },
     "rename_dialog": {
       "title": "Renomear máquina",
       "description": "Usado para esta máquina e todos os seus runtimes.",

@@ -487,6 +487,8 @@ import {
   RuntimeUsageByAgentListSchema,
   RuntimeUsageListSchema,
   RuntimeRateLimitsResponseSchema,
+  MachineShutdownStateSchema,
+  type MachineShutdownState,
   WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
@@ -3890,6 +3892,14 @@ export class ApiClient {
       { rate_limits: null },
       { endpoint: "GET /api/runtimes/:id/rate-limits" },
     );
+  }
+
+  /** What still needs a machine; null when the server's answer is unreadable. */
+  async getMachineShutdownState(runtimeId: string): Promise<MachineShutdownState | null> {
+    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/shutdown-state`);
+    return parseWithFallback<MachineShutdownState | null>(raw, MachineShutdownStateSchema, null, {
+      endpoint: "GET /api/runtimes/:id/shutdown-state",
+    });
   }
 
   async getDaemonMirror(): Promise<DaemonMirrorSummary> {
