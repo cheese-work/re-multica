@@ -212,6 +212,12 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		// Codex reports a script inside its shell launcher.
 		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30\nEOF'",
 		"/bin/bash -lc \"cat > w.sh <<'EOF'\ncheck; sleep 30; check\nEOF\"",
+		"/bin/bash -lc 'cat > w.sh <<EOF\nwhile true; do sleep 5; done\nEOF'",
+		// Separators inside quoted text start no command when no shell reads it.
+		`git commit -m "wait; sleep 30"`,
+		"echo 'example; gh run watch 42'",
+		`grep -rn 'while true; do gh pr checks 1; sleep 5; done' .`,
+		`grep -rnE "(wait|sleep 60)" .`,
 	} {
 		if reason := PollingCommand(command); reason != "" {
 			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
@@ -226,6 +232,15 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		// What a launched script runs still counts, after its heredoc too.
 		"/bin/bash -lc 'cat > w.sh <<EOF\nx\nEOF\nsleep 30'",
 		"/bin/bash -lc 'git push\nsleep 60\ngh pr checks 1'",
+		// Code between two quoted strings without separators is still read.
+		`while ($true) { Write-Host "checking"; Start-Sleep 5; Write-Host "again" }`,
+		`Write-Host "a"; Start-Sleep -Seconds 60; Write-Host "b"`,
+		// A remote shell runs the quoted text.
+		`adb shell "while true; do sleep 5; done"`,
+		`ssh h 'make; sleep 60; tail log'`,
+		// An escaped quote would shift the pairing: nothing is blanked then.
+		`while true; do echo 'don'\''t'; sleep 5; echo 'b'; done`,
+		`while ($true) { Get-ChildItem "C:\build\"; Start-Sleep 5; Write-Host "b" }`,
 	} {
 		if PollingCommand(command) == "" {
 			t.Errorf("PollingCommand(%q) missed a poll", command)
