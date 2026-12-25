@@ -185,7 +185,7 @@ export function AgentMapSection({
       {note && (
         <div className="@container">
           {/* The live note explains the lines, which a narrow map leaves out. */}
-          <p className={cn("text-caption text-muted-foreground", live && "max-@2xl:hidden")}>{note}</p>
+          <p className={cn("text-caption text-muted-foreground", live && "@max-2xl:hidden")}>{note}</p>
         </div>
       )}
       <SkillAddDialog agent={agent} open={adding} onOpenChange={setAdding} />
@@ -263,7 +263,7 @@ function Side({
         </ul>
       )}
       <Lines side={side} rows={rows} total={total} />
-      <div className={cn("-ml-2 flex flex-wrap items-center gap-1 max-@2xl:mb-2 @2xl:row-start-3 @2xl:self-start", column)}>
+      <div className={cn("-ml-2 flex flex-wrap items-center gap-1 @max-2xl:mb-2 @2xl:row-start-3 @2xl:self-start", column)}>
         {onAdd && (
           <Button size="sm" variant="ghost" onClick={onAdd}>
             <Plus />
