@@ -24,7 +24,7 @@ const pollingGrace = time.Minute
 
 var (
 	// A sleep counts only where a command starts, not as another's argument.
-	psSleep  = regexp.MustCompile(`(?i)(?:^|[\n;{(|&]|\bthen\b|\belse\b)[ \t\r]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
+	psSleep  = regexp.MustCompile(`(?i)(?:^|[\n;{(|&]|\$[\w:]+[ \t]*=|\bthen\b|\belse\b)[ \t\r]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
 	psThread = regexp.MustCompile(`(?i)\]::sleep\(\s*([^)]*)\)`)
 	psLoop   = regexp.MustCompile(`(?i)\b(?:while|until|do|for|foreach(?:-object(?:\s+-\w+)?)?)\b|\|\s*%`)
 )
@@ -52,6 +52,9 @@ func pollingCommand(command string) string {
 	for _, m := range psThread.FindAllStringSubmatchIndex(code, -1) {
 		check(m[2], "-Milliseconds "+code[m[2]:m[3]])
 	}
+	if ciguard.ShellLoopSleeps(code) {
+		what = "a shell loop that sleeps between checks"
+	}
 	if what == "" {
 		return ""
 	}
@@ -66,13 +69,21 @@ func psLoopBlocks(code string) (blocks [][2]int) {
 		if start < 0 {
 			continue
 		}
-		end, depth := start, 0
+		end, depth, quote := start, 0, byte(0)
+	block:
 		for ; end < len(code); end++ {
-			if code[end] == '{' {
+			switch c := code[end]; {
+			case quote != 0:
+				if c == quote {
+					quote = 0
+				}
+			case c == '\'' || c == '"':
+				quote = c
+			case c == '{':
 				depth++
-			} else if code[end] == '}' {
+			case c == '}':
 				if depth--; depth == 0 {
-					break
+					break block
 				}
 			}
 		}

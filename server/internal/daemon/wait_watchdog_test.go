@@ -12,6 +12,21 @@ import (
 // polls a PATH shim cannot: a persistent shell and PowerShell.
 func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 	for _, command := range []string{
+		"bash <<'EOF'\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"timeout 600 bash <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF | bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cd x && sh <<-EOF\n\twhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash -o pipefail -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"docker exec c sh -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"ssh h 'while true; do gh pr checks 1; sleep 5; done'",
+		"sh -c $'while true; do gh pr checks 1; sleep 5; done'",
+		"bash -c 'bash -c \"while true; do gh pr checks 1; sleep 5; done\"'",
+		"sh -c $'while true\\ndo sleep 5\\ndone'",
+		"bash <<EOF\nsleep 300\nEOF",
+		"pwsh -Command - <<'EOF'\nwhile ($true) { Start-Sleep 5 }\nEOF",
+		"while ($true) { $null = Start-Sleep 5 }",
+		"while ($true) { Write-Host '}'; Start-Sleep 5 }",
 		"while true; do gh pr checks 1; sleep 5; done",
 		"sleep 30",
 		"gh run watch 9",
@@ -162,7 +177,7 @@ func TestWatchdogFailureReasonReadsTheStopPrefix(t *testing.T) {
 		"polling_timeout: a tool call was still polling": "polling_timeout",
 		"stalled_tool: agent produced no new messages":   "stalled_tool",
 		"agent produced no new messages for 2h0m0s":      "idle_watchdog",
-		"other: text":                                    "idle_watchdog",
+		"other: text": "idle_watchdog",
 	} {
 		if got := watchdogFailureReason(comment); got != want {
 			t.Errorf("watchdogFailureReason(%q) = %q, want %q", comment, got, want)
@@ -174,6 +189,9 @@ func TestWatchdogFailureReasonReadsTheStopPrefix(t *testing.T) {
 // heredoc bodies, comments and arguments does not count.
 func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 	for _, command := range []string{
+		"cat > a.sh <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"for f in a; do echo $f; done; sleep 2",
+		"echo \"do it\"; sleep 2",
 		// One short sleep, and "for" only in a heredoc comment.
 		"cd app\npython3 - <<'E'\n# typed text waits for a pause\nopen('x').read()\nE\n./server & sleep 2\nbun test browser",
 		"cat > replay.mjs <<'EOF'\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms))\nfor (const x of xs) {\n  await sleep(500)\n}\nEOF\nnode replay.mjs",

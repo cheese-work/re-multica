@@ -73,6 +73,21 @@ func TestCheckCommandAllowsOtherCommands(t *testing.T) {
 // and the refusal says how to yield with a wakeup instead.
 func TestCheckCommandDeniesPollLoopsAndWatch(t *testing.T) {
 	for _, command := range []string{
+		"bash <<'EOF'\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"timeout 600 bash <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF | bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cd x && sh <<-EOF\n\twhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash -o pipefail -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"docker exec c sh -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"ssh h 'while true; do gh pr checks 1; sleep 5; done'",
+		"sh -c $'while true; do gh pr checks 1; sleep 5; done'",
+		"bash -c 'bash -c \"while true; do gh pr checks 1; sleep 5; done\"'",
+		"sh -c $'while true\\ndo sleep 5\\ndone'",
+		"bash <<EOF\nsleep 300\nEOF",
+		"echo $((x<<y))\nsleep 60",
+		"echo \"$(date) <<EOF\"\nsleep 60",
+		"cat <<'END OF'\nx\nEND OF\nsleep 60",
 		"while true; do gh pr checks 1; sleep 5; done",
 		"until curl -sf http://127.0.0.1:8080/health; do sleep 2; done",
 		"for i in $(seq 30); do kubectl get pods; sleep 10; done",
@@ -189,6 +204,9 @@ func TestCheckCommandToleratesBareLoopsAndTimeouts(t *testing.T) {
 // RC-561: comments are not commands, and do not open a quote or a heredoc.
 func TestCheckCommandIgnoresComments(t *testing.T) {
 	for _, command := range []string{
+		"cat > a.sh <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"for f in a; do echo $f; done; sleep 2",
+		"echo \"do it\"; sleep 2",
 		"echo ok # then; sleep 30",
 		"# while true; do sleep 1; done\ntrue",
 		"true # a; gh run watch 9",

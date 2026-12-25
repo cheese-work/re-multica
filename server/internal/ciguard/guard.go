@@ -20,8 +20,10 @@ const SleepLimitSeconds = 20
 const TimeoutLimitSeconds = 60
 
 var (
-	assignment      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	heredoc         = regexp.MustCompile(`^<<-?[ \t]*\\?['"]?([A-Za-z_][\w.-]*)['"]?`)
+	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	heredoc    = regexp.MustCompile(`^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))`)
+	// shellWord finds a command that runs text as a script, not a name like a.sh.
+	shellWord       = regexp.MustCompile(`(?:^|[\s|;&(/])(?:(?:ba|z|da|k)?sh|pwsh|powershell|ssh)(?:\.exe)?(?:$|[\s|;&)<])`)
 	shells          = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
 	waitWords       = map[string]bool{"wait": true, "--wait": true, "--watch": true, "--follow": true}
 	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
@@ -41,7 +43,41 @@ const WaitInstead = "register a wakeup and end the turn. For PR checks, includin
 // between checks, and a timeout of TimeoutLimitSeconds or more around a wait
 // or a while or until loop. Anything it cannot read is allowed.
 func CheckCommand(command string) string {
-	return refusal(findWait(command, 0))
+	wait := findWait(command, 0)
+	// A shell behind options or a wrapper, such as docker exec or ssh.
+	if code := Code(command); wait == "" && shellWord.MatchString(code) && ShellLoopSleeps(code) {
+		wait = "a shell loop that sleeps between checks"
+	}
+	return refusal(wait)
+}
+
+// ShellLoopSleeps reports a sleep command inside a do … done block, wherever
+// the text is, so a quoted script counts whatever runs it.
+func ShellLoopSleeps(code string) bool {
+	if strings.Contains(code, "$'") {
+		code = strings.ReplaceAll(code, `\n`, "\n")
+	}
+	depth, slept := 0, false
+	for _, piece := range strings.FieldsFunc(code, func(r rune) bool { return strings.ContainsRune(";&|\n(){}`", r) }) {
+		for _, word := range strings.Fields(piece) {
+			word = strings.Trim(word, `"'`)
+			switch {
+			case word == "do":
+				depth++
+				continue
+			case word == "done" && depth > 0:
+				if depth--; slept {
+					return true
+				}
+			case filepath.Base(word) == "sleep" && depth > 0:
+				slept = true
+			case commandPrefixes[word] || assignment.MatchString(word):
+				continue
+			}
+			break
+		}
+	}
+	return false
 }
 
 // CheckArgs is CheckCommand for a PATH shim's argv; it splits only a timeout's.
@@ -150,16 +186,17 @@ func waitIn(words []string) string {
 	return ""
 }
 
-// Code returns command without heredoc bodies and comments, PowerShell's <# #>
-// too: the text a shell runs. Quoted strings stay, as they may hold a script.
+// Code returns the text of command that runs: no comments, PowerShell's <# #>
+// too, and no heredoc body unless its line feeds a shell. Quoted strings stay,
+// as they may hold a script.
 func Code(command string) string {
 	var out strings.Builder
 	var quote byte
-	var ends []string    // delimiters of the heredocs opened on this line
-	substituted := false // a $( on this line, where a quoted heredoc may open
+	var ends []string // delimiters of the heredocs opened on this line
+	substituted := 0  // open $( parentheses, where a quoted heredoc may open
 	for i := 0; i < len(command); i++ {
 		c, rest := command[i], command[i:]
-		open := quote == 0 || quote == '"' && substituted
+		open := quote == 0 || quote == '"' && substituted > 0
 		switch {
 		case c == '\\' && quote != '\'' && i+1 < len(command) && strings.IndexByte("\"'#\\", command[i+1]) >= 0:
 			out.WriteByte(c)
@@ -177,20 +214,32 @@ func Code(command string) string {
 		case quote == 0 && strings.HasPrefix(rest, "<#") && strings.Contains(rest, "#>"):
 			i += strings.Index(rest, "#>") + 1
 			continue
+		case strings.HasPrefix(rest, "$((") && strings.Contains(rest, "))"):
+			end := strings.Index(rest, "))") + 2 // arithmetic: << is a shift
+			out.WriteString(rest[:end])
+			i += end - 1
+			continue
 		case strings.HasPrefix(rest, "$("):
-			substituted = true
+			substituted++
+			out.WriteByte(c)
+			i++
+			c = '('
+		case c == ')' && substituted > 0:
+			substituted--
 		case strings.HasPrefix(rest, "<<<"):
 			out.WriteString("<<")
 			i += 2
 		case open && c == '<':
 			if m := heredoc.FindStringSubmatch(rest); m != nil {
-				ends = append(ends, m[1])
+				ends = append(ends, cmp.Or(m[1], m[2], m[3]))
 				out.WriteString(m[0])
 				i += len(m[0]) - 1
 				continue
 			}
 		case c == '\n':
-			substituted = false
+			if len(ends) > 0 && feedsShell(out.String()) {
+				ends = nil // the body is a script: keep it
+			}
 			for ; len(ends) > 0; ends = ends[1:] {
 				for i+1 < len(command) {
 					line, _, _ := strings.Cut(command[i+1:], "\n")
@@ -204,6 +253,18 @@ func Code(command string) string {
 		out.WriteByte(c)
 	}
 	return out.String()
+}
+
+// feedsShell reports whether the last line of code, which opens a heredoc,
+// names a shell in that command or its pipe.
+func feedsShell(code string) bool {
+	line := code[strings.LastIndexByte(code, '\n')+1:]
+	for _, command := range strings.FieldsFunc(line, func(r rune) bool { return r == ';' || r == '&' }) {
+		if strings.Contains(command, "<<") && shellWord.MatchString(command) {
+			return true
+		}
+	}
+	return false
 }
 
 // segments splits a shell command into simple commands at separators outside
