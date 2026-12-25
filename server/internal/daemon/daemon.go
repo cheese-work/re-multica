@@ -12724,6 +12724,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 
 		var sessionPinned atomic.Bool
+		var providerAnswered bool
 		for {
 			select {
 			case msg, ok := <-session.Messages:
@@ -12744,6 +12745,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				}
 				if isTaskToolUse(msg) {
 					phaseRecorder.Mark(taskPhaseFirstToolUse)
+				}
+				if !providerAnswered && isProviderAnswer(msg) {
+					providerAnswered = true
+					d.observeProviderAnswer(taskID)
 				}
 				// Stamp activity as soon as a message lands. The idle
 				// watchdog reads this to decide whether the backend has
