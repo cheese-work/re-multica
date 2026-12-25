@@ -1085,6 +1085,16 @@
     "stop_tooltip": "エージェントを停止",
     "cancel_failed": "実行の停止に失敗しました"
   },
+  "run_label": {
+    "button": "実行の詳細: {{label}}",
+    "title": "この実行で使用",
+    "preset": "プリセット",
+    "model": "モデル",
+    "also": "その他",
+    "effort": "推論レベル",
+    "model_id": "モデル ID",
+    "no_preset": "実行プリセットはありません。推論レベルは記録されていません。"
+  },
   "execution_log": {
     "latest": "最新",
     "include_children": "サブタスクを含める",

@@ -1135,6 +1135,16 @@
     "stop_tooltip": "Stop agent",
     "cancel_failed": "Failed to stop run"
   },
+  "run_label": {
+    "button": "Run details: {{label}}",
+    "title": "This run used",
+    "preset": "Preset",
+    "model": "Model",
+    "also": "Also",
+    "effort": "Effort",
+    "model_id": "Model ID",
+    "no_preset": "No run preset. Effort was not recorded."
+  },
   "execution_log": {
     "latest": "Latest",
     "include_children": "Include sub-issues",

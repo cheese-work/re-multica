@@ -689,6 +689,8 @@ type AgentTaskResponse struct {
 	// model call, genuinely has no number, and showing 0 would assert it was
 	// free. omitempty keeps both off the wire.
 	Usage []TaskUsageData `json:"usage,omitempty"`
+	// Preset is set on the issue task list for runs claimed with a run preset.
+	Preset *TaskPresetData `json:"preset,omitempty"`
 	// AuthToken is the task-scoped `mat_` token the daemon must inject as
 	// MULTICA_TOKEN in the agent process environment. The server binds it to
 	// this (agent_id, task_id) pair at claim time and treats any request
@@ -899,6 +901,12 @@ type CoalescedCommentData struct {
 	// source is the row this entry was read from, kept so the claim can run
 	// the edit check once the resumed session is known. Never serialized.
 	source db.Comment
+}
+
+// TaskPresetData is the run preset a task's latest claim actually ran on.
+type TaskPresetData struct {
+	Tier   string `json:"tier"`
+	Effort string `json:"effort"`
 }
 
 // TaskUsageData is one (provider, model) slice of a single run's token usage.

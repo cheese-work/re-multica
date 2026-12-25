@@ -1085,6 +1085,16 @@
     "stop_tooltip": "停止 AI 代理",
     "cancel_failed": "停止執行失敗"
   },
+  "run_label": {
+    "button": "執行詳情：{{label}}",
+    "title": "本次執行使用了",
+    "preset": "預設組合",
+    "model": "模型",
+    "also": "另有",
+    "effort": "推理強度",
+    "model_id": "模型 ID",
+    "no_preset": "未使用執行預設組合。未記錄推理強度。"
+  },
   "execution_log": {
     "latest": "最近",
     "include_children": "包含子任務",

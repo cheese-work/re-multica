@@ -98,6 +98,7 @@ import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
+import { RunLabel } from "./run-label";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentOriginBadge } from "./comment-origin-badge";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
@@ -1255,6 +1256,9 @@ function CommentRowImpl({
             </TooltipContent>
           </Tooltip>
         )}
+        {entry.actor_type === "agent" && entry.source_task_id && (
+          <RunLabel issueId={issueId} taskId={entry.source_task_id} />
+        )}
         <PinnedMarker entry={entry} />
         <SecretBadge issueId={issueId} commentId={entry.id} />
 
@@ -2078,6 +2082,9 @@ function CommentCardImpl({
                         {new Date(entry.created_at).toLocaleString(locale)}
                       </TooltipContent>
                     </Tooltip>
+                  )}
+                  {entry.actor_type === "agent" && entry.source_task_id && (
+                    <RunLabel issueId={issueId} taskId={entry.source_task_id} />
                   )}
                   <PinnedMarker entry={entry} />
                   <SecretBadge issueId={issueId} commentId={entry.id} />

@@ -1085,6 +1085,16 @@
     "stop_tooltip": "停止智能体",
     "cancel_failed": "停止运行失败"
   },
+  "run_label": {
+    "button": "运行详情：{{label}}",
+    "title": "本次运行使用了",
+    "preset": "预设",
+    "model": "模型",
+    "also": "另有",
+    "effort": "推理强度",
+    "model_id": "模型 ID",
+    "no_preset": "未使用运行预设。未记录推理强度。"
+  },
   "execution_log": {
     "latest": "最近",
     "include_children": "包含子任务",

@@ -1113,6 +1113,16 @@
     "stop_tooltip": "Detener agente",
     "cancel_failed": "No se pudo detener la ejecución"
   },
+  "run_label": {
+    "button": "Detalles de la ejecución: {{label}}",
+    "title": "Esta ejecución usó",
+    "preset": "Preajuste",
+    "model": "Modelo",
+    "also": "También",
+    "effort": "Esfuerzo",
+    "model_id": "ID del modelo",
+    "no_preset": "Sin preajuste de ejecución. No se registró el esfuerzo."
+  },
   "execution_log": {
     "latest": "Recientes",
     "include_children": "Incluir subtareas",

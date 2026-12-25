@@ -1135,6 +1135,16 @@
     "stop_tooltip": "Arrêter l'agent",
     "cancel_failed": "Échec de l'arrêt de l'exécution"
   },
+  "run_label": {
+    "button": "Détails de l’exécution : {{label}}",
+    "title": "Cette exécution a utilisé",
+    "preset": "Préréglage",
+    "model": "Modèle",
+    "also": "Aussi",
+    "effort": "Effort",
+    "model_id": "ID du modèle",
+    "no_preset": "Aucun préréglage d’exécution. L’effort n’a pas été enregistré."
+  },
   "execution_log": {
     "latest": "Récentes",
     "include_children": "Inclure les sous-tâches",
