@@ -33,7 +33,7 @@ Ficam de fora:
 - servidores que já pertencem a um ambiente declarado, que são listados uma única vez sob aquele ambiente;
 - servidores de execuções que não pertencem a uma tarefa, como sessões de chat.
 
-Um servidor detectado só ganha um link quando a porta responde a HTTP ou HTTPS, com qualquer status. Bancos de dados e outros serviços são listados sem link e nunca são expostos na sua tailnet. Um servidor que ainda está iniciando ganha o link em uma verificação posterior.
+Um servidor detectado só ganha um link quando a porta responde a HTTP ou HTTPS, com qualquer status. Bancos de dados e outros serviços são listados sem link e nunca são expostos na sua tailnet. Um servidor que ainda está iniciando ganha o link em uma verificação posterior. Endpoints de depuração, como a porta DevTools de um navegador headless ou o inspetor de um runtime, nunca são listados nem expostos.
 
 Um aplicativo desktop (por exemplo, um app Electron) é listado uma vez como aplicativo em vez de como uma lista de portas. Ele não tem URL; no Multica Desktop na mesma máquina, **Alternar para janela** o traz para a frente. Suas portas de depuração remota não são oferecidas como links.
 
