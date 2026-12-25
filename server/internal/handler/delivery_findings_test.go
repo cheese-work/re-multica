@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -81,4 +82,24 @@ func TestReconcileDeliveryDoesNotCloseAroundALateLink(t *testing.T) {
 
 	wantOutcome(t, reconcile(t, "dry_run=false"), issue, "changed")
 	d.expect(issue, "in_review", 0)
+}
+
+// A read that fails is not a refusal: reporting it as one would drop a held
+// merge for good.
+func TestSquadLeaderReadFailureIsNotAFinalRefusal(t *testing.T) {
+	agent := seededReadyAgentID(t)
+	var squad string
+	dbfx.QueryRow(t, `INSERT INTO squad (workspace_id, name, description, leader_id, creator_id)
+		VALUES ($1, $2, '', $3, $4) RETURNING id`, testWorkspaceID, "read failure "+workflowTestSuffix(), agent, testUserID).Scan(&squad)
+	dbfx.Cleanup(t, `DELETE FROM squad WHERE id = $1`, squad)
+	issue := db.Issue{ID: parseUUID(dbfx.Issue(t, "squad read failure", nil)), WorkspaceID: parseUUID(testWorkspaceID), AssigneeID: parseUUID(squad)}
+
+	for _, query := range []string{"-- name: GetSquadInWorkspace ", "-- name: GetAgent "} {
+		h := *testHandler
+		h.Queries = db.New(failQueryDBTX{DBTX: testPool, failOn: query, err: errors.New("injected")})
+		_, reason := h.enqueueSquadLeaderTask(t.Context(), issue, "system", "", "", false)
+		if reason != ReasonInternalError || finalDeliveryRefusal(reason) {
+			t.Fatalf("%s: reason = %q, want %q", query, reason, ReasonInternalError)
+		}
+	}
 }
