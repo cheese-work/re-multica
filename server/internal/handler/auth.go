@@ -930,6 +930,11 @@ func (h *Handler) IssueCliToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	// A failure never blocks logout: the client shows the login page whatever
+	// the answer, so a kept cookie would sign the person back in on reload.
+	if err := h.dropSessionPushSubscriptions(r); err != nil {
+		slog.Warn("Logout: could not remove push subscriptions", append(logger.RequestAttrs(r), "error", err)...)
+	}
 	auth.ClearAuthCookies(w)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "logged out"})
 }

@@ -77,7 +77,14 @@ func TestCheckCommandDeniesPollLoopsAndWatch(t *testing.T) {
 		"bash -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
 		"timeout 600 bash <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
 		"cat <<EOF | bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash 2>&1 <<'EOF'\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash \\\n -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash &>log <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF |& bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF \\\n| bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
 		"cd x && sh <<-EOF\n\twhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		// A comment does not continue its line.
+		"bash <<EOF # run it \\\nwhile true\ndo sleep 5\ndone\nEOF",
 		"bash -o pipefail -c 'while true; do gh pr checks 1; sleep 5; done'",
 		"docker exec c sh -c 'while true; do gh pr checks 1; sleep 5; done'",
 		"ssh h 'while true; do gh pr checks 1; sleep 5; done'",
@@ -123,6 +130,11 @@ func TestCheckCommandAllowsLoopsThatDoNotSleep(t *testing.T) {
 		`echo "while true; do sleep 5; done"`,
 		"npm run watch",
 		"gh pr checks 7",
+		"cat <<EOF # note \\\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat 2>&1 <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat \\\n <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash x.sh\ncat <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"echo bash \\\\\ncat <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
 	} {
 		if reason := CheckCommand(command); reason != "" {
 			t.Errorf("CheckCommand(%q) denied: %s", command, reason)

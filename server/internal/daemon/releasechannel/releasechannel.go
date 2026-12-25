@@ -96,20 +96,7 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 		}
 	}
 	do(func() error { return checkConfig(&cfg) })
-	do(func() error {
-		var data []byte
-		f, e := os.OpenFile(filepath.Join(cfg.StateDir, stateFileName), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-		if errors.Is(e, os.ErrNotExist) {
-			return nil
-		} else if e == nil {
-			defer f.Close()
-			data, e = io.ReadAll(io.LimitReader(f, maxPolicyBytes+1))
-		}
-		e = errors.Join(e, decodeStrict(data, &st))
-		canonical, _ := json.Marshal(st) // Stage writes only this form, so null, duplicate or refolded keys never match
-		return failIf(e != nil || len(data) > maxPolicyBytes || st.Generation == 0 || !bytes.Equal(data, canonical),
-			"unreadable, linked, oversized, ambiguous or zero-generation channel state: %v", e)
-	})
+	do(func() error { return loadState(cfg.StateDir, &st) })
 	do(func() (e error) { raw, e = fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes); return })
 	do(func() (e error) { p, e = verifyPolicy(cfg, &st, raw); return })
 	do(func() (e error) {
@@ -129,6 +116,46 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 		return "", nil, err
 	}
 	return staged, p, nil
+}
+
+// loadState leaves st empty when no state exists yet.
+func loadState(stateDir string, st *State) error {
+	var data []byte
+	f, e := os.OpenFile(filepath.Join(stateDir, stateFileName), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	} else if e == nil {
+		defer f.Close()
+		data, e = io.ReadAll(io.LimitReader(f, maxPolicyBytes+1))
+	}
+	e = errors.Join(e, decodeStrict(data, st))
+	canonical, _ := json.Marshal(st) // only this form is written, so null, duplicate or refolded keys never match
+	return failIf(e != nil || len(data) > maxPolicyBytes || st.Generation == 0 || !bytes.Equal(data, canonical),
+		"unreadable, linked, oversized, ambiguous or zero-generation channel state: %v", e)
+}
+
+// Quarantine makes later Stage calls refuse the binary with this digest.
+func Quarantine(stateDir, binarySHA256 string) error {
+	var st State
+	if err := loadState(stateDir, &st); err != nil {
+		return err
+	}
+	if err := failIf(st.Generation == 0, "no channel state to quarantine in"); err != nil {
+		return err
+	}
+	if !slices.Contains(st.Quarantined, binarySHA256) {
+		st.Quarantined = append(st.Quarantined, binarySHA256)
+		data, _ := json.Marshal(st)
+		if _, err := writeFileAtomic(stateDir, stateFileName, data, 0o600); err != nil {
+			return err
+		}
+	}
+	// The entry must survive power loss: the caller closes its journal next.
+	dir, err := os.Open(stateDir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 func checkConfig(cfg *Config) error {

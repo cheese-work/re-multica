@@ -45,10 +45,12 @@ WHERE id = @id;
 
 -- name: ListDeployedDeliveryWaits :many
 -- Issues with a held merge (RC-308) whose linked pull requests are all merged
--- and in their repository's latest live deployment. issue_id narrows to one.
+-- and in their repository's latest live deployment, a page at a time by id.
+-- issue_id narrows to one.
 SELECT i.id, i.workspace_id FROM issue i
 WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery_wait":"live"}')
   AND (sqlc.narg(issue_id)::uuid IS NULL OR i.id = sqlc.narg(issue_id)::uuid)
+  AND i.id > @after::uuid
   AND EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id)
   AND NOT EXISTS (
     SELECT 1 FROM issue_pull_request ipr
@@ -62,6 +64,7 @@ WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery
     SELECT 1 FROM issue_vcs_pull_request ipr
     JOIN vcs_pull_request pr ON pr.id = ipr.pull_request_id
     WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+ORDER BY i.id
 LIMIT 50;
 
 -- name: ListStrandedDeliveries :many

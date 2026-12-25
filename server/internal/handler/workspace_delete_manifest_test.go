@@ -132,6 +132,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"maintenance_job":                    workspaceDeleteKeep, // Global maintenance audit history, not workspace-owned.
 	"member":                             workspaceDelete,
 	"member_search_access":               workspaceDelete,
+	"push_subscription":                  workspaceDeleteKeep, // A person's browser across all workspaces, not workspace-owned.
 	"member_delegation_day":              workspaceDeleteKeep, // user-scoped telemetry ledger, no workspace_id
 	"agent_mcp_server":                   workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,
