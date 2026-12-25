@@ -2819,5 +2819,27 @@
       "skill_labels": "Libellés de skills",
       "properties": "Propriétés"
     }
+  },
+  "dispatch_pause": {
+    "title": "Mettre en pause les exécutions d’agents",
+    "description": "Bloque les nouvelles exécutions automatiques, y compris celles que l’assignation d’un ticket lancerait. Celles en cours ou en file d’attente continuent. Votre propre @mention ou « réveiller maintenant » fonctionne toujours. Les exécutions ignorées ne sont pas relancées ; les réveils uniques sont conservés et retentés.",
+    "paused_title": "Les exécutions d’agents sont en pause",
+    "banner_title": "Les exécutions d’agents sont en pause dans cet espace de travail.",
+    "banner_body": "Aucune nouvelle exécution automatique ne démarre ; celles en cours ou en file continuent.",
+    "reason": "Motif : {{reason}}",
+    "until": "Jusqu’au {{time}}",
+    "until_resumed": "Jusqu’à la reprise",
+    "reason_label": "Motif (facultatif)",
+    "reason_placeholder": "Pourquoi mettre en pause ?",
+    "end_label": "Fin",
+    "pause": "Mettre en pause",
+    "resume": "Reprendre",
+    "toast_failed": "Impossible de modifier la pause",
+    "ends": {
+      "resume": "Quand je reprends",
+      "1h": "Dans 1 heure",
+      "4h": "Dans 4 heures",
+      "tomorrow": "Demain matin"
+    }
   }
 }
