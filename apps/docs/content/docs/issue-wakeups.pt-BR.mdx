@@ -182,6 +182,14 @@ Para gerenciar regras existentes:
 
 `list`, `get` e `runs` imprimem uma tabela com `--output table`. Para outros comandos, consulte [Usando a CLI](/cli).
 
+## Tarefas paradas sem despertar [#stopped-check]
+
+O servidor pode procurar tarefas **In progress** que nada vai mover: nenhuma execução inacabada, nenhum despertar que ainda possa disparar, nenhum bloqueio aberto, nenhum cartão de pergunta sem resposta, nenhuma atividade há 6 horas e nenhum membro como responsável. A verificação vem desativada. Um proprietário ou administrador do workspace a ativa definindo `stopped_issue_check` como `true` nas configurações do workspace com `PATCH /api/workspaces/{id}`. A requisição substitui todo o objeto de configurações, então envie as configurações atuais com a chave adicionada.
+
+- A verificação primeiro inicia uma execução do agente responsável ou do líder do squad, orientado a continuar, adicionar um despertar, perguntar com um cartão de pergunta ou mudar o status.
+- Uma tarefa que continua parada depois disso, ou sem agente para iniciar, recebe o label **Stopped (auto)**. Os cartões do quadro e as linhas da lista o exibem mesmo com os labels ocultos. Ele é removido quando a tarefa volta a andar.
+- Cada tarefa é despertada no máximo uma vez por dia, e ninguém recebe notificação na caixa de entrada.
+
 ## Despertares e automações [#vs-autopilots]
 
 Uma [automação](/autopilots) inicia novos trabalhos repetidamente a partir de um agendamento ou webhook e pode criar uma nova tarefa a cada vez. Um despertar pertence a uma tarefa já existente: ele traz um agente de volta àquela tarefa depois de um tempo ou evento definido e termina quando a tarefa termina.

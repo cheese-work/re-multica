@@ -994,6 +994,9 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.ChildEventSweepJob(&service.IssueWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register child-done sweep", "error", err)
 	}
+	if err := schedulerMgr.Register(scheduler.StoppedIssueCheckJob((&service.IssueWakeupService{Tasks: taskSvc}).CheckStoppedIssues)); err != nil {
+		slog.Error("scheduler: register stopped-issue check", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
