@@ -2796,5 +2796,27 @@
       "skill_labels": "技能標籤",
       "properties": "自訂屬性"
     }
+  },
+  "dispatch_pause": {
+    "title": "暫停智慧體執行",
+    "description": "停止新的自動執行，包括指派事項時會啟動的執行。執行中與排隊中的執行會繼續。你本人發出的 @提及和「立即喚醒」仍然有效。被略過的執行之後不會補跑；一次性喚醒會保留並重試。",
+    "paused_title": "智慧體執行已暫停",
+    "banner_title": "此工作區的智慧體執行已暫停。",
+    "banner_body": "不會啟動新的自動執行；執行中與排隊中的執行會繼續。",
+    "reason": "原因：{{reason}}",
+    "until": "持續到 {{time}}",
+    "until_resumed": "直到有人恢復",
+    "reason_label": "原因（選填）",
+    "reason_placeholder": "為什麼暫停執行？",
+    "end_label": "結束時間",
+    "pause": "暫停",
+    "resume": "恢復",
+    "toast_failed": "無法更新暫停狀態",
+    "ends": {
+      "resume": "由我恢復時",
+      "1h": "1 小時後",
+      "4h": "4 小時後",
+      "tomorrow": "明天早上"
+    }
   }
 }
