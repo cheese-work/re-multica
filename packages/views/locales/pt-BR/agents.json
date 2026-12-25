@@ -1196,6 +1196,27 @@
     "add_tool": "Adicionar ferramenta",
     "no_tools": "Nenhuma ferramenta atribuída"
   },
+  "run_timeline": {
+    "link": "Ver linha do tempo",
+    "open_issue": "Abrir {{issue}}",
+    "this_run": "Esta execução",
+    "runs_on": "Executa em",
+    "ran_on": "Executou em",
+    "so_far": "{{duration}} até agora.",
+    "using": "Usando {{name}}.",
+    "drained": "{{name}}, depois esvaziada",
+    "current": "{{name}}, agora",
+    "now": "Agora",
+    "handoff": "Passagem às {{time}}",
+    "no_note": "{{name}} não deixou nenhuma nota.",
+    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "not_started": "Esta execução ainda não começou",
+    "not_found": "Execução não encontrada",
+    "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
+    "load_failed": "Não foi possível carregar esta execução",
+    "unused_one": "{{count}} não usado nesta execução",
+    "unused_other": "{{count}} não usados nesta execução"
+  },
   "runtime_order": {
     "where": {
       "title": "Onde ele roda",

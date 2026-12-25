@@ -1155,6 +1155,26 @@
     "add_tool": "ツールを追加",
     "no_tools": "割り当てられたツールがありません"
   },
+  "run_timeline": {
+    "link": "タイムラインを表示",
+    "open_issue": "{{issue}} を開く",
+    "this_run": "この実行",
+    "runs_on": "実行中のマシン",
+    "ran_on": "実行したマシン",
+    "so_far": "経過時間 {{duration}}。",
+    "using": "{{name}} を使用中。",
+    "drained": "{{name}}、その後退避",
+    "current": "{{name}}、現在",
+    "now": "現在",
+    "handoff": "{{time}} の引き継ぎ",
+    "no_note": "{{name}} はメモを残していません。",
+    "empty": "この実行ではスキル、ツール、プラグインは使われていません。",
+    "not_started": "この実行はまだ始まっていません",
+    "not_found": "実行が見つかりません",
+    "not_found_hint": "削除されたか、タスクへのアクセス権がない可能性があります。",
+    "load_failed": "この実行を読み込めませんでした",
+    "unused_other": "この実行で未使用 {{count}} 件"
+  },
   "runtime_order": {
     "where": {
       "title": "実行する場所",
