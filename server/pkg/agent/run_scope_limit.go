@@ -49,9 +49,11 @@ func (s *runScope) watchLimit(limit int, interval time.Duration) {
 		s.overLimit.Store(&reason)
 		s.logger.Error(reason, "runtime_pid", s.leader.PID)
 		s.cancelled.Store(true)
-		// The leader goes first so it starts nothing more; reaping it stops
-		// the rest of the scope.
+		// The leader goes first so it starts nothing more. The rest is stopped
+		// here too: a detached child holding the leader's stdout keeps the
+		// backend reading, so it would never reach the reap that stops it.
 		s.signalLeaderGroup(syscall.SIGKILL)
+		s.stop(false, false)
 		return
 	}
 }
