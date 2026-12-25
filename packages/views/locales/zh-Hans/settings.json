@@ -2796,5 +2796,27 @@
       "skill_labels": "Skill 标签",
       "properties": "自定义属性"
     }
+  },
+  "dispatch_pause": {
+    "title": "暂停智能体运行",
+    "description": "停止新的自动运行，包括分配事项时会启动的运行。正在运行和排队中的运行会继续。你本人发出的 @提及和\"立即唤醒\"仍然有效。被跳过的运行之后不会补跑；一次性唤醒会保留并重试。",
+    "paused_title": "智能体运行已暂停",
+    "banner_title": "此工作区的智能体运行已暂停。",
+    "banner_body": "不会启动新的自动运行；正在运行和排队中的运行会继续。",
+    "reason": "原因：{{reason}}",
+    "until": "持续到 {{time}}",
+    "until_resumed": "直到有人恢复",
+    "reason_label": "原因（可选）",
+    "reason_placeholder": "为什么暂停运行？",
+    "end_label": "结束时间",
+    "pause": "暂停",
+    "resume": "恢复",
+    "toast_failed": "无法更新暂停状态",
+    "ends": {
+      "resume": "由我恢复时",
+      "1h": "1 小时后",
+      "4h": "4 小时后",
+      "tomorrow": "明天早上"
+    }
   }
 }

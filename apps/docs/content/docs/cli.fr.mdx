@@ -107,6 +107,14 @@ multica workspace member invite teammate@example.com
 multica workspace member invite admin@example.com --role admin
 ```
 
+Mettre en pause et reprendre les exécutions (`owner` et `admin`) :
+
+```bash
+multica workspace pause --reason "fixing CI" --for 2h
+multica workspace pause --until 2030-01-02T09:00:00+07:00
+multica workspace resume
+```
+
 ## Opérations courantes sur les tâches
 
 ```bash

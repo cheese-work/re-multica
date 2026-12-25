@@ -10,6 +10,7 @@ import { AppearanceSync } from "../common/appearance-sync";
 import { ModalRegistry } from "../modals/registry";
 import { SourceBackfillModal } from "../onboarding";
 import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
+import { DispatchPauseBanner } from "../workspace/dispatch-pause-banner";
 import { AppRail } from "./app-rail";
 import { AppBottomBar } from "./bottom-bar";
 import { AppShellProvider } from "./app-shell-context";
@@ -116,6 +117,7 @@ function DashboardShellBody({
           <AppShellCard v1={v1Enabled}>
             <NavigationProgress />
             <WorkspaceTrialNotices />
+            <DispatchPauseBanner />
             {children}
             <ModalRegistry />
             <SourceBackfillModal />
