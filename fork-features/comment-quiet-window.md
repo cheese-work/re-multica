@@ -4,7 +4,7 @@
 - **Verdict:** public
 - **PR:** —
 - **Gap:** Comments merge into a run only while it is queued. A daemon claims the first comment of a burst at once, so the follow-ups start a second run.
-- **Reproduce:** With an idle agent, post two comments on its issue a few seconds apart. Two runs start.
+- **Reproduce:** With an idle agent, post two comments in the same thread a few seconds apart. Two runs start. Only a burst in the same thread is merged; two top-level comments still start two runs.
 - **Scope:** New comment runs carry `agent_task_queue.not_before` (10 seconds, `MULTICA_COMMENT_QUIET_WINDOW`), restarted by each merged comment and capped at one minute. Urgent issues and reruns claim at once. Webhook autopilot runs never merge, so they do not wait.
 - **Retire when:** Upstream debounces comment-triggered runs.
 - **Rollback:** Set `MULTICA_COMMENT_QUIET_WINDOW=0`, or revert the PR; the column is nullable and unused by older builds.
