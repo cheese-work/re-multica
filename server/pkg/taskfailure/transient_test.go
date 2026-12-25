@@ -24,14 +24,23 @@ func TestIsTransientProviderError(t *testing.T) {
 		{`{"trae_error_info":{"response_stream_disconnected":{"http_status_code":503}}}`, true},
 		{"HTTP 429\n[codebuddy protocol: exit_code=0 stdout_bytes=1]", true},
 
+		{`API Error: 500 Internal server error`, true},
+		{`API Error: 502 Upstream authentication failed`, true},
+		{`unexpected status 502 Bad Gateway: Upstream service temporarily unavailable, url: https://example.invalid/v1/responses`, true},
+		{`API Error: 504 Gateway Timeout`, true},
+		{`API error (attempt 3): request failed: unexpected status code 502`, true},
+		{`{"trae_error_info":{"response_stream_disconnected":{"http_status_code":502}}}`, true},
+
+		{`deploy check failed: HTTP 502 Bad Gateway`, false},
+		{`health check: unexpected status code 504`, false},
+		{`API Error: 401 Upstream authentication failed`, false},
+		{`API Error: 403 Forbidden`, false},
+		{`API Error: 501 Not Implemented`, false},
 		{`deploy check failed: HTTP 503 Service Unavailable`, false},
 		{`health check: unexpected status code 503`, false},
 		{`exit status 1 after 429 events`, false},
-		{`API error (attempt 3): request failed: unexpected status code 502`, false},
-		{`API Error: 500 Internal server error`, false},
 		{`API Error: 401 invalid api key`, false},
 		{`API Error: 429 You've hit your limit`, false},
-		{`{"trae_error_info":{"response_stream_disconnected":{"http_status_code":502}}}`, false},
 	} {
 		if got := IsTransientProviderError(Classify(tc.raw).String(), tc.raw); got != tc.want {
 			t.Errorf("IsTransientProviderError(%q) = %v, want %v (reason %s)", tc.raw, got, tc.want, Classify(tc.raw))
