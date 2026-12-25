@@ -50,6 +50,7 @@ import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
 import { DaemonMirrorSection } from "./daemon-mirror-section";
+import { DispatchPauseSection } from "./dispatch-pause-section";
 import { PrivateProjectsSection } from "./private-projects-section";
 import { useT } from "../../i18n";
 import {
@@ -479,6 +480,8 @@ export function WorkspaceTab() {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      {membersFetched ? <DispatchPauseSection workspace={workspace} canManage={canManageWorkspace} /> : null}
 
       <SettingsSection
         anchor="context"

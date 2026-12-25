@@ -120,10 +120,13 @@ jobs:
   build:
     needs: [authorize, plan]
     if: ${{ needs.plan.outputs.state == 'planned' && needs.authorize.outputs.run == '' }}
+    # A called workflow gets no more than this: list all that cd-qualification.yml declares.
     permissions:
       actions: read
       contents: read
       packages: write
+      pull-requests: read
+      deployments: read
     uses: ./.github/workflows/cd-qualification.yml
     with:
       sha: ${{ needs.authorize.outputs.sha }}
