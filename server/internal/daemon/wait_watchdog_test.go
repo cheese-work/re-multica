@@ -127,6 +127,27 @@ func TestWaitWatchdogStopsAPollStillRunningAfterGrace(t *testing.T) {
 	}
 }
 
+// A runtime announces a call when the model writes it, which can be before an
+// earlier call ends. A queued call has not started: no hook has seen it yet.
+func TestWaitWatchdogTimesAPollOnlyOnceEarlierCommandsEnd(t *testing.T) {
+	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
+	start := time.Hour
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "fetch", Input: map[string]any{"command": "git fetch upstream"}}, start)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "for q in a b; do gh search prs $q; sleep 0; done"}}, start+2*time.Second)
+
+	if f.w.tick(start+5*time.Minute) || len(f.stopped) != 0 {
+		t.Fatalf("stopped for a call still queued behind another: %v", f.stopped)
+	}
+	ended := start + 5*time.Minute
+	f.pollings.observe(agent.Message{Type: agent.MessageToolResult, CallID: "fetch"}, ended)
+	if f.w.tick(ended+pollingGrace-time.Second) || len(f.stopped) != 0 {
+		t.Fatalf("the grace did not restart when the poll reached the front: %v", f.stopped)
+	}
+	if !f.w.tick(ended+pollingGrace) || len(f.stopped) != 1 {
+		t.Fatalf("a poll running alone for %s was not stopped: %v", pollingGrace, f.stopped)
+	}
+}
+
 func TestWaitWatchdogWarnsOncePerSilenceBeforeTheStop(t *testing.T) {
 	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
 	f.last, f.tools = time.Hour, 1

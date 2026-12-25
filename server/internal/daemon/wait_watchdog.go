@@ -166,15 +166,19 @@ func psSleepSeconds(args string) (seconds float64, ok bool) {
 	return n * unit, err == nil && n >= 0
 }
 
-type pollingCall struct {
+type commandCall struct {
+	id     string
 	since  time.Duration
-	reason string
+	reason string // why the command polls, or ""
 }
 
-// pollingCalls tracks the tool calls whose command polls until they return.
+// pollingCalls tracks the open command calls in the order they were announced.
+// A runtime announces a call when the model writes it, so a later one can still
+// be queued, unseen by the hook or shim that would refuse it. Only the oldest
+// open call is timed, from when it became the oldest.
 type pollingCalls struct {
 	mu   sync.Mutex
-	open map[string]pollingCall
+	open []commandCall
 }
 
 func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
@@ -182,25 +186,26 @@ func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
 	defer p.mu.Unlock()
 	switch msg.Type {
 	case agent.MessageToolUse:
-		command, _ := msg.Input["command"].(string)
-		if reason := PollingCommand(command); reason != "" && msg.CallID != "" {
-			if p.open == nil {
-				p.open = map[string]pollingCall{}
-			}
-			p.open[msg.CallID] = pollingCall{since: now, reason: reason}
+		if command, _ := msg.Input["command"].(string); command != "" && msg.CallID != "" {
+			p.open = append(p.open, commandCall{id: msg.CallID, since: now, reason: PollingCommand(command)})
 		}
 	case agent.MessageToolResult:
-		delete(p.open, msg.CallID)
+		i := slices.IndexFunc(p.open, func(c commandCall) bool { return c.id == msg.CallID })
+		if i < 0 {
+			return
+		}
+		p.open = slices.Delete(p.open, i, i+1)
+		if i == 0 && len(p.open) > 0 {
+			p.open[0].since = now
+		}
 	}
 }
 
 func (p *pollingCalls) overdue(now time.Duration) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, call := range p.open {
-		if now-call.since >= pollingGrace {
-			return call.reason, true
-		}
+	if len(p.open) > 0 && p.open[0].reason != "" && now-p.open[0].since >= pollingGrace {
+		return p.open[0].reason, true
 	}
 	return "", false
 }
