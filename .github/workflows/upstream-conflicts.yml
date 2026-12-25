@@ -1,6 +1,7 @@
 name: Upstream conflicts
 
-# Fails a PR that adds merge conflicts with upstream, so the fork stays easy to
+# Fails a PR that changes a fork entry without saying what upstream has (see
+# fork-features/README.md), or that adds merge conflicts with upstream, so the fork stays easy to
 # sync. Conflicts already on the base branch are not counted. No branch filter:
 # stacked PRs are checked against their own base.
 on:
@@ -25,6 +26,14 @@ jobs:
           # does not have upstream's.
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check that changed fork entries looked upstream
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # A branch opened before the check landed carries the old script.
+          grep -q touchedEntries scripts/check-fork-features.mjs || git checkout origin/main -- scripts/check-fork-features.mjs
+          node scripts/check-fork-features.mjs --base "$BASE_SHA"
 
       - name: Compare with upstream main
         env:

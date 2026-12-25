@@ -16,7 +16,12 @@ name in the heading. `workspace-export.md` looks like this:
 - **Reproduce:** how to see the gap without the patch
 - **Retire when:** what upstream must ship
 - **Rollback:** how to undo the patch
+- **Upstream checked:** <40-char upstream main sha> <YYYY-MM-DD>; nearest: <link | none (searched: terms)>; lacks: <what it does not do>
 ```
 
 `Status`, `Verdict` and `PR` take the same values as the table columns. Check
-with `node scripts/check-fork-features.mjs`.
+with `node scripts/check-fork-features.mjs --base origin/main`.
+
+Before writing code, search upstream `main`, its open pull requests and issues.
+`Upstream checked` records that search. Every entry a pull request adds or
+changes needs it; older entries do not.
