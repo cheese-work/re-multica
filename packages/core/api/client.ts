@@ -490,6 +490,8 @@ import {
   RuntimeRateLimitsResponseSchema,
   MachineShutdownStateSchema,
   type MachineShutdownState,
+  type MachineRun,
+  MachineRunsResponseSchema,
   WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
@@ -3909,6 +3911,19 @@ export class ApiClient {
     return parseWithFallback<MachineShutdownState | null>(raw, MachineShutdownStateSchema, null, {
       endpoint: "GET /api/runtimes/:id/shutdown-state",
     });
+  }
+
+  /** The runs a machine holds and where each would go; null when unreadable. */
+  async getMachineRuns(runtimeId: string): Promise<MachineRun[] | null> {
+    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/machine-runs`);
+    return parseWithFallback<{ runs: MachineRun[] } | null>(raw, MachineRunsResponseSchema, null, {
+      endpoint: "GET /api/runtimes/:id/machine-runs",
+    })?.runs ?? null;
+  }
+
+  /** Pauses the machine and hands its runs to backup machines. */
+  async drainMachine(runtimeId: string): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/drain`, { method: "POST" });
   }
 
   async getDaemonMirror(): Promise<DaemonMirrorSummary> {

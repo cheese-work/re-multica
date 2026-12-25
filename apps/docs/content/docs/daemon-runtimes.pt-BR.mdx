@@ -146,6 +146,8 @@ Quando um limite é atingido, novas execuções continuam entrando na fila. Ajus
 
 Para manter uma máquina sem trabalho novo por um tempo, abra-a na página Runtimes e escolha **Pausar**. As execuções em andamento terminam, as novas esperam na fila, e **Retomar** permite que comecem. O dono da máquina e os administradores do workspace podem pausá-la. Durante a pausa, a página informa a eles se é seguro desligar a máquina, considerando todas as execuções nela e outros workspaces que a usam.
 
+Para desligar uma máquina sem esperar execuções longas, escolha **Esvaziar**. A máquina também é pausada, e cada execução que tem uma máquina reserva é movida: ela recebe o pedido de salvar o trabalho, comentar na tarefa e terminar, e uma nova execução continua na máquina reserva. As execuções que não podem ser movidas terminam onde estão. A página mostra o andamento de cada execução, e nada é cancelado. Escolha **Retomar** quando a máquina voltar.
+
 O uso de tokens, custos e falhas entre execuções são resumidos por espaço de trabalho na página [Análises](/analytics); `multica runtime usage <runtime-id>` mostra o uso de tokens de um único runtime.
 
 Para runtimes do Claude Code, Codex, Antigravity e Grok CLI, o Multica exibe **Limites** como **cota restante (%)** em cada janela do plano (como sessão de 5 horas, semanal ou mensal), quando cada uma é redefinida e se o consumo está avançando mais rápido que o tempo decorrido.
