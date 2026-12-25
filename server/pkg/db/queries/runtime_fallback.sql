@@ -3,35 +3,40 @@
 -- to judge it. An empty agent_id lists all agents (the sweep). LEFT JOIN keeps
 -- entries whose runtime is gone; they read as unusable.
 --
--- exhausted: the provider of a workspace is out when, with no completed run
--- since, a run failed on its quota within the last hour, three runs failed on
--- quota or rate limit within it, or a runtime that refused a run still reports
--- a used-up plan window that has not reset.
-WITH exhausted AS (
-    SELECT rt.workspace_id, rt.provider
+-- exhausted: the provider of a workspace is out when a run failed on its quota
+-- within the last hour, three runs failed on quota or rate limit within it, or
+-- a runtime that refused a run still reports a used-up window that has not
+-- reset. A completed run ends this only if it started after the failure, and
+-- while the failed runtime's window is used up, only if it ran there.
+-- The windows are those the daemon holds its claims on (exhaustedUntil in
+-- provider_breaker.go): change both together. 32 days covers a monthly window.
+WITH failed AS (
+    SELECT rt.workspace_id, rt.provider, t.runtime_id, t.completed_at, t.failure_reason,
+           EXISTS (
+               SELECT 1 FROM runtime_rate_limit rl, jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) w
+               WHERE rl.runtime_id = t.runtime_id
+                 AND (w->>'status' = 'rejected' OR (w->>'used_percent')::float8 >= 100)
+                 AND (w->>'resets_at')::timestamptz > sqlc.arg('now')::timestamptz) AS capped
     FROM agent_task_queue t
     JOIN agent_runtime rt ON rt.id = t.runtime_id
-    LEFT JOIN runtime_rate_limit rl ON rl.runtime_id = rt.id
     WHERE t.status = 'failed'
-      AND t.completed_at > sqlc.arg('now')::timestamptz - interval '8 days'
+      AND t.completed_at > sqlc.arg('now')::timestamptz - interval '32 days'
       AND t.failure_reason IN ('agent_error.provider_quota_limit', 'agent_error.provider_capacity_or_rate_limit')
-      AND NOT EXISTS (
-          SELECT 1 FROM agent_task_queue ok
-          JOIN agent_runtime okrt ON okrt.id = ok.runtime_id
-          WHERE ok.status = 'completed' AND ok.completed_at > t.completed_at
-            AND okrt.workspace_id = rt.workspace_id AND okrt.provider = rt.provider)
-    GROUP BY rt.workspace_id, rt.provider
-    HAVING count(*) FILTER (WHERE t.completed_at > sqlc.arg('now')::timestamptz - interval '1 hour'
-                              AND t.failure_reason = 'agent_error.provider_quota_limit') > 0
-        OR count(*) FILTER (WHERE t.completed_at > sqlc.arg('now')::timestamptz - interval '1 hour') >= 3
-        OR bool_or(EXISTS (
-               SELECT 1 FROM jsonb_array_elements(
-                   CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) w
-               -- Per-model windows and a plan that runs on credits do not stop the provider.
-               WHERE w->>'kind' IN ('session', 'weekly', 'monthly')
-                 AND (w->>'status' = 'rejected' OR (w->>'used_percent')::float8 >= 100)
-                 AND (w->>'resets_at')::timestamptz > sqlc.arg('now')::timestamptz
-                 AND COALESCE(rl.snapshot->'credits'->>'has_credits', 'false') <> 'true'))
+), exhausted AS (
+    SELECT f.workspace_id, f.provider
+    FROM failed f
+    WHERE NOT EXISTS (
+        SELECT 1 FROM agent_task_queue ok
+        JOIN agent_runtime okrt ON okrt.id = ok.runtime_id
+        WHERE ok.status = 'completed' AND ok.completed_at > f.completed_at AND ok.started_at > f.completed_at
+          AND okrt.workspace_id = f.workspace_id AND okrt.provider = f.provider
+          AND (ok.runtime_id = f.runtime_id OR NOT f.capped))
+    GROUP BY f.workspace_id, f.provider
+    HAVING count(*) FILTER (WHERE f.completed_at > sqlc.arg('now')::timestamptz - interval '1 hour'
+                              AND f.failure_reason = 'agent_error.provider_quota_limit') > 0
+        OR count(*) FILTER (WHERE f.completed_at > sqlc.arg('now')::timestamptz - interval '1 hour') >= 3
+        OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
        p.healthy, p.health_changed_at, p.authorized_by,

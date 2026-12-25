@@ -289,6 +289,8 @@ func (d *Daemon) observeProviderOutcome(task Task, completed bool, reason, errMs
 }
 
 // exhaustedUntil is the latest reset among the runtime's used-up quota windows.
+// The server's runtime fallback reads the same windows (runtime_fallback.sql):
+// change both together.
 func (d *Daemon) exhaustedUntil(runtimeID string) (reset time.Time) {
 	d.rateLimitMu.Lock()
 	defer d.rateLimitMu.Unlock()
