@@ -73,6 +73,28 @@ func TestCheckCommandAllowsOtherCommands(t *testing.T) {
 // and the refusal says how to yield with a wakeup instead.
 func TestCheckCommandDeniesPollLoopsAndWatch(t *testing.T) {
 	for _, command := range []string{
+		"bash <<'EOF'\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"timeout 600 bash <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF | bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash 2>&1 <<'EOF'\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash \\\n -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash &>log <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF |& bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF \\\n| bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cd x && sh <<-EOF\n\twhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		// A comment does not continue its line.
+		"bash <<EOF # run it \\\nwhile true\ndo sleep 5\ndone\nEOF",
+		"bash -o pipefail -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"docker exec c sh -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"ssh h 'while true; do gh pr checks 1; sleep 5; done'",
+		"sh -c $'while true; do gh pr checks 1; sleep 5; done'",
+		"bash -c 'bash -c \"while true; do gh pr checks 1; sleep 5; done\"'",
+		"sh -c $'while true\\ndo sleep 5\\ndone'",
+		"bash <<EOF\nsleep 300\nEOF",
+		"echo $((x<<y))\nsleep 60",
+		"echo \"$(date) <<EOF\"\nsleep 60",
+		"cat <<'END OF'\nx\nEND OF\nsleep 60",
 		"while true; do gh pr checks 1; sleep 5; done",
 		"until curl -sf http://127.0.0.1:8080/health; do sleep 2; done",
 		"for i in $(seq 30); do kubectl get pods; sleep 10; done",
@@ -108,6 +130,11 @@ func TestCheckCommandAllowsLoopsThatDoNotSleep(t *testing.T) {
 		`echo "while true; do sleep 5; done"`,
 		"npm run watch",
 		"gh pr checks 7",
+		"cat <<EOF # note \\\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat 2>&1 <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat \\\n <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash x.sh\ncat <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"echo bash \\\\\ncat <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
 	} {
 		if reason := CheckCommand(command); reason != "" {
 			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
@@ -183,5 +210,35 @@ func TestCheckCommandToleratesBareLoopsAndTimeouts(t *testing.T) {
 	for _, command := range []string{"timeout 120 bash -c 'for'", "timeout -k", "timeout 600", "while", "timeout -k 5"} {
 		_ = CheckCommand(command)
 		_ = CheckArgs(strings.Fields(command))
+	}
+}
+
+// RC-561: comments are not commands, and do not open a quote or a heredoc.
+func TestCheckCommandIgnoresComments(t *testing.T) {
+	for _, command := range []string{
+		"cat > a.sh <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"for f in a; do echo $f; done; sleep 2",
+		"echo \"do it\"; sleep 2",
+		"echo ok # then; sleep 30",
+		"# while true; do sleep 1; done\ntrue",
+		"true # a; gh run watch 9",
+		"git commit -m \"$(cat <<'EOF'\nfix: x\n\nsleep 60\nEOF\n)\"",
+	} {
+		if reason := CheckCommand(command); reason != "" {
+			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
+		}
+	}
+	for _, command := range []string{
+		"# don't wait\nsleep 30",
+		"# see <<EOF\nsleep 30",
+		"echo \"$((1<<4))\"\nsleep 30",
+		`echo \# x; sleep 30`,
+		"echo ${#list} $# a#b; sleep 30",
+		"eval 'true\n# why\nwhile true; do sleep 1; done' < /dev/null",
+		"bash -c 'true;\n# why\nsleep 30'",
+	} {
+		if CheckCommand(command) == "" {
+			t.Errorf("CheckCommand(%q) allowed a wait", command)
+		}
 	}
 }
