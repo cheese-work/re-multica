@@ -14,10 +14,12 @@ WHERE w.settings->'stopped_issue_check' = 'true'::jsonb
 -- ListStrandedWaitIssues, but quiet is read from updated_at because attaching
 -- the mark bumps last_activity_at. A member assignee is a person
 -- the issue waits on. signalled: the latest run is already this check's, or it
--- ran the check within the past day.
-SELECT i.id,
+-- ran the check within the past day. Automatic retries are skipped there: they
+-- continue a run and do not carry its note.
+SELECT i.id, i.assignee_type,
     (COALESCE((SELECT starts_with(t.handoff_note, @note_prefix::text) FROM agent_task_queue t
-               WHERE t.issue_id = i.id ORDER BY t.created_at DESC, t.id DESC LIMIT 1), false)
+               WHERE t.issue_id = i.id AND t.retry_of_task_id IS NULL
+               ORDER BY t.created_at DESC, t.id DESC LIMIT 1), false)
      OR EXISTS (SELECT 1 FROM agent_task_queue t
                 WHERE t.issue_id = i.id AND t.created_at > now() - interval '24 hours'
                   AND starts_with(t.handoff_note, @note_prefix::text)))::bool AS signalled
@@ -33,8 +35,17 @@ WHERE i.workspace_id = @workspace_id
                          OR t.created_at >= @quiet_since::timestamptz
                          OR t.completed_at >= @quiet_since::timestamptz))
   AND NOT EXISTS (SELECT 1 FROM issue_wakeup w
-                  WHERE w.issue_id = i.id AND w.enabled AND w.paused_reason IS NULL
-                    AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL))
+                  WHERE w.issue_id = i.id AND w.workspace_id = i.workspace_id
+                    AND w.enabled AND w.paused_reason IS NULL
+                    AND (w.system_rule IS NULL OR w.next_fire_at IS NOT NULL OR (w.system_rule = 'child_done' AND EXISTS (
+                        SELECT 1 FROM issue c
+                        WHERE c.workspace_id = i.workspace_id AND c.parent_issue_id = i.id
+                          AND c.status NOT IN ('done', 'cancelled')
+                          AND NOT EXISTS (
+                              SELECT 1 FROM issue_status s
+                              WHERE s.workspace_id = c.workspace_id AND s.key = c.status AND s.category IN ('done', 'closed')
+                          )
+                    ))))
   AND NOT issue_has_open_blockers(i.workspace_id, i.id)
   AND NOT EXISTS (SELECT 1 FROM comment c
                   WHERE c.issue_id = i.id AND c.workspace_id = i.workspace_id AND c.deleted_at IS NULL

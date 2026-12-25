@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 func TestStoppedIssueCheck(t *testing.T) {
@@ -61,7 +63,17 @@ func TestStoppedIssueCheck(t *testing.T) {
 	question := f.Comment(t, util.UUIDToString(asked), "which one?")
 	f.Exec(t, `UPDATE comment SET question='{}'::jsonb WHERE id=$1`, question)
 	person := newIssue("assigned to a person", "member", f.UserID)
-	waiting := []pgtype.UUID{running, queued, armed, asked, person}
+	// A parent waiting on an idle sub-issue: its child_done rule is still armed.
+	parent := newIssue("open sub-issue", "agent", agent)
+	child := f.Issue(t, "idle child", testutil.Cols{"status": "in_review", "parent_issue_id": util.UUIDToString(parent)})
+	f.Cleanup(t, "DELETE FROM issue WHERE id=$1", child)
+	if _, err := s.Tasks.Queries.CreateSystemWakeup(ctx, db.CreateSystemWakeupParams{
+		ID: dbid.NewV7(), WorkspaceID: ws, IssueID: parent, EventTypes: []string{"issue.status_changed"},
+		Condition: childDoneCondition, Enabled: true, SystemRule: systemRuleText(SystemRuleChildDone),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waiting := []pgtype.UUID{running, queued, armed, asked, person, parent}
 
 	check(s, true)
 	if runs(stopped) != 1 || marked(stopped) {
@@ -70,7 +82,7 @@ func TestStoppedIssueCheck(t *testing.T) {
 	if runs(orca) != 0 || !marked(orca) {
 		t.Fatalf("no agent assignee: runs=%d marked=%t", runs(orca), marked(orca))
 	}
-	for i, want := range []int{1, 1, 0, 0, 0} {
+	for i, want := range []int{1, 1, 0, 0, 0, 0} {
 		if got := runs(waiting[i]); got != want || marked(waiting[i]) {
 			t.Fatalf("waiting issue %d: runs=%d marked=%t", i, got, marked(waiting[i]))
 		}
@@ -105,6 +117,26 @@ func TestStoppedIssueCheck(t *testing.T) {
 	check(s, true)
 	if runs(stopped) != 3 || marked(stopped) {
 		t.Fatalf("new stop after a day: runs=%d marked=%t", runs(stopped), marked(stopped))
+	}
+
+	// An automatic retry drops the note; the signal it continues still counts.
+	retried := newIssue("retried run", "agent", agent)
+	check(s, true)
+	f.Exec(t, "UPDATE agent_task_queue SET status='failed', completed_at=now() WHERE issue_id=$1", retried)
+	f.Exec(t, `INSERT INTO agent_task_queue(agent_id,runtime_id,issue_id,status,priority,retry_of_task_id,parent_task_id,completed_at)
+		SELECT agent_id,runtime_id,issue_id,'failed',0,id,id,now() FROM agent_task_queue WHERE issue_id=$1`, retried)
+	f.Exec(t, "UPDATE agent_task_queue SET created_at=created_at - interval '2 days' WHERE issue_id=$1", retried)
+	check(s, true)
+	if runs(retried) != 2 || !marked(retried) {
+		t.Fatalf("failed run and its retry: runs=%d marked=%t", runs(retried), marked(retried))
+	}
+
+	// The issue moved after it was listed: no run.
+	moved := newIssue("moved meanwhile", "agent", agent)
+	f.Exec(t, "UPDATE issue SET status='in_review' WHERE id=$1", moved)
+	outcome, err := s.wakeStoppedIssue(ctx, db.ListStoppedIssuesRow{ID: moved, AssigneeType: pgtype.Text{String: "agent", Valid: true}})
+	if err != nil || outcome != stoppedHeld || runs(moved) != 0 {
+		t.Fatalf("moved issue: outcome=%d err=%v runs=%d", outcome, err, runs(moved))
 	}
 
 	// Recent activity is not a stop yet.

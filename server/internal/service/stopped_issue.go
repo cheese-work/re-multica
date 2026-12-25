@@ -26,7 +26,7 @@ const (
 	WorkspaceSettingStoppedIssueCheck = "stopped_issue_check"
 	// StoppedIssueLabel is the board mark. The check owns it and removes it
 	// from issues that are not stopped. Keep in step with
-	// packages/views/issues/utils/stopped-label.ts.
+	// packages/views/issues/components/issue-stopped-marker.tsx.
 	StoppedIssueLabel = "Stopped (auto)"
 
 	stoppedIssueLabelColor = "#dc2626"
@@ -99,7 +99,7 @@ func (s *IssueWakeupService) checkStoppedIssues(ctx context.Context, workspaceID
 			mark[row.ID] = true
 			continue
 		}
-		outcome, err := s.wakeStoppedIssue(ctx, row.ID)
+		outcome, err := s.wakeStoppedIssue(ctx, row)
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("issue %s: %w", util.UUIDToString(row.ID), err))
@@ -125,14 +125,18 @@ const (
 
 // wakeStoppedIssue queues one run of the responsible agent through the ordinary
 // assignment path, so run admission, project access and Triage still apply.
-func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, issueID pgtype.UUID) (stoppedOutcome, error) {
+func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, listed db.ListStoppedIssuesRow) (stoppedOutcome, error) {
 	q := s.Tasks.Queries
-	issue, err := q.GetIssue(ctx, issueID)
+	issue, err := q.GetIssue(ctx, listed.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return stoppedHeld, nil
 	}
 	if err != nil {
 		return stoppedHeld, err
+	}
+	// The pass takes time: someone may have moved or handed over the issue.
+	if issue.Status != "in_progress" || issue.AssigneeType != listed.AssigneeType {
+		return stoppedHeld, nil
 	}
 	target, err := resolveWakeTarget(ctx, q, issue)
 	if err != nil {
