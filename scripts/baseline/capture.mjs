@@ -1,6 +1,6 @@
 // Captures one rendered screen as a standalone HTML file and measures it against the app.
 // Usage: node scripts/baseline/capture.mjs <config.json>
-// config: { base, token, path, width, height, out, ready: "css selector" }
+// config: { base, token?, path, width, height, out, ready: "selector", storage?: {} } (see screens.mjs)
 import { chromium } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { serialize } from "./serialize.mjs";
@@ -14,16 +14,17 @@ const shot = { animations: "disabled", caret: "hide", scale: "device" };
 // BASELINE_CHROMIUM points at an already installed browser when the pinned one is missing.
 const browser = await chromium.launch({ executablePath: process.env.BASELINE_CHROMIUM || undefined });
 const app = await browser.newContext({ ...view, baseURL: cfg.base });
-await app.addInitScript((token) => {
-  localStorage.setItem("multica_token", token);
-  localStorage.setItem("theme", "dark");
-  localStorage.setItem("multica:chat:isOpen", "false");
-}, cfg.token);
+await app.addInitScript((items) => {
+  for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value);
+}, { theme: "dark", "multica:chat:isOpen": "false", ...(cfg.token && { multica_token: cfg.token }), ...cfg.storage });
 const page = await app.newPage();
 // One fixed clock: running timers would otherwise move between the screenshot and the capture.
 await page.clock.setFixedTime(new Date());
-await page.goto(cfg.path, { waitUntil: "domcontentloaded" });
-await page.locator(cfg.ready).first().waitFor({ timeout: 60000 });
+await page.goto(cfg.path, { waitUntil: "domcontentloaded", timeout: 60000 });
+await page.locator(cfg.ready).filter({ visible: true }).first().waitFor({ timeout: 60000 }).catch(async (error) => {
+  await page.screenshot({ ...shot, path: `${cfg.out}/failed.png` }); // shows why the screen never got ready
+  throw error;
+});
 await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
 await page.evaluate(() => document.fonts.ready);
 await page.waitForTimeout(2500);

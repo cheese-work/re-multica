@@ -147,6 +147,36 @@ for (const [i, [type, tool, content]] of [
   await db.query("INSERT INTO task_message (task_id,seq,type,tool,content) VALUES ($1,$2,$3,$4,$5)", [task.id, i + 1, type, tool, content]);
 }
 
+// Lists, board, my issues, docs, agents and runtimes need more than the one issue.
+for (const [title, status, priority] of [
+  ["Keep the search field focused after a reload", "todo", "low"],
+  ["Group invoices by customer", "backlog", "none"],
+  ["Retry failed webhook deliveries", "in_progress", "urgent"],
+  ["Explain why a build was skipped", "in_review", "high"],
+  ["Archive projects without issues", "done", "low"],
+  ["Trim the onboarding checklist", "done", "medium"],
+]) others.push(await issue(title, { status, priority, project_id: projects[2].id }));
+for (const [i, other] of others.entries()) {
+  const byAgent = i % 2 === 0;
+  await db.query("UPDATE issue SET assignee_type=$2, assignee_id=$3 WHERE id=$1", [other.id, byAgent ? "agent" : "member", byAgent ? Object.values(agents)[i % 3] : user.id]);
+}
+await db.query("UPDATE agent SET description=CASE name WHEN 'Planner' THEN 'Splits work into steps and hands them out' WHEN 'Builder' THEN 'Writes the change and its tests' ELSE 'Reviews the head before merge' END WHERE workspace_id=$1", [ws.id]);
+await db.query(
+  `INSERT INTO agent_runtime (workspace_id,name,runtime_mode,provider,status,device_info,metadata,owner_id,last_seen_at)
+   VALUES ($1,'build-box-02','local','codex','offline','Linux x86_64','{}',$2,now()-interval '2 days')`,
+  [ws.id, user.id],
+);
+await db.query("UPDATE agent_runtime SET last_seen_at=now() WHERE id=$1", [runtime.id]);
+for (const [title, content] of [
+  ["Hướng dẫn phát hành", "## Trước khi phát hành\n\nKiểm tra nhật ký thay đổi, chạy lại bài kiểm thử và báo cho người trực. Nếu có lỗi nghiêm trọng, hãy hoãn lại và ghi rõ lý do.\n\n- Đánh dấu phiên bản\n- Đợi triển khai xong\n- Xác nhận đường dẫn xem trước"],
+  ["Release checklist", "Run the checks, tag the build, watch the first hour."],
+  ["Preview environments", "How a preview is created, seeded and removed."],
+  ["On-call notes", "Who to ask, and what to try first."],
+]) await api("POST", "/api/docs", { title, content }).catch((e) => console.warn(e.message));
+for (const name of ["release-notes", "preview-check", "triage"]) {
+  await api("POST", "/api/skills", { name, description: `Sample skill: ${name.replace("-", " ")}`, content: `# ${name}\n\nSample steps.` }).catch((e) => console.warn(e.message));
+}
+
 // Sidebar: saved views, inbox and chats.
 for (const name of ["Unsorted", "Waiting on review", "Due this week", "Needs an estimate", "Verify after release", "Running now", "Big themes", "Someday"]) {
   await api("POST", "/api/issue-views", { name, scope_type: "workspace", visibility: "workspace", definition_version: 1, query: {}, display: {} }).catch((e) => console.warn(e.message));
@@ -166,6 +196,6 @@ await db.query("UPDATE issue SET created_at=now()-interval '6 hours' WHERE id=$1
 await db.query("UPDATE activity_log SET created_at=now()-interval '5 hours 50 minutes' WHERE issue_id=$1", [main.id]);
 await db.query("UPDATE chat_session SET unread_since=now() WHERE workspace_id=$1", [ws.id]);
 
-writeFileSync(process.argv[2], JSON.stringify({ token, path: `/${slug}/issues/${main.identifier}` }));
+writeFileSync(process.argv[2], JSON.stringify({ token, slug, issue: main.identifier, agent: agents.Builder }));
 await db.end();
 console.log("seeded", main.identifier);

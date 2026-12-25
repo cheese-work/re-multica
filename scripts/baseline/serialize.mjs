@@ -100,9 +100,17 @@ export function serialize() {
       img.src = el.toDataURL();
       to.replaceWith(img);
     } else if (el instanceof HTMLIFrameElement) warnings.push("iframe not captured");
+    to.removeAttribute("autofocus"); // the app was blurred; a script-less frame would focus it again
     const style = to.getAttribute("style");
     if (style?.includes("url(")) to.setAttribute("style", rewrite(style, location.href));
   });
+  // Parsing HTML joins neighbouring text nodes, which moves glyphs by a fraction: keep them apart.
+  const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const split = [];
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    if (node.nextSibling?.nodeType === Node.TEXT_NODE && !node.parentElement.closest("textarea, title, option")) split.push(node);
+  }
+  for (const node of split) node.after(document.createComment(""));
   root.querySelectorAll("next-route-announcer, script, noscript, style, link, template:not([shadowrootmode]), base, meta:not([charset]):not([name=viewport])").forEach((el) => el.remove());
   const style = document.createElement("style");
   style.textContent = css;

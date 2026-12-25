@@ -1,39 +1,48 @@
-# Baseline capture (RC-454)
+# Baseline captures (RC-454)
 
-Captures a screen from the running app at one commit and compares it pixel by pixel.
+Keeps the Doop [Baseline page](https://doop.design/c/JQmO0HcJLF) equal to what a deployment shows.
+After a deploy, with the version and commit from `/health`:
 
-    BASELINE_HOST=user@host scripts/baseline/run.sh <commit> <version> [out-dir]
+    export BASELINE_HOST=user@docker-host
+    scripts/baseline/run.sh <commit> <version> out/baseline
+    node scripts/baseline/publish.mjs out/baseline <commit>
+    git push origin <commit>:refs/heads/doop-baseline   # only when every screen passed
 
-The host needs Docker. The stack is throwaway, the data is made up, and the run fails
-under 99.99% equal (tolerance 2 of 255 per channel; do not raise it).
+`run.sh` builds the commit on a throwaway Docker stack, seeds made-up data, captures every screen in
+`screens.mjs` at 1440 and 390, compares each capture pixel by pixel with the app in the same browser,
+and removes the stack. A screen passes at 99.99% equal (tolerance 2 of 255 per channel; do not raise
+it). Set `BASELINE_CHROMIUM` if Playwright's own Chromium is not installed.
 
-Set `BASELINE_CHROMIUM` if Playwright's own Chromium is not installed.
+## The job that does this by itself
 
-## Publish to Doop
+`auto.mjs` runs the steps above when `/health` reports a commit with UI changes that
+`doop-baseline` does not have. It runs one at a time, does nothing for a recorded commit, waits when
+the Docker host is unreachable, and on a failure publishes no branch move and comments once on
+[RC-461](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-461). State, logs and pictures are in
+`~/.local/state/multica-baseline`. It never force-pushes, so a rollback needs a person.
 
-    node scripts/baseline/publish.mjs <out-dir>/<screen> "<frame name>" <width> <height> <x> <y> [frame id]
+    BASELINE_HOST=user@docker-host BASELINE_LIVE=https://deployment node scripts/baseline/auto.mjs
 
-Uses the Doop token in `~/.claude.json` (the owner allowed this for Baseline frames) and compares
-Doop's own export with `app.png`. Do not upload fonts from a capture: the canvas font library is
-shared by every frame, and a subset file under `Inter` removes Vietnamese from the others.
+On the MacBook, after review and merge: copy `job.plist` to
+`~/Library/LaunchAgents/work.cheese.doop-baseline.plist`, fill in its placeholders (`REPO` is a clone
+of this repository that stays on `main` with `pnpm install` done), and run
+`launchctl bootstrap gui/$(id -u) <that file>`. It needs `gh` and `multica --profile re-cheese` signed in, and an SSH agent that signs without a
+prompt. Secretive refuses while the screen is locked: the job then waits and runs after unlock.
 
-Issue detail 1440 at 66d18dc46: 99.9985% locally, 98.6338% in Doop's export (same layout; text
-edges and the folder emoji differ). The other screens wait until the owner decides about that.
+To work on a failing screen (`failed.png` or `diff.png` shows why):
 
-## Screens
+    BASELINE_KEEP=1 scripts/baseline/run.sh <commit> <version> out/baseline
+    BASELINE_REUSE=1 BASELINE_KEEP=1 scripts/baseline/run.sh <commit> <version> out/baseline runtimes
 
-Done: Issue detail 1440.
+Leave out `BASELINE_KEEP` on the last run so the stack is removed. To add a screen, add it to
+`screens.mjs` and `titles.json`, and give `seed.mjs` what it needs to show.
 
-| Next (1440 and 390) | Needs from the sample data or the tool |
-| --- | --- |
-| Issue detail 390 | Nothing new. |
-| Issues | More issues in every status, with mixed priority and assignee. |
-| Inbox | Unread items of several types; one opened. |
-| Chat | Messages and an agent reply in a session (sessions are empty now). |
-| Agents | Skills and a run history per agent. |
-| Machines | A second runtime, one offline, with usage rows. |
-| Settings | A second member and an invitation. |
-| Changelog | No data. |
-| Sign in | Capture without a token (`capture.mjs` always sets one). |
+## Publishing
 
-`run.sh` uses one `ready` text for all screens; each new screen needs its own.
+`publish.mjs` uses the Doop token in `~/.claude.json` (the owner allowed this for Baseline frames).
+It creates one frame per passing screen, named for the commit, in new columns to the right; running
+it again updates those frames. Older frames are left alone.
+
+It also records how Doop's own PNG export differs (`published.json`). That number is information,
+not a pass condition: Doop's renderer draws text and emoji differently. It uploads no fonts, because
+the canvas font library is shared by every frame and a subset under `Inter` removes Vietnamese.

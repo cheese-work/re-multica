@@ -35,6 +35,8 @@ test("reports shipped UI changes the Baseline does not show", (t) => {
   assert.equal(rolledBack.ok, false);
   assert.match(rolledBack.report, /not deployed \(1\)[\s\S]*--force-with-lease/);
 
+  assert.equal(stale.title, "Doop Baseline is behind");
+  assert.equal(check(ui, "origin/doop-baseline", cwd).title, "Doop Baseline branch is missing");
   assert.match(check(ui, "origin/doop-baseline", cwd).report, /No Baseline is recorded/);
   assert.match(check("", recorded, cwd).report, /not in this checkout/);
 });
