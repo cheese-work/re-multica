@@ -238,6 +238,9 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		// A remote shell runs the quoted text.
 		`adb shell "while true; do sleep 5; done"`,
 		`ssh h 'make; sleep 60; tail log'`,
+		// An escaped quote would shift the pairing: nothing is blanked then.
+		`while true; do echo 'don'\''t'; sleep 5; echo 'b'; done`,
+		`while ($true) { Get-ChildItem "C:\build\"; Start-Sleep 5; Write-Host "b" }`,
 	} {
 		if PollingCommand(command) == "" {
 			t.Errorf("PollingCommand(%q) missed a poll", command)

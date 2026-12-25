@@ -51,10 +51,12 @@ func launchedScript(command string) string {
 // A separator or block inside quoted text, as in a commit message or a search
 // pattern, looks like the start of a command. Unless the command names a shell
 // that would run the text, such a string is not read. quotedString matches every
-// string, so that a match never starts at another string's closing quote.
+// string, so that a match never starts at another string's closing quote. An
+// escaped quote would still shift that pairing, so then nothing is blanked.
 var (
 	namesShell   = regexp.MustCompile(`(?i)\b(?:pwsh|powershell|(?:ba|z|da|k)?sh|ssh|adb|eval|iex|invoke-expression)\b`)
 	quotedString = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'[^']*'`)
+	escapedQuote = regexp.MustCompile("[\\\\`@][\"']")
 )
 
 func blankQuotedBlocks(code string) string {
@@ -76,7 +78,7 @@ func PollingCommand(command string) string {
 		return reason
 	}
 	code := ciguard.Code(command)
-	if !namesShell.MatchString(code) {
+	if !namesShell.MatchString(code) && !escapedQuote.MatchString(code) {
 		code = blankQuotedBlocks(code)
 	}
 	loops := psLoopBlocks(code)
