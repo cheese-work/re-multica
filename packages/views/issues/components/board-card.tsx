@@ -31,7 +31,7 @@ import type { ChildProgress } from "./list-row";
 import { IssueActionsContextMenu } from "../actions";
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { LabelChip } from "../../labels/label-chip";
-import { boardLabels } from "../utils/stopped-label";
+import { IssueStoppedMarker, withoutStoppedMark } from "./issue-stopped-marker";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { CustomStatusChip, useIsCustomStatus } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
@@ -87,7 +87,7 @@ export const BoardCardContent = memo(function BoardCardContent({
     .filter((id) => id !== groupedPropertyId)
     .map((id) => workspaceProperties.find((p) => p.id === id))
     .filter((p): p is IssueProperty => !!p && issue.properties?.[p.id] !== undefined);
-  const labels = boardLabels(issue.labels ?? [], storeProperties.labels);
+  const labels = withoutStoppedMark(issue.labels);
 
   const surfaceActions = useIssueSurfaceActionsOptional();
   const { entryOf } = useIssueStatuses(cardWsId);
@@ -119,7 +119,7 @@ export const BoardCardContent = memo(function BoardCardContent({
   const showProject =
     storeProperties.project && cardGrouping !== "project" && project;
   const showChildProgress = storeProperties.childProgress && childProgress;
-  const showLabels = labels.length > 0;
+  const showLabels = storeProperties.labels && labels.length > 0;
   const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
   const showPullRequests = storeProperties.pullRequests && pullRequests.length > 0;
   // Keeps the chip row from rendering an empty flex container when the status
@@ -219,6 +219,7 @@ export const BoardCardContent = memo(function BoardCardContent({
           <p className="text-caption tabular-nums text-muted-foreground truncate">{issue.identifier}</p>
           <IssueBlockedMarker className="relative z-10" issue={issue} />
           <IssueParkedMarker className="relative z-10" issue={issue} />
+          <IssueStoppedMarker issue={issue} />
           <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         </div>
         <IssueAgentActivityIndicator className="relative z-10" issueId={issue.id} />

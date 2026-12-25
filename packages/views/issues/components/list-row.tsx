@@ -42,7 +42,7 @@ import { ProgressRing } from "./progress-ring";
 import { IssueActionsContextMenu } from "../actions";
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { LabelChip } from "../../labels/label-chip";
-import { boardLabels } from "../utils/stopped-label";
+import { IssueStoppedMarker, withoutStoppedMark } from "./issue-stopped-marker";
 import { CustomStatusChip } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
 import { IssueDuplicateOfMarker } from "./issue-duplicates";
@@ -180,7 +180,7 @@ function ListRowContent({
   const cardCustomProperties = cardPropertyIds
     .map((id) => workspaceProperties.find((p) => p.id === id))
     .filter((p): p is IssueProperty => !!p && issue.properties?.[p.id] !== undefined);
-  const labels = boardLabels(issue.labels ?? [], storeProperties.labels);
+  const labels = withoutStoppedMark(issue.labels);
 
   const isDone = issueBehavesAsAny(issue, ["done", "closed"]);
   const hasAssignee = !!issue.assignee_type && !!issue.assignee_id;
@@ -190,7 +190,7 @@ function ListRowContent({
   const showAssigneeSlot = !!storeProperties.assignee;
   const showStartDateSlot = !!storeProperties.startDate;
   const showDueDateSlot = !!storeProperties.dueDate;
-  const showLabels = labels.length > 0;
+  const showLabels = !!storeProperties.labels && labels.length > 0;
   const pullRequests = useIssuePullRequestSummaries(issue.id, storeProperties.pullRequests);
   const showPullRequests = !!storeProperties.pullRequests && pullRequests.length > 0;
 
@@ -572,6 +572,7 @@ function ListRowContent({
             <CustomStatusChip status={issue.status} className="shrink-0" />
             <IssueBlockedMarker issue={issue} className="relative z-10 shrink-0" />
             <IssueParkedMarker issue={issue} className="relative z-10" />
+            <IssueStoppedMarker issue={issue} />
             <IssueDuplicateOfMarker issue={issue} insideLink className="relative z-10" />
             {showChildProgress && (
               <Badge variant="neutral" size="sm" className="gap-1 bg-muted/60">
