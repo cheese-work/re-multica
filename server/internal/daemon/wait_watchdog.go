@@ -50,11 +50,21 @@ func launchedScript(command string) string {
 
 // A separator or block inside quoted text, as in a commit message or a search
 // pattern, looks like the start of a command. Unless the command names a shell
-// that would run the text, such a string is not read.
+// that would run the text, such a string is not read. quotedString matches every
+// string, so that a match never starts at another string's closing quote.
 var (
-	namesShell  = regexp.MustCompile(`(?i)\b(?:pwsh|powershell|(?:ba|z|da|k)?sh|eval|iex|invoke-expression)\b`)
-	quotedBlock = regexp.MustCompile(`"(?:\\.|[^"\\])*[\n;{(|&](?:\\.|[^"\\])*"|'[^']*[\n;{(|&][^']*'`)
+	namesShell   = regexp.MustCompile(`(?i)\b(?:pwsh|powershell|(?:ba|z|da|k)?sh|ssh|adb|eval|iex|invoke-expression)\b`)
+	quotedString = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'[^']*'`)
 )
+
+func blankQuotedBlocks(code string) string {
+	return quotedString.ReplaceAllStringFunc(code, func(s string) string {
+		if strings.ContainsAny(s, "\n;{(|&") {
+			return `""`
+		}
+		return s
+	})
+}
 
 // PollingCommand returns why a tool command polls, or "". Inside a PowerShell
 // loop's block any sleep polls; outside one, a sleep of SleepLimitSeconds or
@@ -67,7 +77,7 @@ func PollingCommand(command string) string {
 	}
 	code := ciguard.Code(command)
 	if !namesShell.MatchString(code) {
-		code = quotedBlock.ReplaceAllString(code, `""`)
+		code = blankQuotedBlocks(code)
 	}
 	loops := psLoopBlocks(code)
 	what := ""

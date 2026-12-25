@@ -232,6 +232,12 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		// What a launched script runs still counts, after its heredoc too.
 		"/bin/bash -lc 'cat > w.sh <<EOF\nx\nEOF\nsleep 30'",
 		"/bin/bash -lc 'git push\nsleep 60\ngh pr checks 1'",
+		// Code between two quoted strings without separators is still read.
+		`while ($true) { Write-Host "checking"; Start-Sleep 5; Write-Host "again" }`,
+		`Write-Host "a"; Start-Sleep -Seconds 60; Write-Host "b"`,
+		// A remote shell runs the quoted text.
+		`adb shell "while true; do sleep 5; done"`,
+		`ssh h 'make; sleep 60; tail log'`,
 	} {
 		if PollingCommand(command) == "" {
 			t.Errorf("PollingCommand(%q) missed a poll", command)
