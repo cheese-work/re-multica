@@ -214,6 +214,21 @@ describe("WorkingAgentsHoverContent", () => {
   });
 });
 
+describe("WorkingAgentsHoverContent header", () => {
+  it("totals the run counts of every row, squads included", () => {
+    const units = [4, 3, 6, 1, 1].map((runningTaskCount, index) => ({
+      type: index === 1 ? ("squad" as const) : ("agent" as const),
+      id: `unit-${index}`,
+      memberAgentIds: [],
+      runningTaskCount,
+    }));
+    renderWithI18n(<WorkingAgentsHoverContent agents={[]} units={units} />);
+
+    expect(screen.getByText("5 active agents")).toBeTruthy();
+    expect(screen.getByText("15 runs")).toBeTruthy();
+  });
+});
+
 describe("chipActivity", () => {
   it("keeps unresolved, resolved-empty and non-empty strictly apart", () => {
     expect(chipActivity(undefined)).toBe("unknown");
