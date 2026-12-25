@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -61,14 +60,11 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 	fmt.Fprintf(os.Stderr, "Current version: %s (commit: %s, built: %s)\n", version, commit, date)
 
 	// A managed install shares one lock with the update helper.
-	live, err := os.Executable()
-	if err == nil {
-		live, err = filepath.EvalSymlinks(live)
+	managed, err := updatetx.ExclusiveSelf(func() error { return installUpdate(cmd) })
+	if managed && err == nil {
+		fmt.Fprintln(os.Stderr, "This install is managed: restart the daemon's service unit to run the installed binary.")
 	}
-	if err != nil {
-		return fmt.Errorf("resolve executable path: %w", err)
-	}
-	return updatetx.Exclusive(live, func() error { return installUpdate(cmd) })
+	return err
 }
 
 func installUpdate(cmd *cobra.Command) error {

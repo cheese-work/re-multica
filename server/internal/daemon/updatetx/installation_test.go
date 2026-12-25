@@ -22,6 +22,31 @@ func TestRunChangesNothingWhenPreflightRefuses(t *testing.T) {
 	}
 }
 
+// A task can start between the first check and the journal that stops claiming.
+func TestRunStopsNothingWhenATaskArrivedAfterPreflight(t *testing.T) {
+	s, a := newInstall(t, newImage)
+	cfg, pid := s.config(), s.pgid()
+	cfg.Supervisor = lateTask{s, new(int)}
+	if err := Run(context.Background(), cfg, a); err == nil {
+		t.Fatal("installed over a running task")
+	}
+	if s.pgid() != pid || s.read("bin/multica") != oldImage || s.read("state/"+journalFile) != "" {
+		t.Fatal("the busy daemon was stopped or the attempt left open")
+	}
+}
+
+type lateTask struct {
+	service
+	checks *int
+}
+
+func (l lateTask) Preflight(context.Context) error {
+	if *l.checks++; *l.checks > 1 {
+		return errors.New("the daemon is not idle")
+	}
+	return nil
+}
+
 func TestExclusiveSharesTheInstallationLock(t *testing.T) {
 	s, _ := newInstall(t, newImage)
 	dir, live := s.file("state"), s.file("bin/multica")

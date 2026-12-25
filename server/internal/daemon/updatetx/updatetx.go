@@ -94,6 +94,10 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		if err := cfg.dir().save(j, phaseSwap); err != nil {
 			return err
 		}
+		// A task may have started before the journal held claiming.
+		if err := cfg.Supervisor.Preflight(ctx); err != nil {
+			return errors.Join(fmt.Errorf("update: installation not ready: %w", err), cfg.dir().clear())
+		}
 		if err := cfg.stop(ctx); err != nil {
 			return cfg.restore(ctx, j, "stop failed")
 		}

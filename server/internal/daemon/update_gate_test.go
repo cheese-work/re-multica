@@ -6,14 +6,21 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func writeUpdatePhase(t *testing.T, dir, phase string) {
@@ -157,7 +164,7 @@ func TestManagedDaemonReportsWhetherItCanAcknowledge(t *testing.T) {
 
 // Self-exec skips the unit's launch guard and an in-process update skips the
 // installation lock.
-func TestManagedDaemonNeverRestartsOverAnOpenAttempt(t *testing.T) {
+func TestManagedDaemonNeverRestartsItself(t *testing.T) {
 	dir := t.TempDir()
 	d := newDrainDaemon(t, t.TempDir(), 1).d
 	d.updateGate = newUpdateGate(dir)
@@ -169,9 +176,8 @@ func TestManagedDaemonNeverRestartsOverAnOpenAttempt(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("auto-update ran on a managed install")
 	}
-	writeUpdatePhase(t, dir, "swap")
-	if d.scheduleRestart("/bin/true", nil) || d.RestartBinary() != "" {
-		t.Fatal("restarted over an open attempt")
+	if d.scheduleRestart("/bin/true", nil) || d.triggerRestart() || d.RestartBinary() != "" {
+		t.Fatal("restarted in place") // no attempt is open
 	}
 }
 
@@ -183,8 +189,73 @@ func TestManagedDaemonRefusesAServerRequestedUpdate(t *testing.T) {
 	defer srv.Close()
 	d := newDrainDaemonOn(t, &drainFixture{}, t.TempDir(), 1, srv.URL)
 	d.updateGate = newUpdateGate(t.TempDir())
+	d.runUpdateFn = func(string) (string, error) {
+		t.Fatal("updated a managed install in process")
+		return "", nil
+	}
 	d.handleUpdate(context.Background(), "rt-1", &PendingUpdate{ID: "u1", TargetVersion: "v9.9.9"})
 	if report["status"] != "failed" || d.updating.Load() {
 		t.Fatalf("report = %v", report)
+	}
+}
+
+// A second daemon on the same binary, not told it is managed, still has to share
+// the installation lock.
+func TestDaemonUpdaterTakesTheInstallationLock(t *testing.T) {
+	markTestBinary(t)
+	d := newDrainDaemon(t, t.TempDir(), 1).d
+	d.client = NewClient("http://127.0.0.1:1")
+	d.cfg.UpdateSource = "server"
+	old := updateViaMirror
+	t.Cleanup(func() { updateViaMirror = old })
+	updateViaMirror = func(context.Context, string, string, string, time.Duration) (string, error) {
+		t.Fatal("wrote over an open attempt")
+		return "", nil
+	}
+	if _, err := d.runUpdate("v9.9.9"); !errors.Is(err, updatetx.ErrPending) {
+		t.Fatalf("runUpdate = %v", err)
+	}
+}
+
+// markTestBinary makes the test binary a managed install with an open attempt.
+func markTestBinary(t *testing.T) {
+	t.Helper()
+	live, err := os.Executable()
+	if err == nil {
+		live, err = filepath.EvalSymlinks(live)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, marker := t.TempDir(), live+".update-journal"
+	t.Cleanup(func() { os.Remove(marker) })
+	writeUpdatePhase(t, dir, "trial")
+	if err := errors.Join(os.Chmod(dir, 0o700), os.WriteFile(marker, []byte(dir), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestManagedDaemonReportsAServerRestartAsUnavailable(t *testing.T) {
+	var reports []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var report protocol.RestartReport
+		_ = json.NewDecoder(r.Body).Decode(&report)
+		reports = append(reports, report.Status)
+		json.NewEncoder(w).Encode(protocol.RestartGrant{ID: strings.Repeat("1", 32), Receipt: strings.Repeat("2", 32)})
+	}))
+	defer api.Close()
+	d, _ := newSelfReloadTestDaemon(t, "v1")
+	d.client = NewClient(api.URL)
+	rid := uuid.NewString()
+	d.workspaces = map[string]*workspaceState{"ws": {runtimeIDs: []string{rid}}}
+	d.ready.Store(true)
+	d.EnableManualRestart(func(context.Context, string) error { return nil }, nil)
+	d.updateGate = newUpdateGate(t.TempDir())
+	target := filepath.Join(t.TempDir(), "multica")
+	writeTestExecutable(t, target, []byte("fixture"))
+	resolveSelfExecutable = func() (string, error) { return target, nil }
+	d.handleRestart(rid, protocol.PendingRestart{ID: strings.Repeat("1", 32), WorkspaceID: "ws", InstanceID: d.bootID})
+	if !slices.Equal(reports, []string{"unavailable"}) || d.pauseClaims || d.updating.Load() {
+		t.Fatalf("reports = %v", reports)
 	}
 }
