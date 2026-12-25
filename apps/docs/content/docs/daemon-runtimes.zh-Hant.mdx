@@ -133,6 +133,10 @@ multica daemon autostart disable
 
 詳細狀態和重試規則見[執行](/tasks)。
 
+## 模型供應商故障時 [#provider-hold]
+
+如果某個供應商在 5 分鐘內失敗 3 次（速率限制、伺服器錯誤、連線中斷，或 Codex 接受了一輪對話卻一直沒有回應），常駐程式會停止認領該供應商的任務。佇列中的任務保持排隊。對於 Codex，常駐程式接著會自行送出一次極小的測試對話，只在有任務排隊時送出，且不佔用任務的嘗試次數；其他供應商則用一個排隊中的任務嘗試，嘗試失敗記為一次一般的執行失敗。如果測試對話連續失敗 3 次，就改用一個排隊中的任務嘗試；如果該任務完成，暫停即解除，常駐程式在重新啟動前不再使用測試對話。如果供應商提供了重置時間，就在那個時間嘗試；否則 1 分鐘後嘗試，間隔逐次加倍，最長 15 分鐘。成功後佇列逐步恢復。其他供應商照常執行。`multica daemon status` 會顯示 `Queue held` 一行並說明原因。重新啟動常駐程式會解除暫停。
+
 ## 併發限制
 
 一臺守護程序預設最多同時執行 20 次執行；每個 AI 代理預設最多同時執行 6 次。實際併發取兩者中的較小值。
@@ -254,6 +258,8 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 
 當工作目錄根目錄總佔用超過 `MULTICA_GC_MAX_BYTES`（預設 `50GiB`，設 `0` 關閉）時，守護程序按 4 級安全優先級從最久未活躍開始 LRU 驅逐：已終態執行目錄 → 可再生建置產物 → 乾淨無改動/已合入 worktree → 最久未活躍的乾淨已推送 worktree。配額驅逐永遠不會移除執行中任務、活躍本地環境、直接執行記錄目錄，以及含未提交或未推送改動的檢出。你也可以透過 `multica daemon gc`（支援 `--dry-run`、`--artifacts-only`、`--max-bytes`）按需預覽或執行清理。預覽（`--dry-run`）還會列出執行過程中填充的共享工具快取（Go 建置快取和模組、npm、pnpm store、uv、Gradle），顯示大小、最後寫入時間和針對所列目錄的清理指令；這些快取永遠不會被刪除。主目錄以外的快取只顯示為 `custom location`，不顯示路徑和指令。
 
+守護程序還會每分鐘檢查工作目錄根目錄所在磁碟區的剩餘空間。低於 `MULTICA_GC_DISK_LOW_WATERMARK`（預設 `30GiB`，最多取磁碟區容量的 15%，但不低於臨界水位；設 `0` 關閉）時立即清理，不等下一輪：先清理各次執行共用的 Go 建置快取，仍不足的部分再按上述配額優先級回收。低於 `MULTICA_GC_DISK_CRITICAL_WATERMARK`（預設 `5GiB`，設 `0` 關閉）時暫停領取新任務，空間恢復後繼續；執行中的任務不受影響，`multica daemon status` 會顯示原因。
+
 因超出配額或分支已合併而刪除整個目錄前，守護程序會檢查找到的 Git 儲存庫，包括巢狀儲存庫和已初始化的子模組。無法確認變更都已提交並推送時，會略過該目錄。**到期清理仍可能捨棄本機變更**。請在到期前推送提交，並將需要保留的其他檔案複製到執行目錄之外。
 
 直接執行時，專案的本地目錄就是工作目錄。守護程序清理時會保留這個目錄。執行記錄目錄保留 daemon 日誌和 `output/`。執行完成超過 `MULTICA_GC_COMPLETED_TASK_TTL`（預設 14 天）後，如果會話記錄保存在記錄目錄外，就刪除整個 `codex-home`；仍保存任務本地會話記錄的 home 會保留。將該變數設為 `0` 可關閉 home 到期清理。後續執行會重建 home 並重新連接會話儲存；會話儲存仍遵循下文獨立的保留策略。
@@ -292,6 +298,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | Codex 的 MCP 登入（每個 AI 代理一份） | 工作區根目錄下的 `.codex-mcp-auth/` | 保留 |
 | 每次執行的私有臨時目錄（`TMPDIR`） | 系統臨時目錄下的 `multica-task-*` | 執行結束後刪除，守護程序被強制結束時由之後的清理補刪 |
 | 智慧代理的設定、日誌和重用工作階段目錄 | 系統臨時目錄下的 `multica-mcp-*`、`multica-claude-w-*` 等 | 執行或守護程序結束後刪除；守護程序被強制結束時，24 小時沒有改動後，由下次守護程序啟動或 `multica daemon gc` 刪除；MCP 和供應商憑證不等 24 小時；Windows 上不刪除 |
+| 各次執行共用的 Go 建置快取（`GOCACHE`） | `~/.multica` 下的 `cache/go-build` | 超過 20 GiB（`MULTICA_GC_GO_CACHE_MAX_BYTES`）時從最久未使用的項目開始刪除；你自己的 Go 建置快取不會被清理 |
 
 Hermes 在任務和聊天中的執行會將會話持久目錄作為隔離的 `HERMES_HOME`，`state.db` 及其 SQLite 日誌檔案均為目錄內的普通檔案。這個佈局同時支援舊版程序內 ACP 和新版由 Gateway 執行的 ACP。已有會話記錄會直接重複使用，舊執行目錄中的會話歷史會在下次執行前遷移。
 
@@ -365,6 +372,7 @@ Multica 將常駐程式使用者的 `hooks.json`（上限 32 MiB）複製到工�
 | `MULTICA_TASK_SLOT` | 守護程序全域性併發池中的槽位，可用於 GPU 等按槽位編號的資源 | 僅供參考 |
 | `MULTICA_REPO_CHECKOUT_MODE` | 只在 Linux 和 Windows 的 Codex 執行中設為 `isolated`，讓 `multica repo checkout` 生成 `.git` 在工作目錄內的獨立克隆；其他執行不設定 | 僅供參考 |
 | `TMPDIR` | 當前 task 的私有臨時目錄；也會以 `TMP` 和 `TEMP` 提供，但在 Windows 上 task 會繼承使用者臨時路徑以維持 Git Bash 的共享 `/tmp`；Windows 上的 Claude Code 會將 `CLAUDE_CODE_TMPDIR` 預設設為 task 臨時目錄 | 僅供參考 |
+| `GOCACHE` | 該守護程序各次執行共用的 Go 建置快取，由守護程序控制容量上限；AI 代理的自訂環境變數可以覆寫它。你自己指定了 Go 建置快取或設定 `MULTICA_GC_GO_CACHE_MAX_BYTES=0` 時不設定 | 僅供參考 |
 
 使用 `MULTICA_TOKEN` 發起請求時，作者身份由服務端決定；任務評論等寫入操作會歸屬到被指派的 AI 代理和當前 task。令牌的完整繫結關係、權限、歸屬方式、最長 24 小時的有效期和清理規則見[AI 代理執行的臨時令牌](/auth-tokens#ai-代理執行的臨時令牌)。
 

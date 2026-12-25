@@ -496,7 +496,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     <>
       {!isArchived && (
         <IconButton
-          label={t(($) => $.detail.dm)}
+          label={t(($) => $.detail.dm, { name: agent.name })}
           tooltipSide="bottom"
           className="text-muted-foreground data-disabled:pointer-events-none data-disabled:opacity-50"
           disabled={permissionsLoading}
@@ -705,48 +705,48 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             agent={agent}
             scrollParent={scrollParent}
             onViewAll={() => openWork(true)}
-          />
+          >
+            {hasAgentMap(agent, canEdit.allowed) && runtime?.provider !== "qoder_cloud" && (
+              <AgentMapSection
+                agent={agent}
+                provider={runtime?.provider}
+                availability={presence?.availability ?? "offline"}
+                onManageSkills={() => openAdvanced("skills")}
+                onManageTools={() => openAdvanced("mcp_config")}
+              />
+            )}
+            {canEdit.allowed && !isArchived && runtime && runtime.provider !== "qoder_cloud" && (
+              <AgentWhereItRunsSection agent={agent} runtimes={runtimes} currentUserId={currentUserId} onManage={() => openAdvanced("runtime_order")} />
+            )}
 
-          {hasAgentMap(agent, canEdit.allowed) && runtime?.provider !== "qoder_cloud" && (
-            <AgentMapSection
-              agent={agent}
-              provider={runtime?.provider}
-              availability={presence?.availability ?? "offline"}
-              onManageSkills={() => openAdvanced("skills")}
-              onManageTools={() => openAdvanced("mcp_config")}
+            <AgentChannelsSection agent={agent} />
+
+            <AgentInstructionsSection
+              agent={detailAgent}
+              loadFailed={!detailAgent && detailQuery.isError}
+              onRetry={() => void detailQuery.refetch()}
+              canEdit={canEdit.allowed}
+              onUpdate={handleUpdate}
             />
-          )}
-          {canEdit.allowed && !isArchived && runtime && runtime.provider !== "qoder_cloud" && (
-            <AgentWhereItRunsSection agent={agent} runtimes={runtimes} currentUserId={currentUserId} onManage={() => openAdvanced("runtime_order")} />
-          )}
 
-          <AgentChannelsSection agent={agent} />
-
-          <AgentInstructionsSection
-            agent={detailAgent}
-            loadFailed={!detailAgent && detailQuery.isError}
-            onRetry={() => void detailQuery.refetch()}
-            canEdit={canEdit.allowed}
-            onUpdate={handleUpdate}
-          />
-
-          {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
-          {runtime?.provider === "qoder_cloud" ? null : (
-            <>
-              {composioAppsEnabled && (
-                <AgentAppsSection
+            {/* Qoder agents take their skills and apps from Qoder Cloud Agents. */}
+            {!detailQuery.isLoading && runtime?.provider !== "qoder_cloud" && (
+              <>
+                {composioAppsEnabled && (
+                  <AgentAppsSection
+                    agent={agent}
+                    canEdit={canEdit.allowed}
+                    onManage={() => openAdvanced("composio_mcp")}
+                  />
+                )}
+                <AgentSkillsSection
                   agent={agent}
                   canEdit={canEdit.allowed}
-                  onManage={() => openAdvanced("composio_mcp")}
+                  onManage={() => openAdvanced("skills")}
                 />
-              )}
-              <AgentSkillsSection
-                agent={agent}
-                canEdit={canEdit.allowed}
-                onManage={() => openAdvanced("skills")}
-              />
-            </>
-          )}
+              </>
+            )}
+          </AgentWorkSections>
         </div>
       </ObjectPage>
 

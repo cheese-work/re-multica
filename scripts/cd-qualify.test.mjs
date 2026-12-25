@@ -645,6 +645,7 @@ case "$*" in
   "buildx build "*)
     kind=backend other=web; [[ "$*" == *Dockerfile.web* ]] && kind=web other=backend
     touch "started-$kind"
+    printf '%s\\n' "$@" > "args-$kind"
     for _ in $(seq 100); do [ -f "started-$other" ] && break; sleep 0.05; done
     [ -f "started-$other" ] || { echo "builds did not run concurrently" >&2; exit 1; }
     [ "$FAIL" = "$kind" ] && exit 1
@@ -663,7 +664,8 @@ esac
     GITHUB_REPOSITORY: "acme/fork", GITHUB_REPOSITORY_OWNER: "Acme", GITHUB_SERVER_URL: "https://example.invalid",
   });
   const result = spawnSync("bash", ["-e", "-c", run.replace(/^ {10}/gm, "")], { cwd: dir, env, encoding: "utf8" });
-  return { ...result, env: readFileSync(output, "utf8"), started: ["backend", "web"].filter((k) => existsSync(join(dir, `started-${k}`))) };
+  const webArgs = existsSync(join(dir, "args-web")) ? readFileSync(join(dir, "args-web"), "utf8").split("\n") : [];
+  return { ...result, webArgs, env: readFileSync(output, "utf8"), started: ["backend", "web"].filter((k) => existsSync(join(dir, `started-${k}`))) };
 }
 
 test("server and web images build concurrently and both reach the tuple", { skip: workflowSkip }, () => {
@@ -671,6 +673,23 @@ test("server and web images build concurrently and both reach the tuple", { skip
   assert.equal(green.status, 0, green.stderr);
   for (const kind of ["BACKEND", "WEB"]) assert.match(green.env, new RegExp(`^${kind}_DIGEST=sha256:[0-9a-f]{64}$`, "m"));
   assert.match(green.env, /^BACKEND_IMAGE=ghcr\.io\/acme\/fork-backend$/m);
+});
+
+// /changelog shows "<commit> · <date>": without both build args the stamp is empty (RC-232).
+test("the web image is stamped with the commit and its date", { skip: workflowSkip }, () => {
+  const { webArgs } = replayImageStep();
+  const web = dockerfile("Dockerfile.web");
+  for (const [name, value] of [["NEXT_PUBLIC_APP_COMMIT", SHA], ["NEXT_PUBLIC_BUILD_DATE", "2026-12-20"]]) {
+    assert.ok(webArgs.includes(`${name}=${value}`), `the web build lacks ${name}`);
+    assert.match(web, new RegExp(`^ARG ${name}\\nENV ${name}=\\$${name}$`, "m"), `Dockerfile.web drops ${name}`);
+  }
+});
+
+test("cd-deploy.yml grants the build every permission the called workflow declares", { skip: workflowSkip }, () => {
+  const declared = readFileSync(WORKFLOW, "utf8").match(/^permissions:\n((?: .*\n)+)/m)[1].match(/^  [\w-]+: \w+$/gm);
+  const deploy = readFileSync(repoFile(".github/workflows/cd-deploy.yml"), "utf8");
+  const granted = deploy.match(/^  build:\n(?: {4}.*\n)*? {4}permissions:\n((?: {6}.*\n)+)/m)[1].match(/[\w-]+: \w+$/gm);
+  for (const permission of declared) assert.ok(granted.includes(permission.trim()), `the build job does not grant ${permission.trim()}`);
 });
 
 for (const kind of ["backend", "web"]) {

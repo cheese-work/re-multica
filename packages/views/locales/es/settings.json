@@ -201,6 +201,9 @@
       "unsupported": "No disponible al crear con un agente"
     },
     "issue_fields_title": "Campos al crear tareas",
+    "layout_title": "Diseño",
+    "classic_layout": "Usar el diseño clásico",
+    "classic_layout_description": "Solo en este dispositivo. Los proyectos mantienen el nuevo diseño. El diseño clásico se eliminará en el futuro.",
     "region_title": "Idioma y hora",
     "auto_fold_agent_handoffs": {
       "title": "Contraer pases internos del equipo",
@@ -2818,6 +2821,28 @@
       "issue_labels": "Etiquetas de incidencias",
       "skill_labels": "Etiquetas de skills",
       "properties": "Propiedades"
+    }
+  },
+  "dispatch_pause": {
+    "title": "Pausar ejecuciones de agentes",
+    "description": "Detiene las nuevas ejecuciones automáticas, incluidas las que iniciaría la asignación de una incidencia. Las que ya están en curso o en cola continúan. Tu propia @mención o «despertar ahora» sigue funcionando. Las ejecuciones omitidas no se realizan después; los despertares únicos se conservan y se reintentan.",
+    "paused_title": "Las ejecuciones de agentes están en pausa",
+    "banner_title": "Las ejecuciones de agentes están en pausa en este espacio de trabajo.",
+    "banner_body": "No se inician nuevas ejecuciones automáticas; las que están en curso o en cola continúan.",
+    "reason": "Motivo: {{reason}}",
+    "until": "Hasta {{time}}",
+    "until_resumed": "Hasta que alguien las reanude",
+    "reason_label": "Motivo (opcional)",
+    "reason_placeholder": "¿Por qué se pausan las ejecuciones?",
+    "end_label": "Finaliza",
+    "pause": "Pausar",
+    "resume": "Reanudar",
+    "toast_failed": "No se pudo actualizar la pausa",
+    "ends": {
+      "resume": "Cuando yo las reanude",
+      "1h": "En 1 hora",
+      "4h": "En 4 horas",
+      "tomorrow": "Mañana por la mañana"
     }
   }
 }

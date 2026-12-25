@@ -3,6 +3,7 @@
 import { useMemo, type ReactNode } from "react";
 import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace } from "@multica/core/paths";
+import { ProjectActivityProvider } from "../projects/components/project-chat-activity";
 import { SidebarProvider } from "@multica/ui/components/ui/sidebar";
 import { cn } from "@multica/ui/lib/utils";
 import { WorkspaceTrialNotices } from "../billing/trial-notices";
@@ -10,6 +11,7 @@ import { AppearanceSync } from "../common/appearance-sync";
 import { ModalRegistry } from "../modals/registry";
 import { SourceBackfillModal } from "../onboarding";
 import { WindowTitleBarProvider, useWindowTitleBar } from "../platform/window-title-bar";
+import { DispatchPauseBanner } from "../workspace/dispatch-pause-banner";
 import { AppRail } from "./app-rail";
 import { AppBottomBar } from "./bottom-bar";
 import { AppShellProvider } from "./app-shell-context";
@@ -116,6 +118,7 @@ function DashboardShellBody({
           <AppShellCard v1={v1Enabled}>
             <NavigationProgress />
             <WorkspaceTrialNotices />
+            <DispatchPauseBanner />
             {children}
             <ModalRegistry />
             <SourceBackfillModal />
@@ -147,9 +150,11 @@ function DashboardShellFrame({
           : "md:bg-app-shell md:[--sidebar-wrapper-fill:var(--app-shell)]",
       )}
     >
-      <DashboardShellBody extra={extra} v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
-        {children}
-      </DashboardShellBody>
+      <ProjectActivityProvider>
+        <DashboardShellBody extra={extra} v1Enabled={v1Enabled} workspaceV1={workspaceV1}>
+          {children}
+        </DashboardShellBody>
+      </ProjectActivityProvider>
     </SidebarProvider>
   );
 }

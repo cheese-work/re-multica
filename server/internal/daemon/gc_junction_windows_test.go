@@ -141,3 +141,48 @@ func TestGC_LocalCodexHomePreservesJunctionTargets(t *testing.T) {
 		})
 	}
 }
+
+// GC deletion purges <root>/task-cache; a junction planted there must be
+// removed as a link and leave its target's read-only attribute alone.
+func TestGC_TaskCacheJunctionTargetSurvivesRemoval(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "host")
+	keep := filepath.Join(target, "sub", "keep.txt")
+	if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("host"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirs := []string{target, filepath.Dir(keep)}
+	for _, dir := range dirs {
+		if err := os.Chmod(dir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, dir := range dirs {
+			_ = os.Chmod(dir, 0o755)
+		}
+	})
+	taskRoot := filepath.Join(t.TempDir(), "task")
+	createJunction(t, target, filepath.Join(taskRoot, execenv.TaskCacheDirName))
+
+	if err := removeTreeLinkSafe(taskRoot); err != nil {
+		t.Fatalf("removeTreeLinkSafe: %v", err)
+	}
+	if _, err := os.Lstat(taskRoot); !os.IsNotExist(err) {
+		t.Errorf("task root survived (err = %v)", err)
+	}
+	for _, dir := range dirs {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			t.Fatalf("junction target %s: %v", dir, err)
+		}
+		if info.Mode().Perm()&0o200 != 0 {
+			t.Errorf("junction target %s lost its read-only attribute", dir)
+		}
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("file behind the junction: %v", err)
+	}
+}

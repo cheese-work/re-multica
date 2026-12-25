@@ -107,6 +107,14 @@ multica workspace member invite teammate@example.com
 multica workspace member invite admin@example.com --role admin
 ```
 
+暫停和恢復智慧體執行（`owner` 和 `admin`）：
+
+```bash
+multica workspace pause --reason "fixing CI" --for 2h
+multica workspace pause --until 2030-01-02T09:00:00+07:00
+multica workspace resume
+```
+
 ## 常用任務操作
 
 ```bash

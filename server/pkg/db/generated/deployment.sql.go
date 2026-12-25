@@ -11,17 +11,69 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listDeployedDeliveryWaits = `-- name: ListDeployedDeliveryWaits :many
+SELECT i.id, i.workspace_id FROM issue i
+WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery_wait":"live"}')
+  AND ($1::uuid IS NULL OR i.id = $1::uuid)
+  AND EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id)
+  AND NOT EXISTS (
+    SELECT 1 FROM issue_pull_request ipr
+    JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+    LEFT JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
+        AND st.repo_name = lower(pr.repo_name) AND st.environment = 'live'
+    WHERE ipr.issue_id = i.id AND (pr.state <> 'merged' OR st.sha IS NULL
+        OR (pr.deployments -> 'live' ->> 'sha') IS DISTINCT FROM st.sha
+        OR NOT COALESCE((pr.deployments -> 'live' ->> 'included')::boolean, false)))
+  AND NOT EXISTS (
+    SELECT 1 FROM issue_vcs_pull_request ipr
+    JOIN vcs_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+LIMIT 50
+`
+
+type ListDeployedDeliveryWaitsRow struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+// Issues with a held merge (RC-308) whose linked pull requests are all merged
+// and in their repository's latest live deployment. issue_id narrows to one.
+func (q *Queries) ListDeployedDeliveryWaits(ctx context.Context, issueID pgtype.UUID) ([]ListDeployedDeliveryWaitsRow, error) {
+	rows, err := q.db.Query(ctx, listDeployedDeliveryWaits, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDeployedDeliveryWaitsRow{}
+	for rows.Next() {
+		var i ListDeployedDeliveryWaitsRow
+		if err := rows.Scan(&i.ID, &i.WorkspaceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStaleDeploymentChecks = `-- name: ListStaleDeploymentChecks :many
 SELECT id, installation_id, repo_owner, repo_name, pr_number, environment, sha, checked_at FROM (
     SELECT DISTINCT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,
         COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)::timestamptz AS checked_at
-    FROM issue_wakeup w
+    FROM (
+        SELECT issue_id, condition ->> 'environment' AS environment FROM issue_wakeup
+        WHERE enabled AND condition ->> 'type' = 'deployed'
+        UNION ALL
+        SELECT id, 'live' FROM issue
+        WHERE metadata @> '{"delivery_wait":"pipeline"}' OR metadata @> '{"delivery_wait":"live"}'
+    ) w
     JOIN issue_pull_request ipr ON ipr.issue_id = w.issue_id
     JOIN github_pull_request pr ON pr.id = ipr.pull_request_id AND pr.state = 'merged'
     JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
-        AND st.repo_name = lower(pr.repo_name) AND st.environment = w.condition ->> 'environment'
-    WHERE w.enabled AND w.condition ->> 'type' = 'deployed'
-      AND (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
+        AND st.repo_name = lower(pr.repo_name) AND st.environment = w.environment
+    WHERE (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
 ) pending
 WHERE pending.checked_at < $1::timestamptz
 ORDER BY pending.checked_at
@@ -39,8 +91,8 @@ type ListStaleDeploymentChecksRow struct {
 	CheckedAt      pgtype.Timestamptz `json:"checked_at"`
 }
 
-// Merged pull requests that an enabled deployed wait depends on and whose
-// answer is not for their repository's latest deployment, skipping those
+// Merged pull requests that an enabled deployed wait or a held merge depends on
+// and whose answer is not for their repository's latest deployment, skipping those
 // checked since the sweep began, least recently checked first.
 func (q *Queries) ListStaleDeploymentChecks(ctx context.Context, sweepStartedAt pgtype.Timestamptz) ([]ListStaleDeploymentChecksRow, error) {
 	rows, err := q.db.Query(ctx, listStaleDeploymentChecks, sweepStartedAt)

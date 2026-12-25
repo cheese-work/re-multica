@@ -187,15 +187,16 @@ WHERE child.workspace_id = @workspace_id
 -- count only with an online or no runtime) or an active continuation wakeup.
 -- The runtime check is an EXISTS because joining agent_runtime makes the
 -- statement about ten times slower to plan (MUL-11906).
+-- The unfinished statuses are one condition of their own so that a single scan
+-- of idx_agent_task_queue_issue_unfinished finds the tasks (MUL-12175).
 SELECT t.issue_id
 FROM agent_task_queue t
 WHERE t.issue_id = ANY(@issue_ids::uuid[])
+  AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
   AND (
       t.status IN ('running', 'waiting_local_directory')
-      OR (t.status IN ('queued', 'dispatched', 'deferred') AND (
-          t.runtime_id IS NULL
-          OR EXISTS (SELECT 1 FROM agent_runtime rt WHERE rt.id = t.runtime_id AND rt.status = 'online')
-      ))
+      OR t.runtime_id IS NULL
+      OR EXISTS (SELECT 1 FROM agent_runtime rt WHERE rt.id = t.runtime_id AND rt.status = 'online')
   )
 UNION
 SELECT w.issue_id
@@ -408,7 +409,15 @@ SELECT
     -- would be. A wakeup a member registered starts from the issue's status.
     -- So does a merged or deployed wait under the workspace's delivery gate:
     -- the merge it waits for moves the issue on by design (RC-308).
+    -- A status wait that fired starts from the status it awaited: the change
+    -- it waits for has already left the registering run's step, and binding to
+    -- the awaited value still refuses the run once the issue leaves it
+    -- (RC-474). A timeout or "wake now" run never saw that change.
     COALESCE(
+        (SELECT w.condition ->> 'value' FROM issue_wakeup w
+         WHERE sqlc.narg(trigger_evidence_kind)::text = 'issue_wakeup' AND w.id = sqlc.narg(trigger_evidence_ref_id)::uuid
+           AND w.issue_id = sqlc.narg(issue_id) AND w.condition @> '{"type":"issue_field","field":"status"}'
+           AND @wakeup_context::jsonb @> '{"wakeup_evidence":{"facts":[{"event_type":"condition.met"}]}}'),
         (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = sqlc.narg(delegated_from_task_id) AND s.issue_id = sqlc.narg(issue_id)
            AND NOT EXISTS (
                SELECT 1 FROM issue_wakeup w JOIN workspace ws ON ws.id = w.workspace_id

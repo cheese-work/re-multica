@@ -1822,6 +1822,10 @@ func ReadEnvRootOwner(envRoot string) (*EnvRootOwner, error) {
 // directory instead would drop both the claim and the lock for as long as the
 // recreate takes, which is exactly the window claimEnvRoot exists to close.
 func resetEnvRootContents(envRoot string) error {
+	// A killed daemon leaves its task cache behind, read-only dirs included.
+	if _, err := PurgeTaskCacheDir(filepath.Join(envRoot, TaskCacheDirName)); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(envRoot)
 	if err != nil {
 		return err

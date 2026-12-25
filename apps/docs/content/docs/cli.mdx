@@ -107,6 +107,14 @@ multica workspace member invite teammate@example.com
 multica workspace member invite admin@example.com --role admin
 ```
 
+Pause and resume agent runs (`owner` and `admin`); see [what a pause does](/workspaces#pause-agent-runs):
+
+```bash
+multica workspace pause --reason "fixing CI" --for 2h
+multica workspace pause --until 2030-01-02T09:00:00+07:00
+multica workspace resume
+```
+
 ## Common issue operations
 
 ```bash

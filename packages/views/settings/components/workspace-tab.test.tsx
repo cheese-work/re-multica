@@ -11,6 +11,7 @@ const mockInvalidateQueries = vi.hoisted(() => vi.fn());
 const mockToastSuccess = vi.hoisted(() => vi.fn());
 const mockToastError = vi.hoisted(() => vi.fn());
 const mockDeleteWorkspace = vi.hoisted(() => vi.fn());
+const mirrorLoadingRef = vi.hoisted(() => ({ current: false }));
 const workspaceRef = vi.hoisted(() => ({
   current: {
     id: "workspace-1",
@@ -30,9 +31,14 @@ const membersRef = vi.hoisted(() => ({
 
 // The mirror summary has its own test and query (daemon-mirror-section.test.tsx).
 vi.mock("./daemon-mirror-section", () => ({ DaemonMirrorSection: () => null }));
+vi.mock("./dispatch-pause-section", () => ({ DispatchPauseSection: () => null }));
+vi.mock("@multica/core/projects/queries", () => ({ privateProjectOverviewOptions: () => ({}) }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: membersRef.current, isFetched: true }),
+  useQuery: (options: { queryKey?: string[] }) =>
+    options.queryKey?.[0] === "daemon-mirror"
+      ? { isLoading: mirrorLoadingRef.current }
+      : { data: membersRef.current, isFetched: true },
   useQueryClient: () => ({
     setQueryData: vi.fn(),
     getQueryData: vi.fn(() => []),
@@ -48,6 +54,10 @@ vi.mock("@multica/core/paths", () => ({
 
 vi.mock("@multica/core/platform", () => ({
   setCurrentWorkspace: vi.fn(),
+}));
+
+vi.mock("@multica/core/runtimes", () => ({
+  daemonMirrorOptions: () => ({ queryKey: ["daemon-mirror"] }),
 }));
 
 vi.mock("@multica/core/workspace/queries", () => ({
@@ -358,6 +368,16 @@ describe("WorkspaceTab — deleting the workspace", () => {
     expect(confirmButton).toBeEnabled();
     await user.click(confirmButton);
   }
+
+  it("holds the danger zone back until the daemon mirror section above it has loaded", () => {
+    mirrorLoadingRef.current = true;
+    const { rerender } = render(<WorkspaceTab />, { wrapper: I18nWrapper });
+    expect(screen.queryByRole("button", { name: enSettings.workspace.delete_button })).toBeNull();
+
+    mirrorLoadingRef.current = false;
+    rerender(<WorkspaceTab />);
+    expect(screen.getByRole("button", { name: enSettings.workspace.delete_button })).toBeInTheDocument();
+  });
 
   it("tells the owner to cancel the subscription when the server refuses for it", async () => {
     mockDeleteWorkspace.mockRejectedValue(
