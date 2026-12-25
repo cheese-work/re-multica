@@ -11152,6 +11152,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if gitHubCLIAuthMode != execenv.GitHubCLIAuthDefault {
 		promptOptions = append(promptOptions, WithGitHubCLIAuthMode(gitHubCLIAuthMode))
 	}
+	if block := d.confirmedAnswersBlock(ctx, task); block != "" {
+		promptOptions = append(promptOptions, WithConfirmedAnswers(block))
+	}
 	curContextSnap := buildSessionContextSnapshot(task, gitHubCLIAuthMode)
 	basePromptOptions := append([]PromptOption(nil), promptOptions...)
 	priorContextUsed := false

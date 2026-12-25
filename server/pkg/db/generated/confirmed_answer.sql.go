@@ -37,6 +37,57 @@ func (q *Queries) CreateConfirmedAnswer(ctx context.Context, arg CreateConfirmed
 	return err
 }
 
+const listConfirmedAnswersNamedIn = `-- name: ListConfirmedAnswersNamedIn :many
+SELECT ca.scope_repo, ca.scope_path, ca.anchor_blob_sha, ca.source_comment_id,
+    (CASE WHEN ca.revoked_at IS NULL AND c.deleted_at IS NULL AND md5(c.content) = ca.content_md5
+        THEN c.content ELSE '' END)::text AS answer
+FROM confirmed_answer ca
+LEFT JOIN comment c ON c.id = ca.source_comment_id AND c.workspace_id = ca.workspace_id
+WHERE ca.workspace_id = $1 AND strpos($2::text, ca.scope_path) > 0
+ORDER BY ca.created_at DESC
+LIMIT 50
+`
+
+type ListConfirmedAnswersNamedInParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Named       string      `json:"named"`
+}
+
+type ListConfirmedAnswersNamedInRow struct {
+	ScopeRepo       string      `json:"scope_repo"`
+	ScopePath       string      `json:"scope_path"`
+	AnchorBlobSha   string      `json:"anchor_blob_sha"`
+	SourceCommentID pgtype.UUID `json:"source_comment_id"`
+	Answer          string      `json:"answer"`
+}
+
+// answer is empty once the row is revoked or its comment deleted or edited.
+func (q *Queries) ListConfirmedAnswersNamedIn(ctx context.Context, arg ListConfirmedAnswersNamedInParams) ([]ListConfirmedAnswersNamedInRow, error) {
+	rows, err := q.db.Query(ctx, listConfirmedAnswersNamedIn, arg.WorkspaceID, arg.Named)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConfirmedAnswersNamedInRow{}
+	for rows.Next() {
+		var i ListConfirmedAnswersNamedInRow
+		if err := rows.Scan(
+			&i.ScopeRepo,
+			&i.ScopePath,
+			&i.AnchorBlobSha,
+			&i.SourceCommentID,
+			&i.Answer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokeConfirmedAnswer = `-- name: RevokeConfirmedAnswer :execrows
 UPDATE confirmed_answer SET revoked_at = now()
 WHERE workspace_id = $1 AND source_comment_id = $2 AND revoked_at IS NULL

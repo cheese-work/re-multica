@@ -655,6 +655,8 @@ type AgentTaskResponse struct {
 	// the issue has no parent or the parent cannot be read in this workspace;
 	// the daemon then renders no parent block.
 	ParentIssue *ClaimParentIssue `json:"parent_issue,omitempty"`
+	// ConfirmedAnswers are member answers about files this run names (RC-678).
+	ConfirmedAnswers []ConfirmedAnswerData `json:"confirmed_answers,omitempty"`
 	// RequestingUserName + RequestingUserProfileDescription mirror the user
 	// the agent is acting on behalf of (see daemon/types.go). v1 sources them
 	// from the runtime owner so they're populated for daemon runtimes and

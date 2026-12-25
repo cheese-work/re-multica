@@ -201,6 +201,9 @@ type Task struct {
 	// old servers and for issues without a parent, and then no parent block is
 	// rendered.
 	ParentIssue *ParentIssueData `json:"parent_issue,omitempty"`
+	// ConfirmedAnswers are candidates; the daemon verifies each against the
+	// repo cache before a turn may repeat it (RC-678).
+	ConfirmedAnswers []ConfirmedAnswer `json:"confirmed_answers,omitempty"`
 	// RequestingUserName + RequestingUserProfileDescription describe the human
 	// the agent is working on behalf of. v1 sources them from the runtime
 	// owner (the user who registered the daemon). Empty when the runtime has

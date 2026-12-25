@@ -1,6 +1,6 @@
 ### confirmed-answers · Keep a member's answer for the file it was about
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
 - **PR:** —
 - **Gap:** A person's answer to an agent question reaches only the run it starts. A later run that works on the same file does not get it, and may ask again or guess.
