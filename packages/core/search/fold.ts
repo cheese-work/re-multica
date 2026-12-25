@@ -1,14 +1,14 @@
 // Dependency-free: this file runs inside the search index worker.
 
-// Only ASCII: nothing to fold.
-const PLAIN = /^[\x00-\x7f]*$/;
+// Text without non-ASCII characters has nothing to fold.
+const NON_ASCII = /[\u0080-\uffff]/;
 
 /**
  * Removes diacritics, đ included, following the server's `foldText` / `unaccent`
  * (server/internal/handler/search_fold.go). Case is kept.
  */
 export function foldText(text: string): string {
-  if (PLAIN.test(text)) return text;
+  if (!NON_ASCII.test(text)) return text;
   const folded = text
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
