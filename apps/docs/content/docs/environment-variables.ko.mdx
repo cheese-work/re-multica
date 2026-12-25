@@ -305,6 +305,7 @@ API key와 base URL이 모두 비어 있으면 이 레이어가 꺼지고 업스
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 정상 WebSocket에서 claim 안전 polling의 상한. `MULTICA_DAEMON_POLL_INTERVAL`과 독립적으로 설정되며, 하향 jitter를 적용한 기본 실제 간격은 `2m30s`–`2m45s`이고 구형 Server 또는 결과가 불확실한 claim은 일반 polling 간격을 유지합니다 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 기본 하트비트 간격. HTTP 일괄 전송으로 대체할 때 서버는 이 간격을 늘릴 수 있지만 줄일 수는 없습니다 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 데몬 하나의 동시 실행 상한 |
+| `MULTICA_DAEMON_MIN_FREE_MEMORY` | `4GiB` | 호스트의 사용 가능 메모리가 이 값보다 적으면 데몬이 새 작업을 가져오지 않습니다. 실행 중인 작업은 계속되며 더 커질 수 있습니다. 전체 메모리의 10%가 상한이고, 이 값보다 4분의 1 많아지면 다시 가져옵니다. Linux 전용이며 `0`이면 끕니다 |
 | `MULTICA_ENV_PUBLIC_HOST` | — | 다른 기기가 이 데몬의 환경에 접속하는 호스트(예: Tailscale MagicDNS 이름). 루프백 URL(`localhost`, `127.0.0.1`)은 이 호스트로 바뀌어 사이드바에 보고됩니다. 호스트 이름이나 IP만 허용되며, 스킴·포트·루프백 값이면 데몬이 시작되지 않습니다 |
 | `MULTICA_ENV_TAILSCALE` | `false` | `true`로 설정하면 `tailscale status`에서 공개 호스트를 가져오고, 루프백에서만 수신하는 서버를 기기의 Tailscale `100.x` 주소(모든 주소가 아님)에서 환경이 끝날 때까지 전달합니다 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 단일 실행의 절대 시간 제한. `0`은 제한 없음 |

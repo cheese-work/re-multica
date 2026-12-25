@@ -305,6 +305,7 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | 健康 WebSocket 下 claim 安全輪詢的上限，與 `MULTICA_DAEMON_POLL_INTERVAL` 獨立配置；向下抖動後預設實際為 `2m30s`–`2m45s`，舊 Server 或結果不確定的 claim 仍使用普通輪詢間隔 |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | 基本心跳間隔。改用 HTTP 批次傳送時，伺服器可以延長此間隔，但不能縮短 |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | 單個守護程序的併發執行上限 |
+| `MULTICA_DAEMON_MIN_FREE_MEMORY` | `4GiB` | 當主機可用記憶體低於此值時，守護程序停止認領新任務。執行中的任務會繼續，佔用仍可能增加。上限為總記憶體的 10%；可用記憶體高出該值四分之一後恢復認領。僅限 Linux；`0` 表示停用 |
 | `MULTICA_ENV_PUBLIC_HOST` | — | 其他機器存取此 daemon 環境所用的主機，例如 Tailscale MagicDNS 名稱。回送位址 URL（`localhost`、`127.0.0.1`）會以此主機回報給側欄；只接受主機名稱或 IP，帶協定、埠或回送位址時 daemon 拒絕啟動 |
 | `MULTICA_ENV_TAILSCALE` | `false` | 設為 `true` 時從 `tailscale status` 取得公開主機，並在環境結束前，從本機的 Tailscale `100.x` 位址（絕不是所有位址）轉發只監聽回送位址的伺服器 |
 | `MULTICA_AGENT_TIMEOUT` | `0` | 單次執行的絕對時限；`0` 表示不設定 |

@@ -305,6 +305,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_DAEMON_WS_CLAIM_POLL_INTERVAL` | `3m` | Upper bound for healthy WebSocket claim safety polls, configured independently of `MULTICA_DAEMON_POLL_INTERVAL`; downward jitter makes the normal default `2m30s`–`2m45s`, while old servers and uncertain claims retain the ordinary poll interval |
 | `MULTICA_DAEMON_HEARTBEAT_INTERVAL` | `15s` | Base heartbeat interval. The server can lengthen the interval between fallback HTTP batches, but cannot shorten it |
 | `MULTICA_DAEMON_MAX_CONCURRENT_TASKS` | `20` | Concurrent run ceiling per daemon |
+| `MULTICA_DAEMON_MIN_FREE_MEMORY` | `4GiB` | Available host memory below which the daemon stops claiming new tasks. Running tasks continue and can still grow. Capped at 10% of total memory; claiming resumes a quarter above the level. Linux only; `0` disables |
 | `MULTICA_ENV_PUBLIC_HOST` | empty (off) | Host other machines reach this daemon's environments at, such as a Tailscale MagicDNS name. Loopback URLs (`localhost`, `127.0.0.1`) are reported to the sidebar with this host; a bare host name or IP only, and the daemon refuses to start on a scheme, port or loopback value |
 | `MULTICA_ENV_TAILSCALE` | `false` | Set to `true` to take the public host from `tailscale status` and forward servers that listen on loopback only from the machine's Tailscale `100.x` address (never every address), until the environment ends |
 | `MULTICA_AGENT_TIMEOUT` | `0` | Absolute time limit per run; `0` means no limit |

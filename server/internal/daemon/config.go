@@ -162,6 +162,7 @@ type Config struct {
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
 	ResourceMetrics                bool                  // report host load, memory, disk and folder sizes with heartbeats (default: false)
+	MinFreeMemory                  int64                 // stop claiming tasks below this much available host memory (default: 4GiB, 0 disables)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
 	AgentProposalMCP               bool                  // serve the task-local propose_agent_update MCP tool (MULTICA_AGENT_PROPOSAL_MCP=1; default off)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
@@ -560,6 +561,11 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		codexTurnInterruptTimeout = DefaultCodexTurnInterruptTimeout
 	}
 
+	minFreeMemory, err := bytesFromEnv("MULTICA_DAEMON_MIN_FREE_MEMORY", DefaultMinFreeMemory)
+	if err != nil {
+		return Config{}, err
+	}
+
 	maxConcurrentTasks, err := intFromEnv("MULTICA_DAEMON_MAX_CONCURRENT_TASKS", DefaultMaxConcurrentTasks)
 	if err != nil {
 		return Config{}, err
@@ -781,6 +787,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		EnvPublicHost:                   envPublicHost,
 		EnvTailscale:                    envTailscale,
 		ResourceMetrics:                 boolFromEnv("MULTICA_RESOURCE_METRICS", false),
+		MinFreeMemory:                   minFreeMemory,
 		GCEnabled:                       gcEnabled,
 		AgentProposalMCP:                os.Getenv("MULTICA_AGENT_PROPOSAL_MCP") == "1",
 		GCInterval:                      gcInterval,
