@@ -308,6 +308,9 @@
     --find-match: oklch(0.92 0.15 100);
     --find-match-active: oklch(0.82 0.17 62);
     --find-match-foreground: oklch(0.22 0.03 92);
+    /* The viewer's own @mention and @all: solid pastel fill, dark ink. */
+    --mention-self: #ffe787;
+    --mention-self-foreground: #282110;
 }
 
 /* From `md` up quick chat lives in the bottom bar, outside the page card, and
@@ -394,4 +397,6 @@
     --find-match: oklch(0.82 0.16 100);
     --find-match-active: oklch(0.76 0.18 60);
     --find-match-foreground: oklch(0.18 0.02 92);
+    --mention-self: #eab532;
+    --mention-self-foreground: #161107;
 }

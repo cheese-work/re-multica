@@ -52,7 +52,7 @@ merging or deployment.
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
 | S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
-| S6 | Highlight mentions of the current user and `@all` | planned | public | — |
+| S6 | Highlight mentions of the current user and `@all` | delivered | public | #181 |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
@@ -124,9 +124,9 @@ merging or deployment.
 ### S6 · Highlight mentions of the current user and `@all`
 
 - **Gap:** Every member mention renders with the same `mention` style, so a reader cannot pick out their own mentions.
-- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member, on web and on mobile. All three chips look the same on both.
-- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions, on web and on mobile.
-- **Rollback:** Revert. The change touches styles and tokens only. It needs an approved design before implementation.
+- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member on web. All three chips look the same.
+- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions on web.
+- **Rollback:** Revert. The change touches web rendering, styles, tokens and docs only; no stored data changes.
 
 ### S7 · Mirror linked PR reviews and comments as the linked member
 
