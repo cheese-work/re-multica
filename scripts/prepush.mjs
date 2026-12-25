@@ -80,6 +80,9 @@ export function selectChecks(root, files, base, hasUpstream = false) {
   if (touches(/^server\/(pkg\/db|migrations|ee|sqlc\.yaml)/)) {
     checks.push(bash("Generated SQL is current", "make sqlc SQLC_CMD=diff"));
   }
+  if (touches(/^fork-features\//)) {
+    checks.push(node("Fork entries looked upstream", "scripts/check-fork-features.mjs", "--base", base));
+  }
   if (touches(/^server\/migrations\//)) {
     const upstream = hasUpstream ? ["--upstream", "upstream/main"] : [];
     checks.push(node("Migration numbers", "scripts/check-migration-numbers.mjs", "--base", base));

@@ -67,7 +67,6 @@ merging or deployment.
 | S18 | Reserve one approved run preset for one queued issue task | planned | public | — |
 | S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
 | S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
-| S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
 | S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
 | S23 | Run a workflow step on the run preset tier it names | planned | public | — |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
@@ -228,13 +227,6 @@ merging or deployment.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
-### S21 · Stage only signed, approved daemon releases without installing them
-
-- **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
-- **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. With the tests from this change and a stub `Stage`, `go test ./internal/daemon/releasechannel` fails every case.
-- **Retire when:** Upstream verifies a signed, expiring release policy with generation replay protection, pins and quarantine, and stages the approved binary without installing it, so the same tests pass against upstream code.
-- **Rollback:** Revert the PR. The package has no callers, so no runtime path, schema or configuration changes. Delete any `channel-state.json` and `*.staged` files an administrator created in the private state directory.
-
 ### S22 · Freeze a reserved run preset at claim and refuse lapsed or unsupported claims
 
 - **Gap:** The base claim hands a task to any daemon with the agent's current settings. It cannot recheck a task's preset reservation when the task is claimed against one consistent read of scope, policy and selector, pin it to that claim attempt so a redelivery or retry cannot change the tier or reserve its budget again, refuse a daemon that cannot apply it, or keep reserved work from starting on other settings once the check is gone.
@@ -370,7 +362,7 @@ from the two tables above and requires `gap` for every other group.
 - **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
   coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
   evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
+  usage analytics (S12), daemon release distribution and handoff (S14, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
   denominator remains unknown.
 
 ## Evidence reuse
