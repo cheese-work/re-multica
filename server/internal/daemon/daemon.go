@@ -5912,6 +5912,10 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 		})
 		return
 	}
+	if d.updateGate != nil {
+		d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{"status": "failed", "error": "CLI is managed by the update helper on this machine"})
+		return
+	}
 	if update.Deferrable {
 		d.handleQueuedUpdate(ctx, runtimeID, update)
 		return
@@ -6202,6 +6206,11 @@ func (d *Daemon) scheduleRestart(target string, handoff *RestartHandoff) bool {
 }
 
 func (d *Daemon) scheduleRestartLocked(newBin string, handoff *RestartHandoff) bool {
+	// A restart in place skips the unit's launch guard.
+	if reason := d.updateGate.holdReason(); reason != "" {
+		d.logger.Warn("daemon restart refused", "reason", reason)
+		return false
+	}
 	d.logger.Info("scheduling daemon restart", "new_binary", newBin)
 	d.restartHandoff = handoff
 	d.restartBinary = newBin

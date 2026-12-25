@@ -25,6 +25,12 @@ func TestPendingNamesOnlyAnUncommittedAttempt(t *testing.T) {
 			t.Fatalf("%s: %q %v, want %q", phase, id, err, want)
 		}
 	}
+	if err := journalDir(dir).save(&journal{}, phaseSwap); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pending(dir); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("open attempt with no ID: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, journalFile), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}

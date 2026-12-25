@@ -16,6 +16,9 @@ import (
 
 // Supervisor controls the one service that runs the live executable.
 type Supervisor interface {
+	// Preflight fails, before anything changes, on an installation that cannot be
+	// updated safely or a daemon that could not acknowledge the result.
+	Preflight(ctx context.Context) error
 	// Stop returns only once no process of the service is left.
 	Stop(context.Context) error
 	// Start launches the service, which must pass Guard before it runs the live executable.
@@ -25,7 +28,10 @@ type Supervisor interface {
 }
 
 // Ack is what the running daemon proved: which attempt it answered and which image it runs.
-type Ack struct{ AttemptID, SHA256 string }
+type Ack struct {
+	AttemptID string `json:"attempt_id"`
+	SHA256    string `json:"sha256"`
+}
 
 // Incident is the Ops alert. The collector deduplicates it by ID and Result.
 type Incident struct{ ID, Host, From, To, Reason, Result, NextAction string }
@@ -66,6 +72,9 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 	return cfg.owned(func() error {
 		if _, err := os.Lstat(cfg.dir().path(journalFile)); !errors.Is(err, fs.ErrNotExist) {
 			return errors.Join(ErrPending, err)
+		}
+		if err := errors.Join(mark(cfg.Dir, cfg.Live), cfg.Supervisor.Preflight(ctx)); err != nil {
+			return fmt.Errorf("update: installation not ready: %w", err)
 		}
 		prior, err := hashFile(cfg.Live)
 		if err != nil {

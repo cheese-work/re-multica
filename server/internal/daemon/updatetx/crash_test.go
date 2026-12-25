@@ -31,6 +31,7 @@ type service struct {
 	root     string
 	stale    bool       // the candidate answers with an earlier attempt's ID
 	failedAt *time.Time // when the first failed health check was seen
+	notReady bool       // no runtime the server answers for
 }
 
 func (s service) file(name string) string { return filepath.Join(s.root, name) }
@@ -39,6 +40,13 @@ func (s service) pgid() int {
 	data, _ := os.ReadFile(s.file("pgid"))
 	n, _ := strconv.Atoi(string(data))
 	return n
+}
+
+func (s service) Preflight(context.Context) error {
+	if s.notReady {
+		return errors.New("no runtime the server answers for")
+	}
+	return nil
 }
 
 func (s service) Stop(ctx context.Context) error {

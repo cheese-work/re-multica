@@ -132,3 +132,59 @@ func TestDrainPeerLivenessIgnoresReusedPID(t *testing.T) {
 		t.Fatalf("dead predecessor kept alive by its reused PID: %v", got)
 	}
 }
+
+// The helper installs only on a daemon that can acknowledge: it has runtimes and
+// the server answered each of them recently.
+func TestManagedDaemonReportsWhetherItCanAcknowledge(t *testing.T) {
+	dir := t.TempDir()
+	d := newDrainDaemon(t, t.TempDir(), 1).d
+	d.updateGate = newUpdateGate(dir)
+	if h := healthOf(t, d); h.UpdateReady != "" {
+		t.Fatal("ready before any server answer")
+	}
+	d.handleHeartbeatActions(context.Background(), "rt-1", &HeartbeatResponse{})
+	if h := healthOf(t, d); h.UpdateReady != dir {
+		t.Fatalf("ready = %q", h.UpdateReady)
+	}
+	d.updateGate.acked["rt-1"] = time.Now().Add(-3 * time.Hour) // the server now refuses it
+	if h := healthOf(t, d); h.UpdateReady != "" {
+		t.Fatal("ready on a stale answer")
+	}
+	if got := d.updateGate.ready(nil, time.Minute); got != "" {
+		t.Fatal("ready with no runtimes")
+	}
+}
+
+// Self-exec skips the unit's launch guard and an in-process update skips the
+// installation lock.
+func TestManagedDaemonNeverRestartsOverAnOpenAttempt(t *testing.T) {
+	dir := t.TempDir()
+	d := newDrainDaemon(t, t.TempDir(), 1).d
+	d.updateGate = newUpdateGate(dir)
+	d.cfg.AutoUpdateEnabled, d.cfg.AutoReloadEnabled, d.cfg.CLIVersion = true, true, "v1.0.0"
+	done := make(chan struct{})
+	go func() { d.autoUpdateLoop(context.Background()); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("auto-update ran on a managed install")
+	}
+	writeUpdatePhase(t, dir, "swap")
+	if d.scheduleRestart("/bin/true", nil) || d.RestartBinary() != "" {
+		t.Fatal("restarted over an open attempt")
+	}
+}
+
+func TestManagedDaemonRefusesAServerRequestedUpdate(t *testing.T) {
+	var report map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&report)
+	}))
+	defer srv.Close()
+	d := newDrainDaemonOn(t, &drainFixture{}, t.TempDir(), 1, srv.URL)
+	d.updateGate = newUpdateGate(t.TempDir())
+	d.handleUpdate(context.Background(), "rt-1", &PendingUpdate{ID: "u1", TargetVersion: "v9.9.9"})
+	if report["status"] != "failed" || d.updating.Load() {
+		t.Fatalf("report = %v", report)
+	}
+}
