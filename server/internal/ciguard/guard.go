@@ -65,19 +65,16 @@ func findWait(command string, timeout float64) string {
 	for _, segment := range segments(command) {
 		words, limit := commandWords(segment)
 		limit = max(limit, timeout)
-		if len(words) > 1 && words[0] == "eval" { // a quoted script, as for sh -c
-			words = append([]string{"sh", "-c"}, words[1:]...)
-		}
-		if len(words) > 2 && shells[filepath.Base(words[0])] && strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
+		if script, ok := handedScript(segment); ok {
 			// segments adds an empty last piece; an unquoted script goes on in the next.
-			script := strings.Join(words[2:], " ")
-			if len(segments(script)) > 2 {
+			pieces := segments(script)
+			if len(pieces) > 2 {
 				if wait := findWait(script, limit); wait != "" {
 					return wait
 				}
 				continue
 			}
-			words, _ = commandWords(script)
+			words, _ = commandWords(pieces[0])
 		}
 		if len(words) == 0 {
 			continue
@@ -105,6 +102,136 @@ func findWait(command string, timeout float64) string {
 		}
 	}
 	return ""
+}
+
+// Scripts returns command and every script it hands to another shell: sh -c,
+// eval, pwsh -Command, ssh and docker or kubectl exec.
+//
+// ponytail: a script fed to a shell on stdin (a heredoc or a pipe) is read as
+// data, and so is one behind another launcher such as xargs, find -exec or
+// docker run.
+func Scripts(command string) []string {
+	out := []string{command}
+	for _, segment := range segments(command) {
+		if script, ok := handedScript(segment); ok {
+			out = append(out, Scripts(script)...)
+		}
+	}
+	return out
+}
+
+// handedScript returns the script one simple command hands to a shell, with
+// its newlines. A quoted script is one word; an unquoted one is the rest of the
+// command.
+func handedScript(segment string) (string, bool) {
+	all := shellWords(segment)
+	text := make([]string, len(all))
+	for i, w := range all {
+		text[i] = w.text
+	}
+	rest, _ := stripWrappers(text)
+	if len(rest) < 2 {
+		return "", false
+	}
+	words := all[len(all)-len(rest):]
+	from := func(i int) (string, bool) {
+		if words[i].quoted {
+			return words[i].text, true
+		}
+		return strings.Join(rest[i:], " "), true
+	}
+	head, remote := programName(rest[0]), false
+	switch head {
+	case "eval":
+		return from(1)
+	case "pwsh", "powershell":
+		for i := 1; i < len(rest)-1; i++ {
+			if flag := strings.ToLower(rest[i]); flag == "-c" || flag == "-command" {
+				return from(i + 1)
+			}
+		}
+		return "", false
+	case "ssh":
+		remote = true
+	case "docker", "podman", "kubectl":
+		if !slices.Contains(rest, "exec") {
+			return "", false
+		}
+		remote = true
+	default:
+		if !shells[head] {
+			return "", false
+		}
+	}
+	for i := range rest {
+		switch name := programName(rest[i]); {
+		case shells[name]:
+			for j := i + 1; j < len(rest)-1 && strings.HasPrefix(rest[j], "-"); j++ {
+				if !strings.HasPrefix(rest[j], "--") && strings.HasSuffix(rest[j], "c") {
+					return from(j + 1)
+				}
+			}
+		case remote && name == "sleep":
+			return strings.Join(rest[i:], " "), true
+		}
+	}
+	// ssh runs its last argument on the other host.
+	if last := len(rest) - 1; head == "ssh" && last > 1 && words[last].quoted {
+		return rest[last], true
+	}
+	return "", false
+}
+
+// programName is a command word's base name, for a Windows path too.
+func programName(word string) string {
+	return strings.TrimSuffix(strings.ToLower(word[strings.LastIndexAny(word, `/\`)+1:]), ".exe")
+}
+
+type shellWord struct {
+	text   string
+	quoted bool
+}
+
+// shellWords splits one simple command as a POSIX shell does: quotes group and
+// are removed, and newlines inside them stay. A backslash escapes only what a
+// shell would otherwise read, so a Windows path keeps its separators.
+func shellWords(segment string) []shellWord {
+	var out []shellWord
+	var cur strings.Builder
+	var quote rune
+	var started, quoted bool
+	flush := func() {
+		if started {
+			out = append(out, shellWord{cur.String(), quoted})
+		}
+		cur.Reset()
+		started, quoted = false, false
+	}
+	runes := []rune(segment)
+	for i := 0; i < len(runes); i++ {
+		switch r := runes[i]; {
+		case quote == '\'' && r != quote:
+			cur.WriteRune(r)
+		case quote != '\'' && r == '\\' && i+1 < len(runes) && strings.ContainsRune("\"\\$`\n'", runes[i+1]) && (quote == 0 || runes[i+1] != '\''):
+			if i++; runes[i] != '\n' {
+				cur.WriteRune(runes[i])
+				started = true
+			}
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			cur.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote, started, quoted = r, true, true
+		case r == ' ' || r == '\t' || r == '\n':
+			flush()
+		default:
+			cur.WriteRune(r)
+			started = true
+		}
+	}
+	flush()
+	return out
 }
 
 // isWait reports whether a command blocks until something else happens.
@@ -197,7 +324,7 @@ func scan(command string, visit func(r rune, quoted bool)) {
 			case quote != 0 && r == quote:
 				quote = 0
 				visit(r, false)
-			case quote == 0 && (r == '\'' || r == '"'):
+			case quote == 0 && (r == '\'' || r == '"') && prev != '\\': // \' is a literal quote
 				quote = r
 				visit(r, false)
 			default:
@@ -220,6 +347,11 @@ func commandWords(segment string) (words []string, timeout float64) {
 	for i := range words {
 		words[i] = strings.Trim(words[i], `"'`)
 	}
+	return stripWrappers(words)
+}
+
+// stripWrappers is commandWords on words already split; it returns a suffix.
+func stripWrappers(words []string) (rest []string, timeout float64) {
 	for len(words) > 0 {
 		switch w := words[0]; {
 		case commandPrefixes[w] || assignment.MatchString(w):

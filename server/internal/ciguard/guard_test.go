@@ -86,6 +86,10 @@ func TestCheckCommandDeniesPollLoopsAndWatch(t *testing.T) {
 		"bash -lc until curl -sf x; do sleep 2; done",
 		"watch -n 5 gh pr checks 1",
 		"/usr/bin/watch kubectl get pods",
+		// A multi-line script keeps its lines, so its loop is still seen.
+		"/bin/bash -lc 'cd repo # x\nwhile true; do\n  sleep 5\ndone'",
+		"ssh host 'until test -f done; do sleep 1; done'",
+		"docker exec c sh -c 'until ready; do sleep 2; done'",
 	} {
 		reason := CheckCommand(command)
 		if reason == "" {

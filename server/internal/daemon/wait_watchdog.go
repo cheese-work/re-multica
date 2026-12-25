@@ -26,34 +26,29 @@ const pollingGrace = time.Minute
 var (
 	psSleep  = regexp.MustCompile(`(?im)(?:^|[;&|(){}])[ \t]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
 	psThread = regexp.MustCompile(`(?i)\]::sleep\(\s*([^)]*)\)`)
-	psLoop   = regexp.MustCompile(`(?im)(?:^|[;&|(){}])[ \t]*(?:while|until|do|for|foreach)\b|\|\s*%\s*\{|\.foreach\s*[({]`)
+	psLoop   = regexp.MustCompile(`(?im)(?:^|[;&|(){}]|\s-command)[ \t]*(?:while|until|do|for|foreach)\b|\|\s*%\s*\{|\.foreach\s*[({]`)
 	// Only a POSIX shell closes a loop with done, and CheckCommand reads those.
 	shellDone = regexp.MustCompile(`(?m)(?:^|[;&])[ \t]*done\b`)
-	// Codex on Windows reports a command wrapped in its PowerShell launcher.
-	psLauncher = regexp.MustCompile(`(?is)^\s*(?:"[^"]*(?:powershell|pwsh)(?:\.exe)?"|\S*(?:powershell|pwsh)(?:\.exe)?)(?:\s.*?)?\s-c(?:ommand)?\s+(.*)$`)
 )
 
-// psScript returns the script command runs: what follows -Command when command
-// starts a PowerShell, else command itself.
-func psScript(command string) string {
-	m := psLauncher.FindStringSubmatch(command)
-	if m == nil {
-		return command
+// PollingCommand returns why a tool command polls, or "". It checks the command
+// and every script it hands to another shell.
+func PollingCommand(command string) string {
+	for _, script := range ciguard.Scripts(command) {
+		if reason := ciguard.CheckCommand(script); reason != "" {
+			return reason
+		}
+		if reason := powerShellPoll(script); reason != "" {
+			return reason
+		}
 	}
-	script := strings.TrimSpace(m[1])
-	if n := len(script); n > 1 && (script[0] == '"' || script[0] == '\'') && script[n-1] == script[0] {
-		return script[1 : n-1]
-	}
-	return script
+	return ""
 }
 
-// PollingCommand returns why a tool command polls, or "". Inside a PowerShell
-// loop any sleep polls; outside one, a sleep of SleepLimitSeconds or more.
-func PollingCommand(command string) string {
-	if reason := ciguard.CheckCommand(command); reason != "" {
-		return reason
-	}
-	code := ciguard.Code(psScript(command))
+// powerShellPoll matches one script as PowerShell. Inside a loop any sleep
+// polls; outside one, a sleep of SleepLimitSeconds or more.
+func powerShellPoll(script string) string {
+	code := ciguard.Code(script)
 	if shellDone.MatchString(code) {
 		return ""
 	}

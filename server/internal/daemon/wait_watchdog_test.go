@@ -42,6 +42,19 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		`"C:\Program Files\PowerShell\7\pwsh.exe" -Command "while ($true) { Start-Sleep 5 }"`,
 		`powershell.exe -NoProfile -Command 'Start-Sleep -Seconds 30'`,
 		"$list.ForEach({ Start-Sleep 5 })",
+		// Codex reports `bash -lc` with the whole script as one quoted word.
+		"/bin/bash -lc 'cd repo\nwhile true; do\n  gh pr checks 1\n  sleep 5\ndone'",
+		"/bin/bash -lc 'git push\nsleep 60\ngh pr checks 1'",
+		"/bin/bash -lc '# wait\nuntil curl -sf x; do sleep 2; done'",
+		"/bin/bash -lc 'cd repo # x\ntrue; while true; do sleep 5; done'",
+		`bash -c 'echo '\''a b'\''; sleep 30'`,
+		// Scripts handed to a shell somewhere else.
+		"ssh host 'while true; do check; sleep 5; done'",
+		"ssh host sleep 60",
+		"docker exec c sh -c 'until ready; do sleep 2; done'",
+		"docker exec -it c sleep 60",
+		`cd x && pwsh -Command "while ($true) { Start-Sleep 5 }"`,
+		"pwsh -Command while ($true) { Start-Sleep 5 }",
 	} {
 		reason := PollingCommand(command)
 		if reason == "" {
@@ -63,6 +76,13 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		`grep -rn "]::Sleep(30000)" src`,
 		"go build ./... # then; Start-Sleep 30",
 		"$s = @'\nwhile ($true) { Start-Sleep 30 }\n'@",
+		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30\nEOF'",
+		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30; check\nEOF'",
+		"/bin/bash -lc \"cat > w.sh <<'EOF'\ncheck; sleep 30\nEOF\"",
+		`ssh host "grep -n 'retry; sleep 30' app.log"`,
+		`docker exec c grep 'retry; sleep 30' app.log`,
+		// Accepted: a script fed to a shell on stdin is read as data.
+		"ssh host bash <<'EOF'\nwhile true; do sleep 5; done\nEOF",
 		// A sleep after a finished shell loop is not inside it.
 		"for f in *.go; do gofmt -l $f; done; sleep 2",
 	} {
