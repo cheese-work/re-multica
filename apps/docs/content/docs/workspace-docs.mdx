@@ -58,6 +58,17 @@ Map id: `storefront/checkout`
 - When a row cannot be read, the map draws the rest and names the line.
 - A `%% layout: TB`, `LR` or `rows` line in the doc's Mermaid block sets how the boxes are laid out.
 
+### What is happening on each box
+
+A box that links issues also says what is happening on them. The first line that applies wins:
+
+- **Waits for you**: your inbox has an open item on the issue that needs an action.
+- **Blocked**, **Run failed**, **Checks failed on #…** or **In review … days**: the issue is stuck. Its status is `blocked`; or the last agent run failed and nothing happened on the issue since; or it is `in_review` and checks failed on an open pull request, or nothing changed for two days.
+- **Agent on …**: an agent run is queued or running.
+- Otherwise, the number of open issues.
+
+The buttons above the map dim the boxes that do not match; no box moves. Custom statuses do not count as blocked or in review. If a request fails, the map says how old the data is and offers **Retry**.
+
 ## Comment on a doc
 
 Open the **Comments** panel from the top right (or press `⌘⇧M` / `Ctrl+Shift+M`) to comment on the whole doc from the composer at the bottom. To discuss a specific passage, select text (up to 4,000 characters) and choose **Comment** in the selection toolbar — the quote attaches to the same composer, and you can remove it at any time to switch back to a document-level comment. The comments button shows how many discussions are open, and the panel splits them into **Open** and **Resolved**. Commented passages are highlighted, and clicking one opens its discussion. If a passage is later edited away, the discussion stays and is marked **Text changed**.

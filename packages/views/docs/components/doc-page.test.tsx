@@ -161,7 +161,7 @@ vi.mock("./use-doc-collab", () => ({
     return collabState.value;
   },
 }));
-vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }) }));
+vi.mock("@multica/core/realtime", () => ({ useWS: () => ({ collabUrl: "ws://collab.test/collab" }), useWSEvent: () => {} }));
 vi.mock("./doc-live-session", () => ({
   liveEditingOff,
   peekDocLive: () => live.answer,

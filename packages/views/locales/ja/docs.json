@@ -231,6 +231,24 @@
     "find": "コンポーネントを検索",
     "find_placeholder": "名前で検索",
     "show_drawing": "図を表示",
-    "show_list": "一覧を表示"
+    "show_list": "一覧を表示",
+    "live": {
+      "you": "あなたの対応待ち",
+      "blocked": "ブロック中",
+      "run_failed": "実行に失敗",
+      "checks_failed": "#{{number}} のチェックに失敗",
+      "review_stale": "レビュー中 {{count}} 日",
+      "moving": "エージェントが {{identifier}} を作業中",
+      "open_issues_other": "未完了のタスク {{count}} 件",
+      "filters": "マップを絞り込む",
+      "filter": {
+        "you_other": "件が対応待ち",
+        "stuck": "件が停滞",
+        "moving": "件が進行中"
+      },
+      "unavailable": "最新の状況の一部を読み込めませんでした。",
+      "stale": "最新の状況が古くなっています。最終取得: {{time}}。",
+      "retry": "再試行"
+    }
   }
 }

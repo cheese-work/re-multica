@@ -58,6 +58,17 @@ Map id: `storefront/checkout`
 - Si une ligne est illisible, la carte dessine le reste et indique la ligne.
 - Une ligne `%% layout: TB`, `LR` ou `rows` dans le bloc Mermaid du document fixe la disposition.
 
+### Ce qui se passe sur chaque case
+
+Une case qui lie des tâches indique aussi ce qui s’y passe. La première ligne qui s’applique l’emporte :
+
+- **Vous attend** : votre boîte de réception contient, pour la tâche, un élément non archivé qui demande une action.
+- **Bloqué**, **Exécution échouée**, **Vérifications échouées sur #…** ou **En relecture depuis … jours** : la tâche est à l’arrêt. Son statut est `blocked` ; ou la dernière exécution d’agent a échoué et rien ne s’est passé depuis ; ou elle est en `in_review` avec des vérifications échouées sur une pull request ouverte, ou sans changement depuis deux jours.
+- **Agent sur …** : une exécution d’agent est en attente ou en cours.
+- Sinon, le nombre de tâches ouvertes.
+
+Les boutons au-dessus de la carte estompent les cases qui ne correspondent pas ; aucune case ne bouge. Les statuts personnalisés ne comptent ni comme bloqués ni comme en relecture. Si une requête échoue, la carte indique l’âge des données et propose **Réessayer**.
+
 ## Commenter un document
 
 Ouvrez le panneau **Commentaires** en haut à droite (ou appuyez sur `⌘⇧M` / `Ctrl+Shift+M`) pour commenter l'ensemble du document depuis la zone de saisie en bas du panneau. Pour discuter d'un passage précis, sélectionnez du texte (jusqu'à 4 000 caractères) et choisissez **Commenter** dans la barre d'outils de sélection : la citation s'attache au même champ et vous pouvez la retirer à tout moment pour revenir à un commentaire sur tout le document. Le bouton indique le nombre de discussions ouvertes et le panneau les répartit entre **Ouverts** et **Résolus**. Le texte commenté est surligné, et cliquer dessus ouvre sa discussion. Si le passage disparaît ensuite du document, la discussion reste et porte la mention **Texte modifié**.

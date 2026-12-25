@@ -234,6 +234,30 @@
     "find": "Найти компонент",
     "find_placeholder": "Поиск по названию",
     "show_drawing": "Показать схему",
-    "show_list": "Показать список"
+    "show_list": "Показать список",
+    "live": {
+      "you": "Ждёт вас",
+      "blocked": "Заблокировано",
+      "run_failed": "Запуск не удался",
+      "checks_failed": "Проверки не пройдены в #{{number}}",
+      "review_stale": "На проверке {{count}} дн.",
+      "moving": "Агент на {{identifier}}",
+      "open_issues_one": "Открыта {{count}} задача",
+      "open_issues_few": "Открыто {{count}} задачи",
+      "open_issues_many": "Открыто {{count}} задач",
+      "open_issues_other": "Открыто {{count}} задачи",
+      "filters": "Фильтр карты",
+      "filter": {
+        "you_one": "ждёт вас",
+        "you_few": "ждут вас",
+        "you_many": "ждут вас",
+        "you_other": "ждут вас",
+        "stuck": "без движения",
+        "moving": "в работе"
+      },
+      "unavailable": "Часть текущего состояния не загрузилась.",
+      "stale": "Текущее состояние устарело. Последнее чтение: {{time}}.",
+      "retry": "Повторить"
+    }
   }
 }

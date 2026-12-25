@@ -232,6 +232,26 @@
     "find": "Chercher un composant",
     "find_placeholder": "Chercher par nom",
     "show_drawing": "Voir le dessin",
-    "show_list": "Voir la liste"
+    "show_list": "Voir la liste",
+    "live": {
+      "you": "Vous attend",
+      "blocked": "Bloqué",
+      "run_failed": "Exécution échouée",
+      "checks_failed": "Vérifications échouées sur #{{number}}",
+      "review_stale": "En relecture depuis {{count}} jours",
+      "moving": "Agent sur {{identifier}}",
+      "open_issues_one": "{{count}} tâche ouverte",
+      "open_issues_other": "{{count}} tâches ouvertes",
+      "filters": "Filtrer la carte",
+      "filter": {
+        "you_one": "vous attend",
+        "you_other": "vous attendent",
+        "stuck": "à l’arrêt",
+        "moving": "en cours"
+      },
+      "unavailable": "Une partie de l’état en direct n’a pas pu être chargée.",
+      "stale": "L’état en direct n’est plus à jour. Dernière lecture : {{time}}.",
+      "retry": "Réessayer"
+    }
   }
 }

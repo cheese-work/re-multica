@@ -232,6 +232,26 @@
     "find": "Buscar un componente",
     "find_placeholder": "Buscar por nombre",
     "show_drawing": "Ver el dibujo",
-    "show_list": "Ver la lista"
+    "show_list": "Ver la lista",
+    "live": {
+      "you": "Te espera",
+      "blocked": "Bloqueado",
+      "run_failed": "Ejecución fallida",
+      "checks_failed": "Comprobaciones fallidas en #{{number}}",
+      "review_stale": "En revisión hace {{count}} días",
+      "moving": "Agente en {{identifier}}",
+      "open_issues_one": "{{count}} tarea abierta",
+      "open_issues_other": "{{count}} tareas abiertas",
+      "filters": "Filtrar el mapa",
+      "filter": {
+        "you_one": "te espera",
+        "you_other": "te esperan",
+        "stuck": "sin avanzar",
+        "moving": "en marcha"
+      },
+      "unavailable": "No se pudo cargar parte del estado actual.",
+      "stale": "El estado actual está desactualizado. Última lectura: {{time}}.",
+      "retry": "Reintentar"
+    }
   }
 }

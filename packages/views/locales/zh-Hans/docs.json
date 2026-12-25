@@ -231,6 +231,24 @@
     "find": "查找组件",
     "find_placeholder": "按名称查找",
     "show_drawing": "显示图示",
-    "show_list": "显示列表"
+    "show_list": "显示列表",
+    "live": {
+      "you": "等待你处理",
+      "blocked": "已阻塞",
+      "run_failed": "运行失败",
+      "checks_failed": "#{{number}} 检查未通过",
+      "review_stale": "审核中已 {{count}} 天",
+      "moving": "智能体正在处理 {{identifier}}",
+      "open_issues_other": "{{count}} 个未完成任务",
+      "filters": "筛选地图",
+      "filter": {
+        "you_other": "项等待你",
+        "stuck": "项停滞",
+        "moving": "项进行中"
+      },
+      "unavailable": "部分实时状态加载失败。",
+      "stale": "实时状态已过期，上次读取：{{time}}。",
+      "retry": "重试"
+    }
   }
 }

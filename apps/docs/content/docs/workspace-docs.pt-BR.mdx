@@ -58,6 +58,17 @@ Map id: `storefront/checkout`
 - Quando uma linha não pode ser lida, o mapa desenha o restante e indica a linha.
 - Uma linha `%% layout: TB`, `LR` ou `rows` no bloco Mermaid do documento define a disposição.
 
+### O que está acontecendo em cada caixa
+
+Uma caixa que vincula tarefas também mostra o que acontece nelas. Vale a primeira linha que se aplicar:
+
+- **Aguarda você**: sua caixa de entrada tem um item não arquivado da tarefa que pede uma ação.
+- **Bloqueada**, **Execução falhou**, **Verificações falharam no #…** ou **Em revisão há … dias**: a tarefa está parada. O status é `blocked`; ou a última execução do agente falhou e nada aconteceu depois; ou está em `in_review` com verificações falhando em um pull request aberto, ou sem mudanças há dois dias.
+- **Agente em …**: há uma execução de agente na fila ou em andamento.
+- Caso contrário, o número de tarefas abertas.
+
+Os botões acima do mapa esmaecem as caixas que não correspondem; nenhuma caixa se move. Status personalizados não contam como bloqueada nem em revisão. Se uma requisição falhar, o mapa informa a idade dos dados e oferece **Tentar novamente**.
+
 ## Comentar em um documento
 
 Abra o painel **Comentários** no canto superior direito (ou pressione `⌘⇧M` / `Ctrl+Shift+M`) para comentar sobre o documento inteiro pelo campo na parte inferior. Para discutir um trecho específico, selecione o texto (até 4.000 caracteres) e clique em **Comentar** na barra de seleção — a citação é anexada ao mesmo campo e pode ser removida a qualquer momento para voltar a um comentário do documento inteiro. O botão mostra quantas discussões estão abertas e o painel as organiza nas abas **Abertos** e **Resolvidos**. O texto comentado fica destacado, e clicar nele abre a discussão. Se o trecho for removido depois, a discussão continua e é marcada com **Texto alterado**.

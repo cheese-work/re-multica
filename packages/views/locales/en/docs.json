@@ -232,6 +232,26 @@
     "find": "Find a component",
     "find_placeholder": "Find by name",
     "show_drawing": "Show drawing",
-    "show_list": "Show list"
+    "show_list": "Show list",
+    "live": {
+      "you": "Waits for you",
+      "blocked": "Blocked",
+      "run_failed": "Run failed",
+      "checks_failed": "Checks failed on #{{number}}",
+      "review_stale": "In review {{count}} days",
+      "moving": "Agent on {{identifier}}",
+      "open_issues_one": "{{count}} open issue",
+      "open_issues_other": "{{count}} open issues",
+      "filters": "Filter the map",
+      "filter": {
+        "you_one": "waits for you",
+        "you_other": "wait for you",
+        "stuck": "stuck",
+        "moving": "moving"
+      },
+      "unavailable": "Some live state did not load.",
+      "stale": "Live state is out of date. Last read {{time}}.",
+      "retry": "Retry"
+    }
   }
 }

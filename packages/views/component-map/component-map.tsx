@@ -15,7 +15,9 @@ import { ZoomCanvas, ZoomControls } from "../editor/zoom-canvas";
 import { useT } from "../i18n";
 import { layoutGraph, layoutRows, neighbourInDirection, uniqueComponents, type ArrowKey, type Drawing } from "./layout";
 import { MapBoxes, MapList } from "./map-boxes";
+import { LiveFilters, LiveNotice, type LiveFilter } from "./live-bar";
 import { MapPanel } from "./map-panel";
+import { useLiveMap } from "./use-live-map";
 
 const ARROWS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
@@ -45,6 +47,8 @@ export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (
   const canvas = useZoomCanvas({ content: drawing });
   const [selected, setSelected] = useState<string | null>(null);
   const [showDrawing, setShowDrawing] = useState(false);
+  const [filter, setFilter] = useState<LiveFilter | null>(null);
+  const live = useLiveMap(components);
   /** The text in the find box, or null while it is closed. */
   const [query, setQuery] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -57,10 +61,14 @@ export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (
     : null;
   const lit = useMemo(() => {
     if (matches) return new Set(matches.map((c) => c.id));
+    if (filter) {
+      const ids = components.filter((c) => live.states.get(c.id)?.kind === filter).map((c) => c.id);
+      return new Set(selected ? [selected, ...ids] : ids);
+    }
     if (!selected) return null;
     const near = map.edges.flatMap((e) => (e.from === selected ? [e.to] : e.to === selected ? [e.from] : []));
     return new Set([selected, ...near]);
-  }, [matches, selected, map]);
+  }, [matches, filter, live.states, components, selected, map]);
 
   const focusBox = (id: string) => {
     const nodes = [...(rootRef.current?.querySelectorAll<HTMLElement>(`[data-map-id="${id}"]`) ?? [])];
@@ -134,7 +142,7 @@ export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (
   const problem = error
     ? { line: Number(error[1]), message: error[2]! }
     : duplicate && { line: duplicate.line, message: t(($) => $.map.duplicate_id, { id: duplicate.id }) };
-  const view = { components, selected, lit, onSelect: setSelected };
+  const view = { components, selected, lit, states: live.states, onSelect: setSelected };
 
   return (
     <div
@@ -160,6 +168,7 @@ export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (
           </Button>
         </div>
       )}
+      <LiveNotice live={live} />
       <div className="flex flex-1 flex-col @4xl:min-h-0 @4xl:flex-row">
         <div className={cn("flex min-w-0 flex-1 flex-col @[40rem]:flex-none @4xl:flex-1", component && "hidden @[40rem]:flex")}>
           <div className="flex flex-wrap items-center gap-2 px-4 py-2">
@@ -188,6 +197,7 @@ export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (
                 />
               </form>
             )}
+            <LiveFilters live={live} filter={filter} onChange={setFilter} />
             <div className="flex-1" />
             <Button size="sm" variant="outline" className="@[40rem]:hidden" onClick={() => setShowDrawing((v) => !v)}>
               {showDrawing ? t(($) => $.map.show_list) : t(($) => $.map.show_drawing)}

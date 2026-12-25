@@ -1,15 +1,28 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseMap } from "@multica/core/docs/component-map";
 import { I18nProvider } from "@multica/core/i18n/react";
+import enCommon from "../locales/en/common.json";
 import enDocs from "../locales/en/docs.json";
 import enEditor from "../locales/en/editor.json";
 import { ComponentMap } from "./component-map";
 import { storefrontMap } from "./fixtures";
 
-const api = vi.hoisted(() => ({ searchDocs: vi.fn(), getDoc: vi.fn() }));
+const api = vi.hoisted(() => ({
+  searchDocs: vi.fn(),
+  getDoc: vi.fn(),
+  listIssues: vi.fn(),
+  listInbox: vi.fn(),
+  getAgentTaskSnapshot: vi.fn(),
+  listIssuePullRequestSummaries: vi.fn(),
+  listIssuePullRequests: vi.fn(),
+}));
+const events = vi.hoisted(() => new Map<string, (payload: unknown) => void>());
+vi.mock("@multica/core/realtime", () => ({
+  useWSEvent: (event: string, handler: (payload: unknown) => void) => events.set(event, handler),
+}));
 vi.mock("@multica/core/api", () => ({ api, ApiError: class extends Error {} }));
 vi.mock("@multica/core/hooks", async (original) => ({ ...(await original<object>()), useWorkspaceId: () => "ws" }));
 vi.mock("@multica/core/paths", async (original) => ({
@@ -27,12 +40,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+let client: QueryClient;
+
 function mount(markdown = storefrontMap()) {
   api.searchDocs.mockResolvedValue({ docs: [] });
   const onEdit = vi.fn();
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor } }}>
+    <QueryClientProvider client={client}>
+      <I18nProvider locale="en" resources={{ en: { common: enCommon, docs: enDocs, editor: enEditor } }}>
         <ComponentMap map={parseMap(markdown)!} onEdit={onEdit} />
       </I18nProvider>
     </QueryClientProvider>,
@@ -100,5 +116,109 @@ describe("ComponentMap", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(`Line ${line}: unknown status "maybe"`);
     await user.click(screen.getByRole("button", { name: `Open line ${line} in Docs` }));
     expect(onEdit).toHaveBeenCalledWith(line);
+  });
+});
+
+const ID = { catalog: "11111111-1111-4111-8111-111111111111", cart: "22222222-2222-4222-8222-222222222222", orders: "33333333-3333-4333-8333-333333333333" };
+const mention = (n: string, id: string) => `[DEMO-${n}](mention://issue/${id})`;
+const linkedMap = () =>
+  storefrontMap()
+    .replace("| 1 | - |", `| 1 | ${mention("1", ID.catalog)} |`)
+    .replace("[Demo](https://example.com/cart)", mention("2", ID.cart))
+    .replace("| done | - | - |", `| done | - | ${mention("3", ID.orders)} |`);
+const issue = (id: string, identifier: string, status: string) => ({
+  id,
+  identifier,
+  status,
+  status_category: "started",
+  updated_at: new Date().toISOString(),
+});
+
+function serve() {
+  api.listIssues.mockResolvedValue({
+    issues: [issue(ID.catalog, "DEMO-1", "blocked"), issue(ID.cart, "DEMO-2", "in_review"), issue(ID.orders, "DEMO-3", "todo")],
+    total: 3,
+  });
+  api.listInbox.mockResolvedValue([{ issue_id: ID.orders, severity: "action_required", archived: false }]);
+  api.getAgentTaskSnapshot.mockResolvedValue([]);
+  api.listIssuePullRequestSummaries.mockResolvedValue({ pull_requests: [{ issue_id: ID.cart, state: "open", number: 91 }] });
+  api.listIssuePullRequests.mockResolvedValue({ pull_requests: [{ number: 91, state: "open", checks_rollup: "failure" }] });
+}
+
+describe("ComponentMap live state", () => {
+  it("writes the state on each box and dims the others under a filter", async () => {
+    serve();
+    const { box, user } = mount(linkedMap());
+    await waitFor(() => expect(box("cart")).toHaveTextContent("Checks failed on #91"));
+    expect(box("catalog")).toHaveTextContent("Blocked");
+    expect(box("catalog").className).toContain("border-warning");
+    expect(box("orders")).toHaveTextContent("Waits for you");
+
+    // One call for all linked issues, and one pull request read for the one in review.
+    expect(api.listIssues).toHaveBeenCalledExactlyOnceWith({ ids: [ID.catalog, ID.cart, ID.orders], limit: 100 });
+    expect(api.listIssuePullRequests).toHaveBeenCalledExactlyOnceWith(ID.cart);
+
+    const stuck = screen.getByRole("button", { name: "2 stuck" });
+    expect(screen.getByRole("button", { name: "0 moving" })).toBeDisabled();
+    await user.click(stuck);
+    expect(stuck).toHaveAttribute("aria-pressed", "true");
+    expect(box("orders").className).toContain("opacity-30");
+    expect(box("cart").className).not.toContain("opacity-30");
+    await user.click(stuck);
+    expect(box("orders").className).not.toContain("opacity-30");
+  });
+
+  it("keeps the map and the last states when a request fails", async () => {
+    serve();
+    const { box, user } = mount(linkedMap());
+    await waitFor(() => expect(box("catalog")).toHaveTextContent("Blocked"));
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+
+    api.listIssuePullRequests.mockRejectedValue(new Error("down"));
+    api.getAgentTaskSnapshot.mockRejectedValue(new Error("down"));
+    await client.refetchQueries();
+    expect(await screen.findByText(/Live state is out of date\. Last read just now/)).toBeInTheDocument();
+    expect(box("catalog")).toHaveTextContent("Blocked");
+    expect(box("cart")).toHaveTextContent("Checks failed on #91");
+
+    serve();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument());
+  });
+
+  it("reads the issues again when one of them changes, and not for another", async () => {
+    serve();
+    const { box } = mount(linkedMap());
+    await waitFor(() => expect(box("catalog")).toHaveTextContent("Blocked"));
+    act(() => events.get("issue:updated")!({ issue: { id: "another" } }));
+    expect(api.listIssues).toHaveBeenCalledOnce();
+    act(() => events.get("comment:created")!({ comment: { issue_id: ID.catalog } }));
+    await waitFor(() => expect(api.listIssues).toHaveBeenCalledTimes(2));
+  });
+
+  it("says so when the linked issues never load", async () => {
+    serve();
+    api.listIssues.mockRejectedValue(new Error("down"));
+    const { box } = mount(linkedMap());
+    expect(await screen.findByText("Some live state did not load.")).toBeInTheDocument();
+    expect(box("catalog")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Filter the map" })).not.toBeInTheDocument();
+  });
+
+  it("does not call a list that never loaded out of date", async () => {
+    serve();
+    api.listInbox.mockRejectedValue(new Error("down"));
+    const { box } = mount(linkedMap());
+    expect(await screen.findByText("Some live state did not load.")).toBeInTheDocument();
+    expect(box("catalog")).toHaveTextContent("Blocked");
+    expect(box("orders")).not.toHaveTextContent("Waits for you");
+  });
+
+  it("asks for nothing when no component links an issue", () => {
+    serve();
+    mount();
+    expect(api.listIssues).not.toHaveBeenCalled();
+    expect(api.listInbox).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Filter the map" })).not.toBeInTheDocument();
   });
 });
