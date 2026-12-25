@@ -101,11 +101,10 @@ export function useSetRuntimeFallbackEnabled() {
  */
 export function runtimePlace(order: RuntimeOrder | undefined, runtimeId: string) {
   const entries = order?.entries ?? [];
-  const current = entries.findIndex((entry) => entry.runtime_id === runtimeId);
-  // A runtime picked by hand need not be listed; every entry then comes after it.
-  const next = entries.slice(current + 1).find((entry) => !entry.blocked && entry.runtime_id !== runtimeId);
   const others = entries.filter((entry) => entry.runtime_id !== runtimeId);
-  const backup = next ?? others.find((entry) => !entry.blocked) ?? others[0];
+  // Like the server: the first usable entry from the top, which can be above the current one.
+  const next = others.find((entry) => !entry.blocked);
+  const backup = next ?? others[0];
   const move = order?.last_move;
   const moved = !!move?.applied && move.to_runtime_id === runtimeId &&
     move.reason !== "manual" && move.reason !== "order_saved";

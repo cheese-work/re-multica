@@ -51,6 +51,14 @@ describe("runtimePlace", () => {
     expect(runtimePlace(order(), "rt-a")).toEqual({ hasBackup: true, nextId: "rt-c", backupId: "rt-c", movedFromId: "rt-b" });
   });
 
+  // The server takes the first usable entry from the top when the current one fails.
+  it("names a recovered runtime above the current one as next", () => {
+    const two = order({ entries: [entry("rt-a"), entry("rt-b")] });
+    expect(runtimePlace(two, "rt-b")).toMatchObject({ nextId: "rt-a", backupId: "rt-a" });
+    const three = order({ entries: [entry("rt-a"), entry("rt-b"), entry("rt-c")] });
+    expect(runtimePlace(three, "rt-b")).toMatchObject({ nextId: "rt-a" });
+  });
+
   it("promises no move while held, and reports no move made by hand", () => {
     const held = order({
       held: true,
