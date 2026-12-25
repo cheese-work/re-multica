@@ -4,12 +4,33 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
-import type { Agent } from "@multica/core/types";
+import type { Agent, AgentTask } from "@multica/core/types";
 import enAgents from "../../locales/en/agents.json";
 import enCommon from "../../locales/en/common.json";
 
-const { getUse, listServers } = vi.hoisted(() => ({ getUse: vi.fn(), listServers: vi.fn() }));
-vi.mock("@multica/core/api", () => ({ api: { getAgentToolUse: getUse, listAgentMcpServers: listServers } }));
+const { getUse, listServers, getSnapshot, listRuns, listMessages } = vi.hoisted(() => ({
+  getUse: vi.fn(), listServers: vi.fn(), getSnapshot: vi.fn(), listRuns: vi.fn(), listMessages: vi.fn(),
+}));
+vi.mock("@multica/core/api", async (original) => ({
+  ...(await original<object>()),
+  api: {
+    getAgentToolUse: getUse,
+    listAgentMcpServers: listServers,
+    getAgentTaskSnapshot: getSnapshot,
+    listTasksByIssue: listRuns,
+    listTaskMessages: listMessages,
+    getIssue: async () => ({ id: "issue-1", identifier: "DEMO-7", title: "Write the notes" }),
+  },
+}));
+vi.mock("@multica/core/realtime", async (original) => ({ ...(await original<object>()), useTaskMessageSubscription: vi.fn() }));
+vi.mock("@multica/core/paths", async (original) => ({
+  ...(await original<object>()),
+  useWorkspacePaths: () => ({ agentDetail: (id: string) => `/ws/agents/${id}`, issueDetail: (ref: string) => `/ws/issues/${ref}` }),
+}));
+vi.mock("../../navigation", async (original) => ({
+  ...(await original<object>()),
+  AppLink: ({ href, children }: { href: string; children?: React.ReactNode }) => <a href={href}>{children}</a>,
+}));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("./skill-add-dialog", () => ({ SkillAddDialog: ({ open }: { open: boolean }) => (open ? <p>add dialog</p> : null) }));
 
@@ -43,6 +64,7 @@ const rows = (list: string) => within(screen.getByRole("list", { name: list })).
 describe("AgentMapSection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getSnapshot.mockResolvedValue([]);
     listServers.mockResolvedValue([{ id: "s-1", name: "github", enabled: true }]);
     getUse.mockResolvedValue({
       runs: 20,
@@ -59,6 +81,60 @@ describe("AgentMapSection", () => {
     expect(rows(text.tools)).toEqual(["from-config9 of 20", "github5 of 20"]);
     const dashed = [...container.querySelectorAll("path[vector-effect]")].map((path) => path.hasAttribute("stroke-dasharray"));
     expect(dashed).toEqual([false, true, true, false, false]);
+  });
+
+  describe("while a run is live", () => {
+    const FIRST = "11111111-1111-4111-8111-111111111111";
+    const SECOND = "22222222-2222-4222-8222-222222222222";
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const run = (id: string, over: Partial<AgentTask>) =>
+      ({ id, agent_id: "a-1", issue_id: "issue-1", status: "running", created_at: ago(6), started_at: ago(5), completed_at: null, ...over }) as AgentTask;
+    const drained = run(FIRST, { status: "completed", created_at: ago(10), started_at: ago(10), completed_at: ago(5) });
+    const working = run(SECOND, { attribution: { source: "direct_human", precise: true, rerun_of_task_id: FIRST } });
+    const call = (task_id: string, seq: number, tool: string, over = {}) =>
+      ({ task_id, issue_id: "issue-1", seq, type: "tool_use", tool, call_id: `c${seq}`, created_at: ago(4), ...over });
+    const answer = (task_id: string, seq: number, tool: string) => call(task_id, seq + 1, tool, { type: "tool_result", call_id: `c${seq}`, created_at: ago(3) });
+
+    beforeEach(() => {
+      getSnapshot.mockResolvedValue([working, run("other", { agent_id: "a-2", started_at: ago(1) })]);
+      listRuns.mockResolvedValue([working, drained]);
+      listMessages.mockImplementation(async (id: string) => id === FIRST
+        ? [call(FIRST, 1, "Skill", { input: { skill: "skill-a" } }), answer(FIRST, 1, "Skill"), call(FIRST, 3, "mcp__github__list"), answer(FIRST, 3, "mcp__github__list")]
+        : [call(SECOND, 1, "mcp__tracker__get"), answer(SECOND, 1, "mcp__tracker__get"), call(SECOND, 3, "mcp__github__get")]);
+    });
+
+    it("counts the calls of the whole piece of work and marks the one in flight", async () => {
+      const container = renderMap();
+      await screen.findByText("2 calls, now");
+      expect(rows("Skills")).toEqual(["skill a1 call", `skill b${text.not_yet}`, `skill off${text.paused}`]);
+      expect(rows(text.tools)).toEqual(["github2 calls, now", "tracker1 call", `from-config${text.not_yet}`]);
+      expect(container.querySelectorAll('path[stroke-dasharray="8 6"]')).toHaveLength(1);
+      expect(screen.getByText(enAgents.workload.working)).toBeInTheDocument();
+      expect(screen.getByText(text.live_caption)).toBeInTheDocument();
+      expect(screen.getByText(/Using github\./)).toBeInTheDocument();
+      expect(await screen.findByText("Write the notes")).toBeInTheDocument();
+      expect(screen.getByText("Open DEMO-7")).toHaveAttribute("href", "/ws/issues/DEMO-7");
+      expect(screen.getByText(enAgents.run_timeline.link)).toHaveAttribute("href", `/ws/agents/a-1?run=${SECOND}&issue=issue-1`);
+    });
+
+    it("claims no missing use when the server withheld the details", async () => {
+      listMessages.mockResolvedValue([call(SECOND, 1, "Bash", { details_hidden: true })]);
+      renderMap();
+      await screen.findByText(text.live_caption);
+      expect(rows("Skills")).toEqual(["skill a", "skill b", `skill off${text.paused}`]);
+    });
+
+    it.each([
+      ["the log cannot be read", () => listMessages.mockRejectedValue(new Error("no"))],
+      ["the run is a chat", () => getSnapshot.mockResolvedValue([run(SECOND, { issue_id: "", chat_session_id: "chat-1" })])],
+    ])("keeps the counts of the finished runs when %s", async (_name, arrange) => {
+      arrange();
+      renderMap();
+      expect(await screen.findByText("18 of 20")).toBeInTheDocument();
+      await vi.waitFor(() => expect(getSnapshot).toHaveBeenCalled());
+      expect(screen.queryByText(text.live_caption)).toBeNull();
+      expect(screen.getByText(enAgents.availability.online)).toBeInTheDocument();
+    });
   });
 
   it.each([

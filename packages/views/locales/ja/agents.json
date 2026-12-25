@@ -1153,7 +1153,11 @@
     "failed": "使用回数を読み込めませんでした。",
     "add_skill": "スキルを追加",
     "add_tool": "ツールを追加",
-    "no_tools": "割り当てられたツールがありません"
+    "no_tools": "割り当てられたツールがありません",
+    "calls_other": "{{count}} 回",
+    "calls_now_other": "{{count}} 回、現在",
+    "not_yet": "まだなし",
+    "live_caption": "線の太さはこの実行での呼び出し回数です。"
   },
   "run_timeline": {
     "link": "タイムラインを表示",

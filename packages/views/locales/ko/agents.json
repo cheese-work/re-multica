@@ -1153,7 +1153,11 @@
     "failed": "사용 횟수를 불러오지 못했습니다.",
     "add_skill": "스킬 추가",
     "add_tool": "도구 추가",
-    "no_tools": "할당된 도구가 없습니다"
+    "no_tools": "할당된 도구가 없습니다",
+    "calls_other": "{{count}}회 호출",
+    "calls_now_other": "{{count}}회 호출, 지금",
+    "not_yet": "아직 없음",
+    "live_caption": "선 굵기는 이 실행의 호출 횟수입니다."
   },
   "run_timeline": {
     "link": "타임라인 보기",

@@ -1153,7 +1153,11 @@
     "failed": "無法載入使用次數。",
     "add_skill": "新增 skill",
     "add_tool": "新增工具",
-    "no_tools": "尚未分配工具"
+    "no_tools": "尚未分配工具",
+    "calls_other": "{{count}} 次呼叫",
+    "calls_now_other": "{{count}} 次呼叫，現在",
+    "not_yet": "尚未使用",
+    "live_caption": "線條粗細：本次執行中的呼叫次數。"
   },
   "run_timeline": {
     "link": "檢視時間軸",

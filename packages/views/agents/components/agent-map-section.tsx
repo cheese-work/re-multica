@@ -1,10 +1,12 @@
 "use client";
 
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { type AgentAvailability, providerSupportsMcpConfig } from "@multica/core/agents";
+import { type AgentAvailability, agentTaskSnapshotOptions, providerSupportsMcpConfig } from "@multica/core/agents";
 import { agentToolUseOptions } from "@multica/core/agents/tool-use";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { issueDetailOptions, issueTasksOptions } from "@multica/core/issues/queries";
+import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
 import type { Agent } from "@multica/core/types";
 import { agentMcpServersOptions } from "@multica/core/workspace/queries";
 import { Button } from "@multica/ui/components/ui/button";
@@ -12,10 +14,14 @@ import { type IconComponent, Lock, Plug, Plus } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { ObjectSection } from "../../layout/object-page";
+import { AppLink } from "../../navigation";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import { availabilityConfig } from "../presence";
+import { runChain, runTimelineSearch, slugOf, type TimelineRow } from "../run-timeline";
+import { useRunLog } from "../use-run-log";
 import { AgentSkillsSection } from "./agent-skills-section";
 import { SkillAddDialog } from "./skill-add-dialog";
+import { formatDurationMs } from "./tabs/activity-tab";
 
 /** Rows per side. The rest is one click away, behind `onManage…`. */
 const MAX_ROWS = 8;
@@ -23,8 +29,38 @@ const MAX_ROWS = 8;
 const ROW_HEIGHT = 32;
 const LINE_WIDTH = 48;
 
-/** `runs` is null while the use is unknown. */
-type Item = { key: string; name: string; paused: boolean; restricted?: boolean; runs: number | null };
+/** `uses` is null while the use is unknown. It counts runs, or the calls of a live run. */
+type Item = { key: string; name: string; paused: boolean; restricted?: boolean; uses: number | null; now?: boolean };
+
+/** Swaps the counts for those of a live run, and adds what else it used. */
+function liveItems(items: Item[], rows: TimelineRow[], hidden: boolean): Item[] {
+  const left = new Map(rows.map((row) => [row.key, row]));
+  const listed = items.map((item) => {
+    const row = left.get(slugOf(item.name));
+    left.delete(slugOf(item.name));
+    const uses = row?.bars.length || (hidden ? null : 0);
+    return { ...item, paused: item.paused && !uses, uses, now: row?.now };
+  });
+  return [
+    ...listed,
+    ...[...left.values()].map(({ key, name, bars, now }) => ({ key: `name:${key}`, name, paused: false, uses: bars.length, now })),
+  ];
+}
+
+/** The agent's newest running issue run, with the runs it took over from. */
+function useLiveRun(agent: Agent, assigned: { skills: string[]; servers: string[] }) {
+  const wsId = useWorkspaceId();
+  const { data: tasks } = useQuery(agentTaskSnapshotOptions(wsId));
+  const run = (tasks ?? [])
+    .filter((task) => task.agent_id === agent.id && task.status === "running" && !!task.issue_id && !!task.started_at)
+    .sort((a, b) => Date.parse(b.started_at!) - Date.parse(a.started_at!))[0];
+  const { data: issueRuns } = useQuery(issueTasksOptions(run?.issue_id ?? ""));
+  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, run?.issue_id ?? ""), enabled: !!run });
+  const chain = useMemo(() => (run ? runChain(issueRuns ?? [], run.id) : []), [issueRuns, run]);
+  const log = useRunLog(chain, assigned);
+  // Without its log the map keeps the counts of the finished runs.
+  return run && log.live && log.loaded ? { ...log, run, issue } : null;
+}
 
 /** The map is for people who can change what it shows. */
 export const hasAgentMap = (agent: Agent, canEdit: boolean) => canEdit && !agent.archived_at;
@@ -50,40 +86,70 @@ export function AgentMapSection({
   onManageTools: () => void;
 }) {
   const { t } = useT("agents");
+  const paths = useWorkspacePaths();
   const { data: use, isError, isPending } = useQuery(agentToolUseOptions(useWorkspaceId(), agent.id));
   const { data: assigned = [] } = useQuery(agentMcpServersOptions(agent.id));
   const [adding, setAdding] = useState(false);
 
   // The assignments come from their own lists, so a failed count hides no row.
-  const total = use?.runs ?? 0;
+  const finished = use?.runs ?? 0;
   const runsOf = (list: { id: string; runs: number }[] | undefined, id: string) =>
-    total > 0 ? (list?.find((item) => item.id === id)?.runs ?? null) : null;
-  const skills = agent.skills.map(({ id, name, enabled, restricted }): Item =>
-    ({ key: id, name, restricted, paused: enabled === false, runs: runsOf(use?.skills, id) }));
-  const tools = [
+    finished > 0 ? (list?.find((item) => item.id === id)?.runs ?? null) : null;
+  const assignedSkills = agent.skills.map(({ id, name, enabled, restricted }): Item =>
+    ({ key: id, name, restricted, paused: enabled === false, uses: runsOf(use?.skills, id) }));
+  const assignedTools = [
     ...assigned.map(({ id, name, enabled }): Item =>
-      ({ key: id, name, paused: enabled === false, runs: runsOf(use?.servers, id) })),
+      ({ key: id, name, paused: enabled === false, uses: runsOf(use?.servers, id) })),
     ...(use?.servers ?? [])
       .filter((server) => !server.id && !assigned.some(({ name }) => name === server.name))
-      .map(({ name, runs }): Item => ({ key: `name:${name}`, name, paused: false, runs })),
+      .map(({ name, runs }): Item => ({ key: `name:${name}`, name, paused: false, uses: runs })),
   ];
+  const activeNames = (items: Item[]) => items.filter(({ paused }) => !paused).map(({ name }) => name);
+  const live = useLiveRun(agent, { skills: activeNames(assignedSkills), servers: activeNames(assignedTools) });
+  const skills = live ? liveItems(assignedSkills, live.rows.skills, live.rows.hidden) : assignedSkills;
+  const tools = live ? liveItems(assignedTools, live.rows.servers, live.rows.hidden) : assignedTools;
+  // The widest line: every finished run, or the most calls in the live one.
+  const total = live ? Math.max(1, ...[...skills, ...tools].map(({ uses }) => uses ?? 0)) : finished;
 
-  const note = isPending
+  const note = live
+    ? t(($) => $.agent_map.live_caption)
+    : isPending
     ? null
     : isError || !use
       ? t(($) => $.agent_map.failed)
-      : total === 0
+      : finished === 0
         ? t(($) => $.agent_map.no_runs)
-        : t(($) => $.agent_map.caption, { total });
+        : t(($) => $.agent_map.caption, { total: finished });
 
   return (
     <ObjectSection title={t(($) => $.agent_map.title)}>
+      {live && (
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 pb-2">
+          <div className="min-w-0">
+            {live.issue && <p className="text-body font-medium">{live.issue.title}</p>}
+            <p className="text-body text-muted-foreground">
+              {t(($) => $.run_timeline.so_far, { duration: formatDurationMs(live.durationMs) })}
+              {live.rows.current && ` ${t(($) => $.run_timeline.using, { name: live.rows.current })}`}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1 max-sm:-ml-2">
+            <Button size="sm" variant="ghost" render={<AppLink href={paths.agentDetail(agent.id) + runTimelineSearch(live.run)} />} nativeButton={false}>
+              {t(($) => $.run_timeline.link)}
+            </Button>
+            {live.issue && (
+              <Button size="sm" variant="outline" render={<AppLink href={paths.issueDetail(issueRouteRef(live.issue))} />} nativeButton={false}>
+                {t(($) => $.run_timeline.open_issue, { issue: live.issue.identifier })}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <div className="@container">
         <div className="grid gap-y-2 @2xl:grid-cols-[minmax(0,1fr)_3rem_11rem_3rem_minmax(0,1fr)] @2xl:items-center">
-          <div className="mb-2 min-w-0 rounded-lg border border-foreground bg-card px-3 py-2 @2xl:col-start-3 @2xl:row-start-2 @2xl:mb-0">
+          <div className={cn("mb-2 min-w-0 rounded-lg border bg-card px-3 py-2 @2xl:col-start-3 @2xl:row-start-2 @2xl:mb-0", live ? "border-brand" : "border-foreground")}>
             <p className="flex min-w-0 items-center gap-2 text-body font-medium">
               <span className={cn("size-2 shrink-0 rounded-full", availabilityConfig[availability].dotClass)} aria-hidden="true" />
-              {t(($) => $.availability[availability])}
+              {live ? t(($) => $.workload.working) : t(($) => $.availability[availability])}
             </p>
             <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption">
               <Setting label={t(($) => $.inspector.prop_model)} value={agent.model || t(($) => $.pickers.model_default)} />
@@ -96,6 +162,7 @@ export function AgentMapSection({
             icon={SkillIcon}
             items={skills}
             total={total}
+            live={!!live}
             empty={t(($) => $.tab_body.skills.empty_title)}
             add={t(($) => $.agent_map.add_skill)}
             onAdd={() => setAdding(true)}
@@ -107,6 +174,7 @@ export function AgentMapSection({
             icon={Plug}
             items={tools}
             total={total}
+            live={!!live}
             empty={t(($) => $.agent_map.no_tools)}
             add={t(($) => $.agent_map.add_tool)}
             onAdd={providerSupportsMcpConfig(provider) ? onManageTools : undefined}
@@ -114,7 +182,12 @@ export function AgentMapSection({
           />
         </div>
       </div>
-      {note && <p className="text-caption text-muted-foreground">{note}</p>}
+      {note && (
+        <div className="@container">
+          {/* The live note explains the lines, which a narrow map leaves out. */}
+          <p className={cn("text-caption text-muted-foreground", live && "max-@2xl:hidden")}>{note}</p>
+        </div>
+      )}
       <SkillAddDialog agent={agent} open={adding} onOpenChange={setAdding} />
     </ObjectSection>
   );
@@ -135,6 +208,7 @@ function Side({
   icon: Icon,
   items,
   total,
+  live,
   empty,
   add,
   onAdd,
@@ -145,6 +219,8 @@ function Side({
   icon: IconComponent;
   items: Item[];
   total: number;
+  /** The counts are the calls of a run in progress. */
+  live: boolean;
   empty: string;
   add: string;
   /** Left out when the agent's runtime cannot take more. */
@@ -153,7 +229,16 @@ function Side({
 }) {
   const { t } = useT("agents");
   // The most used first, so the rows that do not fit are the least used ones.
-  const rows = [...items].sort((a, b) => (b.runs ?? 0) - (a.runs ?? 0)).slice(0, MAX_ROWS);
+  // Live counts keep changing, so there a row moves up once, on its first call.
+  const rank = ({ uses }: Item) => (live ? Math.min(uses ?? 0, 1) : (uses ?? 0));
+  const rows = [...items].sort((a, b) => rank(b) - rank(a)).slice(0, MAX_ROWS);
+  const countText = ({ paused, uses, now }: Item) => {
+    if (paused) return t(($) => $.agent_map.paused);
+    if (uses === null) return null;
+    if (!live) return uses === 0 ? t(($) => $.agent_map.not_seen) : t(($) => $.agent_map.used, { runs: uses, total });
+    if (uses === 0) return t(($) => $.agent_map.not_yet);
+    return now ? t(($) => $.agent_map.calls_now, { count: uses }) : t(($) => $.agent_map.calls, { count: uses });
+  };
   const column = side === "left" ? "@2xl:col-start-1" : "@2xl:col-start-5";
   return (
     <>
@@ -163,19 +248,15 @@ function Side({
       ) : (
         <ul aria-label={title} className={cn("min-w-0 @2xl:row-start-2", column)}>
           {rows.map((item) => (
-            <li key={item.key} className={cn("flex h-8 items-center gap-2 text-body", (item.paused || item.runs === 0) && "text-muted-foreground")}>
+            <li key={item.key} className={cn("flex h-8 items-center gap-2 text-body", (item.paused || item.uses === 0) && "text-muted-foreground")}>
               {item.restricted ? (
                 <Lock className="size-4 shrink-0 text-muted-foreground" aria-label={t(($) => $.tab_body.skills.restricted_hint)} />
               ) : (
                 <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               )}
               <span className="min-w-0 flex-1 truncate" title={item.name}>{item.name}</span>
-              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-                {item.paused
-                  ? t(($) => $.agent_map.paused)
-                  : item.runs === 0
-                    ? t(($) => $.agent_map.not_seen)
-                    : item.runs !== null && t(($) => $.agent_map.used, { runs: item.runs, total })}
+              <span className={cn("shrink-0 text-caption tabular-nums", item.now ? "font-medium text-brand" : "text-muted-foreground")}>
+                {countText(item)}
               </span>
             </li>
           ))}
@@ -212,17 +293,17 @@ function Lines({ side, rows, total }: { side: "left" | "right"; rows: Item[]; to
       preserveAspectRatio="none"
       fill="none"
     >
-      {rows.map(({ key, paused, runs }, index) => {
+      {rows.map(({ key, paused, uses, now }, index) => {
         const y = (index + 0.5) * ROW_HEIGHT;
-        const used = !paused && !!runs;
+        const used = !paused && !!uses;
         return (
           <path
             key={key}
             d={`M0 ${y} C${LINE_WIDTH / 2} ${y} ${LINE_WIDTH / 2} ${height / 2} ${LINE_WIDTH} ${height / 2}`}
             vectorEffect="non-scaling-stroke"
-            strokeWidth={used ? 1.5 + (4 * runs) / total : 1}
-            strokeDasharray={used ? undefined : "3 3"}
-            className={used ? "stroke-brand/40" : "stroke-muted-foreground/40"}
+            strokeWidth={now ? 3 : used ? 1.5 + (4 * uses) / total : 1}
+            strokeDasharray={now ? "8 6" : used ? undefined : "3 3"}
+            className={now ? "stroke-brand" : used ? "stroke-brand/40" : "stroke-muted-foreground/40"}
           />
         );
       })}

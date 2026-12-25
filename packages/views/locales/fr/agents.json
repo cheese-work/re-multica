@@ -1194,7 +1194,13 @@
     "failed": "Impossible de charger la fréquence d'utilisation.",
     "add_skill": "Ajouter un skill",
     "add_tool": "Ajouter un outil",
-    "no_tools": "Aucun outil assigné"
+    "no_tools": "Aucun outil assigné",
+    "calls_one": "{{count}} appel",
+    "calls_other": "{{count}} appels",
+    "calls_now_one": "{{count}} appel, maintenant",
+    "calls_now_other": "{{count}} appels, maintenant",
+    "not_yet": "Pas encore",
+    "live_caption": "Épaisseur du trait : appels dans cette exécution."
   },
   "run_timeline": {
     "link": "Voir la chronologie",

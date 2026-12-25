@@ -46,6 +46,7 @@ import {
   ObjectSectionCard,
 } from "../../../layout/object-page";
 import { taskStatusConfig } from "../../config";
+import { runTimelineSearch } from "../../run-timeline";
 import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "./task-failure";
 import { Sparkline } from "../sparkline";
 import { useT, useTimeAgo } from "../../../i18n";
@@ -640,7 +641,7 @@ function TimelineIconLink({ task }: { task: AgentTask }) {
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<AppLink href={`${paths.agentDetail(task.agent_id)}?run=${task.id}&issue=${task.issue_id}`} />}
+        render={<AppLink href={paths.agentDetail(task.agent_id) + runTimelineSearch(task)} />}
         aria-label={t(($) => $.run_timeline.link)}
         className={`flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground ${TOUCH_ACTION_CLASS}`}
       >

@@ -1194,7 +1194,13 @@
     "failed": "No se pudo cargar con qué frecuencia se usan.",
     "add_skill": "Añadir skill",
     "add_tool": "Añadir herramienta",
-    "no_tools": "Sin herramientas asignadas"
+    "no_tools": "Sin herramientas asignadas",
+    "calls_one": "{{count}} llamada",
+    "calls_other": "{{count}} llamadas",
+    "calls_now_one": "{{count}} llamada, ahora",
+    "calls_now_other": "{{count}} llamadas, ahora",
+    "not_yet": "Aún no",
+    "live_caption": "Grosor de la línea: llamadas en esta ejecución."
   },
   "run_timeline": {
     "link": "Ver cronología",

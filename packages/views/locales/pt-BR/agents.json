@@ -1194,7 +1194,13 @@
     "failed": "Não foi possível carregar a frequência de uso.",
     "add_skill": "Adicionar skill",
     "add_tool": "Adicionar ferramenta",
-    "no_tools": "Nenhuma ferramenta atribuída"
+    "no_tools": "Nenhuma ferramenta atribuída",
+    "calls_one": "{{count}} chamada",
+    "calls_other": "{{count}} chamadas",
+    "calls_now_one": "{{count}} chamada, agora",
+    "calls_now_other": "{{count}} chamadas, agora",
+    "not_yet": "Ainda não",
+    "live_caption": "Espessura da linha: chamadas nesta execução."
   },
   "run_timeline": {
     "link": "Ver linha do tempo",

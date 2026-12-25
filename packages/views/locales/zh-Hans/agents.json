@@ -1153,7 +1153,11 @@
     "failed": "无法加载使用次数。",
     "add_skill": "添加 skill",
     "add_tool": "添加工具",
-    "no_tools": "尚未分配工具"
+    "no_tools": "尚未分配工具",
+    "calls_other": "{{count}} 次调用",
+    "calls_now_other": "{{count}} 次调用，现在",
+    "not_yet": "尚未使用",
+    "live_caption": "线条粗细：本次运行中的调用次数。"
   },
   "run_timeline": {
     "link": "查看时间线",

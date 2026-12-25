@@ -1194,7 +1194,13 @@
     "failed": "Could not load how often these are used.",
     "add_skill": "Add skill",
     "add_tool": "Add tool",
-    "no_tools": "No tools assigned"
+    "no_tools": "No tools assigned",
+    "calls_one": "{{count}} call",
+    "calls_other": "{{count}} calls",
+    "calls_now_one": "{{count}} call, now",
+    "calls_now_other": "{{count}} calls, now",
+    "not_yet": "Not yet",
+    "live_caption": "Line width: calls in this run."
   },
   "run_timeline": {
     "link": "View timeline",

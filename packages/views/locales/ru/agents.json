@@ -1276,7 +1276,17 @@
     "failed": "Не удалось загрузить частоту использования.",
     "add_skill": "Добавить навык",
     "add_tool": "Добавить инструмент",
-    "no_tools": "Инструменты не назначены"
+    "no_tools": "Инструменты не назначены",
+    "calls_one": "{{count}} вызов",
+    "calls_few": "{{count}} вызова",
+    "calls_many": "{{count}} вызовов",
+    "calls_other": "{{count}} вызова",
+    "calls_now_one": "{{count}} вызов, сейчас",
+    "calls_now_few": "{{count}} вызова, сейчас",
+    "calls_now_many": "{{count}} вызовов, сейчас",
+    "calls_now_other": "{{count}} вызова, сейчас",
+    "not_yet": "Ещё нет",
+    "live_caption": "Толщина линии: вызовы в этом запуске."
   },
   "run_timeline": {
     "link": "Показать хронологию",
