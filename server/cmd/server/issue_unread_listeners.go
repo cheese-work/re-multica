@@ -112,7 +112,7 @@ func markIssueUnreadForCompletedRun(
 }
 
 func unreadRecipientScope(ctx context.Context, queries *db.Queries, workspaceID, issueID string, comment db.Comment) ([]pgtype.UUID, bool) {
-	mentions := parseMentions(comment.Content)
+	mentions := storedCommentMentions(ctx, queries, comment)
 	if hasAllMention(mentions) {
 		return nil, false
 	}

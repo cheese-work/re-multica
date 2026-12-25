@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,55 +22,120 @@ import (
 // stops the run. A shim or hook refusal returns well within it.
 const pollingGrace = time.Minute
 
-// The ps patterns read ciguard.Code, so a sleep or a loop keyword counts only
-// where a command starts: not in an argument, a string or a written file.
 var (
-	psSleep  = regexp.MustCompile(`(?im)(?:^|[;&|(){}])[ \t]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
+	// A sleep counts only where a command starts, not as another's argument.
+	psSleep  = regexp.MustCompile(`(?i)(?:^|[\n;{(|&]|\$[\w:]+[ \t]*=|\bthen\b|\belse\b)[ \t\r]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
 	psThread = regexp.MustCompile(`(?i)\]::sleep\(\s*([^)]*)\)`)
-	psLoop   = regexp.MustCompile(`(?im)(?:^|[;&|(){}]|\s-command)[ \t]*(?:while|until|do|for|foreach)\b|\|\s*%\s*\{|\.foreach\s*[({]`)
-	// Only a POSIX shell closes a loop with done, and CheckCommand reads those.
-	shellDone = regexp.MustCompile(`(?m)(?:^|[;&])[ \t]*done\b`)
+	psLoop   = regexp.MustCompile(`(?i)\b(?:while|until|do|for|foreach(?:-object(?:\s+-\w+)?)?)\b|\|\s*%`)
 )
 
-// PollingCommand returns why a tool command polls, or "". It checks the command
-// and every script it hands to another shell.
-func PollingCommand(command string) string {
-	for _, script := range ciguard.Scripts(command) {
-		if reason := ciguard.CheckCommand(script); reason != "" {
-			return reason
-		}
-		if reason := powerShellPoll(script); reason != "" {
-			return reason
-		}
+// shellLauncher is how codex reports a command: `/bin/bash -lc '<script>'`.
+var shellLauncher = regexp.MustCompile(`^(?:\S*/)?(?:ba|z|da|k)?sh[ \t]+-l?c[ \t]+(['"])`)
+
+// launchedScript returns the script of a command that is nothing but a shell
+// launcher with one quoted argument, or command itself. Inside those quotes
+// Code cannot see the script's heredocs and comments.
+func launchedScript(command string) string {
+	trimmed := strings.TrimSpace(command)
+	m := shellLauncher.FindStringSubmatch(trimmed)
+	if m == nil {
+		return command
 	}
-	return ""
+	script, closed := strings.CutSuffix(trimmed[len(m[0]):], m[1])
+	if !closed || strings.Contains(script, m[1]) {
+		return command
+	}
+	return script
 }
 
-// powerShellPoll matches one script as PowerShell. Inside a loop any sleep
-// polls; outside one, a sleep of SleepLimitSeconds or more.
-func powerShellPoll(script string) string {
-	code := ciguard.Code(script)
-	if shellDone.MatchString(code) {
-		return ""
+// PollingCommand returns why a tool command polls, or "". Inside a PowerShell
+// loop's block any sleep polls; outside one, a sleep of SleepLimitSeconds or
+// more. Heredoc bodies and comments are not read. The Claude Code hook refuses
+// what it matches, so such a Bash call fails alone and the run goes on.
+func PollingCommand(command string) string {
+	if reason := ciguard.CheckCommand(command); reason != "" {
+		return reason
 	}
-	sleeps := psSleep.FindAllStringSubmatch(code, -1)
-	for _, m := range psThread.FindAllStringSubmatch(code, -1) {
-		sleeps = append(sleeps, []string{m[0], "-Milliseconds " + m[1]})
-	}
-	long := false
-	for _, m := range sleeps {
-		if seconds, ok := psSleepSeconds(m[1]); ok && seconds >= ciguard.SleepLimitSeconds {
-			long = true
+	code := ciguard.Code(launchedScript(command))
+	loops := psLoopBlocks(code)
+	what := ""
+	check := func(at int, args string) {
+		if slices.ContainsFunc(loops, func(b [2]int) bool { return b[0] < at && at < b[1] }) {
+			what = "a PowerShell loop that sleeps between checks"
+		} else if seconds, ok := psSleepSeconds(args); what == "" && ok && seconds >= ciguard.SleepLimitSeconds {
+			what = "a long Start-Sleep"
 		}
 	}
-	what := "a long Start-Sleep"
-	switch {
-	case len(sleeps) > 0 && psLoop.MatchString(code):
-		what = "a PowerShell loop that sleeps between checks"
-	case !long:
+	for _, m := range psSleep.FindAllStringSubmatchIndex(code, -1) {
+		check(m[2], code[m[2]:m[3]])
+	}
+	for _, m := range psThread.FindAllStringSubmatchIndex(code, -1) {
+		check(m[2], "-Milliseconds "+code[m[2]:m[3]])
+	}
+	if ciguard.ShellLoopSleeps(code) {
+		what = "a shell loop that sleeps between checks"
+	}
+	if what == "" {
 		return ""
 	}
 	return fmt.Sprintf("Multica task runs must not poll or wait inside a tool call (%s). Take one snapshot instead, then %s.", what, ciguard.WaitInstead)
+}
+
+// psLoopBlocks returns the span of each loop's { } block in code. A keyword
+// that no block follows, such as the word "for" in a message, opens no loop.
+func psLoopBlocks(code string) (blocks [][2]int) {
+	for _, m := range psLoop.FindAllStringIndex(code, -1) {
+		start := blockStart(code, m[1])
+		if start < 0 {
+			continue
+		}
+		end, depth, quote := start, 0, byte(0)
+	block:
+		for ; end < len(code); end++ {
+			switch c := code[end]; {
+			case quote != 0:
+				if c == quote {
+					quote = 0
+				}
+			case c == '\'' || c == '"':
+				quote = c
+			case c == '{':
+				depth++
+			case c == '}':
+				if depth--; depth == 0 {
+					break block
+				}
+			}
+		}
+		blocks = append(blocks, [2]int{start, end})
+	}
+	return blocks
+}
+
+// blockStart finds the { opening a loop's block at or after from, past a
+// parenthesized condition, or returns -1.
+func blockStart(code string, from int) int {
+	if rest := strings.TrimLeft(code[from:], " \t\r\n("); strings.HasPrefix(rest, "{") {
+		return len(code) - len(rest) // .ForEach({ ... })
+	}
+	depth := 0
+	for i := from; i < len(code); i++ {
+		switch code[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case '{':
+			if depth == 0 {
+				return i
+			}
+		case ';', '}':
+			if depth == 0 {
+				return -1
+			}
+		}
+	}
+	return -1
 }
 
 // psSleepSeconds reads Start-Sleep's arguments, -Seconds:N and parameter

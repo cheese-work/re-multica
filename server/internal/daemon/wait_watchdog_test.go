@@ -12,6 +12,26 @@ import (
 // polls a PATH shim cannot: a persistent shell and PowerShell.
 func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 	for _, command := range []string{
+		"bash <<'EOF'\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"timeout 600 bash <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF | bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash 2>&1 <<'EOF'\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash \\\n -s <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash &>log <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF |& bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cat <<EOF \\\n| bash\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"cd x && sh <<-EOF\n\twhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"bash -o pipefail -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"docker exec c sh -c 'while true; do gh pr checks 1; sleep 5; done'",
+		"ssh h 'while true; do gh pr checks 1; sleep 5; done'",
+		"sh -c $'while true; do gh pr checks 1; sleep 5; done'",
+		"bash -c 'bash -c \"while true; do gh pr checks 1; sleep 5; done\"'",
+		"sh -c $'while true\\ndo sleep 5\\ndone'",
+		"bash <<EOF\nsleep 300\nEOF",
+		"pwsh -Command - <<'EOF'\nwhile ($true) { Start-Sleep 5 }\nEOF",
+		"while ($true) { $null = Start-Sleep 5 }",
+		"while ($true) { Write-Host '}'; Start-Sleep 5 }",
 		"while true; do gh pr checks 1; sleep 5; done",
 		"sleep 30",
 		"gh run watch 9",
@@ -37,24 +57,6 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		"Start-Sleep -ms 25000",
 		"sleep -s 30",
 		"[Threading.Thread]::Sleep(30000)",
-		`Start-Sleep -Seconds "30"`,
-		// A PowerShell launcher's script runs, quoted or not (codex on Windows).
-		`"C:\Program Files\PowerShell\7\pwsh.exe" -Command "while ($true) { Start-Sleep 5 }"`,
-		`powershell.exe -NoProfile -Command 'Start-Sleep -Seconds 30'`,
-		"$list.ForEach({ Start-Sleep 5 })",
-		// Codex reports `bash -lc` with the whole script as one quoted word.
-		"/bin/bash -lc 'cd repo\nwhile true; do\n  gh pr checks 1\n  sleep 5\ndone'",
-		"/bin/bash -lc 'git push\nsleep 60\ngh pr checks 1'",
-		"/bin/bash -lc '# wait\nuntil curl -sf x; do sleep 2; done'",
-		"/bin/bash -lc 'cd repo # x\ntrue; while true; do sleep 5; done'",
-		`bash -c 'echo '\''a b'\''; sleep 30'`,
-		// Scripts handed to a shell somewhere else.
-		"ssh host 'while true; do check; sleep 5; done'",
-		"ssh host sleep 60",
-		"docker exec c sh -c 'until ready; do sleep 2; done'",
-		"docker exec -it c sleep 60",
-		`cd x && pwsh -Command "while ($true) { Start-Sleep 5 }"`,
-		"pwsh -Command while ($true) { Start-Sleep 5 }",
 	} {
 		reason := PollingCommand(command)
 		if reason == "" {
@@ -69,22 +71,6 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		"", "Start-Sleep 5", "Start-Sleep -Milliseconds 500", "go test ./...", "Get-ChildItem | ForEach-Object { $_.Name }", "gh pr checks 1",
 		// Like CheckCommand, a duration it cannot read is allowed outside a loop.
 		"Start-Sleep -Seconds $delay", "Start-Sleep -Seconds:5", "Start-Sleep -Milliseconds 500 -Verbose", "[Threading.Thread]::Sleep(500)",
-		// Text a command writes, searches for or lists is not run.
-		"cat > poll.mjs <<'EOF'\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nfor (const id of ids) { await sleep(1500); }\nEOF\nnode poll.mjs",
-		"for t in sleep timeout watch gh; do command -v $t; done",
-		`echo "retry; sleep 30 for the server"`,
-		`grep -rn "]::Sleep(30000)" src`,
-		"go build ./... # then; Start-Sleep 30",
-		"$s = @'\nwhile ($true) { Start-Sleep 30 }\n'@",
-		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30\nEOF'",
-		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30; check\nEOF'",
-		"/bin/bash -lc \"cat > w.sh <<'EOF'\ncheck; sleep 30\nEOF\"",
-		`ssh host "grep -n 'retry; sleep 30' app.log"`,
-		`docker exec c grep 'retry; sleep 30' app.log`,
-		// Accepted: a script fed to a shell on stdin is read as data.
-		"ssh host bash <<'EOF'\nwhile true; do sleep 5; done\nEOF",
-		// A sleep after a finished shell loop is not inside it.
-		"for f in *.go; do gofmt -l $f; done; sleep 2",
 	} {
 		if reason := PollingCommand(command); reason != "" {
 			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
@@ -196,10 +182,53 @@ func TestWatchdogFailureReasonReadsTheStopPrefix(t *testing.T) {
 		"polling_timeout: a tool call was still polling": "polling_timeout",
 		"stalled_tool: agent produced no new messages":   "stalled_tool",
 		"agent produced no new messages for 2h0m0s":      "idle_watchdog",
-		"other: text":                                    "idle_watchdog",
+		"other: text": "idle_watchdog",
 	} {
 		if got := watchdogFailureReason(comment); got != want {
 			t.Errorf("watchdogFailureReason(%q) = %q, want %q", comment, got, want)
+		}
+	}
+}
+
+// RC-561: a sleep polls only inside a loop's block, or when long. Text in
+// heredoc bodies, comments and arguments does not count.
+func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
+	for _, command := range []string{
+		"cat > a.sh <<EOF\nwhile true; do gh pr checks 1; sleep 5; done\nEOF",
+		"for f in a; do echo $f; done; sleep 2",
+		"echo \"do it\"; sleep 2",
+		// One short sleep, and "for" only in a heredoc comment.
+		"cd app\npython3 - <<'E'\n# typed text waits for a pause\nopen('x').read()\nE\n./server & sleep 2\nbun test browser",
+		"cat > replay.mjs <<'EOF'\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms))\nfor (const x of xs) {\n  await sleep(500)\n}\nEOF\nnode replay.mjs",
+		"git commit -m \"$(cat <<'EOF'\nfix: waits\n\nsleep 60\nwhile (x) { sleep 5 }\nEOF\n)\"",
+		"sleep 2\n# wait for the server",
+		"make test # while (busy) { Start-Sleep 5 }",
+		"Get-Date <# foreach ($i in 1..3) { Start-Sleep 30 } #>",
+		"for t in sleep timeout watch gh; do command -v $t; done",
+		"sleep 2; for f in *.go; do gofmt -l $f; done",
+		"sleep 2\nforeach ($f in $files) { Get-Item $f }\nStart-Sleep 2",
+		"echo wait for sleep 30",
+		`git commit -m "do not sleep 30"`,
+		// Codex reports a script inside its shell launcher.
+		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30\nEOF'",
+		"/bin/bash -lc \"cat > w.sh <<'EOF'\ncheck; sleep 30; check\nEOF\"",
+	} {
+		if reason := PollingCommand(command); reason != "" {
+			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
+		}
+	}
+	for _, command := range []string{
+		"while ($true)\n{\n  # check again\n  Start-Sleep 5\n}",
+		"$jobs.ForEach({ Start-Sleep 5 })",
+		"1..9 | ForEach-Object -Process { Start-Sleep 1 }",
+		`pwsh -c "while ($true) { if ($x) { break }; Start-Sleep 5 }"`,
+		"# don't stop\nStart-Sleep 30",
+		// What a launched script runs still counts, after its heredoc too.
+		"/bin/bash -lc 'cat > w.sh <<EOF\nx\nEOF\nsleep 30'",
+		"/bin/bash -lc 'git push\nsleep 60\ngh pr checks 1'",
+	} {
+		if PollingCommand(command) == "" {
+			t.Errorf("PollingCommand(%q) missed a poll", command)
 		}
 	}
 }

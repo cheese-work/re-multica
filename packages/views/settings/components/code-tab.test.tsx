@@ -37,6 +37,7 @@ const installationsRef = vi.hoisted(() => ({
     }[],
     configured: true,
     can_manage: true as boolean,
+    ...({} as { bot_login?: string }),
   },
 }));
 
@@ -413,6 +414,18 @@ describe("CodeTab — pull requests", () => {
     expect(
       screen.getByText(/applies only to non-managed repositories/i),
     ).toBeInTheDocument();
+  });
+
+  it("names the server's own bot, and no bot when the server reports none", () => {
+    const { unmount } = render(<CodeTab />, { wrapper: Wrapper });
+    expect(screen.getByRole("radio", { name: /use the GitHub App bot for code/ })).toBeInTheDocument();
+    expect(screen.queryByText(/\[bot\]/)).toBeNull();
+    unmount();
+
+    installationsRef.current = { ...installationsRef.current, bot_login: "acme-dev[bot]" };
+    render(<CodeTab />, { wrapper: Wrapper });
+    expect(screen.getByText("Managed Bot identity (acme-dev[bot])")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /use acme-dev\[bot\] for code/ })).toBeInTheDocument();
   });
 
   it("disables Agent Git identity mode radios for non-admin members", () => {

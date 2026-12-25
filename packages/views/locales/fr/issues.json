@@ -1006,6 +1006,12 @@
     "sending": "Envoi...",
     "retry_send": "Réessayer",
     "discard_failed": "Supprimer",
+    "origin": {
+      "session": "Dans l’app",
+      "session_hint": "Écrit dans l’application web, de bureau ou mobile avec une session ouverte",
+      "token": "Par jeton",
+      "token_hint": "Écrit avec un jeton d’accès personnel (CLI ou API)"
+    },
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",

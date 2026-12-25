@@ -58,6 +58,9 @@ func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
 		{bashHookInput("gh pr checks 66 --watch"), true},
 		{bashHookInput("gh -R cheese-work/re-multica pr checks 66 --watch"), true},
 		{bashHookInput("sleep 30; echo BGDONE"), true},
+		// Whatever the watchdog would stop is refused here as one call.
+		{bashHookInput("bash -o pipefail -c 'until ready; do sleep 2; done'"), true},
+		{bashHookInput(`pwsh -Command 'while ($true) { Start-Sleep 5 }'`), true},
 		{bashHookInput("gh pr checks 66"), false},
 		{bashHookInput("sleep 5"), false},
 		{bashHookInput(`pwsh -Command "while ($true) { Start-Sleep 5 }"`), true},

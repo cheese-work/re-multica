@@ -52,7 +52,7 @@ merging or deployment.
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
 | S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
-| S6 | Highlight mentions of the current user and `@all` | planned | public | — |
+| S6 | Highlight mentions of the current user and `@all` | delivered | public | #181 |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
@@ -124,9 +124,9 @@ merging or deployment.
 ### S6 · Highlight mentions of the current user and `@all`
 
 - **Gap:** Every member mention renders with the same `mention` style, so a reader cannot pick out their own mentions.
-- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member, on web and on mobile. All three chips look the same on both.
-- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions, on web and on mobile.
-- **Rollback:** Revert. The change touches styles and tokens only. It needs an approved design before implementation.
+- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member on web. All three chips look the same.
+- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions on web.
+- **Rollback:** Revert. The change touches web rendering, styles, tokens and docs only; no stored data changes.
 
 ### S7 · Mirror linked PR reviews and comments as the linked member
 
@@ -294,7 +294,7 @@ merging or deployment.
 
 - **Gap:** Upstream has no workspace switch that stops agent runs, and nothing refuses a run whose input did not change. An agent can be woken again for a pull request head it already answered, an issue can draw runs without limit, and an agent can hold any number of started issues.
 - **Reproduce:** Set `settings.dispatch` to `{"paused": true}` on a workspace and assign an issue to an agent. A run is queued. `go test ./internal/service -run 'TestAdmit|TestRunAdmission'` fails without the patch.
-- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. People pause and resume from the app (a banner in the web and desktop shell, and Settings > Workspace) and with `multica workspace pause` / `resume`; these write only the three pause keys over the existing workspace update. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
+- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. The `child_done` and `blockers_done` platform signals fire once, so a pause or a full WIP cap keeps them too, until they may run or stop being true. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. People pause and resume from the app (a banner in the web and desktop shell, and Settings > Workspace) and with `multica workspace pause` / `resume`; these write only the three pause keys over the existing workspace update. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
 - **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
 - **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
 

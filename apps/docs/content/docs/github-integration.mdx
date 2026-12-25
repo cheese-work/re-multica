@@ -51,7 +51,7 @@ The **Pull requests & issues** section of **Settings → Code** has these settin
 | Switch | Effect |
 |---|---|
 | PR sidebar | Shows linked pull requests in issue detail. |
-| Agent Git identity | Choose **Managed Bot identity (`multica[bot]`)** (default for new workspaces: agents author commits, push and open PRs via the GitHub App across local and cloud runtimes, and attribute the triggerer via `Co-authored-by`) or **Runtime host Git identity** (compatibility default for existing workspaces). |
+| Agent Git identity | Choose **Managed Bot identity** (the bot of the server's GitHub App, `multica[bot]` on Multica Cloud; default for new workspaces: agents author commits, push and open PRs via the GitHub App across local and cloud runtimes, and attribute the triggerer via `Co-authored-by`) or **Runtime host Git identity** (compatibility default for existing workspaces). |
 | Co-authored-by | Appends `Co-authored-by: multica-agent <github@multica.ai>` to commits in non-managed repositories (host compatibility mode, unconnected repos, or self-hosted Git). Connected GitHub repos in Managed Bot mode attribute the human triggerer from **Settings → Profile** independently (omitted when the run has no human originator or their Git identity is missing). |
 | Auto-link PRs | Links a PR to the issue whose identifier is in its branch name or title, or follows a closing keyword in its body. |
 | After PRs merge, move the issue to | What merging every PR linked to an issue does: move it to a status (`Done` by default) or leave it alone. See [When merged PRs move an issue](#when-merged-prs-move-an-issue). |
@@ -139,6 +139,8 @@ pipeline = [".github/"]
 A PR is deployed when its merge commit is in its repository's latest successful `live` deployment ([how Multica learns of deployments](/issue-wakeups)); until then the issue waits. If someone changes the status or turns the automation off while it waits, that choice stands.
 
 A pattern ending in `/` covers everything below that directory, a pattern without `/` matches file names in any directory, and `*` does not cross `/`. The file is read from the default branch through the GitHub App, which needs **Contents** read access. An unlisted file and any change under `.multica/` count as other files. A missing or invalid file keeps the normal behavior: the chosen status, with no wait.
+
+**Issues left behind.** A workspace owner or admin can call `POST /api/workspaces/{id}/delivery/reconcile` (as a person, not from an agent run) for issues still in the chosen status with every linked PR merged and nothing waiting: merged before the gate was on, a refused move, or a run that failed or never started. On its own the call only reports. With `?dry_run=false`, an all-`none` issue moves to `Done`, and a `pipeline` or `live` one waits for the deployment again, so no run starts before it. Unclassified issues and refused moves are reported and left alone. Each call covers 50 issues; pass `next_after` back as `?after=`.
 
 ## Multiple workspaces
 

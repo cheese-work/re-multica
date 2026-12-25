@@ -42,7 +42,7 @@ After the issue prefix changes, every issue immediately switches to the new numb
 
 `owner` and `admin` can pause agent runs in **Settings → Workspace**, with an optional reason and an end: until resumed, 1 hour, 4 hours, or tomorrow 09:00 (their local time). Everyone in the workspace (except guests) sees a banner while the pause is active.
 
-A pause refuses new automatic runs, including the run that assigning an issue would start. Runs already running or queued are not stopped. A person's own `@mention` or “wake now” still works. One-time wakeups are kept and retried; other refused runs are skipped and not run later.
+A pause refuses new automatic runs, including the run that assigning an issue would start. Runs already running or queued are not stopped. A person's own `@mention` or “wake now” still works. One-time wakeups, and the wakeup for finished sub-issues or blockers, are kept and retried; other refused runs are skipped and not run later.
 
 ```bash
 multica workspace pause --reason "fixing CI" --for 2h

@@ -51,7 +51,7 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 | 設定 | 作用 |
 |---|---|
 | PR 側欄 | 在任務詳情中顯示關聯的 pull request。 |
-| 智能體 Git 身分 | 選擇 **託管 Bot 身分（`multica[bot]`）**（新工作區預設：已連接儲存庫在本機與雲端統一由 GitHub App 推送與建立 PR，智能體擔任主作者並透過 `Co-authored-by` 標註觸發者）或 **沿用執行節點本機身分**（既有工作區預設相容模式）。 |
+| 智能體 Git 身分 | 選擇 **託管 Bot 身分**（即伺服器 GitHub App 的 Bot，Multica Cloud 上為 `multica[bot]`；新工作區預設：已連接儲存庫在本機與雲端統一由 GitHub App 推送與建立 PR，智能體擔任主作者並透過 `Co-authored-by` 標註觸發者）或 **沿用執行節點本機身分**（既有工作區預設相容模式）。 |
 | Co-authored-by | 在非託管儲存庫（本機相容模式、未連接 GitHub App 或自託管 Git）的提交中加入 `Co-authored-by: multica-agent <github@multica.ai>`。託管 Bot 模式下已連接 GitHub 儲存庫獨立使用成員在 **設定 → 個人資料** 設定的觸發者身分（沒有真人發起者或未設定 Git 身分時省略），不受此開關影響。 |
 | 自動關聯 PR | 分支名或標題含任務編號、或正文中關閉語句後寫了任務編號的 PR，會關聯到對應任務。 |
 | PR 合併後，任務狀態改為 | 任務關聯的 PR 全部合併後，把任務改成某個狀態（預設 `Done`），或者不改。見[PR 合併後怎樣改狀態](#pr-合併後怎樣改狀態)。 |
@@ -139,6 +139,8 @@ pipeline = [".github/"]
 當 PR 的合併提交包含在其儲存庫最新一次成功的 `live` 部署中時，即視為已部署（[Multica 如何得知部署](/issue-wakeups)）；在此之前任務保持等待。如果等待期間有人變更了狀態或關閉了自動化，以該選擇為準。
 
 以 `/` 結尾的模式涵蓋該目錄下的所有檔案；不含 `/` 的模式比對任意目錄中的檔名；`*` 不跨越 `/`。該檔案由 GitHub App 從預設分支讀取，需要 **Contents** 讀取權限。未列出的檔案和 `.multica/` 下的任何改動都算作其他檔案。檔案缺失或無效時維持正常行為：改為選定的狀態，不等待。
+
+**遺留的 issue。** 如果某個 issue 連結的 PR 已全部合併、仍停留在所選狀態且沒有任何等待，工作區擁有者或管理員可以呼叫 `POST /api/workspaces/{id}/delivery/reconcile`（須由本人呼叫，不能來自代理的執行）。適用於開啟該設定之前的合併、被拒絕的狀態變更，以及失敗或從未啟動的執行。預設只回傳報告。加上 `?dry_run=false` 後，全部為 `none` 的 issue 會進入 `Done`；`pipeline` 或 `live` 的 issue 會重新等待部署，部署之前不會啟動執行。無法分類的 issue 和會被拒絕的變更只回報、不改動。每次呼叫處理 50 個 issue，把 `next_after` 傳給 `?after=` 繼續處理。
 
 ## 多個工作區
 

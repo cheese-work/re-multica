@@ -365,6 +365,7 @@ import type {
 } from "../types";
 import type { OnboardingCompletionPath } from "../onboarding/types";
 import { RuntimeOrderSchema, type RuntimeOrder, type RuntimeOrderEntry } from "../agents/runtime-order-schema";
+import { AgentToolUseSchema, type AgentToolUse } from "../agents/tool-use-schema";
 import type {
   CreateFeedbackResponse,
   FeedbackContext,
@@ -489,6 +490,8 @@ import {
   RuntimeRateLimitsResponseSchema,
   MachineShutdownStateSchema,
   type MachineShutdownState,
+  type MachineRun,
+  MachineRunsResponseSchema,
   WorkspaceRuntimeRateLimitsResponseSchema,
   RuntimeUpdateSchema,
   ActiveRuntimeUpdateResponseSchema,
@@ -500,6 +503,8 @@ import {
   ProjectCheckinStatusSchema,
   CompactProjectChatResponseSchema,
   ProjectActivityPageSchema,
+  ProjectChatActivitySchema,
+  type ProjectChatActivity,
   EMPTY_PROJECT_ACTIVITY_PAGE,
   ListProjectMembersResponseSchema,
   ListPrivateProjectsResponseSchema,
@@ -1103,6 +1108,12 @@ function isReplayableBody(body: BodyInit | null | undefined): boolean {
 // save sent from a `pagehide` handler has to be `keepalive` to arrive.
 let pageClosing = false;
 if (typeof window !== "undefined") {
+  // All that Safari fires when it closes one of several tabs. The page may also
+  // stay, as it does for a link to a download, and only then does the timer run.
+  window.addEventListener("beforeunload", () => {
+    pageClosing = true;
+    setTimeout(() => { pageClosing = false; }, 0);
+  }, { capture: true });
   window.addEventListener("pagehide", () => { pageClosing = true; }, { capture: true });
   window.addEventListener("pageshow", () => { pageClosing = false; }, { capture: true });
 }
@@ -2477,7 +2488,7 @@ export class ApiClient {
     id: string,
     options?: { signal?: AbortSignal; workspace?: WorkspaceScope },
   ): Promise<Issue> {
-    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}`, {
+    const raw = await this.fetch<unknown>(`/api/issues/${encodeURIComponent(id)}?include=sub_issue_layout`, {
       signal: options?.signal,
       headers: workspaceHeader(options?.workspace),
     });
@@ -3899,6 +3910,22 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/shutdown-state`);
     return parseWithFallback<MachineShutdownState | null>(raw, MachineShutdownStateSchema, null, {
       endpoint: "GET /api/runtimes/:id/shutdown-state",
+    });
+  }
+
+  /** The runs a machine holds and where each would go; null when unreadable. */
+  async getMachineRuns(runtimeId: string): Promise<MachineRun[] | null> {
+    const raw = await this.fetch<unknown>(`/api/runtimes/${runtimeId}/machine-runs`);
+    return parseWithFallback<{ runs: MachineRun[] } | null>(raw, MachineRunsResponseSchema, null, {
+      endpoint: "GET /api/runtimes/:id/machine-runs",
+    })?.runs ?? null;
+  }
+
+  /** Pauses the machine and hands its runs, or only `taskId`, to backup machines. */
+  async drainMachine(runtimeId: string, taskId?: string): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/drain`, {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId }),
     });
   }
 
@@ -5800,6 +5827,19 @@ export class ApiClient {
     return this.fetch(`/api/chat/pending-tasks/has-any`, { headers: workspaceHeader(workspace) });
   }
 
+  async projectChatActivity(workspace: WorkspaceScope, session?: string): Promise<ProjectChatActivity[]> {
+    const query = session ? `?session=${encodeURIComponent(session)}` : "";
+    const raw = await this.fetch<unknown>("/api/chat/project-activity" + query, { headers: workspaceHeader(workspace) });
+    return parseWithFallback(raw, ProjectChatActivitySchema, [], { endpoint: "GET /api/chat/project-activity" });
+  }
+
+  async readProjectReply(workspaceId: string, session: string, message: string): Promise<void> {
+    await this.fetch(`/api/chat/sessions/${encodeURIComponent(session)}/read?through=${encodeURIComponent(message)}`, {
+      method: "POST",
+      headers: workspaceHeader({ workspaceId }),
+    });
+  }
+
   async markChatSessionRead(sessionId: string): Promise<void> {
     await this.fetch(`/api/chat/sessions/${sessionId}/read`, { method: "POST" });
   }
@@ -7487,6 +7527,12 @@ export class ApiClient {
     const order = parseWithFallback(raw, RuntimeOrderSchema, null, { endpoint: `${method} /api/agents/:id/runtime-order` });
     if (!order) throw new Error("unreadable runtime order");
     return order;
+  }
+
+  /** What the agent's last runs used; null when the server's answer is unreadable. */
+  async getAgentToolUse(agentId: string): Promise<AgentToolUse | null> {
+    const raw = await this.fetch<unknown>(`/api/agents/${agentId}/tool-use`);
+    return parseWithFallback<AgentToolUse | null>(raw, AgentToolUseSchema, null, { endpoint: "GET /api/agents/:id/tool-use" });
   }
 
   async listAgentApps(agentId: string): Promise<{ apps: AgentApp[] }> {

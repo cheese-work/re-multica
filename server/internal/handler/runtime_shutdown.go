@@ -4,9 +4,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-
-	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -22,16 +19,8 @@ type machineShutdownResponse struct {
 // GetMachineShutdownState answers for whoever may pause the runtime. The
 // workspace task snapshot cannot: it hides private agents and other workspaces.
 func (h *Handler) GetMachineShutdownState(w http.ResponseWriter, r *http.Request) {
-	rt, member, ok := h.loadRuntimeForRequest(w, r, obsmetrics.RuntimeLookupSourceRuntimeAPI, chi.URLParam(r, "runtimeId"))
+	rt, _, ok := h.loadOwnMachine(w, r)
 	if !ok {
-		return
-	}
-	if !h.canEditRuntime(r, member, rt) {
-		writeError(w, http.StatusForbidden, "you can only check your own runtimes")
-		return
-	}
-	if !rt.DaemonID.Valid {
-		writeError(w, http.StatusConflict, "this runtime has no machine")
 		return
 	}
 	state, err := h.Queries.GetMachineShutdownState(r.Context(), db.GetMachineShutdownStateParams{

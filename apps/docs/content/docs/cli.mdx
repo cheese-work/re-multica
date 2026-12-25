@@ -452,6 +452,8 @@ multica autopilot create --title "Weekly sales report" --agent "Ops helper" \
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europe/London
 ```
 
+`multica workspace update --ask-guard-mode block` stops agents from tagging people for nothing: an ordinary agent comment no longer notifies the people it names, and a question card must say what needs a person (`gate`; `multica issue question ask --help` lists the values). `warn` only tells the agent; `off` is the default.
+
 `project create --workflow <id|name|default>` selects the workflow at creation. An ID prefix or exact name is accepted; omit the flag or pass `default` to use the workspace default. Invalid or ambiguous references fail before creating the project.
 
 - `--lead` takes the name of a member or an agent. `--default-branch-hint` only tells the agent the repository's default branch; it does not switch branches.

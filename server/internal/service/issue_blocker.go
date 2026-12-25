@@ -19,6 +19,9 @@ const BlockersDoneInstruction = "All issues this issue was waiting for have ende
 // A named run has no release to consume, but still inserts in a transaction so
 // run admission (RC-329) can hold its locks; create may decline with no row.
 func (s *TaskService) createIssueTaskWithBlockerRelease(ctx context.Context, origin RunOrigin, create func(*db.Queries) (db.AgentTaskQueue, error)) (db.AgentTaskQueue, error) {
+	if h := handOverFrom(ctx); h != nil {
+		return s.createTakeover(ctx, h, create)
+	}
 	var task db.AgentTaskQueue
 	err := s.runInTx(ctx, func(q *db.Queries) error {
 		var err error

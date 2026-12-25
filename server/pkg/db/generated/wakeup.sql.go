@@ -1178,12 +1178,11 @@ const listIssuesWithActiveWork = `-- name: ListIssuesWithActiveWork :many
 SELECT t.issue_id
 FROM agent_task_queue t
 WHERE t.issue_id = ANY($1::uuid[])
+  AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
   AND (
       t.status IN ('running', 'waiting_local_directory')
-      OR (t.status IN ('queued', 'dispatched', 'deferred') AND (
-          t.runtime_id IS NULL
-          OR EXISTS (SELECT 1 FROM agent_runtime rt WHERE rt.id = t.runtime_id AND rt.status = 'online')
-      ))
+      OR t.runtime_id IS NULL
+      OR EXISTS (SELECT 1 FROM agent_runtime rt WHERE rt.id = t.runtime_id AND rt.status = 'online')
   )
 UNION
 SELECT w.issue_id
@@ -1209,6 +1208,8 @@ type ListIssuesWithActiveWorkParams struct {
 // count only with an online or no runtime) or an active continuation wakeup.
 // The runtime check is an EXISTS because joining agent_runtime makes the
 // statement about ten times slower to plan (MUL-11906).
+// The unfinished statuses are one condition of their own so that a single scan
+// of idx_agent_task_queue_issue_unfinished finds the tasks (MUL-12175).
 func (q *Queries) ListIssuesWithActiveWork(ctx context.Context, arg ListIssuesWithActiveWorkParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listIssuesWithActiveWork, arg.IssueIds, arg.WorkspaceID)
 	if err != nil {
@@ -1374,7 +1375,8 @@ type ListPendingWakeupInputGroupsRow struct {
 //	user_waiting: a queued run of the rule's agent, run as its creator, will
 //	              take them along (hasWaitingRun). Platform rules wait for the
 //	              issue's current target instead; the caller resolves that.
-//	admission_held: run admission declined the one-time wait and kept it.
+//	admission_held: run admission declined a one-time wait or a platform
+//	              signal and kept it.
 //
 // Oldest groups first, one page at a time: the caller pages with the last
 // group's (oldest, wakeup_id, reserved) until a short page, so no group is
