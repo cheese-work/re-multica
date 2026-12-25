@@ -1,1 +1,7 @@
-{"repo": "cheese-work/sub2api", "ref": "main", "commit": "0b025d7889d628fb0f325928c276381930a3a222", "file": "backend/resources/model-pricing/model_prices_and_context_window.json", "git_blob": "1e30e08da134bdc548db33a335f76fe188ce9466"}
+{
+ "repo": "cheese-work/sub2api",
+ "ref": "main",
+ "commit": "a0398a7a8e620b8cc4ef107b9acee8846fb9983a",
+ "file": "backend/resources/model-pricing/model_prices_and_context_window.json",
+ "git_blob": "1a82a7e111c0ffbf1075cb3ff7985926e01a65de"
+}
