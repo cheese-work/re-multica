@@ -48,15 +48,39 @@ func launchedScript(command string) string {
 	return script
 }
 
+// A separator or block inside quoted text, as in a commit message or a search
+// pattern, looks like the start of a command. Unless the command names a shell
+// that would run the text, such a string is not read. quotedString matches every
+// string, so that a match never starts at another string's closing quote. An
+// escaped quote would still shift that pairing, so then nothing is blanked.
+var (
+	namesShell   = regexp.MustCompile(`(?i)\b(?:pwsh|powershell|(?:ba|z|da|k)?sh|ssh|adb|eval|iex|invoke-expression)\b`)
+	quotedString = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'[^']*'`)
+	escapedQuote = regexp.MustCompile("[\\\\`@][\"']")
+)
+
+func blankQuotedBlocks(code string) string {
+	return quotedString.ReplaceAllStringFunc(code, func(s string) string {
+		if strings.ContainsAny(s, "\n;{(|&") {
+			return `""`
+		}
+		return s
+	})
+}
+
 // PollingCommand returns why a tool command polls, or "". Inside a PowerShell
 // loop's block any sleep polls; outside one, a sleep of SleepLimitSeconds or
 // more. Heredoc bodies and comments are not read. The Claude Code hook refuses
 // what it matches, so such a Bash call fails alone and the run goes on.
 func PollingCommand(command string) string {
+	command = launchedScript(command)
 	if reason := ciguard.CheckCommand(command); reason != "" {
 		return reason
 	}
-	code := ciguard.Code(launchedScript(command))
+	code := ciguard.Code(command)
+	if !namesShell.MatchString(code) && !escapedQuote.MatchString(code) {
+		code = blankQuotedBlocks(code)
+	}
 	loops := psLoopBlocks(code)
 	what := ""
 	check := func(at int, args string) {
