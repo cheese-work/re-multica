@@ -3,9 +3,11 @@
 // The drawing and the list: the two ways to see the components of a map.
 import { useId } from "react";
 import type { ComponentStatus, MapComponent } from "@multica/core/docs/component-map";
+import type { LiveState } from "@multica/core/docs/component-map-live";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { BOX, type Drawing } from "./layout";
+import { LiveLine, useLiveLabel } from "./live-state";
 
 const DIM = "opacity-30";
 const FADE = "transition-opacity duration-150 ease-ui-out motion-reduce:transition-none";
@@ -33,11 +35,13 @@ interface ViewProps {
   selected: string | null;
   /** Ids to keep at full strength, or null for all. Filters dim; they never move a box. */
   lit: Set<string> | null;
+  states: ReadonlyMap<string, LiveState>;
   onSelect: (id: string) => void;
 }
 
-export function MapBoxes({ drawing, components, selected, lit, onSelect }: ViewProps & { drawing: Drawing }) {
+export function MapBoxes({ drawing, components, selected, lit, states, onSelect }: ViewProps & { drawing: Drawing }) {
   const { t } = useT("docs");
+  const liveLabel = useLiveLabel();
   const marker = useId().replace(/\W/g, "");
   return (
     <>
@@ -82,13 +86,14 @@ export function MapBoxes({ drawing, components, selected, lit, onSelect }: ViewP
       <ul>
         {components.map((c) => {
           const at = drawing.boxes.get(c.id)!;
+          const state = states.get(c.id);
           return (
             <li key={c.id}>
               <button
                 type="button"
                 data-map-id={c.id}
                 aria-pressed={c.id === selected}
-                aria-label={`${c.name}. ${t(($) => $.map.status[c.status])}. ${c.problem}`}
+                aria-label={[c.name, t(($) => $.map.status[c.status]), c.problem, state && liveLabel(state)].filter(Boolean).join(". ")}
                 title={c.problem}
                 style={{ left: at.x, top: at.y, width: BOX.width, height: BOX.height }}
                 // The canvas captures the pointer to pan, which would take the click.
@@ -96,9 +101,11 @@ export function MapBoxes({ drawing, components, selected, lit, onSelect }: ViewP
                 onDoubleClick={(e) => e.stopPropagation()}
                 onClick={() => onSelect(c.id)}
                 className={cn(
-                  "absolute flex cursor-pointer flex-col gap-1 overflow-hidden rounded-lg border bg-card p-3 text-left hover:bg-accent",
+                  "absolute flex cursor-pointer flex-col gap-1 overflow-hidden rounded-lg border bg-card px-3 py-2.5 text-left hover:bg-accent",
                   "focus-visible:outline-2 focus-visible:outline-ring",
                   FADE,
+                  state?.kind === "you" && "border-brand",
+                  state?.kind === "stuck" && "border-warning",
                   c.id === selected && "border-brand ring-2 ring-brand/30",
                   lit && !lit.has(c.id) && DIM,
                 )}
@@ -107,7 +114,8 @@ export function MapBoxes({ drawing, components, selected, lit, onSelect }: ViewP
                   <StatusShape status={c.status} />
                   <span className="truncate text-body font-semibold text-foreground">{c.name}</span>
                 </span>
-                <span className="line-clamp-2 text-caption text-muted-foreground">{c.problem}</span>
+                <span className={cn("text-caption text-muted-foreground", state ? "truncate" : "line-clamp-2")}>{c.problem}</span>
+                {state && <LiveLine state={state} />}
               </button>
             </li>
           );
@@ -117,7 +125,7 @@ export function MapBoxes({ drawing, components, selected, lit, onSelect }: ViewP
   );
 }
 
-export function MapList({ components, selected, lit, onSelect }: ViewProps) {
+export function MapList({ components, selected, lit, states, onSelect }: ViewProps) {
   const { t } = useT("docs");
   const groups = new Map<string, MapComponent[]>();
   for (const c of components) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
@@ -146,7 +154,7 @@ export function MapList({ components, selected, lit, onSelect }: ViewProps) {
                     <span className="block truncate font-medium text-foreground">{c.name}</span>
                     <span className="block truncate text-caption text-muted-foreground">{c.problem}</span>
                   </span>
-                  <span className="shrink-0 text-caption text-muted-foreground">{t(($) => $.map.status[c.status])}</span>
+                  <ListState state={states.get(c.id)} status={t(($) => $.map.status[c.status])} />
                 </button>
               </li>
             ))}
@@ -154,5 +162,16 @@ export function MapList({ components, selected, lit, onSelect }: ViewProps) {
         </section>
       ))}
     </div>
+  );
+}
+
+/** A row says what is happening now, or else how far the component is. */
+function ListState({ state, status }: { state: LiveState | undefined; status: string }) {
+  if (!state) return <span className="shrink-0 text-caption text-muted-foreground">{status}</span>;
+  return (
+    <span className="flex max-w-1/2 min-w-0 shrink-0 justify-end">
+      <span className="sr-only">{status}</span>
+      <LiveLine state={state} />
+    </span>
   );
 }

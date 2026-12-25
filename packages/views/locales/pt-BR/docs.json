@@ -232,6 +232,26 @@
     "find": "Buscar um componente",
     "find_placeholder": "Buscar pelo nome",
     "show_drawing": "Mostrar o desenho",
-    "show_list": "Mostrar a lista"
+    "show_list": "Mostrar a lista",
+    "live": {
+      "you": "Aguarda você",
+      "blocked": "Bloqueada",
+      "run_failed": "Execução falhou",
+      "checks_failed": "Verificações falharam no #{{number}}",
+      "review_stale": "Em revisão há {{count}} dias",
+      "moving": "Agente em {{identifier}}",
+      "open_issues_one": "{{count}} tarefa aberta",
+      "open_issues_other": "{{count}} tarefas abertas",
+      "filters": "Filtrar o mapa",
+      "filter": {
+        "you_one": "aguarda você",
+        "you_other": "aguardam você",
+        "stuck": "paradas",
+        "moving": "em andamento"
+      },
+      "unavailable": "Não foi possível carregar parte do estado atual.",
+      "stale": "O estado atual está desatualizado. Última leitura: {{time}}.",
+      "retry": "Tentar novamente"
+    }
   }
 }

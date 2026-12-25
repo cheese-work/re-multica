@@ -231,6 +231,24 @@
     "find": "尋找元件",
     "find_placeholder": "依名稱尋找",
     "show_drawing": "顯示圖示",
-    "show_list": "顯示清單"
+    "show_list": "顯示清單",
+    "live": {
+      "you": "等待你處理",
+      "blocked": "已阻塞",
+      "run_failed": "執行失敗",
+      "checks_failed": "#{{number}} 檢查未通過",
+      "review_stale": "審查中已 {{count}} 天",
+      "moving": "智慧體正在處理 {{identifier}}",
+      "open_issues_other": "{{count}} 個未完成任務",
+      "filters": "篩選地圖",
+      "filter": {
+        "you_other": "項等待你",
+        "stuck": "項停滯",
+        "moving": "項進行中"
+      },
+      "unavailable": "部分即時狀態載入失敗。",
+      "stale": "即時狀態已過期，上次讀取：{{time}}。",
+      "retry": "重試"
+    }
   }
 }

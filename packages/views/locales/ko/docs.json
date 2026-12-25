@@ -231,6 +231,24 @@
     "find": "구성 요소 찾기",
     "find_placeholder": "이름으로 찾기",
     "show_drawing": "그림 보기",
-    "show_list": "목록 보기"
+    "show_list": "목록 보기",
+    "live": {
+      "you": "내 응답 대기",
+      "blocked": "막힘",
+      "run_failed": "실행 실패",
+      "checks_failed": "#{{number}} 검사 실패",
+      "review_stale": "리뷰 중 {{count}}일",
+      "moving": "에이전트가 {{identifier}} 작업 중",
+      "open_issues_other": "열린 태스크 {{count}}개",
+      "filters": "지도 필터",
+      "filter": {
+        "you_other": "개 응답 대기",
+        "stuck": "개 정체",
+        "moving": "개 진행 중"
+      },
+      "unavailable": "실시간 상태 일부를 불러오지 못했습니다.",
+      "stale": "실시간 상태가 오래되었습니다. 마지막 조회: {{time}}.",
+      "retry": "다시 시도"
+    }
   }
 }
