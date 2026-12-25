@@ -50,6 +50,19 @@ export function runtimeLabel(names: RuntimeNames, id: string) {
   return machines.size > 1 ? toolOn(name) : providerDisplayName(name.provider);
 }
 
+/**
+ * A list row for one runtime: the tool as the title, the machine below. Two of
+ * the same tool on one machine take the runtime's own name instead.
+ */
+export function runtimeRow(names: RuntimeNames, id: string) {
+  const name = names.get(id);
+  if (!name) return null;
+  const shared = [...names.values()].some(
+    (other) => other !== name && other.provider === name.provider && other.short === name.short,
+  );
+  return { title: providerDisplayName(name.provider), detail: shared ? name.full : name.short };
+}
+
 /** Names another runtime as seen from `hereId`: the machine only if it differs. */
 function nameFrom(names: RuntimeNames, hereId: string, id: string) {
   const here = names.get(hereId);

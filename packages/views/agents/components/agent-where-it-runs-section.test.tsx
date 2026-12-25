@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { RuntimeOrder, RuntimeOrderEntry } from "@multica/core/agents/runtime-order";
 import type { Agent, AgentRuntime } from "@multica/core/types";
@@ -51,9 +51,9 @@ describe("AgentWhereItRunsSection", () => {
 
   it("makes another machine the backup in one click, with the settings the agent uses now", async () => {
     renderSection(order());
-    expect(await screen.findByText("No backup yet. If one is off, new runs wait.")).toBeInTheDocument();
+    expect(await screen.findByText("No backup yet. If Claude · one is off, new runs wait.")).toBeInTheDocument();
     expect(screen.getByText(text.where.runs_here)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: `${text.where.use_as_backup}: two` }));
+    fireEvent.click(screen.getByRole("button", { name: `${text.where.use_as_backup}: Claude · two` }));
     await waitFor(() => expect(putOrder).toHaveBeenCalled());
     expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
       { runtime_id: "one", model: "model-x", custom_args: ["--flag"] },
@@ -112,6 +112,17 @@ describe("AgentWhereItRunsSection", () => {
       last_move: { from_runtime_id: "two", to_runtime_id: "one", reason: "offline", applied: true, created_at: "" },
     }));
     expect(await screen.findByText("Moved here from Claude · two.")).toBeInTheDocument();
+  });
+
+  it("titles each row by tool, with the machine below, so rows on one machine differ", async () => {
+    const onBox = (id: string, provider: string) =>
+      runtime(id, { provider, daemon_id: "d-box", device_info: "box", name: `${provider} (box)` });
+    renderSection(order({ entries: [entry("one"), entry("two")] }), [onBox("one", "codex"), onBox("two", "antigravity")]);
+    await screen.findByText("Antigravity");
+    const rows = screen.getAllByRole("listitem");
+    expect(within(rows[0]!).getByText("Codex")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("Antigravity")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("box")).toBeInTheDocument();
   });
 
   it("shows the quota left as upstream words it", async () => {
