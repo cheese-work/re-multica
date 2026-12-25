@@ -27,7 +27,7 @@ function Banner({ wsId, pause }: { wsId: string; pause: DispatchPause }) {
       className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-3 ring-1 ring-warning/30"
     >
       <CirclePause aria-hidden="true" className="size-4 shrink-0 text-warning" />
-      <div className="min-w-0 flex-1 basis-48 text-body">
+      <div className="min-w-0 flex-1 basis-64 text-body">
         <p>
           <span className="font-semibold">{t(($) => $.dispatch_pause.banner_title)}</span>{" "}
           <span className="text-muted-foreground">{t(($) => $.dispatch_pause.banner_body)}</span>
