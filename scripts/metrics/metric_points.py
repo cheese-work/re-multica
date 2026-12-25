@@ -12,18 +12,23 @@ import uuid
 import v2_scorecard as sc
 
 MAKERS = ("v1", "v2", "orca", "unknown")
+FOLLOW_UP = dt.timedelta(days=7)
+MOVE_DAY = "2026-12-17"  # earlier days are V1's
 HERE = os.path.dirname(os.path.abspath(__file__))
 PSQL = ('podman exec -i multica-upstream_postgres_1 sh -c '
         "'exec psql -q -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"'")
 
 
+def never_ran(r):
+    """Only a run that never started is known to cost nothing when it has no usage."""
+    return r["pricing"] == "unmetered" and not r.get("started_at")
+
+
 def priced(runs):
-    """(priced USD, full, share of priced tokens). A completed run without usage has an unknown cost;
-    failed or cancelled ones carry no priced row (RC-146) and are counted beside, as unmetered_runs."""
+    """(priced USD, full, share of priced tokens). A started run without usage has an unknown cost."""
     runs = list(runs)
     cov = sc.coverage(runs)["token_coverage"]
-    full = bool(runs) and all(r["pricing"] == "priced" or (r["pricing"] == "unmetered" and r["status"] in sc.WASTED)
-                              for r in runs)
+    full = bool(runs) and all(r["pricing"] == "priced" or never_ran(r) for r in runs)
     return sum(r["usd"] for r in runs), full, cov
 
 
@@ -36,9 +41,11 @@ def start_hours(model, pr):
 
 
 def undone(model, pr, reverted):
-    return pr["key"] in reverted or any(
+    """Reverted or reopened within FOLLOW_UP of the merge, so old and new days compare."""
+    end = pr["merged_at"] + FOLLOW_UP
+    return any(at <= end for at in reverted.get(pr["key"], [])) or any(
         c.get("from") in sc.DONE_STATUSES and c.get("to") not in sc.DONE_STATUSES
-        and sc.parse_ts(c["at"]) > pr["merged_at"]
+        and pr["merged_at"] < sc.parse_ts(c["at"]) <= end
         for i in pr["issue_ids"] for c in model.issues.get(i, {}).get("status_changes", []))
 
 
@@ -48,8 +55,11 @@ def points(model, day, orca=None):
     end = start + dt.timedelta(days=1)
     merged = [p for p in model.prs.values() if p["delivery"] == "default" and p["merged_at"]
               and start <= p["merged_at"] < end]
-    reverted = {k for g in model.snap["github_prs"].values()
-                if g.get("merged_at") and g.get("base_ref") == g.get("default_branch") for k in g.get("reverts", [])}
+    reverted = {}
+    for g in model.snap["github_prs"].values():
+        if g.get("merged_at") and g.get("base_ref") == g.get("default_branch"):
+            for k in g.get("reverts", []):
+                reverted.setdefault(k, []).append(sc.parse_ts(g["merged_at"]))
     out = []
     for maker in MAKERS:
         prs = [p for p in merged if p["gh"].get("maker", "unknown") == maker]
@@ -67,6 +77,9 @@ def points(model, day, orca=None):
         runs_pr = len(runs) / n if here and runs else None
         ratio = (100 * sum(r["usd"] for r in day_runs if r["status"] in sc.WASTED) / day_usd
                  if day_usd else None)
+        unknown = [r for r in day_runs if r["status"] in sc.WASTED and not never_ran(r)]
+        if unknown and not any(r["pricing"] in ("priced", "partial") for r in unknown):
+            ratio = None  # waste happened and none of it has a price: not 0%
         waste, waste_part = (ratio, None) if day_full else (None, ratio)
         cost_source = "v1" if maker == "v1" else "v2-scorecard"
         if maker == "orca":
@@ -112,12 +125,18 @@ def orca_totals(directory, day):
     return data
 
 
+def default_days(today):
+    """The days whose follow-up window is still open, never reaching into V1 days."""
+    days = (str(today - dt.timedelta(days=n)) for n in range(FOLLOW_UP.days, -1, -1))
+    return [d for d in days if d >= MOVE_DAY]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--snapshot", required=True)
     ap.add_argument("--workspace-id", required=True)
     ap.add_argument("--pricing", default=os.path.join(HERE, "pricing", "model_prices.json"))
-    ap.add_argument("--day", action="append", help="ICT date, repeatable (default: yesterday and today)")
+    ap.add_argument("--day", action="append", help="ICT date, repeatable (default: the last 8 days)")
     ap.add_argument("--orca-dir")
     ap.add_argument("--apply", action="store_true", help="write to the database; otherwise print the SQL")
     ap.add_argument("--psql", default=PSQL)
@@ -125,12 +144,15 @@ def main(argv=None):
     with open(a.snapshot) as f:
         snap = json.load(f)
     # A PR GitHub did not answer for drops out of the day: never overwrite stored values with that.
-    failed = sorted(k for k, g in snap.get("github_prs", {}).items() if "404" not in g.get("error", "404"))
+    # A 404 is only harmless for a PR Multica never saw merge: a token without access also gets one.
+    merged = {p["key"] for i in snap.get("issues", []) for p in i.get("prs", []) if p.get("merged_at")}
+    failed = sorted(k for k, g in snap.get("github_prs", {}).items()
+                    if "error" in g and ("404" not in g["error"] or k in merged))
     if failed:
         sys.exit(f"GitHub read failed for {len(failed)} PRs (first: {failed[0]}); nothing written")
     model = sc.Model(snap, sc.Pricing.load(a.pricing))
     today = model.asof.astimezone(sc.ICT).date()
-    days = a.day or [str(today - dt.timedelta(days=1)), str(today)]
+    days = a.day or default_days(today)
     by_day = {d: points(model, d, orca_totals(a.orca_dir, d)) for d in days}
     text = sql(a.workspace_id, by_day)
     if not a.apply:

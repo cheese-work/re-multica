@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 import tempfile
 import unittest
@@ -62,8 +63,21 @@ class Points(unittest.TestCase):
         p = points(runs + [dict(run("r2", "i1"), usage=[])], issues, ghs)
         self.assertIsNone(p["usd_per_merged_pr", "v2"])
         self.assertEqual(p["usd_per_merged_pr_lower_bound", "v2"], 1.0)
-        p = points(runs + [dict(run("r2", "i1", status="failed"), usage=[])], issues, ghs)
+        p = points(runs + [dict(run("r2", "i1", status="cancelled"), usage=[], started_at=None)], issues, ghs)
         self.assertEqual((p["usd_per_merged_pr", "v2"], p["unmetered_runs", "v2"]), (1.0, 1))
+
+    def test_started_failed_run_without_usage_is_not_a_full_total(self):
+        runs, issues, ghs = one()
+        p = points(runs + [dict(run("r2", "i1", status="failed"), usage=[])], issues, ghs)
+        self.assertIsNone(p["usd_per_merged_pr", "v2"])
+        self.assertIsNone(p["wasted_usd_pct", "v2"])
+
+    def test_unpriced_waste_is_no_data_not_zero(self):
+        runs, issues, ghs = one()
+        for bad in (run("r2", "i1", "mystery", "failed"), dict(run("r2", "i1", status="failed"), usage=[])):
+            p = points(runs + [bad], issues, ghs)
+            self.assertIsNone(p["wasted_usd_pct", "v2"])
+            self.assertIsNone(p["wasted_usd_pct_priced_only", "v2"])
 
     def test_empty_maker_and_missing_sources_are_no_data(self):
         p = points(*one())
@@ -86,6 +100,16 @@ class Points(unittest.TestCase):
         issues[0]["status_changes"].append({"at": "2026-12-19T06:00:00Z", "from": "done", "to": "todo"})
         self.assertEqual(points(runs, issues, ghs)["reverted_or_reopened_pct", "v2"], 100.0)
 
+    def test_reopen_after_the_follow_up_window_does_not_count(self):
+        runs, issues, ghs = one(status="todo")
+        ghs["o/r#2"] = gh(reverts=["o/r#1"], merged="2026-12-27T05:00:00Z")
+        issues[0]["status_changes"].append({"at": "2026-12-27T06:00:00Z", "from": "done", "to": "todo"})
+        self.assertEqual(points(runs, issues, ghs)["reverted_or_reopened_pct", "v2"], 0.0)
+
+    def test_daily_job_recomputes_the_follow_up_window_but_no_v1_day(self):
+        self.assertEqual(mp.default_days(dt.date(2026, 12, 19)), ["2026-12-17", "2026-12-18", "2026-12-19"])
+        self.assertEqual(mp.default_days(dt.date(2026, 12, 30))[::7], ["2026-12-23", "2026-12-30"])
+
     def test_sql_replays_identically_and_upserts(self):
         model = sc.Model(snap(*one()), sc.Pricing(PRICES, {}), asof=ASOF)
         ws = "31c9f1e1-67b3-42e4-b3f0-f9e38612f0fc"
@@ -101,6 +125,8 @@ class Makers(unittest.TestCase):
         for body, ref, want in (
                 ("Agent: DevPool · Requested by: @x · Issue: RC-663\nOrca chat: none", "x", "v2"),
                 ("Role: DevPool. Tool: Claude Code in Orca.", "x", "orca"),
+                ("DevPool, Claude Code in Orca, model x.", "x", "orca"),
+                ("Role: DevPool · Orca tasks task_0123456789ab (change)", "x", "orca"),
                 ('RC-569 · DevPool, Claude Code, Orca workspace "rc-569".', "x", "orca"),
                 ("Author lab: Anthropic. Agent: DevPool · Requested by: @x · Issue: RC-5", "x", "v2"),
                 ("Agent: E5 Engineer · Requested by: @x · Issue: CHE-1", "x", "v1"),
@@ -113,6 +139,14 @@ class Makers(unittest.TestCase):
     def test_github_failure_writes_nothing(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
             json.dump({"github_prs": {"o/r#1": {"error": "gh: HTTP 502"}}}, f)
+            f.flush()
+            with self.assertRaisesRegex(SystemExit, "nothing written"):
+                mp.main(["--snapshot", f.name, "--workspace-id", "x", "--apply"])
+
+    def test_404_on_a_pr_known_as_merged_writes_nothing(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({"issues": [{"prs": [{"key": "o/r#1", "state": "merged", "merged_at": DAY}]}],
+                       "github_prs": {"o/r#1": {"error": "gh: Not Found (HTTP 404)"}}}, f)
             f.flush()
             with self.assertRaisesRegex(SystemExit, "nothing written"):
                 mp.main(["--snapshot", f.name, "--workspace-id", "x", "--apply"])
