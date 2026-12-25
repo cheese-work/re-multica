@@ -2,7 +2,7 @@
 
 - **Status:** planned
 - **Verdict:** public
-- **PR:** https://github.com/cheese-work/re-multica/pull/214
+- **PR:** —
 - **Gap:** A person's answer to an agent question reaches only the run it starts. A later run that works on the same file does not get it, and may ask again or guess.
 - **Reproduce:** Answer an agent question about a file, then assign an agent another issue that names that file. Its prompt does not carry the answer.
 - **Scope:** A question may name one repository file (`question ask --scope-file`). A member's answer is kept with that file's blob; an agent cannot confirm. `question revoke` withdraws it. Runs get it only while the repository is attached and the blob on the default branch is unchanged.
