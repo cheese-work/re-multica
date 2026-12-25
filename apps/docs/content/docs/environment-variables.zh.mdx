@@ -187,6 +187,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 托管 Redis 禁止 `CLIENT SETNAME` 时设为 `true` |
 | `MULTICA_BACKEND_REPLICAS` | `1` | 本部署运行的后端进程数。大于 `1` 时，没有有效的 `REDIS_URL` 后端会拒绝启动，否则每个进程只会把实时事件发给连到自己的客户端。Helm chart 会按 `backend.replicas` 自动设置；用其他方式运行多个后端时请自行设置 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 没人打开的运行，daemon 上报实时 transcript 的间隔；有人打开的运行和 chat 回复保持 `150ms`。需要 `REDIS_URL`；设为 `150ms` 则所有运行都保持实时 |
+| `MULTICA_COMMENT_QUIET_WINDOW` | `10s` | 由评论新建的运行在守护进程认领前等待的静默时间，使连续评论合并为一次运行。每合并一条评论重新计时，最长一分钟。紧急任务不等待；`0` 表示关闭 |
 | `RATE_LIMIT_AUTH` | `5` | 单 IP 每分钟发送验证码或发起 Google 登录的次数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 单 IP 每分钟验证验证码的次数 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀请人在 10 分钟滑动窗口内可创建的工作区邀请数；设为 `0` 可关闭此项限流 |
