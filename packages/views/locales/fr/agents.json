@@ -1190,6 +1190,14 @@
     "no_tools": "Aucun outil assigné"
   },
   "runtime_order": {
+    "place": {
+      "moved": "Déplacé ici depuis {{from}}.",
+      "next": "Prochain secours : {{name}}",
+      "settings": "Ces réglages sont pour {{name}}. Un déplacement utilise ceux enregistrés pour l’autre runtime.",
+      "confirm_title": "Changer le runtime à la main ?",
+      "confirm_effect": "Les déplacements automatiques de cet agent s’arrêtent jusqu’à ce que son ordre des runtimes soit de nouveau enregistré.",
+      "confirm": "Changer de runtime"
+    },
     "where": {
       "title": "Où il s'exécute",
       "caption": "Utilise la première machine prête",

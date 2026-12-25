@@ -1149,6 +1149,14 @@
     "no_tools": "할당된 도구가 없습니다"
   },
   "runtime_order": {
+    "place": {
+      "moved": "{{from}}에서 여기로 이동했습니다.",
+      "next": "다음 백업: {{name}}",
+      "settings": "{{name}}용 설정입니다. 이동하면 이동한 런타임에 저장된 설정을 사용합니다.",
+      "confirm_title": "런타임을 직접 변경할까요?",
+      "confirm_effect": "런타임 순서를 다시 저장할 때까지 이 에이전트의 자동 이동이 중지됩니다.",
+      "confirm": "런타임 변경"
+    },
     "where": {
       "title": "실행 위치",
       "caption": "준비된 첫 번째 기기를 사용합니다",

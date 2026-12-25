@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
 import { workspaceKeys } from "../workspace/queries";
 import type { Agent } from "../types";
-import type { RuntimeOrderEntry } from "./runtime-order-schema";
+import type { RuntimeOrder, RuntimeOrderEntry } from "./runtime-order-schema";
 
 export type { RuntimeOrder, RuntimeOrderEntry } from "./runtime-order-schema";
 
@@ -82,4 +82,23 @@ export function useSetRuntimeFallbackEnabled() {
         qc.invalidateQueries({ queryKey: ["agent-runtime-order", wsId] }),
       ]),
   });
+}
+
+/**
+ * What a surface outside the order editor says about an agent's order.
+ * `nextId` is null while no automatic move can happen.
+ */
+export function runtimePlace(order: RuntimeOrder | undefined, runtimeId: string) {
+  const entries = order?.entries ?? [];
+  const current = entries.findIndex((entry) => entry.runtime_id === runtimeId);
+  // A runtime picked by hand need not be listed; every entry then comes after it.
+  const next = entries.slice(current + 1).find((entry) => !entry.blocked && entry.runtime_id !== runtimeId);
+  const move = order?.last_move;
+  const moved = !!move?.applied && move.to_runtime_id === runtimeId &&
+    move.reason !== "manual" && move.reason !== "order_saved";
+  return {
+    hasBackup: entries.some((entry) => entry.runtime_id !== runtimeId),
+    nextId: order?.enabled && !order.held ? next?.runtime_id ?? null : null,
+    movedFromId: moved ? move.from_runtime_id : null,
+  };
 }

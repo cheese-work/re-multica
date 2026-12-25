@@ -1190,6 +1190,14 @@
     "no_tools": "Nenhuma ferramenta atribuída"
   },
   "runtime_order": {
+    "place": {
+      "moved": "Movido para cá a partir de {{from}}.",
+      "next": "Próxima reserva: {{name}}",
+      "settings": "Estas configurações são para {{name}}. Ao mover, são usadas as salvas para o outro runtime.",
+      "confirm_title": "Alterar o runtime manualmente?",
+      "confirm_effect": "As movimentações automáticas deste agente param até que a ordem de runtimes seja salva novamente.",
+      "confirm": "Alterar runtime"
+    },
     "where": {
       "title": "Onde ele roda",
       "caption": "Usa a primeira máquina que estiver pronta",
