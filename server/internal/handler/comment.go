@@ -130,6 +130,8 @@ type CommentResponse struct {
 	// NoAgentRoute is a create-time diagnostic for delegated workers. Absence
 	// says nothing about delivery (including on an idempotent replay).
 	NoAgentRoute bool `json:"no_agent_route,omitempty"`
+	// AskGuardNotice is what the ask guard tells the agent that posted it.
+	AskGuardNotice string `json:"ask_guard_notice,omitempty"`
 	// Supplements lists every running turn this comment steered, one receipt
 	// per run. The single supplement_* fields mirror the first receipt for
 	// clients that predate multi-run steering.
@@ -1863,6 +1865,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
+	if h.refuseUngatedQuestion(w, r, issue.WorkspaceID, req.Question) {
+		return
+	}
 	var replyActionsJSON []byte
 	if len(req.ReplyActions) > 0 {
 		if authorType != "agent" {
@@ -2191,6 +2196,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
+	resp.AskGuardNotice = h.askGuardNotice(r, issue.WorkspaceID, authorType, req.Question, comment.Content)
 	if unrouted && delegatedFromTaskID.Valid {
 		// A self-scheduled wakeup also carries a source task. Only hint
 		// when we can confirm another agent delegated this work.

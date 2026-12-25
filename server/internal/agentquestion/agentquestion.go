@@ -86,6 +86,9 @@ type Payload struct {
 	// waiting on its questions, empty when a person moved it instead. Only the
 	// server sets it (RC-424).
 	ReleasedStatus string `json:"released_status,omitempty"`
+
+	// Gate names the decision this card asks for that only a person can make.
+	Gate string `json:"gate,omitempty"`
 }
 
 // Answer is a member's answer to one question.
@@ -127,6 +130,9 @@ func Normalize(p Payload) (Payload, error) {
 		return Payload{}, fmt.Errorf("questions: at most %d questions per card; ask the rest after these are answered", MaxQuestions)
 	}
 	out := Payload{Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
+	if err := out.setGate(p.Gate); err != nil {
+		return Payload{}, err
+	}
 	if !utf8.ValidString(out.Text) {
 		return Payload{}, errors.New("text is not valid UTF-8")
 	}

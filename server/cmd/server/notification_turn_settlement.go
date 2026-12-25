@@ -434,7 +434,7 @@ func reportedBefore(ctx context.Context, q *db.Queries, workspaceID, issueID, ru
 	if comment.ID == service.FinalReplyID(run) {
 		return finalReplyIsResult(ctx, q, comment)
 	}
-	return canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)), nil
+	return canBeReport(storedCommentMentions(ctx, q, comment), isAgentQuestionPayload(comment.Question)), nil
 }
 
 // isRequestWaiting reports whether an agent of the request stopped to wait for
@@ -521,7 +521,7 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 		ActorID:     authorID,
 	}
 	toldBefore := maps.Clone(told)
-	mentioned := targetedMemberIDs(parseMentions(comment.Content), authorID)
+	mentioned := targetedMemberIDs(storedCommentMentions(ctx, q, comment), authorID)
 	requester, _ := runRequester(ctx, q, workspaceID, issueID, request)
 	asked := false
 	if requester != "" && !(mentioned[requester] && told[requester]) {

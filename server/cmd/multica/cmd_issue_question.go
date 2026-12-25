@@ -59,8 +59,9 @@ var issueQuestionAskCmd = &cobra.Command{
 			"and %d to %d options, each with an id unique within its question and a label (keep labels distinct so answers read clearly). "+
 			"An id is 1 to %d ASCII letters, digits, '_', '.' or '-', starting with a letter or digit. "+
 			"\"recommended\" marks an option you suggest (at most one for a single-choice question). "+
-			"\"allow_other\" (default true) offers a written answer.\n\n",
-			agentquestion.MaxQuestions, agentquestion.MinOptions, agentquestion.MaxOptions, agentquestion.MaxIDLen) +
+			"\"allow_other\" (default true) offers a written answer. "+
+			"A workspace with the ask guard also wants a top-level \"gate\" naming the decision that is the person's: %s.\n\n",
+			agentquestion.MaxQuestions, agentquestion.MinOptions, agentquestion.MaxOptions, agentquestion.MaxIDLen, strings.Join(agentquestion.Gates, ", ")) +
 		"Put any explanation shown above the card in --content-file, and attach its screenshots and files here with --attachment " +
 		"instead of posting them in a separate comment first: the inbox opens at the question. Ask under the same --parent your reply in that thread would use: " +
 		"a comment-triggered run asks under its trigger comment, or, when it answers several threads, under the --parent listed for that thread.",
@@ -157,6 +158,7 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	body := map[string]any{
 		"content": content,
 		"question": agentquestion.Payload{
+			Gate:      normalized.Gate,
 			Questions: normalized.Questions,
 		},
 	}
@@ -193,6 +195,7 @@ func finishIssueQuestionAsk(cmd *cobra.Command, issueDisplay string, result map[
 	} else {
 		fmt.Fprintf(os.Stderr, "Question posted to issue %s.\n", issueDisplay)
 	}
+	reportAskGuardNotice(os.Stderr, result)
 	fmt.Fprintln(os.Stderr, questionPostedNextStep)
 	// Agents read stdout; the instruction rides along with the result.
 	result["next_action"] = questionNextAction
