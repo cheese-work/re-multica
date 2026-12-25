@@ -11,10 +11,13 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import v2_scorecard as sc  # noqa: E402
+import v2_scorecard as sc
+
+sc.PRODUCT_PATTERN = "alpha"  # deployments set their own; the default matches nothing  # noqa: E402
 
 PRICING = {
     "model-a": {"input_cost_per_token": 1e-06, "output_cost_per_token": 1e-05,
@@ -105,7 +108,7 @@ class PricingTests(unittest.TestCase):
             self.assertEqual(st, "missing-model")
 
     def test_routing_prefix_is_stripped_only(self):
-        usd, st, key = pricing().price_row(U("custom:c00-openai:gpt-x", i=1))
+        usd, st, key = pricing().price_row(U("custom:host-openai:gpt-x", i=1))
         self.assertEqual((st, key), ("priced", "gpt-x"))
         usd, st, key = pricing().price_row(U("vendor/model-a", i=1))
         self.assertEqual((st, key), ("priced", "model-a"))
@@ -325,17 +328,27 @@ class ReplayAndCollect(unittest.TestCase):
             b = self.run_report(sp, pp, os.path.join(d, "b"))
             self.assertEqual(a, b)
 
+    def test_baseline_cohort_comes_from_a_local_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "b.json")
+            wr(path, json.dumps({"prs": {"o/r#9": [["RC-1"], "2026-12-19T00:00:00Z", "abc", 1, 1, 1, 0]}, "status": {}}))
+            prs, status = sc.load_baseline(path)
+        with mock.patch.object(sc, "BASELINE", prs), mock.patch.object(sc, "BASELINE_STATUS", status):
+            md, _, _ = sc.render_markdown(model(DedupAndAttribution().base()), cfg())
+        self.assertIn("| o/r#9 | RC-1 |", md)
+        self.assertNotIn("Baseline cohort", sc.render_markdown(model(DedupAndAttribution().base()), cfg())[0])
+
     def test_schema_guard(self):
         with self.assertRaises(ValueError):
             sc.Model({"schema": "other"}, pricing())
 
-    @unittest.skipUnless(os.path.exists(os.path.join(HERE, "live", "snapshot.json")), "no live snapshot")
-    def test_live_snapshot_doop_baseline_and_replay(self):
+    @unittest.skipUnless(os.path.exists(os.path.join(HERE, "live", "snapshot.json")) and sc.BASELINE, "no live snapshot and baseline")
+    def test_live_snapshot_baseline_and_replay(self):
         live = os.path.join(HERE, "live")
         s = json.loads(rd(os.path.join(live, "snapshot.json")))
         m = sc.Model(s, sc.Pricing.load(os.path.join(HERE, "pricing", "model_prices.json")))
-        rows, status, st_ok, _ = sc.doop_baseline(m)
-        self.assertEqual([v for _, _, v, _ in rows], ["MATCH"] * 4)
+        rows, status, st_ok, _ = sc.baseline_cohort(m)
+        self.assertEqual([v for _, _, v, _ in rows], ["MATCH"] * len(sc.BASELINE))
         self.assertTrue(st_ok, status)
         with tempfile.TemporaryDirectory() as d:
             a = self.run_report(os.path.join(live, "snapshot.json"), os.path.join(HERE, "pricing", "model_prices.json"), os.path.join(d, "a"))
@@ -360,7 +373,7 @@ class ReplayAndCollect(unittest.TestCase):
             if a[:2] == ["agent", "list"]: out([{"id": "ag1", "name": "A", "model": "model-a", "runtime_id": "rt", "thinking_level": "high", "instructions": "PRIVATE-INSTR"}])
             if a[:2] == ["project", "list"]:
                 out([{"id": "pz", "title": "Zed", "archived_at": "2026-12-18T00:00:00Z", "description": "PRIVATE-DESC"}] if "--archived" in a
-                    else [{"id": "p", "title": "cooper", "archived_at": None}])
+                    else [{"id": "p", "title": "alpha", "archived_at": None}])
             if a[:2] == ["issue", "list"]:
                 off = int(a[a.index("--offset") + 1])
                 iss = [{"id": f"i{off}", "identifier": f"RC-{off}", "status": "done", "status_category": "done",
@@ -391,7 +404,7 @@ class ReplayAndCollect(unittest.TestCase):
         self.assertEqual(s["issues"][0]["submission_pr"], "o/r#7")
         self.assertEqual(s["issues"][0]["member_touches"], ["2026-12-19T00:00:00Z"])
         self.assertIn("o/r#7", s["github_prs"])
-        self.assertEqual(s["projects"], [{"archived": False, "id": "p", "title": "cooper"}, {"archived": True, "id": "pz", "title": "Zed"}])
+        self.assertEqual(s["projects"], [{"archived": False, "id": "p", "title": "alpha"}, {"archived": True, "id": "pz", "title": "Zed"}])
         self.assertEqual(s["agents"][0]["thinking_level"], "high")
         for needle in ("PRIVATE", "example.com", '"secret"', '"result"', '"attribution"'):
             self.assertNotIn(needle, raw)
@@ -521,7 +534,7 @@ class R3Regressions(unittest.TestCase):
         s["runs"].append(R("r6", "i4", done="2026-12-19T12:20:00Z", usage=[U("model-a", i=50_000)]))
         s["github_prs"]["o/r#3"] = {"state": "closed", "merged_at": "2026-12-19T12:40:00Z", "author": "b[bot]",
                                     "base_ref": "feature/z", "default_branch": "main"}
-        s["projects"] = [{"id": "p", "title": "cooper", "archived": False}]
+        s["projects"] = [{"id": "p", "title": "alpha", "archived": False}]
         return s
 
     def test_deliveries_drive_every_per_pr_metric(self):
@@ -575,8 +588,8 @@ class R3Regressions(unittest.TestCase):
         runs[-1]["started_at"] = None                                                   # untimed
         s = snap(runs, issues, gh={"o/r#1": {"state": "closed", "merged_at": "2026-12-19T03:00:00Z", "author": "b[bot]",
                                              "base_ref": "main", "default_branch": "main"}})
-        s["projects"] = [{"id": "pc", "title": "Tevo Office NAC", "archived": False},
-                         {"id": "pw", "title": "ReCheese Workspace", "archived": False}]
+        s["projects"] = [{"id": "pc", "title": "Alpha Office", "archived": False},
+                         {"id": "pw", "title": "Beta Workspace", "archived": False}]
         m = model(s)
         w = window(m)
         self.assertEqual(w["category_seconds"], {"Product": 3600.0, "Meta": 1800.0, "Unknown": 1500.0})
@@ -586,7 +599,7 @@ class R3Regressions(unittest.TestCase):
         md, _, _ = sc.render_markdown(m, cfg())
         self.assertIn("| Product | 1.0 | 52.2% | 1 | 100.0% |", md)
         self.assertIn("G4 product ≥ 80% of agent seconds: **BELOW**", md)
-        m2 = sc.Model(s, pricing(), asof=ASOF, product_pattern="recheese|tevo")
+        m2 = sc.Model(s, pricing(), asof=ASOF, product_pattern="beta|alpha")
         self.assertEqual(window(m2)["category_seconds"]["Meta"], 0.0)
 
     def test_rc50_task_join(self):

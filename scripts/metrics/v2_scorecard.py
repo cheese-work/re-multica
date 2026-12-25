@@ -39,17 +39,22 @@ TERMINAL = {"completed", "failed", "cancelled"}
 DONE_STATUSES = {"done"}
 REVIEW_STATUSES = {"agent_review", "in_review"}
 REWORK_STATUSES = {"in_progress", "todo", "backlog"}  # review sent work back; `blocked` is a wait, not rework
-DOOP_BASELINE = {
-    # PR -> (issues, merged_at UTC, merge sha prefix, runs, IO, cache_read, cache_write)
-    "cheese-work/doop#264": (("RC-53",), "2026-12-19T00:12:13Z", "d56c40d7", 8, 1813611, 39706887, 0),
-    "cheese-work/doop#265": (("RC-52", "RC-93"), "2026-12-19T17:01:55Z", "1e21654d", 33, 3286458, 173948806, 2063138),
-    "cheese-work/doop#269": (("RC-61", "RC-91"), "2026-12-19T17:02:20Z", "9ef2268b", 12, 1961622, 40712579, 192803),
-    "cheese-work/doop#270": (("RC-62",), "2026-12-18T23:27:44Z", "b633bd4c", 8, 2247591, 62166212, 0),
-}
-PRODUCT_PATTERN = r"cooper|erus|mmonetize|tevo"  # RC-51 G4: credit only Cooper, Erus, mMonetize and Tevo
+# Name patterns and baseline cohorts are deployment data: they stay outside the repository.
+PRODUCT_PATTERN = os.environ.get("RC146_PRODUCT_PATTERN") or r"(?!)"  # matches nothing when unset
 CATEGORIES = ("Product", "Meta", "Unknown")
 PR_URL = re.compile(r"github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)")
-DOOP_BASELINE_STATUS = {"completed": 58, "failed": 2, "cancelled": 1, "metered": 60}
+
+
+def load_baseline(path):
+    """{"prs": {"owner/repo#n": [issues, merged_at, sha8, runs, io, cache_read, cache_write]}, "status": {}}"""
+    if not path:
+        return {}, {}
+    with open(path) as f:
+        data = json.load(f)
+    return data["prs"], data["status"]
+
+
+BASELINE, BASELINE_STATUS = load_baseline(os.environ.get("RC146_BASELINE"))
 
 
 # ----------------------------------------------------------------------------- utils
@@ -322,7 +327,7 @@ def collect(args):
                                  if isinstance(usage, dict) else None),
             }
 
-    # GitHub verification of every linked PR (snapshot state can be stale, e.g. doop#264).
+    # GitHub verification of every linked PR (snapshot state can be stale, e.g. merged after the snapshot).
     pr_keys = sorted({p["key"] for x in issue_extra.values() for p in x["prs"]} | {i["submission_pr"] for i in issues if i.get("submission_pr")})
 
     run_tails = {r.replace("-", "")[-12:] for r in runs}
@@ -612,7 +617,7 @@ class Model:
         return m
 
     def issue_category(self, iid):
-        """Product if the issue's project title matches the RC-51 product set, Meta for any other known
+        """Product if the issue's project title matches the configured product pattern, Meta for any other known
         project, Unknown for chat/non-issue runs, missing projects or projects absent from the snapshot."""
         iss = self.issues.get(iid) if iid else None
         if not iss or not iss.get("project_id"):
@@ -736,10 +741,10 @@ def delta(a, b, fmt):
     return f"{(a - b) / b * 100:+.0f}%"
 
 
-def doop_baseline(model):
+def baseline_cohort(model):
     rows, status = [], defaultdict(int)
     allruns = {}
-    for key, (idents, merged_exp, sha, runs_e, io_e, cr_e, cw_e) in DOOP_BASELINE.items():
+    for key, (idents, merged_exp, sha, runs_e, io_e, cr_e, cw_e) in BASELINE.items():
         p = model.prs.get(key)
         if not p:
             rows.append((key, idents, "MISSING", None))
@@ -758,7 +763,7 @@ def doop_baseline(model):
     for r in allruns.values():
         status[r["status"]] += 1
         status["metered"] += int(r["metered"])
-    st_ok = all(status.get(k, 0) == v for k, v in DOOP_BASELINE_STATUS.items())
+    st_ok = all(status.get(k, 0) == v for k, v in BASELINE_STATUS.items())
     return rows, dict(status), st_ok, list(allruns.values())
 
 
@@ -966,28 +971,29 @@ def render_markdown(model, cfg):
     if cur["agent_share"]:
         L.append("Top agent token share this week: " + ", ".join(f"{a} {pct(s)}" for a, s in cur["agent_share"][:3]) + ".")
         L.append("")
-    L.append("### Doop baseline (#264/#265/#269/#270)")
-    L.append("")
-    L.append("Attribution: runs on the PR's linked issues (no shared parent), terminal, `completed_at ≤ GitHub merged_at`, deduped by run id.")
-    L.append("")
-    L.append("| PR | Issues | Merged (UTC, GitHub) | Merge SHA | Runs | IO | Cache read | Cache write | Matched USD | Token coverage | Baseline |")
-    L.append("|---|---|---|---|---:|---:|---:|---:|---:|---:|---|")
-    rows, status, st_ok, b_runs = doop_baseline(model)
-    for key, idents, verdict, gx in rows:
-        if gx is None:
-            L.append(f"| {key} | {'+'.join(idents)} | — | — | — | — | — | — | — | — | MISSING |")
-            continue
-        g, e = gx
-        diff = "" if verdict == "MATCH" else " (" + ", ".join(f"{k} {g[k]}≠{e[k]}" for k in e if g[k] != e[k]) + ")"
-        L.append(f"| {key} | {'+'.join(g['linked'])} | {g['merged']} | `{g['sha']}` | {g['runs']} | {g['io']:,} | {g['cr']:,} | "
-                 f"{g['cw']:,} | {usd_cov(g['usd'], g['cov'])} | {pct(g['cov']['token_coverage'])} | {verdict}{diff} |")
-    bcov = coverage(b_runs)
-    L.append("")
-    L.append(f"Run status: completed {status.get('completed', 0)}, failed {status.get('failed', 0)}, cancelled {status.get('cancelled', 0)}, "
-             f"metered {status.get('metered', 0)} of {len(b_runs)} → {'MATCH' if st_ok else 'DIFF'} vs baseline "
-             f"{DOOP_BASELINE_STATUS}. Matched USD {usd_cov(sum(r['usd'] for r in b_runs), coverage(b_runs))}; unpriced: "
-             + (", ".join(f"`{k}` {mtok(v)}" for k, v in bcov["missing"].items()) or "none") + ".")
-    L.append("")
+    if BASELINE:
+        L.append("### Baseline cohort")
+        L.append("")
+        L.append("Attribution: runs on the PR's linked issues (no shared parent), terminal, `completed_at ≤ GitHub merged_at`, deduped by run id.")
+        L.append("")
+        L.append("| PR | Issues | Merged (UTC, GitHub) | Merge SHA | Runs | IO | Cache read | Cache write | Matched USD | Token coverage | Baseline |")
+        L.append("|---|---|---|---|---:|---:|---:|---:|---:|---:|---|")
+        rows, status, st_ok, b_runs = baseline_cohort(model)
+        for key, idents, verdict, gx in rows:
+            if gx is None:
+                L.append(f"| {key} | {'+'.join(idents)} | — | — | — | — | — | — | — | — | MISSING |")
+                continue
+            g, e = gx
+            diff = "" if verdict == "MATCH" else " (" + ", ".join(f"{k} {g[k]}≠{e[k]}" for k in e if g[k] != e[k]) + ")"
+            L.append(f"| {key} | {'+'.join(g['linked'])} | {g['merged']} | `{g['sha']}` | {g['runs']} | {g['io']:,} | {g['cr']:,} | "
+                     f"{g['cw']:,} | {usd_cov(g['usd'], g['cov'])} | {pct(g['cov']['token_coverage'])} | {verdict}{diff} |")
+        bcov = coverage(b_runs)
+        L.append("")
+        L.append(f"Run status: completed {status.get('completed', 0)}, failed {status.get('failed', 0)}, cancelled {status.get('cancelled', 0)}, "
+                 f"metered {status.get('metered', 0)} of {len(b_runs)} → {'MATCH' if st_ok else 'DIFF'} vs baseline "
+                 f"{BASELINE_STATUS}. Matched USD {usd_cov(sum(r['usd'] for r in b_runs), coverage(b_runs))}; unpriced: "
+                 + (", ".join(f"`{k}` {mtok(v)}" for k, v in bcov["missing"].items()) or "none") + ".")
+        L.append("")
     L.append("### Data quality checks")
     L.append("")
     fz = [(i["identifier"], i["server_usage"]) for i in model.issues.values() if i.get("server_usage")
@@ -1028,7 +1034,7 @@ def render_markdown(model, cfg):
     L.append("- USD / delivery and USD / closed issue divide all matched USD in the window by deliveries / closed issues. "
              "Both are lower bounds while token coverage is below 100%.")
     L.append("- Cache hit = cache_read ÷ (input + cache_read + cache_write). The priced-rows rate is the one paired with cache USD.")
-    L.append("- Per-PR distribution uses attributed cost (Doop rule above); per-issue distribution uses lifetime cost of issues closed in the window.")
+    L.append("- Per-PR distribution uses attributed cost (merge-time rule above); per-issue distribution uses lifetime cost of issues closed in the window.")
     L.append("- Closed issue = current status `done` with its last transition to `done` inside the window. Deliveries are defined above.")
     L.append("- Human touches = member-authored comments and activities on linked issues up to merge. First pass = no review→rework status transition before merge.")
     L.append("- Quantiles: linear interpolation (type 7). Gini on per-item USD. Fail % = failed ÷ terminal runs.")
@@ -1211,7 +1217,7 @@ def main(argv=None):
     r.add_argument("--wei-prs-per-day-target", type=float, default=5.0)
     r.add_argument("--wei-fail-ceiling", type=float, default=0.25)
     r.add_argument("--wei-min-coverage", type=float, default=0.95)
-    r.add_argument("--product-pattern", default=PRODUCT_PATTERN, help="regex on project title for Product (RC-51 G4)")
+    r.add_argument("--product-pattern", default=PRODUCT_PATTERN, help="regex on project title for Product (env RC146_PRODUCT_PATTERN)")
     r.add_argument("--product-target", type=float, default=0.80)
     r.set_defaults(fn=report)
     a = ap.parse_args(argv)

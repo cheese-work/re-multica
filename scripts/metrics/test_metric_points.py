@@ -1,7 +1,10 @@
 import datetime as dt
 import json
+import re
+import os
 import tempfile
 import unittest
+from unittest import mock
 
 import metric_points as mp
 import v2_scorecard as sc
@@ -112,16 +115,30 @@ class Points(unittest.TestCase):
 
     def test_sql_replays_identically_and_upserts(self):
         model = sc.Model(snap(*one()), sc.Pricing(PRICES, {}), asof=ASOF)
-        ws = "31c9f1e1-67b3-42e4-b3f0-f9e38612f0fc"
+        ws = "00000000-0000-4000-8000-000000000001"
         a = mp.sql(ws, {DAY: mp.points(model, DAY)})
         self.assertEqual(a, mp.sql(ws, {DAY: mp.points(model, DAY)}))
         self.assertIn("ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE", a)
         self.assertIn("NULL", a)
 
 
+    def test_no_real_workspace_id_is_committed(self):
+        uuid_re = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+        for name in sorted(os.listdir(mp.HERE)):
+            path = os.path.join(mp.HERE, name)
+            if os.path.isfile(path):
+                with open(path, errors="ignore") as f:
+                    found = [u for u in uuid_re.findall(f.read()) if not u.startswith("00000000-")]
+                self.assertEqual(found, [], f"{name}: use a synthetic 00000000- ID")
+
+    def test_apply_needs_a_configured_database_command(self):
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(SystemExit, "METRICS_PSQL"):
+            mp.main(["--snapshot", "absent", "--workspace-id", "x", "--apply"])
+
+
 class Makers(unittest.TestCase):
     def test_body_then_run_record_then_unknown(self):
-        tails = {"c18f0bfd3b17"}
+        tails = {"0123456789ab"}
         for body, ref, want in (
                 ("Agent: DevPool · Requested by: @x · Issue: RC-663\nOrca chat: none", "x", "v2"),
                 ("Role: DevPool. Tool: Claude Code in Orca.", "x", "orca"),
@@ -129,9 +146,9 @@ class Makers(unittest.TestCase):
                 ("Role: DevPool · Orca tasks task_0123456789ab (change)", "x", "orca"),
                 ('RC-569 · DevPool, Claude Code, Orca workspace "rc-569".', "x", "orca"),
                 ("Author lab: Anthropic. Agent: DevPool · Requested by: @x · Issue: RC-5", "x", "v2"),
-                ("Agent: E5 Engineer · Requested by: @x · Issue: CHE-1", "x", "v1"),
+                ("Agent: Engineer · Requested by: @x · Issue: CHE-1", "x", "v1"),
                 ("Totals arrive from the Orca coordinator.", "x", "unknown"),
-                (None, "agent/devpool/c18f0bfd3b17", "v2"),
+                (None, "agent/devpool/0123456789ab", "v2"),
                 (None, "agent/devpool/000000000000", "unknown")):
             self.assertEqual(sc.classify_maker(body, ref, tails), want, body)
         self.assertEqual(sc.revert_targets("o/r", "Reverts o/r#4\nReverts #5"), ["o/r#4", "o/r#5"])
@@ -141,7 +158,7 @@ class Makers(unittest.TestCase):
             json.dump({"github_prs": {"o/r#1": {"error": "gh: HTTP 502"}}}, f)
             f.flush()
             with self.assertRaisesRegex(SystemExit, "nothing written"):
-                mp.main(["--snapshot", f.name, "--workspace-id", "x", "--apply"])
+                mp.main(["--snapshot", f.name, "--workspace-id", "x", "--psql", "false", "--apply"])
 
     def test_404_on_a_pr_known_as_merged_writes_nothing(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
@@ -149,7 +166,7 @@ class Makers(unittest.TestCase):
                        "github_prs": {"o/r#1": {"error": "gh: Not Found (HTTP 404)"}}}, f)
             f.flush()
             with self.assertRaisesRegex(SystemExit, "nothing written"):
-                mp.main(["--snapshot", f.name, "--workspace-id", "x", "--apply"])
+                mp.main(["--snapshot", f.name, "--workspace-id", "x", "--psql", "false", "--apply"])
 
 
 if __name__ == "__main__":
