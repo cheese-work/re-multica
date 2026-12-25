@@ -605,7 +605,8 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err != nil {
 		return err
 	}
-	if w.SystemRule.String == SystemRuleBlockersDone && !met {
+	// A signal admission kept is withdrawn when it stops being true.
+	if !met && (w.SystemRule.String == SystemRuleBlockersDone || strings.HasPrefix(w.LastError.String, heldNotePrefix)) {
 		if err = q.DiscardWakeupReceipts(ctx, w.ID); err != nil {
 			return err
 		}
@@ -850,14 +851,25 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
 	}
-	_, admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID})
+	_, admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID, HeldNote: w.LastError.String})
 	if reason, declined := AdmissionReason(admitErr); declined {
 		facts["outcome"], facts["reason"] = "none", string(reason)
-		if err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids}); err != nil {
+		// The signal fires only once. A pause and a full WIP cap lift by
+		// themselves, so its inputs stay and a later pass asks again; the
+		// timeline says so once.
+		held := reason == dispatch.ReasonDispatchPaused || reason == dispatch.ReasonWIPFull
+		if held {
+			err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: heldNote(reason), Valid: true}})
+		} else {
+			err = q.ConsumeWakeupReceipts(ctx, db.ConsumeWakeupReceiptsParams{Ids: ids})
+		}
+		if err != nil {
 			return err
 		}
-		if err = note(wakeupActivityTriggered, facts); err != nil {
-			return err
+		if !held || w.LastError.String != heldNote(reason) {
+			if err = note(wakeupActivityTriggered, facts); err != nil {
+				return err
+			}
 		}
 		if err = commit(); err == nil {
 			s.Tasks.publishAdmission(ctx, admitErr)
