@@ -259,3 +259,40 @@ func TestManagedDaemonReportsAServerRestartAsUnavailable(t *testing.T) {
 		t.Fatalf("reports = %v", reports)
 	}
 }
+
+// The helper's health timeout starts with the unit, so a daemon on trial beats
+// at once instead of after its usual jittered interval.
+func TestTrialDaemonSendsItsFirstHeartbeatAtOnce(t *testing.T) {
+	beats := make(chan struct{}, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "heartbeat") {
+			beats <- struct{}{}
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	writeUpdatePhase(t, dir, "trial")
+	d := newDrainDaemonOn(t, &drainFixture{}, t.TempDir(), 1, srv.URL)
+	d.updateGate = newUpdateGate(dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); d.heartbeatLoop(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-beats:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no heartbeat within the health timeout")
+	}
+}
+
+// A claim decided before the journal held claiming can still become a task.
+func TestHealthReportsClaimsInFlight(t *testing.T) {
+	d := newDrainDaemon(t, t.TempDir(), 1).d
+	if !d.tryEnterClaim() {
+		t.Fatal("claim refused")
+	}
+	if got := healthOf(t, d).ClaimsInFlight; got != 1 {
+		t.Fatalf("claims_in_flight = %d", got)
+	}
+}

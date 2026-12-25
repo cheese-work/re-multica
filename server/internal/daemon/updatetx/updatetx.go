@@ -101,6 +101,7 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		if err := cfg.stop(ctx); err != nil {
 			return cfg.restore(ctx, j, "stop failed")
 		}
+		crashPoint("stopped")
 		if err := cfg.Approve(); err != nil {
 			return cfg.restore(ctx, j, "approval withdrawn")
 		}
@@ -145,11 +146,32 @@ func Recover(ctx context.Context, cfg Config) error {
 				return cfg.block(ctx, j)
 			}
 			return cfg.restored(ctx, j)
+		case phaseSwap, phaseUntouched:
+			if got, err := hashFile(cfg.Live); err == nil && got == j.PriorSHA {
+				return cfg.resume(ctx, j)
+			}
 		case phaseTrial:
 			j.Quarantine = true
 		}
 		return cfg.restore(ctx, j, cmp.Or(j.Reason, "install interrupted"))
 	})
+}
+
+// resume ends an attempt that never replaced the binary. The daemon may still be
+// running work, so it is started, which leaves an active service alone.
+func (cfg Config) resume(ctx context.Context, j *journal) error {
+	ctx = context.WithoutCancel(ctx)
+	j.Reason = cmp.Or(j.Reason, "install interrupted")
+	if err := cfg.dir().save(j, phaseUntouched); err != nil {
+		return errors.Join(ErrBlocked, err)
+	}
+	start, cancel := context.WithTimeout(ctx, cmp.Or(cfg.StartTimeout, 30*time.Second))
+	defer cancel()
+	if err := cfg.Supervisor.Start(start); err != nil {
+		cfg.alert(ctx, j, "blocked")
+		return errors.Join(ErrBlocked, err)
+	}
+	return cfg.restored(ctx, j)
 }
 
 func (cfg Config) restore(ctx context.Context, j *journal, reason string) error {

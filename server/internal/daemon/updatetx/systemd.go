@@ -35,6 +35,7 @@ type health struct {
 	Status string `json:"status"`
 	PID    int    `json:"pid"`
 	Tasks  int64  `json:"active_task_count"`
+	Claims int    `json:"claims_in_flight"`
 	Ready  string `json:"update_ready"`
 	Ack    *Ack   `json:"update_ack"`
 }
@@ -100,6 +101,16 @@ func (s Systemd) Preflight(ctx context.Context) error {
 		return fmt.Errorf("update: %s has no launch guard run by a pinned copy", s.Unit)
 	}
 	h, err := s.health(ctx)
+	// A claim in flight can still become a task.
+wait:
+	for err == nil && h.Claims != 0 && h.Tasks == 0 {
+		select {
+		case <-ctx.Done():
+			break wait
+		case <-time.After(pollEvery):
+			h, err = s.health(ctx)
+		}
+	}
 	switch {
 	case err != nil:
 		return fmt.Errorf("update: the daemon does not answer: %w", err)
@@ -107,7 +118,7 @@ func (s Systemd) Preflight(ctx context.Context) error {
 		return fmt.Errorf("update: the daemon on %s is not the one %s runs", s.Health, s.Unit)
 	case h.Status != "running" || h.Ready != s.Journal:
 		return errors.New("update: the daemon cannot acknowledge a release: it needs this journal, a runtime, and a recent server answer for each")
-	case h.Tasks != 0:
+	case h.Tasks != 0 || h.Claims != 0:
 		return errors.New("update: the daemon is not idle")
 	}
 	return nil

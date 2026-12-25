@@ -888,6 +888,29 @@ test_with_server_stops_without_compose_v2() {
   _require_compose_preflight_failure "$tmp" "no compose v2" "Docker Compose v2 is required" || return 1
 }
 
+test_managed_binary_is_not_replaced() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_sandbox "$tmp"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/stub-bin/brew"
+  chmod +x "$tmp/stub-bin/brew"
+  mkdir -p "$tmp/install-bin"
+  echo managed >"$tmp/install-bin/multica"
+  : >"$tmp/install-bin/multica.update-journal"
+
+  if _run_installer "$tmp" >"$tmp/out" 2>&1; then
+    echo "installer replaced a managed binary" >&2
+    return 1
+  fi
+  if ! grep -q "managed by an update helper" "$tmp/out" || [ "$(cat "$tmp/install-bin/multica")" != managed ]; then
+    cat "$tmp/out" >&2
+    return 1
+  fi
+}
+
+test_managed_binary_is_not_replaced
 test_brew_install_failure_falls_back_to_release_binary
 test_brew_tap_failure_falls_back_to_release_binary
 test_remote_ssh_install_prints_token_login_hint

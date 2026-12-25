@@ -137,3 +137,20 @@ func TestSystemdStartsPastTheLimitAndWaitsForThisAttempt(t *testing.T) {
 		t.Fatalf("ack: %+v %v", ack, err)
 	}
 }
+
+func TestSystemdPreflightWaitsForClaimsInFlight(t *testing.T) {
+	u := newUnit(t)
+	u.answer("claims_in_flight", 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := u.Preflight(ctx); err == nil {
+		t.Fatal("accepted a daemon with a claim in flight")
+	}
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		u.answer("claims_in_flight", 0)
+	}()
+	if err := u.Preflight(context.Background()); err != nil {
+		t.Fatalf("after the claim ended: %v", err)
+	}
+}

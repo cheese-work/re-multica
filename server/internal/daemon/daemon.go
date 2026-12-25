@@ -5260,7 +5260,11 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		interval = 15 * time.Second
 	}
 	state := &heartbeatRoundState{interval: interval}
-	timer := time.NewTimer(time.Duration(rand.Int63n(int64(interval))))
+	first := time.Duration(rand.Int63n(int64(interval)))
+	if d.updateGate != nil && d.updateGate.boot.AttemptID != "" {
+		first = 0 // the helper's health timeout is already running
+	}
+	timer := time.NewTimer(first)
 	defer timer.Stop()
 
 	consecutiveTransientFailures := 0
