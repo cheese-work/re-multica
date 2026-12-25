@@ -31,6 +31,7 @@ import type { ChildProgress } from "./list-row";
 import { IssueActionsContextMenu } from "../actions";
 import { runConfirmIntent } from "../actions/run-confirm-gate";
 import { LabelChip } from "../../labels/label-chip";
+import { IssueStoppedMarker, withoutStoppedMark } from "./issue-stopped-marker";
 import { IssueAgentActivityIndicator } from "./issue-agent-activity-indicator";
 import { CustomStatusChip, useIsCustomStatus } from "./custom-status-chip";
 import { IssueBlockedMarker } from "./issue-blockers";
@@ -87,7 +88,7 @@ export const BoardCardContent = memo(function BoardCardContent({
     .filter((id) => id !== groupedPropertyId)
     .map((id) => workspaceProperties.find((p) => p.id === id))
     .filter((p): p is IssueProperty => !!p && issue.properties?.[p.id] !== undefined);
-  const labels = issue.labels ?? [];
+  const labels = withoutStoppedMark(issue.labels);
 
   const surfaceActions = useIssueSurfaceActionsOptional();
   const { entryOf } = useIssueStatuses(cardWsId);
@@ -228,6 +229,7 @@ export const BoardCardContent = memo(function BoardCardContent({
           <p className="text-caption tabular-nums text-muted-foreground truncate">{issue.identifier}</p>
           <IssueBlockedMarker className="relative z-10" issue={issue} />
           <IssueParkedMarker className="relative z-10" issue={issue} />
+          <IssueStoppedMarker issue={issue} />
           <IssueDuplicateOfMarker issue={issue} className="relative z-10" />
         </div>
         <div className="flex shrink-0 items-center gap-2 empty:hidden">

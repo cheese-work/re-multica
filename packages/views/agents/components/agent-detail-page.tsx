@@ -100,6 +100,7 @@ import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-sectio
 import { AgentWhereItRunsSection } from "./agent-where-it-runs-section";
 import { AgentWorkDialog } from "./agent-work-dialog";
 import { AgentWorkSections } from "./tabs/activity-tab";
+import { AgentHealthNotices } from "./agent-health-notices";
 
 const AGENT_DETAIL_LAYOUT_ID = "multica_agent_detail_layout";
 
@@ -698,6 +699,9 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             />
             <AgentChannelLinks agent={agent} />
             {notices.length > 0 && <div className="space-y-2">{notices}</div>}
+            {!isArchived && (
+              <AgentHealthNotices agent={agent} runtime={runtime} canEdit={canEdit.allowed} Notice={Notice} />
+            )}
           </div>
 
           <AgentWorkSections

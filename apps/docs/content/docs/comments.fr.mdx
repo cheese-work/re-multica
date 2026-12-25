@@ -32,6 +32,8 @@ Cliquez sur l'icône **Ouvrir le journal complet** dans l'en-tête d'un commenta
 
 Les commentaires publiés depuis un client externe via [Multica MCP](/multica-mcp) affichent un badge `via MCP` (ou `via MCP · <client>`) dans la chronologie. Tous les lecteurs voient le badge et l'infobulle ; l'auteur du commentaire (hors invité) peut aussi cliquer dessus pour ouvrir l'entrée correspondante dans **Paramètres → Accès développeur → Journaux**.
 
+Le commentaire d’un membre indique aussi comment il a été écrit : **Dans l’app** (application web, de bureau ou mobile avec une session ouverte) ou **Par jeton** (jeton d’accès personnel, utilisé par la CLI et les scripts API). Le serveur le déduit des identifiants et l’expose dans `actor_source` (`session`, `token` ou `mcp`). Sans badge, l’origine est inconnue, y compris pour les anciens commentaires. **Dans l’app** désigne les identifiants utilisés, pas la saisie : un outil qui pilote un navigateur connecté ou détient un jeton de session affiche la même chose.
+
 Dès qu'une tâche compte un fil de discussion ou des sous-tâches, sa page sur Web et Desktop affiche une colonne de repères à droite : un repère long par fil, un court par réponse visible (les passages de relais internes d'escouade repliés n'encombrent pas la colonne et apparaissent comme une ligne de résumé dépliable dans le plan). Survolez-la pour ouvrir le plan de tous les fils, et cliquez sur une entrée pour aller au commentaire, y compris dans un fil résolu replié. Dans les volets desktop étroits, cette colonne cède la place au bouton **Navigation rapide** en haut à droite, qui ouvre le même plan avec les actions pour revenir en haut ou descendre tout en bas.
 
 ## Replier les passages de relais internes

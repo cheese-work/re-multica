@@ -140,6 +140,8 @@ A PR is deployed when its merge commit is in its repository's latest successful 
 
 A pattern ending in `/` covers everything below that directory, a pattern without `/` matches file names in any directory, and `*` does not cross `/`. The file is read from the default branch through the GitHub App, which needs **Contents** read access. An unlisted file and any change under `.multica/` count as other files. A missing or invalid file keeps the normal behavior: the chosen status, with no wait.
 
+**Issues left behind.** A workspace owner or admin can call `POST /api/workspaces/{id}/delivery/reconcile` (as a person, not from an agent run) for issues still in the chosen status with every linked PR merged and nothing waiting: merged before the gate was on, a refused move, or a run that failed or never started. On its own the call only reports. With `?dry_run=false`, an all-`none` issue moves to `Done`, and a `pipeline` or `live` one waits for the deployment again, so no run starts before it. Unclassified issues and refused moves are reported and left alone. Each call covers 50 issues; pass `next_after` back as `?after=`.
+
 ## Multiple workspaces
 
 The same GitHub App installation can be connected to multiple Multica workspaces. GitHub events flow into each workspace separately and are matched against each workspace's own issue prefix.

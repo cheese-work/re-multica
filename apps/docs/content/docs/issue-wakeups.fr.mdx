@@ -182,6 +182,14 @@ Pour gérer les règles existantes :
 
 `list`, `get` et `runs` affichent un tableau avec `--output table`. Pour les autres commandes, voir [Utiliser le CLI](/cli).
 
+## Tâches arrêtées sans réveil [#stopped-check]
+
+Le serveur peut repérer les tâches **In progress** que plus rien ne fera avancer : aucune exécution inachevée, aucun réveil pouvant encore se déclencher, aucun bloqueur ouvert, aucune carte de question sans réponse, aucune activité depuis 6 heures et aucun membre comme assigné. Cette vérification est désactivée par défaut. Un propriétaire ou un administrateur de l'espace de travail l'active en mettant `stopped_issue_check` à `true` dans les paramètres de l'espace de travail avec `PATCH /api/workspaces/{id}`. La requête remplace tout l'objet de paramètres : envoyez les paramètres actuels avec cette clé ajoutée.
+
+- La vérification lance d'abord une exécution de l'agent assigné ou du chef de squad, invité à continuer, ajouter un réveil, poser une carte de question ou changer le statut.
+- Une tâche toujours arrêtée ensuite, ou sans agent à lancer, reçoit le label **Stopped (auto)**. Les cartes du tableau et les lignes de liste l'affichent même quand les labels sont masqués. Il est retiré dès que la tâche avance de nouveau.
+- Une même tâche est réveillée au plus une fois par jour, et personne ne reçoit de notification.
+
 ## Réveils et automatisations [#vs-autopilots]
 
 Une [automatisation](/autopilots) lance du travail nouveau, encore et encore, à partir d'un calendrier ou d'un webhook, et peut créer une tâche à chaque fois. Un réveil appartient à une tâche existante : il ramène un agent vers cette tâche après une heure ou un événement donnés, et se termine avec elle.

@@ -140,6 +140,8 @@ Une PR est déployée quand son commit de fusion figure dans le dernier déploie
 
 Un motif terminé par `/` couvre tout le contenu de ce répertoire, un motif sans `/` correspond aux noms de fichiers dans n'importe quel répertoire, et `*` ne franchit pas `/`. La GitHub App lit le fichier sur la branche par défaut et a besoin de l'accès en lecture **Contents**. Un fichier non listé et tout changement sous `.multica/` comptent comme d'autres fichiers. Un fichier absent ou invalide conserve le comportement normal : le statut choisi, sans attente.
 
+**Tickets restés en arrière.** Un propriétaire ou un administrateur de l'espace de travail peut appeler `POST /api/workspaces/{id}/delivery/reconcile` (en personne, pas depuis une exécution d'agent) pour les tickets encore au statut choisi alors que toutes les PR liées sont fusionnées et que rien n'est en attente : fusion antérieure à l'activation, déplacement refusé, ou exécution en échec ou jamais lancée. Sans paramètre, l'appel ne fait que rendre compte. Avec `?dry_run=false`, un ticket entièrement `none` passe à `Done`, et un ticket `pipeline` ou `live` attend de nouveau le déploiement, sans exécution avant celui-ci. Les tickets non classés et les déplacements refusés sont signalés et laissés tels quels. Chaque appel couvre 50 tickets ; renvoyez `next_after` dans `?after=`.
+
 ## Plusieurs espaces de travail
 
 Une même installation de la GitHub App peut être connectée à plusieurs espaces de travail Multica. Les événements GitHub parviennent à chaque espace de travail séparément et sont comparés au préfixe de tâche propre à chacun.

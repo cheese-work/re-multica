@@ -182,6 +182,13 @@
     "manage": "管理",
     "instructions_empty": "まだ指示はありません。"
   },
+  "health": {
+    "model_unknown_provider": "ランタイムのモデル一覧にプロバイダー {{provider}} がないため、{{model}} を使う実行は失敗する可能性が高いです。",
+    "model_unlisted": "{{model}} はランタイムのモデル一覧にありません。実行が失敗する可能性があります。",
+    "model_unverified": "{{model}} をランタイムのモデル一覧と照合できませんでした。",
+    "check_again": "再確認",
+    "runs_failing": "直近 {{runs}} 件の実行が失敗しました: {{reason}}。最初の失敗は{{time}}です。"
+  },
   "panel": {
     "status": "ステータス",
     "runs_7d": "実行 (7日)",
