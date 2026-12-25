@@ -971,6 +971,12 @@
     "sending": "전송 중...",
     "retry_send": "다시 시도",
     "discard_failed": "삭제",
+    "origin": {
+      "session": "앱",
+      "session_hint": "로그인한 웹, 데스크톱 또는 모바일 앱에서 작성",
+      "token": "토큰",
+      "token_hint": "개인 액세스 토큰(CLI 또는 API)으로 작성"
+    },
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",

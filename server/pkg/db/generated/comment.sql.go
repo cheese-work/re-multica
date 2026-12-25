@@ -3335,6 +3335,13 @@ WITH locked_issue AS MATERIALIZED (
         suppressed_agent_ids = CASE WHEN target.content IS DISTINCT FROM $2
                                     THEN $6::uuid[]
                                     ELSE comment.suppressed_agent_ids END,
+        -- Set only for a token edit; NULL keeps the stored origin.
+        actor_source = CASE WHEN target.content IS DISTINCT FROM $2
+                            THEN COALESCE($7::text, comment.actor_source)
+                            ELSE comment.actor_source END,
+        actor_source_label = CASE WHEN target.content IS DISTINCT FROM $2 AND $7::text IS NOT NULL
+                                  THEN $8::text
+                                  ELSE comment.actor_source_label END,
         revision = comment.revision + CASE WHEN target.did_change THEN 1 ELSE 0 END,
         updated_at = CASE WHEN target.did_change THEN now() ELSE comment.updated_at END
     FROM target
@@ -3381,12 +3388,14 @@ FROM updated_comment
 `
 
 type UpdateCommentParams struct {
-	ID                 pgtype.UUID   `json:"id"`
-	Content            string        `json:"content"`
-	SourceTaskID       pgtype.UUID   `json:"source_task_id"`
-	ExpectedRevision   pgtype.Int8   `json:"expected_revision"`
-	ContentBase        pgtype.Text   `json:"content_base"`
-	SuppressedAgentIds []pgtype.UUID `json:"suppressed_agent_ids"`
+	ID                   pgtype.UUID   `json:"id"`
+	Content              string        `json:"content"`
+	SourceTaskID         pgtype.UUID   `json:"source_task_id"`
+	ExpectedRevision     pgtype.Int8   `json:"expected_revision"`
+	ContentBase          pgtype.Text   `json:"content_base"`
+	SuppressedAgentIds   []pgtype.UUID `json:"suppressed_agent_ids"`
+	EditActorSource      pgtype.Text   `json:"edit_actor_source"`
+	EditActorSourceLabel pgtype.Text   `json:"edit_actor_source_label"`
 }
 
 type UpdateCommentRow struct {
@@ -3431,6 +3440,8 @@ func (q *Queries) UpdateComment(ctx context.Context, arg UpdateCommentParams) (U
 		arg.ExpectedRevision,
 		arg.ContentBase,
 		arg.SuppressedAgentIds,
+		arg.EditActorSource,
+		arg.EditActorSourceLabel,
 	)
 	var i UpdateCommentRow
 	err := row.Scan(
