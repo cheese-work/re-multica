@@ -15,8 +15,6 @@ MAKERS = ("v1", "v2", "orca", "unknown")
 MOVE_DAY = "2026-12-17"  # earlier days hold V1 totals from import_v1.py
 FOLLOW_UP = dt.timedelta(days=7)
 HERE = os.path.dirname(os.path.abspath(__file__))
-PSQL = ('podman exec -i multica-upstream_postgres_1 sh -c '
-        "'exec psql -q -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"'")
 
 
 def never_ran(r):
@@ -140,10 +138,13 @@ def main(argv=None):
                     help="ICT date, repeatable (default: the last 8 days)")
     ap.add_argument("--orca-dir")
     ap.add_argument("--apply", action="store_true", help="write to the database; otherwise print the SQL")
-    ap.add_argument("--psql", default=PSQL)
+    ap.add_argument("--psql", default=os.environ.get("METRICS_PSQL"),
+                    help="shell command that runs SQL from stdin (env METRICS_PSQL)")
     a = ap.parse_args(argv)
     if any(d < MOVE_DAY for d in a.day or []):
         sys.exit(f"days before {MOVE_DAY} hold V1 totals (import_v1.py); nothing written")
+    if a.apply and not a.psql:
+        sys.exit("--apply needs METRICS_PSQL or --psql; nothing written")
     with open(a.snapshot) as f:
         snap = json.load(f)
     # A PR GitHub did not answer for drops out of the day: never overwrite stored values with that.

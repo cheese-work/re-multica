@@ -2,7 +2,9 @@
 """Load the V1 daily totals (CSV, 17 Nov to 16 Dec 2026) into metric_point (RC-663). Empty means no data."""
 import argparse
 import csv
+import os
 import subprocess
+import sys
 
 import metric_points as mp
 
@@ -32,8 +34,11 @@ def main(argv=None):
     ap.add_argument("csv")
     ap.add_argument("--workspace-id", required=True)
     ap.add_argument("--apply", action="store_true", help="write to the database; otherwise print the SQL")
-    ap.add_argument("--psql", default=mp.PSQL)
+    ap.add_argument("--psql", default=os.environ.get("METRICS_PSQL"),
+                    help="shell command that runs SQL from stdin (env METRICS_PSQL)")
     a = ap.parse_args(argv)
+    if a.apply and not a.psql:
+        sys.exit("--apply needs METRICS_PSQL or --psql; nothing written")
     with open(a.csv, newline="") as f:
         text = mp.sql(a.workspace_id, points(csv.DictReader(f)))
     if not a.apply:

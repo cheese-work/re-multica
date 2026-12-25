@@ -1,6 +1,6 @@
 ## v2-scorecard (RC-146)
 
-Deterministic, zero-LLM scorecard for ReCheese V2: matched USD per default-branch delivery and per closed issue, issues, runs and tokens per delivery, Product/Meta/Unknown share, distributions, waste, cache hit by (model, agent), WEI, plus the Doop #264/#265/#269/#270 baseline. Python 3 stdlib only.
+Deterministic, zero-LLM scorecard for V2: matched USD per default-branch delivery and per closed issue, issues, runs and tokens per delivery, Product/Meta/Unknown share, distributions, waste, cache hit by (model, agent), WEI, plus an optional baseline cohort (`RC146_BASELINE`, a local JSON file). Python 3 stdlib only.
 
 ### Use
 
@@ -9,7 +9,7 @@ Deterministic, zero-LLM scorecard for ReCheese V2: matched USD per default-branc
 python3 v2_scorecard.py collect --gh gh --out snapshot.json   # schema rc146-snapshot/1; r2 adds PR base/default branch
 # offline replay, byte-identical for the same inputs; ~0.15 s
 python3 v2_scorecard.py report --snapshot snapshot.json --pricing pricing/model_prices.json \
-  --pricing-meta pricing/provenance.json --format all --out scorecard
+  --format all --out scorecard
 # -> scorecard.md (full), scorecard.digest.md (RC-114, 3 lines, empty = silent), scorecard.rc50.txt (RC-50 cohorts),
 #    scorecard.rc50-tasks.tsv (RC-50 task/attempt join, one row per run usage row)
 python3 -m unittest -v test_v2_scorecard
@@ -19,7 +19,7 @@ python3 -m unittest -v test_v2_scorecard
 
 ### Rate provenance
 
-`pricing/model_prices.json` = `cheese-work/sub2api` `main` @ `a0398a7a8e620b8cc4ef107b9acee8846fb9983a`, path `backend/resources/model-pricing/model_prices_and_context_window.json`, git blob `1a82a7e111c0ffbf1075cb3ff7985926e01a65de`, sha256 `83a60390565102cbdb9cfd963a7c8e6cd62ced1ed980642940d879235317ed13`, 229 entries. Refreshed for RC-663: the RC-146 r3 pin had no `claude-sonnet-5-6` or `claude-opus-5-6`.
+`pricing/model_prices.json` is a pinned LiteLLM-format price table (229 entries). Every report prints its sha256; `--pricing-meta` can add the source of a local copy.
 
 ### Pricing rules
 
@@ -28,7 +28,6 @@ python3 -m unittest -v test_v2_scorecard
 - Run pricing: priced / partial / unpriced / unmetered (terminal run with no usage rows). Unpriced tokens are listed per model, never added as $0. Server `cost_usd_ticks` is ignored and reported as a false-zero check.
 - Display: `$x` exact, `≥ $x` lower bound (some tokens unpriced), `UNPRICED` (no tokens priced). RC-50 lines carry `pricing=priced|partial|unpriced` with `usd=<exact>`, `usd=UNKNOWN usd_matched=<lower bound>` or `usd=UNPRICED`; the totals line has `usd_total=UNKNOWN` while any token is unpriced. A real zero rate stays `pricing=priced usd=0.0000`.
 - Cache hit everywhere: `cache_read / (input + cache_read + cache_write)`. Each rate is paired with cache-read, cache-write and matched cache USD over fully priced rows; unpriced cohorts show `UNPRICED`; empty denominators show n/a.
-- Neon check: `pricing/neon-check/` lists sub2api `main` and all 12 open PR heads at 01:14 ICT Dec 20, each with 0 `neon` keys. `gemini-4-neon-high` stays UNPRICED.
 
 ### Attribution and windows
 
@@ -43,7 +42,7 @@ python3 -m unittest -v test_v2_scorecard
 
 ### Product / Meta / Unknown (RC-51 G4)
 
-Product = issue project title matches `cooper|erus|mmonetize|tevo` (`--product-pattern`); Meta = any other project; Unknown = chat/non-issue runs, issues without a project, or projects missing from the snapshot. Shares use measured agent seconds (`completed_at − started_at`, each concurrent run counted) and delivery counts; Unknown stays in the denominator; target ≥ 80% (`--product-target`).
+Product = issue project title matches `--product-pattern` or `RC146_PRODUCT_PATTERN` (nothing when unset); Meta = any other project; Unknown = chat/non-issue runs, issues without a project, or projects missing from the snapshot. Shares use measured agent seconds (`completed_at − started_at`, each concurrent run counted) and delivery counts; Unknown stays in the denominator; target ≥ 80% (`--product-target`).
 
 ### RC-50 task join
 
@@ -92,7 +91,7 @@ python3 import_v1.py v1-daily.csv --workspace-id <workspace uuid> --apply
 
 ### Orca totals
 
-The Orca coordinator drops one file per ICT day into `~/.local/state/metric-points/orca-mac/` on E5, then the next job run reads it. Unknown amounts are `null`, not 0.
+The Orca coordinator drops one file per ICT day into `~/.local/state/metric-points/orca-mac/` on the job host, then the next job run reads it. Unknown amounts are `null`, not 0.
 
 `orca-mac-2026-12-26.json`:
 
@@ -100,15 +99,16 @@ The Orca coordinator drops one file per ICT day into `~/.local/state/metric-poin
 {"schema": "orca-mac/1", "date": "2026-12-26", "merged_prs": 4, "usd": 31.5, "wasted_usd": 2.1, "runs": 12}
 ```
 
-### Daily job (E5)
+### Daily job
 
-No model calls. Writes through `podman exec` into the self-host Postgres. Needs `gh` logged in (read access) and the Multica CLI logged in for the user running it.
+No model calls. Settings come from `~/.config/metric-points.env`: `METRICS_WORKSPACE_ID` and `METRICS_PSQL` (a command that runs SQL from stdin) are required, `METRICS_CLI_PROFILE` is optional; quote values that contain spaces. Needs `gh` logged in (read access) and the Multica CLI logged in for the user running it.
 
 ```sh
 mkdir -p ~/.local/lib/metric-points && cp -r scripts/metrics/. ~/.local/lib/metric-points/
 cp scripts/metrics/metric-points.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now metric-points.timer
 # one-off baseline
+set -a && . ~/.config/metric-points.env && set +a
 ~/.local/lib/metric-points/metric-points.sh --day 2026-12-19 --day 2026-12-20 --day 2026-12-21
 ```
 
