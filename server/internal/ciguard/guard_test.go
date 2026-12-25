@@ -185,3 +185,30 @@ func TestCheckCommandToleratesBareLoopsAndTimeouts(t *testing.T) {
 		_ = CheckArgs(strings.Fields(command))
 	}
 }
+
+// RC-561: comments are not commands, and do not open a quote or a heredoc.
+func TestCheckCommandIgnoresComments(t *testing.T) {
+	for _, command := range []string{
+		"echo ok # then; sleep 30",
+		"# while true; do sleep 1; done\ntrue",
+		"true # a; gh run watch 9",
+		"git commit -m \"$(cat <<'EOF'\nfix: x\n\nsleep 60\nEOF\n)\"",
+	} {
+		if reason := CheckCommand(command); reason != "" {
+			t.Errorf("CheckCommand(%q) denied: %s", command, reason)
+		}
+	}
+	for _, command := range []string{
+		"# don't wait\nsleep 30",
+		"# see <<EOF\nsleep 30",
+		"echo \"$((1<<4))\"\nsleep 30",
+		`echo \# x; sleep 30`,
+		"echo ${#list} $# a#b; sleep 30",
+		"eval 'true\n# why\nwhile true; do sleep 1; done' < /dev/null",
+		"bash -c 'true;\n# why\nsleep 30'",
+	} {
+		if CheckCommand(command) == "" {
+			t.Errorf("CheckCommand(%q) allowed a wait", command)
+		}
+	}
+}

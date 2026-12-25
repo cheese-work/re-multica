@@ -169,3 +169,37 @@ func TestWatchdogFailureReasonReadsTheStopPrefix(t *testing.T) {
 		}
 	}
 }
+
+// RC-561: a sleep polls only inside a loop's block, or when long. Text in
+// heredoc bodies, comments and arguments does not count.
+func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
+	for _, command := range []string{
+		// One short sleep, and "for" only in a heredoc comment.
+		"cd app\npython3 - <<'E'\n# typed text waits for a pause\nopen('x').read()\nE\n./server & sleep 2\nbun test browser",
+		"cat > replay.mjs <<'EOF'\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms))\nfor (const x of xs) {\n  await sleep(500)\n}\nEOF\nnode replay.mjs",
+		"git commit -m \"$(cat <<'EOF'\nfix: waits\n\nsleep 60\nwhile (x) { sleep 5 }\nEOF\n)\"",
+		"sleep 2\n# wait for the server",
+		"make test # while (busy) { Start-Sleep 5 }",
+		"Get-Date <# foreach ($i in 1..3) { Start-Sleep 30 } #>",
+		"for t in sleep timeout watch gh; do command -v $t; done",
+		"sleep 2; for f in *.go; do gofmt -l $f; done",
+		"sleep 2\nforeach ($f in $files) { Get-Item $f }\nStart-Sleep 2",
+		"echo wait for sleep 30",
+		`git commit -m "do not sleep 30"`,
+	} {
+		if reason := pollingCommand(command); reason != "" {
+			t.Errorf("pollingCommand(%q) = %q, want no poll", command, reason)
+		}
+	}
+	for _, command := range []string{
+		"while ($true)\n{\n  # check again\n  Start-Sleep 5\n}",
+		"$jobs.ForEach({ Start-Sleep 5 })",
+		"1..9 | ForEach-Object -Process { Start-Sleep 1 }",
+		`pwsh -c "while ($true) { if ($x) { break }; Start-Sleep 5 }"`,
+		"# don't stop\nStart-Sleep 30",
+	} {
+		if pollingCommand(command) == "" {
+			t.Errorf("pollingCommand(%q) missed a poll", command)
+		}
+	}
+}
