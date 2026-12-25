@@ -63,7 +63,7 @@ const (
 	// real work short, so this is 2h.
 	//
 	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
-	DefaultAgentIdleWatchdog                    = 2 * time.Hour
+	DefaultAgentIdleWatchdog = 2 * time.Hour
 	// DefaultAgentToolWatchdog caps one silent tool call (RC-330): a run that
 	// waits inside a tool holds a concurrency slot, so the tool budget is
 	// min(idle, 30m) unless MULTICA_AGENT_TOOL_WATCHDOG raises it.
@@ -189,6 +189,7 @@ type Config struct {
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
 	UpdateSource                   string                // "" = public releases; UpdateSourceServer = only the server's daemon release mirror
+	UpdateJournalDir               string                // set only on a managed install: the update helper\'s journal directory
 	AutoReloadEnabled              bool                  // restart when the multica binary on disk no longer matches the running version (default: true for CLI-launched daemons)
 	PollInterval                   time.Duration
 	WSClaimPollInterval            time.Duration // upper bound for healthy WS batch-claim safety polls; actual sleeps use downward-only jitter
@@ -807,6 +808,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AutoUpdateEnabled:               autoUpdateEnabled,
 		AutoUpdateCheckInterval:         autoUpdateInterval,
 		UpdateSource:                    updateSource,
+		UpdateJournalDir:                strings.TrimSpace(os.Getenv("MULTICA_DAEMON_UPDATE_JOURNAL")),
 		AutoReloadEnabled:               autoReloadEnabled,
 		TaskCacheIsolation:              taskCacheIsolation,
 		HealthPort:                      healthPort,

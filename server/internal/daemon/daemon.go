@@ -823,6 +823,8 @@ type Daemon struct {
 	// former into a second handoff.
 	restartMu             sync.Mutex
 	bootID                string
+	updateGate            *updateGate // nil unless the install is managed
+	drainLock             atomic.Pointer[os.File]
 	restartPreflight      func(context.Context, string) error
 	previousRestart       *RestartHandoff
 	restartHandoff        *RestartHandoff               // guarded by restartMu
@@ -1082,6 +1084,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.executionEnvironmentCommand = defaultExecutionEnvironmentCommand
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
+	d.updateGate = newUpdateGate(cfg.UpdateJournalDir)
 	return d
 }
 
@@ -5421,6 +5424,7 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	if resp == nil {
 		return
 	}
+	d.updateGate.serverAnswered(runtimeID)
 	if resp.PendingRestart != nil || resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
 		d.logger.Debug("heartbeat: pending actions",
 			"runtime_id", runtimeID,
@@ -6112,6 +6116,9 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 // either right after a failed/empty claim, or via the handleTask goroutine's
 // defer once the task is handed off.
 func (d *Daemon) tryEnterClaim() bool {
+	if d.updateGate.holdReason() != "" {
+		return false
+	}
 	d.claimMu.Lock()
 	defer d.claimMu.Unlock()
 	if d.pauseClaims {
