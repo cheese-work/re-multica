@@ -149,6 +149,32 @@ func (q *Queries) GetLastRuntimeMove(ctx context.Context, arg GetLastRuntimeMove
 	return i, err
 }
 
+const hasProviderOutageNotice = `-- name: HasProviderOutageNotice :one
+SELECT EXISTS (
+    SELECT 1 FROM inbox_item i
+    WHERE i.workspace_id = $1 AND i.details->>'exhausted_provider' = $2::text
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue t
+          JOIN agent_runtime rt ON rt.id = t.runtime_id
+          WHERE t.status = 'completed' AND t.completed_at > i.created_at
+            AND rt.workspace_id = i.workspace_id AND rt.provider = $2::text)
+)
+`
+
+type HasProviderOutageNoticeParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Provider    string      `json:"provider"`
+}
+
+// An outage ends when the provider completes a run again. Until then one notice
+// is enough, also across a reset time or a quiet hour.
+func (q *Queries) HasProviderOutageNotice(ctx context.Context, arg HasProviderOutageNoticeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasProviderOutageNotice, arg.WorkspaceID, arg.Provider)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertRuntimeMove = `-- name: InsertRuntimeMove :exec
 INSERT INTO agent_runtime_move (agent_id, created_at, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -178,12 +204,41 @@ func (q *Queries) InsertRuntimeMove(ctx context.Context, arg InsertRuntimeMovePa
 }
 
 const listRuntimeFallbackEntries = `-- name: ListRuntimeFallbackEntries :many
+WITH exhausted AS (
+    SELECT rt.workspace_id, rt.provider
+    FROM agent_task_queue t
+    JOIN agent_runtime rt ON rt.id = t.runtime_id
+    LEFT JOIN runtime_rate_limit rl ON rl.runtime_id = rt.id
+    WHERE t.status = 'failed'
+      AND t.completed_at > $2::timestamptz - interval '8 days'
+      AND t.failure_reason IN ('agent_error.provider_quota_limit', 'agent_error.provider_capacity_or_rate_limit')
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue ok
+          JOIN agent_runtime okrt ON okrt.id = ok.runtime_id
+          WHERE ok.status = 'completed' AND ok.completed_at > t.completed_at
+            AND okrt.workspace_id = rt.workspace_id AND okrt.provider = rt.provider)
+    GROUP BY rt.workspace_id, rt.provider
+    HAVING count(*) FILTER (WHERE t.completed_at > $2::timestamptz - interval '1 hour'
+                              AND t.failure_reason = 'agent_error.provider_quota_limit') > 0
+        OR count(*) FILTER (WHERE t.completed_at > $2::timestamptz - interval '1 hour') >= 3
+        OR bool_or(EXISTS (
+               SELECT 1 FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) w
+               -- Per-model windows and a plan that runs on credits do not stop the provider.
+               WHERE w->>'kind' IN ('session', 'weekly', 'monthly')
+                 AND (w->>'status' = 'rejected' OR (w->>'used_percent')::float8 >= 100)
+                 AND (w->>'resets_at')::timestamptz > $2::timestamptz
+                 AND COALESCE(rl.snapshot->'credits'->>'has_credits', 'false') <> 'true'))
+)
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL)::bool AS runtime_present,
        COALESCE(rt.status = 'online', false)::bool AS online,
        (rt.paused_at IS NOT NULL)::bool AS paused,
+       COALESCE(rt.provider, '')::text AS provider,
+       EXISTS (SELECT 1 FROM exhausted x
+               WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
                WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
@@ -196,6 +251,11 @@ WHERE p.position IS NOT NULL
   AND ($1::uuid IS NULL OR p.agent_id = $1::uuid)
 ORDER BY p.agent_id, p.position, p.runtime_id
 `
+
+type ListRuntimeFallbackEntriesParams struct {
+	AgentID pgtype.UUID        `json:"agent_id"`
+	Now     pgtype.Timestamptz `json:"now"`
+}
 
 type ListRuntimeFallbackEntriesRow struct {
 	AgentID            pgtype.UUID        `json:"agent_id"`
@@ -210,6 +270,8 @@ type ListRuntimeFallbackEntriesRow struct {
 	RuntimePresent     bool               `json:"runtime_present"`
 	Online             bool               `json:"online"`
 	Paused             bool               `json:"paused"`
+	Provider           string             `json:"provider"`
+	Exhausted          bool               `json:"exhausted"`
 	OwnerID            pgtype.UUID        `json:"owner_id"`
 	Visibility         pgtype.Text        `json:"visibility"`
 	SharedWith         []pgtype.UUID      `json:"shared_with"`
@@ -220,8 +282,13 @@ type ListRuntimeFallbackEntriesRow struct {
 // Every ordered entry of every live agent, with what the fallback planner needs
 // to judge it. An empty agent_id lists all agents (the sweep). LEFT JOIN keeps
 // entries whose runtime is gone; they read as unusable.
-func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, agentID pgtype.UUID) ([]ListRuntimeFallbackEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, agentID)
+//
+// exhausted: the provider of a workspace is out when, with no completed run
+// since, a run failed on its quota within the last hour, three runs failed on
+// quota or rate limit within it, or a runtime that refused a run still reports
+// a used-up plan window that has not reset.
+func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntimeFallbackEntriesParams) ([]ListRuntimeFallbackEntriesRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, arg.AgentID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -242,6 +309,8 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, agentID pgtype
 			&i.RuntimePresent,
 			&i.Online,
 			&i.Paused,
+			&i.Provider,
+			&i.Exhausted,
 			&i.OwnerID,
 			&i.Visibility,
 			&i.SharedWith,
@@ -343,6 +412,20 @@ func (q *Queries) ListUnstartedDispatchedTasks(ctx context.Context, agentID pgty
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockProviderOutageNotice = `-- name: LockProviderOutageNotice :exec
+SELECT pg_advisory_xact_lock(hashtextextended('provider-outage:' || $1::uuid::text || ':' || $2::text, 0))
+`
+
+type LockProviderOutageNoticeParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Provider    string      `json:"provider"`
+}
+
+func (q *Queries) LockProviderOutageNotice(ctx context.Context, arg LockProviderOutageNoticeParams) error {
+	_, err := q.db.Exec(ctx, lockProviderOutageNotice, arg.WorkspaceID, arg.Provider)
+	return err
 }
 
 const recordManualRuntimeMove = `-- name: RecordManualRuntimeMove :exec

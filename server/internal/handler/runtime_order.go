@@ -69,7 +69,8 @@ func (h *Handler) runtimeOrder(ctx context.Context, a db.Agent) (RuntimeOrderRes
 	}
 	_ = json.Unmarshal(ws.Settings, &settings)
 	out.Enabled = settings.Enabled
-	health, err := h.Queries.ListRuntimeFallbackEntries(ctx, a.ID)
+	health, err := h.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+		AgentID: a.ID, Now: pgtype.Timestamptz{Time: time.Now(), Valid: true}})
 	if err != nil {
 		return out, err
 	}

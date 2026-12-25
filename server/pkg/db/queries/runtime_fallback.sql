@@ -2,12 +2,46 @@
 -- Every ordered entry of every live agent, with what the fallback planner needs
 -- to judge it. An empty agent_id lists all agents (the sweep). LEFT JOIN keeps
 -- entries whose runtime is gone; they read as unusable.
+--
+-- exhausted: the provider of a workspace is out when, with no completed run
+-- since, a run failed on its quota within the last hour, three runs failed on
+-- quota or rate limit within it, or a runtime that refused a run still reports
+-- a used-up plan window that has not reset.
+WITH exhausted AS (
+    SELECT rt.workspace_id, rt.provider
+    FROM agent_task_queue t
+    JOIN agent_runtime rt ON rt.id = t.runtime_id
+    LEFT JOIN runtime_rate_limit rl ON rl.runtime_id = rt.id
+    WHERE t.status = 'failed'
+      AND t.completed_at > sqlc.arg('now')::timestamptz - interval '8 days'
+      AND t.failure_reason IN ('agent_error.provider_quota_limit', 'agent_error.provider_capacity_or_rate_limit')
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue ok
+          JOIN agent_runtime okrt ON okrt.id = ok.runtime_id
+          WHERE ok.status = 'completed' AND ok.completed_at > t.completed_at
+            AND okrt.workspace_id = rt.workspace_id AND okrt.provider = rt.provider)
+    GROUP BY rt.workspace_id, rt.provider
+    HAVING count(*) FILTER (WHERE t.completed_at > sqlc.arg('now')::timestamptz - interval '1 hour'
+                              AND t.failure_reason = 'agent_error.provider_quota_limit') > 0
+        OR count(*) FILTER (WHERE t.completed_at > sqlc.arg('now')::timestamptz - interval '1 hour') >= 3
+        OR bool_or(EXISTS (
+               SELECT 1 FROM jsonb_array_elements(
+                   CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) w
+               -- Per-model windows and a plan that runs on credits do not stop the provider.
+               WHERE w->>'kind' IN ('session', 'weekly', 'monthly')
+                 AND (w->>'status' = 'rejected' OR (w->>'used_percent')::float8 >= 100)
+                 AND (w->>'resets_at')::timestamptz > sqlc.arg('now')::timestamptz
+                 AND COALESCE(rl.snapshot->'credits'->>'has_credits', 'false') <> 'true'))
+)
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL)::bool AS runtime_present,
        COALESCE(rt.status = 'online', false)::bool AS online,
        (rt.paused_at IS NOT NULL)::bool AS paused,
+       COALESCE(rt.provider, '')::text AS provider,
+       EXISTS (SELECT 1 FROM exhausted x
+               WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
                WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
@@ -108,3 +142,19 @@ JOIN agent_runtime rt ON rt.id = t.runtime_id
 WHERE t.agent_id = @agent_id AND t.runtime_id <> @current_runtime_id
   AND t.status IN ('dispatched', 'running', 'waiting_local_directory')
   AND rt.status = 'offline';
+
+-- name: LockProviderOutageNotice :exec
+SELECT pg_advisory_xact_lock(hashtextextended('provider-outage:' || sqlc.arg('workspace_id')::uuid::text || ':' || sqlc.arg('provider')::text, 0));
+
+-- name: HasProviderOutageNotice :one
+-- An outage ends when the provider completes a run again. Until then one notice
+-- is enough, also across a reset time or a quiet hour.
+SELECT EXISTS (
+    SELECT 1 FROM inbox_item i
+    WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.details->>'exhausted_provider' = sqlc.arg('provider')::text
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_task_queue t
+          JOIN agent_runtime rt ON rt.id = t.runtime_id
+          WHERE t.status = 'completed' AND t.completed_at > i.created_at
+            AND rt.workspace_id = i.workspace_id AND rt.provider = sqlc.arg('provider')::text)
+);
