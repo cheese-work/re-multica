@@ -469,7 +469,7 @@ func lookPathSkipping(pathEnv, name, skipPath string) string {
 		if err != nil {
 			return ""
 		}
-		if skipClean != "" && filepath.Clean(p) == skipClean {
+		if (skipClean != "" && filepath.Clean(p) == skipClean) || IsGuardShim(p) {
 			return ""
 		}
 		return p
@@ -492,6 +492,9 @@ func lookPathSkipping(pathEnv, name, skipPath string) string {
 				continue
 			}
 			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+				continue
+			}
+			if IsGuardShim(cand) {
 				continue
 			}
 			return cand

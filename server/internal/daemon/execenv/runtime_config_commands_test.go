@@ -62,7 +62,7 @@ func TestAvailableCommandsKeepsCompressedContracts(t *testing.T) {
 					"check the rule's `last_error` for missing PR links or snapshots, which are retried automatically",
 					// The inbox keeps a report whose request still waits out of the
 					// person's way, so a wait on a person has to ask them.
-					"A wakeup notifies nobody: when a person has to act first (merge, approve, answer), also ask that person, by mention or question",
+					"A wakeup notifies nobody: when only a person can make the next move (a decision, access, a go-ahead your instructions do not give you), also ask that person, by mention or question",
 					"`multica issue wakeup create --help` and the multica-platform issues reference",
 					// comment list: the two bounded reads, the THREADS trap and
 					// the pagination pointer.

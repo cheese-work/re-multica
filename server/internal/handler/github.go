@@ -1518,6 +1518,7 @@ func (h *Handler) completeIssuesForSnapshotMerge(ctx context.Context, prID pgtyp
 		slog.Warn("github: list linked issues failed", "err", err)
 		return
 	}
+	h.recordDeliveryClass(ctx, pr)
 	resolver := issuestatus.NewResolver(pr.WorkspaceID)
 	for _, id := range issueIDs {
 		h.maybeAutoCompleteIssue(ctx, pr.WorkspaceID, id, resolver)
@@ -2149,6 +2150,8 @@ func (h *Handler) mirrorPullRequestForWorkspace(ctx context.Context, wsID pgtype
 			for _, id := range issueIDs {
 				touched[id] = struct{}{}
 			}
+			// Before the completion below, which the evidence gate checks.
+			h.recordDeliveryClass(ctx, pr)
 		}
 		// One status-catalog read per workspace per delivery, however many
 		// issues the PR touches.

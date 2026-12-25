@@ -50,6 +50,9 @@ import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
 import { DaemonMirrorSection } from "./daemon-mirror-section";
+import { DispatchPauseSection } from "./dispatch-pause-section";
+import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
+import { daemonMirrorOptions } from "@multica/core/runtimes";
 import { PrivateProjectsSection } from "./private-projects-section";
 import { useT } from "../../i18n";
 import {
@@ -168,6 +171,17 @@ export function WorkspaceTab() {
   const currentMember = members.find((m) => m.user_id === user?.id) ?? null;
   const canManageWorkspace = currentMember?.role === "owner" || currentMember?.role === "admin";
   const isOwner = currentMember?.role === "owner";
+  // The optional sections sit immediately above destructive actions. Keep
+  // those targets out of the way until their presence is known. The daemon
+  // mirror query shares its cache with DaemonMirrorSection.
+  const { isLoading: daemonMirrorLoading } = useQuery({
+    ...daemonMirrorOptions(wsId ?? ""),
+    enabled: !!wsId,
+  });
+  const { isLoading: privateProjectsLoading } = useQuery({
+    ...privateProjectOverviewOptions(wsId ?? ""),
+    enabled: !!wsId && membersFetched && isOwner,
+  });
   // Mirror the backend invariant (server/internal/handler/workspace.go:569):
   // a workspace must always have at least one owner, so the sole owner can't
   // leave. Pre-flight here instead of letting the 400 round-trip become a
@@ -480,6 +494,8 @@ export function WorkspaceTab() {
         </SettingsCard>
       </SettingsSection>
 
+      {membersFetched ? <DispatchPauseSection workspace={workspace} canManage={canManageWorkspace} /> : null}
+
       <SettingsSection
         anchor="context"
         title={t(($) => $.workspace.context_label)}
@@ -535,7 +551,7 @@ export function WorkspaceTab() {
 
       <DaemonMirrorSection />
 
-      {membersFetched && (
+      {membersFetched && !privateProjectsLoading && !daemonMirrorLoading && (
         <SettingsSection title={t(($) => $.workspace.danger_zone)}>
           <SettingsCard>
             <SettingsRow

@@ -107,6 +107,14 @@ multica workspace member invite teammate@example.com
 multica workspace member invite admin@example.com --role admin
 ```
 
+エージェント実行の一時停止と再開（`owner` と `admin`）：
+
+```bash
+multica workspace pause --reason "fixing CI" --for 2h
+multica workspace pause --until 2030-01-02T09:00:00+07:00
+multica workspace resume
+```
+
 ## よく使うタスク操作
 
 ```bash
@@ -428,6 +436,8 @@ multica autopilot create --title "週次の売上レポート" --agent "運用�
   --mode create_issue --issue-title-template "売上レポート {{date}}"
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Tokyo
 ```
+
+`multica workspace update --ask-guard-mode block` は、エージェントが不要に人をメンションするのを止めます。エージェントの通常のコメントはメンションしたメンバーに通知されなくなり、質問カードは人の判断が必要な理由を `gate` で示す必要があります（値の一覧は `multica issue question ask --help`）。`warn` はエージェントに知らせるだけで、既定値は `off` です。
 
 `project create --workflow <id|name|default>` で作成時のワークフローを選べます。ID の接頭辞または完全一致の名前も指定できます。省略するか `default` を指定すると、ワークスペースの既定値を使います。無効または曖昧な参照ではプロジェクトを作成しません。
 

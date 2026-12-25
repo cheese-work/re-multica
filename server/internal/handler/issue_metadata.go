@@ -56,6 +56,15 @@ func validateIssueMetadataKey(key string) error {
 	return nil
 }
 
+// validateWritableIssueMetadataKey also refuses the platform's own key: writing
+// it by hand would release or lose a held merge.
+func validateWritableIssueMetadataKey(key string) error {
+	if key == deliveryWaitKey {
+		return errors.New("delivery_wait is set by the platform")
+	}
+	return validateIssueMetadataKey(key)
+}
+
 // validateIssueMetadataValue rejects anything other than a primitive JSON
 // scalar. Null, arrays, and objects are not allowed — the V1 surface is
 // flat KV. Removing a key uses DELETE, not a null value.
@@ -158,7 +167,7 @@ func (h *Handler) SetIssueMetadataKey(w http.ResponseWriter, r *http.Request) {
 	r = h.withWakeupActor(r)
 	issueID := chi.URLParam(r, "id")
 	key := chi.URLParam(r, "key")
-	if err := validateIssueMetadataKey(key); err != nil {
+	if err := validateWritableIssueMetadataKey(key); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -253,7 +262,7 @@ func (h *Handler) DeleteIssueMetadataKey(w http.ResponseWriter, r *http.Request)
 	r = h.withWakeupActor(r)
 	issueID := chi.URLParam(r, "id")
 	key := chi.URLParam(r, "key")
-	if err := validateIssueMetadataKey(key); err != nil {
+	if err := validateWritableIssueMetadataKey(key); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

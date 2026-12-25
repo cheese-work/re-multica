@@ -137,7 +137,7 @@
     "archive_failed_toast": "에이전트를 보관하지 못했습니다",
     "agent_restored_toast": "에이전트를 복원했습니다",
     "restore_failed_toast": "에이전트를 복원하지 못했습니다",
-    "dm": "DM",
+    "dm": "{{name}}와 새 채팅",
     "dm_no_permission_toast": "이 에이전트와 채팅할 권한이 없습니다.",
     "runtime_required_toast": "이 에이전트를 실행하기 전에 런타임을 연결하세요.",
     "assign_work": "작업 할당",
@@ -1134,6 +1134,19 @@
     "partial_toast": "{{updated}}개 업데이트, {{failed}}개 실패. 입력 내용이 남아 있으니 다시 시도할 수 있습니다.",
     "unconfirmed_toast": "결과를 확인하지 못했습니다. 다시 시도하기 전에 agent의 환경 변수를 확인하세요.",
     "apply_failed_toast": "환경 변수를 업데이트하지 못했습니다"
+  },
+  "agent_map": {
+    "title": "사용하는 것",
+    "tools": "도구 및 플러그인",
+    "used": "{{total}}회 중 {{runs}}회",
+    "not_seen": "사용 기록 없음",
+    "paused": "일시 중지됨",
+    "caption": "최근 종료된 실행 {{total}}회를 기준으로 셌습니다.",
+    "no_runs": "첫 실행이 끝나면 횟수가 표시됩니다.",
+    "failed": "사용 횟수를 불러오지 못했습니다.",
+    "add_skill": "스킬 추가",
+    "add_tool": "도구 추가",
+    "no_tools": "할당된 도구가 없습니다"
   },
   "runtime_order": {
     "where": {

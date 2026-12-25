@@ -209,9 +209,9 @@ const linkIssueToVCSPullRequest = `-- name: LinkIssueToVCSPullRequest :execrows
 
 INSERT INTO issue_vcs_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'system', NULL
 )
+SELECT $1, $2, 'system', NULL
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING
 `
 
@@ -223,7 +223,8 @@ type LinkIssueToVCSPullRequestParams struct {
 // =====================
 // Issue ↔ VCS PR link
 // =====================
-// Mirrors LinkIssueToPullRequest: automatic link, 1 only when new.
+// Mirrors LinkIssueToPullRequest: automatic link, 1 only when new, under the
+// same issue lock.
 func (q *Queries) LinkIssueToVCSPullRequest(ctx context.Context, arg LinkIssueToVCSPullRequestParams) (int64, error) {
 	result, err := q.db.Exec(ctx, linkIssueToVCSPullRequest, arg.IssueID, arg.PullRequestID)
 	if err != nil {
@@ -235,9 +236,9 @@ func (q *Queries) LinkIssueToVCSPullRequest(ctx context.Context, arg LinkIssueTo
 const linkIssueToVCSPullRequestManually = `-- name: LinkIssueToVCSPullRequestManually :execrows
 INSERT INTO issue_vcs_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'member', $3
 )
+SELECT $1, $2, 'member', $3
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO UPDATE SET
     linked_by_type = 'member',
     linked_by_id = EXCLUDED.linked_by_id

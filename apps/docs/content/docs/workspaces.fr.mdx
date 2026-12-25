@@ -38,6 +38,17 @@ Le créateur devient automatiquement `owner`.
 Après un changement de préfixe des tâches, chaque tâche passe immédiatement au nouveau numéro (`MUL-5` devient `NEW-5`), mais les anciens numéros figurant dans les PR, les noms de branches et l'historique des discussions ne sont pas mis à jour.
 </Callout>
 
+## Mettre en pause les exécutions d’agents [#pause-agent-runs]
+
+Les `owner` et `admin` peuvent mettre en pause les exécutions dans **Paramètres → Espace de travail**, avec un motif facultatif et une fin : jusqu’à la reprise, 1 heure, 4 heures ou demain à 09:00 (heure locale). Tous les membres de l’espace de travail (sauf les invités) voient un bandeau tant que la pause est active.
+
+Une pause refuse les nouvelles exécutions automatiques, y compris celle que lancerait l’assignation d’un ticket. Les exécutions en cours ou en file d’attente ne sont pas arrêtées. La `@mention` ou le « réveiller maintenant » d’une personne fonctionne toujours. Les réveils uniques, ainsi que celui qui suit la fin des sous-tickets ou des bloqueurs, sont conservés et retentés ; les autres exécutions refusées sont ignorées et ne sont pas relancées.
+
+```bash
+multica workspace pause --reason "fixing CI" --for 2h
+multica workspace resume
+```
+
 ## Changer d'espace de travail et le quitter
 
 Un même compte peut rejoindre plusieurs espaces de travail. Changer d'espace de travail change seulement ce que vous consultez ; les données ne bougent pas.

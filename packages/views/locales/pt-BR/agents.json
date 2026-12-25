@@ -145,7 +145,7 @@
     "archive_failed_toast": "Falha ao arquivar agente",
     "agent_restored_toast": "Agente restaurado",
     "restore_failed_toast": "Falha ao restaurar agente",
-    "dm": "Mensagem direta",
+    "dm": "Novo chat com {{name}}",
     "dm_no_permission_toast": "Você não tem acesso para conversar com este agente.",
     "runtime_required_toast": "Vincule um runtime antes de executar este agente.",
     "assign_work": "Atribuir trabalho",
@@ -1175,6 +1175,19 @@
     "partial_toast": "Atualizados: {{updated}}; com falha: {{failed}}. Seus dados foram mantidos para tentar de novo.",
     "unconfirmed_toast": "Não foi possível confirmar o resultado. Confira as variáveis de ambiente dos agentes antes de tentar de novo.",
     "apply_failed_toast": "Falha ao atualizar as variáveis de ambiente"
+  },
+  "agent_map": {
+    "title": "O que ele usa",
+    "tools": "Ferramentas e plugins",
+    "used": "{{runs}} de {{total}}",
+    "not_seen": "Uso não visto",
+    "paused": "Pausada",
+    "caption": "As contagens abrangem as últimas execuções concluídas ({{total}}).",
+    "no_runs": "As contagens aparecem após a primeira execução concluída.",
+    "failed": "Não foi possível carregar a frequência de uso.",
+    "add_skill": "Adicionar skill",
+    "add_tool": "Adicionar ferramenta",
+    "no_tools": "Nenhuma ferramenta atribuída"
   },
   "runtime_order": {
     "where": {

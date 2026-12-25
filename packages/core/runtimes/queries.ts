@@ -15,7 +15,26 @@ export const runtimeKeys = {
   rateLimits: (rid: string) => ["runtimes", "rate-limits", rid] as const,
   rateLimitsAll: (wsId: string) => [...runtimeKeys.all(wsId), "rate-limits"] as const,
   mirror: (wsId: string) => [...runtimeKeys.all(wsId), "mirror"] as const,
+  shutdownState: (wsId: string, rid: string) => [...runtimeKeys.all(wsId), "shutdown-state", rid] as const,
+  machineRuns: (wsId: string, rid: string) => [...runtimeKeys.all(wsId), "machine-runs", rid] as const,
 };
+
+// Runs start and finish without an event for this answer, so it polls.
+export function machineShutdownStateOptions(wsId: string, runtimeId: string) {
+  return queryOptions({
+    queryKey: runtimeKeys.shutdownState(wsId, runtimeId),
+    queryFn: () => api.getMachineShutdownState(runtimeId),
+    refetchInterval: 10 * 1000,
+  });
+}
+
+export function machineRunsOptions(wsId: string, runtimeId: string) {
+  return queryOptions({
+    queryKey: runtimeKeys.machineRuns(wsId, runtimeId),
+    queryFn: () => api.getMachineRuns(runtimeId),
+    refetchInterval: 10 * 1000,
+  });
+}
 
 // Daemon slots change with heartbeats, which emit no realtime event.
 export function daemonSlotsRefetchInterval(runtimes: AgentRuntime[] | undefined) {

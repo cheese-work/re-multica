@@ -429,7 +429,15 @@ SELECT
     -- would be. A wakeup a member registered starts from the issue's status.
     -- So does a merged or deployed wait under the workspace's delivery gate:
     -- the merge it waits for moves the issue on by design (RC-308).
+    -- A status wait that fired starts from the status it awaited: the change
+    -- it waits for has already left the registering run's step, and binding to
+    -- the awaited value still refuses the run once the issue leaves it
+    -- (RC-474). A timeout or "wake now" run never saw that change.
     COALESCE(
+        (SELECT w.condition ->> 'value' FROM issue_wakeup w
+         WHERE $22::text = 'issue_wakeup' AND w.id = $23::uuid
+           AND w.issue_id = $2 AND w.condition @> '{"type":"issue_field","field":"status"}'
+           AND $13::jsonb @> '{"wakeup_evidence":{"facts":[{"event_type":"condition.met"}]}}'),
         (SELECT s.workflow_step FROM agent_task_queue s WHERE s.id = $19 AND s.issue_id = $2
            AND NOT EXISTS (
                SELECT 1 FROM issue_wakeup w JOIN workspace ws ON ws.id = w.workspace_id
@@ -1170,12 +1178,11 @@ const listIssuesWithActiveWork = `-- name: ListIssuesWithActiveWork :many
 SELECT t.issue_id
 FROM agent_task_queue t
 WHERE t.issue_id = ANY($1::uuid[])
+  AND t.status IN ('queued', 'deferred', 'dispatched', 'running', 'waiting_local_directory')
   AND (
       t.status IN ('running', 'waiting_local_directory')
-      OR (t.status IN ('queued', 'dispatched', 'deferred') AND (
-          t.runtime_id IS NULL
-          OR EXISTS (SELECT 1 FROM agent_runtime rt WHERE rt.id = t.runtime_id AND rt.status = 'online')
-      ))
+      OR t.runtime_id IS NULL
+      OR EXISTS (SELECT 1 FROM agent_runtime rt WHERE rt.id = t.runtime_id AND rt.status = 'online')
   )
 UNION
 SELECT w.issue_id
@@ -1201,6 +1208,8 @@ type ListIssuesWithActiveWorkParams struct {
 // count only with an online or no runtime) or an active continuation wakeup.
 // The runtime check is an EXISTS because joining agent_runtime makes the
 // statement about ten times slower to plan (MUL-11906).
+// The unfinished statuses are one condition of their own so that a single scan
+// of idx_agent_task_queue_issue_unfinished finds the tasks (MUL-12175).
 func (q *Queries) ListIssuesWithActiveWork(ctx context.Context, arg ListIssuesWithActiveWorkParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listIssuesWithActiveWork, arg.IssueIds, arg.WorkspaceID)
 	if err != nil {
@@ -1366,7 +1375,8 @@ type ListPendingWakeupInputGroupsRow struct {
 //	user_waiting: a queued run of the rule's agent, run as its creator, will
 //	              take them along (hasWaitingRun). Platform rules wait for the
 //	              issue's current target instead; the caller resolves that.
-//	admission_held: run admission declined the one-time wait and kept it.
+//	admission_held: run admission declined a one-time wait or a platform
+//	              signal and kept it.
 //
 // Oldest groups first, one page at a time: the caller pages with the last
 // group's (oldest, wakeup_id, reserved) until a short page, so no group is
