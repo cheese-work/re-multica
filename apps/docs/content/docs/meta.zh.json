@@ -39,6 +39,7 @@
     "---运行时与执行---",
     "tasks",
     "daemon-runtimes",
+    "fork-runtimes",
     "install-agent-runtime",
     "providers",
     "environments",
