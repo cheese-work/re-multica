@@ -304,5 +304,19 @@
     "clear_and_continue": "Clear filters and continue",
     "undo_item": "Undo {{label}}",
     "just_done_archived": "Completed and archived {{label}}"
+  },
+  "needs_you": {
+    "title": "Needs you",
+    "empty": "Nothing needs you",
+    "error": "Couldn't load what needs you",
+    "retry": "Try again",
+    "answer_question": "Answer a question",
+    "review_passed": "Review passed",
+    "review_stale": "Review out of date",
+    "reviewed_at": "Reviewed {{sha}}",
+    "head_now": "Head is now {{sha}}",
+    "lab": "{{lab}} lab",
+    "lab_unknown": "Unknown lab",
+    "evidence": "Evidence"
   }
 }

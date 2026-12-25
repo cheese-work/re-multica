@@ -4229,6 +4229,30 @@ export const SnoozedInboxListSchema = z.array(
     .loose(),
 );
 
+// Open gates (`/api/inbox/needs-you`). No lenient fallback for the list itself:
+// a body it cannot read must not look like "nothing needs you".
+export const NeedsYouListSchema = z.array(
+  z
+    .object({
+      kind: z.string(),
+      id: z.string(),
+      issue_id: z.string(),
+      identifier: z.string(),
+      issue_title: z.string(),
+      parent_issue_id: z.string().nullish().default(null),
+      parent_identifier: z.string().nullish().default(null),
+      parent_title: z.string().nullish().default(null),
+      summary: z.string(),
+      reviewed_sha: z.string().nullish().default(null),
+      head_sha: z.string().nullish().default(null),
+      stale: z.boolean(),
+      reviewer_lab: z.string().nullish().default(null),
+      evidence_url: z.string().nullish().default(null),
+      created_at: z.string(),
+    })
+    .loose(),
+);
+
 export const ArchivedInboxPageSchema = z.object({
   items: InboxItemListSchema,
   next_cursor: z.string().min(1).nullable(),

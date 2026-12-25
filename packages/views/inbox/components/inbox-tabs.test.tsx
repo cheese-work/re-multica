@@ -21,7 +21,7 @@ const tabs = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
 describe("InboxTabs", () => {
   it("has no Waiting tab unless the page passes a count", () => {
     renderTabs();
-    expect(tabs()).toEqual(["Inbox5", "Snoozed2", "Archived"]);
+    expect(tabs()).toEqual(["Inbox5", "Needs you", "Snoozed2", "Archived"]);
   });
 
   it("shows the Waiting count while the tab is closed, and the tab even at 0", () => {
@@ -36,7 +36,7 @@ describe("InboxTabs", () => {
 
   it("keeps an empty Waiting tab in place", () => {
     renderTabs({ waiting: 0 });
-    expect(tabs()).toEqual(["Inbox5", "Waiting", "Snoozed2", "Archived"]);
+    expect(tabs()).toEqual(["Inbox5", "Needs you", "Waiting", "Snoozed2", "Archived"]);
   });
 
   it("describes the check on the active tab without renaming it", () => {
@@ -56,21 +56,21 @@ describe("InboxTabs", () => {
   it("walks through Waiting with the arrow keys", () => {
     const { onSelect } = renderTabs({ waiting: 3 });
     fireEvent.keyDown(screen.getByRole("tablist"), { key: "ArrowRight" });
-    expect(onSelect).toHaveBeenLastCalledWith("waiting");
+    expect(onSelect).toHaveBeenLastCalledWith("needs-you");
     fireEvent.keyDown(screen.getByRole("tablist"), { key: "ArrowLeft" });
     expect(onSelect).toHaveBeenLastCalledWith("archived");
   });
 
-  it("folds a phone's closed tabs only when there are four, keeping every count in view", () => {
+  it("folds a phone's closed tabs, keeping every count in view", () => {
     renderTabs({ waiting: 3, size: "page" });
     const snoozed = screen.getByRole("tab", { name: /Snoozed/ });
     expect(snoozed.querySelector("[data-tab-label]")).toHaveTextContent(/^Snoozed$/);
     expect(snoozed).toHaveTextContent("Snoozed2");
   });
 
-  it("spells out all three names on a phone without Waiting", () => {
-    renderTabs({ size: "page" });
-    expect(document.querySelector("[data-tab-label]")).toBeNull();
-    expect(screen.getByText("Archived")).toBeVisible();
+  it("puts Needs you next to the Inbox, without Waiting too", () => {
+    const { onSelect } = renderTabs({ size: "page" });
+    fireEvent.keyDown(screen.getByRole("tablist"), { key: "ArrowRight" });
+    expect(onSelect).toHaveBeenLastCalledWith("needs-you");
   });
 });

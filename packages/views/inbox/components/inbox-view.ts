@@ -16,6 +16,7 @@ export type InboxView = "inbox" | "archived";
 export const ARCHIVED_VIEW_PARAM = "archived";
 export const SNOOZED_VIEW_PARAM = "snoozed";
 export const WAITING_VIEW_PARAM = "waiting";
+export const NEEDS_YOU_VIEW_PARAM = "needs-you";
 
 /**
  * The Inbox page's tab, from its `?view=`. The URL carries it so a refresh, a
@@ -25,6 +26,8 @@ export const WAITING_VIEW_PARAM = "waiting";
  */
 export function inboxTabFromParam(view: string | null, hasWaiting = false): InboxTab {
   switch (view) {
+    case NEEDS_YOU_VIEW_PARAM:
+      return "needs-you";
     case ARCHIVED_VIEW_PARAM:
       return "archived";
     case SNOOZED_VIEW_PARAM:

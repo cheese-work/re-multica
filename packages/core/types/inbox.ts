@@ -159,6 +159,27 @@ export interface SnoozedInboxIssue {
 }
 
 
+/** An open gate on an issue the viewer created, owns or follows (`/api/inbox/needs-you`). */
+export interface NeedsYouItem {
+  /** `question` or `review`; a newer server may send other kinds. */
+  kind: string;
+  id: string;
+  issue_id: string;
+  identifier: string;
+  issue_title: string;
+  parent_issue_id: string | null;
+  parent_identifier: string | null;
+  parent_title: string | null;
+  summary: string;
+  /** Review gates only: the revision the lab passed and the PR's current head. */
+  reviewed_sha: string | null;
+  head_sha: string | null;
+  stale: boolean;
+  reviewer_lab: string | null;
+  evidence_url: string | null;
+  created_at: string;
+}
+
 export interface ArchivedInboxPage {
   items: InboxItem[];
   nextCursor: string | null;

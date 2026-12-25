@@ -322,5 +322,19 @@
     "clear_and_continue": "Сбросить фильтры и продолжить",
     "undo_item": "Отменить {{label}}",
     "just_done_archived": "Выполнено и в архиве: {{label}}"
+  },
+  "needs_you": {
+    "title": "Ждут вас",
+    "empty": "Ничто не требует вашего участия",
+    "error": "Не удалось загрузить список",
+    "retry": "Повторить",
+    "answer_question": "Ответить на вопрос",
+    "review_passed": "Ревью пройдено",
+    "review_stale": "Ревью устарело",
+    "reviewed_at": "Проверено {{sha}}",
+    "head_now": "Текущий head: {{sha}}",
+    "lab": "Лаборатория {{lab}}",
+    "lab_unknown": "Лаборатория неизвестна",
+    "evidence": "Подтверждение"
   }
 }

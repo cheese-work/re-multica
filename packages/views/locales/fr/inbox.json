@@ -304,5 +304,19 @@
     "clear_and_continue": "Effacer les filtres et continuer",
     "undo_item": "Annuler {{label}}",
     "just_done_archived": "Terminé et archivé : {{label}}"
+  },
+  "needs_you": {
+    "title": "Pour vous",
+    "empty": "Rien ne vous attend",
+    "error": "Impossible de charger ce qui vous attend",
+    "retry": "Réessayer",
+    "answer_question": "Répondre à une question",
+    "review_passed": "Revue validée",
+    "review_stale": "Revue obsolète",
+    "reviewed_at": "Revu {{sha}}",
+    "head_now": "Le head est désormais {{sha}}",
+    "lab": "Labo {{lab}}",
+    "lab_unknown": "Labo inconnu",
+    "evidence": "Preuve"
   }
 }

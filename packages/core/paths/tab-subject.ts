@@ -18,7 +18,7 @@ import { pageForSegment, type WorkspacePageKey } from "./route-icons";
 
 export type TabActorType = "agent" | "member" | "squad";
 
-const INBOX_VIEWS = ["inbox", "waiting", "snoozed", "archived"] as const;
+const INBOX_VIEWS = ["inbox", "needs-you", "waiting", "snoozed", "archived"] as const;
 
 export type TabSubject =
   /** A collection or tool page with no specific resource. */

@@ -295,5 +295,19 @@
     "clear_and_continue": "フィルターを解除して続ける",
     "undo_item": "{{label}} を元に戻す",
     "just_done_archived": "{{label}} を完了・アーカイブしました"
+  },
+  "needs_you": {
+    "title": "あなたの対応待ち",
+    "empty": "対応が必要な項目はありません",
+    "error": "対応待ちを読み込めませんでした",
+    "retry": "再試行",
+    "answer_question": "質問に回答",
+    "review_passed": "レビュー合格",
+    "review_stale": "レビューが古くなっています",
+    "reviewed_at": "レビュー済み {{sha}}",
+    "head_now": "現在の head は {{sha}}",
+    "lab": "{{lab}} ラボ",
+    "lab_unknown": "不明なラボ",
+    "evidence": "根拠"
   }
 }

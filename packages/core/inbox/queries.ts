@@ -17,10 +17,23 @@ export const inboxKeys = {
   lookup: (wsId: string) => [...inboxKeys.archived(wsId), "lookup"] as const,
   facets: (wsId: string) => [...inboxKeys.all(wsId), "archived-facets"] as const,
   snoozed: (wsId: string) => [...inboxKeys.all(wsId), "snoozed"] as const,
+  needsYou: (wsId: string) => [...inboxKeys.all(wsId), "needs-you"] as const,
   // Account-level (not workspace-scoped): a single shared cache entry that
   // holds unread counts for every workspace the user belongs to.
   unreadSummary: () => ["inbox", "unread-summary"] as const,
 };
+
+// Gates change without an inbox event (a new head, an answer), so never serve
+// this from cache alone.
+export function needsYouOptions(wsId: string) {
+  return queryOptions({
+    queryKey: inboxKeys.needsYou(wsId),
+    queryFn: ({ signal }) => api.listNeedsYou(signal),
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+  });
+}
 
 export function inboxListOptions(wsId: string) {
   return queryOptions({

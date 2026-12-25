@@ -120,7 +120,8 @@ import {
   useMarkDoneArchive,
 } from "./use-mark-done-archive";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
-import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
+import { NeedsYouPage } from "./needs-you-view";
+import { NEEDS_YOU_VIEW_PARAM, inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
 import {
   buildV1WaitingEntries,
@@ -178,6 +179,11 @@ import { useT } from "../../i18n";
 const INBOX_PAGE_LIST = "page";
 
 export function InboxPage() {
+  const { searchParams } = useNavigation();
+  return searchParams.get("view") === NEEDS_YOU_VIEW_PARAM ? <NeedsYouPage /> : <NotificationInboxPage />;
+}
+
+function NotificationInboxPage() {
   const queryClient = useQueryClient();
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
@@ -1345,6 +1351,7 @@ export function InboxPage() {
 
   const tabLabel = {
     inbox: v1Enabled ? t(($) => $.list.needs_me_title) : t(($) => $.page.title),
+    "needs-you": t(($) => $.needs_you.title),
     waiting: t(($) => $.list.waiting_title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),

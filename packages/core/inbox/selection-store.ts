@@ -68,7 +68,7 @@ export type InboxTransitionDirection = "next" | "prev";
  * the live Inbox, the issues an agent will pick back up on its own (Multica
  * 1.0 only), the issues snoozed out of it, and the archive.
  */
-export type InboxTab = "inbox" | "waiting" | "snoozed" | "archived";
+export type InboxTab = "inbox" | "needs-you" | "waiting" | "snoozed" | "archived";
 
 /** The open row, and the section of the Multica 1.0 Inbox it was opened in. */
 export interface OpenInboxRowSection {

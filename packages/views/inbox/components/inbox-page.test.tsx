@@ -900,11 +900,14 @@ describe("InboxPage", () => {
     render(<InboxPage />);
 
     // The test's `useT` labels every tab "Inbox", so they are located by order.
-    const [inboxTab, snoozedTab, archivedTab] = screen.getAllByRole("tab");
+    const [inboxTab, needsYouTab, snoozedTab, archivedTab] = screen.getAllByRole("tab");
     expect(inboxTab).toHaveAttribute("aria-selected", "true");
     fireEvent.click(archivedTab!);
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=archived");
     expect(screen.getByTestId("list").dataset.view).toBe("archived");
+
+    fireEvent.click(needsYouTab!);
+    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=needs-you");
 
     fireEvent.click(snoozedTab!);
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=snoozed");

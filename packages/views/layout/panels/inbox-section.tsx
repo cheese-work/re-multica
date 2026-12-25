@@ -59,6 +59,7 @@ import {
 } from "../../inbox/components/use-inbox-tab-rows";
 import { useTypeLabels } from "../../inbox/components/inbox-detail-label";
 import { InboxActorAvatar, InboxActorLine } from "../../inbox/components/inbox-actor";
+import { NeedsYouList } from "../../inbox/components/needs-you-view";
 import { InboxFilterMenu } from "../../inbox/components/inbox-filter-menu";
 import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
 import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
@@ -452,8 +453,11 @@ export function InboxSection({
   );
 
   // Every tab shows rows or a note once it has loaded; until then it shows nothing.
-  const tabLoading =
-    tab === "inbox"
+  // Needs you loads and reports on its own, and takes none of the list tools.
+  const needsYou = tab === "needs-you";
+  const tabLoading = needsYou
+    ? false
+    : tab === "inbox"
       ? displayed.length === 0 && !list.filtered && list.load === "loading"
       : tab === "snoozed"
         ? snoozed.rows.length === 0 && snoozed.load === "loading"
@@ -476,7 +480,7 @@ export function InboxSection({
       onCollapsedChange={setCollapsed}
       action={
         <div className="relative flex items-center gap-1">
-          {tab !== "snoozed" && (
+          {tab !== "snoozed" && !needsYou && (
             <InboxFilterMenu
               wsId={wsId}
               items={tab === "archived" ? archived.items : list.notifications}
@@ -494,7 +498,7 @@ export function InboxSection({
             />
           )}
           <InboxSectionSettings className={SECTION_SETTINGS_REVEAL_CLASS} />
-          {tab !== "snoozed" && (
+          {tab !== "snoozed" && !needsYou && (
             <InboxSectionActions
               wsId={wsId}
               rows={all}
@@ -512,7 +516,9 @@ export function InboxSection({
     >
       <InboxTabBody tab={tab} loading={tabLoading} compact={compact}>
         <InboxContextMenuProvider view={contextView} actions={contextMenuActions}>
-        {tab === "snoozed" ? (
+        {needsYou ? (
+          <NeedsYouList compact />
+        ) : tab === "snoozed" ? (
           <SnoozedSectionList
             wsId={wsId}
             list={snoozed}

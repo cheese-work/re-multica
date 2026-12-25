@@ -295,5 +295,19 @@
     "clear_and_continue": "清除筛选，继续处理",
     "undo_item": "撤销 {{label}}",
     "just_done_archived": "已完成并归档 {{label}}"
+  },
+  "needs_you": {
+    "title": "需要你",
+    "empty": "没有需要你处理的事项",
+    "error": "无法加载待处理事项",
+    "retry": "重试",
+    "answer_question": "回答问题",
+    "review_passed": "评审已通过",
+    "review_stale": "评审已过期",
+    "reviewed_at": "评审版本 {{sha}}",
+    "head_now": "当前 head 为 {{sha}}",
+    "lab": "{{lab}} 实验室",
+    "lab_unknown": "未知实验室",
+    "evidence": "依据"
   }
 }

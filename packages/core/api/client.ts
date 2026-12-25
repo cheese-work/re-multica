@@ -105,6 +105,7 @@ import type {
   InboxWorkspaceUnread,
   InboxUnarchiveResult,
   SnoozedInboxIssue,
+  NeedsYouItem,
   IssueSubscriber,
   IssueUnread,
   AgentQuestionAnnotation,
@@ -634,6 +635,7 @@ import {
   InboxUnarchiveSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
+  NeedsYouListSchema,
   SnoozeInboxIssueSchema,
   UnsnoozeInboxItemSchema,
   UnsnoozeInboxIssueSchema,
@@ -4521,6 +4523,16 @@ export class ApiClient {
     return parseWithFallback(raw, SnoozedInboxListSchema, EMPTY_SNOOZED_INBOX, {
       endpoint: "GET /api/inbox/snoozed",
     });
+  }
+
+  // Throws on a malformed body so the lens never reads as empty by mistake.
+  async listNeedsYou(signal?: AbortSignal): Promise<NeedsYouItem[]> {
+    const raw = await this.fetch<unknown>("/api/inbox/needs-you", { signal });
+    const items = parseWithFallback<NeedsYouItem[] | null>(raw, NeedsYouListSchema, null, {
+      endpoint: "GET /api/inbox/needs-you",
+    });
+    if (items === null) throw new Error("Unreadable needs-you response");
+    return items;
   }
 
   // Snooze the item's issue until `until` (an ISO time). Snoozing a snoozed

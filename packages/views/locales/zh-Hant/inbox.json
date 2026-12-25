@@ -295,5 +295,19 @@
     "clear_and_continue": "清除篩選，繼續處理",
     "undo_item": "復原 {{label}}",
     "just_done_archived": "已完成並歸檔 {{label}}"
+  },
+  "needs_you": {
+    "title": "需要你",
+    "empty": "沒有需要你處理的事項",
+    "error": "無法載入待處理事項",
+    "retry": "重試",
+    "answer_question": "回答問題",
+    "review_passed": "審查已通過",
+    "review_stale": "審查已過期",
+    "reviewed_at": "審查版本 {{sha}}",
+    "head_now": "目前 head 為 {{sha}}",
+    "lab": "{{lab}} 實驗室",
+    "lab_unknown": "未知實驗室",
+    "evidence": "依據"
   }
 }

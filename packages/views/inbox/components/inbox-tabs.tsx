@@ -1,21 +1,21 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { animate, motion, useMotionValue, type AnimationPlaybackControls, type MotionValue } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { AlarmClock, Archive, Check, Hourglass, Inbox } from "@multica/ui/icons";
-import { NumberFlow } from "@multica/ui/components/ui/number-flow";
+import { AlarmClock, Archive, Check, CircleAlert, Hourglass, Inbox } from "@multica/ui/icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
-import { UI_EASE_OUT, UI_INDICATOR_SPRING, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
+import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import type { InboxTab } from "./inbox-view";
 
-const TABS: readonly InboxTab[] = ["inbox", "snoozed", "archived"];
-const TABS_WITH_WAITING: readonly InboxTab[] = ["inbox", "waiting", "snoozed", "archived"];
+const TABS: readonly InboxTab[] = ["inbox", "needs-you", "snoozed", "archived"];
+const TABS_WITH_WAITING: readonly InboxTab[] = ["inbox", "needs-you", "waiting", "snoozed", "archived"];
 
 const TAB_ICONS: Record<InboxTab, typeof Inbox> = {
   inbox: Inbox,
+  "needs-you": CircleAlert,
   waiting: Hourglass,
   snoozed: AlarmClock,
   archived: Archive,
@@ -32,8 +32,8 @@ const TAB_ICONS: Record<InboxTab, typeof Inbox> = {
  * down to its first letter. The unread and waiting counts stay on their
  * icons; the snoozed count moves into its tooltip. On a switch the highlight
  * slides to the new tab while its name unfolds and the old one folds back
- * into its icon, so the name visibly moves where it went. Four names do not
- * fit a phone's header either, so with Waiting its tabs fold the same way, at
+ * into its icon, so the name visibly moves where it went. The
+ * names do not fit a phone's header either, so its tabs fold the same way, at
  * a size a finger can hit and with every count shown.
  */
 export function InboxTabs({
@@ -70,17 +70,16 @@ export function InboxTabs({
 }) {
   const { t } = useT("inbox");
   const reduceMotion = useReducedMotion();
-  const pageIndicatorId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const section = size === "section";
   const tabs = waiting === undefined ? TABS : TABS_WITH_WAITING;
-  const folds = section || waiting !== undefined;
   // The tab folding back into its icon keeps shrinking with the others until
   // it has folded, rather than holding its place against the open one.
   const [folding, setFolding] = useState<InboxTab | null>(null);
-  const highlight = useTabSwitchMotion(listRef, tabs, tab, folds, reduceMotion ? 0 : UI_MOTION_DURATION.standard, setFolding);
+  const highlight = useTabSwitchMotion(listRef, tabs, tab, reduceMotion ? 0 : UI_MOTION_DURATION.standard, setFolding);
   const labels: Record<InboxTab, string> = {
     inbox: inboxLabel ?? t(($) => $.page.title),
+    "needs-you": t(($) => $.needs_you.title),
     waiting: t(($) => $.list.waiting_title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
@@ -104,17 +103,15 @@ export function InboxTabs({
       onKeyDown={onKeyDown}
       className={cn("relative flex min-w-0 items-center gap-0.5", section ? "-ml-1.5" : "-ml-2", className)}
     >
-      {folds && (
-        <motion.span
-          aria-hidden
-          className={cn("absolute top-0 left-0 rounded-md bg-surface-selected", section ? "h-5" : "h-8")}
-          style={{ x: highlight.x, width: highlight.width }}
-        />
-      )}
+      <motion.span
+        aria-hidden
+        className={cn("absolute top-0 left-0 rounded-md bg-surface-selected", section ? "h-5" : "h-8")}
+        style={{ x: highlight.x, width: highlight.width }}
+      />
       {tabs.map((id) => {
         const active = id === tab;
         const count = counts[id] ?? 0;
-        const iconOnly = folds && !active;
+        const iconOnly = !active;
         const countStays = id === "inbox" || id === "waiting" || !section;
         const countClass = cn("shrink-0 tabular-nums", id === "inbox" ? "text-brand" : "text-faint-foreground");
         const reserveCheck = id === "inbox" && active && needsMeCaughtUp !== undefined;
@@ -135,43 +132,23 @@ export function InboxTabs({
             onFocus={onPrefetch && !active ? () => onPrefetch(id) : undefined}
             className={cn(
               "relative flex items-center rounded-md outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-              section ? "h-5 px-1" : folds ? "h-8 px-2" : "h-7 gap-1 px-2",
+              section ? "h-5 px-1" : "h-8 px-2",
               // The open tab gives up width before the icons do; a label
               // still too long for the panel (Spanish, French) truncates.
               active || id === folding ? "min-w-0" : "shrink-0",
               active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            {!folds && active && (
-              <motion.span
-                layoutId={pageIndicatorId}
-                transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
-                aria-hidden="true"
-                data-slot="inbox-tab-indicator"
-                className="pointer-events-none absolute inset-0 rounded-md bg-surface-selected"
-              />
-            )}
-            {folds ? (
-              // A closed tab's name is folded to nothing rather than hidden,
-              // so it still names the tab; a switch animates both parts.
-              <>
-                <span data-tab-icon aria-hidden className={cn("flex shrink-0 items-center overflow-hidden", active && "w-0 opacity-0")}>
-                  <Icon className={cn("shrink-0", section ? "size-3.5" : "size-4")} />
-                </span>
-                <span data-tab-label className={cn("flex min-w-0 items-center overflow-hidden", !active && "w-0 opacity-0")}>
-                  <span className="truncate px-0.5">{labels[id]}</span>
-                  {!countStays && showCount && <span className={cn(countClass, "ml-0.5 pr-0.5")}>{count}</span>}
-                </span>
-                {countStays && showCount && <span className={cn(countClass, active ? "px-0.5" : "ml-1")}>{count}</span>}
-              </>
-            ) : (
-              <>
-                <span className="relative z-10 truncate">{labels[id]}</span>
-                {showCount && (
-                  <NumberFlow value={count} format={{ maximumFractionDigits: 0 }} className={cn("relative z-10", countClass)} />
-                )}
-              </>
-            )}
+            {/* A closed tab's name is folded to nothing rather than hidden,
+                so it still names the tab; a switch animates both parts. */}
+            <span data-tab-icon aria-hidden className={cn("flex shrink-0 items-center overflow-hidden", active && "w-0 opacity-0")}>
+              <Icon className={cn("shrink-0", section ? "size-3.5" : "size-4")} />
+            </span>
+            <span data-tab-label className={cn("flex min-w-0 items-center overflow-hidden", !active && "w-0 opacity-0")}>
+              <span className="truncate px-0.5">{labels[id]}</span>
+              {!countStays && showCount && <span className={cn(countClass, "ml-0.5 pr-0.5")}>{count}</span>}
+            </span>
+            {countStays && showCount && <span className={cn(countClass, active ? "px-0.5" : "ml-1")}>{count}</span>}
             {reserveCheck && (
               // One slot for a digit, a read-but-pending request, or the check.
               <span className={cn(countClass, "relative grid min-w-4 place-items-center")}>
@@ -216,7 +193,6 @@ function useTabSwitchMotion(
   listRef: RefObject<HTMLDivElement | null>,
   tabs: readonly InboxTab[],
   tab: InboxTab,
-  enabled: boolean,
   seconds: number,
   setFolding: (tab: InboxTab | null) => void,
 ): { x: MotionValue<number>; width: MotionValue<number> } {
@@ -232,16 +208,6 @@ function useTabSwitchMotion(
     if (!list) return;
     const button = (id: InboxTab) => list.querySelector<HTMLElement>(`[data-inbox-tab="${id}"]`)!;
     const part = (id: InboxTab, name: "icon" | "label") => button(id).querySelector<HTMLElement>(`[data-tab-${name}]`)!;
-    if (!enabled) {
-      // Motion turned off mid-switch: drop what the stopped animation left.
-      shown.current = null;
-      for (const el of list.querySelectorAll<HTMLElement>("[data-tab-icon], [data-tab-label]")) {
-        el.style.width = "";
-        el.style.opacity = "";
-        el.querySelector<HTMLElement>(".truncate")?.style.removeProperty("text-overflow");
-      }
-      return;
-    }
     const parts = tabs.flatMap((id) => [part(id, "icon"), part(id, "label")]);
     const box = (el: HTMLElement) => {
       const rect = el.getBoundingClientRect();
@@ -328,7 +294,7 @@ function useTabSwitchMotion(
       for (const controls of running.current) controls.stop();
       running.current = [];
     };
-  }, [listRef, tabs, tab, enabled, seconds, setFolding, x, width]);
+  }, [listRef, tabs, tab, seconds, setFolding, x, width]);
 
   return { x, width };
 }

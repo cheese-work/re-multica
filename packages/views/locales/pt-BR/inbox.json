@@ -304,5 +304,19 @@
     "clear_and_continue": "Limpar filtros e continuar",
     "undo_item": "Desfazer {{label}}",
     "just_done_archived": "Concluído e arquivado: {{label}}"
+  },
+  "needs_you": {
+    "title": "Aguardando você",
+    "empty": "Nada precisa de você",
+    "error": "Não foi possível carregar o que precisa de você",
+    "retry": "Tentar novamente",
+    "answer_question": "Responder a uma pergunta",
+    "review_passed": "Revisão aprovada",
+    "review_stale": "Revisão desatualizada",
+    "reviewed_at": "Revisado {{sha}}",
+    "head_now": "O head agora é {{sha}}",
+    "lab": "Laboratório {{lab}}",
+    "lab_unknown": "Laboratório desconhecido",
+    "evidence": "Evidência"
   }
 }

@@ -565,11 +565,11 @@ describe("InboxSection", () => {
 
     const inbox = screen.getByRole("tab", { name: /^Inbox/ });
     inbox.focus();
-    fireEvent.keyDown(inbox, { key: "ArrowRight" });
-    const snoozed = screen.getByRole("tab", { name: /^Snoozed/ });
-    expect(snoozed).toHaveAttribute("aria-selected", "true");
-    expect(snoozed).toHaveFocus();
-    expect(label("Snoozed")).not.toHaveClass("opacity-0");
+    fireEvent.keyDown(inbox, { key: "ArrowLeft" });
+    const archived = screen.getByRole("tab", { name: /^Archived/ });
+    expect(archived).toHaveAttribute("aria-selected", "true");
+    expect(archived).toHaveFocus();
+    expect(label("Archived")).not.toHaveClass("opacity-0");
     expect(label("Inbox")).toHaveClass("w-0", "opacity-0");
   });
 
