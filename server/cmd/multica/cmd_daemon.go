@@ -1853,6 +1853,10 @@ func printDaemonStatusReport(w io.Writer, label string, health map[string]any) {
 		rows = append(rows, row{"Workspaces", strconv.Itoa(len(ws))})
 	}
 
+	for _, held := range heldQueues(health) {
+		rows = append(rows, row{"Queue held", held})
+	}
+
 	keyWidth := 0
 	for _, r := range rows {
 		if n := len(r.key); n > keyWidth {

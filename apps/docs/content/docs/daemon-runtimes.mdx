@@ -132,6 +132,10 @@ In the demo below, a run assigned while the computer is offline waits in the que
 
 Detailed states and retry rules are in [Runs](/tasks).
 
+## When a model provider is failing [#provider-hold]
+
+If a provider fails 3 times within 5 minutes (rate limit, server error, broken connection, or Codex accepting a turn and never answering), the daemon stops claiming tasks for that provider. Queued tasks stay queued. For Codex, the daemon then sends a tiny test turn of its own, only while a task is queued and never using a task's attempts; other providers are tried with one queued task, and a failed try is an ordinary failed run. If that test turn fails 3 times in a row, one queued task is tried instead; if it completes, the hold is lifted and the daemon stops using the test turn until it restarts. The try happens at the provider's reset time when it gives one, otherwise after 1 minute, doubling up to 15 minutes. After a success the queue resumes gradually. Other providers keep running. `multica daemon status` shows the line `Queue held` with the reason. Restarting the daemon clears the hold.
+
 ## Concurrency limits
 
 One daemon executes at most 20 runs at a time by default; each agent at most 6. Effective concurrency is the smaller of the two.

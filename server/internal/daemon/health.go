@@ -22,9 +22,11 @@ import (
 
 // HealthResponse is returned by the daemon's local health endpoint.
 type HealthResponse struct {
-	CommandFallbacks int    `json:"command_fallbacks,omitempty"`
-	Status           string `json:"status"`
-	PID              int    `json:"pid"`
+	// HeldProviders says which providers the daemon stopped claiming for, and why.
+	HeldProviders    []string `json:"held_providers,omitempty"`
+	CommandFallbacks int      `json:"command_fallbacks,omitempty"`
+	Status           string   `json:"status"`
+	PID              int      `json:"pid"`
 	// Draining marks a predecessor that stopped claiming and exits once its
 	// tasks finish; a successor may start beside it (RC-188).
 	Draining bool `json:"draining,omitempty"`
@@ -685,6 +687,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			Agents:                agents,
 			SkippedAgents:         d.skippedAgentsSnapshot(),
 
+			HeldProviders:       d.breaker.held(),
 			CommandFallbacks:    d.fallbackCount(),
 			ReloadPendingReason: d.reloadPending(),
 			ClaimsPausedReason:  d.claimsPausedForDisk(),
