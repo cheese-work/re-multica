@@ -628,3 +628,26 @@ func TestQuarantinedBinaryIsNotStagedAgain(t *testing.T) {
 		t.Fatalf("Quarantine without state = %v", err)
 	}
 }
+
+// A quarantine that may not survive power loss must not be reported as done.
+func TestQuarantineSyncsItsDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can open an unreadable directory")
+	}
+	f := newFixture(t)
+	f.publish()
+	_, p, err := f.stage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Files can still be replaced here, but the directory cannot be opened to sync it.
+	if err := os.Chmod(f.cfg.StateDir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.cfg.StateDir, 0o700) })
+	for range 2 { // a retry finds the entry and still has to sync it
+		if err := Quarantine(f.cfg.StateDir, p.BinarySHA256); !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("Quarantine = %v, want the sync failure", err)
+		}
+	}
+}

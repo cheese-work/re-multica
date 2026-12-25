@@ -62,6 +62,9 @@ func (d journalDir) locked(fn func() error) error {
 // Guard runs before every exec of the live executable, including at boot. An
 // unfinished attempt allows exactly one start of exactly the granted image.
 func Guard(dir, live string) error {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return fmt.Errorf("%w: no journal directory: %v", ErrBlocked, err)
+	}
 	cfg := journalDir(dir)
 	j, err := cfg.load()
 	if err != nil || j == nil || j.Phase == phaseCommitted {

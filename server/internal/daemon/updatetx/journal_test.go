@@ -18,6 +18,9 @@ func TestGuardGrantsOneStartOfOneImage(t *testing.T) {
 	if err := Guard(dir, live); err != nil {
 		t.Fatalf("no open attempt: %v", err)
 	}
+	if err := Guard(filepath.Join(dir, "gone"), live); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("missing state directory: %v", err)
+	}
 	sha, _ := hashFile(live)
 	for name, tc := range map[string]struct {
 		grant  string

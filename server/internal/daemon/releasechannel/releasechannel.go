@@ -143,13 +143,19 @@ func Quarantine(stateDir, binarySHA256 string) error {
 	if err := failIf(st.Generation == 0, "no channel state to quarantine in"); err != nil {
 		return err
 	}
-	if slices.Contains(st.Quarantined, binarySHA256) {
-		return nil
+	if !slices.Contains(st.Quarantined, binarySHA256) {
+		st.Quarantined = append(st.Quarantined, binarySHA256)
+		data, _ := json.Marshal(st)
+		if _, err := writeFileAtomic(stateDir, stateFileName, data, 0o600); err != nil {
+			return err
+		}
 	}
-	st.Quarantined = append(st.Quarantined, binarySHA256)
-	data, _ := json.Marshal(st)
-	_, err := writeFileAtomic(stateDir, stateFileName, data, 0o600)
-	return err
+	// The entry must survive power loss: the caller closes its journal next.
+	dir, err := os.Open(stateDir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 func checkConfig(cfg *Config) error {
