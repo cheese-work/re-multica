@@ -58,13 +58,13 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		"sleep -s 30",
 		"[Threading.Thread]::Sleep(30000)",
 	} {
-		reason := pollingCommand(command)
+		reason := PollingCommand(command)
 		if reason == "" {
-			t.Errorf("pollingCommand(%q) missed a poll", command)
+			t.Errorf("PollingCommand(%q) missed a poll", command)
 			continue
 		}
 		if !strings.Contains(reason, "multica issue wakeup create") {
-			t.Errorf("pollingCommand(%q) reason lacks the wakeup hint: %s", command, reason)
+			t.Errorf("PollingCommand(%q) reason lacks the wakeup hint: %s", command, reason)
 		}
 	}
 	for _, command := range []string{
@@ -72,8 +72,8 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		// Like CheckCommand, a duration it cannot read is allowed outside a loop.
 		"Start-Sleep -Seconds $delay", "Start-Sleep -Seconds:5", "Start-Sleep -Milliseconds 500 -Verbose", "[Threading.Thread]::Sleep(500)",
 	} {
-		if reason := pollingCommand(command); reason != "" {
-			t.Errorf("pollingCommand(%q) = %q, want no poll", command, reason)
+		if reason := PollingCommand(command); reason != "" {
+			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
 		}
 	}
 }
@@ -209,9 +209,12 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		"sleep 2\nforeach ($f in $files) { Get-Item $f }\nStart-Sleep 2",
 		"echo wait for sleep 30",
 		`git commit -m "do not sleep 30"`,
+		// Codex reports a script inside its shell launcher.
+		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30\nEOF'",
+		"/bin/bash -lc \"cat > w.sh <<'EOF'\ncheck; sleep 30; check\nEOF\"",
 	} {
-		if reason := pollingCommand(command); reason != "" {
-			t.Errorf("pollingCommand(%q) = %q, want no poll", command, reason)
+		if reason := PollingCommand(command); reason != "" {
+			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
 		}
 	}
 	for _, command := range []string{
@@ -220,9 +223,12 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		"1..9 | ForEach-Object -Process { Start-Sleep 1 }",
 		`pwsh -c "while ($true) { if ($x) { break }; Start-Sleep 5 }"`,
 		"# don't stop\nStart-Sleep 30",
+		// What a launched script runs still counts, after its heredoc too.
+		"/bin/bash -lc 'cat > w.sh <<EOF\nx\nEOF\nsleep 30'",
+		"/bin/bash -lc 'git push\nsleep 60\ngh pr checks 1'",
 	} {
-		if pollingCommand(command) == "" {
-			t.Errorf("pollingCommand(%q) missed a poll", command)
+		if PollingCommand(command) == "" {
+			t.Errorf("PollingCommand(%q) missed a poll", command)
 		}
 	}
 }

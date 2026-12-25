@@ -29,14 +29,34 @@ var (
 	psLoop   = regexp.MustCompile(`(?i)\b(?:while|until|do|for|foreach(?:-object(?:\s+-\w+)?)?)\b|\|\s*%`)
 )
 
-// pollingCommand returns why a tool command polls, or "". Inside a PowerShell
+// shellLauncher is how codex reports a command: `/bin/bash -lc '<script>'`.
+var shellLauncher = regexp.MustCompile(`^(?:\S*/)?(?:ba|z|da|k)?sh[ \t]+-l?c[ \t]+(['"])`)
+
+// launchedScript returns the script of a command that is nothing but a shell
+// launcher with one quoted argument, or command itself. Inside those quotes
+// Code cannot see the script's heredocs and comments.
+func launchedScript(command string) string {
+	trimmed := strings.TrimSpace(command)
+	m := shellLauncher.FindStringSubmatch(trimmed)
+	if m == nil {
+		return command
+	}
+	script, closed := strings.CutSuffix(trimmed[len(m[0]):], m[1])
+	if !closed || strings.Contains(script, m[1]) {
+		return command
+	}
+	return script
+}
+
+// PollingCommand returns why a tool command polls, or "". Inside a PowerShell
 // loop's block any sleep polls; outside one, a sleep of SleepLimitSeconds or
-// more. Heredoc bodies and comments are not read.
-func pollingCommand(command string) string {
+// more. Heredoc bodies and comments are not read. The Claude Code hook refuses
+// what it matches, so such a Bash call fails alone and the run goes on.
+func PollingCommand(command string) string {
 	if reason := ciguard.CheckCommand(command); reason != "" {
 		return reason
 	}
-	code := ciguard.Code(command)
+	code := ciguard.Code(launchedScript(command))
 	loops := psLoopBlocks(code)
 	what := ""
 	check := func(at int, args string) {
@@ -163,7 +183,7 @@ func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
 	switch msg.Type {
 	case agent.MessageToolUse:
 		command, _ := msg.Input["command"].(string)
-		if reason := pollingCommand(command); reason != "" && msg.CallID != "" {
+		if reason := PollingCommand(command); reason != "" && msg.CallID != "" {
 			if p.open == nil {
 				p.open = map[string]pollingCall{}
 			}
