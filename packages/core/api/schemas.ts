@@ -388,6 +388,7 @@ export const GitHubInstallationSchema = z.object({
 
 export const ListGitHubInstallationsResponseSchema = z.object({
   installations: z.array(GitHubInstallationSchema).default([]),
+  bot_login: z.string().optional().catch(undefined),
   configured: z.boolean().optional().default(false),
   repository_browse_configured: z.boolean().optional().default(false),
   can_manage: z.boolean().optional().default(false),
