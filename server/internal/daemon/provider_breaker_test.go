@@ -97,7 +97,7 @@ func replayOutage(turnProbe bool) (failed, completed, lost, probes, queued int, 
 		now = now.Add(time.Minute)
 		if ok {
 			completed++
-			b.succeeded("codex/")
+			b.succeeded("codex/", "t")
 		} else {
 			failed++
 			b.failed("codex/", "t", "no progress", now, time.Time{})
@@ -200,7 +200,7 @@ func TestBrokenProbeIsDroppedWhenATaskCompletes(t *testing.T) {
 	if n, _ := b.allowance("codex/", now); n != 0 {
 		t.Fatalf("second test task admitted: %d", n)
 	}
-	if lifted, dropped := b.succeeded("codex/"); !lifted || !dropped {
+	if lifted, dropped := b.succeeded("codex/", "t"); !lifted || !dropped {
 		t.Fatalf("lifted=%v dropped=%v", lifted, dropped)
 	}
 	b.release("codex/", "t")
@@ -211,6 +211,27 @@ func TestBrokenProbeIsDroppedWhenATaskCompletes(t *testing.T) {
 	}
 	if _, due := b.startProbe("codex/", now.Add(time.Hour)); due {
 		t.Fatal("the dropped probe ran again")
+	}
+}
+
+func TestTaskStartedBeforeTheHoldDoesNotLiftIt(t *testing.T) {
+	now := at("10:00:00")
+	for _, turnProbe := range []bool{false, true} {
+		var b providerBreaker
+		if turnProbe {
+			b.setTurnProbe("codex/", func(context.Context) (int64, error) { return 0, nil })
+		}
+		b.admit("codex/", "old")
+		for range breakerThreshold {
+			b.failed("codex/", "other", "x", now, time.Time{})
+		}
+		if lifted, _ := b.succeeded("codex/", "old"); lifted {
+			t.Fatalf("turn probe %v: an earlier task lifted the hold", turnProbe)
+		}
+		b.release("codex/", "old")
+		if n, restricted := b.allowance("codex/", now); n != 0 || !restricted {
+			t.Fatalf("turn probe %v: allowance=%d restricted=%v, want held", turnProbe, n, restricted)
+		}
 	}
 }
 
@@ -309,11 +330,11 @@ func TestProviderBreakerProbeAndDrain(t *testing.T) {
 
 	// Success drains 1, 2, 4, then without limit.
 	b.admit("codex/", "p3")
-	b.succeeded("codex/")
+	b.succeeded("codex/", "p3")
 	b.release("codex/", "p3")
 	for _, n := range []int{1, 2, 4} {
 		want(now, n, true)
-		b.succeeded("codex/")
+		b.succeeded("codex/", "p")
 	}
 	want(now, 0, false)
 

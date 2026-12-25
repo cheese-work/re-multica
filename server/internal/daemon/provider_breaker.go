@@ -162,12 +162,16 @@ func (b *providerBreaker) skipProbe(key string) {
 }
 
 // succeeded reports whether this success lifted a hold, and whether it showed
-// the turn probe to be wrong.
-func (b *providerBreaker) succeeded(key string) (lifted, probeDropped bool) {
+// the turn probe to be wrong. Only the probe task lifts a hold: a run that
+// started before the hold opened says nothing about the provider now.
+func (b *providerBreaker) succeeded(key, taskID string) (lifted, probeDropped bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.scope(key)
 	lifted = s.reason != ""
+	if lifted && s.probe != taskID {
+		return false, false
+	}
 	s.failures = nil
 	if lifted && s.testByTask {
 		probeDropped = true
@@ -257,7 +261,7 @@ func (d *Daemon) breakerKey(runtimeID string) string {
 func (d *Daemon) observeProviderOutcome(task Task, completed bool, reason, errMsg string) {
 	key := d.breakerKey(task.RuntimeID)
 	if completed {
-		lifted, probeDropped := d.breaker.succeeded(key)
+		lifted, probeDropped := d.breaker.succeeded(key, task.ID)
 		if lifted {
 			d.logger.Info("provider answers again; draining the queue", "scope", key)
 		}
