@@ -25,6 +25,9 @@ type HealthResponse struct {
 	CommandFallbacks int    `json:"command_fallbacks,omitempty"`
 	Status           string `json:"status"`
 	PID              int    `json:"pid"`
+	// Draining marks a predecessor that stopped claiming and exits once its
+	// tasks finish; a successor may start beside it (RC-188).
+	Draining bool `json:"draining,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -60,9 +63,15 @@ type HealthResponse struct {
 	// Local Desktop settings only. Never include hook definitions or paths.
 	CodexInheritUserHooks bool `json:"codex_inherit_user_hooks"`
 	CodexHooksEnvOverride bool `json:"codex_hooks_env_override"`
+	// Omitted until environment adoption finishes. Desktop must distinguish
+	// an unknown snapshot (including older daemons) from a confirmed idle one.
+	HasActiveEnvironments *bool `json:"has_active_environments,omitempty"`
 	// ActiveTaskCount remains the compatibility/safety count of every claimed
 	// handleTask lifecycle. The additive counters split actual provider
 	// execution from local-directory parking for throughput and diagnostics.
+	// MaxConcurrentTasks is the live task slot limit, which
+	// `multica daemon concurrency` can change without a restart.
+	MaxConcurrentTasks    int   `json:"max_concurrent_tasks"`
 	ActiveTaskCount       int64 `json:"active_task_count"`
 	RunningTaskCount      int64 `json:"running_task_count"`
 	ResourceWaitTaskCount int64 `json:"resource_wait_task_count"`
@@ -664,6 +673,8 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			CLICommit:             d.cfg.CLICommit,
 			CodexInheritUserHooks: d.cfg.CodexInheritUserHooks,
 			CodexHooksEnvOverride: d.cfg.CodexHooksEnvOverride,
+			Draining:              d.draining.Load(),
+			MaxConcurrentTasks:    d.slotLimiter().currentLimit(),
 			ActiveTaskCount:       d.activeTasks.Load(),
 			RunningTaskCount:      d.runningTasks.Load(),
 			ResourceWaitTaskCount: d.resourceWaitTasks.Load(),
@@ -675,6 +686,10 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,
+		}
+		if d.environments == nil || d.environments.initialized.Load() {
+			active := d.environments.hasActive()
+			resp.HasActiveEnvironments = &active
 		}
 		if reporter, ok := d.repoCache.(interface{ Activity() repocache.Activity }); ok {
 			activity := reporter.Activity()
@@ -751,7 +766,9 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", d.healthHandler(startedAt))
 	mux.HandleFunc("/shutdown", d.shutdownHandler())
+	mux.HandleFunc("/drain", d.drainHandler())
 	mux.HandleFunc("/gc", d.gcHandler())
+	mux.HandleFunc("/config/max-concurrent-tasks", d.maxConcurrentTasksHandler())
 	mux.HandleFunc("/disk-usage", d.diskUsageHandler())
 	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())

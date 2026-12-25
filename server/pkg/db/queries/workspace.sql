@@ -277,6 +277,9 @@ cleared_workspace_mcp_servers AS (
 deleted_pending_check_suites AS (
     DELETE FROM github_pending_check_suite WHERE workspace_id = $1
 ),
+deleted_deployment_states AS (
+    DELETE FROM github_deployment_state WHERE workspace_id = $1
+),
 ws_github_prs AS (
     SELECT id FROM github_pull_request WHERE workspace_id = $1
 ),

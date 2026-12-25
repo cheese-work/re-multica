@@ -874,8 +874,7 @@ func (b *piBackend) Execute(ctx context.Context, prompt string, opts ExecOptions
 		}
 		<-stderrDone
 
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		waitErr := waitOwnedProcessTree(cmd)
 		duration := time.Since(startTime)
 		lastTurnError, turnErrorGraceExpired := turnErrors.finish()
 		if cleanupErr == nil {
@@ -1414,7 +1413,7 @@ func writePiMcpExtension(raw json.RawMessage) (string, error) {
 		"    }\n" +
 		"  }\n" +
 		"}\n"
-	dir, err := os.MkdirTemp("", piMcpExtensionDirPrefix)
+	dir, err := os.MkdirTemp("", RunTempPattern(piMcpExtensionDirPrefix, ""))
 	if err != nil {
 		return "", err
 	}

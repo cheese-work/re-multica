@@ -21,6 +21,7 @@ import {
   releaseVersionLabel,
   unavailableFork,
 } from "./fork-changelog";
+import { DeploySections } from "./fork-deploys";
 
 type ParsedDate = { year: number; month: number; day: number };
 
@@ -120,6 +121,8 @@ export function ChangelogPageClient({ fork = unavailableFork, buildStamp = "dev"
   const { t, locale } = useLocale();
   const entries = useMemo(() => mergeChangelogReleases(t.changelog.entries, fork), [t.changelog.entries, fork]);
   const groups = useMemo(() => groupByMonth(entries), [entries]);
+  // "<commit> · <date>" shows the commit in the accent colour.
+  const [stampCommit, stampDate] = buildStamp.includes(" · ") ? buildStamp.split(" · ") : [];
 
   const [activeVersion, setActiveVersion] = useState<string>(
     entries[0]?.version ?? ""
@@ -227,7 +230,10 @@ export function ChangelogPageClient({ fork = unavailableFork, buildStamp = "dev"
 
         <div className="min-w-0 border-t border-site-line">
           <div className="max-w-[46rem] pt-6">
-            <p className="text-site-small text-site-muted">{buildStamp}</p>
+            <p className="text-site-small text-site-muted">
+              {stampCommit && <span className="font-medium text-brand">{stampCommit}</span>}
+              {stampCommit ? ` · ${stampDate}` : buildStamp}
+            </p>
             {forkStatusMessage(fork.status) && (
               <p className="mt-2 text-site-body text-site-ink-secondary">{forkStatusMessage(fork.status)}</p>
             )}
@@ -249,7 +255,9 @@ export function ChangelogPageClient({ fork = unavailableFork, buildStamp = "dev"
                 <h2 className="mt-3 max-w-[46rem] font-site-display text-site-title text-site-ink text-balance">
                   {release.title}
                 </h2>
-                {hasCategorized ? (
+                {release.deploys ? (
+                  <DeploySections release={release} Group={ChangeGroup} />
+                ) : hasCategorized ? (
                   <div className="mt-6 flex max-w-[46rem] flex-col gap-6">
                     <ChangeGroup label={categoryLabels.features} items={release.features} itemKeys={release.changeKeys?.features} />
                     <ChangeGroup label={categoryLabels.improvements} items={release.improvements} itemKeys={release.changeKeys?.improvements} />

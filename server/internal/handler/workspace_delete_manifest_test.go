@@ -25,7 +25,9 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_builder_draft":                workspaceDelete,
 	"agent_invocation_target":            workspaceDelete,
 	"agent_config_proposal":              workspaceDelete,
+	"agent_review_pass":                  workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
+	"agent_runtime_move":                 workspaceDelete,
 	"agent_runtime_pool_member":          workspaceDelete,
 	"data_encryption_key":                workspaceDeleteKeep, // Global data keys, not workspace-owned.
 	"agent_skill":                        workspaceDelete,
@@ -87,6 +89,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"entitlement_limit_overage":          workspaceDelete,
 	"feedback":                           workspaceDeleteDetach,
 	"github_installation":                workspaceDelete,
+	"github_deployment_state":            workspaceDelete,
 	"github_pending_check_suite":         workspaceDelete,
 	"github_pending_installation":        workspaceDeleteKeep,
 	"github_pull_request":                workspaceDelete,
@@ -106,6 +109,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"issue_description_revision":         workspaceDelete,
 	"issue_label":                        workspaceDelete,
 	"issue_notify_cursor":                workspaceDelete,
+	"issue_pending_report":               workspaceDelete,
 	"issue_notify_sweep_state":           workspaceDeleteKeep, // Global sweeper scan cursor, not workspace-owned.
 	"issue_property":                     workspaceDelete,
 	"issue_pr_automation":                workspaceDelete,
@@ -137,6 +141,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"mcp_oauth_grant":                    workspaceDelete,
 	"mcp_oauth_token":                    workspaceDelete,
 	"mcp_call_log":                       workspaceDelete,
+	"storage_cleanup_preview":            workspaceDelete,
+	"storage_cleanup_preview_attachment": workspaceDelete,
 	"workspace_mcp_server":               workspaceDelete,
 	"workspace_object_purge":             workspaceDeleteSettle, // Durable purge intent for the deleted workspace's stored objects.
 	"notification_preference":            workspaceDelete,
@@ -151,10 +157,13 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"plugin_package_version":             workspaceDelete,
 	"plugin_package_file":                workspaceDelete,
 	"project":                            workspaceDelete,
+	"project_channel_post":               workspaceDelete,
+	"project_channel_reader":             workspaceDelete,
 	"project_folder":                     workspaceDelete,
 	"project_member":                     workspaceDelete,
 	"project_subscriber":                 workspaceDelete,
 	"project_resource":                   workspaceDelete,
+	"qoder_session_cleanup":              workspaceDelete,
 	"quick_action":                       workspaceDelete,
 	"runtime_profile":                    workspaceDelete,
 	"schema_migrations":                  workspaceDeleteKeep,
@@ -191,6 +200,12 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"verification_code":                  workspaceDeleteKeep,
 	"account_deletion":                   workspaceDeleteKeep, // Account-scoped deletion audit, not workspace-owned.
 	"verification_code_lockout":          workspaceDeleteKeep,
+	"user_two_factor":                    workspaceDeleteKeep, // Account-scoped two-step verification; account deletion removes it.
+	"user_totp":                          workspaceDeleteKeep, // Account-scoped authenticator secret; account deletion removes it.
+	"user_recovery_code":                 workspaceDeleteKeep, // Account-scoped recovery codes; account deletion removes them.
+	"auth_login_challenge":               workspaceDeleteKeep, // Account-scoped pending sign-ins; account deletion removes them.
+	"user_passkey":                       workspaceDeleteKeep, // Account-scoped passkeys; account deletion removes them.
+	"user_passkey_ceremony":              workspaceDeleteKeep, // Account-scoped pending passkey ceremonies; account deletion removes them.
 	"webhook_delivery":                   workspaceDelete,
 	"wecom_install_session":              workspaceDelete,
 	"weixin_login_session":               workspaceDelete,

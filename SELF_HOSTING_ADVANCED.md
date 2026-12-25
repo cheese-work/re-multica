@@ -653,6 +653,12 @@ of trusted proxy CIDRs so it can use `X-Forwarded-For`. At the public edge,
 replace client-supplied forwarding headers with the verified client address.
 If there are multiple proxies, verify each trusted hop in the chain.
 
+Every trusted proxy must write plain IP addresses to `X-Forwarded-For`, without
+a port. The backend reads the chain from right to left and stops at the first
+entry that is blank or not an IP address, such as `203.0.113.50:4711` or
+`unknown`. It then limits by the connecting proxy's address, so clients behind
+that proxy share a limit.
+
 For a container deployment, check the proxy's peer IP as seen by the backend.
 Use a single `/32` for that IPv4 address (`/128` for IPv6). Avoid trusting
 the entire Docker subnet, which could also include the frontend and other
@@ -943,6 +949,14 @@ public API port does not serve `/metrics`; keep it that way for internet-facing
 deployments. HTTP request metrics start accumulating only after the metrics
 listener is enabled. Metrics can reveal internal routes, traffic volume,
 dependency state, and runtime health.
+
+Besides the Go process and database pool metrics, the listener reports the 20
+largest tables (`multica_db_table_size_bytes`, and live and dead rows in
+`multica_db_table_rows`), read at most every five minutes. Daemons started with
+`MULTICA_RESOURCE_METRICS=true` add `multica_daemon_*` metrics for their host,
+process and folders, labeled with the daemon ID. The server keeps only the
+latest sample in memory and drops a daemon after ten silent minutes.
+A daemon whose ID was set to something other than a UUID is not shown.
 
 For Docker or Kubernetes deployments, prefer a private scrape path: bind the
 metrics listener to an internal interface and protect it with private

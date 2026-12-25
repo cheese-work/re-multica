@@ -41,12 +41,12 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		return code, err, string(got)
 	}
 
-	code, err, got := run("--", "pr", "create", "--title", "fix(x): y (RC-1) [squash]")
-	if err != nil || code != 3 || got != "pr\ncreate\n--title\nfix(x): y (RC-1) [squash]\n" {
+	code, err, got := run("--", "pr", "create", "--title", "fix(x): y (RC-1) [squash]", "--body", "Closes RC-1")
+	if err != nil || code != 3 || got != "pr\ncreate\n--title\nfix(x): y (RC-1) [squash]\n--body\nCloses RC-1\n" {
 		t.Fatalf("valid title: code=%d err=%v gh args=%q; want real gh run once with its exit code", code, err, got)
 	}
-	code, err, got = run("pr", "-R", "o/r", "create", "--title", "[merge] fix(x): y (RC-1)")
-	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--title\n[merge] fix(x): y (RC-1)\n" {
+	code, err, got = run("pr", "-R", "o/r", "create", "--title", "[merge] fix(x): y (RC-1)", "-b", "Closes RC-1")
+	if err != nil || code != 3 || got != "pr\n-R\no/r\ncreate\n--title\n[merge] fix(x): y (RC-1)\n-b\nCloses RC-1\n" {
 		t.Fatalf("valid title after a repo flag: code=%d err=%v gh args=%q; want one gh run", code, err, got)
 	}
 	code, err, got = run("pr", "create", "--help")
@@ -69,6 +69,12 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "--repo=o/r", "edit", "1", "--title", "fix(x): y"},
 		{"pr", "create", "--title", "fix [squash_merge] [merge]"},
 		{"pr", "create", "--title", "fix [ [merge]"},
+		{"pr", "create", "--title", "sync upstream v0.17.0 (RC-1) [merge]"},
+		{"pr", "edit", "45", "--title", "[squash] design(x): y (RC-1)"},
+		{"pr", "create", "--title", "fix( ): blank scope [squash]"},
+		{"pr", "edit", "45", "--title", "[squash] fix: \u3000"},
+		{"pr", "create", "--title", "  fix: padded [merge]"},
+		{"pr", "edit", "45", "--title", "  fix: padded [merge]"},
 		{"pr", "create", "--title", "[merge] x\nsecond line"},
 		{"pr", "create", "--help", "--help=false", "-t", "fix(x): y"},
 		{"pr", "edit", "1", "--attach", "-hero.png", "-t", "fix(x): y"},
@@ -78,6 +84,7 @@ func TestGHGuardRunsRealGHOnlyForValidTitles(t *testing.T) {
 		{"pr", "create", "--help=0", "--fill"},
 		{"pr", "create", "--help=f", "--fill"},
 		{"pr", "create", "--recover", "false", "-t", "test [merge]"},
+		{"pr", "create", "--recover=", "-t", "test [merge]"},
 	} {
 		code, err, got = run(args...)
 		if err == nil || !strings.Contains(err.Error(), "[squash] or [merge]") || got != "" {
@@ -153,7 +160,7 @@ func TestGHGuardRefusesAgentRulesInTargetRepoWorkflows(t *testing.T) {
 	git("update-ref", "refs/remotes/origin/body-base", "body-base")
 	branch("activate", "body-base", map[string]string{".github/workflows/hygiene.yml": strings.Replace(bodyGrep, "pull_request.body", "pull_request.title", 1)})
 
-	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "x"}
+	create := []string{"pr", "create", "--title", "ci: add checks (RC-1) [squash]", "--body", "Closes RC-1"}
 	// The default branch already holds the leak for the gh-merge-base case;
 	// every other case names --base or branches from main.
 	git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/leaky-base")
@@ -245,5 +252,274 @@ func writeGHFixture(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// RC-330: the PATH gh shim refuses CI watches for every runtime before gh runs.
+func TestGHGuardRefusesCIWatches(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	root := t.TempDir()
+	guardDir, realDir := filepath.Join(root, "guard"), filepath.Join(root, "real")
+	for _, dir := range []string{guardDir, realDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGHFixture(t, filepath.Join(realDir, "gh"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$GH_CALLS\"\n")
+	calls := filepath.Join(root, "calls")
+	t.Setenv("GH_CALLS", calls)
+	env := mapEnv(map[string]string{"PATH": guardDir + string(os.PathListSeparator) + realDir, "MULTICA_GH_GUARD_DIR": guardDir})
+	for _, args := range [][]string{{"run", "watch", "12"}, {"pr", "checks", "5", "--watch"}} {
+		_ = os.Remove(calls)
+		_, err := ghGuard(args, env, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+		if got, _ := os.ReadFile(calls); err == nil || !strings.Contains(err.Error(), "--until-pr") || len(got) != 0 {
+			t.Fatalf("%q: err=%v gh calls=%q; want a wakeup-instead refusal before gh runs", args, err, got)
+		}
+	}
+	_ = os.Remove(calls)
+	if code, err := ghGuard([]string{"pr", "checks", "5"}, env, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}); err != nil || code != 0 {
+		t.Fatalf("single snapshot: code=%d err=%v; want pass-through", code, err)
+	}
+	if err := checkManagedGH([]string{"--", "run", "watch"}, env); err == nil {
+		t.Fatal("managed gh entry points must refuse gh run watch too")
+	}
+}
+
+// A PR for an issue carries a close-intent line in its body, checked before gh
+// runs; a PR for no issue is unchanged.
+func TestGHGuardRequiresCloseIntent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	root := t.TempDir()
+	realDir, repo := filepath.Join(root, "real"), filepath.Join(root, "product")
+	for _, dir := range []string{realDir, repo} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGHFixture(t, filepath.Join(realDir, "gh"), "#!/bin/sh\necho opened >> \"$GH_CALLS\"\n")
+	calls := filepath.Join(root, "calls")
+	t.Setenv("GH_CALLS", calls)
+	newProductRepo(t, repo)
+	t.Chdir(repo)
+	for name, body := range map[string]string{"closing.md": "## What\r\n\r\nCloses RC-315\r\n", "bare.md": "## What\n"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const keyed, plain = "fix(x): y (RC-315) [squash]", "fix(x): y [squash]"
+	create := func(title string, extra ...string) []string {
+		return append([]string{"pr", "create", "--title", title}, extra...)
+	}
+	for _, tc := range []struct {
+		name, issue string // issue is MULTICA_ISSUE_IDENTIFIER
+		args        []string
+		refused     string // the ID the hint names; "" means gh runs once
+	}{
+		{"no body", "", create(keyed), "RC-315"},
+		{"body without a close line", "", create(keyed, "--body", "## What\nfix"), "RC-315"},
+		{"another product's key", "", create("fix(x): y (CHE-123) [squash]", "-b", "x"), "CHE-123"},
+		{"key with a slice suffix", "", create("fix(x): y (RC-188 1/2) [squash]", "-b", "x"), "RC-188"},
+		{"a longer ID", "", create(keyed, "--body", "Closes RC-3150"), "RC-315"},
+		{"another ID", "", create(keyed, "--body", "Closes RC-31"), "RC-315"},
+		{"mention inside a sentence", "", create(keyed, "--body", "This closes RC-315 later."), "RC-315"},
+		{"close line inside an HTML comment", "", create(keyed, "--body", "<!--\nCloses RC-315\n-->"), "RC-315"},
+		{"closes", "", create(keyed, "--body", "## What\n\nCloses RC-315"), ""},
+		{"fixes with a colon", "", create(keyed, "--body", "fixes: RC-315."), ""},
+		{"resolves in a list", "", create(keyed, "-b", "- Resolves RC-315"), ""},
+		{"partial work", "", create(keyed, "--body", "Part of RC-315"), ""},
+		{"body file", "", create(keyed, "--body-file", filepath.Join(root, "closing.md")), ""},
+		{"body file without a close line", "", create(keyed, "-F", filepath.Join(root, "bare.md")), "RC-315"},
+		{"body file wins over --body", "", create(keyed, "--body", "Closes RC-315", "--body-file", filepath.Join(root, "bare.md")), "RC-315"},
+		{"missing body file", "", create(keyed, "--body-file", filepath.Join(root, "none.md")), "RC-315"},
+		{"body from stdin cannot be read twice", "", create(keyed, "--body-file", "-"), "RC-315"},
+		{"body from a device", "", create(keyed, "--body-file", os.DevNull), "RC-315"},
+		{"body from commits", "", create(keyed, "--fill"), "RC-315"},
+		{"run issue without a title key", "RC-315", create(plain, "--body", "x"), "RC-315"},
+		{"run issue closed", "RC-315", create(plain, "--body", "Closes RC-315"), ""},
+		{"run issue and no title", "RC-315", []string{"pr", "create", "--fill"}, "RC-315"},
+		{"not an issue PR", "", create(plain, "--body", "x"), ""},
+		{"not an issue PR without a body", "", create(plain), ""},
+		{"an encoding name outside parentheses", "", create("fix(x): read UTF-8 [squash]", "-b", "x"), ""},
+		{"an encoding name in parentheses", "", create("fix(x): decode names (UTF-8) [squash]", "-b", "x"), ""},
+		{"a hash name in parentheses", "", create("fix(x): pin digests (SHA-256) [squash]", "-b", "x"), ""},
+		{"a CVE ID in parentheses", "", create("fix(x): bump dep (CVE-2026-1234) [squash]", "-b", "x"), ""},
+		{"a technical term beside the issue key", "", create("fix(x): y (UTF-8, RC-315) [squash]", "-b", "x"), "RC-315"},
+		{"help", "RC-315", []string{"pr", "create", "--help"}, ""},
+		{"edit is not create", "RC-315", []string{"pr", "edit", "1", "--title", keyed, "--body", "x"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(calls)
+			env := mapEnv(map[string]string{"PATH": realDir, "MULTICA_ISSUE_IDENTIFIER": tc.issue})
+			code, err := ghGuard(tc.args, env, nil, nil, nil)
+			got, _ := os.ReadFile(calls)
+			if tc.refused == "" {
+				if err != nil || code != 0 || string(got) != "opened\n" {
+					t.Fatalf("code=%d err=%v gh calls=%q; want exactly one gh call", code, err, got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), `"Closes `+tc.refused+`"`) || strings.Contains(err.Error(), "\n") || len(got) != 0 {
+				t.Fatalf("err=%v gh calls=%q; want a one-line refusal naming %s before gh runs", err, got, tc.refused)
+			}
+		})
+	}
+}
+
+// A task whose repositories include acme/app-fork must not open a PR in the
+// upstream acme/app, by gh pr create or by a gh api POST to its pulls
+// endpoint. PRs into the fork, repos without a fork and read-only calls on
+// the upstream reach gh once.
+func TestGHGuardRefusesPRsIntoAnUpstreamWithAnAgentFork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh; the target rules are covered in internal/upstreampr")
+	}
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeGHFixture(t, filepath.Join(realDir, "gh"), "#!/bin/sh\necho called >> \"$GH_CALLS\"\n")
+	calls := filepath.Join(root, "calls")
+	t.Setenv("GH_CALLS", calls)
+	git := newProductRepo(t, filepath.Join(root, "product"))
+	git("remote", "add", "origin", "https://github.com/acme/app-fork.git")
+	env := map[string]string{
+		"PATH":                    realDir,
+		"MULTICA_GH_GUARD_TITLES": "required",
+		"MULTICA_GH_GUARD_REPOS":  "https://github.com/acme/app-fork\nhttps://github.com/acme/tool",
+	}
+	const refusal = "refused: agent PRs go to acme/app-fork (base main); acme/app is updated only by the fork promotion workflow."
+	create := []string{"pr", "create", "--title", "fix(x): y (RC-1) [squash]", "--body", "Closes RC-1", "--base", "main"}
+	with := func(pre []string, post ...string) []string {
+		return append(append(append([]string{}, pre...), create[2:]...), post...)
+	}
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		refuse bool
+	}{
+		{"pr create -R upstream", with([]string{"pr", "create", "-R", "acme/app"}), true},
+		{"-R before pr", with([]string{"-R", "github.com/acme/app", "pr", "create"}), true},
+		{"--repo= between pr and create", with([]string{"pr", "--repo=acme/app", "create"}), true},
+		{"repo given as a URL", with([]string{"pr", "create", "--repo", "https://github.com/ACME/App.git"}), true},
+		{"api POST to pulls", []string{"api", "-X", "POST", "repos/acme/app/pulls", "-f", "head=acme:x", "-f", "base=main"}, true},
+		{"api with fields defaults to POST", []string{"api", "/repos/acme/app/pulls", "-F", "title=x"}, true},
+		{"api --method=post", []string{"api", "--method=post", "https://api.github.com/repos/acme/app/pulls"}, true},
+		{"pr into the fork", with([]string{"pr", "create", "-R", "acme/app-fork"}), false},
+		{"same name on another host", with([]string{"pr", "create", "-R", "github.example.com/acme/app"}), false},
+		{"api --hostname on another host", []string{"api", "--hostname", "github.example.com", "-X", "POST", "repos/acme/app/pulls"}, false},
+		{"default remote is the fork", create, false},
+		{"repo without a fork sibling", with([]string{"pr", "--repo=acme/tool", "create"}), false},
+		{"pr view on upstream", []string{"pr", "view", "301", "-R", "acme/app"}, false},
+		{"api GET on upstream pulls", []string{"api", "repos/acme/app/pulls"}, false},
+		{"api POST elsewhere on upstream", []string{"api", "-X", "POST", "repos/acme/app/issues", "-f", "title=x"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_ = os.Remove(calls)
+			code, err := ghGuard(tc.args, mapEnv(env), nil, nil, nil)
+			got, _ := os.ReadFile(calls)
+			if !tc.refuse {
+				if err != nil || code != 0 || string(got) != "called\n" {
+					t.Fatalf("code=%d err=%v gh calls=%q; want exactly one gh call", code, err, got)
+				}
+				return
+			}
+			if err == nil || !strings.HasSuffix(err.Error(), refusal) || strings.Contains(err.Error(), "\n") || len(got) != 0 {
+				t.Fatalf("err=%v gh calls=%q; want the one-line refusal %q and zero gh calls", err, got, refusal)
+			}
+		})
+	}
+
+	// MULTICA_GH_PATH, `multica gh` and the warm relay skip the PATH shim.
+	t.Run("managed gh entry points", func(t *testing.T) {
+		managed := map[string]string{"MULTICA_GH_GUARD_DIR": filepath.Join(root, "guard")}
+		for k, v := range env {
+			managed[k] = v
+		}
+		err := checkManagedGH([]string{"--", "pr", "create", "-R", "acme/app"}, mapEnv(managed))
+		if err == nil || !strings.HasSuffix(err.Error(), refusal) {
+			t.Fatalf("err=%v; want the refusal", err)
+		}
+	})
+
+	t.Run("upstream remote outranks origin as gh's default", func(t *testing.T) {
+		git("remote", "add", "upstream", "git@github.com:acme/app.git")
+		defer git("remote", "remove", "upstream")
+		_ = os.Remove(calls)
+		if _, err := ghGuard(create, mapEnv(env), nil, nil, nil); err == nil || !strings.HasSuffix(err.Error(), refusal) {
+			t.Fatalf("err=%v; want the refusal for the upstream remote", err)
+		}
+		git("config", "remote.origin.gh-resolved", "base")
+		defer git("config", "--unset", "remote.origin.gh-resolved")
+		if code, err := ghGuard(create, mapEnv(env), nil, nil, nil); err != nil || code != 0 {
+			t.Fatalf("origin resolved as base: code=%d err=%v; want gh to run", code, err)
+		}
+	})
+}
+
+// RC-455: with no GH_HOST, gh sends a hostless request to the only host in its
+// hosts.yml, so the upstream guard has to assume that host too.
+func TestGHGuardUsesGHDefaultHost(t *testing.T) {
+	config := func(hosts string) string {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "hosts.yml"), []byte(hosts), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	enterprise := config("github.example.com:\n    user: u\n")
+	both := config("github.com:\n    user: u\ngithub.example.com:\n    user: u\n")
+	args := []string{"api", "-X", "POST", "repos/acme/app/pulls"}
+	env := func(dir string) map[string]string {
+		return map[string]string{"MULTICA_GH_GUARD_DIR": dir, "MULTICA_GH_GUARD_REPOS": "https://github.com/acme/app-fork", "GH_CONFIG_DIR": dir}
+	}
+	if err := checkManagedGH(args, mapEnv(env(enterprise))); err != nil {
+		t.Fatalf("Enterprise-only setup: %v; want allowed", err)
+	}
+	if err := checkManagedGH(args, mapEnv(env(both))); err == nil {
+		t.Fatal("two hosts: gh uses github.com; want the refusal")
+	}
+
+	// gh-proxy swaps the isolated config dir for the host one before running gh.
+	if runtime.GOOS == "windows" {
+		return
+	}
+	gh := filepath.Join(t.TempDir(), "gh")
+	writeGHFixture(t, gh, "#!/bin/sh\nexit 0\n")
+	isolated := t.TempDir()
+
+	// Plain gh is the guard, with the proxy next on PATH: it must not refuse
+	// what the proxy's host config allows.
+	plain := env(isolated)
+	plain["PATH"] = filepath.Dir(gh)
+	plain["MULTICA_GH_PROXY"] = "1"
+	plain["MULTICA_ISOLATED_GH_CONFIG_DIR"] = isolated
+	plain["MULTICA_HOST_GH_CONFIG_DIR"] = enterprise
+	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err != nil {
+		t.Fatalf("plain gh with an Enterprise-only host config: %v; want allowed", err)
+	}
+	plain["MULTICA_HOST_GH_CONFIG_DIR"] = both
+	if _, err := ghGuard(args, mapEnv(plain), nil, nil, nil); err == nil {
+		t.Fatal("plain gh with two hosts: want the refusal")
+	}
+	for k, v := range env(isolated) {
+		t.Setenv(k, v)
+	}
+	for _, k := range []string{"GH_HOST", "GH_REPO", "MULTICA_DAEMON_PORT", "MULTICA_TOKEN", "MULTICA_GH_PATH", "MULTICA_GH_PROXY"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("MULTICA_REAL_GH_PATH", gh)
+	t.Setenv("MULTICA_ISOLATED_GH_CONFIG_DIR", isolated)
+	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", enterprise)
+	if err := runRepoGHProxy(nil, args); err != nil {
+		t.Fatalf("gh-proxy with an Enterprise-only host config: %v; want allowed", err)
+	}
+	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", both)
+	if err := runRepoGHProxy(nil, args); err == nil {
+		t.Fatal("gh-proxy with two hosts: want the refusal")
 	}
 }

@@ -15,7 +15,7 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 <Steps>
 <Step>
 
-開啟任務，點任務側欄**喚醒**區域右側的 **+**。任務還沒有喚醒時這個區域不顯示，改用側欄底部以「新增」開頭的那一列，例如**新增喚醒**或**新增喚醒或 Pull Request**。
+開啟任務，點任務側欄**喚醒**區域右側的 **+**。任務還沒有喚醒時這個區域不顯示，改在**屬性**末尾點**新增 → 喚醒**。
 
 </Step>
 <Step>
@@ -87,6 +87,7 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 
 | 工作如何啟動 | 步驟繫結 |
 |---|---|
+| 狀態等待（`--until-status`）達到目標狀態並觸發新執行 | 所等待的狀態，與喚醒由誰建立無關。因逾時或手動立即喚醒而啟動的執行依下列各行處理。 |
 | AI 代理在執行中建立的喚醒 | 若來源執行有步驟繫結，則繼承該步驟。 |
 | 成員建立的喚醒觸發新執行 | 喚醒觸發時任務的當前狀態。 |
 | 自動重試 | 沿用父執行的步驟繫結。 |
@@ -126,13 +127,14 @@ import { WakeupDemo } from "@/components/demos/wakeup-demo";
 
 - 某個階段的子任務全部結束、下一階段有處於暫存狀態或未指派的待推進子任務時，喚醒父任務的負責人；全部子任務結束時再喚醒一次。已在自動啟動狀態（如 `todo`）且已指派的下一階段子任務會在前置階段全部結束後自動開始，中間不再喚醒父任務。沒有分階段的子任務，全部結束時喚醒一次。
 - 新建或重新開啟子任務不會喚醒，全部結束後再補的階段也一樣：把它移出暫存狀態（或指派負責人）就會開始，需要負責人安排時 @ 一下。
-- 負責人是 AI 代理時喚醒它，是小隊時喚醒隊長，是成員時改發收件箱通知；沒有負責人就不喚醒。
+- 負責人是 AI 代理時喚醒它，是小隊時喚醒隊長，是成員時改發收件箱通知；沒有負責人就不喚醒。父任務的建立者或 AI 代理的擁有者看不到父任務所在的專案時，也不會喚醒 AI 代理，任務動態裡會寫明原因。
+- 只有讓子任務結束的那個人有權限執行這個 AI 代理時，才會喚醒它，見[權限與 Access](/agents#權限與-access)。由 AI 代理結束的，看它在替誰工作。沒有權限時不喚醒，改為給建立這條任務的人發收件箱通知（對方也沒有權限時，通知 AI 代理的擁有者），由收到通知的人決定是否啟動。
 - 父任務處於暫存狀態時暫不喚醒，移出暫存狀態後補一次。
 - 預設指令告訴 AI 代理哪個階段結束了、下一個是哪個：先檢查依賴，再推進或指派下一階段的子任務；全部結束時把結果彙總到父任務上。
 
-父任務的負責人已經由這條規則喚醒，不需要再為同一件事加"子任務完成"條件。階段怎麼設定見[任務](/issues#專案和子任務)。帶有手動或階段[阻塞](/issues#relations)的任務也由系統依賴喚醒自動接管：所有前置阻塞結束後自動喚醒負責人（成員則收到收件箱通知），任務仍處於暫存狀態時除外。
+父任務的負責人已經由這條規則喚醒，不需要再為同一件事加"子任務完成"條件。階段怎麼設定見[任務](/issues#專案和子任務)。帶有手動或階段[阻塞](/issues#relations)的任務也由系統依賴喚醒自動接管：所有前置阻塞結束後自動喚醒負責人（成員則收到收件箱通知），任務仍處於暫存狀態時除外。結束最後一個阻塞的人也要通過同樣的權限檢查。
 
-在單條任務上，工作區成員可以關閉這條規則，或者改寫它的指令（最多 4,000 位元組），AI 代理不能改。改過之後，這條任務不再跟隨工作區預設值。
+在單條任務上，工作區成員可以開啟或關閉這條規則。改寫它的指令（最多 4,000 位元組）還需要有權限執行負責這條任務的 AI 代理，任務動態裡會顯示是誰改的。AI 代理不能改這條規則。改過之後，這條任務不再跟隨工作區預設值。
 
 工作區 owner 和 admin 在**任務喚醒**標籤頂部的卡片裡設定預設值：是否預設開啟（預設開啟）和預設指令，預設指令留空時使用內建指令。卡片上會顯示有多少進行中的任務用了自己的設定，點開就列出這些系統規則。
 
@@ -160,7 +162,8 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "檢�
 
 - **時間**：`--kind at` 配 `--after 10m` 或 `--at <RFC3339 時間>`；`--kind every --every 1h` 按固定間隔，最短 1 分鐘；`--kind cron --cron "<5 段表示式>"` 配 `--timezone`，時區預設 UTC。
 - **事件**：`--event` 後面寫事件名，多個用逗號分隔，`multica issue wakeup events` 列出全部事件和過濾引數。`--mode continuous` 改成重複喚醒。
-- **條件**：`--until-status`、`--until-assignee`、`--until-label`、`--until-property`、`--until-children-done [--stage N]`、`--until-pr checks|merged|conflicts`、`--until-issue <任務> --until-issue-state done|ended|in_review|blocked`。一條喚醒只能用一個 `--until-*`，不能和 `--event` 同時用。
+- **條件**：`--until-status`、`--until-assignee`、`--until-label`、`--until-property`、`--until-children-done [--stage N]`、`--until-pr checks|merged|conflicts`, `--until-deployed <environment>`、`--until-issue <任務> --until-issue-state done|ended|in_review|blocked`。一條喚醒只能用一個 `--until-*`，不能和 `--event` 同時用。
+- **部署**：當任務關聯的每個已合併 pull request 都包含在其儲存庫到該環境的最新一次成功部署中時，`--until-deployed` 才成立。Multica 透過 GitHub 的 `deployment_status` 事件，或 `POST /api/deployments/record`（`repository`（`owner/name`）、`sha`（完整提交 SHA）、`environment`（預設 `live`））得知部署。只有工作區擁有者或管理員可以記錄（登入狀態或使用個人存取權杖），智能體執行不可以。
 - **結束方式**：CLI 不會自動給等待加期限，用 `--expires-in 72h` 或 `--expires-at <RFC3339 時間>` 設結束時間；`--on-timeout wake` 讓事件規則在超時時再喚醒一次。`--max-fires N`（1–1000）限制重複規則最多執行幾次。
 - **結果放在哪**：`--parent <評論 ID>` 讓喚醒後的回覆留在原來的評論串裡。
 

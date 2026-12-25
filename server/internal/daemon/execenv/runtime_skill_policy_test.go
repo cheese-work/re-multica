@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -60,11 +61,74 @@ func TestPrepareClaudeSkillSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clear settings: %v", err)
 	}
-	if cleared != "" {
-		t.Fatalf("cleared settings path = %q, want empty", cleared)
+	if data, err := os.ReadFile(cleared); err != nil || cleared != path || strings.Contains(string(data), "skillOverrides") || strings.Contains(string(data), "Skill(") {
+		t.Fatalf("cleared settings %q = %s (%v), want the same file without skill policy", cleared, data, err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("stale settings file still exists: %v", err)
+}
+
+// Every Claude task gets the CI wait hook, with or without skill policy and
+// whatever the CLI version or supplement support.
+func TestClaudeSettingsAlwaysCarryCIWaitHook(t *testing.T) {
+	t.Parallel()
+	for _, disabled := range [][]RuntimeSkillRefForEnv{nil, {{Root: "provider", Key: "review", Name: "review"}}} {
+		path, err := prepareClaudeSkillSettings(t.TempDir(), disabled, nil)
+		if err != nil || path == "" {
+			t.Fatalf("prepareClaudeSkillSettings: %q, %v", path, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Hooks struct {
+				PreToolUse []struct {
+					Matcher string `json:"matcher"`
+					Hooks   []struct {
+						Type    string `json:"type"`
+						Command string `json:"command"`
+					} `json:"hooks"`
+				} `json:"PreToolUse"`
+			} `json:"hooks"`
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		pre := got.Hooks.PreToolUse
+		if len(pre) != 1 || pre[0].Matcher != "Bash" || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Type != "command" || pre[0].Hooks[0].Command != `"$MULTICA_CLI_PATH" ci-wait-hook` {
+			t.Fatalf("settings %s lack the CI wait hook", data)
+		}
+	}
+}
+
+// Every Claude task also gets the hook that keeps large tool output out of the
+// model context. Read is left out: its output is what an edit matches against.
+func TestClaudeSettingsCarryToolSpoolHook(t *testing.T) {
+	t.Parallel()
+	path, err := prepareClaudeSkillSettings(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	post := got.Hooks["PostToolUse"]
+	if len(post) != 1 || post[0].Matcher != "Bash|Grep|WebFetch|TaskOutput|mcp__.*" || len(post[0].Hooks) != 1 || post[0].Hooks[0].Command != `"$MULTICA_CLI_PATH" tool-spool-hook` {
+		t.Fatalf("settings %s lack the tool spool hook", data)
+	}
+	if !slices.Contains(HermesTaskEnvPassthroughNames(), "MULTICA_TOOL_OUTPUT_DIR") {
+		t.Fatal("Hermes tool subprocesses cannot reach the spool directory")
 	}
 }
 
@@ -111,8 +175,8 @@ func TestRuntimeSkillPoliciesYieldToWorkspaceSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareClaudeSkillSettings: %v", err)
 	}
-	if settingsPath != "" {
-		t.Fatalf("workspace-owned Claude skill was disabled via %q", settingsPath)
+	if data, _ := os.ReadFile(settingsPath); strings.Contains(string(data), "Skill(") || strings.Contains(string(data), `"review"`) {
+		t.Fatalf("workspace-owned Claude skill was disabled via %s", data)
 	}
 
 	configPath := filepath.Join(root, "config.toml")

@@ -79,6 +79,9 @@ func Backfill(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, b
 	if err := backfillAgents(ctx, q, codec, dir, batchSize, report); err != nil {
 		return report, err
 	}
+	if err := backfillRuntimeOrder(ctx, q, codec, dir, report); err != nil {
+		return report, err
+	}
 	if err := backfillWorkspaceMcpServers(ctx, q, codec, dir, batchSize, report); err != nil {
 		return report, err
 	}
@@ -213,6 +216,35 @@ func backfillAgents(ctx context.Context, q *db.Queries, codec *Codec, dir Direct
 		}
 		after = rows[len(rows)-1].ID
 	}
+}
+
+// backfillRuntimeOrder handles the custom_args kept per entry of an agent's
+// ordered runtime list. They are sealed as the agent's own field, because a
+// runtime switch copies the stored value between the two rows.
+func backfillRuntimeOrder(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, report BackfillReport) error {
+	rows, err := q.ListRuntimeOrderSecrets(ctx)
+	if err != nil {
+		return fmt.Errorf("list runtime order: %w", err)
+	}
+	for _, row := range rows {
+		replace := func(plain, sealed, expectedPlain, expectedSealed []byte) (int64, error) {
+			return q.ReplaceRuntimeOrderSecret(ctx, db.ReplaceRuntimeOrderSecretParams{AgentID: row.AgentID, RuntimeID: row.RuntimeID,
+				Plain: plain, Sealed: sealed, ExpectedPlain: expectedPlain, ExpectedSealed: expectedSealed})
+		}
+		empty := []byte("[]")
+		if err := backfillValue(codec, dir, row.WorkspaceID, FieldAgentCustomArgs, row.CustomArgs, row.CustomArgsSealed, empty,
+			func(sealed, expected []byte) (int64, error) { return replace(empty, sealed, expected, nil) },
+			func(plain, expectedSealed []byte) (int64, error) {
+				return replace(plain, nil, row.CustomArgs, expectedSealed)
+			},
+			func(sealed, expectedSealed []byte) (int64, error) {
+				return replace(row.CustomArgs, sealed, row.CustomArgs, expectedSealed)
+			},
+			report); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func backfillWorkspaceMcpServers(ctx context.Context, q *db.Queries, codec *Codec, dir Direction, batchSize int32, report BackfillReport) error {

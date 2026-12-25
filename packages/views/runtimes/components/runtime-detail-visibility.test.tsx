@@ -426,6 +426,19 @@ describe("RuntimeDetail visibility section", () => {
     expect(screen.queryByText("Public")).not.toBeInTheDocument();
   });
 
+  // RC-349: the daemon limit is the machine's, so only its owner changes it.
+  it.each([
+    { owner_id: "user-me", role: "member", editable: true },
+    { owner_id: "someone-else", role: "admin", editable: false },
+    { owner_id: "someone-else", role: "owner", editable: false },
+  ])("daemon limit is editable=$editable for a workspace $role when $owner_id owns the machine", ({ owner_id, role, editable }) => {
+    mockQueryData.members = [{ user_id: "user-me", role }];
+    renderDetail(makeRuntime({ owner_id, daemon_slots: { active: 3, max: 20, pending_max: 0 } }));
+
+    expect(screen.getByText("3 / 20 tasks running on this machine")).toBeInTheDocument();
+    expect(screen.queryByRole("spinbutton", { name: "Machine limit" }) !== null).toBe(editable);
+  });
+
   it("hides usage from a workspace admin viewing another member's private runtime", async () => {
     mockQueryData.members = [
       { user_id: "user-me", role: "admin" },
@@ -540,6 +553,103 @@ describe("RuntimeDetail visibility section", () => {
     expect(
       within(screen.getByRole("banner")).queryByRole("button", { name: "More actions" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("surfaces custom runtime registration failure reason, command, and status on the detail page", () => {
+    renderDetail(
+      makeRuntime({
+        profile_id: "profile-1",
+        status: "offline",
+        metadata: {
+          runtime_profile_registration_error: true,
+          runtime_profile_failure_reason:
+            "command not found on PATH or provider discovery: missing-codex",
+          command_name: "missing-codex",
+        },
+      }),
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Custom runtime failed to register");
+    expect(alert).toHaveTextContent(
+      "command not found on PATH or provider discovery: missing-codex",
+    );
+    expect(within(alert).getByText("missing-codex", { selector: "code" })).toBeInTheDocument();
+    expect(alert).toHaveTextContent(
+      "Verify the command is installed and on the PATH used by this machine's daemon, then restart the daemon.",
+    );
+    // Shown in both the header badge and the Properties panel Status row.
+    expect(screen.getAllByText("Registration error")).toHaveLength(2);
+  });
+
+  it.each([
+    "Configured path override is not executable: /opt/missing-codex",
+    "custom runtime command could not be resolved",
+  ])("shows the PATH hint for the command failure %j", (reason) => {
+    renderDetail(
+      makeRuntime({
+        profile_id: "profile-1",
+        status: "offline",
+        metadata: {
+          runtime_profile_registration_error: true,
+          runtime_profile_failure_reason: reason,
+          command_name: "missing-codex",
+        },
+      }),
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(reason);
+    expect(alert).toHaveTextContent(/Verify the command is installed/);
+  });
+
+  it("omits the PATH hint for non-lookup failures such as unsupported runtime_type", () => {
+    renderDetail(
+      makeRuntime({
+        profile_id: "profile-1",
+        status: "offline",
+        metadata: {
+          runtime_profile_registration_error: true,
+          runtime_profile_failure_reason: "unsupported runtime_type: custom-xyz",
+          command_name: "custom-xyz",
+        },
+      }),
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Custom runtime failed to register");
+    expect(alert).toHaveTextContent("unsupported runtime_type: custom-xyz");
+    expect(within(alert).getByText("custom-xyz", { selector: "code" })).toBeInTheDocument();
+    expect(alert).not.toHaveTextContent(/Verify the command is installed/);
+  });
+
+  it.each([
+    { enabled: true, shown: true },
+    { enabled: false, shown: false },
+  ])("shows the restart hint only while the custom runtime is enabled ($enabled)", ({ enabled, shown }) => {
+    const profile = makeProfile({ enabled });
+    mockQueryData.profiles = [profile];
+    renderDetail(
+      makeRuntime({
+        profile_id: profile.id,
+        status: "offline",
+        metadata: {
+          runtime_profile_registration_error: true,
+          runtime_profile_failure_reason:
+            "command not found on PATH or provider discovery: missing-codex",
+          command_name: "missing-codex",
+        },
+      }),
+    );
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("command not found on PATH");
+    expect(/then restart the daemon/.test(alert.textContent ?? "")).toBe(shown);
+  });
+
+  it("does not render a registration error alert for healthy runtimes", () => {
+    renderDetail(makeRuntime({ status: "online", metadata: {} }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 

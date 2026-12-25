@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/runpreset"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -163,6 +164,9 @@ type Step struct {
 	// reading the step's instructions: the step names no next or send-back
 	// status, and nothing defaults to the next column (MUL-11131).
 	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
+	// Preset is the run preset tier (eco, balanced or deep) the run this
+	// step starts uses, or "" for the agent's own settings (RC-331).
+	Preset string `json:"preset,omitempty"`
 }
 
 // Definition is a decoded workflow.
@@ -196,8 +200,10 @@ type storedStep struct {
 	Instructions  string   `json:"instructions,omitempty"`
 	NextStatusKey string   `json:"next_status_key,omitempty"`
 	BackStatusKey string   `json:"back_status_key,omitempty"`
-	// RouteByInstructions is stored only with a handoff that runs an agent.
-	RouteByInstructions bool `json:"route_by_instructions,omitempty"`
+	// RouteByInstructions and Preset are stored only with a handoff that
+	// runs an agent.
+	RouteByInstructions bool   `json:"route_by_instructions,omitempty"`
+	Preset              string `json:"preset,omitempty"`
 }
 
 // Decode parses a stored workflow row.
@@ -228,6 +234,7 @@ func DecodeSteps(raw []byte) ([]Step, error) {
 			NextStatusKey:       s.NextStatusKey,
 			BackStatusKey:       s.BackStatusKey,
 			RouteByInstructions: s.RouteByInstructions,
+			Preset:              s.Preset,
 		}
 		if s.Handler != nil && s.Handler.Type != "" {
 			steps[i].Handler = *s.Handler
@@ -255,6 +262,7 @@ func EncodeSteps(steps []Step) ([]byte, error) {
 			stored[i].Handler = &h
 			stored[i].Instructions = s.Instructions
 			stored[i].RouteByInstructions = s.RouteByInstructions
+			stored[i].Preset = s.Preset
 		}
 	}
 	return json.Marshal(stored)
@@ -519,7 +527,8 @@ func sameHandoff(a, b Step) bool {
 		a.Instructions == b.Instructions &&
 		a.NextStatusKey == b.NextStatusKey &&
 		a.BackStatusKey == b.BackStatusKey &&
-		a.RouteByInstructions == b.RouteByInstructions
+		a.RouteByInstructions == b.RouteByInstructions &&
+		a.Preset == b.Preset
 }
 
 // NormalizeHandoff trims a handoff and drops fields its handler type does
@@ -544,9 +553,11 @@ func NormalizeHandoff(s Step) Step {
 	}
 	s.NextStatusKey = strings.TrimSpace(s.NextStatusKey)
 	s.BackStatusKey = strings.TrimSpace(s.BackStatusKey)
+	s.Preset = strings.TrimSpace(s.Preset)
 	switch {
 	case !s.RoutesWork():
 		s.RouteByInstructions = false
+		s.Preset = ""
 	case s.RouteByInstructions:
 		// The instructions say where the work goes; a next or send-back
 		// status beside them would be a second, conflicting answer.
@@ -614,6 +625,9 @@ func validateHandoffStep(s Step, def Definition, catalog map[string]CatalogEntry
 	}
 	if utf8.RuneCountInString(s.Instructions) > MaxInstructionsRunes {
 		return invalid("instructions must be at most %d characters", MaxInstructionsRunes)
+	}
+	if _, ok := runpreset.StepWork(runpreset.Tier(s.Preset)); s.Preset != "" && !ok {
+		return invalid("preset must be eco, balanced or deep, not %q", s.Preset)
 	}
 	for _, ref := range []string{s.NextStatusKey, s.BackStatusKey} {
 		if ref != "" && (ref == s.StatusKey || !def.Has(ref)) {

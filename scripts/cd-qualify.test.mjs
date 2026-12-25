@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,13 +20,14 @@ const D1 = `sha256:${"1".repeat(64)}`;
 const D2 = `sha256:${"2".repeat(64)}`;
 const VER = "0.17.0-20261220-2335";
 
-const push = (over = {}) => ({
+const slot = (over = {}) => ({
   GITHUB_REPOSITORY: "acme/fork",
   TRUSTED_REPOSITORY: "acme/fork",
   GITHUB_REF: "refs/heads/main",
   GITHUB_REF_PROTECTED: "true",
-  GITHUB_EVENT_NAME: "push",
-  GITHUB_SHA: SHA,
+  GITHUB_EVENT_NAME: "schedule",
+  GITHUB_SHA: "f".repeat(40),
+  DISPATCH_SHA: SHA,
   GITHUB_ACTOR: "owner",
   GITHUB_TRIGGERING_ACTOR: "owner",
   GITHUB_RUN_ATTEMPT: "1",
@@ -34,11 +35,10 @@ const push = (over = {}) => ({
   ...over,
 });
 const dispatch = (over = {}) =>
-  push({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, DISPATCH_PIN: PIN, ALLOWED_ACTORS: "owner, ops", ...over });
+  slot({ GITHUB_EVENT_NAME: "workflow_dispatch", DISPATCH_SHA: PIN, ALLOWED_ACTORS: "owner, ops", ...over });
 
 const goodHost = {
   RUNNER_NAME: "builder-07",
-  ALLOWED_RUNNERS: "builder-0*, spare",
   RUNNER_ENVIRONMENT: "self-hosted",
   RUNNER_OS: "Linux",
   RUNNER_ARCH: "X64",
@@ -59,63 +59,58 @@ const tuple = (over = {}) => ({
   ...over,
 });
 
-test("valid main push qualifies the pushed commit into this repository's packages", () => {
-  assert.deepEqual(gate(push()), { sha: SHA, backend: "fork-backend", web: "fork-web" });
+test("a deployment slot qualifies the commit it chose into this repository's packages", () => {
+  assert.equal(gate(slot({ GITHUB_EVENT_NAME: "workflow_run", GITHUB_ACTOR: "agent" })).sha, SHA);
+  assert.deepEqual(gate(slot()), { sha: SHA, backend: "fork-backend", web: "fork-web" });
 });
 
-test("valid manual run from main qualifies only the configured pin", () => {
+test("a manual run from main by a listed actor qualifies the commit it names", () => {
   assert.equal(gate(dispatch()).sha, PIN);
 });
 
 for (const [name, env, msg] of [
-  ["unconfigured repository is off", push({ TRUSTED_REPOSITORY: "" }), /qualification is off/],
-  ["fork repository", push({ GITHUB_REPOSITORY: "evil/fork" }), /untrusted repository/],
-  ["branch ref", push({ GITHUB_REF: "refs/heads/feature" }), /untrusted ref/],
-  ["tag ref", push({ GITHUB_REF: "refs/tags/v1.0.0" }), /untrusted ref/],
-  ["pull request event", push({ GITHUB_EVENT_NAME: "pull_request" }), /untrusted event/],
-  ["pull_request_target event", push({ GITHUB_EVENT_NAME: "pull_request_target" }), /untrusted event/],
-  ["missing runner label", push({ RUNNER_LABEL: "" }), /host-specific runner label/],
-  ["generic runner label", push({ RUNNER_LABEL: "self-hosted" }), /host-specific runner label/],
-  ["label with spaces", push({ RUNNER_LABEL: "a b" }), /host-specific runner label/],
-  ["short push SHA", push({ GITHUB_SHA: "eeadfcbe" }), /not a full lowercase commit SHA/],
-  ["repository named like the release images", push({ GITHUB_REPOSITORY: "acme/multica", TRUSTED_REPOSITORY: "acme/multica" }), /overwrite a release image/],
-  ["manual run of an arbitrary commit", dispatch({ DISPATCH_SHA: "b".repeat(40) }), /only qualify the configured pin/],
-  ["manual run of a branch name", dispatch({ DISPATCH_SHA: "main" }), /only qualify the configured pin/],
-  ["manual run without a pin", dispatch({ DISPATCH_PIN: "" }), /manual runs are off/],
-  ["manual run with a short pin", dispatch({ DISPATCH_PIN: "aaaa", DISPATCH_SHA: "aaaa" }), /manual runs are off/],
+  ["unconfigured repository is off", slot({ TRUSTED_REPOSITORY: "" }), /qualification is off/],
+  ["fork repository", slot({ GITHUB_REPOSITORY: "evil/fork" }), /untrusted repository/],
+  ["branch ref", slot({ GITHUB_REF: "refs/heads/feature" }), /untrusted ref/],
+  ["tag ref", slot({ GITHUB_REF: "refs/tags/v1.0.0" }), /untrusted ref/],
+  ["push event", slot({ GITHUB_EVENT_NAME: "push" }), /untrusted event/],
+  ["pull request event", slot({ GITHUB_EVENT_NAME: "pull_request" }), /untrusted event/],
+  ["pull_request_target event", slot({ GITHUB_EVENT_NAME: "pull_request_target" }), /untrusted event/],
+  ["missing runner label", slot({ RUNNER_LABEL: "" }), /host-specific runner label/],
+  ["generic runner label", slot({ RUNNER_LABEL: "self-hosted" }), /host-specific runner label/],
+  ["label with spaces", slot({ RUNNER_LABEL: "a b" }), /host-specific runner label/],
+  ["short slot SHA", slot({ DISPATCH_SHA: "eeadfcbe" }), /not a full lowercase commit SHA/],
+  ["repository named like the release images", slot({ GITHUB_REPOSITORY: "acme/multica", TRUSTED_REPOSITORY: "acme/multica" }), /overwrite a release image/],
+  ["manual run of a branch name", dispatch({ DISPATCH_SHA: "main" }), /not a full lowercase commit SHA/],
+  ["manual run of a short SHA", dispatch({ DISPATCH_SHA: "aaaa" }), /not a full lowercase commit SHA/],
   ["manual run from a branch", dispatch({ GITHUB_REF: "refs/heads/other" }), /untrusted ref/],
   ["manual run by another actor", dispatch({ GITHUB_ACTOR: "bot" }), /may not start or rerun a manual run/],
   ["manual run with no allowed actors", dispatch({ ALLOWED_ACTORS: "" }), /may not start or rerun a manual run/],
-  ["unprotected main", push({ GITHUB_REF_PROTECTED: "false" }), /main is not protected/],
-  ["main without protection data", push({ GITHUB_REF_PROTECTED: undefined }), /main is not protected/],
+  ["unprotected main", slot({ GITHUB_REF_PROTECTED: "false" }), /main is not protected/],
+  ["main without protection data", slot({ GITHUB_REF_PROTECTED: undefined }), /main is not protected/],
   ["manual rerun by an unlisted initiator", dispatch({ GITHUB_TRIGGERING_ACTOR: "intruder" }), /actor intruder may not start or rerun/],
-  ["push rerun by an unlisted initiator", push({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" }), /actor intruder may not rerun/],
-  ["unlisted push actor rerunning their own run", push({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" }), /actor owner may not rerun/],
-  ["unlisted push actor on a later attempt", push({ GITHUB_RUN_ATTEMPT: "7", ALLOWED_ACTORS: "" }), /actor owner may not rerun/],
-  ["missing run attempt", push({ GITHUB_RUN_ATTEMPT: undefined }), /run attempt/],
-  ["malformed run attempt", push({ GITHUB_RUN_ATTEMPT: "0" }), /run attempt/],
+  ["slot rerun by an unlisted initiator", slot({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" }), /actor intruder may not rerun/],
+  ["unlisted slot actor rerunning their own run", slot({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" }), /actor owner may not rerun/],
+  ["unlisted slot actor on a later attempt", slot({ GITHUB_RUN_ATTEMPT: "7", ALLOWED_ACTORS: "" }), /actor owner may not rerun/],
+  ["missing run attempt", slot({ GITHUB_RUN_ATTEMPT: undefined }), /run attempt/],
+  ["malformed run attempt", slot({ GITHUB_RUN_ATTEMPT: "0" }), /run attempt/],
 ]) {
   test(`gate refuses: ${name}`, () => assert.throws(() => gate(env), msg));
 }
 
-test("host accepts a listed self-hosted Linux amd64 runner, by exact name or prefix", () => {
+test("host accepts a self-hosted Linux amd64 runner with an amd64 Docker engine", () => {
   assert.doesNotThrow(() => host(goodHost));
-  assert.doesNotThrow(() => host({ ...goodHost, RUNNER_NAME: "spare" }));
 });
 
 test("push rerun by a listed actor and a manual rerun by a listed initiator still qualify", () => {
-  assert.equal(gate(push({ GITHUB_TRIGGERING_ACTOR: "ops", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" })).sha, SHA);
-  assert.equal(gate(push({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" })).sha, SHA);
-  assert.equal(gate(push({ ALLOWED_ACTORS: "" })).sha, SHA, "a first push attempt needs no listed actor");
+  assert.equal(gate(slot({ GITHUB_TRIGGERING_ACTOR: "ops", GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "ops" })).sha, SHA);
+  assert.equal(gate(slot({ GITHUB_RUN_ATTEMPT: "2", ALLOWED_ACTORS: "owner" })).sha, SHA);
+  assert.equal(gate(slot({ ALLOWED_ACTORS: "" })).sha, SHA, "a first push attempt needs no listed actor");
   assert.equal(gate(dispatch({ GITHUB_TRIGGERING_ACTOR: "ops" })).sha, PIN);
 });
 
 for (const [name, over, msg] of [
   ["hosted runner", { RUNNER_ENVIRONMENT: "github-hosted" }, /not self-hosted/],
-  ["amd64 runner that carries the label but is not listed", { RUNNER_NAME: "other-x64" }, /not a listed build runner/],
-  ["runner list unset", { ALLOWED_RUNNERS: "" }, /not a listed build runner/],
-  ["bare wildcard in the runner list", { ALLOWED_RUNNERS: "*" }, /not a listed build runner/],
-  ["exact entry is not a prefix", { ALLOWED_RUNNERS: "builder-0" }, /not a listed build runner/],
   ["macOS runner", { RUNNER_OS: "macOS" }, /not Linux/],
   ["arm64 runner", { RUNNER_ARCH: "ARM64" }, /not X64/],
   ["arm64 machine", { MACHINE: "aarch64" }, /not x86_64/],
@@ -317,30 +312,49 @@ const api = (status, body) => async (url, opts) => {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 };
 const lookup = { GITHUB_API_URL: "https://api.example", GITHUB_REPOSITORY: "acme/fork", TARGET_SHA: SHA, GH_TOKEN: "t" };
-test("completed finds an unexpired tuple for the target and ignores expired ones", async () => {
-  assert.equal(await completed(lookup, api(200, { artifacts: [{ id: 9, expired: false, workflow_run: { id: 77 } }] })), "77");
-  assert.match(api.last.url, new RegExp(`name=cd-qualification-${SHA}$`));
+// The artifact listing, then each producing run by id with its conclusion.
+const records = (artifacts, conclusions = {}) => async (url, opts) => {
+  const id = url.match(/\/actions\/runs\/(\d+)$/)?.[1];
+  if (!id) return api(200, { artifacts })(url, opts);
+  return api(id in conclusions ? 200 : 502, { conclusion: conclusions[id] })(url, opts);
+};
+const record = (run, expired = false) => ({ id: run + 1000, expired, workflow_run: { id: run } });
+test("completed finds an unexpired tuple from a successful run and ignores expired ones", async () => {
+  assert.equal(await completed(lookup, records([record(77)], { 77: "success" })), "77");
+  assert.match(api.last.url, /\/repos\/acme\/fork\/actions\/runs\/77$/);
   assert.equal(api.last.opts.headers.authorization, "Bearer t");
-  assert.equal(await completed(lookup, api(200, { artifacts: [{ id: 9, expired: true, workflow_run: { id: 77 } }] })), "");
-  assert.equal(await completed(lookup, api(200, { artifacts: [] })), "");
+  assert.equal(await completed(lookup, records([record(77, true)], { 77: "success" })), "");
+  assert.equal(await completed(lookup, records([])), "");
 });
 
-test("completed fails closed when the artifact lookup fails", async () => {
+test("a record uploaded by a run that did not succeed does not block a retry", async () => {
+  for (const conclusion of ["cancelled", "failure", null]) assert.equal(await completed(lookup, records([record(77)], { 77: conclusion })), "", `${conclusion}`);
+  // Once the retry succeeds, its record counts wherever it is listed.
+  assert.equal(await completed(lookup, records([record(77), record(78)], { 77: "cancelled", 78: "success" })), "78");
+});
+
+test("completed fails closed when the artifact or run lookup fails", async () => {
   await assert.rejects(completed(lookup, api(403, {})), /artifact lookup failed with HTTP 403/);
   await assert.rejects(completed(lookup, api(502, {})), /HTTP 502/);
+  await assert.rejects(completed(lookup, records([record(77)])), /run lookup failed with HTTP 502/);
+});
+
+test("the upload replaces the record a cancelled attempt of the same run left behind", { skip: !existsSync(new URL("../.github/workflows/cd-qualification.yml", import.meta.url)) }, () => {
+  const wf = readFileSync(new URL("../.github/workflows/cd-qualification.yml", import.meta.url), "utf8");
+  assert.match(wf, /uses: actions\/upload-artifact@\S+\n {8}with:\n(?: {10}.*\n)*? {10}overwrite: true\n/);
 });
 
 test("gate command fails closed with workflow errors and writes no output", () => {
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-"));
   const out = join(dir, "out");
   writeFileSync(out, "");
-  const env = childEnv({ ...push({ GITHUB_REF: "refs/pull/1/merge" }), GITHUB_OUTPUT: out });
+  const env = childEnv({ ...slot({ GITHUB_REF: "refs/pull/1/merge" }), GITHUB_OUTPUT: out });
   const red = spawnSync(process.execPath, [SCRIPT, "gate"], { env, encoding: "utf8" });
   assert.equal(red.status, 1);
   assert.match(red.stderr, /::error::untrusted ref/);
   assert.equal(readFileSync(out, "utf8"), "");
 
-  execFileSync(process.execPath, [SCRIPT, "gate"], { env: childEnv({ ...push(), GITHUB_OUTPUT: out }) });
+  execFileSync(process.execPath, [SCRIPT, "gate"], { env: childEnv({ ...slot(), GITHUB_OUTPUT: out }) });
   assert.equal(readFileSync(out, "utf8"), `sha=${SHA}\nbackend=fork-backend\nweb=fork-web\n`);
 });
 
@@ -360,14 +374,13 @@ for (const [mode, flags] of [["by default", []], ["with --preserve-symlinks-main
 }
 
 test("subprocess fixtures ignore the runner's own GitHub and qualification variables", () => {
-  const hostile = { PATH: process.env.PATH, GITHUB_TRIGGERING_ACTOR: "re-run-bot[bot]", GITHUB_REF_PROTECTED: "false", ALLOWED_RUNNERS: "x", CLI_PATH: "/nope" };
-  const env = childEnv(push(), hostile);
+  const hostile = { PATH: process.env.PATH, GITHUB_TRIGGERING_ACTOR: "re-run-bot[bot]", GITHUB_REF_PROTECTED: "false", CLI_PATH: "/nope" };
+  const env = childEnv(slot(), hostile);
   assert.equal(env.GITHUB_TRIGGERING_ACTOR, "owner");
   assert.equal(env.GITHUB_REF_PROTECTED, "true");
-  assert.equal(env.ALLOWED_RUNNERS, undefined);
   assert.equal(env.CLI_PATH, undefined);
   assert.equal(run(["gate"], env).status, 0);
-  assert.match(run(["gate"], childEnv(push({ GITHUB_TRIGGERING_ACTOR: "intruder" }), hostile)).stderr, /actor intruder may not rerun/);
+  assert.match(run(["gate"], childEnv(slot({ GITHUB_TRIGGERING_ACTOR: "intruder", GITHUB_RUN_ATTEMPT: "2" }), hostile)).stderr, /actor intruder may not rerun/);
 });
 
 const repoFile = (path) => fileURLToPath(new URL(`../${path}`, import.meta.url));
@@ -380,10 +393,24 @@ test("ldflag reads real `go version -m` metadata from a released CLI", () => {
   assert.equal(ldflag(trimmed, "buildCommit"), "");
 });
 
-test("the CLI build records the linker flags that verification reads", () => {
-  const build = readFileSync(repoFile("deploy/cd/cli.Dockerfile"), "utf8").match(/go build[\s\S]*?-o \/out\/multica/)[0];
-  assert.doesNotMatch(build, /-trimpath/, "-trimpath makes Go omit -ldflags from the build metadata");
-  for (const field of ["version", "commit", "buildCommit", "date"]) assert.match(build, new RegExp(`-X main\\.${field}=`));
+const dockerfile = (name) => readFileSync(repoFile(name), "utf8");
+test("the server image compiles the CLI once with the linker flags that verification reads", () => {
+  const build = dockerfile("Dockerfile");
+  const cli = build.match(/go build [^\n]*(?:\\\n[^\n]*)*?\.\/cmd\/multica\b/)?.[0] ?? "";
+  assert.doesNotMatch(cli, /-trimpath/, "-trimpath makes Go omit -ldflags from the build metadata");
+  assert.match(cli, /-X main\.version=\$\{VERSION\}/);
+  assert.match(cli, /-X main\.commit=\$\{short\}/, "the CLI carries the short commit");
+  assert.match(cli, /-X main\.buildCommit=\$\{COMMIT\}/);
+  assert.match(cli, /-X main\.date=/);
+  assert.equal(build.match(/\.\/cmd\/multica\b/g).length, 1, "one compile of the CLI");
+  assert.doesNotMatch(dockerfile("deploy/cd/cli.Dockerfile"), /go build|go mod/, "the CLI is extracted, not compiled again");
+  assert.match(dockerfile("deploy/cd/cli.Dockerfile"), /COPY --from=server \/app\/multica \/app\/server /);
+});
+
+test("dependency and compiler caches are BuildKit cache mounts", () => {
+  for (const [file, targets] of [["Dockerfile", ["/go/pkg/mod", "/root/.cache/go-build"]], ["Dockerfile.web", ["/pnpm/store", "/app/apps/web/.next/cache"]]]) {
+    for (const target of targets) assert.ok(dockerfile(file).includes(`--mount=type=cache,target=${target}`), `${file} lacks a cache mount for ${target}`);
+  }
 });
 
 const WORKFLOW = repoFile(".github/workflows/cd-qualification.yml");
@@ -400,8 +427,8 @@ test("the workflow admits only protected main before scheduling on a build runne
 test("server VERSION, web NEXT_PUBLIC_APP_VERSION and CLI VERSION are one stamped value", { skip: workflowSkip }, () => {
   const wf = readFileSync(WORKFLOW, "utf8");
   const values = [...wf.matchAll(/--build-arg "(VERSION|NEXT_PUBLIC_APP_VERSION)=([^"]*)"/g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(values.map(([k]) => k).sort(), ["NEXT_PUBLIC_APP_VERSION", "VERSION", "VERSION"], "server, web and CLI builds each take a version");
-  assert.deepEqual([...new Set(values.map(([, v]) => v))], ["${BUILD_VERSION}"], "all three take the same stamped value");
+  assert.deepEqual(values.map(([k]) => k).sort(), ["NEXT_PUBLIC_APP_VERSION", "VERSION"], "server and web builds each take a version; the CLI comes from the server image");
+  assert.deepEqual([...new Set(values.map(([, v]) => v))], ["${BUILD_VERSION}"], "both take the same stamped value");
   assert.deepEqual([...wf.matchAll(/BUILD_VERSION=([^"\s]*)/g)].map((m) => m[1]), ["${version}"], "BUILD_VERSION is set once, from the stamp");
   assert.ok(wf.includes('"org.opencontainers.image.version=${BUILD_VERSION}"'), "images carry the version label");
   assert.doesNotMatch(wf, /git[^\n]*describe|v?\d+\.\d+\.\d+-fork/, "no tag lookup or static fork version");
@@ -439,9 +466,244 @@ test("the stamp step fails on an untracked release", { skip: workflowSkip }, () 
   assert.match(red.stderr, /release 0.17.0-fork is not X.Y.Z/);
 });
 
+// The image bakes the daemon release mirror only when it is told its source. Without this argument a
+// deploy silently serves no daemon builds and every machine stays on its old one.
+test("the workflow gives the server image its daemon release source", { skip: workflowSkip }, () => {
+  assert.match(readFileSync(WORKFLOW, "utf8"), /--build-arg "DAEMON_RELEASE_SOURCE=\$\{GITHUB_REPOSITORY\}"/);
+});
+
+// The deployed web image is built here, so a missing step leaves /changelog without the fork's changes.
+test("the workflow writes the fork changelog before it builds the web image", { skip: workflowSkip }, () => {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  const fetch = wf.indexOf("fork-changelog-fetch.mjs --sha");
+  assert.ok(fetch !== -1 && fetch < wf.indexOf("publish web "), "workflow does not write entries.json before the web build");
+  assert.match(wf, /--out apps\/web\/\.fork-changelog\/entries\.json/);
+});
+
 test("every action the workflow uses is pinned in actions.lock", { skip: workflowSkip }, () => {
   const lock = readFileSync(repoFile(".github/workflows/actions.lock"), "utf8").split("\n    '.github/workflows/cd-qualification.yml':\n")[1]?.split(/\n    '/)[0] ?? "";
   const pinned = [...lock.matchAll(/- '([^']+)'/g)].map((m) => m[1]).sort();
   const used = [...new Set([...readFileSync(WORKFLOW, "utf8").matchAll(/uses: (\S+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(used, pinned);
+});
+
+function extractWorkflowBlock(startPattern, endPattern) {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  const start = wf.search(startPattern);
+  assert.notEqual(start, -1, `workflow lacks ${startPattern}`);
+  const tail = wf.slice(start);
+  const end = endPattern ? tail.search(endPattern) : -1;
+  return (end === -1 ? tail : tail.slice(0, end)).trim();
+}
+
+function replayBuilderAndCleanup({ dockerEnv = {}, failBuildxCreate = false } = {}) {
+  const setupStep = extractWorkflowBlock(/^ *export DOCKER_CONFIG="\$RUNNER_TEMP\/docker-config"/m, /\n\n      - name: Build or reuse/);
+  const cleanupStep = extractWorkflowBlock(/^ *if \[ -d "\$DOCKER_CONFIG" \]; then$/m, null);
+  const dir = mkdtempSync(join(tmpdir(), "cd-qualify-builder-"));
+  const bin = join(dir, "bin");
+  const runnerTemp = join(dir, "runner-temp");
+  const home = join(dir, "home");
+  const logFile = join(dir, "docker.log");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(runnerTemp, { recursive: true });
+  mkdirSync(home, { recursive: true });
+  const stub = join(bin, "docker");
+  writeFileSync(
+    stub,
+    `#!/usr/bin/env bash
+printf '%s|%s\\n' "\${DOCKER_CONFIG:-}" "$*" >> ${JSON.stringify(logFile)}
+if [ "\${FAIL_BUILDX_CREATE:-0}" = "1" ] && [ "\${1:-}" = "buildx" ] && [ "\${2:-}" = "create" ]; then
+  exit 1
+fi
+exit 0
+`,
+  );
+  chmodSync(stub, 0o755);
+  const baseEnv = Object.fromEntries(
+    Object.entries(childEnv({})).filter(([k]) => !/^DOCKER_(HOST|TLS_VERIFY|CERT_PATH|CONFIG)$/.test(k)),
+  );
+  const env = {
+    ...baseEnv,
+    PATH: `${bin}:${baseEnv.PATH ?? "/usr/bin:/bin"}`,
+    HOME: home,
+    RUNNER_TEMP: runnerTemp,
+    RUNNER_NAME: "42-1",
+    BUILDER: "cd-qualify-42-1",
+    GITHUB_ENV: join(dir, "github-env"),
+    GH_TOKEN: "test-token",
+    GITHUB_ACTOR: "owner",
+    FAIL_BUILDX_CREATE: failBuildxCreate ? "1" : "0",
+    ...dockerEnv,
+  };
+  const setup = spawnSync("bash", ["-euo", "pipefail", "-c", setupStep], { cwd: dir, encoding: "utf8", env });
+  const setupCalls = existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean) : [];
+  writeFileSync(logFile, "");
+  mkdirSync(join(runnerTemp, "cli"), { recursive: true });
+  mkdirSync(join(dir, "out"), { recursive: true });
+  const cleanup = spawnSync("bash", ["-euo", "pipefail", "-c", cleanupStep], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...env, DOCKER_CONFIG: join(runnerTemp, "docker-config") },
+  });
+  const cleanupCalls = existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean) : [];
+  return { dir, runnerTemp, dockerConfig: join(runnerTemp, "docker-config"), setup, setupCalls, cleanup, cleanupCalls };
+}
+
+test("the builder setup creates and passes a job-scoped Docker context on DinD TLS runners", { skip: workflowSkip }, () => {
+  for (const tlsEnv of [
+    { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
+    { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_CERT_PATH: "/certs/client" },
+  ]) {
+    const r = replayBuilderAndCleanup({ dockerEnv: tlsEnv });
+    assert.equal(r.setup.status, 0, r.setup.stderr);
+    assert.deepEqual(r.setupCalls, [
+      `${r.dockerConfig}|context create cd-qualify-42-1-ctx`,
+      `${r.dockerConfig}|buildx create --name cd-qualify-42-1 --driver docker-container --bootstrap cd-qualify-42-1-ctx`,
+      `${r.dockerConfig}|login ghcr.io -u owner --password-stdin`,
+    ]);
+  }
+});
+
+test("the builder setup keeps the original buildx create command on non-TLS runners", { skip: workflowSkip }, () => {
+  const r = replayBuilderAndCleanup();
+  assert.equal(r.setup.status, 0, r.setup.stderr);
+  assert.deepEqual(r.setupCalls, [
+    `${r.dockerConfig}|buildx create --name cd-qualify-42-1 --driver docker-container --bootstrap`,
+    `${r.dockerConfig}|login ghcr.io -u owner --password-stdin`,
+  ]);
+});
+
+test("the cleanup step removes the builder, context and job Docker config after a builder failure", { skip: workflowSkip }, () => {
+  const r = replayBuilderAndCleanup({
+    dockerEnv: { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
+    failBuildxCreate: true,
+  });
+  assert.notEqual(r.setup.status, 0, "simulated buildx create failure must fail setup");
+  assert.equal(r.cleanup.status, 0, r.cleanup.stderr);
+  assert.deepEqual(r.cleanupCalls, [
+    `${r.dockerConfig}|buildx prune --builder cd-qualify-42-1 --force --keep-storage 20gb`,
+    `${r.dockerConfig}|buildx rm --keep-state cd-qualify-42-1`,
+    `${r.dockerConfig}|context rm -f cd-qualify-42-1-ctx`,
+  ]);
+  assert.equal(existsSync(r.dockerConfig), false, "job DOCKER_CONFIG must be removed");
+  assert.equal(existsSync(join(r.runnerTemp, "cli")), false, "temp cli dir must be removed");
+  assert.equal(existsSync(join(r.dir, "out")), false, "out dir must be removed");
+});
+
+// Evaluates the workflow's concurrency expressions; GitHub's &&, || and loose == match JavaScript's.
+function concurrency(github, inputs = {}) {
+  const block = readFileSync(WORKFLOW, "utf8").match(/^concurrency:\n  group: (.+)\n  cancel-in-progress: (.+)$/m);
+  assert.ok(block, "workflow lacks a concurrency block");
+  const format = (f, ...args) => f.replace(/\{(\d)\}/g, (_, i) => args[i]);
+  const [group, cancel] = block.slice(1).map((text) => text.replace(/\$\{\{ (.+?) \}\}/g, (_, x) => new Function("github", "inputs", "format", `return ${x}`)(github, inputs, format)));
+  return { group, cancel: cancel === "true" };
+}
+
+test("nothing builds on a push, and no build cancels another commit's", { skip: workflowSkip }, () => {
+  assert.doesNotMatch(readFileSync(WORKFLOW, "utf8"), /^ {2}push:/m);
+  const planned = concurrency({ event_name: "schedule" }, { sha: SHA });
+  assert.equal(planned.cancel, false);
+  assert.notEqual(planned.group, concurrency({ event_name: "schedule" }, { sha: PIN }).group);
+  assert.notEqual(planned.group, concurrency({ event_name: "workflow_dispatch" }, { sha: SHA }).group, "a refused manual run cannot displace a slot's build");
+});
+
+test("a manual run still builds only commits of main", { skip: workflowSkip }, () => {
+  assert.ok(readFileSync(WORKFLOW, "utf8").includes('git -C src merge-base --is-ancestor "$TARGET_SHA" "$GITHUB_SHA"\n'));
+});
+
+test("only the qualification build skips the type check that CI did for the commit", { skip: workflowSkip }, () => {
+  assert.match(readFileSync(WORKFLOW, "utf8"), /publish web "\$WEB_PACKAGE" Dockerfile\.web \\\n +--build-arg "NEXT_SKIP_TYPECHECK=1"/);
+  const web = dockerfile("Dockerfile.web");
+  const arg = web.search(/^ARG NEXT_SKIP_TYPECHECK\nENV NEXT_SKIP_TYPECHECK=\$NEXT_SKIP_TYPECHECK$/m);
+  assert.ok(arg > web.indexOf(" AS builder") && arg < web.indexOf("@multica/web build"), "off by default, set before the build");
+});
+
+test("a cold cache can be seeded without any settings change, and a variable tightens the limit", { skip: workflowSkip }, () => {
+  assert.ok(readFileSync(WORKFLOW, "utf8").includes("\n    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '100') }}\n"));
+});
+
+test("the builder keeps one name per runner so later jobs reattach its cache", { skip: workflowSkip }, () => {
+  const wf = readFileSync(WORKFLOW, "utf8");
+  assert.match(wf, /BUILDER="cd-qualify-\$\{RUNNER_NAME\}"/);
+  assert.doesNotMatch(wf, /BUILDER: cd-qualify-\$\{\{ github\.run_id/);
+});
+
+// Replays the image step with a stub Docker that holds each build until the other has started.
+function replayImageStep({ fail = "", stamped = true } = {}) {
+  const run = readFileSync(WORKFLOW, "utf8").match(/- name: Build or reuse immutable server and web images\n {8}run: \|\n((?: {10}.*\n|\n)+)/)?.[1];
+  assert.ok(run, "workflow lacks the image step");
+  const dir = mkdtempSync(join(tmpdir(), "cd-qualify-images-"));
+  for (const sub of ["bin", "src", "tmp"]) mkdirSync(join(dir, sub));
+  writeFileSync(join(dir, "src", "Dockerfile"), stamped ? "-X main.buildCommit=${COMMIT}\n" : "-X main.commit=${COMMIT}\n");
+  symlinkSync(fileURLToPath(new URL("..", import.meta.url)), join(dir, "tools"), "dir");
+  writeFileSync(join(dir, "bin", "docker"), `#!/usr/bin/env bash
+case "$*" in
+  "buildx imagetools inspect "*".Manifest"*)
+    kind=backend; [[ "$4" == *-web[:@]* ]] && kind=web
+    if [ -f "built-$kind" ]; then cat "built-$kind"; else echo "ERROR: $4: not found" >&2; exit 1; fi ;;
+  "buildx imagetools inspect "*) echo "$TARGET_SHA $BUILD_VERSION" ;;
+  "buildx build "*)
+    kind=backend other=web; [[ "$*" == *Dockerfile.web* ]] && kind=web other=backend
+    touch "started-$kind"
+    printf '%s\\n' "$@" > "args-$kind"
+    for _ in $(seq 100); do [ -f "started-$other" ] && break; sleep 0.05; done
+    [ -f "started-$other" ] || { echo "builds did not run concurrently" >&2; exit 1; }
+    [ "$FAIL" = "$kind" ] && exit 1
+    digest="sha256:$(printf %s "$kind" | sha256sum | cut -c1-64)"
+    echo "{\\"digest\\":\\"$digest\\"}" > "built-$kind"
+    while [ "$1" != --metadata-file ]; do shift; done
+    echo "{\\"containerimage.digest\\":\\"$digest\\"}" > "$2" ;;
+esac
+`);
+  chmodSync(join(dir, "bin", "docker"), 0o755);
+  const output = join(dir, "env");
+  writeFileSync(output, "");
+  const env = childEnv({
+    PATH: `${join(dir, "bin")}:${process.env.PATH}`, FAIL: fail, RUNNER_TEMP: join(dir, "tmp"), GITHUB_ENV: output, BUILDER: "b",
+    TARGET_SHA: SHA, BUILD_VERSION: VER, BUILD_DATE: "2026-12-20", BACKEND_PACKAGE: "fork-backend", WEB_PACKAGE: "fork-web",
+    GITHUB_REPOSITORY: "acme/fork", GITHUB_REPOSITORY_OWNER: "Acme", GITHUB_SERVER_URL: "https://example.invalid",
+  });
+  const result = spawnSync("bash", ["-e", "-c", run.replace(/^ {10}/gm, "")], { cwd: dir, env, encoding: "utf8" });
+  const webArgs = existsSync(join(dir, "args-web")) ? readFileSync(join(dir, "args-web"), "utf8").split("\n") : [];
+  return { ...result, webArgs, env: readFileSync(output, "utf8"), started: ["backend", "web"].filter((k) => existsSync(join(dir, `started-${k}`))) };
+}
+
+test("server and web images build concurrently and both reach the tuple", { skip: workflowSkip }, () => {
+  const green = replayImageStep();
+  assert.equal(green.status, 0, green.stderr);
+  for (const kind of ["BACKEND", "WEB"]) assert.match(green.env, new RegExp(`^${kind}_DIGEST=sha256:[0-9a-f]{64}$`, "m"));
+  assert.match(green.env, /^BACKEND_IMAGE=ghcr\.io\/acme\/fork-backend$/m);
+});
+
+// /changelog shows "<commit> · <date>": without both build args the stamp is empty (RC-232).
+test("the web image is stamped with the commit and its date", { skip: workflowSkip }, () => {
+  const { webArgs } = replayImageStep();
+  const web = dockerfile("Dockerfile.web");
+  for (const [name, value] of [["NEXT_PUBLIC_APP_COMMIT", SHA], ["NEXT_PUBLIC_BUILD_DATE", "2026-12-20"]]) {
+    assert.ok(webArgs.includes(`${name}=${value}`), `the web build lacks ${name}`);
+    assert.match(web, new RegExp(`^ARG ${name}\\nENV ${name}=\\$${name}$`, "m"), `Dockerfile.web drops ${name}`);
+  }
+});
+
+test("cd-deploy.yml grants the build every permission the called workflow declares", { skip: workflowSkip }, () => {
+  const declared = readFileSync(WORKFLOW, "utf8").match(/^permissions:\n((?: .*\n)+)/m)[1].match(/^  [\w-]+: \w+$/gm);
+  const deploy = readFileSync(repoFile(".github/workflows/cd-deploy.yml"), "utf8");
+  const granted = deploy.match(/^  build:\n(?: {4}.*\n)*? {4}permissions:\n((?: {6}.*\n)+)/m)[1].match(/[\w-]+: \w+$/gm);
+  for (const permission of declared) assert.ok(granted.includes(permission.trim()), `the build job does not grant ${permission.trim()}`);
+});
+
+for (const kind of ["backend", "web"]) {
+  test(`a failing ${kind} build fails the step and records no tuple`, { skip: workflowSkip }, () => {
+    const red = replayImageStep({ fail: kind });
+    assert.notEqual(red.status, 0);
+    assert.deepEqual(red.started, ["backend", "web"]);
+    assert.equal(red.env, "");
+  });
+}
+
+test("a target whose Dockerfile does not stamp the CLI is refused before any build", { skip: workflowSkip }, () => {
+  const red = replayImageStep({ stamped: false });
+  assert.notEqual(red.status, 0);
+  assert.match(red.stdout, /::error::.*predates the CLI stamp/);
+  assert.deepEqual(red.started, []);
 });

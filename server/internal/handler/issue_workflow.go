@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -74,6 +75,9 @@ type IssueWorkflowStepPayload struct {
 	// that omits it keeps what the step had: a client that predates the field
 	// sends whole steps without it (MUL-11131).
 	RouteByInstructions *bool `json:"route_by_instructions,omitempty"`
+	// Preset is the run preset tier the step's run uses (RC-331). Omitted
+	// keeps the stored value, like RouteByInstructions; "" clears it.
+	Preset *string `json:"preset,omitempty"`
 }
 
 type IssueWorkflowResponse struct {
@@ -120,7 +124,29 @@ func stepToPayload(s issueworkflow.Step) IssueWorkflowStepPayload {
 		NextStatusKey:       s.NextStatusKey,
 		BackStatusKey:       s.BackStatusKey,
 		RouteByInstructions: routeFlag(s.RouteByInstructions),
+		Preset:              presetFlag(s.Preset),
 	}
+}
+
+func presetFlag(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
+// stepPreset is a written step's preset: the value sent, or when omitted,
+// the step's stored value.
+func stepPreset(statusKey string, sent *string, prev []issueworkflow.Step) string {
+	if sent != nil {
+		return *sent
+	}
+	for _, p := range prev {
+		if p.StatusKey == strings.TrimSpace(statusKey) {
+			return p.Preset
+		}
+	}
+	return ""
 }
 
 func routeFlag(v bool) *bool {
@@ -142,6 +168,7 @@ func payloadToStep(statusKey string, in IssueWorkflowStepPayload, prev []issuewo
 		BackStatusKey: in.BackStatusKey,
 	}
 	s.RouteByInstructions = routesByInstructions(s, in.RouteByInstructions, prev)
+	s.Preset = stepPreset(statusKey, in.Preset, prev)
 	return s
 }
 
@@ -359,8 +386,9 @@ type IssueWorkflowStepInput struct {
 	Instructions  string                       `json:"instructions,omitempty"`
 	NextStatusKey string                       `json:"next_status_key,omitempty"`
 	BackStatusKey string                       `json:"back_status_key,omitempty"`
-	// RouteByInstructions omitted keeps the step's stored value.
-	RouteByInstructions *bool `json:"route_by_instructions,omitempty"`
+	// RouteByInstructions and Preset omitted keep the step's stored value.
+	RouteByInstructions *bool   `json:"route_by_instructions,omitempty"`
+	Preset              *string `json:"preset,omitempty"`
 }
 
 type IssueWorkflowWriteRequest struct {
@@ -422,6 +450,7 @@ func resolveStepInputs(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID,
 			step.StatusKey = entry.Key
 		}
 		step.RouteByInstructions = routesByInstructions(step, in.RouteByInstructions, prev)
+		step.Preset = stepPreset(step.StatusKey, in.Preset, prev)
 		steps = append(steps, step)
 	}
 	return steps, created, "", nil
@@ -674,6 +703,9 @@ func remapIssues(ctx context.Context, qtx *db.Queries, wsUUID pgtype.UUID, proje
 	var changed []db.Issue
 	var cancelled []db.AgentTaskQueue
 	for _, req := range plan.Required {
+		if err := transitiongate.CheckBulk(ctx, qtx, wsUUID, mapping[req.StatusKey]); err != nil {
+			return nil, nil, err
+		}
 		rows, err := qtx.RemapProjectIssueStatus(ctx, db.RemapProjectIssueStatusParams{
 			WorkspaceID: wsUUID,
 			ProjectIds:  projectIDs,
@@ -714,9 +746,9 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	ctx := r.Context()
+	ctx := h.withWakeupActor(r).Context()
 
-	tx, err := h.TxStarter.Begin(ctx)
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
@@ -845,6 +877,9 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, projectIDs, plan, req.StatusMapping)
+	if writeTransitionGateError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("UpdateIssueWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")
@@ -1012,8 +1047,8 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = id
 	}
-	ctx := r.Context()
-	tx, err := h.TxStarter.Begin(ctx)
+	ctx := h.withWakeupActor(r).Context()
+	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to change workflow")
 		return
@@ -1101,6 +1136,9 @@ func (h *Handler) SetProjectWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, cancelledWakeups, err := remapIssues(ctx, qtx, wsUUID, []pgtype.UUID{project.ID}, plan, req.StatusMapping)
+	if writeTransitionGateError(w, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("SetProjectWorkflow remap failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to move issues to the new statuses")

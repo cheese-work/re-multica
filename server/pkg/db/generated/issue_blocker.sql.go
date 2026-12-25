@@ -115,9 +115,30 @@ func (q *Queries) HasOpenIssueBlockers(ctx context.Context, arg HasOpenIssueBloc
 	return blocked, err
 }
 
+const issueHasTypedWait = `-- name: IssueHasTypedWait :one
+SELECT (issue_has_open_blockers($1::uuid,$2::uuid)
+ OR EXISTS(SELECT 1 FROM issue_wakeup w WHERE w.workspace_id=$1::uuid AND w.issue_id=$2::uuid AND w.enabled AND w.condition IS NOT NULL AND w.system_rule IS NULL)
+ OR EXISTS(SELECT 1 FROM comment c WHERE c.workspace_id=$1::uuid AND c.issue_id=$2::uuid AND c.question IS NOT NULL AND c.question_answered_at IS NULL AND c.deleted_at IS NULL))::boolean AS waiting
+`
+
+type IssueHasTypedWaitParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+}
+
+// A wait the platform tracks and ends by itself (RC-316): an open blocker, an
+// enabled condition wakeup someone registered on the issue, or an unanswered
+// question card. System rules are left out: every parent carries one.
+func (q *Queries) IssueHasTypedWait(ctx context.Context, arg IssueHasTypedWaitParams) (bool, error) {
+	row := q.db.QueryRow(ctx, issueHasTypedWait, arg.WorkspaceID, arg.IssueID)
+	var waiting bool
+	err := row.Scan(&waiting)
+	return waiting, err
+}
+
 const listIssueBlockers = `-- name: ListIssueBlockers :many
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM (SELECT DISTINCT unnest($1::uuid[])) AS t(issue_id)
 CROSS JOIN LATERAL (
  SELECT e.workspace_id, e.issue_id, e.blocker_issue_id, e.via FROM effective_issue_blocker e
@@ -185,7 +206,7 @@ func (q *Queries) ListIssueBlockers(ctx context.Context, arg ListIssueBlockersPa
 
 const listIssueBlockersForIssue = `-- name: ListIssueBlockersForIssue :many
 SELECT b.issue_id,i.id,i.number,i.title,i.status,i.project_id,COALESCE(p.visibility='private',false)::boolean AS private,b.via,
- (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND s.category IN ('done','closed'))) AS closed
+ (i.status IN ('done','cancelled') OR EXISTS(SELECT 1 FROM issue_status s WHERE s.workspace_id=i.workspace_id AND s.key=i.status AND (s.category IN ('done','closed') OR COALESCE(s.releases_blockers,s.key='merged')))) AS closed
 FROM effective_issue_blocker b JOIN issue i ON i.id=b.blocker_issue_id AND i.workspace_id=b.workspace_id
 LEFT JOIN project p ON p.id=i.project_id AND p.workspace_id=i.workspace_id
 WHERE b.workspace_id = $1 AND b.issue_id = $2

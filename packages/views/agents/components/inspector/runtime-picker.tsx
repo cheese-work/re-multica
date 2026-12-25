@@ -48,6 +48,7 @@ export function RuntimePicker({
   canEdit = true,
   variant = "chip",
   showLabel = true,
+  placeholder,
   onChange,
 }: {
   value: string;
@@ -58,6 +59,8 @@ export function RuntimePicker({
   canEdit?: boolean;
   variant?: "chip" | "field";
   showLabel?: boolean;
+  /** Shown while nothing is selected. */
+  placeholder?: string;
   onChange: (runtimeId: string) => Promise<void> | void;
 }) {
   const { t } = useT("agents");
@@ -109,7 +112,7 @@ export function RuntimePicker({
     ? selectedMachine && selectedMachine.title !== selectedLabel
       ? `${selectedLabel} · ${selectedMachine.title}`
       : (selectedLabel ?? "")
-    : t(($) => $.pickers.runtime_none);
+    : (placeholder ?? t(($) => $.pickers.runtime_none));
 
   const isOnline = selected?.status === "online";
 
@@ -251,7 +254,7 @@ export function RuntimePicker({
           type="button"
           className={
             variant === "field"
-              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50`
+              ? `${showLabel ? "mt-1.5 " : ""}flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent px-3 text-left text-body transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring`
               : CHIP_CLASS
           }
           aria-label={triggerTitle}
@@ -332,7 +335,7 @@ export function RuntimePicker({
           </button>
         ) : hasOtherRuntimes ? (
           <div className="p-2">
-            <div className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+            <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
               <FilterButton
                 active={filter === "mine"}
                 onClick={() => setFilter("mine")}
@@ -420,7 +423,7 @@ export function RuntimePicker({
               type="button"
               data-picker-item
               onClick={() => setMachineId(machine.id)}
-              className="flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left text-body transition-colors hover:bg-accent"
+              className="relative flex w-full items-center gap-3 rounded-menu-item px-2 py-1.5 text-left text-body transition-colors hover:bg-accent in-data-[menu-gliding]:bg-transparent in-data-[menu-gliding]:hover:bg-transparent"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
@@ -507,7 +510,7 @@ function FilterButton({
     <button
       type="button"
       onClick={onClick}
-      className={`flex-1 rounded-xs px-2 py-0.5 text-caption font-medium transition-colors ${
+      className={`flex-1 rounded-md px-2 py-0.5 text-caption font-medium transition-colors ${
         active
           ? "bg-background text-foreground shadow-surface"
           : "text-muted-foreground hover:text-foreground"

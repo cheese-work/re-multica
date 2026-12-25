@@ -138,6 +138,32 @@
       "local_daemon": "ローカルデーモン"
     },
     "rename": "マシンの名前を変更",
+    "pause": {
+      "badge": "一時停止中",
+      "title": "新しい実行",
+      "state_active": "このマシンは新しい実行を受け付けます。",
+      "state_paused": "一時停止中です。新しい実行は、このマシンが再開されるまで待機します。",
+      "state_partial": "{{total}} 個中 {{paused}} 個のランタイムが一時停止中です。新しい実行は待機します。",
+      "pause": "一時停止",
+      "resume": "再開",
+      "confirm_title": "{{name}} を一時停止しますか？",
+      "confirm_effect": "進行中の実行は最後まで続きます。新しい実行は再開するまでキューで待機します。キャンセルされるものはありません。",
+      "reason_label": "理由（任意、全員に表示）",
+      "no_permission": "一時停止と再開ができるのは、マシンの所有者またはワークスペース管理者だけです。",
+      "failed": "一時停止の状態を変更できませんでした。もう一度お試しください。",
+      "help_label": "一時停止の動作",
+      "help_what": "一時停止すると、このマシンは新しい実行を受け付けません。デーモンは接続されたままです。",
+      "help_when": "更新や再起動の前、またはマシンを自分で使いたいときに使います。",
+      "help_running": "進行中の実行は通常どおり終了します。待機中の実行はキューに残り、再開後に始まります。"
+    },
+    "shutdown": {
+      "running_other": "このマシンで {{count}} 件の実行が進行中です。",
+      "wait": "まだ電源を切らないでください。",
+      "taking_work": "まだ電源を切らないでください。ここで新しい実行が始まる可能性があります。",
+      "elsewhere": "まだ電源を切らないでください。別のワークスペースでも使われています。そちらでも一時停止し、実行が終わるまで待ってください。",
+      "safe": "電源を切っても安全です。このマシンで進行中の実行はありません。",
+      "unknown": "実行状況を確認できませんでした。まだ電源を切らないでください。"
+    },
     "rename_dialog": {
       "title": "マシンの名前を変更",
       "description": "このマシンと、そのすべてのランタイムに使われます。",
@@ -188,6 +214,11 @@
     "concurrency_none": "制限なし",
     "concurrency_hint": "このランタイム上のすべてのエージェントで同時に行える実行の最大数（{{min}}–{{max}}）。空欄にすると制限なし。",
     "toast_concurrency_failed": "同時実行数の上限を更新できませんでした",
+    "daemon_limit_title": "マシンの上限",
+    "daemon_slots_usage": "このマシンで実行中のタスク: {{active}} / {{max}}",
+    "daemon_limit_hint": "このマシンのすべてのランタイムで共有されます（{{min}}–{{max}}）。",
+    "daemon_limit_pending": "デーモンが {{value}} を適用するのを待っています。",
+    "daemon_cap_warning": "ランタイムの上限 {{cap}} がマシンの上限 {{max}} を超えているため、同時に実行できるのは最大 {{max}} 件です。",
     "visibility_label": {
       "private": "非公開",
       "public": "公開",
@@ -270,7 +301,9 @@
     "toast_deleted": "ランタイムを削除しました",
     "toast_delete_failed": "ランタイムを削除できませんでした",
     "running_chip_other": "· 実行中 {{count}} 件",
-    "queued_chip_other": "· キュー待ち {{count}} 件"
+    "queued_chip_other": "· キュー待ち {{count}} 件",
+    "registration_error_title": "カスタムランタイムの登録に失敗しました",
+    "registration_error_hint": "コマンドがインストールされ、このマシンのデーモンが使用する PATH に含まれていることを確認してから、デーモンを再起動してください。コマンド自体が間違っている場合は、ワークスペース管理者がカスタムランタイムで修正できます。"
   },
   "detail_page": {
     "not_found_title": "ランタイムが見つかりません",
@@ -350,6 +383,8 @@
     "col_health": "状態",
     "col_owner": "所有者",
     "col_agents": "エージェント",
+    "col_slots": "タスク",
+    "slots_cap": "上限 {{cap}}",
     "col_cost": "コスト · 7 日",
     "col_cli": "CLI",
     "cost_delta_flat": "変化なし",
@@ -689,7 +724,6 @@
     "reset_since": "前回の報告後にリセット済み",
     "verdict_ahead": "ペースより {{pct}}% 速い · 約 {{duration}}で上限",
     "verdict_on_pace": "このペースならリセットまで持ちます",
-    "verdict_limited": "リセット後に再開",
     "credits": "クレジット",
     "credits_balance": "残り {{balance}}",
     "credits_unlimited": "無制限",
@@ -702,16 +736,18 @@
     "remaining": "残り {{pct}}%",
     "remaining_short": "残 {{pct}}%",
     "reset_short": "リセット済み",
-    "bar_trigger": "残量",
-    "bar_aria": "ランタイム残量",
-    "bar_provider_remaining": "{{provider}} 残 {{pct}}%",
-    "bar_provider_limited": "{{provider}} 上限到達",
     "tab_my_online": "自分のオンライン",
     "tab_others": "その他",
     "group_my_offline": "自分のオフライン",
     "group_shared": "ワークスペース共有",
     "empty_my_online": "オンラインの個人ランタイムはありません",
-    "manage_runtimes": "ランタイムを管理"
+    "manage_runtimes": "ランタイムを管理",
+    "rail_trigger": "ランタイム残量",
+    "online_count": "{{count}} 件オンライン",
+    "short_session_hours": "{{hours}}時間",
+    "partial_limit": "一部上限",
+    "synced_ago": "{{ago}}に同期",
+    "verdict_ahead_short": "ペース超過 · 約{{duration}}で到達"
   },
   "mirror": {
     "title": "デーモンミラー",

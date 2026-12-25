@@ -1,0 +1,342 @@
+#!/usr/bin/env node
+// Gates and runs .github/workflows/cd-deploy.yml: `authorize`, `plan`, `find`, `admit <record>`, `cutover` and `verify`.
+// Installation names (repository, owners, actors) come from repository variables. Host commands,
+// paths and the health URL come from a private host config file (KEY=VALUE lines), never from code.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { GateError, verify } from "./cd-qualify.mjs";
+
+const SHA = /^[0-9a-f]{40}$/;
+const QUALIFY = ".github/workflows/cd-qualification.yml";
+const DEPLOY = ".github/workflows/cd-deploy.yml";
+const SLOT_EVENTS = ["schedule", "workflow_run"];
+// What the Dockerfiles copy into the server and web images, without tests. git pathspecs.
+export const IMAGE_INPUTS = ["Dockerfile", "Dockerfile.web", ".dockerignore", "LICENSE", "NOTICE", "docker/entrypoint.sh", "docker/daemon-mirror.sh", "server",
+  "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "turbo.json", ".npmrc", "patches", "apps/mobile/patches", "apps/web", "packages",
+  ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.test.tsx"];
+const list = (v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const fail = (errors) => { if (errors.length) throw new GateError(errors.join("\n")); };
+
+// Decides whether a commit may deploy. A slot deploys its candidate (SLOT_SHA) only when an owner
+// merged it; otherwise it stops with a notice, and an allowed actor's rerun approves it. Manual runs
+// and every rerun need a listed owner or actor.
+export function authorize(env, mergedBy = "") {
+  const errors = [];
+  const repo = env.GITHUB_REPOSITORY ?? "";
+  if (!env.TRUSTED_REPOSITORY) errors.push("deployment is off: TRUSTED_REPOSITORY is not configured");
+  else if (env.TRUSTED_REPOSITORY !== repo) errors.push(`untrusted repository ${repo}`);
+  if (env.GITHUB_REF !== "refs/heads/main") errors.push(`untrusted ref ${env.GITHUB_REF}: only refs/heads/main deploys`);
+  else if (env.GITHUB_REF_PROTECTED !== "true") errors.push("main is not protected by a branch rule or ruleset");
+  const owners = list(env.DEPLOY_OWNERS);
+  const allowed = [...owners, ...list(env.DEPLOY_ACTORS)];
+  if (!owners.length) errors.push("no owner is configured: DEPLOY_OWNERS is empty");
+  const trigger = env.GITHUB_TRIGGERING_ACTOR || env.GITHUB_ACTOR;
+  const attempt = env.GITHUB_RUN_ATTEMPT ?? "";
+  if (!/^[1-9][0-9]*$/.test(attempt)) errors.push(`unknown run attempt ${attempt}`);
+  let sha = "";
+  let notice = "";
+  if (SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME)) {
+    sha = env.SLOT_SHA ?? "";
+    if (env.SCHEDULE !== "on") errors.push("the schedule is off: CD_SCHEDULE is not on");
+    if (attempt !== "1" && !allowed.includes(trigger)) errors.push(`actor ${trigger} may not rerun a deployment`);
+    if (attempt === "1" && !owners.includes(mergedBy)) notice = `${sha} was merged by ${mergedBy || "no pull request"}, not an owner. To deploy it, an allowed actor runs: gh run rerun ${env.GITHUB_RUN_ID} -R ${repo}`;
+  } else if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
+    sha = env.DISPATCH_SHA ?? "";
+    for (const who of new Set([env.GITHUB_ACTOR, trigger])) if (!allowed.includes(who)) errors.push(`actor ${who} may not start or rerun a deployment`);
+  } else {
+    errors.push(`untrusted event ${env.GITHUB_EVENT_NAME}`);
+  }
+  if (!SHA.test(sha)) errors.push(`candidate ${sha || "(empty)"} is not a full lowercase commit SHA`);
+  fail(errors);
+  return { sha, deploy: notice ? "false" : "true", notice };
+}
+
+async function api(env, path, fetchImpl) {
+  const res = await fetchImpl(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/${path}`, { headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json" } });
+  if (!res.ok) throw new GateError(`GitHub API ${path} failed with HTTP ${res.status}`);
+  return res.json();
+}
+
+// The start of the 8-hour slot a time falls in: 06:17, 14:17 or 22:17 ICT (07:17 UTC and every 8 h).
+export const slot = (ms, period = 8 * 3600e3, start = (7 * 60 + 17) * 60e3) => Math.floor((ms - start) / period) * period + start;
+
+// The newest main commit whose CI was green when this run's slot started. GitHub starts timers hours
+// late, so many runs may serve one slot; this makes all of them, and their reruns, choose one commit.
+// `tried` says that an earlier run already chose it: a slot repeats neither a failure nor a skip.
+export async function candidate(env, fetchImpl = fetch) {
+  const start = slot(Date.parse((await api(env, `actions/runs/${env.GITHUB_RUN_ID}`, fetchImpl)).created_at));
+  const { workflow_runs: ci } = await api(env, "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100", fetchImpl);
+  const best = ci.filter((r) => Date.parse(r.updated_at) <= start).sort((a, b) => b.run_number - a.run_number)[0];
+  if (!best) throw new GateError(`no main commit had green CI at ${new Date(start).toISOString()}`);
+  const first = slot(Date.parse(best.updated_at) - 1) + 8 * 3600e3; // the first slot that could choose it
+  const { workflow_runs: runs } = await api(env, `actions/workflows/cd-deploy.yml/runs?branch=main&per_page=100&created=%3E%3D${new Date(first).toISOString().slice(0, 19)}Z`, fetchImpl);
+  // Skipped: the schedule was off. Cancelled: a waiting run that a newer one replaced.
+  const tried = runs.some((r) => SLOT_EVENTS.includes(r.event) && r.id < Number(env.GITHUB_RUN_ID) && !["skipped", "cancelled"].includes(r.conclusion));
+  return { sha: best.head_sha, tried };
+}
+
+// A run that may hold a qualification record. A slot builds inside its own cd-deploy.yml run, where
+// only the build job's result says whether the record is good: the run may still be going or fail later.
+async function buildRun(env, id, fetchImpl) {
+  const run = await api(env, `actions/runs/${id}`, fetchImpl);
+  if (run.path !== DEPLOY) return run;
+  const { jobs } = await api(env, `actions/runs/${id}/jobs?filter=all&per_page=100`, fetchImpl);
+  return { ...run, conclusion: jobs.some((j) => j.name === "build / build" && j.conclusion === "success") ? "success" : "failure" };
+}
+
+// Who merged the pull request whose merge commit on main is sha; "" when none did.
+export async function merger(env, sha, fetchImpl = fetch) {
+  const pr = (await api(env, `commits/${sha}/pulls`, fetchImpl)).find((p) => p.merged_at && p.base?.ref === "main" && p.merge_commit_sha === sha);
+  return pr ? ((await api(env, `pulls/${pr.number}`, fetchImpl)).merged_by?.login ?? "") : "";
+}
+
+// The run behind an unexpired qualification record for sha, preferring a successful one over a
+// cancelled or failed attempt. admit() decides whether it is trusted. With
+// `optional`, nothing but a successful run is returned.
+export async function qualification(env, sha, fetchImpl = fetch, optional = false) {
+  const found = (await api(env, `actions/artifacts?per_page=100&name=cd-qualification-${sha}`, fetchImpl)).artifacts?.filter((a) => !a.expired) ?? [];
+  if (!found.length && !optional) throw new GateError(`no unexpired qualification record for ${sha}; it was not built on the build runner yet`);
+  let first;
+  for (const a of found) {
+    const run = await buildRun(env, a.workflow_run?.id, fetchImpl);
+    if (run.conclusion === "success") return run;
+    first ??= run;
+  }
+  return optional ? undefined : first;
+}
+
+// Admits a qualification record only from a successful cd-qualification.yml build of this
+// repository's main, run on its own or inside a slot of cd-deploy.yml, for the candidate, and
+// returns the two pinned refs to deploy.
+export function admit(ev, run, { sha, repository }) {
+  const errors = [];
+  try { verify(ev, { sha, repository }); } catch (err) { if (!(err instanceof GateError)) throw err; errors.push(err.message); }
+  const inSlot = run.path === DEPLOY;
+  if (run.path !== QUALIFY && !inSlot) errors.push(`run ${run.id} is not a cd-qualification.yml run`);
+  if (run.repository?.full_name !== repository) errors.push(`run ${run.id} is from ${run.repository?.full_name}`);
+  if (run.head_branch !== "main" || !(inSlot ? SLOT_EVENTS : ["push", "workflow_dispatch"]).includes(run.event)) errors.push(`run ${run.id} is not ${inSlot ? "a slot of main" : "a main push or manual run"}`);
+  if (run.conclusion !== "success") errors.push(`run ${run.id} did not succeed`);
+  if (String(ev.run?.id) !== String(run.id)) errors.push(`record names run ${ev.run?.id}, not ${run.id}`);
+  fail(errors);
+  const ref = (kind) => `${ev.images[kind].image}@${ev.images[kind].digest}`;
+  return { backend: ref("backend"), web: ref("web"), version: ev.version };
+}
+
+const HOST_KEYS = ["COMPOSE", "HEALTH_URL", "READY_URL", "STATE_DIR", "BACKEND_CONTAINER", "WEB_CONTAINER"];
+const seconds = (v, d) => (/^\d+$/.test(v ?? "") ? Number(v) : d);
+
+// Cuts E5 over to the candidate's pinned digests and reads it back; on failure restores the
+// predecessor by digest when the schema allows. State lives in STATE_DIR/marker.json: only a
+// `clear` marker whose commit and digests match what E5 runs lets a cutover start. With `verify`,
+// a later job checks that E5 still serves that baseline and recreates dead containers at most once.
+// `plan` (with dryRun) says before any build whether the candidate is worth one.
+export async function cutover(o, deps = {}) {
+  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log } = deps;
+  const cfg = Object.fromEntries(readFileSync(o.config, "utf8").split("\n").map((l) => l.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
+  fail(HOST_KEYS.filter((k) => !cfg[k]).map((k) => `host config lacks ${k}`));
+  const podman = cfg.PODMAN || "podman";
+  // When a job ends, its runner kills every process whose environment holds the job's tracking id.
+  // conmon and rootlessport inherit the environment of whatever starts a container.
+  const { RUNNER_TRACKING_ID: _, ...env } = process.env;
+  const exec = (cmd, args) => {
+    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, env });
+    if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
+    return (r.stdout ?? "").trim();
+  };
+  const markerPath = join(cfg.STATE_DIR, "marker.json");
+  const save = (m) => {
+    if (o.dryRun) return;
+    mkdirSync(cfg.STATE_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(`${markerPath}.tmp`, `${JSON.stringify(m, null, 2)}\n`);
+    renameSync(`${markerPath}.tmp`, markerPath);
+  };
+  const job = { run: o.run, attempt: o.attempt, runner: o.runner };
+  const running = (c) => {
+    const r = run(podman, ["inspect", c, "--format", "{{.ImageName}}|{{.ImageDigest}}|{{.State.Status}}"], { encoding: "utf8", timeout: 60_000, env });
+    const [name = "", digest = "", status = ""] = r.status === 0 ? r.stdout.trim().split("|") : [];
+    return name && digest && status === "running" ? `${name.replace(/@.*$/, "").replace(/:[^/]*$/, "")}@${digest}` : "";
+  };
+  const get = (url) => fetchImpl(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  // podman reports a container as running while its port forwarder is dead, so ask the published
+  // port for a page and for an API call that the web container passes on to the backend.
+  const webServes = async () => {
+    const r = run(podman, ["port", cfg.WEB_CONTAINER], { encoding: "utf8", timeout: 60_000, env });
+    const [, host, port] = (r.status === 0 && r.stdout.match(/\/tcp -> (\S+):(\d+)/)) || [];
+    if (!port) return false;
+    const base = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
+    return (await Promise.all([get(`${base}/login`), get(`${base}/api/config`)])).every((p) => p?.ok);
+  };
+  const live = async () => {
+    const [res, ready, web] = await Promise.all([get(cfg.HEALTH_URL), get(cfg.READY_URL), webServes()]);
+    const h = res?.ok && ready?.ok ? await res.json().catch(() => ({})) : {};
+    return { sha: h.status === "ok" ? (h.commit ?? "") : "", backend: running(cfg.BACKEND_CONTAINER), web: web ? running(cfg.WEB_CONTAINER) : "" };
+  };
+  const same = (a, b) => a.sha === b.sha && a.backend === b.backend && a.web === b.web;
+  const pick = ({ sha, backend, web }) => ({ sha, backend, web });
+  const readySeconds = seconds(cfg.READY_SECONDS, 180);
+  const settle = async (t, wait = readySeconds) => {
+    let s = await live();
+    for (const end = Date.now() + wait * 1000; !same(s, t) && Date.now() < end; s = await live()) await sleep(1000);
+    return s;
+  };
+  const found = (s) => `commit ${s.sha || "none (unhealthy)"}, backend ${s.backend || "none"}, web ${s.web || "none (stopped or not answering)"}`;
+  const override = join(cfg.STATE_DIR, "images.yml");
+  const up = (t) => {
+    // podman-compose starts neither container before both have stopped. The backend stops at once, but the
+    // web server waits for its open connections, by default until it is killed after 10 seconds.
+    writeFileSync(override, `services:\n  backend:\n    image: ${t.backend}\n  frontend:\n    image: ${t.web}\n    stop_grace_period: 2s\n`);
+    exec(cfg.COMPOSE, ["-f", override, "up", "-d", "--no-build", "backend", "frontend"]);
+  };
+
+  // Frees the disk of releases other than these. Without --force podman keeps an image that a
+  // container uses. A failure here only leaves an image behind.
+  const removeOldImages = (releases) => {
+    const keep = releases.flatMap((t) => [t.backend, t.web]);
+    const names = keep.map((ref) => `${ref.split("@")[0]}@`);
+    const listed = run(podman, ["images", "--format", "json"], { encoding: "utf8", timeout: 60_000, env });
+    for (const { Id, RepoDigests } of listed.status === 0 ? JSON.parse(listed.stdout) : []) {
+      if (!RepoDigests?.some((d) => names.some((n) => d.startsWith(n))) || RepoDigests.some((d) => keep.includes(d))) continue;
+      log(`old image ${RepoDigests[0]}: ${run(podman, ["rmi", Id], { encoding: "utf8", timeout: 120_000, env }).status === 0 ? "removed" : "kept, podman refused"}`);
+    }
+  };
+
+  // With the proxy of deploy/cd/proxy, requests wait during a swap. Published ports listen on 127.0.0.1
+  // only, so 127.0.0.2 refuses every try until the release, without a DNS lookup.
+  const upstream = (to) => {
+    if (!cfg.PROXY_STATE_DIR) return;
+    mkdirSync(cfg.PROXY_STATE_DIR, { recursive: true });
+    const file = join(cfg.PROXY_STATE_DIR, "upstream");
+    writeFileSync(`${file}.tmp`, `${to}\n`);
+    renameSync(`${file}.tmp`, file);
+  };
+  const [hold, release] = [() => upstream("127.0.0.2"), () => upstream("127.0.0.1")];
+
+  let m = existsSync(markerPath) ? JSON.parse(readFileSync(markerPath, "utf8")) : null;
+  if (o.verify) {
+    release(); // a deploy job that was killed may have left requests held
+    if (!m) fail(["no runner baseline on E5"]);
+    const s = await settle(m, Math.min(readySeconds, 30));
+    const errors = [];
+    if (m.state !== "clear") errors.push(`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}`);
+    if (m.sha !== o.sha) errors.push(`the E5 baseline is ${m.sha}, not the candidate ${o.sha}`);
+    for (const [kind, name] of [["backend", cfg.BACKEND_CONTAINER], ["web", cfg.WEB_CONTAINER]]) {
+      const image = running(name);
+      if (image && image !== m[kind]) errors.push(`${kind} ${image} is not the pinned ${m[kind]}`);
+    }
+    if (same(s, m)) return (fail(errors), "verified");
+    const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s)}`;
+    if (errors.length) fail([dead, ...errors, "not recreated: only a finished deployment of this candidate is"]);
+    // Safe with migrations: the deploy job saw these digests ready, so their migrations are applied and
+    // the entrypoint's migrate step has nothing to do. `up` alone keeps a container that looks Up, and
+    // one without conmon cannot be restarted. The job fails either way, because E5 was down.
+    const backendDead = s.sha !== m.sha || s.backend !== m.backend;
+    for (const c of [cfg.WEB_CONTAINER, ...(backendDead ? [cfg.BACKEND_CONTAINER] : [])]) exec(podman, ["rm", "-f", "--ignore", c]);
+    up(m);
+    const after = await settle(m);
+    fail([dead, `recreated once from the pinned digests: ${same(after, m) ? "E5 serves again; find what stopped it before the next deployment" : `still not serving: ${found(after)}`}`]);
+  }
+  const now = await live();
+  if (o.adopt) {
+    fail(SHA.test(now.sha) && now.backend && now.web ? [] : ["cannot adopt: E5 is not healthy or a running image digest is unreadable"]);
+    m = { state: "clear", ...now, adopted: true, job };
+    save(m);
+  }
+  if (!m) fail(["no runner baseline on E5; an allowed actor must check E5 and dispatch with adopt"]);
+  if (m.state !== "clear") fail([`deployments are ${m.state}: ${m.reason ?? "a cutover did not finish"}; an allowed actor must check E5 and dispatch with adopt`]);
+  const drift = ["sha", "backend", "web"].filter((k) => now[k] !== m[k]).map((k) => `${k} ${now[k] || "unreadable"} != ${m[k]}`);
+  if (drift.length) {
+    const reason = `E5 differs from the last runner deployment: ${drift.join(", ")}`;
+    save({ ...m, state: "suspended", reason, job });
+    fail([reason]);
+  }
+  if (o.sha === m.sha) return (log(`E5 already runs ${o.sha}; nothing to deploy`), "current");
+  const contains = (a, b) => run("git", ["merge-base", "--is-ancestor", b, a], { encoding: "utf8" }).status === 0;
+  if (o.plan && contains(m.sha, o.sha)) return (log(`E5 already runs ${m.sha}, which contains ${o.sha}`), "current");
+  if (!contains(o.sha, m.sha)) fail([`stale candidate: ${o.sha} does not descend from the live ${m.sha}`]);
+  if (o.plan && !exec("git", ["diff", "--name-only", m.sha, o.sha, "--", ...IMAGE_INPUTS])) return (log(`nothing between ${m.sha} and ${o.sha} changes an image`), "unchanged");
+  const migrations = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=A", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter((f) => f.endsWith(".up.sql"));
+  const target = pick(o);
+  const previous = pick(m);
+  log(JSON.stringify({ from: previous, to: target, migrations, rollback: migrations.length ? "blocked by new migrations" : "by digest" }));
+  if (migrations.length && !cfg.BACKUP) fail(["the candidate adds migrations; the host config needs a BACKUP command"]);
+  if (o.dryRun) return "planned";
+
+  // Pull before arming: a registry failure must neither suspend deployments nor start an outage.
+  for (const image of [target.backend, target.web]) exec(podman, ["pull", image]);
+  save({ ...m, state: "armed", reason: `cutover to ${o.sha} by run ${o.run} did not finish`, job });
+  if (migrations.length) exec(cfg.BACKUP, []);
+  const apply = async (t) => {
+    let s;
+    try {
+      exec(podman, ["pull", t.backend]);
+      exec(podman, ["pull", t.web]);
+      hold();
+      up(t);
+      s = await settle(t);
+    } catch (err) {
+      if (!(err instanceof GateError)) throw err;
+      return err.message;
+    } finally {
+      release();
+    }
+    if (!same(s, t)) return `readback found ${found(s)}`;
+    for (let left = seconds(cfg.OBSERVE_SECONDS, 120); left > 0; left -= 10) {
+      await sleep(10_000);
+      if (!same(await live(), t)) return "E5 became unhealthy or changed during the observation window";
+    }
+    return "";
+  };
+  const error = await apply(target);
+  if (!error) {
+    save({ state: "clear", ...target, job, previous });
+    removeOldImages([target, previous]);
+    return "deployed";
+  }
+  if (migrations.length) {
+    const reason = `${error}; rollback blocked: ${o.sha} adds migrations ${migrations.join(", ")}`;
+    save({ state: "suspended", ...target, reason, job, previous });
+    fail([reason]);
+  }
+  const back = await apply(previous);
+  const reason = back ? `${error}; rollback to ${m.sha} failed: ${back}` : `${error}; rolled back to ${m.sha}`;
+  save({ state: "suspended", ...(back ? target : previous), reason, job, previous });
+  fail([reason]);
+}
+
+// Compare both real paths: Node may or may not resolve symlinks in import.meta.url and argv[1].
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  const [cmd, arg] = process.argv.slice(2);
+  const env = process.env;
+  const output = (o) => (env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, Object.entries(o).map(([k, v]) => `${k}=${v}\n`).join("")), JSON.stringify(o));
+  const commands = {
+    // Runs again in the deploy job, so a job-only rerun cannot skip the actor check.
+    authorize: async () => {
+      const isSlot = SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME);
+      const c = !isSlot ? {} : env.CANDIDATE_SHA ? { sha: env.CANDIDATE_SHA } : await candidate(env);
+      const r = authorize({ ...env, SLOT_SHA: c.sha }, isSlot ? await merger(env, c.sha) : "");
+      if (c.tried && env.GITHUB_RUN_ATTEMPT === "1") return output({ sha: c.sha, deploy: "false", notice: "" });
+      if (env.CANDIDATE_SHA) fail(r.deploy === "true" && r.sha === env.CANDIDATE_SHA ? [] : [`attempt ${env.GITHUB_RUN_ATTEMPT} may not deploy ${env.CANDIDATE_SHA}`]);
+      return output(r);
+    },
+    // Says whether a slot has work before anything is built.
+    plan: async () => output({ state: await cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, dryRun: true, plan: true }) }),
+    // A slot builds when this finds no successful run; a manual run needs one.
+    find: async () => {
+      const found = await qualification(env, env.CANDIDATE_SHA, fetch, SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME));
+      return output({ run: found?.id ?? "" });
+    },
+    admit: async () => output(admit(JSON.parse(readFileSync(arg, "utf8")), await buildRun(env, env.QUALIFY_RUN, fetch), { sha: env.CANDIDATE_SHA, repository: env.GITHUB_REPOSITORY })),
+    cutover: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, backend: env.BACKEND_REF, web: env.WEB_REF, adopt: env.ADOPT === "true", dryRun: env.DRY_RUN === "true", run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME }),
+    verify: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true }),
+  };
+  try {
+    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs authorize|plan|find|admit <record>|cutover|verify");
+    console.log(await commands[cmd]());
+  } catch (err) {
+    if (!(err instanceof GateError)) throw err;
+    for (const line of err.message.split("\n")) console.error(`::error::${line}`);
+    process.exit(1);
+  }
+}

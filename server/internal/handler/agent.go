@@ -498,6 +498,7 @@ type AgentTaskResponse struct {
 	LeaderRoleResolved    bool                     `json:"leader_role_resolved,omitempty"`    // claim-only capability, always true here: IsLeaderTask/SquadID authoritatively answer "is this a leader run", so the daemon must not infer the role from briefing text. Servers predating it make no such promise — before #4951 they sent no is_leader_task at all, after it they sent the flag without guaranteeing a briefing — so a daemon seeing no capability keeps the legacy inference. Never rendered into a prompt; see daemon.taskIsSquadLeader (MUL-5811). Mirror field: internal/daemon/types.go, same JSON name
 	DocsEnabled           bool                     `json:"docs_enabled,omitempty"`            // always true: this server serves Docs. The daemon writes the `multica doc` and mention://doc lines into the agent brief only when true, so agents of an older server that gated Docs are not pointed at an API that answers 403. Mirror field: internal/daemon/types.go, same JSON name
 	AgentQuestionsEnabled bool                     `json:"agent_questions_enabled,omitempty"` // always true: the agent can ask a structured question with `multica issue question ask` (MUL-7067). The daemon writes that guidance into the brief only when true, so agents of an older server are never pointed at a request it would reject. Mirror field: internal/daemon/types.go, same JSON name
+	ReplyActionsEnabled   bool                     `json:"reply_actions_enabled,omitempty"`   // always true: the agent can attach built-in one-click actions via `multica issue comment add --action` (MUL-11939). Mirror field: internal/daemon/types.go, same JSON name
 	Agent                 *TaskAgentData           `json:"agent,omitempty"`
 	ConnectedApps         []ConnectedAppData       `json:"connected_apps,omitempty"` // daemon-claim only: per-run app capabilities mounted through runtime MCP overlays
 	// AppsGatewayToken is minted at claim time only when a connected CLI app
@@ -959,7 +960,8 @@ type TaskAgentData struct {
 // Dispatch only begins preparation, so a fallback cancelled before StartTask
 // is still unused. Keep started fallbacks and ordinary cancellations visible,
 // and retain the underlying scheduling records for audit.
-// Keep this predicate in sync with ListAgentTasks in pkg/db/queries/agent.sql.
+// Keep this predicate in sync with ListAgentTasks and GetWorkspaceAgentRunCounts
+// in pkg/db/queries/agent.sql.
 func visibleTaskHistory(tasks []db.AgentTaskQueue) []db.AgentTaskQueue {
 	return slices.DeleteFunc(tasks, func(task db.AgentTaskQueue) bool {
 		return task.EscalationForTaskID.Valid &&
@@ -1358,7 +1360,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				names = append(names, guestAgentView(h.agentToResponse(a)))
 			}
 		}
-		writeJSON(w, http.StatusOK, names)
+		writeAgentList(w, r, names)
 		return
 	}
 	runtimeAvailabilityByID, err := h.loadAgentRuntimeAvailability(r.Context(), agents, workspaceID, userID, member.Role, time.Now())
@@ -1453,7 +1455,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		visible = append(visible, resp)
 	}
 
-	writeJSON(w, http.StatusOK, visible)
+	writeAgentList(w, r, visible)
 }
 
 func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
@@ -1644,6 +1646,48 @@ func isAgentNameConflict(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "agent_workspace_active_name_unique"
 }
 
+// validateRuntimeSettings checks the settings an agent would run with on a
+// runtime. The error text is for the user.
+func (h *Handler) validateRuntimeSettings(ctx context.Context, runtime db.AgentRuntime, model, thinkingLevel, serviceTier string, customArgs []string) error {
+	if err := agent.ValidateCustomArgs(runtime.Provider, customArgs); err != nil {
+		return err
+	}
+	if agentsecret.HasMaskedValue(customArgs) {
+		return errors.New(maskedCustomArgsError)
+	}
+	// thinking_level validation: fixed-enum providers reject unknown literals;
+	// dynamic-catalog providers (Codex/OpenCode) reject malformed tokens here.
+	// Pi has a fixed token universe and a daemon-discovered per-model subset.
+	// Per-model gaps are enforced by the daemon at execution time (MUL-2339):
+	// combination-invalid values are logged and omitted from the invocation.
+	if !agent.IsKnownThinkingValue(runtime.Provider, thinkingLevel) {
+		return errors.New(thinkingLevelRejection(runtime.Provider, thinkingLevel))
+	}
+	// For ACP-catalog providers the provider name is not the capability answer
+	// — this runtime's own discovered catalog is. Keeps a Hermes Agent user's
+	// clear 400 instead of accepting a level the daemon would later drop.
+	if thinkingLevel != "" {
+		switch h.acpThinkingDecision(ctx, runtime.Provider, runtime.ID, model, thinkingLevel) {
+		case acpEffortAbsent:
+			return errors.New(thinkingCapabilityRejection(runtime.Provider))
+		case acpEffortUnknown:
+			return errors.New(thinkingCapabilityUnknownRejection(runtime.Provider))
+		}
+	}
+	// An effort with no pinned model is not storable for runtimes that resolve
+	// their own default model out of sight — it would save cleanly, show as set,
+	// and then run at a different level. Reject it here instead of letting the
+	// daemon drop it silently at launch (MUL-7412).
+	if agent.ThinkingLevelRejectedWithoutModel(runtime.Provider) &&
+		thinkingLevel != "" && strings.TrimSpace(model) == "" {
+		return errors.New(thinkingNeedsExplicitModelRejection(runtime.Provider))
+	}
+	if !agent.IsKnownServiceTier(runtime.Provider, serviceTier) {
+		return fmt.Errorf("service_tier %q is not a recognised value for runtime %q", serviceTier, runtime.Provider)
+	}
+	return nil
+}
+
 func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
 
@@ -1722,14 +1766,6 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := agent.ValidateCustomArgs(runtime.Provider, req.CustomArgs); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if agentsecret.HasMaskedValue(req.CustomArgs) {
-		writeError(w, http.StatusBadRequest, maskedCustomArgsError)
-		return
-	}
 	if runtime.Provider == "qoder_cloud" {
 		raw, _ := json.Marshal(req.RuntimeConfig)
 		if err := validateQoderAgentConfig(raw); err != nil {
@@ -1742,39 +1778,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// thinking_level validation: fixed-enum providers reject unknown literals;
-	// dynamic-catalog providers (Codex/OpenCode) reject malformed tokens here.
-	// Pi has a fixed token universe and a daemon-discovered per-model subset.
-	// Per-model gaps are enforced by the daemon at execution time (MUL-2339):
-	// combination-invalid values are logged and omitted from the invocation.
-	if !agent.IsKnownThinkingValue(runtime.Provider, req.ThinkingLevel) {
-		writeError(w, http.StatusBadRequest, thinkingLevelRejection(runtime.Provider, req.ThinkingLevel))
-		return
-	}
-	// For ACP-catalog providers the provider name is not the capability answer
-	// — this runtime's own discovered catalog is. Keeps a Hermes Agent user's
-	// clear 400 instead of accepting a level the daemon would later drop.
-	if req.ThinkingLevel != "" {
-		switch h.acpThinkingDecision(r.Context(), runtime.Provider, runtime.ID, req.Model, req.ThinkingLevel) {
-		case acpEffortAbsent:
-			writeError(w, http.StatusBadRequest, thinkingCapabilityRejection(runtime.Provider))
-			return
-		case acpEffortUnknown:
-			writeError(w, http.StatusBadRequest, thinkingCapabilityUnknownRejection(runtime.Provider))
-			return
-		}
-	}
-	// An effort with no pinned model is not storable for runtimes that resolve
-	// their own default model out of sight — it would save cleanly, show as set,
-	// and then run at a different level. Reject it here instead of letting the
-	// daemon drop it silently at launch (MUL-7412).
-	if agent.ThinkingLevelRejectedWithoutModel(runtime.Provider) &&
-		req.ThinkingLevel != "" && strings.TrimSpace(req.Model) == "" {
-		writeError(w, http.StatusBadRequest, thinkingNeedsExplicitModelRejection(runtime.Provider))
-		return
-	}
-	if !agent.IsKnownServiceTier(runtime.Provider, req.ServiceTier) {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("service_tier %q is not a recognised value for runtime %q", req.ServiceTier, runtime.Provider))
+	if err := h.validateRuntimeSettings(r.Context(), runtime, req.Model, req.ThinkingLevel, req.ServiceTier, req.CustomArgs); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -2240,6 +2245,11 @@ func (h *Handler) canManageAgent(w http.ResponseWriter, r *http.Request, agent d
 	}
 	return true
 }
+
+var (
+	errAgentRuntimePrivate       = errors.New("this runtime is private; ask its owner to grant you access before moving agents onto it")
+	errAgentOwnerNoRuntimeAccess = errors.New("the agent owner does not have access to this runtime")
+)
 
 func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
@@ -2770,52 +2780,43 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		defer bindingTx.Rollback(r.Context())
 		updateQueries = h.Queries.WithTx(bindingTx)
-		if _, err := updateQueries.LockWorkspaceForChatSessionCreate(r.Context(), existing.WorkspaceID); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				writeError(w, http.StatusNotFound, "workspace not found")
-			} else {
-				writeError(w, http.StatusInternalServerError, "failed to lock workspace")
+		change, err := service.PrepareRuntimeSwitch(r.Context(), updateQueries, existing.WorkspaceID, existing.ID, params.RuntimeID, func(runtime db.AgentRuntime) error {
+			if !h.canUseRuntimeForAgent(r, member, runtime) {
+				return errAgentRuntimePrivate
 			}
-			return
-		}
-		runtime, err := updateQueries.LockAgentRuntimeForAccessChange(r.Context(), params.RuntimeID)
-		if err != nil || runtime.WorkspaceID != existing.WorkspaceID {
-			writeError(w, http.StatusBadRequest, "invalid runtime_id")
-			return
-		}
-		if !h.canUseRuntimeForAgent(r, member, runtime) {
-			writeError(w, http.StatusForbidden, "this runtime is private; ask its owner to grant you access before moving agents onto it")
-			return
-		}
-		if runtime.Visibility == "private" && !service.RuntimeAllowsUser(runtime, existing.OwnerID) {
-			writeError(w, http.StatusForbidden, "the agent owner does not have access to this runtime")
-			return
-		}
-		params.RuntimeMode = pgtype.Text{String: runtime.RuntimeMode, Valid: true}
-
-		// Runtime row, then agent row: the order teardown and revocation use.
-		// FOR UPDATE waits out an enqueue holding the agent FOR KEY SHARE, so its
-		// row is committed with the old runtime before the re-stamp below sees it.
-		locked, err := updateQueries.GetAgentForUpdate(r.Context(), existing.ID)
+			if runtime.Visibility == "private" && !service.RuntimeAllowsUser(runtime, existing.OwnerID) {
+				return errAgentOwnerNoRuntimeAccess
+			}
+			return nil
+		})
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to lock agent")
+			switch {
+			case errors.Is(err, service.ErrSwitchWorkspaceGone):
+				writeError(w, http.StatusNotFound, err.Error())
+			case errors.Is(err, service.ErrSwitchRuntimeInvalid):
+				writeError(w, http.StatusBadRequest, "invalid runtime_id")
+			case errors.Is(err, errAgentRuntimePrivate), errors.Is(err, errAgentOwnerNoRuntimeAccess):
+				writeError(w, http.StatusForbidden, err.Error())
+			case errors.Is(err, service.ErrSwitchFenced):
+				writeError(w, http.StatusConflict, err.Error())
+			default:
+				slog.Warn("update agent: switch runtime failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+				writeError(w, http.StatusInternalServerError, "failed to switch the agent's runtime")
+			}
 			return
 		}
-		if locked.RuntimeID != runtime.ID {
-			reassignment, err := updateQueries.ReassignPendingAgentTasksToRuntime(r.Context(), db.ReassignPendingAgentTasksToRuntimeParams{
-				AgentID:      existing.ID,
-				NewRuntimeID: runtime.ID,
-			})
+		params.RuntimeMode = pgtype.Text{String: change.Runtime.RuntimeMode, Valid: true}
+		if change.Moved {
+			pendingMovedTo = change.Runtime.ID
+			err := updateQueries.SaveAgentSettingsToFallbackEntry(r.Context(), existing.ID)
+			if err == nil {
+				err = updateQueries.RecordManualRuntimeMove(r.Context(), db.RecordManualRuntimeMoveParams{AgentID: existing.ID, ToRuntimeID: change.Runtime.ID})
+			}
 			if err != nil {
-				slog.Warn("update agent: reassign pending tasks failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
-				writeError(w, http.StatusInternalServerError, "failed to move queued tasks to the new runtime")
+				slog.Warn("update agent: record runtime change failed", append(logger.RequestAttrs(r), "error", err, "agent_id", id)...)
+				writeError(w, http.StatusInternalServerError, "failed to switch the agent's runtime")
 				return
 			}
-			if !reassignment.FenceOk {
-				writeError(w, http.StatusConflict, "the agent or runtime was removed while switching runtimes")
-				return
-			}
-			pendingMovedTo = runtime.ID
 		}
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)
@@ -3360,8 +3361,8 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	// it reads the replica when one is configured; the access checks above and
 	// the redaction below still read primary. A lagging replica can show a run's
 	// previous state until the next task event refetches it.
-	tasks, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
-		func(ctx context.Context, q *db.Queries) ([]db.AgentTaskQueue, error) {
+	rows, err := dbreader.Read(r.Context(), h.ReadSelector, dbreader.BusinessAgentTasks, dbreader.EventualConsistency,
+		func(ctx context.Context, q *db.Queries) ([]db.ListAgentTasksRow, error) {
 			return q.ListAgentTasks(ctx, db.ListAgentTasksParams{
 				AgentID: agent.ID, BeforeCreatedAt: beforeCreatedAt, BeforeID: beforeID,
 				PageLimit: int32(limit + 1),
@@ -3376,10 +3377,19 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nextCursor := ""
-	if len(tasks) > limit {
-		tasks = tasks[:limit]
-		last := tasks[len(tasks)-1]
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
 		nextCursor = transcriptCursor(last.CreatedAt.Time, last.ID)
+	}
+	// Run history does not return a run's final output: the query leaves result
+	// unread, so every row answers "result": null. One issue's runs, read
+	// through ListTasksByIssue, still carry it.
+	tasks := make([]db.AgentTaskQueue, len(rows))
+	for i, row := range rows {
+		// The conversion compiles only while the query names every column of
+		// the table, so a new column cannot silently go missing from history.
+		tasks[i] = db.AgentTaskQueue(row)
 	}
 	resp := make([]AgentTaskResponse, len(tasks))
 	var taskIDs []pgtype.UUID

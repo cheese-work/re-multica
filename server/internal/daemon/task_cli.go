@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -28,17 +30,39 @@ const (
 	ghGuardEnv         = "MULTICA_GH_GUARD"
 	ghGuardDirEnv      = agent.GHGuardDirEnv
 	ghGuardTitlesEnv   = "MULTICA_GH_GUARD_TITLES"
+	ghGuardReposEnv    = "MULTICA_GH_GUARD_REPOS"
 )
+
+// ghGuardRepos lists the task's workspace repo URLs and project github_repo
+// URLs, one per line, so the guard can refuse PRs into an upstream whose
+// <repo>-fork is among them.
+func ghGuardRepos(repos []RepoData, resources []ProjectResourceData) string {
+	var urls []string
+	for _, r := range repos {
+		urls = append(urls, r.URL)
+	}
+	for _, r := range resources {
+		var ref struct {
+			URL string `json:"url"`
+		}
+		if r.ResourceType == "github_repo" && json.Unmarshal(r.ResourceRef, &ref) == nil {
+			urls = append(urls, ref.URL)
+		}
+	}
+	urls = slices.DeleteFunc(urls, func(u string) bool { return strings.TrimSpace(u) == "" })
+	return strings.Join(urls, "\n")
+}
 
 // configureGHGuard puts a `gh` shim running `multica gh-guard` first on the
 // task PATH unless MULTICA_GH_GUARD=off. dir may be shared by every task of
 // the daemon: a constant PATH keeps warm-pooled sessions reusable, and the
-// shim is published atomically so concurrent tasks never run a partial file. Before gh contacts GitHub, the guard
-// refuses `gh pr create` on a branch that adds an agent PR rule to the
+// shim is published atomically so concurrent tasks never run a partial file.
+// Before gh contacts GitHub, the guard refuses a PR into an upstream whose
+// <repo>-fork is one of repos (newline separated), `gh pr create` on a branch that adds an agent PR rule to the
 // repository's workflows and, unless MULTICA_PR_TITLE_STRATEGY=off, a PR
 // title without exactly one [squash] or [merge]. Agent rules live in Multica,
 // not in every target repository.
-func configureGHGuard(env map[string]string, dir string) error {
+func configureGHGuard(env map[string]string, dir, repos string) error {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv(ghGuardEnv)), "off") {
 		return nil
 	}
@@ -49,13 +73,7 @@ func configureGHGuard(env map[string]string, dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create gh guard: %w", err)
 	}
-	// A POSIX script for shells, Git Bash included; gh.cmd for Windows shells.
-	shims := map[string]string{
-		"gh": "#!/bin/sh\nexec '" + strings.ReplaceAll(cli, "'", `'\''`) + "' gh-guard -- \"$@\"\n",
-	}
-	if runtime.GOOS == "windows" {
-		shims["gh.cmd"] = "@\"" + strings.ReplaceAll(cli, "%", "%%") + "\" gh-guard -- %*\r\n"
-	}
+	shims := guardShims(cli, runtime.GOOS)
 	for name, body := range shims {
 		if err := writeGHGuardShim(filepath.Join(dir, name), body); err != nil {
 			return err
@@ -65,8 +83,25 @@ func configureGHGuard(env map[string]string, dir string) error {
 		env[ghGuardTitlesEnv] = "required"
 	}
 	env[ghGuardDirEnv] = dir
+	if repos != "" {
+		env[ghGuardReposEnv] = repos
+	}
 	env["PATH"] = dir + string(os.PathListSeparator) + env["PATH"]
 	return nil
+}
+
+// guardShims returns POSIX shims (Git Bash included; RC-330 adds the wait
+// guard) and gh.cmd for Windows shells.
+func guardShims(cli, goos string) map[string]string {
+	posix := "#!/bin/sh\nexec '" + strings.ReplaceAll(cli, "'", `'\''`) + "' "
+	shims := map[string]string{"gh": posix + "gh-guard -- \"$@\"\n"}
+	for _, name := range []string{"sleep", "watch", "timeout"} {
+		shims[name] = posix + "wait-guard -- " + name + " \"$@\"\n"
+	}
+	if goos == "windows" {
+		shims["gh.cmd"] = "@\"" + strings.ReplaceAll(cli, "%", "%%") + "\" gh-guard -- %*\r\n"
+	}
+	return shims
 }
 
 // writeGHGuardShim publishes one shim through a rename, and leaves an

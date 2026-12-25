@@ -314,6 +314,16 @@ func hermesProfileDir(root, name string) (home string, mustExist bool, err error
 	return filepath.Join(root, "profiles", canon), true, nil
 }
 
+// HermesProfileName returns the named profile a resolved source home belongs to,
+// or "" for the default profile and for homes `-p <name>` cannot select.
+func HermesProfileName(sourceHome string) string {
+	name := filepath.Base(sourceHome)
+	if filepath.Base(filepath.Dir(sourceHome)) != "profiles" || !hermesProfileNameRe.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
 // prepareHermesHome builds the per-task HERMES_HOME compatibility overlay
 // described above. The daemon exports the returned Home as HERMES_HOME on the
 // hermes subprocess so the CLI discovers the bound skills natively.
@@ -722,6 +732,7 @@ func HermesTaskEnvPassthroughNames() []string {
 		"MULTICA_AGENT_ID",
 		"MULTICA_TASK_ID",
 		"MULTICA_TASK_SLOT",
+		"MULTICA_TOOL_OUTPUT_DIR",
 		"MULTICA_AUTOPILOT_RUN_ID",
 		"MULTICA_AUTOPILOT_ID",
 		"MULTICA_QUICK_CREATE_TASK_ID",

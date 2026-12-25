@@ -550,9 +550,11 @@ determines how `multica repo checkout` configures commits.
 For repositories covered by the workspace's GitHub App, the daemon sets
 `<agent name> (Multica)` as the author and the GitHub App bot as the committer.
 The checkout's credential helper obtains a short-lived repository token for
-pushes. Leave the checkout's identity settings in place. With **Co-authored-by**
-enabled, Multica credits the person who triggered the run when their Git
-identity is configured under **Settings → Profile**.
+pushes. Leave the checkout's identity settings in place. Multica credits the
+person who triggered the run using their Git identity from **Settings → Profile**.
+They can connect GitHub or enter a commit name and email manually. The workspace
+**Co-authored-by** switch controls the generic Multica credit in non-managed
+checkouts. Pausing GitHub features suspends both kinds of automatic credit.
 
 #### Runtime host Git identity
 
@@ -725,6 +727,20 @@ That logic lives in `scripts/ensure-postgres.sh`.
 
 ## Testing
 
+Before you push, run the checks that need no database for the files you changed since `origin/main`:
+
+```bash
+make prepush
+```
+
+It takes about a minute once caches are warm. It covers `go vet`, `gofmt`, generated SQL, migration numbers, the tests that scan the source tree, unit tests of changed Go packages, and script, UI and type checks for changed frontend files. It does not run tests that need a database, frontend unit tests, or the race detector, and it names the changed Go packages it did not test.
+
+To run it on every `git push` from this clone and its worktrees (skip once with `git push --no-verify`; this replaces any existing `pre-push` hook):
+
+```bash
+hook=$(git rev-parse --git-path hooks/pre-push) && printf '#!/bin/sh\n[ ! -f scripts/prepush.mjs ] || exec make prepush\n' > "$hook" && chmod +x "$hook"
+```
+
 Run all local checks:
 
 ```bash
@@ -749,6 +765,29 @@ Notes:
 - Go tests create their own fixture data
 - E2E tests create their own workspace and issue fixtures
 - the check flow starts backend/frontend only if they are not already running
+
+## Upstream Sync
+
+This fork regularly merges upstream releases. Conflicts are easy to see. The
+risk is a clean merge in which new upstream code skips a rule the fork added.
+
+1. Branch from `main` and make a true merge of the upstream tag with
+   `git merge --no-ff`. Do not squash or rebase it: the next sync starts from
+   this merge commit.
+2. Push right after the merge commit, so CI runs while you review.
+3. Run the check on the merge commit:
+
+   ```bash
+   git fetch origin main
+   node scripts/check-upstream-sync.mjs
+   ```
+
+4. Resolve every item. Adapt the code, or say in the pull request why the item
+   is fine. An item goes away when its upstream function or config changes.
+
+The same list appears in the summary of the "Upstream sync check" workflow on
+the pull request. It informs and does not block. An empty list does not prove
+that nothing broke.
 
 ## Local Codex Daemon
 

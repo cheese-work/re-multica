@@ -399,7 +399,7 @@ func (b *copilotBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 	// Without it the run still works; it just reports no usage, as before.
 	usageFile := ""
 	if copilotUsageFileSupported(b.cfg) {
-		if dir, err := os.MkdirTemp("", "multica-copilot-usage-"); err != nil {
+		if dir, err := os.MkdirTemp("", RunTempPattern("multica-copilot-usage-", "")); err != nil {
 			b.cfg.Logger.Warn("copilot usage file unavailable", "error", err)
 		} else {
 			usageFile = filepath.Join(dir, "usage.json")
@@ -502,8 +502,7 @@ func (b *copilotBackend) Execute(ctx context.Context, prompt string, opts ExecOp
 			slog.Warn("copilot stdout scanner error", "err", err)
 		}
 
-		exitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		exitErr := waitOwnedProcessTree(cmd)
 		if usageFile != "" {
 			// Written on exit, so it is complete once Wait returns. A process
 			// that was killed or crashed may leave none; that run stays unreported.

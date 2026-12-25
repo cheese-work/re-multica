@@ -12,9 +12,11 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -476,7 +478,8 @@ type Handler struct {
 	// MUL-4309, so it is internal-only now. Always non-nil (New builds it from
 	// Config); when unconfigured its Enabled() reports false and callers fall
 	// back silently.
-	LLM *llm.Client
+	LLM               *llm.Client
+	issueTitleRunning *atomic.Int32
 	// VCSSecretBox encrypts/decrypts per-workspace Git provider access tokens and
 	// webhook secrets at rest (Forgejo / Gitea / GitLab). Nil when
 	// MULTICA_VCS_SECRET_KEY is unset; connect returns 403 and webhook returns 404
@@ -484,6 +487,16 @@ type Handler struct {
 	// error rather than silently storing plaintext. Wired in
 	// cmd/server/router.go after New.
 	VCSSecretBox *secretbox.Box
+	// TwoFactorSecretBox seals the authenticator secrets of accounts with
+	// two-step verification. Nil when MULTICA_TWO_FACTOR_SECRET_KEY is not
+	// configured: nobody can then set two-step verification up, so no secret
+	// is ever stored in the clear.
+	TwoFactorSecretBox *secretbox.Box
+	// Passkeys is the WebAuthn relying party passkeys are registered for and
+	// checked against. Nil when the app is not served from an address
+	// passkeys work on (HTTPS and a domain name): nobody can then add or use
+	// one, and two-step verification falls back to its other methods.
+	Passkeys *webauthn.WebAuthn
 	// AgentSecrets seals agent custom_env / custom_args / mcp_config and
 	// workspace MCP server configs at rest. Nil when no key is configured,
 	// which keeps plaintext storage (see internal/agentsecret). Wired in
@@ -499,7 +512,10 @@ type Handler struct {
 	// so the feature degrades cleanly on deployments without a private key.
 	// Wired in cmd/server/router.go after New.
 	PRRefresh *ghsnapshot.Manager
-	cfg       Config
+	// DeployAncestry checks whether a deployed commit contains a merged pull
+	// request (RC-308). Nil without the GitHub App client.
+	DeployAncestry deploymentAncestry
+	cfg            Config
 }
 
 func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *events.Bus, emailService *service.EmailService, store storage.Storage, cfSigner *auth.CloudFrontSigner, analyticsClient analytics.Client, cfg Config, daemonHubs ...*daemonws.Hub) *Handler {
@@ -564,10 +580,12 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 	}
 	taskSvc.Analytics = analyticsClient
 	taskSvc.SourceContextStorage = store
-	// Chat follow-up suggestions run through the same internal LLM layer that
-	// backs auto-titling. A deployment with no MULTICA_LLM_* configuration gets
-	// a disabled client, which turns the feature off rather than failing.
+	// Chat follow-up suggestions and Project chat rolling summaries run through
+	// the same internal LLM layer that backs auto-titling. A deployment with no
+	// MULTICA_LLM_* configuration gets a disabled client, which turns LLM
+	// assistance off rather than failing.
 	taskSvc.QuickActions = llmClient
+	taskSvc.RollingSummary = llmClient
 	h := &Handler{
 		Queries:                      queries,
 		ReadSelector:                 dbreader.NewPrimaryOnly(queries),
@@ -607,9 +625,13 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 			ServiceToken: cfg.CloudServiceToken,
 			Timeout:      cfg.CloudTimeout,
 		}),
-		LLM: llmClient,
-		cfg: cfg,
+		LLM:               llmClient,
+		issueTitleRunning: &atomic.Int32{},
+		cfg:               cfg,
 	}
+	// Assigned after construction: the Handler that dispatches is itself built
+	// from this TaskService.
+	taskSvc.CommentTriggers = h
 	h.WebhookDeliveryWorker = NewWebhookDeliveryWorker(h)
 	// The default passthrough scheduler reports sweeper-race recoveries so the
 	// daemon:register refresh fires even without the production batched wiring.
@@ -627,6 +649,9 @@ func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *event
 		slog.Warn("github: PR snapshot pipeline disabled (invalid App private key)", "err", err)
 	}
 	h.PRRefresh = h.newPRRefresh(ghClient)
+	if ghClient.Enabled() {
+		h.DeployAncestry = ghClient
+	}
 	taskSvc.PRSnapshotsEnabled = h.PRRefresh.Enabled()
 
 	return h

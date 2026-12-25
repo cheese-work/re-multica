@@ -73,20 +73,27 @@ type ProjectResponse struct {
 	// human project owner (LeadType/LeadID). ChatSessionID binds the Project's
 	// canonical 1:1 Lead Agent chat. DescriptionRevision enables optimistic
 	// concurrency control and partial edits for Overview/Brief co-editing.
-	LeadAgentID            *string `json:"lead_agent_id"`
-	ChatSessionID          *string `json:"chat_session_id"`
-	ChatSessionOwnerID     *string `json:"chat_session_owner_id,omitempty"`
-	DescriptionRevision    int64   `json:"description_revision"`
-	CheckinEnabled         bool    `json:"checkin_enabled"`
-	CheckinIntervalSeconds int32   `json:"checkin_interval_seconds"`
-	CheckinPausedReason    *string `json:"checkin_paused_reason"`
-	CheckinLastCheckedAt   *string `json:"checkin_last_checked_at"`
-	CheckinLastOutcome     *string `json:"checkin_last_outcome"`
-	CheckinLastNote        *string `json:"checkin_last_note"`
-	CheckinNextAt          *string `json:"checkin_next_at"`
+	LeadAgentID            *string         `json:"lead_agent_id"`
+	ChatSessionID          *string         `json:"chat_session_id"`
+	ChatSessionOwnerID     *string         `json:"chat_session_owner_id,omitempty"`
+	DescriptionRevision    int64           `json:"description_revision"`
+	CheckinQuietHours      json.RawMessage `json:"checkin_quiet_hours"`
+	CheckinEnabled         bool            `json:"checkin_enabled"`
+	CheckinIntervalSeconds int32           `json:"checkin_interval_seconds"`
+	CheckinDailyTime       json.RawMessage `json:"checkin_daily_time"`
+	CheckinPausedReason    *string         `json:"checkin_paused_reason"`
+	CheckinLastCheckedAt   *string         `json:"checkin_last_checked_at"`
+	CheckinLastOutcome     *string         `json:"checkin_last_outcome"`
+	CheckinLastNote        *string         `json:"checkin_last_note"`
+	CheckinNextAt          *string         `json:"checkin_next_at"`
 }
 
 func projectToResponse(p db.Project) ProjectResponse {
+	// Only expose the schedule and last report for the restored private chat.
+	checkin := &p
+	if p.ChannelCheckinUserID.Valid {
+		checkin = &db.Project{}
+	}
 	return ProjectResponse{
 		ID:          uuidToString(p.ID),
 		WorkspaceID: uuidToString(p.WorkspaceID),
@@ -115,13 +122,15 @@ func projectToResponse(p db.Project) ProjectResponse {
 		LeadAgentID:            uuidToPtr(p.LeadAgentID),
 		ChatSessionID:          uuidToPtr(p.ChatSessionID),
 		DescriptionRevision:    p.DescriptionRevision,
-		CheckinEnabled:         p.CheckinEnabled,
-		CheckinIntervalSeconds: projectCheckinIntervalOrDefault(p.CheckinIntervalSeconds),
-		CheckinPausedReason:    textToPtr(p.CheckinPausedReason),
-		CheckinLastCheckedAt:   timestampToPtr(p.CheckinLastCheckedAt),
-		CheckinLastOutcome:     textToPtr(p.CheckinLastOutcome),
-		CheckinLastNote:        textToPtr(p.CheckinLastNote),
-		CheckinNextAt:          timestampToPtr(p.CheckinNextAt),
+		CheckinQuietHours:      checkin.CheckinQuietHours,
+		CheckinEnabled:         checkin.CheckinEnabled,
+		CheckinIntervalSeconds: projectCheckinIntervalOrDefault(checkin.CheckinIntervalSeconds),
+		CheckinDailyTime:       checkin.CheckinDailyTime,
+		CheckinPausedReason:    textToPtr(checkin.CheckinPausedReason),
+		CheckinLastCheckedAt:   timestampToPtr(checkin.CheckinLastCheckedAt),
+		CheckinLastOutcome:     textToPtr(checkin.CheckinLastOutcome),
+		CheckinLastNote:        textToPtr(checkin.CheckinLastNote),
+		CheckinNextAt:          timestampToPtr(checkin.CheckinNextAt),
 	}
 }
 
@@ -294,8 +303,9 @@ type CreateProjectRequest struct {
 	// only by interactive UI flows; CLI/API bulk calls leave this false.
 	TriggerLeadKickoff bool `json:"trigger_lead_kickoff,omitempty"`
 	// Proactive periodic check-in settings (MUL-11612).
-	CheckinEnabled         *bool  `json:"checkin_enabled,omitempty"`
-	CheckinIntervalSeconds *int32 `json:"checkin_interval_seconds,omitempty"`
+	CheckinQuietHours      *service.CheckinQuietHours `json:"checkin_quiet_hours,omitempty"`
+	CheckinEnabled         *bool                      `json:"checkin_enabled,omitempty"`
+	CheckinIntervalSeconds *int32                     `json:"checkin_interval_seconds,omitempty"`
 }
 
 // CreateProjectResourceRequestPayload mirrors CreateProjectResourceRequest but
@@ -334,8 +344,14 @@ type UpdateProjectRequest struct {
 	// time from interactive UI. Ignored on hot-swaps where a session already exists.
 	TriggerLeadKickoff bool `json:"trigger_lead_kickoff,omitempty"`
 	// Proactive periodic check-in settings (MUL-11612).
-	CheckinEnabled         *bool  `json:"checkin_enabled,omitempty"`
-	CheckinIntervalSeconds *int32 `json:"checkin_interval_seconds,omitempty"`
+	CheckinQuietHours      *service.CheckinQuietHours `json:"checkin_quiet_hours,omitempty"`
+	CheckinEnabled         *bool                      `json:"checkin_enabled,omitempty"`
+	CheckinIntervalSeconds *int32                     `json:"checkin_interval_seconds,omitempty"`
+	// CheckinDailyTime is when a Daily check-in runs (MUL-12035).
+	CheckinDailyTime *service.CheckinDailyTime `json:"checkin_daily_time,omitempty"`
+	// CheckinInstructions replaces the default check-in instructions; null or
+	// blank restores them. Read it back from GET /checkin (owner only).
+	CheckinInstructions *string `json:"checkin_instructions,omitempty"`
 }
 
 func (h *Handler) ListProjects(w http.ResponseWriter, r *http.Request) {
@@ -423,8 +439,17 @@ func (h *Handler) GetProject(w http.ResponseWriter, r *http.Request) {
 	project, err := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
 		ID: idUUID, WorkspaceID: wsUUID,
 	})
-	if err != nil {
+	if isNotFound(err) {
 		writeError(w, http.StatusNotFound, "project not found")
+		return
+	}
+	if err != nil {
+		// Clients drop what they hold of a project on a 404, so a failed read
+		// must not look like one.
+		if !writeQueryCancellation(w, r, err) {
+			slog.Warn("load project failed", append(logger.RequestAttrs(r), "project_id", id, "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to load project")
+		}
 		return
 	}
 	if !h.requireProjectVisible(w, r, workspaceID, project.ID, http.StatusNotFound, "project not found") {
@@ -664,9 +689,14 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 
 	hasWorkbenchCreateFields := (req.LeadAgentID != nil && strings.TrimSpace(*req.LeadAgentID) != "") ||
 		req.TriggerLeadKickoff ||
+		req.CheckinQuietHours != nil ||
 		req.CheckinEnabled != nil ||
 		req.CheckinIntervalSeconds != nil
 	if hasWorkbenchCreateFields && !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
+	if req.CheckinQuietHours != nil && !req.CheckinQuietHours.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid check-in quiet hours")
 		return
 	}
 	if req.CheckinIntervalSeconds != nil && !service.IsValidProjectCheckinInterval(*req.CheckinIntervalSeconds) {
@@ -688,7 +718,7 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Without resources, privacy, or workbench fields, keep the simple non-tx path.
-	if len(req.Resources) == 0 && !private && leadAgent == nil && req.CheckinEnabled == nil && req.CheckinIntervalSeconds == nil {
+	if len(req.Resources) == 0 && !private && leadAgent == nil && req.CheckinQuietHours == nil && req.CheckinEnabled == nil && req.CheckinIntervalSeconds == nil {
 		project, err := h.Queries.CreateProject(r.Context(), createParams)
 		if err != nil {
 			h.writeProjectWriteError(w, r, err, "create")
@@ -755,32 +785,12 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		project = bindingRes.Project
 	}
-	if req.CheckinEnabled != nil || req.CheckinIntervalSeconds != nil {
-		nextEnabled := false
-		if req.CheckinEnabled != nil {
-			nextEnabled = *req.CheckinEnabled
+	if req.CheckinQuietHours != nil || req.CheckinEnabled != nil || req.CheckinIntervalSeconds != nil {
+		var wsQuiet *service.CheckinQuietHours
+		if ws, wsErr := qtx.GetWorkspace(r.Context(), project.WorkspaceID); wsErr == nil {
+			wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
 		}
-		nextInterval := projectCheckinIntervalOrDefault(project.CheckinIntervalSeconds)
-		if req.CheckinIntervalSeconds != nil {
-			nextInterval = *req.CheckinIntervalSeconds
-		}
-		now := time.Now().UTC()
-		var nextAt pgtype.Timestamptz
-		if nextEnabled {
-			nextAt = pgtype.Timestamptz{
-				Time:  now.Add(time.Duration(nextInterval) * time.Second),
-				Valid: true,
-			}
-		}
-		project, err = qtx.UpdateProjectCheckinConfig(r.Context(), db.UpdateProjectCheckinConfigParams{
-			ID:                     project.ID,
-			WorkspaceID:            project.WorkspaceID,
-			CheckinEnabled:         nextEnabled,
-			CheckinIntervalSeconds: nextInterval,
-			CheckinPausedReason:    pgtype.Text{},
-			CheckinNextAt:          nextAt,
-			CheckinLastActivityAt:  pgtype.Timestamptz{Time: now, Valid: true},
-		})
+		project, err = qtx.UpdateProjectCheckinConfig(r.Context(), checkinConfig(project, req.CheckinEnabled, req.CheckinIntervalSeconds, nil, req.CheckinQuietHours, false, wsQuiet))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to configure project check-in")
 			return
@@ -814,6 +824,10 @@ func (h *Handler) CreateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resourceRows = append(resourceRows, row)
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, bindingRes.CancelledTasks...); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to settle project chat autopilot runs")
+		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to commit project create")
@@ -1010,7 +1024,38 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	_, leadAgentSet := rawFields["lead_agent_id"]
 	_, checkinEnabledSet := rawFields["checkin_enabled"]
 	_, checkinIntervalSet := rawFields["checkin_interval_seconds"]
-	if (leadAgentSet || checkinEnabledSet || checkinIntervalSet || req.TriggerLeadKickoff) && !h.requireProjectWorkbenchEnabled(w, r) {
+	_, quietSet := rawFields["checkin_quiet_hours"]
+	clearQuietHours := quietSet && req.CheckinQuietHours == nil
+	_, dailyTimeSet := rawFields["checkin_daily_time"]
+	_, instructionsSet := rawFields["checkin_instructions"]
+	scheduleSet := checkinEnabledSet || checkinIntervalSet || quietSet || dailyTimeSet
+	checkinSet := scheduleSet || instructionsSet
+	if checkinSet && !h.allowCheckinWrite(w, r) {
+		return
+	}
+	if quietSet && req.CheckinQuietHours != nil && !req.CheckinQuietHours.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid check-in quiet hours")
+		return
+	}
+	if dailyTimeSet && (req.CheckinDailyTime == nil || !req.CheckinDailyTime.Valid()) {
+		writeError(w, http.StatusBadRequest, "checkin_daily_time needs a time (HH:MM) and an IANA timezone")
+		return
+	}
+	var instructions pgtype.Text
+	if instructionsSet && req.CheckinInstructions != nil {
+		text, ok := service.NormalizeProjectCheckinInstructions(sanitizeNullBytes(*req.CheckinInstructions))
+		if !ok {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("checkin_instructions is limited to %d characters", service.ProjectCheckinInstructionsMax))
+			return
+		}
+		instructions = pgtype.Text{String: text, Valid: text != ""}
+	}
+	if (leadAgentSet || checkinSet || req.TriggerLeadKickoff) && !h.requireProjectWorkbenchEnabled(w, r) {
+		return
+	}
+	// Only the private owner may authorize handing existing history to a
+	// lead. A task's runtime owner alone does not establish that authority.
+	if prevProject.ChatSessionID.Valid && (leadAgentSet || checkinSet) && !h.requireChatOwnerAccess(w, r, userID, workspaceID) {
 		return
 	}
 	var newLeadAgent *db.Agent
@@ -1044,7 +1089,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	needsWorkbenchTx := leadAgentSet || checkinEnabledSet || checkinIntervalSet || (params.DescriptionSet && req.ExpectedDescriptionRevision != nil)
+	needsWorkbenchTx := leadAgentSet || checkinSet || (params.DescriptionSet && req.ExpectedDescriptionRevision != nil)
 	if !needsWorkbenchTx {
 		project, ok = h.writeProjectUpdate(w, r, params, access, userID)
 		if !ok {
@@ -1075,8 +1120,12 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 			writeProjectDescriptionConflict(w, *req.ExpectedDescriptionRevision, locked.DescriptionRevision, locked.Description.String)
 			return
 		}
+		if checkinSet && locked.ChannelCheckinUserID.Valid {
+			writeErrorCode(w, http.StatusForbidden, "checkin_forbidden", service.ErrCheckinForbidden.Error())
+			return
+		}
 		creatorUUID, _ := h.parseUserUUIDOrZero(userID)
-		if locked.ChatSessionID.Valid && (leadAgentSet || checkinEnabledSet || checkinIntervalSet) {
+		if locked.ChatSessionID.Valid && (leadAgentSet || checkinSet) {
 			if existingSession, sessErr := qtx.GetChatSession(r.Context(), locked.ChatSessionID); sessErr == nil {
 				if existingSession.CreatorID.Valid && creatorUUID.Valid && existingSession.CreatorID != creatorUUID {
 					writeError(w, http.StatusForbidden, "only the owner of this project's Lead chat can manage its Lead Agent and check-in settings")
@@ -1162,7 +1211,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 									for _, t := range cancelled {
 										_ = qtx.DeleteHiddenSystemChatInputsForTask(r.Context(), t.ID)
 									}
-									settlement, settleErr := service.SettleTerminalTaskStateWithSupplements(r.Context(), qtx, cancelled...)
+									settlement, settleErr := service.SettleTerminalTaskStateWithSupplementsDeferredAutopilot(r.Context(), qtx, cancelled...)
 									if settleErr != nil {
 										writeError(w, http.StatusInternalServerError, "failed to settle cancelled tasks")
 										return
@@ -1195,7 +1244,7 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusInternalServerError, "failed to clear lead agent")
 					return
 				}
-				if updated.CheckinEnabled || updated.CheckinNextAt.Valid {
+				if !updated.ChannelCheckinUserID.Valid && (updated.CheckinEnabled || updated.CheckinNextAt.Valid) {
 					updated, err = qtx.UpdateProjectCheckinConfig(r.Context(), db.UpdateProjectCheckinConfigParams{
 						ID:                     updated.ID,
 						WorkspaceID:            updated.WorkspaceID,
@@ -1211,40 +1260,42 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if checkinEnabledSet || checkinIntervalSet {
-			nextEnabled := updated.CheckinEnabled
-			if checkinEnabledSet && req.CheckinEnabled != nil {
-				nextEnabled = *req.CheckinEnabled
+		if instructionsSet {
+			// Only the chat owner can see the text, so there must be one.
+			if !updated.ChatSessionID.Valid {
+				writeError(w, http.StatusBadRequest, "assign a Lead Agent before setting check-in instructions")
+				return
 			}
-			nextInterval := projectCheckinIntervalOrDefault(updated.CheckinIntervalSeconds)
-			if checkinIntervalSet && req.CheckinIntervalSeconds != nil {
-				nextInterval = *req.CheckinIntervalSeconds
-			}
-			now := time.Now().UTC()
-			var nextAt pgtype.Timestamptz
-			if nextEnabled {
-				if !updated.LeadAgentID.Valid || !updated.ChatSessionID.Valid {
-					writeError(w, http.StatusBadRequest, "assign a Lead Agent before enabling proactive check-in")
-					return
-				}
-				nextAt = pgtype.Timestamptz{
-					Time:  now.Add(time.Duration(nextInterval) * time.Second),
-					Valid: true,
-				}
-			}
-			updated, err = qtx.UpdateProjectCheckinConfig(r.Context(), db.UpdateProjectCheckinConfigParams{
-				ID:                     updated.ID,
-				WorkspaceID:            updated.WorkspaceID,
-				CheckinEnabled:         nextEnabled,
-				CheckinIntervalSeconds: nextInterval,
-				CheckinPausedReason:    pgtype.Text{},
-				CheckinNextAt:          nextAt,
-				CheckinLastActivityAt:  pgtype.Timestamptz{Time: now, Valid: true},
+			updated, err = qtx.UpdateProjectCheckinInstructions(r.Context(), db.UpdateProjectCheckinInstructionsParams{
+				ID: updated.ID, WorkspaceID: updated.WorkspaceID, CheckinInstructions: instructions,
 			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "failed to update project check-in instructions")
+				return
+			}
+		}
+		if scheduleSet {
+			var wsQuiet *service.CheckinQuietHours
+			if ws, wsErr := qtx.GetWorkspace(r.Context(), updated.WorkspaceID); wsErr == nil {
+				wsQuiet = service.ParseWorkspaceAutomationSettings(ws.Settings).QuietHours
+			}
+			config := checkinConfig(updated, req.CheckinEnabled, req.CheckinIntervalSeconds, req.CheckinDailyTime, req.CheckinQuietHours, clearQuietHours, wsQuiet)
+			if config.CheckinEnabled && (!updated.LeadAgentID.Valid || !updated.ChatSessionID.Valid) {
+				writeError(w, http.StatusBadRequest, "assign a Lead Agent before enabling proactive check-in")
+				return
+			}
+			updated, err = qtx.UpdateProjectCheckinConfig(r.Context(), config)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, "failed to update project check-in settings")
 				return
 			}
+		}
+		allCancelled := make([]db.AgentTaskQueue, 0, len(bindingRes.CancelledTasks)+len(clearedCancelledTasks))
+		allCancelled = append(allCancelled, bindingRes.CancelledTasks...)
+		allCancelled = append(allCancelled, clearedCancelledTasks...)
+		if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, allCancelled...); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to settle cancelled autopilot runs")
+			return
 		}
 		if err := tx.Commit(r.Context()); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to commit project update")
@@ -1256,6 +1307,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(access.addIDs) > 0 {
 			h.publishProjectMembersChanged(updated, parseUUIDOrInvalid(userID))
+		}
+		if access.visibility == projectaccess.VisibilityPrivate {
+			h.publishProjectHiddenFromWorkspace(r, updated, userID)
 		}
 		project = updated
 	}
@@ -1361,7 +1415,7 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 				}
-				if err := service.SettleTerminalTaskState(r.Context(), qtx, cancelled...); err != nil {
+				if err := service.SettleTerminalTaskStateDeferredAutopilot(r.Context(), qtx, cancelled...); err != nil {
 					writeError(w, http.StatusInternalServerError, "failed to settle project chat tasks")
 					return
 				}
@@ -1449,6 +1503,10 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: project.WorkspaceID,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project")
+		return
+	}
+	if err := service.SettleAutopilotRunsForTerminalTasks(r.Context(), qtx, cancelledMainTasks...); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to settle project chat autopilot runs")
 		return
 	}
 	if err := tx.Commit(r.Context()); err != nil {
@@ -1781,4 +1839,49 @@ func (h *Handler) SearchProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"projects": resp,
 	})
+}
+
+// checkinConfig also schedules idle resumes. Omitted preferences survive older clients.
+func checkinConfig(p db.Project, enabled *bool, interval *int32, daily *service.CheckinDailyTime, hours *service.CheckinQuietHours, clearQuietHours bool, wsQuiet *service.CheckinQuietHours) db.UpdateProjectCheckinConfigParams {
+	now := time.Now().UTC()
+	cfg := db.UpdateProjectCheckinConfigParams{
+		ID:                     p.ID,
+		WorkspaceID:            p.WorkspaceID,
+		CheckinEnabled:         p.CheckinEnabled,
+		CheckinIntervalSeconds: projectCheckinIntervalOrDefault(p.CheckinIntervalSeconds),
+		CheckinDailyTime:       daily.JSON(),
+		CheckinQuietHours:      hours.JSON(),
+		CheckinQuietHoursClear: clearQuietHours,
+		CheckinLastActivityAt:  pgtype.Timestamptz{Time: now, Valid: true},
+	}
+	if enabled != nil {
+		cfg.CheckinEnabled = *enabled
+	}
+	if interval != nil {
+		cfg.CheckinIntervalSeconds = *interval
+	}
+	if !cfg.CheckinEnabled {
+		if enabled == nil {
+			cfg.CheckinPausedReason = p.CheckinPausedReason
+		}
+		return cfg
+	}
+	dailyTime := cfg.CheckinDailyTime
+	if daily == nil {
+		dailyTime = p.CheckinDailyTime
+	}
+	candidate := service.NextProjectCheckin(cfg.CheckinIntervalSeconds, dailyTime, now, now)
+	window, _ := service.ResolveEffectiveQuietHours(p.CheckinQuietHours, wsQuiet)
+	if clearQuietHours {
+		window, _ = service.ResolveEffectiveQuietHours(nil, wsQuiet)
+	} else if hours != nil {
+		// Turning quiet hours on must not delay an already legitimate slot.
+		sameCadence := p.CheckinEnabled && daily == nil && cfg.CheckinIntervalSeconds == p.CheckinIntervalSeconds
+		if hours.Enabled && !window.Enabled && sameCadence && p.CheckinNextAt.Valid && p.CheckinNextAt.Time.After(now) {
+			candidate = p.CheckinNextAt.Time
+		}
+		window = *hours
+	}
+	cfg.CheckinNextAt = pgtype.Timestamptz{Time: window.Next(candidate), Valid: true}
+	return cfg
 }

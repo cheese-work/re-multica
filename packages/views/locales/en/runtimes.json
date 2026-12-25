@@ -138,6 +138,33 @@
       "local_daemon": "Local daemon"
     },
     "rename": "Rename machine",
+    "pause": {
+      "badge": "Paused",
+      "title": "New runs",
+      "state_active": "This machine takes new runs.",
+      "state_paused": "Paused. New runs wait until someone resumes this machine.",
+      "state_partial": "{{paused}} of {{total}} runtimes are paused. Their new runs wait.",
+      "pause": "Pause",
+      "resume": "Resume",
+      "confirm_title": "Pause {{name}}?",
+      "confirm_effect": "Runs in progress keep going until they finish. New runs wait in the queue until you resume. Nothing is cancelled.",
+      "reason_label": "Reason (optional, shown to everyone)",
+      "no_permission": "Only the machine's owner or a workspace admin can pause or resume it.",
+      "failed": "Could not change the pause. Try again.",
+      "help_label": "What pausing does",
+      "help_what": "Pausing stops this machine from taking new runs. The daemon stays connected.",
+      "help_when": "Use it before an update or a restart, or when you need the machine for yourself.",
+      "help_running": "Runs in progress finish as usual. Waiting runs stay in the queue and start after you resume."
+    },
+    "shutdown": {
+      "running_one": "{{count}} run is going on this machine.",
+      "running_other": "{{count}} runs are going on this machine.",
+      "wait": "Do not shut it down yet.",
+      "taking_work": "Do not shut it down yet. New runs can still start here.",
+      "elsewhere": "Do not shut it down yet. It also works for another workspace. Pause it there and let its runs finish.",
+      "safe": "Safe to shut down. Nothing is running on this machine.",
+      "unknown": "Could not check what is running. Do not shut it down yet."
+    },
     "rename_dialog": {
       "title": "Rename machine",
       "description": "Used for this machine and all its runtimes.",
@@ -188,6 +215,11 @@
     "concurrency_none": "No limit",
     "concurrency_hint": "Max runs at once across all agents on this runtime ({{min}}–{{max}}). Leave empty for no limit.",
     "toast_concurrency_failed": "Failed to update concurrency limit",
+    "daemon_limit_title": "Machine limit",
+    "daemon_slots_usage": "{{active}} / {{max}} tasks running on this machine",
+    "daemon_limit_hint": "Shared by every runtime on this machine ({{min}}–{{max}}).",
+    "daemon_limit_pending": "Waiting for the daemon to apply {{value}}.",
+    "daemon_cap_warning": "Runtime cap {{cap}} is higher than the machine limit {{max}}, so at most {{max}} run at once.",
     "visibility_label": {
       "private": "Private",
       "public": "Public",
@@ -276,7 +308,9 @@
     "running_chip_one": "· {{count}} running",
     "running_chip_other": "· {{count}} running",
     "queued_chip_one": "· {{count}} queued",
-    "queued_chip_other": "· {{count}} queued"
+    "queued_chip_other": "· {{count}} queued",
+    "registration_error_title": "Custom runtime failed to register",
+    "registration_error_hint": "Verify the command is installed and on the PATH used by this machine's daemon, then restart the daemon. If the command itself is wrong, a workspace admin can correct it in the custom runtime."
   },
   "detail_page": {
     "not_found_title": "Runtime not found",
@@ -359,6 +393,8 @@
     "col_health": "Health",
     "col_owner": "Owner",
     "col_agents": "Agents",
+    "col_slots": "Tasks",
+    "slots_cap": "cap {{cap}}",
     "col_cost": "Cost · 7d",
     "col_cli": "CLI",
     "cost_delta_flat": "flat",
@@ -706,7 +742,6 @@
     "reset_since": "Reset since last report",
     "verdict_ahead": "{{pct}}% ahead of pace · runs out in about {{duration}}",
     "verdict_on_pace": "On pace to last until reset",
-    "verdict_limited": "Resumes after the reset",
     "credits": "Credits",
     "credits_balance": "{{balance}} left",
     "credits_unlimited": "Unlimited",
@@ -719,16 +754,18 @@
     "remaining": "{{pct}}% left",
     "remaining_short": "{{pct}}% left",
     "reset_short": "Reset",
-    "bar_trigger": "Quota",
-    "bar_aria": "Runtime remaining quota",
-    "bar_provider_remaining": "{{provider}} {{pct}}% left",
-    "bar_provider_limited": "{{provider}} limit",
     "tab_my_online": "My online",
     "tab_others": "Others",
     "group_my_offline": "My offline runtimes",
     "group_shared": "Shared with workspace",
     "empty_my_online": "No online personal runtimes",
-    "manage_runtimes": "Manage runtimes"
+    "manage_runtimes": "Manage runtimes",
+    "rail_trigger": "Runtime quota",
+    "online_count": "{{count}} online",
+    "short_session_hours": "{{hours}}h",
+    "partial_limit": "Partial limit",
+    "synced_ago": "Synced {{ago}}",
+    "verdict_ahead_short": "Ahead of pace · runs out in ~{{duration}}"
   },
   "mirror": {
     "title": "Daemon mirror",

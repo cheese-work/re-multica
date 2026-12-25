@@ -25,7 +25,7 @@ COPY packages/eslint-config/package.json packages/eslint-config/
 RUN corepack enable && \
     PNPM_VERSION="$(node -p 'require("./package.json").packageManager')" && \
     corepack prepare "$PNPM_VERSION" --activate
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile --store-dir=/pnpm/store
 
 # --- Build ---
 FROM node:22.23.4-alpine AS builder
@@ -48,7 +48,7 @@ COPY apps/web/ apps/web/
 COPY packages/ packages/
 
 # Re-link after source overlay (fixes any symlinks overwritten by COPY)
-RUN pnpm install --frozen-lockfile --offline
+RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile --offline --store-dir=/pnpm/store
 
 ARG NEXT_PUBLIC_APP_VERSION=dev
 ENV NEXT_PUBLIC_APP_VERSION=$NEXT_PUBLIC_APP_VERSION
@@ -57,11 +57,15 @@ ENV NEXT_PUBLIC_APP_COMMIT=$NEXT_PUBLIC_APP_COMMIT
 ARG NEXT_PUBLIC_BUILD_DATE
 ENV NEXT_PUBLIC_BUILD_DATE=$NEXT_PUBLIC_BUILD_DATE
 ENV STANDALONE=true
+# Set to 1 only when CI already type-checked this commit.
+ARG NEXT_SKIP_TYPECHECK
+ENV NEXT_SKIP_TYPECHECK=$NEXT_SKIP_TYPECHECK
 
 # Build the web app (standalone output for minimal runtime)
 # Raise the V8 heap limit to 6 GB for `next build` only; scoped to this RUN so
 # it never reaches the runtime image.
-RUN NODE_OPTIONS=--max-old-space-size=6144 pnpm --filter @multica/web build
+RUN --mount=type=cache,target=/app/apps/web/.next/cache \
+    NODE_OPTIONS=--max-old-space-size=6144 pnpm --filter @multica/web build
 
 # --- Runtime ---
 FROM node:22.23.4-alpine AS runner

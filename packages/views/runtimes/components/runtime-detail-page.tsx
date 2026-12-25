@@ -16,7 +16,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeListOptions } from "@multica/core/runtimes/queries";
+import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -55,6 +55,7 @@ import {
 } from "./runtime-machines";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
 import { CliRestartSection, cliRestartRuntime } from "./cli-restart-section";
+import { MachinePauseSection } from "./machine-pause-section";
 import { RenameMachineDialog } from "./rename-machine-dialog";
 import { RuntimeProfilesDialog } from "./runtime-profiles-dialog";
 import { pendingRuntimesForProfiles } from "./pending-runtime";
@@ -138,7 +139,7 @@ export function RuntimeDetailPage({
   const navigation = useNavigation();
   const healthLabel = useHealthLabel();
   const currentUserId = useAuthStore((state) => state.user?.id);
-  const { data: runtimes = [], isLoading } = useQuery(runtimeListOptions(wsId));
+  const { data: runtimes = [], isLoading } = useQuery(runtimeListWithSlotsOptions(wsId));
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: tasks = [] } = useQuery(agentTaskSnapshotOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
@@ -310,6 +311,7 @@ export function RuntimeDetailPage({
     machine.subtitle,
     machine.cliVersion ? `CLI ${machine.cliVersion}` : null,
     healthLabel(machine.health),
+    machine.paused ? t(($) => $.machine.pause.badge) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -372,9 +374,18 @@ export function RuntimeDetailPage({
               action={daemonActions}
             >
               {hasCliInfo && (
-                <ObjectSectionCard className="px-3 py-2.5 text-caption">{cliInfo}</ObjectSectionCard>
+                <ObjectSectionCard className="p-3 text-caption">{cliInfo}</ObjectSectionCard>
               )}
             </ObjectSection>
+          )}
+
+          {machine.runtimes.length > 0 && (
+            <MachinePauseSection
+              wsId={wsId}
+              machineName={machine.title}
+              runtimes={machine.runtimes}
+              editableRuntimeId={renameTarget?.runtimeId ?? null}
+            />
           )}
 
           <ObjectSection

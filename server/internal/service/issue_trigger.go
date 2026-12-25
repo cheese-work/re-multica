@@ -166,7 +166,7 @@ func (s *IssueService) WillEnqueueRun(ctx context.Context, in IssueTriggerInput,
 	// The issue's blockers_done rule starts its assignee once every blocker
 	// has ended; say so instead of dropping the run silently (RC-308).
 	if blocked {
-		return declineRun(dispatch.ReasonBlockedByIssues)
+		return declineRun(dispatch.ReasonOpenBlockers)
 	}
 	if issue.TriageState.Valid {
 		return declineRun(dispatch.ReasonIssueInTriage)

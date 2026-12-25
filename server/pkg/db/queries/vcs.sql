@@ -191,20 +191,21 @@ WHERE pr.connection_id = $1 AND pr.head_sha = $2 AND pr.head_sha <> '';
 -- =====================
 
 -- name: LinkIssueToVCSPullRequest :execrows
--- Mirrors LinkIssueToPullRequest: automatic link, 1 only when new.
+-- Mirrors LinkIssueToPullRequest: automatic link, 1 only when new, under the
+-- same issue lock.
 INSERT INTO issue_vcs_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'system', NULL
 )
+SELECT $1, $2, 'system', NULL
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO NOTHING;
 
 -- name: LinkIssueToVCSPullRequestManually :execrows
 INSERT INTO issue_vcs_pull_request (
     issue_id, pull_request_id, linked_by_type, linked_by_id
-) VALUES (
-    $1, $2, 'member', sqlc.narg('linked_by_id')
 )
+SELECT $1, $2, 'member', sqlc.narg('linked_by_id')
+WHERE EXISTS (SELECT 1 FROM issue WHERE issue.id = $1 FOR KEY SHARE)
 ON CONFLICT (issue_id, pull_request_id) DO UPDATE SET
     linked_by_type = 'member',
     linked_by_id = EXCLUDED.linked_by_id

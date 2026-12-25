@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api";
+import type { AgentRuntime } from "../types";
 
 export const runtimeKeys = {
   all: (wsId: string) => ["runtimes", wsId] as const,
@@ -14,7 +15,23 @@ export const runtimeKeys = {
   rateLimits: (rid: string) => ["runtimes", "rate-limits", rid] as const,
   rateLimitsAll: (wsId: string) => [...runtimeKeys.all(wsId), "rate-limits"] as const,
   mirror: (wsId: string) => [...runtimeKeys.all(wsId), "mirror"] as const,
+  shutdownState: (wsId: string, rid: string) => [...runtimeKeys.all(wsId), "shutdown-state", rid] as const,
 };
+
+// Runs start and finish without an event for this answer, so it polls.
+export function machineShutdownStateOptions(wsId: string, runtimeId: string) {
+  return queryOptions({
+    queryKey: runtimeKeys.shutdownState(wsId, runtimeId),
+    queryFn: () => api.getMachineShutdownState(runtimeId),
+    refetchInterval: 10 * 1000,
+  });
+}
+
+// Daemon slots change with heartbeats, which emit no realtime event.
+export function daemonSlotsRefetchInterval(runtimes: AgentRuntime[] | undefined) {
+  if (!runtimes?.some((r) => r.daemon_slots)) return false;
+  return runtimes.some((r) => r.daemon_slots?.pending_max) ? 3_000 : 30_000;
+}
 
 // The server's pinned daemon build (RC-231). It changes only on redeploy.
 export function daemonMirrorOptions(wsId: string) {
@@ -84,5 +101,16 @@ export function runtimeListOptions(wsId: string, owner?: "me", wsSlug?: string) 
   return queryOptions({
     queryKey: owner === "me" ? runtimeKeys.listMine(wsId) : runtimeKeys.list(wsId),
     queryFn: () => api.listRuntimes({ workspace_id: wsId, owner }, wsSlug),
+  });
+}
+
+/**
+ * The runtime list for the pages that show daemon slots. Every page subscribes
+ * to the plain list for agent presence, so polling must stay out of it.
+ */
+export function runtimeListWithSlotsOptions(wsId: string) {
+  return queryOptions({
+    ...runtimeListOptions(wsId),
+    refetchInterval: (query) => daemonSlotsRefetchInterval(query.state.data),
   });
 }

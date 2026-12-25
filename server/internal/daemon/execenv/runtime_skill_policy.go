@@ -31,13 +31,6 @@ func cleanRuntimeSkillKey(key string) (string, bool) {
 
 func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv, workspaceSkills []SkillContextForEnv) (string, error) {
 	path := filepath.Join(envRoot, claudeRuntimeSkillSettingsFile)
-	if len(disabled) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return "", err
-		}
-		return "", nil
-	}
-
 	overrides := make(map[string]string)
 	deny := make([]string, 0, len(disabled)*2)
 	seenDeny := make(map[string]struct{}, len(disabled)*2)
@@ -71,17 +64,22 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		addDeny("Skill(" + invocationName + ")")
 		addDeny("Skill(" + invocationName + " *)")
 	}
-	if len(overrides) == 0 && len(deny) == 0 {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return "", err
-		}
-		return "", nil
+	// Every task run gets the CI wait guard (`multica ci-wait-hook`) and the
+	// tool output spool (`multica tool-spool-hook`). Both act only in task runs
+	// and allow what they cannot read. Read is not spooled: an edit has to
+	// match the file's real text.
+	hook := func(matcher, name string) []any {
+		return []any{map[string]any{
+			"matcher": matcher, "hooks": []any{map[string]any{"type": "command", "command": `"$MULTICA_CLI_PATH" ` + name}},
+		}}
 	}
-	payload := map[string]any{
-		"skillOverrides": overrides,
-		"permissions": map[string]any{
-			"deny": deny,
-		},
+	payload := map[string]any{"hooks": map[string]any{
+		"PreToolUse":  hook("Bash", "ci-wait-hook"),
+		"PostToolUse": hook("Bash|Grep|WebFetch|TaskOutput|mcp__.*", "tool-spool-hook"),
+	}}
+	if len(overrides) > 0 || len(deny) > 0 {
+		payload["skillOverrides"] = overrides
+		payload["permissions"] = map[string]any{"deny": deny}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

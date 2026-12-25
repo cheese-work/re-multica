@@ -66,7 +66,7 @@ Lorsque la tâche a déjà un agent ou un squad comme responsable, la sortir d'u
 
 Les administrateurs peuvent activer ou désactiver **Démarrer les agents automatiquement** sur `backlog` et sur tout [statut personnalisé](/issues#statuts-personnalisés) non terminal (`todo` démarre toujours automatiquement, et les statuts terminaux `done` / `closed` ne lancent jamais d'exécution). Les nouveaux espaces de travail activent par défaut le démarrage automatique sur `backlog`. Les espaces existants conservent leur réglage. Changer ce réglage ne s'applique qu'aux créations, assignations et déplacements futurs, sans déclencher rétroactivement les tâches existantes.
 
-Une tâche qui attend des [bloqueurs](/issues#relations) non terminés (manuels ou d'étapes précédentes) ne lance pas non plus d'exécution lors de l'assignation ; elle démarre automatiquement dès que tous ses bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou sont retirés, sauf si elle est dans un statut en attente.
+Une tâche qui attend des [bloqueurs](/issues#relations) non terminés (manuels ou d'étapes précédentes) ne lance pas non plus d'exécution lors de l'assignation ; elle démarre automatiquement dès que tous ses bloqueurs atteignent un statut de catégorie `done` ou `closed` (`cancelled` inclus) ou un statut personnalisé `merged`, ou sont retirés, sauf si elle est dans un statut en attente.
 
 ## Droits d'assignation
 

@@ -9,16 +9,20 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -248,8 +252,16 @@ func (h *Handler) decidePRAutoComplete(ctx context.Context, ws db.Workspace, iss
 // Safe to call for any issue: every guard lives in decidePRAutoComplete, and
 // the status write is conditional on the status the decision saw, so
 // concurrent merges move the issue once. It starts no agent run unless the
-// workspace's delivery gate is on and the target step hands the issue off.
+// workspace's delivery gate is on and the target step hands the issue off. With
+// the gate on, the merged repositories' delivery.toml files can finish the
+// issue instead ("none"), or hold its run until the merge is deployed.
+//
+// The PR event is already stored and is not decided again, so the move outlives
+// ctx: GitHub hangs up on a webhook after ten seconds. Only classification stops
+// with ctx, which leaves the remaining issues unclassified, not unmoved.
 func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issueID pgtype.UUID, resolver *issuestatus.Resolver) {
+	classifyCtx := ctx
+	ctx = context.WithoutCancel(ctx)
 	issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspaceID})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -270,6 +282,37 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 	if d.State != prAutoCompleteAllMerged {
 		return
 	}
+	wait := ""
+	// Every workflow lists done, so it needs no CheckStatus.
+	if d.Target != issuestatus.Done && deliveryGateOn(ws) {
+		class := h.deliveryClass(classifyCtx, workspaceID, d.PRs)
+		// Classification calls GitHub: links or the issue's switch may have
+		// changed meanwhile. Only the pull requests it read are classified.
+		classified := d.PRs
+		if d, err = h.decidePRAutoComplete(ctx, ws, issue, resolver); err != nil {
+			slog.Warn("pr auto-complete: decision after classifying failed", "err", err, "issue_id", uuidToString(issueID))
+			return
+		}
+		if d.State != prAutoCompleteAllMerged {
+			return
+		}
+		switch {
+		case class == ghsnapshot.DeliveryNone && samePullRequests(classified, d.PRs):
+			d.Target = issuestatus.Done
+		case class == ghsnapshot.DeliveryPipeline || class == ghsnapshot.DeliveryLive:
+			// Holding is safe even if the set changed: release classifies again.
+			wait = class
+		}
+	}
+	h.moveIssueFromPullRequests(ctx, nil, ws, issue, d, wait)
+}
+
+// moveIssueFromPullRequests moves an issue whose pull requests are all merged
+// to d.Target. A wait marks the merge as held until deployed: no run starts now.
+// The write commits tx, or its own transaction when tx is nil.
+func (h *Handler) moveIssueFromPullRequests(ctx context.Context, tx pgx.Tx, ws db.Workspace, issue db.Issue, d prAutoCompleteDecision, wait string) {
+	issueID, workspaceID := issue.ID, issue.WorkspaceID
+	var err error
 	// With the workspace's delivery gate on, the merge enters the target step
 	// the way a manual status change does: the step's handler gets the issue
 	// and its run (RC-308). Off, the merge only writes the status.
@@ -280,14 +323,23 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 			slog.Warn("pr auto-complete: resolve workflow handoff failed", "err", err, "issue_id", uuidToString(issueID))
 			return
 		}
-	}
-
-	tx, err := h.TxStarter.Begin(ctx)
-	if err != nil {
-		slog.Warn("pr auto-complete: begin failed", "err", err)
+	} else if err = transitiongate.Check(ctx, h.Queries, issue.WorkspaceID, issue.ID, issue.Status, d.Target, ""); err != nil {
+		slog.Warn("pr auto-complete: transition refused", "err", err, "issue_id", uuidToString(issueID))
 		return
 	}
-	defer tx.Rollback(ctx)
+	// A live change without a handler has nobody to hold the run for.
+	if wait == ghsnapshot.DeliveryLive && hand == nil {
+		wait = ""
+	}
+
+	// A request that led here carries its actor; a webhook has none.
+	if tx == nil {
+		if tx, err = h.beginWakeupWrite(ctx); err != nil {
+			slog.Warn("pr auto-complete: begin failed", "err", err)
+			return
+		}
+		defer tx.Rollback(ctx)
+	}
 	qtx := h.Queries.WithTx(tx)
 	updated, err := qtx.MoveIssueFromPullRequests(ctx, db.MoveIssueFromPullRequestsParams{
 		ID:             issue.ID,
@@ -307,9 +359,20 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		// A no-op unless the target closes the issue.
 		cancelledWakeups, err = service.StopClosedIssueWakeups(ctx, qtx, updated)
 	}
-	if err == nil && hand != nil {
-		// The handler's run covers the merge; merged waits a run on an earlier
-		// step registered would only be refused at that step.
+	if err == nil && wait != "" {
+		value, _ := json.Marshal(wait)
+		var held db.SetIssueMetadataKeyRow
+		held, err = qtx.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID, Key: deliveryWaitKey, Value: value})
+		switch {
+		case err == nil:
+			updated.Metadata, updated.Revision = held.Metadata, held.Revision
+		case errors.Is(err, pgx.ErrNoRows):
+			err = nil // already marked
+		}
+	}
+	if err == nil && (hand != nil || wait != "") {
+		// The handler's run, now or once deployed, covers the merge; merged waits
+		// a run on an earlier step registered would only be refused at that step.
 		var superseded []db.AgentTaskQueue
 		superseded, err = qtx.SupersedeStaleMergedWakeups(ctx, db.SupersedeStaleMergedWakeupsParams{IssueID: updated.ID, Step: updated.Status})
 		cancelledWakeups = append(cancelledWakeups, superseded...)
@@ -334,10 +397,12 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 		// The same run decision as UpdateIssue's handoff, with the platform as
 		// the actor.
 		h.reconcileUnclaimedRuns(ctx, issue, updated, true, "system", "")
-		trigger, willRun = h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
-			Issue: updated, PrevStatus: issue.Status, AssigneeChanged: true, StatusChanged: true, EnteredHandoffStep: true,
-		}, service.IssueTriggerProbe{})
-		logDeclinedIssueRun(ctx, updated, trigger)
+		if wait == "" {
+			trigger, willRun = h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
+				Issue: updated, PrevStatus: issue.Status, AssigneeChanged: true, StatusChanged: true, EnteredHandoffStep: true,
+			}, service.IssueTriggerProbe{})
+			logDeclinedIssueRun(ctx, updated, trigger)
+		}
 	}
 
 	prefix := h.getIssuePrefix(ctx, issue.WorkspaceID)
@@ -369,6 +434,22 @@ func (h *Handler) maybeAutoCompleteIssue(ctx context.Context, workspaceID, issue
 	if hand != nil {
 		h.followHandoffStep(ctx, issue, updated)
 	}
+}
+
+// samePullRequests compares by provider and id: rows with equal numbers come
+// back in no fixed order.
+func samePullRequests(a, b []db.ListIssueLinkedPullRequestStatesRow) bool {
+	type key struct {
+		provider string
+		id       pgtype.UUID
+	}
+	seen := make(map[key]bool, len(a))
+	for _, pr := range a {
+		seen[key{pr.Provider, pr.ID}] = true
+	}
+	return len(a) == len(b) && !slices.ContainsFunc(b, func(pr db.ListIssueLinkedPullRequestStatesRow) bool {
+		return !seen[key{pr.Provider, pr.ID}]
+	})
 }
 
 // deliveryGateOn reads the workspace's delivery_gate setting (RC-308). Only an
@@ -569,8 +650,14 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	workspaceID := uuidToString(issue.WorkspaceID)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	// An agent links for the person its run works for. The merge may arrive
+	// much later, when that run can no longer be looked up from the link.
+	linkerID := h.invokeOriginatorFromRequest(r, actorType, actorID)
+	if linkerID == "" {
+		linkerID = actorID
+	}
 	linkedBy := pgtype.UUID{}
-	if parsed, err := util.ParseUUID(actorID); err == nil {
+	if parsed, err := util.ParseUUID(linkerID); err == nil {
 		linkedBy = parsed
 	}
 	if !found && strings.TrimSpace(req.URL) != "" {
@@ -602,7 +689,7 @@ func (h *Handler) LinkIssuePullRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows > 0 {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_linked", pr.activityDetails())
-		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
+		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)
@@ -672,8 +759,13 @@ func (h *Handler) UnlinkIssuePullRequest(w http.ResponseWriter, r *http.Request)
 	}
 	if rows > 0 {
 		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "pr_unlinked", pr.activityDetails())
+		if pr.github && featureflags.AgentReviewStatusEnabled(r.Context(), h.FeatureFlags) {
+			if row, err := h.Queries.GetGitHubPullRequestByID(r.Context(), pr.ID); err == nil {
+				h.evaluateAgentReview(r.Context(), row, row.HeadSha) // clears an agent-review success
+			}
+		}
 		// Removing the last unmerged PR can leave only merged ones behind.
-		h.maybeAutoCompleteIssue(r.Context(), issue.WorkspaceID, issue.ID, nil)
+		h.maybeAutoCompleteIssue(h.withWakeupActor(r).Context(), issue.WorkspaceID, issue.ID, nil)
 	}
 	h.publishIssuePullRequestsChanged(workspaceID, issue.ID)
 	h.ListPullRequestsForIssue(w, r)

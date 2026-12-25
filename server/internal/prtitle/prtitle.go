@@ -1,6 +1,7 @@
-// Package prtitle checks that a PR title has exactly one lowercase [squash] or
-// [merge] as its first or last word, before the daemon's gh shim lets gh
-// reach GitHub, so no target repository needs a workflow file for it.
+// Package prtitle checks that a PR title is a conventional commit header with
+// exactly one lowercase [squash] or [merge] as its first or last word, before
+// the daemon's gh shim lets gh reach GitHub, so no target repository needs a
+// workflow file for it.
 package prtitle
 
 import (
@@ -10,9 +11,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
-const hint = `put exactly one [squash] or [merge] as the first or last word of the PR title, e.g. --title "fix(x): handle y (RC-1) [squash]"`
+const hint = `title the PR "type(scope): subject" (type: feat fix perf refactor docs test chore ci build style revert) with exactly one [squash] or [merge] as its first or last word, e.g. --title "fix(x): handle y (RC-1) [squash]"`
 
 var (
 	placement = regexp.MustCompile(`^(\[(?:squash|merge)\]) +[^ ]|^.+ +(\[(?:squash|merge)\])$`)
@@ -20,6 +22,10 @@ var (
 	marker = regexp.MustCompile(`(?i)\[ *(?:squash|merge|rebase) *\]`)
 	// A strategy word with no letter or digit beside it (`_` separates).
 	strategyWord = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(squash|merge|rebase)(?:[^a-z0-9]|$)`)
+	// commitlint's config-conventional header: a lowercase listed type, an
+	// optional scope, an optional !, then ": " and a subject; Check requires
+	// the scope and the subject's first character to be non-blank.
+	conventional = regexp.MustCompile(`^(?:feat|fix|perf|refactor|docs|test|chore|ci|build|style|revert)(?:\(([^()]*)\))?!?: (.*)$`)
 )
 
 // Check returns a one-line fix hint unless title names one valid strategy.
@@ -52,6 +58,14 @@ func Check(title string) error {
 	first, last := strings.IndexAny(rest, "[]"), strings.LastIndexAny(rest, "[]")
 	if (atStart && first >= 0 && rest[first] == ']') || (!atStart && last >= 0 && rest[last] == '[') {
 		return fmt.Errorf("PR title merge strategy sits inside an unmatched bracket: %s", hint)
+	}
+	if atStart {
+		rest = strings.TrimLeft(rest, " ") // the spaces after a leading marker
+	}
+	h := conventional.FindStringSubmatchIndex(rest)
+	blankScope := h != nil && h[2] >= 0 && strings.TrimFunc(rest[h[2]:h[3]], unicode.IsSpace) == ""
+	if h == nil || blankScope || h[4] == h[5] || strings.IndexFunc(rest[h[4]:h[5]], unicode.IsSpace) == 0 {
+		return fmt.Errorf("PR title does not start with a conventional type and a non-blank subject: %s", hint)
 	}
 	return nil
 }
@@ -157,7 +171,8 @@ func CheckGH(args []string) error {
 		return err
 	}
 	for _, f := range []string{"editor", "web", "recover"} {
-		if on, err := strconv.ParseBool(c.flags[f]); c.flags[f] != "" && c.Command == "create" && (f == "recover" || err != nil || on) {
+		v, set := c.flags[f]
+		if on, err := strconv.ParseBool(v); set && c.Command == "create" && (f == "recover" || err != nil || on) {
 			return fmt.Errorf("gh pr create --%s sets the title outside --title: %s", f, hint)
 		}
 	}

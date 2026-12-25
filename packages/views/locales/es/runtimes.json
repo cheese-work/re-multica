@@ -137,6 +137,33 @@
       "local_daemon": "Daemon local"
     },
     "rename": "Renombrar máquina",
+    "pause": {
+      "badge": "En pausa",
+      "title": "Nuevas ejecuciones",
+      "state_active": "Esta máquina acepta nuevas ejecuciones.",
+      "state_paused": "En pausa. Las nuevas ejecuciones esperan hasta que alguien reanude esta máquina.",
+      "state_partial": "{{paused}} de {{total}} runtimes están en pausa. Sus nuevas ejecuciones esperan.",
+      "pause": "Pausar",
+      "resume": "Reanudar",
+      "confirm_title": "¿Pausar {{name}}?",
+      "confirm_effect": "Las ejecuciones en curso continúan hasta terminar. Las nuevas esperan en la cola hasta que reanudes. No se cancela nada.",
+      "reason_label": "Motivo (opcional, visible para todos)",
+      "no_permission": "Solo el propietario de la máquina o un administrador del espacio de trabajo puede pausarla o reanudarla.",
+      "failed": "No se pudo cambiar la pausa. Inténtalo de nuevo.",
+      "help_label": "Qué hace la pausa",
+      "help_what": "La pausa impide que esta máquina acepte nuevas ejecuciones. El daemon sigue conectado.",
+      "help_when": "Úsala antes de una actualización o un reinicio, o cuando necesites la máquina para ti.",
+      "help_running": "Las ejecuciones en curso terminan con normalidad. Las que esperan siguen en la cola y empiezan cuando reanudes."
+    },
+    "shutdown": {
+      "running_one": "{{count}} ejecución está en curso en esta máquina.",
+      "running_other": "{{count}} ejecuciones están en curso en esta máquina.",
+      "wait": "No la apagues todavía.",
+      "taking_work": "No la apagues todavía. Aún pueden empezar nuevas ejecuciones aquí.",
+      "elsewhere": "No la apagues todavía. También trabaja para otro espacio de trabajo. Ponla en pausa allí y deja que terminen sus ejecuciones.",
+      "safe": "Puedes apagarla. No hay nada en ejecución en esta máquina.",
+      "unknown": "No se pudo comprobar qué se está ejecutando. No la apagues todavía."
+    },
     "rename_dialog": {
       "title": "Renombrar máquina",
       "description": "Se usa para esta máquina y todos sus runtimes.",
@@ -248,6 +275,8 @@
     "running_chip_other": "· {{count}} en ejecución",
     "queued_chip_one": "· {{count}} en cola",
     "queued_chip_other": "· {{count}} en cola",
+    "registration_error_title": "Error al registrar el runtime personalizado",
+    "registration_error_hint": "Comprueba que el comando esté instalado y en el PATH que usa el daemon de esta máquina; luego reinicia el daemon. Si el comando es incorrecto, un administrador del espacio de trabajo puede corregirlo en el runtime personalizado.",
     "visibility_choice": {
       "private": "Privado",
       "public": "Público",
@@ -276,7 +305,12 @@
     "concurrency_title": "Concurrencia",
     "concurrency_none": "Sin límite",
     "concurrency_hint": "Máximo de ejecuciones simultáneas entre todos los agentes de este runtime ({{min}}–{{max}}). Déjalo vacío para no limitarlo.",
-    "toast_concurrency_failed": "No se ha podido actualizar el límite de concurrencia"
+    "toast_concurrency_failed": "No se ha podido actualizar el límite de concurrencia",
+    "daemon_limit_title": "Límite de la máquina",
+    "daemon_slots_usage": "{{active}} / {{max}} tareas en ejecución en esta máquina",
+    "daemon_limit_hint": "Compartido por todos los runtimes de esta máquina ({{min}}–{{max}}).",
+    "daemon_limit_pending": "Esperando a que el daemon aplique {{value}}.",
+    "daemon_cap_warning": "El límite del runtime ({{cap}}) supera el límite de la máquina ({{max}}), así que como máximo se ejecutan {{max}} a la vez."
   },
   "detail_page": {
     "not_found_title": "Runtime no encontrado",
@@ -359,6 +393,8 @@
     "col_health": "Salud",
     "col_owner": "Propietario",
     "col_agents": "Agentes",
+    "col_slots": "Tareas",
+    "slots_cap": "límite {{cap}}",
     "col_cost": "Coste · 7d",
     "col_cli": "CLI",
     "cost_delta_flat": "estable",
@@ -706,7 +742,6 @@
     "reset_since": "Restablecido desde el último informe",
     "verdict_ahead": "{{pct}} % por delante del ritmo · se agota en unos {{duration}}",
     "verdict_on_pace": "Al ritmo actual dura hasta el restablecimiento",
-    "verdict_limited": "Se reanuda tras el restablecimiento",
     "credits": "Créditos",
     "credits_balance": "Quedan {{balance}}",
     "credits_unlimited": "Ilimitados",
@@ -719,16 +754,18 @@
     "remaining": "{{pct}}% restante",
     "remaining_short": "{{pct}}% rest.",
     "reset_short": "Reiniciado",
-    "bar_trigger": "Cuota",
-    "bar_aria": "Cuota restante del entorno",
-    "bar_provider_remaining": "{{provider}} {{pct}}% rest.",
-    "bar_provider_limited": "{{provider}} al límite",
     "tab_my_online": "Mis en línea",
     "tab_others": "Otros",
     "group_my_offline": "Mis entornos sin conexión",
     "group_shared": "Compartidos en el espacio",
     "empty_my_online": "No hay entornos personales en línea",
-    "manage_runtimes": "Gestionar entornos"
+    "manage_runtimes": "Gestionar entornos",
+    "rail_trigger": "Cuota de entornos",
+    "online_count": "{{count}} en línea",
+    "short_session_hours": "{{hours}} h",
+    "partial_limit": "Límite parcial",
+    "synced_ago": "Sincronizado {{ago}}",
+    "verdict_ahead_short": "Por encima del ritmo · se agota en ~{{duration}}"
   },
   "mirror": {
     "title": "Espejo del daemon",

@@ -138,6 +138,32 @@
       "local_daemon": "本地守护进程"
     },
     "rename": "重命名机器",
+    "pause": {
+      "badge": "已暂停",
+      "title": "新运行",
+      "state_active": "这台机器接收新运行。",
+      "state_paused": "已暂停。新运行会等待，直到有人恢复这台机器。",
+      "state_partial": "{{total}} 个运行环境中有 {{paused}} 个已暂停，它们的新运行会等待。",
+      "pause": "暂停",
+      "resume": "恢复",
+      "confirm_title": "暂停 {{name}}？",
+      "confirm_effect": "进行中的运行会继续到结束。新运行会在队列中等待，直到你恢复。不会取消任何运行。",
+      "reason_label": "原因（可选，所有人可见）",
+      "no_permission": "只有机器所有者或工作区管理员可以暂停或恢复它。",
+      "failed": "无法更改暂停状态，请重试。",
+      "help_label": "暂停的作用",
+      "help_what": "暂停后，这台机器不再接收新运行。守护进程保持连接。",
+      "help_when": "在更新或重启之前，或者你自己要用这台机器时使用。",
+      "help_running": "进行中的运行照常完成。等待中的运行留在队列里，恢复后开始。"
+    },
+    "shutdown": {
+      "running_other": "这台机器上有 {{count}} 个运行正在进行。",
+      "wait": "先不要关机。",
+      "taking_work": "先不要关机。这里仍可能开始新运行。",
+      "elsewhere": "先不要关机。它还在为另一个工作区工作。请在那里也暂停它，并等运行完成。",
+      "safe": "可以安全关机。这台机器上没有正在进行的运行。",
+      "unknown": "无法确认正在运行的内容。先不要关机。"
+    },
     "rename_dialog": {
       "title": "重命名机器",
       "description": "用于这台机器及其所有运行时。",
@@ -188,6 +214,11 @@
     "concurrency_none": "不限制",
     "concurrency_hint": "此运行时上所有智能体同时进行的运行总数上限（{{min}}–{{max}}）。留空表示不限制。",
     "toast_concurrency_failed": "更新并发上限失败",
+    "daemon_limit_title": "整机上限",
+    "daemon_slots_usage": "此电脑上正在运行的任务：{{active}} / {{max}}",
+    "daemon_limit_hint": "这台电脑上的所有运行时共用（{{min}}–{{max}}）。",
+    "daemon_limit_pending": "正在等待守护进程应用 {{value}}。",
+    "daemon_cap_warning": "运行时上限 {{cap}} 高于整机上限 {{max}}，因此最多同时运行 {{max}} 个。",
     "visibility_label": {
       "private": "私有",
       "public": "公开",
@@ -270,7 +301,9 @@
     "toast_deleted": "已删除运行时",
     "toast_delete_failed": "删除运行时失败",
     "running_chip_other": "· {{count}} 个进行中",
-    "queued_chip_other": "· {{count}} 个排队中"
+    "queued_chip_other": "· {{count}} 个排队中",
+    "registration_error_title": "自定义运行时注册失败",
+    "registration_error_hint": "请确认该命令已安装，并且在这台机器的守护进程使用的 PATH 中，然后重启守护进程。如果命令本身填写有误，工作区管理员可以在自定义运行时中修改。"
   },
   "detail_page": {
     "not_found_title": "未找到运行时",
@@ -350,6 +383,8 @@
     "col_health": "健康度",
     "col_owner": "所有者",
     "col_agents": "智能体",
+    "col_slots": "任务",
+    "slots_cap": "上限 {{cap}}",
     "col_cost": "费用 · 7 天",
     "col_cli": "CLI",
     "cost_delta_flat": "持平",
@@ -689,7 +724,6 @@
     "reset_since": "上次记录后已重置",
     "verdict_ahead": "超出节奏 {{pct}}% · 约 {{duration}}后用完",
     "verdict_on_pace": "按当前节奏可撑到重置",
-    "verdict_limited": "重置后恢复",
     "credits": "Credits",
     "credits_balance": "余额 {{balance}}",
     "credits_unlimited": "不限",
@@ -702,16 +736,18 @@
     "remaining": "剩余 {{pct}}%",
     "remaining_short": "剩 {{pct}}%",
     "reset_short": "已重置",
-    "bar_trigger": "额度",
-    "bar_aria": "运行时剩余用量",
-    "bar_provider_remaining": "{{provider}} 剩 {{pct}}%",
-    "bar_provider_limited": "{{provider}} 已触顶",
     "tab_my_online": "我的在线",
     "tab_others": "其他",
     "group_my_offline": "我的离线运行时",
     "group_shared": "团队共享",
     "empty_my_online": "暂无在线的个人运行时",
-    "manage_runtimes": "管理运行时"
+    "manage_runtimes": "管理运行时",
+    "rail_trigger": "运行时额度",
+    "online_count": "{{count}} 个在线",
+    "short_session_hours": "{{hours}} 小时",
+    "partial_limit": "部分触顶",
+    "synced_ago": "{{ago}}同步",
+    "verdict_ahead_short": "超出节奏 · 约 {{duration}}后用完"
   },
   "mirror": {
     "title": "守护进程镜像",

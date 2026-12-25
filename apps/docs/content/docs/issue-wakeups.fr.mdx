@@ -15,7 +15,7 @@ La règle est enregistrée sur la tâche : rien ne tourne pendant l'attente. Les
 <Steps>
 <Step>
 
-Ouvrez la tâche et cliquez sur **+** à côté de **Réveils** dans la barre latérale. Tant que la tâche n'a aucun réveil, la section est masquée : utilisez plutôt la ligne **Ajouter …** en bas de la barre latérale, par exemple **Ajouter un réveil** ou **Ajouter un réveil ou une pull request**.
+Ouvrez la tâche et cliquez sur **+** à côté de **Réveils** dans la barre latérale. Tant que la tâche n'a aucun réveil, la section est masquée : choisissez plutôt **Ajouter → Réveil** à la fin de **Propriétés**.
 
 </Step>
 <Step>
@@ -87,6 +87,7 @@ Une exécution possède une liaison à une étape de workflow en plus de son ide
 
 | Origine du travail | Liaison d'étape |
 |---|---|
+| Une attente de statut (`--until-status`) atteint son statut et démarre une nouvelle exécution | Le statut attendu, quel que soit le créateur du réveil. Une exécution déclenchée par l'expiration du délai ou par un réveil manuel suit les lignes ci-dessous. |
 | Réveil créé par un agent pendant une exécution | Hérite de l'étape de l'exécution source, lorsqu'elle en a une. |
 | Réveil créé par un membre qui démarre une nouvelle exécution | Le statut actuel de la tâche au moment où le réveil se déclenche. |
 | Nouvelle tentative automatique | Conserve la liaison de l'exécution parente. |
@@ -126,13 +127,14 @@ Quand une tâche a des sous-tâches, une puce à côté de l'en-tête **Sous-tâ
 
 - Quand toutes les sous-tâches d'une étape sont closes alors que l'étape suivante a des sous-tâches en attente ou non assignées à lancer, elle réveille l'assigné du parent, puis une fois encore quand toutes les sous-tâches sont closes. Les sous-tâches de l'étape suivante déjà assignées dans un statut à démarrage automatique (comme `todo`) démarrent automatiquement à la fin des étapes précédentes sans réveiller le parent entre-temps. Des sous-tâches sans étape réveillent le parent une fois, à la clôture de la dernière.
 - Ajouter ou rouvrir une sous-tâche ne réveille personne, y compris une étape ajoutée après la clôture de toutes les autres : sortez-la de son statut en attente (ou assignez-la) pour la lancer, ou mentionnez l'assigné pour qu'il l'organise.
-- Un agent assigné est réveillé ; pour un squad, c'est son chef ; un membre assigné reçoit plutôt une notification dans sa boîte de réception. Sans assigné, personne n'est réveillé.
+- Un agent assigné est réveillé ; pour un squad, c'est son chef ; un membre assigné reçoit plutôt une notification dans sa boîte de réception. Sans assigné, personne n'est réveillé. Un agent n'est pas réveillé non plus quand le créateur du parent ou le propriétaire de l'agent ne voit pas le projet du parent ; l'activité de la tâche l'indique.
+- L'agent n'est réveillé que si la personne dont la modification a terminé les sous-tâches a le droit de l'exécuter ; voir [Permissions et accès](/agents#permissions-et-accès). Quand c'est un agent qui les termine, on regarde pour qui il travaille. Sinon, l'agent n'est pas réveillé : la personne qui a créé la tâche, ou le propriétaire de l'agent si elle n'a pas ce droit non plus, reçoit une notification dans sa boîte de réception et peut le lancer elle-même.
 - Tant que le parent est dans un statut en attente, rien n'est réveillé ; le réveil a lieu une fois le parent sorti de ce statut.
 - L'instruction par défaut indique à l'agent quelle étape s'est close et laquelle suit : vérifier ses dépendances, puis promouvoir ou assigner les sous-tâches de l'étape suivante. Quand tout est clos, il rassemble les résultats sur le parent.
 
-L'assigné du parent est déjà réveillé par cette règle : inutile d'ajouter un réveil « Les sous-tâches se terminent » pour la même chose. Pour définir des étapes, voir [Tâches](/issues#projets-et-sous-tâches). Les tâches qui attendent des [bloqueurs](/issues#relations) manuels ou d'étape disposent aussi d'un réveil système de dépendance qui démarre automatiquement leur assigné (ou notifie un membre) dès que tous les bloqueurs sont terminés, sauf si la tâche est dans un statut en attente.
+L'assigné du parent est déjà réveillé par cette règle : inutile d'ajouter un réveil « Les sous-tâches se terminent » pour la même chose. Pour définir des étapes, voir [Tâches](/issues#projets-et-sous-tâches). Les tâches qui attendent des [bloqueurs](/issues#relations) manuels ou d'étape disposent aussi d'un réveil système de dépendance qui démarre automatiquement leur assigné (ou notifie un membre) dès que tous les bloqueurs sont terminés, sauf si la tâche est dans un statut en attente. La même vérification s'applique à la personne qui termine le dernier bloqueur.
 
-Sur une tâche donnée, tout membre de l'espace de travail peut désactiver cette règle ou réécrire son instruction (jusqu'à 4 000 octets) ; les agents ne peuvent pas la modifier. Une fois modifiée, la tâche ne suit plus la valeur par défaut de l'espace de travail.
+Sur une tâche donnée, tout membre de l'espace de travail peut activer ou désactiver cette règle. Réécrire son instruction (jusqu'à 4 000 octets) demande aussi le droit d'exécuter l'agent assigné, et l'activité de la tâche indique qui l'a modifiée. Les agents ne peuvent pas modifier cette règle. Une fois modifiée, la tâche ne suit plus la valeur par défaut de l'espace de travail.
 
 Les owners et admins règlent les valeurs par défaut dans la carte en haut de l'onglet **Réveils de tâches** : activée ou non par défaut (elle l'est) et l'instruction par défaut. Sans instruction par défaut, l'instruction intégrée s'applique. La carte indique aussi combien de tâches en cours utilisent leur propre réglage ; cliquez dessus pour lister ces règles système.
 
@@ -160,7 +162,8 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "Véri
 
 - **Temps** : `--kind at` avec `--after 10m` ou `--at <heure RFC3339>` ; `--kind every --every 1h` pour un intervalle fixe d'au moins 1 minute ; `--kind cron --cron "<expression à 5 champs>"` avec `--timezone` (UTC par défaut).
 - **Événements** : indiquez les noms d'événements après `--event`, séparés par des virgules. `multica issue wakeup events` liste tous les événements et filtres. `--mode continuous` rend la règle répétée.
-- **Conditions** : `--until-status`, `--until-assignee`, `--until-label`, `--until-property`, `--until-children-done [--stage N]`, `--until-pr checks|merged|conflicts` et `--until-issue <tâche> --until-issue-state done|ended|in_review|blocked`. Un seul `--until-*` par réveil, et jamais avec `--event`.
+- **Conditions** : `--until-status`, `--until-assignee`, `--until-label`, `--until-property`, `--until-children-done [--stage N]`, `--until-pr checks|merged|conflicts`, `--until-deployed <environment>` et `--until-issue <tâche> --until-issue-state done|ended|in_review|blocked`. Un seul `--until-*` par réveil, et jamais avec `--event`.
+- **Déploiements** : `--until-deployed` est satisfaite lorsque chaque pull request fusionnée liée à la tâche figure dans le dernier déploiement réussi de son dépôt vers cet environnement. Multica apprend qu'un déploiement a eu lieu par les événements GitHub `deployment_status`, ou par `POST /api/deployments/record` avec `repository` (`owner/name`), `sha` (SHA complet du commit) et `environment` (`live` par défaut). Seul un propriétaire ou un administrateur de l'espace de travail peut en enregistrer un, connecté ou avec un jeton d'accès personnel ; les exécutions d'agent ne le peuvent pas.
 - **Fin** : le CLI n'ajoute pas d'échéance à votre place. Utilisez `--expires-in 72h` ou `--expires-at <heure RFC3339>` ; `--on-timeout wake` fait qu'une règle d'événement réveille l'agent une dernière fois à l'échéance. `--max-fires N` (1–1000) limite le nombre d'exécutions d'une règle répétée.
 - **Où va la réponse** : `--parent <id-de-commentaire>` garde la réponse de l'exécution réveillée dans le fil d'origine.
 

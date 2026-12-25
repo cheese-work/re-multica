@@ -18,7 +18,6 @@ function makeAgent(id: string, name: string, overrides: Partial<Agent> = {}): Ag
     runtime_bound: true,
     name,
     description: "",
-    instructions: "",
     avatar_url: null,
     runtime_mode: "local",
     runtime_config: {},
@@ -186,6 +185,14 @@ describe("deriveQueuedWaitKind", () => {
         issueTasks: [queued, makeTask("r1", { status: "running" })],
       }),
     ).toBe("busy_same_issue");
+
+    expect(
+      deriveQueuedWaitKind({
+        task: queued,
+        presence: { availability: "online", workload: "queued", runningCount: 0, queuedCount: 1, capacity: 2 },
+        runtime: makeRuntime("rt-mika", { paused_at: "2026-12-07T12:00:00Z" }),
+      }),
+    ).toBe("paused");
 
     expect(
       deriveQueuedWaitKind({

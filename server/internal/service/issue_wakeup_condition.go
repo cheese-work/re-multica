@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -32,7 +33,7 @@ const (
 // stored facts (a field value, sub-issue status, a linked pull request's
 // state); it does not interpret business meaning.
 type WakeupCondition struct {
-	// issue_field | children_done | pull_request | other_issue
+	// issue_field | children_done | pull_request | other_issue | deployed
 	Type string `json:"type"`
 	// issue_field: status | assignee | label | property
 	Field        string          `json:"field,omitempty"`
@@ -54,7 +55,17 @@ type WakeupCondition struct {
 	IssueID    string `json:"issue_id,omitempty"`
 	State      string `json:"state,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+	// deployed: every merged pull request linked to the issue is in a
+	// deployment recorded for this environment (RC-308).
+	Environment string `json:"environment,omitempty"`
 }
+
+// deployEnvironmentRe bounds environment names to what CD systems emit.
+var deployEnvironmentRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,39}$`)
+
+// ValidDeployEnvironment reports whether a deployment environment name is
+// accepted by the deployed condition and the deployment recorder.
+func ValidDeployEnvironment(env string) bool { return deployEnvironmentRe.MatchString(env) }
 
 var errBadCondition = errors.New("invalid condition")
 
@@ -65,10 +76,11 @@ var (
 	errPRNotLinked            = errors.New("No pull request is linked to this issue; link the PR to this issue (a parent issue's PR is not included), or wait for the linking webhook")
 	errPRSnapshotPending      = errors.New("PR check snapshot is not available yet; inspect this issue's pull-requests snapshot_available field and ask the server administrator to check snapshot refresh if it persists")
 	errPRConflictsUnsupported = errors.New("Merge conflicts can only be detected on GitHub pull requests; this issue links only self-hosted (Forgejo/Gitea/GitLab) pull requests")
+	errDeployPending          = errors.New("Waiting for a recorded deployment that contains every merged GitHub pull request linked to this issue")
 )
 
 func conditionDiagnostic(err error) bool {
-	return errors.Is(err, errPRSnapshotsUnavailable) || errors.Is(err, errPRNotLinked) || errors.Is(err, errPRSnapshotPending) || errors.Is(err, errPRConflictsUnsupported)
+	return errors.Is(err, errPRSnapshotsUnavailable) || errors.Is(err, errPRNotLinked) || errors.Is(err, errPRSnapshotPending) || errors.Is(err, errPRConflictsUnsupported) || errors.Is(err, errDeployPending)
 }
 
 func badCondition(msg string) error {
@@ -211,8 +223,16 @@ func validateCondition(ctx context.Context, tx pgx.Tx, issue db.Issue, raw json.
 			return nil, nil, err
 		}
 		out = WakeupCondition{Type: c.Type, IssueID: util.UUIDToString(id), State: c.State, Identifier: identifier}
+	case "deployed":
+		if c.Environment == "" {
+			c.Environment = "live"
+		}
+		if !ValidDeployEnvironment(c.Environment) {
+			return nil, nil, badCondition("environment must be a lowercase name such as live")
+		}
+		out = WakeupCondition{Type: c.Type, Environment: c.Environment}
 	default:
-		return nil, nil, badCondition("type must be issue_field, children_done, pull_request or other_issue")
+		return nil, nil, badCondition("type must be issue_field, children_done, pull_request, other_issue or deployed")
 	}
 	normalized, _ := json.Marshal(out)
 	return normalized, events, nil
@@ -291,7 +311,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 			switch c.Event {
 			case "merged":
 				if state == "merged" {
-					keys = append(keys, fmt.Sprintf("%d", number))
+					keys = append(keys, fmt.Sprintf("%d", number), "gh:"+id)
 					prs = append(prs, map[string]any{"number": number, "state": state})
 				}
 			case "checks_finished":
@@ -304,7 +324,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					continue
 				}
 				if slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
-					keys = append(keys, fmt.Sprintf("%d@%s:%s", number, head, finishedChecksKey(checks, checkCount)))
+					result := "@" + head + ":" + finishedChecksKey(checks, checkCount)
+					keys = append(keys, fmt.Sprintf("%d%s", number, result), "gh:"+id+result)
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
 			case "conflicts":
@@ -415,6 +436,41 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		}
 		sort.Strings(keys)
 		return len(keys) > 0, "pr:" + strings.Join(keys, ","), map[string]any{"pull_requests": prs}, nil
+	case "deployed":
+		// Every merged pull request must be in its repository's latest
+		// deployment of the environment: a rollback undoes an earlier answer.
+		rows, err := tx.Query(ctx, `SELECT pr.id::text,pr.pr_number,COALESCE(st.sha,''),
+				st.sha IS NOT NULL AND pr.deployments->$2::text->>'sha'=st.sha AND COALESCE((pr.deployments->$2::text->>'included')::boolean,false)
+			FROM github_pull_request pr JOIN issue_pull_request ipr ON ipr.pull_request_id=pr.id
+			LEFT JOIN github_deployment_state st ON st.workspace_id=pr.workspace_id AND st.repo_owner=lower(pr.repo_owner)
+				AND st.repo_name=lower(pr.repo_name) AND st.environment=$2::text
+			WHERE ipr.issue_id=$1 AND pr.state='merged' ORDER BY pr.id`, w.IssueID, c.Environment)
+		if err != nil {
+			return false, "", nil, err
+		}
+		var keys []string
+		var prs []map[string]any
+		pending := false
+		for rows.Next() {
+			var id, sha string
+			var number int32
+			var live bool
+			if err = rows.Scan(&id, &number, &sha, &live); err != nil {
+				rows.Close()
+				return false, "", nil, err
+			}
+			pending = pending || !live
+			keys = append(keys, id)
+			prs = append(prs, map[string]any{"number": number, "deployed_sha": sha})
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return false, "", nil, err
+		}
+		if pending || len(keys) == 0 {
+			return false, "", nil, errDeployPending
+		}
+		return true, "deployed:" + c.Environment + ":" + strings.Join(keys, ","), map[string]any{"environment": c.Environment, "pull_requests": prs}, nil
 	case "other_issue":
 		var status string
 		var number int32
@@ -461,29 +517,42 @@ func finishedChecksKey(rollup string, checks int64) string {
 // They only prompt an early evaluation and never become run inputs.
 const conditionHintSQL = "wakeup_id=$1 AND processed_at IS NULL AND event_type NOT IN ('condition.met','wakeup.timeout','wakeup.manual')"
 
-// consumeConditionHints marks the pending hints processed. It also returns the
-// agent runs that caused them, or nil when any hint came from elsewhere (a
-// person, the platform, or several merged events), so a satisfied condition
-// can tell whether the target agent brought it about itself. onlyAdded reports
-// that every hint was sub-issues being added or reopened, changes that close
-// nothing (false when there was no hint).
-func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (hinted bool, causes []string, onlyAdded bool, err error) {
+// conditionHints is what the hints consumed by one pass say about it.
+type conditionHints struct {
+	// any reports that there was a hint at all.
+	any bool
+	// causes are the agent runs behind the hints, or nil when any hint came
+	// from elsewhere (a person, the platform, or several merged events), so a
+	// satisfied condition can tell whether the target agent brought it about
+	// itself.
+	causes []string
+	// onlyAdded reports that every hint was sub-issues being added or
+	// reopened, changes that close nothing (false when there was no hint).
+	onlyAdded bool
+	// closing reports a sub-issue change that can close a stage.
+	closing bool
+	// people are the members and agent runs that changed the rule's own issue.
+	people []wakeCause
+}
+
+// consumeConditionHints marks the pending hints processed and summarizes them.
+func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (conditionHints, error) {
 	rows, err := tx.Query(ctx, "UPDATE issue_wakeup_receipt SET processed_at=now() WHERE "+conditionHintSQL+" RETURNING event_type,payload", id)
 	if err != nil {
-		return false, nil, false, err
+		return conditionHints{}, err
 	}
 	defer rows.Close()
 	complete := true
-	onlyAdded = true
+	hints := conditionHints{onlyAdded: true}
 	for rows.Next() {
 		var eventType string
 		var raw []byte
 		if err = rows.Scan(&eventType, &raw); err != nil {
-			return false, nil, false, err
+			return conditionHints{}, err
 		}
-		hinted = true
+		hints.any = true
 		var p struct {
-			SourceTaskID  string   `json:"source_task_id"`
+			wakeCause
 			SourceTaskIDs []string `json:"source_task_ids"`
 			Count         int64    `json:"coalesced_count"`
 			Changes       []string `json:"changes"`
@@ -491,39 +560,47 @@ func consumeConditionHints(ctx context.Context, tx pgx.Tx, id pgtype.UUID) (hint
 		_ = json.Unmarshal(raw, &p)
 		switch {
 		case p.Count <= 1 && p.SourceTaskID != "":
-			causes = append(causes, p.SourceTaskID)
+			hints.causes = append(hints.causes, p.SourceTaskID)
 		case len(p.SourceTaskIDs) > 0:
-			causes = append(causes, p.SourceTaskIDs...)
+			hints.causes = append(hints.causes, p.SourceTaskIDs...)
 		default:
 			complete = false
 		}
-		if eventType != childChangeHint || len(p.Changes) == 0 {
-			onlyAdded = false
+		if eventType != childChangeHint {
+			hints.onlyAdded = false
+			if p.person() {
+				hints.people = append(hints.people, p.wakeCause)
+			}
+			continue
+		}
+		if len(p.Changes) == 0 {
+			hints.onlyAdded, hints.closing = false, true
 		}
 		for _, change := range p.Changes {
 			if change != "attached" && change != "reopened" {
-				onlyAdded = false
+				hints.onlyAdded, hints.closing = false, true
 			}
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return false, nil, false, err
+		return conditionHints{}, err
 	}
 	if !complete {
-		causes = nil
+		hints.causes = nil
 	}
-	return hinted, causes, hinted && onlyAdded, nil
+	hints.onlyAdded = hints.onlyAdded && hints.any
+	return hints, nil
 }
 
 // pollCondition evaluates a condition rule when it is due or a related event
 // arrived, and returns the next scheduled evaluation. A newly satisfied
 // predicate becomes one condition.met input for the ordinary dispatch below.
 func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, now time.Time) (pgtype.Timestamptz, error) {
-	hinted, causes, _, err := consumeConditionHints(ctx, tx, w.ID)
+	hints, err := consumeConditionHints(ctx, tx, w.ID)
 	if err != nil {
 		return w.NextFireAt, err
 	}
-	if !hinted && w.NextFireAt.Valid && w.NextFireAt.Time.After(now) {
+	if !hints.any && w.NextFireAt.Valid && w.NextFireAt.Time.After(now) {
 		return w.NextFireAt, nil
 	}
 	met, fingerprint, observed, err := s.evaluateCondition(ctx, tx, q, w)
@@ -538,7 +615,7 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	state := w.ConditionState
 	if met {
 		if conditionNewlyMet(state, fingerprint) {
-			if err = recordConditionMet(ctx, q, w, observed, causes, now); err != nil {
+			if err = recordConditionMet(ctx, q, w, observed, hints.causes, now); err != nil {
 				return w.NextFireAt, err
 			}
 		}
@@ -550,9 +627,8 @@ func (s *IssueWakeupService) pollCondition(ctx context.Context, tx pgx.Tx, q *db
 	return next, q.SetWakeupConditionState(ctx, db.SetWakeupConditionStateParams{ID: w.ID, ConditionState: state, NextFireAt: next})
 }
 
-// prConditionKeys counts the per-PR keys of a linked-PR fingerprint. Checks
-// and merged keys carry only the PR number, so two satisfying PRs from
-// different repositories can share a key; the count keeps both.
+// prConditionKeys counts fingerprint keys. Legacy GitHub keys can repeat
+// across repositories and are retained for older evaluators.
 func prConditionKeys(fingerprint string) map[string]int {
 	keys := map[string]int{}
 	if rest, ok := strings.CutPrefix(fingerprint, "pr:"); ok && rest != "" {
@@ -564,15 +640,25 @@ func prConditionKeys(fingerprint string) map[string]int {
 }
 
 // conditionNewlyMet reports whether a satisfied predicate is news to the rule.
-// A linked-PR fingerprint holds one key per satisfying PR, and only a key that
-// occurs more often than the rule has seen is news: one PR leaving the set
-// (resolved, closed, unlinked) must not wake the agent again for the others.
+// For linked PRs, only an increase in a key's count is news. Removing one
+// PR must not wake the agent again for the others.
 func conditionNewlyMet(previous, current string) bool {
 	if !strings.HasPrefix(current, "pr:") {
 		return current != previous
 	}
 	seen := prConditionKeys(previous)
+	// A legacy snapshot has no GitHub IDs to compare on the first tick.
+	hasGitHubIDs := false
+	for key := range seen {
+		if strings.HasPrefix(key, "gh:") {
+			hasGitHubIDs = true
+			break
+		}
+	}
 	for key, n := range prConditionKeys(current) {
+		if !hasGitHubIDs && strings.HasPrefix(key, "gh:") {
+			continue
+		}
 		if n > seen[key] {
 			return true
 		}
@@ -773,13 +859,19 @@ func stageProgress(children []subIssue) (bool, string, map[string]any) {
 // recordConditionMet turns a newly satisfied condition into one run input. It
 // names the agent runs whose changes satisfied it, when all of them are known.
 func recordConditionMet(ctx context.Context, q *db.Queries, w db.IssueWakeup, observed map[string]any, causes []string, now time.Time) error {
+	r := conditionMetReceipt(w, observed, causes, now)
+	_, err := q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: r.WakeupID, Revision: r.Revision, EventKey: r.EventKey, EventType: r.EventType, Payload: r.Payload})
+	return err
+}
+
+// conditionMetReceipt is the input a satisfied condition gives its rule.
+func conditionMetReceipt(w db.IssueWakeup, observed map[string]any, causes []string, now time.Time) db.IssueWakeupReceipt {
 	facts := map[string]any{"condition": PublicWakeupCondition(w), "observed": observed, "observed_at": now.UTC().Format(time.RFC3339)}
 	if len(causes) > 0 {
 		facts["source_task_ids"] = causes
 	}
 	payload, _ := json.Marshal(facts)
-	_, err := q.RecordWakeupReceipt(ctx, db.RecordWakeupReceiptParams{ID: dbid.NewV7(), WakeupID: w.ID, Revision: w.Revision, EventKey: "condition:" + now.UTC().Format(time.RFC3339Nano), EventType: wakeupConditionEventType, Payload: payload})
-	return err
+	return db.IssueWakeupReceipt{WakeupID: w.ID, Revision: w.Revision, EventKey: "condition:" + now.UTC().Format(time.RFC3339Nano), EventType: wakeupConditionEventType, Payload: payload}
 }
 
 func stageNeedsPromotion(children []subIssue, stage int32) bool {

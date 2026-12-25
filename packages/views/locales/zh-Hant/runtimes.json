@@ -138,6 +138,32 @@
       "local_daemon": "本地守護程序"
     },
     "rename": "重新命名機器",
+    "pause": {
+      "badge": "已暫停",
+      "title": "新執行",
+      "state_active": "這臺機器接收新執行。",
+      "state_paused": "已暫停。新執行會等待，直到有人恢復這臺機器。",
+      "state_partial": "{{total}} 個執行環境中有 {{paused}} 個已暫停，它們的新執行會等待。",
+      "pause": "暫停",
+      "resume": "恢復",
+      "confirm_title": "暫停 {{name}}？",
+      "confirm_effect": "進行中的執行會繼續到結束。新執行會在佇列中等待，直到你恢復。不會取消任何執行。",
+      "reason_label": "原因（選填，所有人可見）",
+      "no_permission": "只有機器擁有者或工作區管理員可以暫停或恢復它。",
+      "failed": "無法變更暫停狀態，請重試。",
+      "help_label": "暫停的作用",
+      "help_what": "暫停後，這臺機器不再接收新執行。常駐程式保持連線。",
+      "help_when": "在更新或重新啟動之前，或者你自己要用這臺機器時使用。",
+      "help_running": "進行中的執行照常完成。等待中的執行留在佇列裡，恢復後開始。"
+    },
+    "shutdown": {
+      "running_other": "這臺機器上有 {{count}} 個執行正在進行。",
+      "wait": "先不要關機。",
+      "taking_work": "先不要關機。這裡仍可能開始新執行。",
+      "elsewhere": "先不要關機。它還在為另一個工作區工作。請在那裡也暫停它，並等執行完成。",
+      "safe": "可以安全關機。這臺機器上沒有正在進行的執行。",
+      "unknown": "無法確認正在執行的內容。先不要關機。"
+    },
     "rename_dialog": {
       "title": "重新命名機器",
       "description": "用於這臺機器及其所有執行時。",
@@ -188,6 +214,11 @@
     "concurrency_none": "不限制",
     "concurrency_hint": "此執行時上所有 AI 代理同時進行的執行總數上限（{{min}}–{{max}}）。留空表示不限制。",
     "toast_concurrency_failed": "更新並行上限失敗",
+    "daemon_limit_title": "整機上限",
+    "daemon_slots_usage": "此電腦上正在執行的任務：{{active}} / {{max}}",
+    "daemon_limit_hint": "這臺電腦上的所有執行時共用（{{min}}–{{max}}）。",
+    "daemon_limit_pending": "正在等待守護程序套用 {{value}}。",
+    "daemon_cap_warning": "執行時上限 {{cap}} 高於整機上限 {{max}}，因此最多同時執行 {{max}} 個。",
     "visibility_label": {
       "private": "私有",
       "public": "公開",
@@ -270,7 +301,9 @@
     "toast_deleted": "已刪除執行時",
     "toast_delete_failed": "刪除執行時失敗",
     "running_chip_other": "· {{count}} 個進行中",
-    "queued_chip_other": "· {{count}} 個排隊中"
+    "queued_chip_other": "· {{count}} 個排隊中",
+    "registration_error_title": "自定義執行時註冊失敗",
+    "registration_error_hint": "請確認該命令已安裝，並且在這臺機器的守護程序使用的 PATH 中，然後重新啟動守護程序。如果命令本身填寫有誤，工作區管理員可以在自定義執行時中修改。"
   },
   "detail_page": {
     "not_found_title": "未找到執行時",
@@ -350,6 +383,8 @@
     "col_health": "健康度",
     "col_owner": "所有者",
     "col_agents": "AI 代理",
+    "col_slots": "任務",
+    "slots_cap": "上限 {{cap}}",
     "col_cost": "費用 · 7 天",
     "col_cli": "CLI",
     "cost_delta_flat": "持平",
@@ -689,7 +724,6 @@
     "reset_since": "上次記錄後已重置",
     "verdict_ahead": "超出節奏 {{pct}}% · 約 {{duration}}後用完",
     "verdict_on_pace": "依目前節奏可撐到重置",
-    "verdict_limited": "重置後恢復",
     "credits": "Credits",
     "credits_balance": "餘額 {{balance}}",
     "credits_unlimited": "不限",
@@ -702,16 +736,18 @@
     "remaining": "剩餘 {{pct}}%",
     "remaining_short": "剩 {{pct}}%",
     "reset_short": "已重設",
-    "bar_trigger": "額度",
-    "bar_aria": "執行環境剩餘用量",
-    "bar_provider_remaining": "{{provider}} 剩 {{pct}}%",
-    "bar_provider_limited": "{{provider}} 已達上限",
     "tab_my_online": "我的線上",
     "tab_others": "其他",
     "group_my_offline": "我的離線執行環境",
     "group_shared": "工作區共享",
     "empty_my_online": "目前沒有線上的個人執行環境",
-    "manage_runtimes": "管理執行環境"
+    "manage_runtimes": "管理執行環境",
+    "rail_trigger": "執行環境額度",
+    "online_count": "{{count}} 個在線",
+    "short_session_hours": "{{hours}} 小時",
+    "partial_limit": "部分達上限",
+    "synced_ago": "{{ago}}同步",
+    "verdict_ahead_short": "超出節奏 · 約 {{duration}}後用完"
   },
   "mirror": {
     "title": "守護程序鏡像",

@@ -489,3 +489,28 @@ func TestProjectWorkflowSetMappingRequiredKeepsLargePlan(t *testing.T) {
 		t.Fatalf("plan.required has %d rows, want 45", len(rows))
 	}
 }
+
+// --preset sends the step's run preset tier; without it the server keeps
+// the stored one (RC-331).
+func TestWorkflowHandoffSetSendsPresetOnlyWhenPassed(t *testing.T) {
+	for _, tc := range []struct {
+		set  bool
+		want any
+	}{{false, nil}, {true, "eco"}} {
+		_, reqs := workflowTestServer(t)
+		cmd := &cobra.Command{}
+		for _, name := range []string{"handler", "instructions", "instructions-file", "next", "back", "preset", "copy-for-project"} {
+			cmd.Flags().String(name, "", "")
+		}
+		cmd.Flags().String("output", "json", "")
+		if tc.set {
+			_ = cmd.Flags().Set("preset", "eco")
+		}
+		if err := runWorkflowHandoffSet(cmd, []string{testWorkflowUUID, "in_review"}); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if got := lastRequest(t, *reqs, http.MethodPut).Body["preset"]; got != tc.want {
+			t.Fatalf("--preset set=%v: preset = %v, want %v", tc.set, got, tc.want)
+		}
+	}
+}

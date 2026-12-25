@@ -18,6 +18,7 @@
 package ghsnapshot
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -137,62 +139,79 @@ func (c *Client) signAppJWT(now time.Time) (string, error) {
 // within the renew skew of expiry. Concurrent callers for the same installation
 // are collapsed by singleflight, so a cold cache under N workers mints once.
 func (c *Client) installationToken(ctx context.Context, installationID int64) (string, error) {
-	if tok, ok := c.cachedToken(installationID); ok {
-		return tok, nil
+	grant, err := c.installationGrant(ctx, installationID)
+	if err != nil {
+		return "", err
+	}
+	return grant.token, nil
+}
+
+// installationGrant is installationToken returning the token together with
+// the permissions GitHub granted it.
+func (c *Client) installationGrant(ctx context.Context, installationID int64) (cachedToken, error) {
+	if grant, ok := c.cachedGrant(installationID); ok {
+		return grant, nil
 	}
 	v, err, _ := c.sf.Do(strconv.FormatInt(installationID, 10), func() (any, error) {
 		// A concurrent caller may have minted while we waited for the flight.
-		if tok, ok := c.cachedToken(installationID); ok {
-			return tok, nil
+		if grant, ok := c.cachedGrant(installationID); ok {
+			return grant, nil
 		}
 		return c.mintInstallationToken(ctx, installationID)
 	})
 	if err != nil {
-		return "", err
+		return cachedToken{}, err
 	}
-	return v.(string), nil
+	return v.(cachedToken), nil
 }
 
 // cachedToken returns a cached token that is still outside the renew skew.
 func (c *Client) cachedToken(installationID int64) (string, bool) {
+	grant, ok := c.cachedGrant(installationID)
+	return grant.token, ok
+}
+
+// cachedGrant returns the cached token and its permissions while the token is
+// still outside the renew skew.
+func (c *Client) cachedGrant(installationID int64) (cachedToken, bool) {
 	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if t, ok := c.tokens[installationID]; ok && now.Add(tokenRenewSkew).Before(t.expiry) {
-		return t.token, true
+		return t, true
 	}
-	return "", false
+	return cachedToken{}, false
 }
 
 // mintInstallationToken exchanges the App JWT for a fresh installation token and
 // caches it. Called under singleflight, so only one runs per installation.
-func (c *Client) mintInstallationToken(ctx context.Context, installationID int64) (string, error) {
+func (c *Client) mintInstallationToken(ctx context.Context, installationID int64) (cachedToken, error) {
 	now := c.now()
 	appJWT, err := c.signAppJWT(now)
 	if err != nil {
-		return "", err
+		return cachedToken{}, err
 	}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(c.apiBase, "/"), installationID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
-		return "", err
+		return cachedToken{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+appJWT)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return cachedToken{}, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if isRateLimited(resp, body) {
-		return "", rateLimitFromResponse(resp, c.now())
+		return cachedToken{}, rateLimitFromResponse(resp, c.now())
 	}
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		// Never echo the body — a token-mint failure body can contain sensitive
 		// hints; the status code is enough to diagnose.
-		return "", fmt.Errorf("github installation token: unexpected status %d", resp.StatusCode)
+		return cachedToken{}, fmt.Errorf("github installation token: unexpected status %d", resp.StatusCode)
 	}
 	var parsed struct {
 		Token       string            `json:"token"`
@@ -200,10 +219,10 @@ func (c *Client) mintInstallationToken(ctx context.Context, installationID int64
 		Permissions map[string]string `json:"permissions"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "", errors.New("github installation token: malformed response")
+		return cachedToken{}, errors.New("github installation token: malformed response")
 	}
 	if parsed.Token == "" {
-		return "", errors.New("github installation token: empty token")
+		return cachedToken{}, errors.New("github installation token: empty token")
 	}
 	expiry := now.Add(time.Hour)
 	if parsed.ExpiresAt != "" {
@@ -211,10 +230,11 @@ func (c *Client) mintInstallationToken(ctx context.Context, installationID int64
 			expiry = t
 		}
 	}
+	grant := cachedToken{token: parsed.Token, expiry: expiry, permissions: parsed.Permissions}
 	c.mu.Lock()
-	c.tokens[installationID] = cachedToken{token: parsed.Token, expiry: expiry, permissions: parsed.Permissions}
+	c.tokens[installationID] = grant
 	c.mu.Unlock()
-	return parsed.Token, nil
+	return grant, nil
 }
 
 // tokenCanRead reports whether the installation's cached token was granted at
@@ -223,7 +243,24 @@ func (c *Client) mintInstallationToken(ctx context.Context, installationID int64
 func (c *Client) tokenCanRead(installationID int64, permission string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch c.tokens[installationID].permissions[permission] {
+	return grantsRead(c.tokens[installationID].permissions, permission)
+}
+
+// installationCanRead reports whether the installation's current token was
+// granted at least read access to permission. A 401 elsewhere on the
+// installation can empty the cache mid-snapshot; that is not a missing
+// permission, so the answer comes from the shared token path, which waits for
+// the replacement. A failed renewal is returned rather than read as "no".
+func (c *Client) installationCanRead(ctx context.Context, installationID int64, permission string) (bool, error) {
+	grant, err := c.installationGrant(ctx, installationID)
+	if err != nil {
+		return false, err
+	}
+	return grantsRead(grant.permissions, permission), nil
+}
+
+func grantsRead(permissions map[string]string, permission string) bool {
+	switch permissions[permission] {
 	case "read", "write", "admin":
 		return true
 	}
@@ -233,21 +270,49 @@ func (c *Client) tokenCanRead(installationID int64, permission string) bool {
 // restGet authenticates against a fixed API path. Response bodies and tokens
 // never appear in errors; permission failures must not pause an installation.
 func (c *Client) restGet(ctx context.Context, installationID int64, path string) (json.RawMessage, error) {
-	token, err := c.installationToken(ctx, installationID)
-	if err != nil {
-		return nil, err
-	}
+	return c.restDo(ctx, installationID, http.MethodGet, path, nil)
+}
+
+func (c *Client) restDo(ctx context.Context, installationID int64, method, path string, payload []byte) (json.RawMessage, error) {
 	endpoint := strings.TrimRight(c.apiBase, "/") + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
+	token, canRetry := c.cachedToken(installationID)
+	var resp *http.Response
+	for {
+		if !canRetry {
+			var err error
+			token, err = c.installationToken(ctx, installationID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		resp, err = c.httpClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusUnauthorized {
+			break
+		}
+		resp.Body.Close()
+		// A delayed rejection must not evict another caller's replacement.
+		c.mu.Lock()
+		if c.tokens[installationID].token == token {
+			delete(c.tokens, installationID)
+		}
+		c.mu.Unlock()
+		if !canRetry {
+			return nil, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		canRetry = false
 	}
 	defer resp.Body.Close()
 	const maxBody = 8 << 20
@@ -258,13 +323,39 @@ func (c *Client) restGet(ctx context.Context, installationID int64, path string)
 	if isRateLimited(resp, body) {
 		return nil, rateLimitFromResponse(resp, c.now())
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && (method == http.MethodGet || resp.StatusCode != http.StatusCreated) {
 		return nil, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
 	}
 	if len(body) > maxBody {
 		return nil, errors.New("github REST: response exceeds size limit")
 	}
 	return body, nil
+}
+
+// ErrStatusesNotWritable means no commit status was sent because statuses:write is not granted.
+var ErrStatusesNotWritable = errors.New("github: installation lacks statuses:write")
+
+// GetJSON decodes a fixed REST API path read with the installation token.
+func (c *Client) GetJSON(ctx context.Context, installationID int64, path string, v any) error {
+	body, err := c.restGet(ctx, installationID, path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
+}
+
+// PostCommitStatus sets one commit status at path, only with a statuses:write grant.
+func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, path, state, statusContext, description string) error {
+	grant, err := c.installationGrant(ctx, installationID)
+	if err != nil {
+		return err
+	}
+	if granted := grant.permissions["statuses"]; granted != "write" && granted != "admin" {
+		return ErrStatusesNotWritable
+	}
+	body, _ := json.Marshal(map[string]string{"state": state, "context": statusContext, "description": description})
+	_, err = c.restDo(ctx, installationID, http.MethodPost, path, body)
+	return err
 }
 
 func isRateLimited(resp *http.Response, body []byte) bool {
@@ -310,4 +401,37 @@ func rateLimitFromResponse(resp *http.Response, now time.Time) *RateLimitError {
 		wait = 5 * time.Minute
 	}
 	return &RateLimitError{RetryAfter: wait}
+}
+
+// MergedInto reports a merged pull request's merge commit and whether the
+// deployed commit contains it: GitHub's compare from the merge commit to the
+// deployed one is ahead or identical exactly when the merge is an ancestor
+// (RC-308).
+func (c *Client) MergedInto(ctx context.Context, installationID int64, owner, repo string, number int32, deployedSHA string) (string, bool, error) {
+	base := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+	raw, err := c.restGet(ctx, installationID, fmt.Sprintf("%s/pulls/%d", base, number))
+	if err != nil {
+		return "", false, err
+	}
+	var pr struct {
+		Merged         bool   `json:"merged"`
+		MergeCommitSHA string `json:"merge_commit_sha"`
+	}
+	if err = json.Unmarshal(raw, &pr); err != nil {
+		return "", false, errors.New("github REST: unreadable pull request")
+	}
+	if !pr.Merged || pr.MergeCommitSHA == "" {
+		return "", false, nil
+	}
+	raw, err = c.restGet(ctx, installationID, base+"/compare/"+url.PathEscape(pr.MergeCommitSHA)+"..."+url.PathEscape(deployedSHA))
+	if err != nil {
+		return pr.MergeCommitSHA, false, err
+	}
+	var cmp struct {
+		Status string `json:"status"`
+	}
+	if err = json.Unmarshal(raw, &cmp); err != nil {
+		return pr.MergeCommitSHA, false, errors.New("github REST: unreadable compare")
+	}
+	return pr.MergeCommitSHA, cmp.Status == "ahead" || cmp.Status == "identical", nil
 }

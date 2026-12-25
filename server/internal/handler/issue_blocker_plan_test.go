@@ -81,7 +81,7 @@ func TestListIssueBlockersGenericPlanLooksUpEachIssue(t *testing.T) {
 		`CREATE INDEX idx_issue_workspace_position ON issue (workspace_id, position, created_at DESC, id DESC)`,
 		`CREATE TABLE issue_blocker (workspace_id UUID NOT NULL, issue_id UUID NOT NULL, blocker_issue_id UUID NOT NULL)`,
 		`CREATE UNIQUE INDEX issue_blocker_unique ON issue_blocker (workspace_id, issue_id, blocker_issue_id)`,
-		`CREATE TABLE issue_status (workspace_id UUID NOT NULL, key TEXT NOT NULL, category TEXT NOT NULL)`,
+		`CREATE TABLE issue_status (workspace_id UUID NOT NULL, key TEXT NOT NULL, category TEXT NOT NULL, releases_blockers BOOLEAN)`,
 		`CREATE UNIQUE INDEX idx_issue_status_workspace_key ON issue_status (workspace_id, key)`,
 		`CREATE TABLE project (id UUID PRIMARY KEY, workspace_id UUID NOT NULL, visibility TEXT NOT NULL)`,
 		`INSERT INTO issue (id, workspace_id, number, title, status, project_id, parent_issue_id, stage, position)

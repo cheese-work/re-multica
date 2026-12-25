@@ -12,7 +12,7 @@ func TestCheck(t *testing.T) {
 	}{
 		{"fix(cli): refuse unmarked titles (RC-1) [squash]", true},
 		{"[merge] feat(daemon): add a guard (RC-2)", true},
-		{"[squash] x", true},
+		{"[squash] fix: x", true},
 		{"fix(cli): refuse unmarked titles (RC-1)", false},
 		{"", false},
 		{"[squash] fix(cli): both (RC-1) [merge]", false},
@@ -36,6 +36,39 @@ func TestCheck(t *testing.T) {
 		{"fix(merge): handle merge conflicts (RC-1) [squash]", true},
 		{"feat: add [beta] merge view (RC-1) [squash]", true},
 		{"[merge] fix(ui): rebase banner copy (RC-1)", true},
+		// Conventional type(scope)!: subject, as commitlint's config-conventional reads it.
+		{"feat(gh-guard)!: drop a flag (RC-1) [squash]", true},
+		{"feat!: drop a flag (RC-1) [squash]", true},
+		{"revert: feat(x): y (RC-1) [squash]", true},
+		{"[merge] chore(sync): upstream v0.17.0 (RC-1)", true},
+		{"build(deps, web): bump vite (RC-1) [squash]", true},
+		// Real titles that reached CI or main without one: doop#205 and doop#89 went
+		// red on commitlint, re-multica#5 and re-multica#17 landed as is.
+		{"probe: pull_request_target policy check (CHE-9850), do not merge [squash]", false},
+		{"spike(flutter-lane): S1b, Dart compiled and hot-reloaded in the viewer's browser with package:dartpad (CHE-7478) [squash]", false},
+		{"[squash] design(rc84): lock approved Option A for S6, S5a and S7 (RC-95)", false},
+		{"sync upstream v0.17.0 into re-multica main (RC-175) [merge]", false},
+		{"[squash] x", false},
+		{"Fix(cli): upper-case type (RC-1) [squash]", false},
+		{"fix:no space (RC-1) [squash]", false},
+		{"fix(): empty scope (RC-1) [squash]", false},
+		{"fix(cli) : space before the colon (RC-1) [squash]", false},
+		{"fix(cli):  two spaces (RC-1) [squash]", false},
+		{"fix(cli): [squash]", false},
+		{"[merge] fix(cli):", false},
+		{"feature(cli): unknown type (RC-1) [squash]", false},
+		{"(RC-1) fix(cli): key first [squash]", false},
+		// Blank scope or subject by Unicode whitespace, and padding before the type.
+		{"fix( ): blank scope (RC-1) [squash]", false},
+		{"fix(\u3000): ideographic scope (RC-1) [squash]", false},
+		{"[squash] fix: \u3000", false},
+		{"fix: \u00a0no-break space first (RC-1) [squash]", false},
+		{"fix: \u3000 [merge]", false},
+		{"  fix: padded (RC-1) [merge]", false},
+		{"\u3000fix: padded (RC-1) [merge]", false},
+		{"[squash]  fix: two spaces after a leading marker (RC-1)", true},
+		{"fix( cli ): padded scope (RC-1) [squash]", true},
+		{"fix: x\u3000y (RC-1) [squash]", true},
 	} {
 		err := Check(tc.title)
 		if (err == nil) != tc.ok {
@@ -99,6 +132,7 @@ func TestCheckGH(t *testing.T) {
 		{"help=f then fill", []string{"pr", "create", "--help=f", "--fill"}, false},
 		{"help=T without a title", []string{"pr", "create", "--help=T"}, true},
 		{"recover file named false", []string{"pr", "create", "--recover", "false", "-t", good}, false},
+		{"empty recover value", []string{"pr", "create", "--recover=", "-t", good}, false},
 		{"editor=0 with a title", []string{"pr", "create", "--editor=0", "-t", good}, true},
 		{"bool flag with a value", []string{"pr", "create", "--draft=false", "--dry-run", "-t", good}, true},
 		{"other commands keep their own flags", []string{"repo", "view", "--json", "name"}, true},

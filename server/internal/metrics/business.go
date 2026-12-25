@@ -20,6 +20,7 @@ var runtimeSweepStageDurationBuckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.0
 
 const (
 	RuntimeSweepStageLiveness                 = "runtime_liveness"
+	RuntimeSweepStageFallback                 = "runtime_fallback"
 	RuntimeSweepStageOfflineTasks             = "offline_runtime_tasks"
 	RuntimeSweepStageReconnectRetries         = "runtime_reconnect_retries"
 	RuntimeSweepStageStaleTasks               = "stale_tasks"
@@ -117,6 +118,7 @@ type BusinessMetrics struct {
 	// heartbeat (MUL-11328). Its _count is the request rate, its _sum the
 	// runtime beats those requests carry.
 	daemonHTTPHeartbeatRuntimes *prometheus.HistogramVec
+	daemonResources             daemonResources
 
 	activeMu    sync.Mutex
 	activeTasks map[string]activeTaskLabels
@@ -129,6 +131,7 @@ type BusinessMetrics struct {
 func NewBusinessMetrics() *BusinessMetrics {
 	validateBusinessMetricLabels()
 	m := &BusinessMetrics{
+		daemonResources: daemonResources{samples: map[string]daemonResourceSample{}},
 		taskEnqueued: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "multica",
 			Subsystem: "agent_task",
@@ -458,6 +461,7 @@ func (m *BusinessMetrics) Collectors() []prometheus.Collector {
 		m.githubPRSnapshotRefresh,
 		m.taskMessageBatchRows,
 		m.daemonHTTPHeartbeatRuntimes,
+		&m.daemonResources,
 	}, m.events.collectors()...)
 }
 
@@ -812,6 +816,7 @@ func (m *BusinessMetrics) ObserveRuntimeSweepStage(stage string, duration time.D
 func normalizeRuntimeSweepStage(stage string) string {
 	switch stage {
 	case RuntimeSweepStageLiveness,
+		RuntimeSweepStageFallback,
 		RuntimeSweepStageOfflineTasks,
 		RuntimeSweepStageReconnectRetries,
 		RuntimeSweepStageStaleTasks,

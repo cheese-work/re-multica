@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Migration 990007 down keeps Eco quality history: it refuses while any
+// Migration 990016 down keeps Eco quality history: it refuses while any
 // outcome or stop, reset or not, exists, and drops both tables only when
 // neither remains.
 func TestRunPresetOutcomeRollbackKeepsQualityHistory(t *testing.T) {
@@ -43,8 +43,8 @@ func TestRunPresetOutcomeRollbackKeepsQualityHistory(t *testing.T) {
 	if err := exec(`SELECT set_config('search_path', $1, false)`, schema); err != nil {
 		t.Fatalf("set search path: %v", err)
 	}
-	applyMigrationFile(t, ctx, conn.Conn(), "990007_run_preset_eco_outcome.up.sql")
-	applyMigrationFile(t, ctx, conn.Conn(), "990008_run_preset_eco_stop_active_idx.up.sql")
+	applyMigrationFile(t, ctx, conn.Conn(), "990016_run_preset_eco_outcome.up.sql")
+	applyMigrationFile(t, ctx, conn.Conn(), "990017_run_preset_eco_stop_active_idx.up.sql")
 	if err := exec(`INSERT INTO agent_task_run_preset_outcome (cohort, issue_id, kind, task_id, workspace_id, recorded_by)
 		VALUES ('c', gen_random_uuid(), 'decision', gen_random_uuid(), gen_random_uuid(), gen_random_uuid());
 		INSERT INTO run_preset_eco_stop (cohort, workspace_id, reason, reset_by, reset_at)
@@ -55,8 +55,8 @@ func TestRunPresetOutcomeRollbackKeepsQualityHistory(t *testing.T) {
 		VALUES ('c', gen_random_uuid(), 'r'), ('c', gen_random_uuid(), 'r')`); err == nil {
 		t.Fatal("a cohort held two active stops")
 	}
-	applyMigrationFile(t, ctx, conn.Conn(), "990008_run_preset_eco_stop_active_idx.down.sql")
-	down := readMigrationFile(t, "990007_run_preset_eco_outcome.down.sql")
+	applyMigrationFile(t, ctx, conn.Conn(), "990017_run_preset_eco_stop_active_idx.down.sql")
+	down := readMigrationFile(t, "990016_run_preset_eco_outcome.down.sql")
 	tables := func() int {
 		var n int
 		if err := conn.QueryRow(ctx, `SELECT (to_regclass('agent_task_run_preset_outcome') IS NOT NULL)::int + (to_regclass('run_preset_eco_stop') IS NOT NULL)::int`).Scan(&n); err != nil {
@@ -72,7 +72,7 @@ func TestRunPresetOutcomeRollbackKeepsQualityHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	applyMigrationFile(t, ctx, conn.Conn(), "990007_run_preset_eco_outcome.down.sql")
+	applyMigrationFile(t, ctx, conn.Conn(), "990016_run_preset_eco_outcome.down.sql")
 	if tables() != 0 {
 		t.Fatal("down left a table with nothing to keep")
 	}

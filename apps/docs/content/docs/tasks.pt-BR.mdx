@@ -89,13 +89,13 @@ Quando um agente tem **Restringir detalhes de ferramentas** ativado (em **Config
 
 ## Falhas e novas tentativas automáticas [#failures-and-automatic-retries]
 
-Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas.
+Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas. Uma rejeição do provedor com HTTP 429, 503 ou 529 recebe até quatro tentativas.
 
 Erros retornados pelo próprio agente geralmente não são repetidos automaticamente. Credenciais expiradas, cota esgotada, erro de configuração ou um modelo incapaz de atender à solicitação exigem corrigir a causa primeiro e depois acionar uma nova tentativa manual.
 
 O modo **apenas executar** de uma Automação não faz nova tentativa automática, para evitar sobreposição com o próximo disparo agendado. O modo **criar tarefa** produz execuções normais de tarefa, portanto falhas de infraestrutura continuam sendo repetidas segundo as regras acima. Ambos os modos mostram o resultado final no histórico de execuções da Automação.
 
-Quando uma tarefa não tem nenhuma outra execução ativa nem uma nova tentativa aguardando para rodar, uma falha move a tarefa de `in_progress` de volta para `todo`.
+Quando uma tarefa não tem nenhuma outra execução ativa nem uma nova tentativa aguardando para rodar, uma falha move a tarefa de `in_progress` de volta para `todo`. A exceção é uma falha transitória sem nenhuma nova tentativa automática restante: a tarefa vai para `blocked`, com um comentário informando o motivo da falha e o próximo passo. Uma tarefa que ainda aguarda um despertar, uma pergunta sem resposta ou um bloqueio em aberto mantém o status.
 
 ## Referência de motivos de falha [#failure-reason-reference]
 
@@ -127,8 +127,8 @@ O prefixo `agent_error.` é omitido nesta tabela.
 | --- | --- | --- |
 | `provider_auth_or_access` | Falha de autenticação ou acesso negado pelo provedor do modelo (401/403) | Faça login novamente nessa ferramenta de código com IA ou verifique a chave de API |
 | `provider_quota_limit` | Cota ou saldo esgotado | Recarregue o saldo ou troque de conta |
-| `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | Tente novamente mais tarde |
-| `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | Tente novamente mais tarde |
+| `provider_capacity_or_rate_limit` | Limite de taxa atingido ou falta de capacidade | 429 e 529 são repetidos automaticamente após 30 s, 2 min e 5 min; nos demais casos, tente mais tarde |
+| `provider_server_error` | Erro de servidor do provedor do modelo (5xx) | 503 é repetido automaticamente após 30 s, 2 min e 5 min; nos demais casos, tente mais tarde |
 | `provider_network` | Falha de rede ao acessar o provedor do modelo | Repete automaticamente; verifique a rede da máquina executora se persistir |
 | `provider_content_filter` | O filtro de conteúdo do provedor do modelo bloqueou a solicitação ou a resposta | Não repete automaticamente; reformule a solicitação ou revise as configurações de filtro do provedor |
 | `model_not_found_or_unavailable` | O modelo não existe ou está indisponível no momento | Escolha um modelo disponível nas configurações do agente |
@@ -157,9 +157,31 @@ multica issue runs <issue-id> --full-id
 multica issue rerun-task <run-id>
 ```
 
-Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para iniciar uma sessão e um diretório de trabalho novos.
+Um UUID completo de execução funciona sem `--issue`; prefixos curtos exigem `--issue` para selecionar a tarefa. Esse comando repete o agente original e o contexto de disparo com as mesmas regras de continuidade do botão de tentar novamente. Adicione `--fresh` para tentar novamente com uma nova sessão. Os arquivos visíveis dependem dos recursos do projeto; consulte [Executar novamente com uma nova sessão](#fresh-rerun).
 
-O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma sessão e um diretório de trabalho novos.
+O antigo comando `multica issue rerun <issue-id>` está obsoleto e oculto da ajuda. Ele continua disponível para scripts existentes e segue iniciando o responsável atual com uma nova sessão, com as [mesmas regras sobre arquivos visíveis](#fresh-rerun).
+
+### Executar novamente com uma nova sessão [#fresh-rerun]
+
+`rerun-task --fresh` envia novamente a solicitação original ao agente original, sem a conversa anterior. Use essa opção para repetir aquela solicitação, não para avançar para a próxima etapa: executar novamente uma execução que deveria publicar pede ao agente que publique outra vez. Para a próxima etapa, escreva uma nova instrução na tarefa. A execução de acompanhamento iniciada assim só continua a sessão anterior se ocorrer no mesmo runtime e a sessão ainda puder ser usada.
+
+Os arquivos visíveis em uma nova execução com `--fresh` dependem da origem do código:
+
+| Origem do código | O que a nova execução com `--fresh` vê |
+|---|---|
+| Repositório gerenciado | Um novo diretório de trabalho, sem os arquivos não commitados do anterior. `multica repo checkout` parte do `ref` indicado ou, se não houver, da branch padrão do repositório remoto |
+| Diretório local, `in_place` | A mesma pasta, incluindo alterações não commitadas |
+| Diretório local, `worktree` | A branch do agente para esta tarefa, se o Multica puder confirmar que ela lhe pertence e se ela ainda não tiver sido mesclada ao seu `HEAD`. Caso contrário, em geral, o seu `HEAD` atual. As execuções de atribuição e todos os tópicos de comentários da tarefa compartilham essa branch. Suas alterações locais não commitadas são incluídas |
+
+Para diretórios locais, consulte [Como as execuções compartilham o diretório](/project-resources#how-runs-share-the-directory).
+
+Antes de executar novamente, salve o progresso onde a nova sessão possa encontrá-lo:
+
+- **Progresso e próximas etapas de uma tarefa**: a descrição da tarefa ou um comentário.
+- **Convenções compartilhadas entre tarefas**: um [documento do espaço de trabalho](/workspace-docs) com link na tarefa.
+- **Planos que mudam com o código**: arquivos no repositório. Em um repositório gerenciado, um commit que existe apenas na branch da execução anterior não aparece por padrão em um novo checkout. Mescle-o na branch de onde os checkouts partem ou faça push da branch e informe na tarefa o repositório, a branch e o caminho do arquivo. Peça ao agente que execute `multica repo checkout <url> --ref <branch>` antes de ler o arquivo.
+
+Nas instruções do agente, peça que ele leia primeiro os materiais indicados pela tarefa e os mantenha atualizados. Mantenha na tarefa os caminhos que só valem para ela, pois as instruções do agente se aplicam a todo o trabalho dele. As instruções orientam o agente, mas não garantem que ele leia ou atualize um arquivo todas as vezes; confirme que o progresso foi salvo antes de executar novamente.
 
 ## Conclusão da execução e conclusão da tarefa
 
@@ -191,6 +213,7 @@ A nova tentativa automática cobre apenas as falhas transitórias abaixo e se ap
 | Codex travado sem saída útil | 2 por padrão |
 | Falha ao baixar o pacote de skill | 2 por padrão (o processo do agente ainda não começou nesse ponto; pacotes já baixados vêm do cache local) |
 | Interrupção de rede da ferramenta | Até 3; a última tentativa começa após um intervalo de cerca de 5 segundos |
+| Rejeição do provedor com HTTP 429, 503 ou 529 | Até 4 (primeira execução + 3 novas tentativas), iniciadas 30 segundos, 2 minutos e 5 minutos após cada falha |
 
 Todos os demais motivos de falha (autenticação, cota, configuração, modelo e assim por diante) nunca são repetidos automaticamente; corrija a causa primeiro e tente novamente manualmente.
 

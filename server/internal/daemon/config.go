@@ -64,6 +64,10 @@ const (
 	//
 	// Set MULTICA_AGENT_IDLE_WATCHDOG=0 to disable the whole watchdog suite.
 	DefaultAgentIdleWatchdog                    = 2 * time.Hour
+	// DefaultAgentToolWatchdog caps one silent tool call (RC-330): a run that
+	// waits inside a tool holds a concurrency slot, so the tool budget is
+	// min(idle, 30m) unless MULTICA_AGENT_TOOL_WATCHDOG raises it.
+	DefaultAgentToolWatchdog                    = 30 * time.Minute
 	DefaultRuntimeName                          = "Local Agent"
 	DefaultWorkspaceBootstrapSyncInterval       = 30 * time.Second
 	DefaultWorkspaceLegacySyncInterval          = 5 * time.Minute
@@ -154,6 +158,7 @@ type Config struct {
 	EnvTailscale                   bool                  // MULTICA_ENV_TAILSCALE: take the public host from Tailscale and bridge loopback-only servers onto the tailnet address (default: off)
 	HealthPort                     int                   // local HTTP port for health checks (default: 19514)
 	MaxConcurrentTasks             int                   // max tasks running in parallel (default: 20)
+	ResourceMetrics                bool                  // report host load, memory, disk and folder sizes with heartbeats (default: false)
 	GCEnabled                      bool                  // enable periodic workspace garbage collection (default: true)
 	AgentProposalMCP               bool                  // serve the task-local propose_agent_update MCP tool (MULTICA_AGENT_PROPOSAL_MCP=1; default off)
 	GCInterval                     time.Duration         // how often the GC loop runs (default: 2h)
@@ -174,6 +179,7 @@ type Config struct {
 	GCHermesMemoryTTL              time.Duration         // reclaim a per-agent Hermes memory store (<profile dir>/hermes-state/<agent>/<profile>) untouched for at least this long, so a deleted agent's memory does not sit on disk forever (default: 90d, set 0 to disable)
 	GCHermesSessionTTL             time.Duration         // reclaim a per-conversation Hermes session store (<profile dir>/hermes-sessions/<agent>/<profile>/<conversation>) untouched for at least this long, so a done or abandoned conversation's transcript does not accumulate forever (default: 14d, set 0 to disable)
 	GCTaskTempLegacyTTL            time.Duration         // reclaim a per-task temp dir (<temp base>/multica-task-*) that carries no execution lock — i.e. left by a daemon predating the lock — once nothing inside it has been touched for this long. Dirs that DO carry the lock are reclaimed on liveness, never on age, so this knob does not apply to them. Neither does it reclaim a dir holding no task content — an old empty leftover, or a shell left by a daemon that died between creating the dir and publishing its lock — because holding no content is exactly what a dir currently being published looks like (default: 0, disabled — see DefaultGCTaskTempLegacyTTL)
+	TaskCacheIsolation             bool                  // give each task a private <env root>/task-cache dir, point XDG_CACHE_HOME, GOCACHE, GOMODCACHE, npm_config_cache, GRADLE_USER_HOME and PIP_CACHE_DIR at it unless custom_env sets them, and purge it when the run ends (default: false)
 	AutoUpdateEnabled              bool                  // periodically check for a newer CLI release and self-update when idle (default: true on Multica Cloud, false on self-host)
 	AutoUpdateCheckInterval        time.Duration         // how often the auto-update loop polls for a new release (default: 6h)
 	UpdateSource                   string                // "" = public releases; UpdateSourceServer = only the server's daemon release mirror
@@ -205,7 +211,7 @@ type Config struct {
 	CodexThreadHandshakeTimeout time.Duration
 	OpenCodeIdleWatchdog        time.Duration // OpenCode-specific no-message window; 0 falls back to AgentIdleWatchdog and values above it cannot extend the global bound
 	AgentIdleWatchdog           time.Duration // force-stop a run when the backend goes silent this long with an empty queue (0 = disabled)
-	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to AgentIdleWatchdog, so operators tune one number unless they deliberately want a wider tool budget
+	AgentToolWatchdog           time.Duration // force-stop a run when a single tool call stays in flight (silent) this long (0 = never force-stop during a tool call, which now also covers a live Cursor background shell); defaults to min(AgentIdleWatchdog, 30m) (RC-330)
 	ClaudeArgs                  []string
 	CodexArgs                   []string
 	CodebuddyArgs               []string
@@ -417,6 +423,9 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		return Config{}, err
 	}
 
+	// RC-330 caps that default at DefaultAgentToolWatchdog (30m), so a run that
+	// waits inside one tool call frees its slot; the rest of this note predates it.
+	//
 	// The in-flight-tool budget defaults to the idle budget: the tool window
 	// only ever existed because 30 min was too short for a real build/install/
 	// test, and now that the idle budget is sized for the longest legitimate
@@ -441,7 +450,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// tool that never returns already has: such a run is bounded only by
 	// MULTICA_AGENT_TIMEOUT, which is itself 0 by default. Operators who want a
 	// stalled background shell bounded must leave this non-zero.
-	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", agentIdleWatchdog)
+	agentToolWatchdog, err := durationFromEnv("MULTICA_AGENT_TOOL_WATCHDOG", min(agentIdleWatchdog, DefaultAgentToolWatchdog))
 	if err != nil {
 		return Config{}, err
 	}
@@ -732,6 +741,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 	// off (don't clobber my fork) argues the opposite way for the latter: an
 	// operator who installed a build by hand wants the daemon to run it.
 	// Default on for every CLI-launched daemon; Desktop opts out at the loop.
+	taskCacheIsolation := boolFromEnv("MULTICA_TASK_CACHE_ISOLATION", false)
 	autoReloadEnabled := boolFromEnv("MULTICA_DAEMON_AUTO_RELOAD", true)
 	if overrides.DisableAutoReload {
 		autoReloadEnabled = false
@@ -752,6 +762,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		WorkspacesRoot:                  workspacesRoot,
 		EnvPublicHost:                   envPublicHost,
 		EnvTailscale:                    envTailscale,
+		ResourceMetrics:                 boolFromEnv("MULTICA_RESOURCE_METRICS", false),
 		GCEnabled:                       gcEnabled,
 		AgentProposalMCP:                os.Getenv("MULTICA_AGENT_PROPOSAL_MCP") == "1",
 		GCInterval:                      gcInterval,
@@ -776,6 +787,7 @@ func LoadConfig(overrides Overrides) (Config, error) {
 		AutoUpdateCheckInterval:         autoUpdateInterval,
 		UpdateSource:                    updateSource,
 		AutoReloadEnabled:               autoReloadEnabled,
+		TaskCacheIsolation:              taskCacheIsolation,
 		HealthPort:                      healthPort,
 		MaxConcurrentTasks:              maxConcurrentTasks,
 		CodexInheritUserHooks:           inheritHooks,

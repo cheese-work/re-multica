@@ -177,6 +177,26 @@ describe("redactSecrets", () => {
     expect(result).not.toContain("s3cret");
   });
 
+  it("matches the same connection strings as the server", () => {
+    const masked: [string, string][] = [
+      [["rediss://:", "Pa55word", "@cache:6380"].join(""), "[REDACTED CONNECTION STRING]@cache:6380"],
+      [["postgres://app:", "/ab//cd", "@db/x"].join(""), "[REDACTED CONNECTION STRING]@db/x"],
+      [["postgres://app@server:", "Pa55word", "@db.net/x"].join(""), "[REDACTED CONNECTION STRING]@db.net/x"],
+    ];
+    for (const [input, want] of masked) expect(redactSecrets(input)).toBe(want);
+
+    const noPassword = "postgres://localhost:5432/app?email=alice@example.com";
+    expect(redactSecrets(noPassword)).toBe(noPassword);
+  });
+
+  it("scans a long line after a connection-string prefix in linear time", () => {
+    // Milliseconds when linear, well over ten seconds when it backtracks.
+    const input = "postgres://u:" + "a".repeat(200_000);
+    const start = performance.now();
+    expect(redactSecrets(input)).toBe(input);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+
   it("keeps a prefixed env var name and redacts only the value", () => {
     const githubToken = ["ghp_", "a".repeat(36)].join("");
     const cases: [string, string][] = [
@@ -213,7 +233,7 @@ describe("redactSecrets", () => {
       "GITHUB TOKEN", "GITLAB TOKEN", "GOOGLE API KEY", "JWT", "PRIVATE KEY", "SLACK TOKEN", "STRIPE KEY",
       "URL CREDENTIALS",
     ];
-    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
+    for (const marker of ["[REDACTED]", "[REDACTED_MULTICA_TOKEN]", "[REDACTED_HUGGING_FACE_TOKEN]", "[REDACTED_NPM_TOKEN]", "[REDACTED_XAI_API_KEY]", ...labels.map((l) => `[REDACTED ${l}]`)]) {
       expect(redactSecrets(`API_KEY=${marker}`)).toBe(`API_KEY=${marker}`);
     }
   });
@@ -291,5 +311,44 @@ describe("redactSecrets", () => {
     ]) {
       expect(redactSecrets(s)).toBe(s);
     }
+  });
+
+  describe("xAI API keys", () => {
+    const key = "xai-" + "aB3_dE6f".repeat(10);
+
+    it("redacts a key wherever it appears", () => {
+      for (const [input, want] of [
+        [`key is ${key} ok`, "key is [REDACTED_XAI_API_KEY] ok"],
+        [`{"XAI_API_KEY":"${key}"}`, '{"XAI_API_KEY":"[REDACTED_XAI_API_KEY]"}'],
+        [`https://example.com/v1?key=${key}&a=1`, "https://example.com/v1?key=[REDACTED_XAI_API_KEY]&a=1"],
+        [`XAI_API_KEY=${key}`, "XAI_API_KEY=[REDACTED_XAI_API_KEY]"],
+        [`Authorization: Bearer ${key}`, "Authorization: Bearer [REDACTED]"],
+        [String.raw`{"t":"line1\n${key}\t${key}"}`, String.raw`{"t":"line1\n[REDACTED_XAI_API_KEY]\t[REDACTED_XAI_API_KEY]"}`],
+      ] as const) {
+        expect(redactSecrets(input)).toBe(want);
+        expect(redactSecrets(want)).toBe(want);
+      }
+    });
+
+    it("masks the whole surrounding password or assigned value", () => {
+      expect(redactSecrets(`redis://app:pre-${key}-tail@cache.example.com:6379`)).toBe(
+        "[REDACTED CONNECTION STRING]@cache.example.com:6379",
+      );
+      expect(redactSecrets(`DB_PASSWORD=pre-${key}-tail`)).toBe("DB_PASSWORD=[REDACTED CREDENTIAL]");
+    });
+
+    it("leaves xai- strings without the key shape alone", () => {
+      for (const s of [
+        key.slice(0, -1),
+        key + "0",
+        key + "_",
+        "X" + key,
+        "_" + key,
+        key.slice(0, 40) + "-" + key.slice(41),
+        "xai-grok-runtime",
+      ]) {
+        expect(redactSecrets(s)).toBe(s);
+      }
+    });
   });
 });

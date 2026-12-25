@@ -2,7 +2,7 @@ package publicmcp
 
 import "github.com/multica-ai/multica/server/internal/auth"
 
-// Public MCP tool names (14 semantic tools).
+// Public MCP tool names (15 semantic tools).
 const (
 	toolListWorkspaces      = "list_workspaces"
 	toolSearch              = "search"
@@ -13,6 +13,7 @@ const (
 	toolGetDoc              = "get_doc"
 	toolListAgentsAndSquads = "list_agents_and_squads"
 	toolListMembers         = "list_members"
+	toolListRuns            = "list_runs"
 	toolCreateIssue         = "create_issue"
 	toolUpdateIssue         = "update_issue"
 	toolAddComment          = "add_comment"
@@ -159,7 +160,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolGetIssue,
-				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and comment thread summaries or an expanded thread. The first page without thread_id also has latest_comments: the newest comment_limit comments across roots and replies (default 3), each with the thread_id to expand. Files issue.attachments lists in full appear on comments as attachment_refs, and a thread summary whose comment latest_comments shows carries only its stats and shown_in. A long discussion comes back in pages, newest first: when next_cursor is present, call again with it as cursor (and the same thread_id) for older threads or replies; when pinned_next_cursor is present, call with it as cursor for older pinned comments. Pages after the first carry only the list they continue. A text cut to fit has a <field>_next_offset (description_next_offset, content_next_offset), and issue fields too large to include are named in omitted_issue_fields: call with content_of (\"description\", the field name, or the comment id) and offset for the text. If the revision changes between parts, the text was edited: read it again from offset 0. A field read also returns a digest: pass it as digest with every later part; the call fails if the field changed, and then read it again from offset 0.",
+				"description": "Read a Multica issue by identifier (e.g. MUL-123) or UUID, including pinned comments and comment thread summaries or an expanded thread. The first page without thread_id also has latest_comments: the newest comment_limit comments across roots and replies (default 3), each with the thread_id to expand. The first page also has linked_prs (repo, number, state, title, url) and pr_auto_complete: what merging them does to the issue (state, target_status, issue_disabled) and blocking_prs, the PRs it still waits on (state waiting) or that closed without merging (state not_merged). Both lists hold at most 25 PRs, blocking ones first; linked_prs_omitted and blocking_prs_omitted count the rest. Files issue.attachments lists in full appear on comments as attachment_refs, and a thread summary whose comment latest_comments shows carries only its stats and shown_in. A long discussion comes back in pages, newest first: when next_cursor is present, call again with it as cursor (and the same thread_id) for older threads or replies; when pinned_next_cursor is present, call with it as cursor for older pinned comments. Pages after the first carry only the list they continue. A text cut to fit has a <field>_next_offset (description_next_offset, content_next_offset), and issue fields too large to include are named in omitted_issue_fields: call with content_of (\"description\", the field name, or the comment id) and offset for the text. If the revision changes between parts, the text was edited: read it again from offset 0. A field read also returns a digest: pass it as digest with every later part; the call fails if the field changed, and then read it again from offset 0.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -241,6 +242,25 @@ func init() {
 						"workspace": wsProp,
 						"query":     strProp("Optional case-insensitive substring match against a member's name or email."),
 						"limit":     intProp("Maximum number of members to return (default 50, max 100)."),
+					},
+				},
+			},
+		},
+		{
+			name:  toolListRuns,
+			write: false,
+			definition: map[string]any{
+				"name":        toolListRuns,
+				"description": "List the agent runs of one issue or one agent, newest first: id, agent_id, status, created_at, started_at, completed_at, failure_reason, and usage with input, output, cache read and cache write tokens. A usage row is per provider and model, so one model can appear in more than one row. Pass either issue or agent_id. usage is missing when none is recorded, for example before a run reports it. When next_cursor is present, call again with it as cursor and the same issue or agent_id for older runs. If the call fails with result_too_large, use a smaller limit.",
+				"annotations": readAnnotations,
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"workspace": wsProp,
+						"issue":     strProp("Issue identifier (e.g. MUL-123) or UUID."),
+						"agent_id":  strProp("Agent UUID: id from list_agents_and_squads."),
+						"limit":     intProp("Page size (default 20, max 50)."),
+						"cursor":    strProp("next_cursor from a previous list_runs call."),
 					},
 				},
 			},
