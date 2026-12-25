@@ -50,6 +50,13 @@ describe("ApiClient schema fallback", () => {
       expect(response.installations.every((row) => row.installation_id === undefined)).toBe(true);
     });
 
+    it("keeps the list when bot_login is malformed", async () => {
+      stubFetchJson({ installations: [], configured: true, bot_login: 7 });
+      const response = await new ApiClient("https://api.example.test").listGitHubInstallations("ws-1");
+      expect(response.configured).toBe(true);
+      expect(response.bot_login).toBeUndefined();
+    });
+
     it("falls back safely when installation or repository responses are malformed", async () => {
       stubFetchJson({ installations: "not-an-array", configured: true });
       const client = new ApiClient("https://api.example.test");

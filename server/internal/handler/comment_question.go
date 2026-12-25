@@ -221,6 +221,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	// other comment write uses. When the question was answered or deleted in
 	// the meantime the update matches nothing and the insert rolls back with
 	// it.
+	actorSource, actorSourceLabel := commentOrigin(r, actorType)
 	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
 		created, err := q.CreateComment(r.Context(), db.CreateCommentParams{
 			ID:             answerID,
@@ -232,6 +233,9 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			Type:           "comment",
 			ParentID:       question.ID,
 			QuestionAnswer: scannedAnswer.QuestionAnswer,
+
+			ActorSource:      actorSource,
+			ActorSourceLabel: actorSourceLabel,
 		})
 		if err != nil {
 			return written{}, err

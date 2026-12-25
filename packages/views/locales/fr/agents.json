@@ -145,7 +145,7 @@
     "archive_failed_toast": "Échec de l'archivage de l'agent",
     "agent_restored_toast": "Agent restauré",
     "restore_failed_toast": "Échec de la restauration de l'agent",
-    "dm": "MP",
+    "dm": "Nouvelle discussion avec {{name}}",
     "dm_no_permission_toast": "Vous n'avez pas accès à la discussion avec cet agent.",
     "runtime_required_toast": "Associez un runtime avant d'exécuter cet agent.",
     "assign_work": "Assigner du travail",
@@ -192,6 +192,13 @@
     "add": "Ajouter",
     "manage": "Gérer",
     "instructions_empty": "Aucune instruction pour l'instant."
+  },
+  "health": {
+    "model_unknown_provider": "La liste des modèles de l'environnement d'exécution ne contient pas le fournisseur {{provider}} : les exécutions avec {{model}} risquent d'échouer.",
+    "model_unlisted": "{{model}} ne figure pas dans la liste des modèles de l'environnement d'exécution. Les exécutions peuvent échouer.",
+    "model_unverified": "Impossible de vérifier {{model}} dans la liste des modèles de l'environnement d'exécution.",
+    "check_again": "Revérifier",
+    "runs_failing": "Les {{runs}} dernières exécutions ont échoué : {{reason}}. Premier échec : {{time}}."
   },
   "panel": {
     "status": "Statut",
@@ -1175,6 +1182,19 @@
     "partial_toast": "Mis à jour : {{updated}} ; en échec : {{failed}}. Votre saisie est conservée pour réessayer.",
     "unconfirmed_toast": "Impossible de confirmer le résultat. Vérifiez les variables d'environnement des agents avant de réessayer.",
     "apply_failed_toast": "Échec de la mise à jour des variables d'environnement"
+  },
+  "agent_map": {
+    "title": "Ce qu'il utilise",
+    "tools": "Outils et plugins",
+    "used": "{{runs}} sur {{total}}",
+    "not_seen": "Pas vu",
+    "paused": "En pause",
+    "caption": "Les chiffres portent sur les dernières exécutions terminées ({{total}}).",
+    "no_runs": "Les chiffres apparaissent après la première exécution terminée.",
+    "failed": "Impossible de charger la fréquence d'utilisation.",
+    "add_skill": "Ajouter un skill",
+    "add_tool": "Ajouter un outil",
+    "no_tools": "Aucun outil assigné"
   },
   "runtime_order": {
     "where": {

@@ -64,13 +64,26 @@ func (h *Handler) stepHandlerAssigned(ctx context.Context, issue db.Issue) bool 
 	return ok && issue.AssigneeType.String == kind && issue.AssigneeID == id
 }
 
+// deliveryWaitPage is how many deployed holds one query returns.
+const deliveryWaitPage = 50
+
 // releaseDeliveries finishes the held merges that are now deployed.
 func (h *Handler) releaseDeliveries(ctx context.Context) error {
-	waits, err := h.Queries.ListDeployedDeliveryWaits(ctx, pgtype.UUID{})
-	for _, w := range waits {
-		h.releaseDelivery(ctx, w.WorkspaceID, w.ID)
+	// Pages by id, so holds that stay cannot crowd out the ones behind them.
+	after := pgtype.UUID{Valid: true}
+	for {
+		waits, err := h.Queries.ListDeployedDeliveryWaits(ctx, db.ListDeployedDeliveryWaitsParams{After: after})
+		if err != nil {
+			return err
+		}
+		for _, w := range waits {
+			h.releaseDelivery(ctx, w.WorkspaceID, w.ID)
+			after = w.ID
+		}
+		if len(waits) < deliveryWaitPage {
+			return nil
+		}
 	}
-	return err
 }
 
 func (h *Handler) releaseDelivery(ctx context.Context, workspaceID, issueID pgtype.UUID) {
@@ -111,7 +124,7 @@ func (h *Handler) claimDelivery(ctx context.Context, workspaceID, issueID pgtype
 	if err != nil {
 		return err
 	}
-	ready, err := q.ListDeployedDeliveryWaits(ctx, issueID)
+	ready, err := q.ListDeployedDeliveryWaits(ctx, db.ListDeployedDeliveryWaitsParams{IssueID: issueID, After: pgtype.UUID{Valid: true}})
 	if err != nil {
 		return err
 	}
@@ -157,8 +170,35 @@ func (h *Handler) claimDelivery(ctx context.Context, workspaceID, issueID pgtype
 		Issue: issue, PrevStatus: issue.Status, AssigneeChanged: true, EnteredHandoffStep: true,
 	}, service.IssueTriggerProbe{})
 	logDeclinedIssueRun(ctx, issue, trigger)
-	if willRun {
-		h.dispatchIssueRun(ctx, issue, trigger, "system", "", "")
+	if !willRun {
+		return nil
 	}
-	return nil
+	status, reason := h.dispatchIssueRun(ctx, issue, trigger, "system", "", "")
+	if status != DispatchBlocked {
+		return nil
+	}
+	if finalDeliveryRefusal(reason) {
+		slog.Warn("delivery: run refused, hold dropped", "reason", reason, "issue_id", uuidToString(issueID))
+		return nil
+	}
+	// Nothing was queued: hold again so the next sweep retries.
+	live, _ := json.Marshal(ghsnapshot.DeliveryLive)
+	_, err = h.Queries.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{ID: issueID, WorkspaceID: workspaceID, Key: deliveryWaitKey, Value: live})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+// finalDeliveryRefusal reports a refusal that waiting does not clear: someone
+// has to change the issue, the agent or the settings. Retrying it on every
+// sweep does nothing; ReconcileDelivery picks the merge up after the change.
+func finalDeliveryRefusal(reason DispatchReasonCode) bool {
+	switch reason {
+	case ReasonAttributionBlocked, ReasonProjectAccessBlocked, ReasonIssueInTriage,
+		ReasonInvocationNotAllowed, ReasonTargetUnavailable, ReasonAgentRuntimeRequired,
+		ReasonRuntimeUnusable, ReasonRuntimeAccessDenied, ReasonRuntimeProfileMissing:
+		return true
+	}
+	return false
 }

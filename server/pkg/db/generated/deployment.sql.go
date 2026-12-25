@@ -11,10 +11,108 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const hasDeliveryRun = `-- name: HasDeliveryRun :one
+SELECT EXISTS (
+  SELECT 1 FROM agent_task_queue t
+  WHERE t.issue_id = $1 AND t.workflow_step = $2::text
+    AND (t.agent_id = $3::uuid OR t.squad_id = $3::uuid)
+    AND t.status NOT IN ('failed', 'cancelled')
+    AND t.created_at >= COALESCE((
+      SELECT max(pr.merged_at) FROM issue_pull_request ipr
+      JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+      WHERE ipr.issue_id = $1), '-infinity'))
+`
+
+type HasDeliveryRunParams struct {
+	IssueID   pgtype.UUID `json:"issue_id"`
+	Step      string      `json:"step"`
+	HandlerID pgtype.UUID `json:"handler_id"`
+}
+
+// Whether the handler has, or had, a run on this step since the last merge.
+// A failed or cancelled run does not count.
+func (q *Queries) HasDeliveryRun(ctx context.Context, arg HasDeliveryRunParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasDeliveryRun, arg.IssueID, arg.Step, arg.HandlerID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const holdStrandedDelivery = `-- name: HoldStrandedDelivery :one
+UPDATE issue SET
+    metadata = jsonb_set(metadata, '{delivery_wait}', to_jsonb($1::text)),
+    assignee_type = COALESCE($2::text, assignee_type),
+    assignee_id = COALESCE($3::uuid, assignee_id),
+    revision = revision + 1,
+    last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now()),
+    updated_at = now()
+WHERE id = $4 AND workspace_id = $5 AND revision = $6
+RETURNING id, workspace_id, title, description, status, priority, assignee_type, assignee_id, creator_type, creator_id, parent_issue_id, acceptance_criteria, context_refs, position, due_date, created_at, updated_at, number, project_id, origin_type, origin_id, first_executed_at, start_date, metadata, stage, properties, revision, last_activity_at, triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+`
+
+type HoldStrandedDeliveryParams struct {
+	Class        string      `json:"class"`
+	AssigneeType pgtype.Text `json:"assignee_type"`
+	AssigneeID   pgtype.UUID `json:"assignee_id"`
+	ID           pgtype.UUID `json:"id"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	Revision     int64       `json:"revision"`
+}
+
+// Puts a stranded issue under the deployment hold, handing it to the step's
+// handler when given. Nothing is written if the issue changed since it was read.
+func (q *Queries) HoldStrandedDelivery(ctx context.Context, arg HoldStrandedDeliveryParams) (Issue, error) {
+	row := q.db.QueryRow(ctx, holdStrandedDelivery,
+		arg.Class,
+		arg.AssigneeType,
+		arg.AssigneeID,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.Revision,
+	)
+	var i Issue
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.Priority,
+		&i.AssigneeType,
+		&i.AssigneeID,
+		&i.CreatorType,
+		&i.CreatorID,
+		&i.ParentIssueID,
+		&i.AcceptanceCriteria,
+		&i.ContextRefs,
+		&i.Position,
+		&i.DueDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Number,
+		&i.ProjectID,
+		&i.OriginType,
+		&i.OriginID,
+		&i.FirstExecutedAt,
+		&i.StartDate,
+		&i.Metadata,
+		&i.Stage,
+		&i.Properties,
+		&i.Revision,
+		&i.LastActivityAt,
+		&i.TriageState,
+		&i.DuplicateOfIssueID,
+		&i.RequesterUserID,
+		&i.DescriptionRevision,
+	)
+	return i, err
+}
+
 const listDeployedDeliveryWaits = `-- name: ListDeployedDeliveryWaits :many
 SELECT i.id, i.workspace_id FROM issue i
 WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery_wait":"live"}')
   AND ($1::uuid IS NULL OR i.id = $1::uuid)
+  AND i.id > $2::uuid
   AND EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id)
   AND NOT EXISTS (
     SELECT 1 FROM issue_pull_request ipr
@@ -28,8 +126,14 @@ WHERE (i.metadata @> '{"delivery_wait":"pipeline"}' OR i.metadata @> '{"delivery
     SELECT 1 FROM issue_vcs_pull_request ipr
     JOIN vcs_pull_request pr ON pr.id = ipr.pull_request_id
     WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+ORDER BY i.id
 LIMIT 50
 `
+
+type ListDeployedDeliveryWaitsParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	After   pgtype.UUID `json:"after"`
+}
 
 type ListDeployedDeliveryWaitsRow struct {
 	ID          pgtype.UUID `json:"id"`
@@ -37,9 +141,10 @@ type ListDeployedDeliveryWaitsRow struct {
 }
 
 // Issues with a held merge (RC-308) whose linked pull requests are all merged
-// and in their repository's latest live deployment. issue_id narrows to one.
-func (q *Queries) ListDeployedDeliveryWaits(ctx context.Context, issueID pgtype.UUID) ([]ListDeployedDeliveryWaitsRow, error) {
-	rows, err := q.db.Query(ctx, listDeployedDeliveryWaits, issueID)
+// and in their repository's latest live deployment, a page at a time by id.
+// issue_id narrows to one.
+func (q *Queries) ListDeployedDeliveryWaits(ctx context.Context, arg ListDeployedDeliveryWaitsParams) ([]ListDeployedDeliveryWaitsRow, error) {
+	rows, err := q.db.Query(ctx, listDeployedDeliveryWaits, arg.IssueID, arg.After)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +217,82 @@ func (q *Queries) ListStaleDeploymentChecks(ctx context.Context, sweepStartedAt 
 			&i.Environment,
 			&i.Sha,
 			&i.CheckedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStrandedDeliveries = `-- name: ListStrandedDeliveries :many
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision FROM issue i
+WHERE i.workspace_id = $1 AND i.status = $2 AND i.id > $3::uuid AND i.triage_state IS NULL
+  AND (EXISTS (SELECT 1 FROM issue_pull_request ipr WHERE ipr.issue_id = i.id)
+    OR EXISTS (SELECT 1 FROM issue_vcs_pull_request ipr WHERE ipr.issue_id = i.id))
+  AND NOT EXISTS (
+    SELECT 1 FROM issue_pull_request ipr JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+  AND NOT EXISTS (
+    SELECT 1 FROM issue_vcs_pull_request ipr JOIN vcs_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE ipr.issue_id = i.id AND pr.state <> 'merged')
+ORDER BY i.id
+LIMIT 50
+`
+
+type ListStrandedDeliveriesParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Status      string      `json:"status"`
+	After       pgtype.UUID `json:"after"`
+}
+
+// Issues in the merge status although every linked pull request is merged
+// (RC-308), a page at a time by id.
+func (q *Queries) ListStrandedDeliveries(ctx context.Context, arg ListStrandedDeliveriesParams) ([]Issue, error) {
+	rows, err := q.db.Query(ctx, listStrandedDeliveries, arg.WorkspaceID, arg.Status, arg.After)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Issue{}
+	for rows.Next() {
+		var i Issue
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Title,
+			&i.Description,
+			&i.Status,
+			&i.Priority,
+			&i.AssigneeType,
+			&i.AssigneeID,
+			&i.CreatorType,
+			&i.CreatorID,
+			&i.ParentIssueID,
+			&i.AcceptanceCriteria,
+			&i.ContextRefs,
+			&i.Position,
+			&i.DueDate,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Number,
+			&i.ProjectID,
+			&i.OriginType,
+			&i.OriginID,
+			&i.FirstExecutedAt,
+			&i.StartDate,
+			&i.Metadata,
+			&i.Stage,
+			&i.Properties,
+			&i.Revision,
+			&i.LastActivityAt,
+			&i.TriageState,
+			&i.DuplicateOfIssueID,
+			&i.RequesterUserID,
+			&i.DescriptionRevision,
 		); err != nil {
 			return nil, err
 		}

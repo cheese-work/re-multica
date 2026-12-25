@@ -447,11 +447,11 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 	}
 	var restComment map[string]any
 	_ = json.Unmarshal(restCommentRec.Body.Bytes(), &restComment)
-	if restComment["actor_source"] != nil || restComment["actor_source_label"] != nil {
-		t.Fatalf("forged REST comment must have nil provenance, got (%v, %v)", restComment["actor_source"], restComment["actor_source_label"])
+	if restComment["actor_source"] != "session" || restComment["actor_source_label"] != nil {
+		t.Fatalf("forged REST comment must keep its own session provenance, got (%v, %v)", restComment["actor_source"], restComment["actor_source_label"])
 	}
 
-	// Timeline endpoint must expose actor_source/actor_source_label on the MCP comment only.
+	// Timeline endpoint must expose each comment's own actor_source and label.
 	tlReq := httptest.NewRequest(http.MethodGet, "/api/issues/"+createdIssueID+"/timeline", nil)
 	tlReq.Header.Set("Authorization", "Bearer "+ownerJWT)
 	tlReq.Header.Set("X-Workspace-ID", wsA)
@@ -470,8 +470,8 @@ func TestPublicMCPEndToEndRoutesAndIsolation(t *testing.T) {
 				t.Fatalf("timeline MCP comment provenance = (%v, %v), want (mcp, Claude Code)", entry["actor_source"], entry["actor_source_label"])
 			}
 		}
-		if entry["id"] == restComment["id"] && entry["actor_source"] != nil {
-			t.Fatalf("timeline REST comment unexpectedly had actor_source=%v", entry["actor_source"])
+		if entry["id"] == restComment["id"] && entry["actor_source"] != "session" {
+			t.Fatalf("timeline REST comment actor_source = %v, want session", entry["actor_source"])
 		}
 	}
 	if !foundMCPInTimeline {

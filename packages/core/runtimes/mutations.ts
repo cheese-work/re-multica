@@ -73,6 +73,14 @@ export function useRevokeRuntimeWorkspaceAccess(wsId: string) {
   });
 }
 
+export function useDrainMachine(wsId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ runtimeId, taskId }: { runtimeId: string; taskId?: string }) => api.drainMachine(runtimeId, taskId),
+    onSettled: () => qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) }),
+  });
+}
+
 // useUpdateRuntime patches editable fields on a runtime (visibility, custom
 // name). Invalidates the runtime list so the picker disabled-state and
 // display names recompute.

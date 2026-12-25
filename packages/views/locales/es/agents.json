@@ -145,7 +145,7 @@
     "archive_failed_toast": "No se ha podido archivar el agente",
     "agent_restored_toast": "Agente restaurado",
     "restore_failed_toast": "No se ha podido restaurar el agente",
-    "dm": "Mensaje directo",
+    "dm": "Nuevo chat con {{name}}",
     "dm_no_permission_toast": "No tienes acceso para chatear con este agente.",
     "runtime_required_toast": "Vincula un runtime antes de ejecutar este agente.",
     "assign_work": "Asignar trabajo",
@@ -1062,6 +1062,13 @@
     "manage": "Gestionar",
     "instructions_empty": "Aún no hay instrucciones."
   },
+  "health": {
+    "model_unknown_provider": "La lista de modelos del entorno de ejecución no tiene el proveedor {{provider}}, así que es probable que fallen las ejecuciones con {{model}}.",
+    "model_unlisted": "{{model}} no está en la lista de modelos del entorno de ejecución. Las ejecuciones pueden fallar.",
+    "model_unverified": "No se pudo comprobar {{model}} en la lista de modelos del entorno de ejecución.",
+    "check_again": "Comprobar de nuevo",
+    "runs_failing": "Las últimas {{runs}} ejecuciones fallaron: {{reason}}. Primer fallo: {{time}}."
+  },
   "panel": {
     "status": "Estado",
     "runs_7d": "Ejecuciones (7 d)",
@@ -1175,6 +1182,19 @@
     "partial_toast": "Actualizados: {{updated}}; con error: {{failed}}. Tus datos se conservan para reintentar.",
     "unconfirmed_toast": "No se pudo confirmar el resultado. Revisa las variables de entorno de los agentes antes de reintentar.",
     "apply_failed_toast": "No se pudieron actualizar las variables de entorno"
+  },
+  "agent_map": {
+    "title": "Qué usa",
+    "tools": "Herramientas y plugins",
+    "used": "{{runs}} de {{total}}",
+    "not_seen": "Sin uso visto",
+    "paused": "En pausa",
+    "caption": "Los recuentos abarcan las últimas ejecuciones terminadas ({{total}}).",
+    "no_runs": "Los recuentos aparecen tras la primera ejecución terminada.",
+    "failed": "No se pudo cargar con qué frecuencia se usan.",
+    "add_skill": "Añadir skill",
+    "add_tool": "Añadir herramienta",
+    "no_tools": "Sin herramientas asignadas"
   },
   "runtime_order": {
     "where": {

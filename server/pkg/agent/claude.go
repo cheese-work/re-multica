@@ -1015,6 +1015,8 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 		coalescer.flushAll()
 	}
 	turn := assistantTurn{understood: true}
+	// The CLI reports an API error as an assistant message of its own.
+	synthetic := content.Model == claudeSyntheticModel
 	var assistantText strings.Builder
 	var assistantThinking strings.Builder
 	toolUseCount := 0
@@ -1046,7 +1048,7 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 			if block.Text != "" {
 				assistantText.WriteString(block.Text)
 				if coalescer == nil || msg.ParentToolUseID != "" || !coalescer.hasStreamedText() {
-					trySend(ch, Message{Type: MessageText, Content: block.Text})
+					trySend(ch, Message{Type: MessageText, Content: block.Text, Synthetic: synthetic})
 				}
 			}
 		case "thinking":
@@ -1089,6 +1091,10 @@ func (b *claudeBackend) handleAssistantWithStream(msg claudeSDKMessage, ch chan<
 	turn.toolUses = toolUseCount
 	return turn
 }
+
+// claudeSyntheticModel is the model Claude Code names on messages it wrote
+// itself.
+const claudeSyntheticModel = "<synthetic>"
 
 const (
 	claudeStreamFlushInterval  = 50 * time.Millisecond

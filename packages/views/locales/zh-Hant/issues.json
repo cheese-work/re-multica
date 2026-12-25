@@ -971,6 +971,12 @@
     "sending": "傳送中...",
     "retry_send": "重試",
     "discard_failed": "捨棄",
+    "origin": {
+      "session": "應用程式內",
+      "session_hint": "在已登入的網頁、桌面或行動應用程式中撰寫",
+      "token": "存取權杖",
+      "token_hint": "使用個人存取權杖撰寫（CLI 或 API）"
+    },
     "mcp_source": {
       "badge": "via MCP",
       "badge_with_client": "via MCP · {{client}}",
