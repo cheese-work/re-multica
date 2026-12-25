@@ -977,8 +977,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		)
 	}
 
-	// Rows that hold every term with its own diacritics rank ahead of rows
-	// found only by folding. A phrase match implies all terms.
+	// Unfolded matches, for ranking. A phrase match implies all terms.
 	exactParams := termContainsParams
 	if len(exactParams) < 2 {
 		exactParams = []string{phraseContainsParam}
@@ -1142,7 +1141,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// number, title, and description matching and ranking stay unchanged.
 	if isDigitsOnly(phrase) {
 		commentMatchesCTE = `comment_matches AS (
-		SELECT NULL::uuid AS issue_id, FALSE AS comment_phrase, FALSE AS comment_exact_0, NULL::uuid AS snippet_comment_id
+		SELECT NULL::uuid AS issue_id, FALSE AS comment_phrase, NULL::uuid AS snippet_comment_id
 		WHERE FALSE
 	)`
 	}
@@ -1271,29 +1270,23 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	}
 	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE 'comment' END"
 
-	exactTerms := make([]string, len(exactParams))
-	for index := range exactParams {
-		exactTerms[index] = fmt.Sprintf("(im.exact_%[1]d OR COALESCE(cm.comment_exact_%[1]d, FALSE))", index)
-	}
-	exactRankExpr := "CASE WHEN " + strings.Join(exactTerms, " AND ") + " THEN 0 ELSE 1 END"
-
+	directRankExpr = rankExactSpelling(directRankExpr, len(exactParams), !isDigitsOnly(phrase))
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
 		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
 			%s AS cancelled_rank,
 			%s AS direct_rank,
-			%s AS exact_rank,
 			%s AS search_score,
 			%s AS match_source
 		FROM issue_matches im
 		LEFT JOIN comment_matches cm ON cm.issue_id = im.issue_id
 		LEFT JOIN issue_status st ON st.workspace_id = %s AND st.key = im.status
 		WHERE %s
-	)`, cancelledRank, directRankExpr, exactRankExpr, searchScoreExpr, matchSourceExpr, wsParam, eligibleExpr)
+	)`, cancelledRank, directRankExpr, searchScoreExpr, matchSourceExpr, wsParam, eligibleExpr)
 
 	pageCandidatesCTE := fmt.Sprintf(`page_candidates AS MATERIALIZED (
-		SELECT issue_id, activity_at, snippet_comment_id, cancelled_rank, direct_rank, exact_rank, search_score, match_source
+		SELECT issue_id, activity_at, snippet_comment_id, cancelled_rank, direct_rank, search_score, match_source
 		FROM ranked_candidates
-		ORDER BY cancelled_rank, direct_rank, exact_rank, search_score DESC, activity_at DESC, issue_id ASC
+		ORDER BY cancelled_rank, direct_rank, search_score DESC, activity_at DESC, issue_id ASC
 		LIMIT %s OFFSET %s
 	)`, limitParam, offsetParam)
 
@@ -1311,7 +1304,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	FROM page_candidates pc
 	JOIN issue i ON i.id = pc.issue_id AND i.workspace_id = %s
 	LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = %s
-	ORDER BY pc.cancelled_rank, pc.direct_rank, pc.exact_rank, pc.search_score DESC, pc.activity_at DESC, pc.issue_id ASC`,
+	ORDER BY pc.cancelled_rank, pc.direct_rank, pc.search_score DESC, pc.activity_at DESC, pc.issue_id ASC`,
 		issueMatchesCTE,
 		commentMatchesCTE,
 		rankedCandidatesCTE,
@@ -1472,19 +1465,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// is bound into the query.
 		results, err = dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
-				found, err := readIssueSearchResults(ctx, starter, sqlQuery, args)
-				if err != nil || !shouldRunFuzzyFallback(q, offset, len(found)) {
-					return found, err
-				}
-				fuzzySQL, fuzzyArgs := buildFuzzySearchQuery(q, wsUUID, limit, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
-				fuzzyCtx, cancel := context.WithTimeout(ctx, fuzzySearchTimeout)
-				defer cancel()
-				near, err := readIssueSearchResults(fuzzyCtx, starter, fuzzySQL, fuzzyArgs)
-				if err != nil {
-					slog.Warn("typo-tolerant issue search failed", "error", err, "workspace_id", workspaceID)
-					return found, nil
-				}
-				return near, nil
+				return readIssueSearchResults(ctx, starter, sqlQuery, args)
 			})
 	}
 	if err != nil {
@@ -1511,6 +1492,8 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
+
+	results = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
 
 	var originals []pgtype.UUID
 	var blockerPageIDs []pgtype.UUID

@@ -1,14 +1,16 @@
 package handler
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 )
 
-// Typo-tolerant fallback: only when the first page is empty, and best-effort.
 const (
 	fuzzySearchThreshold = 0.4 // lowest pg_trgm word_similarity that matches
 	fuzzySearchMinRunes  = 3   // two letters share too few trigrams
@@ -20,13 +22,30 @@ func shouldRunFuzzyFallback(query string, offset, results int) bool {
 	return results == 0 && offset == 0 && !hasNum && utf8.RuneCountInString(query) >= fuzzySearchMinRunes
 }
 
-// fuzzyScore is the SQL similarity between the query ($1) and a text column.
+// withTypoFallback fills an empty first page with near matches, best effort.
+func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, query string, offset, limit int, workspaceID pgtype.UUID, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) []searchResult {
+	if !shouldRunFuzzyFallback(query, offset, len(found)) {
+		return found
+	}
+	sqlQuery, args := buildFuzzySearchQuery(query, workspaceID, limit, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
+	ctx, cancel := context.WithTimeout(ctx, fuzzySearchTimeout)
+	defer cancel()
+	near, err := dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
+		func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
+			return readIssueSearchResults(ctx, starter, sqlQuery, args)
+		})
+	if err != nil {
+		slog.Warn("typo-tolerant issue search failed", "error", err, "workspace_id", uuidToString(workspaceID))
+		return found
+	}
+	return near
+}
+
 func fuzzyScore(column string) string {
 	return fmt.Sprintf("word_similarity(%s, %s)", foldParam("LOWER($1)"), foldSQL("LOWER(COALESCE("+column+", ''))"))
 }
 
-// buildFuzzySearchQuery returns the columns of buildSearchQuery under the same
-// scope, so a typo never reaches an issue the exact query hides.
+// buildFuzzySearchQuery keeps the columns and scope of buildSearchQuery.
 func buildFuzzySearchQuery(query string, workspaceID pgtype.UUID, limit int, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
 	args := []any{query, workspaceID}
 	nextArg := func(value any) string {
@@ -76,7 +95,6 @@ func buildFuzzySearchQuery(query string, workspaceID pgtype.UUID, limit int, inc
 		scope, fuzzySearchThreshold, nextArg(limit)), args
 }
 
-// buildFuzzyProjectSearchQuery is the project twin, over title and description.
 func buildFuzzyProjectSearchQuery(query string, workspaceID pgtype.UUID, limit int, includeClosed, includeArchived bool, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
 	args := []any{query, workspaceID}
 	nextArg := func(value any) string {

@@ -1,15 +1,14 @@
 package handler
 
 import (
+	"fmt"
 	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
 
-// foldSQL removes diacritics (đ included) from a SQL text expression. Search
-// applies it to both sides of a comparison, so either spelling finds the other.
-// Naming the dictionary skips a catalog lookup on every row.
+// foldSQL removes diacritics (đ included); naming the dictionary skips a lookup per row.
 func foldSQL(expr string) string {
 	return "unaccent('unaccent'::regdictionary, " + expr + ")"
 }
@@ -19,8 +18,19 @@ func foldParam(expr string) string {
 	return "(SELECT " + foldSQL(expr) + ")"
 }
 
-// foldText is the Go twin of foldSQL(LOWER(x)), used to locate a match inside a
-// snippet. It maps rune for rune, so positions in the result hold in s.
+// rankExactSpelling puts the query's own spelling first within each direct rank.
+func rankExactSpelling(directRank string, terms int, comments bool) string {
+	exact := make([]string, terms)
+	for i := range exact {
+		exact[i] = fmt.Sprintf("im.exact_%d", i)
+		if comments {
+			exact[i] = fmt.Sprintf("(%s OR COALESCE(cm.comment_exact_%d, FALSE))", exact[i], i)
+		}
+	}
+	return fmt.Sprintf("(%s) * 2 + CASE WHEN %s THEN 0 ELSE 1 END", directRank, strings.Join(exact, " AND "))
+}
+
+// foldText is the rune-for-rune Go twin of foldSQL(LOWER(x)), for snippet positions.
 func foldText(s string) string {
 	return strings.Map(func(r rune) rune {
 		r = unicode.ToLower(r)
