@@ -113,10 +113,7 @@ func setDispatchPause(cmd *cobra.Command, args []string, pause map[string]any) e
 	if err := client.GetJSON(ctx, "/api/workspaces/"+wsID, &ws); err != nil {
 		return fmt.Errorf("read workspace settings: %w", err)
 	}
-	settings, err := withDispatchPause(ws.Settings, pause)
-	if err != nil {
-		return err
-	}
+	settings := withDispatchPause(ws.Settings, pause)
 	if err := client.PatchJSON(ctx, "/api/workspaces/"+wsID, map[string]any{"settings": settings}, nil); err != nil {
 		return fmt.Errorf("update workspace: %w", err)
 	}
@@ -133,18 +130,17 @@ func setDispatchPause(cmd *cobra.Command, args []string, pause map[string]any) e
 
 // withDispatchPause changes only the pause keys. Every other value is passed
 // through as the server sent it.
-func withDispatchPause(settings map[string]json.RawMessage, pause map[string]any) (map[string]any, error) {
+func withDispatchPause(settings map[string]json.RawMessage, pause map[string]any) map[string]any {
 	next := map[string]any{}
 	for k, v := range settings {
 		next[k] = v
 	}
 	dispatch := map[string]any{}
 	var stored map[string]json.RawMessage
-	// A dispatch value that is not an object holds no rules to keep.
-	if raw := settings["dispatch"]; raw != nil && json.Unmarshal(raw, &stored) != nil {
-		if pause == nil {
-			return nil, fmt.Errorf("settings.dispatch is not an object; runs are not paused")
-		}
+	// A dispatch value that is not an object holds no rules to keep, and the
+	// server refuses every run while it is there, so resume drops it too.
+	if raw := settings["dispatch"]; raw != nil {
+		_ = json.Unmarshal(raw, &stored)
 	}
 	for k, v := range stored {
 		dispatch[k] = v
@@ -160,5 +156,5 @@ func withDispatchPause(settings map[string]json.RawMessage, pause map[string]any
 	} else {
 		delete(next, "dispatch")
 	}
-	return next, nil
+	return next
 }

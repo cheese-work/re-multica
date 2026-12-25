@@ -24,7 +24,7 @@ function Banner({ wsId, pause }: { wsId: string; pause: DispatchPause }) {
     <section
       role="status"
       data-slot="dispatch-pause-banner"
-      className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-3 ring-1 ring-warning/30"
+      className="m-3 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warning/10 px-4 py-3 ring-1 ring-warning/30"
     >
       <CirclePause aria-hidden="true" className="size-4 shrink-0 text-warning" />
       <div className="min-w-0 flex-1 basis-64 text-body">

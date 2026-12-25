@@ -73,4 +73,13 @@ func TestSetDispatchPauseKeepsOtherSettings(t *testing.T) {
 	if want := `{"settings":{"dispatch":{"wip_cap":2},"other":9007199254740993}}`; sent != want {
 		t.Fatalf("resume body = %s, want %s", sent, want)
 	}
+
+	// The server refuses every run on a value it cannot read; resume clears it.
+	stored = `{"settings":{"other":1,"dispatch":"paused"}}`
+	if err := setDispatchPause(testCmd(), id, nil); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"settings":{"other":1}}`; sent != want {
+		t.Fatalf("resume body on a malformed dispatch = %s, want %s", sent, want)
+	}
 }
