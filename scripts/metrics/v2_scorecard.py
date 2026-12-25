@@ -224,7 +224,8 @@ def classify_maker(body, head_ref, run_tails):
     body = body or ""
     if re.search(r"\bAgent: [^\n]*?Requested by: [^\n]*?Issue: RC-\d+", body):
         return "v2"
-    if re.search(r"(?i)\bTool:[^\n]*\bOrca\b|\bOrca (?:chat|workspace|worktree)(?: name)?\s*[:\"`]", body):
+    if re.search(r"(?i)\bTool:[^\n]*\bOrca\b|\bOrca (?:chat|workspace|worktree)(?: name)?\s*[:\"`]"
+                 r"|\b(?:Claude Code|Codex) in Orca\b|\bOrca tasks? task_", body):
         return "orca"
     if re.search(r"Issue: CHE-\d+", body):
         return "v1"

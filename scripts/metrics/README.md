@@ -70,13 +70,15 @@ The snapshot keeps ids, identifiers, statuses, timestamps, model names and token
 
 | Metric | Meaning (over the day's default-branch merges) |
 |---|---|
-| `usd_per_merged_pr` | Priced USD per PR; null unless every usage row is priced and every completed run has usage |
+| `usd_per_merged_pr` | Priced USD per PR; null unless every usage row is priced and every started run has usage |
 | `usd_per_merged_pr_lower_bound` | The priced part only (sum per priced row) |
 | `runs_per_merged_pr` | Runs on the linked issues up to the merge |
-| `wasted_usd_pct` / `..._priced_only` | Failed and cancelled USD share; the second is set when the first cannot be |
+| `wasted_usd_pct` / `..._priced_only` | Failed and cancelled USD share; the second is set when the first cannot be; both null when none of the waste has a price |
 | `hours_start_to_merge` | Median hours from issue start (first `in_progress` or first run) to merge |
-| `reverted_or_reopened_pct` | PRs reverted by a default-branch PR, or whose issue left `done` after the merge |
+| `reverted_or_reopened_pct` | PRs reverted by a default-branch PR, or whose issue left `done`, within 7 days of the merge (the daily job recomputes the last 8 days, so recent values are provisional) |
 | `priced_coverage`, `unmetered_runs`, `merged_prs`, `pr_share` | Context to read beside the values |
+
+An issue with several PRs has its runs counted on each merge day, so daily costs must not be summed.
 
 Maker comes from the PR body, then the branch name matched to a run id: `v2` (`Agent: … Requested by: … Issue: RC-n`, or a run-id branch), `orca` (names an Orca tool, chat, workspace or worktree), `v1` (`CHE-n` issue line), else `unknown`. Run and token figures are recorded only for `v2`.
 
