@@ -6,9 +6,20 @@ export type ForkEntry = {
   section: string;
   text: string;
   group?: "week"; // backfilled entries (CHE-2196) group by ISO week instead of by day
+  deploy?: string; // sha of the first deploy containing the entry, or "live"
 };
 
 type Category = "features" | "improvements" | "fixes";
+type ForkDeploy = { sha: string; version: string; deployedAt: string; hiddenCount: number; live?: boolean };
+export type DeployGroup = ForkDeploy & {
+  rank: number; // 0 = Live, 1 = Previous, 2 = the one before, ... (across all days)
+  live: boolean;
+  features: string[];
+  improvements: string[];
+  fixes: string[];
+  changeKeys: Record<Category, string[]>;
+};
+
 export type ChangelogRelease = {
   version: string;
   date: string;
@@ -20,6 +31,7 @@ export type ChangelogRelease = {
   changeKeys?: Partial<Record<Category, string[]>>;
   mergedAt?: string;
   number?: number;
+  deploys?: DeployGroup[];
 };
 
 export type ForkChangelog = {
@@ -59,7 +71,49 @@ function isoWeek(date: string) {
 
 const ictDay = (iso: string) => new Date(Date.parse(iso) + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-export function forkReleases(entries: ForkEntry[]): ChangelogRelease[] {
+// Valid deploys: first is the one Live build, shas are unique, every one dated and counted.
+function validDeploys(value: unknown, entries: ForkEntry[]): ForkDeploy[] | undefined {
+  if (!Array.isArray(value) || !value.length || !entries.length) return undefined;
+  const shas = new Set<string>();
+  for (const [index, deploy] of value.entries()) {
+    if (!deploy || typeof deploy.sha !== "string" || !deploy.sha || shas.has(deploy.sha) ||
+      typeof deploy.version !== "string" || !deploy.version.trim() ||
+      typeof deploy.deployedAt !== "string" || !Number.isFinite(Date.parse(deploy.deployedAt)) ||
+      !Number.isSafeInteger(deploy.hiddenCount) || deploy.hiddenCount < 0 || Boolean(deploy.live) !== (index === 0)) return undefined;
+    shas.add(deploy.sha);
+  }
+  const known = new Set([...shas, "live"]);
+  return entries.every((entry) => entry.group === "week" || known.has(entry.deploy ?? "")) ? value : undefined;
+}
+
+// One release per ICT day of a deploy, holding that day's deploys newest first.
+function deployReleases(entries: ForkEntry[], deploys: ForkDeploy[]): ChangelogRelease[] {
+  const groups = deploys.map((deploy, rank): DeployGroup => ({
+    ...deploy, live: rank === 0, rank, features: [], improvements: [], fixes: [],
+    changeKeys: { features: [], improvements: [], fixes: [] },
+  }));
+  for (const entry of [...entries].sort(entryOrder)) {
+    if (entry.group === "week") continue;
+    const group = groups.find((candidate) => candidate.sha === entry.deploy || (entry.deploy === "live" && candidate.live))!;
+    const category = sectionCategory[entry.section]!;
+    group[category].push(entry.text);
+    group.changeKeys[category].push(entry.id);
+  }
+  const days = new Map<string, ChangelogRelease>();
+  for (const group of groups) {
+    const date = ictDay(group.deployedAt);
+    const release = days.get(date) ?? { version: `fork-${date}`, date, title: "Fork", changes: [], mergedAt: group.deployedAt, number: 0, deploys: [] };
+    release.deploys!.push(group);
+    days.set(date, release);
+  }
+  return [...days.values()];
+}
+
+export function forkReleases(entries: ForkEntry[], deploys?: ForkDeploy[]): ChangelogRelease[] {
+  if (deploys) {
+    const backfill = entries.filter((entry) => entry.group === "week");
+    return [...deployReleases(entries, deploys), ...forkReleases(backfill)].sort((a, b) => b.date.localeCompare(a.date));
+  }
   const releases = new Map<string, ChangelogRelease>();
   for (const entry of [...entries].sort(entryOrder)) {
     const week = entry.group === "week" ? isoWeek(entry.date) : null;
@@ -94,7 +148,7 @@ export function parseForkChangelog(contents: string): ForkChangelog {
       }
       ids.add(entry.id);
     }
-    return { status: parsed.entries.length ? "populated" : "empty", releases: forkReleases(parsed.entries) };
+    return { status: parsed.entries.length ? "populated" : "empty", releases: forkReleases(parsed.entries, validDeploys(parsed.deploys, parsed.entries)) };
   } catch {
     return unavailableFork;
   }
@@ -124,8 +178,38 @@ function compareReleaseSemverDesc(left: ChangelogRelease, right: ChangelogReleas
   return right.version.localeCompare(left.version);
 }
 
+// An upstream release counts from the day this server first ran it, not from upstream's date.
+function alignUpstreamToDeploys(upstream: readonly ChangelogRelease[], fork: ForkChangelog): ChangelogRelease[] {
+  const chronologicalDeploys = fork.releases
+    .flatMap((release) => release.deploys ?? [])
+    .flatMap((deploy) => {
+      const semver = parseLeadingSemver(deploy.version);
+      return semver ? [{ deploy, semver }] : [];
+    })
+    .sort((left, right) => Date.parse(left.deploy.deployedAt) - Date.parse(right.deploy.deployedAt) || right.deploy.rank - left.deploy.rank);
+
+  const oldest = chronologicalDeploys[0];
+  if (!oldest) return [...upstream];
+  const oldestDay = ictDay(oldest.deploy.deployedAt);
+
+  return upstream.map((entry) => {
+    const entrySemver = parseLeadingSemver(entry.version);
+    if (!entrySemver) return entry;
+
+    // Releases already there at or before the oldest recorded deploy keep their upstream dates.
+    const vsOldest = compareSemver(entrySemver, oldest.semver);
+    if (vsOldest < 0 || (vsOldest === 0 && entry.date <= oldestDay)) return entry;
+
+    // First recorded deploy shipping >= entrySemver (handles multi-version sync jumps). Unshipped ones stay as they are.
+    const firstShipped = chronologicalDeploys.find((candidate) => compareSemver(candidate.semver, entrySemver) >= 0);
+    if (!firstShipped) return entry;
+
+    return { ...entry, date: ictDay(firstShipped.deploy.deployedAt), mergedAt: firstShipped.deploy.deployedAt };
+  });
+}
+
 export function mergeChangelogReleases(upstream: readonly ChangelogRelease[], fork: ForkChangelog) {
-  return [...upstream, ...fork.releases].sort((left, right) =>
+  return [...alignUpstreamToDeploys(upstream, fork), ...fork.releases].sort((left, right) =>
     right.date.localeCompare(left.date) ||
     Date.parse(right.mergedAt ?? `${right.date}T00:00:00+07:00`) - Date.parse(left.mergedAt ?? `${left.date}T00:00:00+07:00`) ||
     Number(isForkRelease(right)) - Number(isForkRelease(left)) ||
@@ -135,7 +219,7 @@ export function mergeChangelogReleases(upstream: readonly ChangelogRelease[], fo
 
 export function forkBuildStamp(version?: string, buildDate?: string) {
   if (!version || version === "dev") return "dev";
-  const sha = version.replace(/^sha-/, "").slice(0, 7);
+  const sha = /^(sha-)?[0-9a-f]{7,40}$/i.test(version) ? version.replace(/^sha-/, "").slice(0, 7) : version;
   const date = Date.parse(buildDate ?? "");
   return Number.isFinite(date) ? `${sha} · ${new Date(date + 7 * 60 * 60 * 1000).toISOString().slice(0, 16).replace("T", " ")} ICT` : sha;
 }

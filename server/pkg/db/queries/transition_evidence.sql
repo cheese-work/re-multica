@@ -1,0 +1,37 @@
+-- Transition evidence gate, deployment rule (RC-342).
+
+-- name: SetPullRequestDeliveryClass :exec
+UPDATE github_pull_request SET delivery_class = @delivery_class::text WHERE id = @id;
+
+-- name: ListAcceptancePullRequests :many
+-- An issue's linked GitHub pull requests with what acceptance asks of a merged
+-- one. live_sha is the latest live deployment of its repository; checked_sha and
+-- included are the deployment sweep's answer, which may be for an older one.
+SELECT pr.html_url, pr.state,
+    COALESCE(pr.delivery_class, '')::text AS delivery_class,
+    COALESCE(st.sha, '')::text AS live_sha,
+    COALESCE(pr.deployments -> 'live' ->> 'sha', '')::text AS checked_sha,
+    COALESCE((pr.deployments -> 'live' ->> 'included')::boolean, false)::boolean AS included
+FROM issue_pull_request ipr
+JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+LEFT JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
+    AND st.repo_name = lower(pr.repo_name) AND st.environment = 'live'
+WHERE ipr.issue_id = @issue_id
+ORDER BY pr.pr_created_at DESC, pr.id;
+
+-- name: ListStaleAcceptanceDeploymentChecks :many
+-- ListStaleDeploymentChecks for the gate: merged pipeline and live pull requests
+-- of open issues in gated workspaces, whether or not anything waits on them.
+SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,
+    COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)::timestamptz AS checked_at
+FROM workspace w
+JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged' AND pr.delivery_class IN ('pipeline', 'live')
+JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
+    AND st.repo_name = lower(pr.repo_name) AND st.environment = 'live'
+WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+    AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
+        WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
+    AND (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
+    AND COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz) < @sweep_started_at::timestamptz
+ORDER BY checked_at
+LIMIT 50;

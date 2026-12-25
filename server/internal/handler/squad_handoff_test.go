@@ -411,6 +411,10 @@ func TestClaim_SquadMemberTaskGetsMemberBrief(t *testing.T) {
 			if direct != (mode == service.SquadHandoffModeDirect) {
 				t.Fatalf("handoff section does not follow mode %s:\n%s", mode, instr)
 			}
+			// Only direct mode carries the opt-out: a waiting note must not wake anyone.
+			if strings.Contains(instr, "never starts with /note") != direct {
+				t.Fatalf("/note rule does not follow mode %s:\n%s", mode, instr)
+			}
 		})
 	}
 }

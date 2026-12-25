@@ -559,6 +559,9 @@ your part, decide the next step yourself and state it in your result comment:
   next: do not @mention anyone and say why. Your reply goes to the leader, %s.
 - The whole issue is done: say so without @mentioning anyone. The leader
   wraps it up.
+- You only report that you are still waiting, with a wakeup armed: start the
+  comment with /note, which wakes no one. A comment that is ready, blocked, done,
+  asks a question or hands work over never starts with /note.
 Name one next owner per comment. The same two members can pass the issue back
 and forth at most %d rounds, and an issue takes at most %d member handoffs in
 24 hours. Past either limit, or when a member's run fails, the issue goes back

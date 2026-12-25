@@ -124,14 +124,21 @@ The check runs when a PR event touches the issue: a linked PR merges, a PR is li
 
 The status change is written to the timeline as a system action naming the PRs, and members subscribed to the issue are notified if they turned on status change notifications.
 
-**Changes that need no follow-up (opt-in).** With the workspace setting `delivery_gate` set to `true`, the issue moves to `Done` instead of the chosen status when every linked PR only changes files that its repository's `.multica/delivery.toml` lists under `none`:
+**What a merged change still needs (opt-in).** With the workspace setting `delivery_gate` set to `true`, each repository's `.multica/delivery.toml` decides what happens after every linked PR merges:
 
 ```toml
 # .multica/delivery.toml
 none = ["docs/", "*.md"]
+pipeline = [".github/"]
 ```
 
-A pattern ending in `/` covers everything below that directory, a pattern without `/` matches file names in any directory, and `*` does not cross `/`. The file is read from the default branch through the GitHub App, which needs **Contents** read access. Any unlisted file, a change under `.multica/`, or a missing or invalid file keeps the normal behavior.
+- **All files under `none`:** the issue moves to `Done` instead of the chosen status.
+- **All files under `none` or `pipeline`:** the issue moves to the chosen status without an agent run, then to `Done` once every linked PR is deployed to `live`.
+- **Any other file:** the issue moves to the chosen status, and the run of that status's handler starts only once every linked PR is deployed to `live`.
+
+A PR is deployed when its merge commit is in its repository's latest successful `live` deployment ([how Multica learns of deployments](/issue-wakeups)); until then the issue waits. If someone changes the status or turns the automation off while it waits, that choice stands.
+
+A pattern ending in `/` covers everything below that directory, a pattern without `/` matches file names in any directory, and `*` does not cross `/`. The file is read from the default branch through the GitHub App, which needs **Contents** read access. An unlisted file and any change under `.multica/` count as other files. A missing or invalid file keeps the normal behavior: the chosen status, with no wait.
 
 ## Multiple workspaces
 

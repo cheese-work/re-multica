@@ -194,6 +194,9 @@
       "short_hint": "Keep long discussions compact"
     },
     "comments_title": "Comments & discussion",
+    "layout_title": "Layout",
+    "classic_layout": "Use classic layout",
+    "classic_layout_description": "Only on this device. Projects keep the new layout. The classic layout will be removed in the future.",
     "region_title": "Language & time",
     "issue_fields_title": "Fields shown when creating issues",
     "issue_fields": {
@@ -2818,6 +2821,28 @@
       "issue_labels": "Issue labels",
       "skill_labels": "Skill labels",
       "properties": "Properties"
+    }
+  },
+  "dispatch_pause": {
+    "title": "Pause agent runs",
+    "description": "Stops new automatic runs, including runs that assigning an issue would start. Runs already running or queued keep going. Your own @mention or “wake now” still works. Skipped runs are not run later; one-time wakeups are kept and retried.",
+    "paused_title": "Agent runs are paused",
+    "banner_title": "Agent runs are paused in this workspace.",
+    "banner_body": "New automatic runs are not starting; runs already running or queued continue.",
+    "reason": "Reason: {{reason}}",
+    "until": "Until {{time}}",
+    "until_resumed": "Until someone resumes",
+    "reason_label": "Reason (optional)",
+    "reason_placeholder": "Why are runs paused?",
+    "end_label": "Ends",
+    "pause": "Pause",
+    "resume": "Resume",
+    "toast_failed": "Could not update the pause",
+    "ends": {
+      "resume": "When I resume",
+      "1h": "In 1 hour",
+      "4h": "In 4 hours",
+      "tomorrow": "Tomorrow morning"
     }
   }
 }

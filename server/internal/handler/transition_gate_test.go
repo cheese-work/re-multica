@@ -15,10 +15,11 @@ import (
 
 // Transition evidence gate (RC-343). With the workspace's
 // transition_evidence_gate on, every write that moves an issue into a decision
-// or acceptance status goes through one server check: linked pull requests
-// must carry a checks snapshot for their current head that passed, and a
-// decision declares its kind. A refused write changes nothing. Off (the
-// default), transitions behave as before.
+// or acceptance status goes through one server check: a decision declares its
+// kind, and its candidates (and self-hosted ones at acceptance) must carry
+// passing checks for their current head. A refused write changes nothing. Off
+// (the default), transitions behave as before. Acceptance of GitHub pull
+// requests is in transition_evidence_deploy_test.go.
 
 const gateTestHead = "1111111111111111111111111111111111111111"
 
@@ -104,10 +105,12 @@ func wantGateRefusal(t *testing.T, resp *testutil.Response, code string) {
 func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
 	seedTestCatalog(t)
 	createTestCustomStatus(t, "pilot_accept", "started")
+	createTestCustomStatus(t, "cheese_decision", "started")
 	agent := seededReadyAgentID(t)
 	project := createWorkflowTestProject(t, "Gate handoff "+workflowTestSuffix())
-	setColumnHandoff(t, project, "pilot_accept", handToAgent(agent, "Accept the delivery.")).Want(http.StatusOK)
+	setColumnHandoff(t, project, "cheese_decision", handToAgent(agent, "Preview the candidate.")).Want(http.StatusOK)
 	gateOn(t)
+	preview := map[string]any{"status": "cheese_decision", "decision_kind": "gate2_preview"}
 
 	cases := []struct{ name, snapshot, rollup, code string }{
 		{"stale snapshot", "2222222222222222222222222222222222222222", "SUCCESS", "candidate_stale"},
@@ -119,7 +122,7 @@ func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
 			issue := dbfx.Issue(t, "gate "+tc.name, testutil.Cols{"project_id": project, "status": "in_progress"})
 			linkCandidatePRForTest(t, issue, "open", tc.snapshot, tc.rollup)
 			before := issueRevisionForTest(t, issue)
-			wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}), tc.code)
+			wantGateRefusal(t, updateIssueForTest(t, issue, preview), tc.code)
 			status, assigneeType, _ := issueStatusAndAssignee(t, issue)
 			if status != "in_progress" || assigneeType != "" || issueRevisionForTest(t, issue) != before {
 				t.Fatalf("refused write changed the issue: status=%s assignee=%s", status, assigneeType)
@@ -133,9 +136,9 @@ func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
 	t.Run("matching green candidate is accepted and hands off", func(t *testing.T) {
 		issue := dbfx.Issue(t, "gate valid", testutil.Cols{"project_id": project, "status": "in_progress"})
 		linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
-		updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}).Want(http.StatusOK)
-		if status, assigneeType, _ := issueStatusAndAssignee(t, issue); status != "pilot_accept" || assigneeType != "agent" {
-			t.Fatalf("status/assignee = %s/%s, want pilot_accept handed to the agent", status, assigneeType)
+		updateIssueForTest(t, issue, preview).Want(http.StatusOK)
+		if status, assigneeType, _ := issueStatusAndAssignee(t, issue); status != "cheese_decision" || assigneeType != "agent" {
+			t.Fatalf("status/assignee = %s/%s, want cheese_decision handed to the agent", status, assigneeType)
 		}
 	})
 
@@ -188,9 +191,11 @@ func TestTransitionGateAcceptanceNeedsACandidate(t *testing.T) {
 		linkVCSCandidateForTest(t, issue, gateTestHead, "passed", "passed")
 		updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}).Want(http.StatusOK)
 	})
-	t.Run("a green GitHub candidate next to a stale self-hosted one is refused", func(t *testing.T) {
+	t.Run("an accepted GitHub merge next to a stale self-hosted one is refused", func(t *testing.T) {
 		issue := dbfx.Issue(t, "gate accept mixed", testutil.Cols{"status": "in_progress"})
-		linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+		linkCandidatePRForTest(t, issue, "merged", gateTestHead, "SUCCESS")
+		dbfx.Exec(t, `UPDATE github_pull_request SET delivery_class = 'none'
+			WHERE id IN (SELECT pull_request_id FROM issue_pull_request WHERE issue_id = $1)`, issue)
 		linkVCSCandidateForTest(t, issue, otherSHA, "passed")
 		wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": "pilot_accept"}), "candidate_unknown")
 	})
@@ -314,7 +319,8 @@ func TestTransitionGateDoesNotRollBackQoderCompletion(t *testing.T) {
 }
 
 // An open question parks the issue in cheese_decision. Answering it puts the
-// issue back, which must not re-enter acceptance on evidence gone stale.
+// issue back, which must not re-enter acceptance on evidence gone stale: here
+// a self-hosted head that moved past its statuses.
 func TestTransitionGateCoversQuestionRestore(t *testing.T) {
 	seedTestCatalog(t)
 	createTestCustomStatus(t, "pilot_accept", "started")
@@ -322,8 +328,8 @@ func TestTransitionGateCoversQuestionRestore(t *testing.T) {
 
 	const stale = "2222222222222222222222222222222222222222"
 	for _, tc := range []struct {
-		name, snapshot, restored string
-		acceptance               []string
+		name, head, restored string
+		acceptance           []string
 	}{
 		{"candidate still current", gateTestHead, "pilot_accept", nil},
 		{"candidate went stale", stale, "in_progress", nil},
@@ -337,15 +343,15 @@ func TestTransitionGateCoversQuestionRestore(t *testing.T) {
 			f := newSupplementFixture(t, "claude", "running", false)
 			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id = $1`, f.issueID)
 			dbfx.Exec(t, `UPDATE issue SET status = 'pilot_accept' WHERE id = $1`, f.issueID)
-			linkCandidatePRForTest(t, f.issueID, "open", gateTestHead, "SUCCESS")
+			linkVCSCandidateForTest(t, f.issueID, gateTestHead, "passed")
 
 			question := askExportQuestion(t, f)
 			if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
 				t.Fatalf("after the question the issue is %q, want cheese_decision", got)
 			}
 			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
-			dbfx.Exec(t, `UPDATE github_pull_request SET snapshot_head_sha = $2
-				WHERE id IN (SELECT pull_request_id FROM issue_pull_request WHERE issue_id = $1)`, f.issueID, tc.snapshot)
+			dbfx.Exec(t, `UPDATE vcs_pull_request SET head_sha = $2
+				WHERE id IN (SELECT pull_request_id FROM issue_vcs_pull_request WHERE issue_id = $1)`, f.issueID, tc.head)
 
 			answerExportQuestion(t, question.ID).Want(http.StatusCreated)
 			if got := issueStatusOf(t, f.issueID); got != tc.restored {

@@ -152,3 +152,37 @@ func TestTaskCacheEnvPointsAtCacheDirUnlessCustomEnvSetsIt(t *testing.T) {
 		}
 	}
 }
+
+// A daemon killed mid-task leaves the read-only module cache behind, and a
+// rerun of the same task has to reset that env root.
+func TestClaimEnvRootResetsCrashLeftoverTaskCache(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory write permission")
+	}
+	params := RootDirParams{
+		WorkspacesRoot: t.TempDir(),
+		WorkspaceID:    "11111111-1111-1111-1111-111111111111",
+		TaskID:         "22222222-2222-2222-2222-222222222222",
+	}
+	claim, err := ClaimEnvRoot(params)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	cacheDir := filepath.Join(claim.rootDir, TaskCacheDirName)
+	claim.Release()
+	mod := filepath.Join(cacheDir, "go-mod", "m@v1")
+	writeCacheSeed(t, filepath.Join(mod, "m.go"), 6, 0o444)
+	if err := os.Chmod(mod, 0o555); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(mod, 0o755) })
+
+	next, err := ClaimEnvRoot(params)
+	if err != nil {
+		t.Fatalf("claim after crash: %v", err)
+	}
+	defer next.Release()
+	if _, err := os.Lstat(cacheDir); !os.IsNotExist(err) {
+		t.Errorf("task cache survived the reset (err = %v)", err)
+	}
+}
