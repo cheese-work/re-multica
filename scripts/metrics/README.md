@@ -5,7 +5,7 @@ Deterministic, zero-LLM scorecard for V2: matched USD per default-branch deliver
 ### Use
 
 ```sh
-# live, read-only (multica CLI + gh api); ~15 s, ~750 CLI calls for 173 issues / 1.1k runs
+# live, read-only (multica CLI + gh api)
 python3 v2_scorecard.py collect --gh gh --out snapshot.json   # schema rc146-snapshot/1; r2 adds PR base/default branch
 # offline replay, byte-identical for the same inputs; ~0.15 s
 python3 v2_scorecard.py report --snapshot snapshot.json --pricing pricing/model_prices.json \
@@ -75,7 +75,7 @@ The snapshot keeps ids, identifiers, statuses, timestamps, model names and token
 | `wasted_usd_pct` / `..._priced_only` | Failed and cancelled USD share; the second is set when the first cannot be; both null when none of the waste has a price |
 | `hours_start_to_merge` | Median hours from issue start (first `in_progress` or first run) to merge |
 | `reverted_or_reopened_pct` | PRs reverted by a default-branch PR, or whose issue left `done`, within 7 days of the merge (the daily job recomputes the last 8 days, so recent values are provisional) |
-| `priced_coverage`, `unmetered_runs`, `merged_prs`, `pr_share` | Context to read beside the values |
+| `priced_coverage`, `unmetered_runs`, `merged_prs`, `pr_share` | Context to read beside the values. `priced_coverage` counts usage rows only, so it can read 100% on a day that is still a lower bound because runs lost their usage |
 
 An issue with several PRs has its runs counted on each merge day, so daily costs must not be summed.
 
@@ -101,7 +101,7 @@ The Orca coordinator drops one file per ICT day into `~/.local/state/metric-poin
 
 ### Daily job
 
-No model calls. Settings come from `~/.config/metric-points.env`: `METRICS_WORKSPACE_ID` and `METRICS_PSQL` (a command that runs SQL from stdin) are required, `METRICS_CLI_PROFILE` is optional; quote values that contain spaces. Needs `gh` logged in (read access) and the Multica CLI logged in for the user running it.
+No model calls. Settings come from `~/.config/metric-points.env`: `METRICS_WORKSPACE_ID` and `METRICS_PSQL` (a `psql` command that reads SQL from stdin) are required, `METRICS_CLI_PROFILE` is optional; quote values that contain spaces. Needs `gh` logged in (read access) and the Multica CLI logged in for the user running it.
 
 ```sh
 mkdir -p ~/.local/lib/metric-points && cp -r scripts/metrics/. ~/.local/lib/metric-points/

@@ -40,7 +40,8 @@ DONE_STATUSES = {"done"}
 REVIEW_STATUSES = {"agent_review", "in_review"}
 REWORK_STATUSES = {"in_progress", "todo", "backlog"}  # review sent work back; `blocked` is a wait, not rework
 # Name patterns and baseline cohorts are deployment data: they stay outside the repository.
-PRODUCT_PATTERN = os.environ.get("RC146_PRODUCT_PATTERN") or r"(?!)"  # matches nothing when unset
+UNSET_PATTERN = r"(?!)"  # matches nothing
+PRODUCT_PATTERN = os.environ.get("RC146_PRODUCT_PATTERN") or UNSET_PATTERN
 CATEGORIES = ("Product", "Meta", "Unknown")
 PR_URL = re.compile(r"github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)")
 
@@ -875,6 +876,8 @@ def render_markdown(model, cfg):
     ps = cur["category_share"]["Product"]
     verdict = "n/a (no timed runs)" if ps is None else ("MEETS" if ps >= cfg.product_target else "BELOW")
     L.append("")
+    if model.product_re.pattern == UNSET_PATTERN:
+        verdict = "not configured"
     L.append(f"G4 product ≥ {cfg.product_target:.0%} of agent seconds: **{verdict}**. Runs without start/end times (not in seconds): {cur['untimed_runs']}.")
     L.append("")
     L.append("### Price coverage and missing models")

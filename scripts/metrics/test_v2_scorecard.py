@@ -338,6 +338,11 @@ class ReplayAndCollect(unittest.TestCase):
         self.assertIn("| o/r#9 | RC-1 |", md)
         self.assertNotIn("Baseline cohort", sc.render_markdown(model(DedupAndAttribution().base()), cfg())[0])
 
+    def test_unset_product_pattern_is_not_reported_as_below_target(self):
+        with mock.patch.object(sc, "PRODUCT_PATTERN", sc.UNSET_PATTERN):
+            md = sc.render_markdown(model(DedupAndAttribution().base()), cfg())[0]
+        self.assertIn("of agent seconds: **not configured**", md)
+
     def test_schema_guard(self):
         with self.assertRaises(ValueError):
             sc.Model({"schema": "other"}, pricing())
