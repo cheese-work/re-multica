@@ -117,6 +117,10 @@ class Makers(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "nothing written"):
                 mp.main(["--snapshot", f.name, "--workspace-id", "x", "--apply"])
 
+    def test_v1_days_are_never_overwritten(self):
+        with self.assertRaisesRegex(SystemExit, "import_v1"):
+            mp.main(["--snapshot", "absent", "--workspace-id", "x", "--day", "2026-12-16", "--apply"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,14 @@ The snapshot keeps ids, identifiers, statuses, timestamps, model names and token
 
 Maker comes from the PR body, then the branch name matched to a run id: `v2` (`Agent: … Requested by: … Issue: RC-n`, or a run-id branch), `orca` (names an Orca tool, chat, workspace or worktree), `v1` (`CHE-n` issue line), else `unknown`. Run and token figures are recorded only for `v2`.
 
+### V1 history
+
+V1 days (17 Nov to 16 Dec 2026) are loaded once from the daily totals CSV attached to RC-663, using its `run-record` maker rule. The CSV and the query that made it are not kept in this repository. Empty cells stay "no data". `metric_points.py` refuses days before 2026-12-17 so it cannot overwrite them.
+
+```sh
+python3 import_v1.py v1-daily.csv --workspace-id <workspace uuid> --apply
+```
+
 ### Orca totals
 
 The Orca coordinator drops one file per ICT day into `~/.local/state/metric-points/orca-mac/` on E5, then the next job run reads it. Unknown amounts are `null`, not 0.
