@@ -136,7 +136,8 @@ def main(argv=None):
     ap.add_argument("--snapshot", required=True)
     ap.add_argument("--workspace-id", required=True)
     ap.add_argument("--pricing", default=os.path.join(HERE, "pricing", "model_prices.json"))
-    ap.add_argument("--day", action="append", help="ICT date, repeatable (default: the last 8 days)")
+    ap.add_argument("--day", action="append", type=lambda d: str(dt.date.fromisoformat(d)),
+                    help="ICT date, repeatable (default: the last 8 days)")
     ap.add_argument("--orca-dir")
     ap.add_argument("--apply", action="store_true", help="write to the database; otherwise print the SQL")
     ap.add_argument("--psql", default=PSQL)

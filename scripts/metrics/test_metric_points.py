@@ -144,8 +144,9 @@ class Makers(unittest.TestCase):
                 mp.main(["--snapshot", f.name, "--workspace-id", "x", "--apply"])
 
     def test_v1_days_are_never_overwritten(self):
-        with self.assertRaisesRegex(SystemExit, "import_v1"):
-            mp.main(["--snapshot", "absent", "--workspace-id", "x", "--day", "2026-12-16", "--apply"])
+        for day in ("2026-12-16", "20261216", "2026-W51-3"):
+            with self.subTest(day=day), self.assertRaisesRegex(SystemExit, "import_v1"):
+                mp.main(["--snapshot", "absent", "--workspace-id", "x", "--day", day, "--apply"])
 
     def test_404_on_a_pr_known_as_merged_writes_nothing(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
