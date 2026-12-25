@@ -29,8 +29,10 @@ permissions:
   actions: read
   contents: read
   packages: write
-  # Read the merged PRs' Changelog lines for the web image's /changelog page.
+  # Read the merged PRs' Changelog lines for the web image's /changelog page,
+  # and the E5 deploys for its deploy bars.
   pull-requests: read
+  deployments: read
 
 # Concurrency applies before the gate, so a refused manual run must not share a slot's group.
 concurrency:
@@ -156,7 +158,8 @@ jobs:
           # Slots only take commits whose CI, with its type check, was green.
           publish web "$WEB_PACKAGE" Dockerfile.web \
             --build-arg "NEXT_SKIP_TYPECHECK=1" \
-            --build-arg "NEXT_PUBLIC_APP_VERSION=${BUILD_VERSION}" &
+            --build-arg "NEXT_PUBLIC_APP_VERSION=${BUILD_VERSION}" \
+            --build-arg "NEXT_PUBLIC_APP_COMMIT=${TARGET_SHA}" --build-arg "NEXT_PUBLIC_BUILD_DATE=${BUILD_DATE}" &
           web=$!
           failed=0
           wait "$backend" || failed=1
