@@ -104,6 +104,8 @@ export function runtimePlace(order: RuntimeOrder | undefined, runtimeId: string)
   const current = entries.findIndex((entry) => entry.runtime_id === runtimeId);
   // A runtime picked by hand need not be listed; every entry then comes after it.
   const next = entries.slice(current + 1).find((entry) => !entry.blocked && entry.runtime_id !== runtimeId);
+  const others = entries.filter((entry) => entry.runtime_id !== runtimeId);
+  const backup = next ?? others.find((entry) => !entry.blocked) ?? others[0];
   const move = order?.last_move;
   const moved = !!move?.applied && move.to_runtime_id === runtimeId &&
     move.reason !== "manual" && move.reason !== "order_saved";
@@ -111,5 +113,7 @@ export function runtimePlace(order: RuntimeOrder | undefined, runtimeId: string)
     hasBackup: entries.some((entry) => entry.runtime_id !== runtimeId),
     nextId: order?.enabled && !order.held ? next?.runtime_id ?? null : null,
     movedFromId: moved ? move.from_runtime_id : null,
+    /** A backup to name even when no move is promised. */
+    backupId: backup?.runtime_id ?? null,
   };
 }

@@ -198,7 +198,8 @@
     "model_unlisted": "{{model}} não está na lista de modelos do ambiente de execução. As execuções podem falhar.",
     "model_unverified": "Não foi possível verificar {{model}} na lista de modelos do ambiente de execução.",
     "check_again": "Verificar novamente",
-    "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}."
+    "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}.",
+    "checked_on": "Verificado em {{name}}."
   },
   "panel": {
     "status": "Status",
@@ -1210,7 +1211,8 @@
       "list_held": "Retido",
       "list_off": "Reserva desativada",
       "list_next": "Próximo: {{name}}",
-      "list_unready": "Reserva indisponível"
+      "list_unready": "Reserva indisponível",
+      "list_backup": "Reserva: {{name}}"
     },
     "where": {
       "title": "Onde ele roda",

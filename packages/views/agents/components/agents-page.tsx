@@ -180,7 +180,7 @@ export function rowMatchesFilters(
  */
 import { isAccessChangeReady } from "@multica/core/agents";
 import { AgentBatchToolbar } from "./agent-batch-toolbar";
-import { runtimeNames, useDescribeRuntimePlace, type RuntimeNames } from "./agent-runtime-place";
+import { runtimeLabel, runtimeNames, useDescribeRuntimePlace, type RuntimeNames } from "./agent-runtime-place";
 import { AgentsIntro } from "./agents-intro";
 export { isAccessChangeReady };
 
@@ -226,12 +226,13 @@ function ListError({
 // Cells
 
 function NameCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
-  const { t } = useT("agents");
   // The runtime column is off on a narrow list, so the name carries it there.
   const place = useDescribeRuntimePlace()(row.agent, names);
-  const here = names.get(row.agent.runtime_id);
-  const phoneLine = [here?.short, place?.note].filter(Boolean).join(" · ");
+  const { t } = useT("agents");
   const { agent, isOwnedByMe } = row;
+  const phoneLine = isAgentRuntimeBound(agent)
+    ? [runtimeLabel(names, agent.runtime_id), place?.note].filter(Boolean).join(" · ")
+    : t(($) => $.row.needs_runtime);
   const isArchived = !!agent.archived_at;
   const isPrivate = agent.visibility === "private";
   return (
@@ -249,7 +250,7 @@ function NameCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
         <span className="flex min-w-0 flex-col leading-4">
           <span className="truncate">{agent.name}</span>
           {phoneLine && (
-            <span className="truncate text-caption font-normal text-muted-foreground @2xl:hidden">{phoneLine}</span>
+            <span className="truncate text-caption font-normal text-muted-foreground @2xl:hidden" title={phoneLine}>{phoneLine}</span>
           )}
         </span>
       }
@@ -374,6 +375,7 @@ function RuntimeCell({ row, names }: { row: AgentListRow; names: RuntimeNames })
   }
   const runtime = row.runtime;
   const name = names.get(row.agent.runtime_id);
+  const label = runtimeLabel(names, row.agent.runtime_id);
   if (!runtime || !name) return <CollectionEmptyValue />;
   // Provider mark before the label: scanning this column for "which of these
   // run on Codex" is a shape match, not a read.
@@ -381,7 +383,7 @@ function RuntimeCell({ row, names }: { row: AgentListRow; names: RuntimeNames })
     <span className="flex min-w-0 items-center gap-1.5" title={[name.full, place?.note].filter(Boolean).join(" · ")}>
       <ProviderLogo provider={runtime.provider} className="h-3.5 w-3.5 shrink-0" />
       <span className="flex min-w-0 flex-col leading-4">
-        <span className="truncate">{name.short}</span>
+        <span className="truncate">{label}</span>
         {place?.note && <span className="truncate text-caption text-muted-foreground">{place.note}</span>}
       </span>
     </span>
@@ -638,9 +640,10 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
       {
         key: "status",
         // Sized for the worst case "Online · 2 tasks".
+        // Not core: on a narrow list the name needs the room, and the avatar's
+        // dot already says whether the agent is online.
         header: t(($) => $.columns.status),
         width: 132,
-        core: true,
         hideable: true,
         cell: (row) => <StatusCell row={row} />,
       },
@@ -661,7 +664,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
       {
         key: "runtime",
         header: t(($) => $.columns.runtime),
-        width: 180,
+        width: 220,
         hideable: true,
         cell: (row) => <RuntimeCell row={row} names={names} />,
       },

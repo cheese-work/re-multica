@@ -198,7 +198,8 @@
     "model_unlisted": "{{model}} ne figure pas dans la liste des modèles de l'environnement d'exécution. Les exécutions peuvent échouer.",
     "model_unverified": "Impossible de vérifier {{model}} dans la liste des modèles de l'environnement d'exécution.",
     "check_again": "Revérifier",
-    "runs_failing": "Les {{runs}} dernières exécutions ont échoué : {{reason}}. Premier échec : {{time}}."
+    "runs_failing": "Les {{runs}} dernières exécutions ont échoué : {{reason}}. Premier échec : {{time}}.",
+    "checked_on": "Vérifié sur {{name}}."
   },
   "panel": {
     "status": "Statut",
@@ -1210,7 +1211,8 @@
       "list_held": "Maintenu",
       "list_off": "Secours désactivé",
       "list_next": "Ensuite : {{name}}",
-      "list_unready": "Secours indisponible"
+      "list_unready": "Secours indisponible",
+      "list_backup": "Secours : {{name}}"
     },
     "where": {
       "title": "Où il s'exécute",

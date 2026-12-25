@@ -35,6 +35,30 @@ export function runtimeNames(runtimes: AgentRuntime[]) {
 
 export type RuntimeNames = ReturnType<typeof runtimeNames>;
 
+type RuntimeName = NonNullable<ReturnType<RuntimeNames["get"]>>;
+
+const toolOn = (name: RuntimeName) => `${providerDisplayName(name.provider)} · ${name.short}`;
+
+/**
+ * A row's name for what runs now. The tool comes first so it survives a narrow
+ * column; the machine is added only when there is more than one to tell apart.
+ */
+export function runtimeLabel(names: RuntimeNames, id: string) {
+  const name = names.get(id);
+  if (!name) return null;
+  const machines = new Set([...names.values()].map((other) => other.short));
+  return machines.size > 1 ? toolOn(name) : providerDisplayName(name.provider);
+}
+
+/** Names another runtime as seen from `hereId`: the machine only if it differs. */
+function nameFrom(names: RuntimeNames, hereId: string, id: string) {
+  const here = names.get(hereId);
+  const other = names.get(id);
+  if (!other) return null;
+  if (other.short !== here?.short) return toolOn(other);
+  return other.provider === here.provider ? other.full : providerDisplayName(other.provider);
+}
+
 /**
  * What a row says beyond "what runs now": where it moved from, whether it is
  * held, and the next backup. Null when the order was not sent. `quiet` drops
@@ -45,19 +69,16 @@ export function useDescribeRuntimePlace() {
   return useCallback((agent: Agent, names: RuntimeNames, quiet = false) => {
     const order = listedRuntimeOrder(agent);
     if (!order || !agent.runtime_id) return null;
-    const { hasBackup, nextId, movedFromId } = runtimePlace(order, agent.runtime_id);
+    const { hasBackup, nextId, backupId, movedFromId } = runtimePlace(order, agent.runtime_id);
     if (quiet && !hasBackup && !movedFromId) return null;
-    const here = names.get(agent.runtime_id);
-    // Two tools on one machine share the short name, so the tool is named too.
-    const nameOf = (id: string) => {
-      const other = names.get(id);
-      if (!other) return t(($) => $.runtime_order.unknown_runtime);
-      return other.short === here?.short ? `${providerDisplayName(other.provider)} · ${other.short}` : other.short;
-    };
+    const nameOf = (id: string) =>
+      nameFrom(names, agent.runtime_id, id) ?? t(($) => $.runtime_order.unknown_runtime);
     const note = [
       movedFromId && t(($) => $.runtime_order.place.list_moved, { name: nameOf(movedFromId) }),
       !hasBackup && t(($) => $.runtime_order.place.list_none),
       hasBackup && order.held && t(($) => $.runtime_order.place.list_held),
+      // A hold promises no move, so the backup is named without saying "next".
+      order.held && backupId && t(($) => $.runtime_order.place.list_backup, { name: nameOf(backupId) }),
       hasBackup && !order.held && !order.enabled && t(($) => $.runtime_order.place.list_off),
       nextId && t(($) => $.runtime_order.place.list_next, { name: nameOf(nextId) }),
       hasBackup && !order.held && order.enabled && !nextId && t(($) => $.runtime_order.place.list_unready),
@@ -111,20 +132,33 @@ export function RuntimePlaceNote({
   const { data: order } = useRuntimeOrder(agent, canManage);
   const { hasBackup, nextId, movedFromId } = runtimePlace(order, agent.runtime_id);
   if (!order || (!hasBackup && !movedFromId)) return null;
+  const names = runtimeNames(runtimes);
   const nameOf = (id: string) =>
-    buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId: null })
-      .find((machine) => machine.runtimes.some((r) => r.id === id))?.title ??
-    t(($) => $.runtime_order.unknown_runtime);
+    nameFrom(names, agent.runtime_id, id) ?? t(($) => $.runtime_order.unknown_runtime);
+  const current = names.get(agent.runtime_id);
   const lines = [
     movedFromId && t(($) => $.runtime_order.place.moved, { from: nameOf(movedFromId) }),
     detail && nextId && t(($) => $.runtime_order.place.next, { name: nameOf(nextId) }),
     detail && order.held && t(($) => $.runtime_order.state_held),
     detail && !order.enabled && t(($) => $.runtime_order.state_off),
-    !detail && hasBackup && t(($) => $.runtime_order.place.settings, { name: nameOf(agent.runtime_id) }),
+    !detail && hasBackup && t(($) => $.runtime_order.place.settings, {
+      name: current ? toolOn(current) : t(($) => $.runtime_order.unknown_runtime),
+    }),
   ].filter((line): line is string => !!line);
   return lines.map((line) => (
     <p key={line} className="text-caption text-muted-foreground">{line}</p>
   ));
+}
+
+/**
+ * The current runtime's name when the agent has a backup, for a warning that
+ * holds on this runtime only. Null otherwise.
+ */
+export function useBackedRuntimeName(agent: Agent, runtime: AgentRuntime | null, canManage: boolean) {
+  const { data: order } = useRuntimeOrder(agent, canManage);
+  if (!runtime || !runtimePlace(order, agent.runtime_id).hasBackup) return null;
+  const name = runtimeNames([runtime]).get(runtime.id);
+  return name ? toolOn(name) : null;
 }
 
 /**

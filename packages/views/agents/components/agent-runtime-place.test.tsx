@@ -16,7 +16,7 @@ vi.mock("./inspector/runtime-picker", () => ({
 }));
 
 import {
-  AgentRuntimePicker, RuntimePlaceNote, RuntimeSettingsNote, runtimeNames, useDescribeRuntimePlace,
+  AgentRuntimePicker, RuntimePlaceNote, RuntimeSettingsNote, runtimeLabel, runtimeNames, useDescribeRuntimePlace,
 } from "./agent-runtime-place";
 
 const agent = { id: "agent-1", workspace_id: "ws-1", runtime_id: "rt-a" } as Agent;
@@ -48,7 +48,7 @@ afterEach(cleanup);
 
 describe("runtimePlace", () => {
   it("names the next runtime that can take work and where the agent came from", () => {
-    expect(runtimePlace(order(), "rt-a")).toEqual({ hasBackup: true, nextId: "rt-c", movedFromId: "rt-b" });
+    expect(runtimePlace(order(), "rt-a")).toEqual({ hasBackup: true, nextId: "rt-c", backupId: "rt-c", movedFromId: "rt-b" });
   });
 
   it("promises no move while held, and reports no move made by hand", () => {
@@ -56,7 +56,7 @@ describe("runtimePlace", () => {
       held: true,
       last_move: { from_runtime_id: "rt-b", to_runtime_id: "rt-a", reason: "manual", applied: true, created_at: "" },
     });
-    expect(runtimePlace(held, "rt-a")).toEqual({ hasBackup: true, nextId: null, movedFromId: null });
+    expect(runtimePlace(held, "rt-a")).toEqual({ hasBackup: true, nextId: null, backupId: "rt-c", movedFromId: null });
   });
 });
 
@@ -64,8 +64,8 @@ describe("RuntimePlaceNote", () => {
   it("says next and moved where there is no Where it runs section", async () => {
     api.getAgentRuntimeOrder.mockResolvedValue(order());
     show(<RuntimePlaceNote agent={agent} runtimes={runtimes} canManage detail />);
-    expect(await screen.findByText("Next backup: box-c")).toBeInTheDocument();
-    expect(screen.getByText("Moved here from box-b.")).toBeInTheDocument();
+    expect(await screen.findByText("Next backup: Claude · box-c")).toBeInTheDocument();
+    expect(screen.getByText("Moved here from Claude · box-b.")).toBeInTheDocument();
   });
 
   it("says nothing for an agent with no order, and reads nothing without rights", async () => {
@@ -123,9 +123,9 @@ describe("agent list rows", () => {
     return <p>{place ? place.note : "nothing"}</p>;
   }
   const cases: [string, RuntimeOrder | undefined, string][] = [
-    ["a backup", order({ last_move: null }), "Next: box-c"],
-    ["a move", order(), "Moved from box-b · Next: box-c"],
-    ["a hold", order({ held: true, last_move: null }), "Held"],
+    ["a backup", order({ last_move: null }), "Next: Claude · box-c"],
+    ["a move", order(), "Moved from Claude · box-b · Next: Claude · box-c"],
+    ["a hold", order({ held: true, last_move: null }), "Held · Backup: Claude · box-c"],
     ["no order", order({ entries: [], last_move: null }), "No backup"],
     ["moves off", order({ enabled: false, last_move: null }), "Backup off"],
     ["no usable backup", order({ entries: [entry("rt-a"), entry("rt-b", "offline")], last_move: null }), "Backup not ready"],
@@ -140,5 +140,27 @@ describe("agent list rows", () => {
   it("stays quiet outside the list for an agent with no backup", () => {
     show(<Row listed={order({ entries: [], last_move: null })} quiet />);
     expect(screen.getByText("nothing")).toBeInTheDocument();
+  });
+});
+
+describe("runtime names on one machine", () => {
+  const tools = ["claude", "codex"].map((provider) => ({
+    ...runtimes[0], id: `rt-${provider}`, provider,
+  })) as AgentRuntime[];
+
+  it("names the tool, and the machine only when there is another one", () => {
+    expect(runtimeLabel(runtimeNames(tools), "rt-codex")).toBe("Codex");
+    expect(runtimeLabel(runtimeNames([...tools, runtimes[1]!]), "rt-codex")).toBe("Codex · box-a");
+  });
+
+  it("names a backup on the same machine by its tool alone", () => {
+    function Row() {
+      const listed = order({ entries: [entry("rt-claude"), entry("rt-codex")], last_move: null });
+      const place = useDescribeRuntimePlace()(
+        { ...agent, runtime_id: "rt-claude", runtime_order: listed }, runtimeNames(tools));
+      return <p>{place?.note}</p>;
+    }
+    show(<Row />);
+    expect(screen.getByText("Next: Codex")).toBeInTheDocument();
   });
 });

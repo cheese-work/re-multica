@@ -187,7 +187,8 @@
     "model_unlisted": "執行環境的模型清單中沒有 {{model}}。執行可能失敗。",
     "model_unverified": "無法依據執行環境的模型清單檢查 {{model}}。",
     "check_again": "重新檢查",
-    "runs_failing": "最近 {{runs}} 次執行皆失敗：{{reason}}。首次失敗於{{time}}。"
+    "runs_failing": "最近 {{runs}} 次執行皆失敗：{{reason}}。首次失敗於{{time}}。",
+    "checked_on": "已在 {{name}} 上檢查。"
   },
   "panel": {
     "status": "狀態",
@@ -1169,7 +1170,8 @@
       "list_held": "已固定",
       "list_off": "備用已關閉",
       "list_next": "下一個：{{name}}",
-      "list_unready": "備用未就緒"
+      "list_unready": "備用未就緒",
+      "list_backup": "備用：{{name}}"
     },
     "where": {
       "title": "執行位置",

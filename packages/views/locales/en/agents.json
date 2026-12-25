@@ -198,7 +198,8 @@
     "model_unlisted": "{{model}} is not in the runtime's model list. Runs may fail.",
     "model_unverified": "Could not check {{model}} against the runtime's model list.",
     "check_again": "Check again",
-    "runs_failing": "The last {{runs}} runs failed: {{reason}}. First failure {{time}}."
+    "runs_failing": "The last {{runs}} runs failed: {{reason}}. First failure {{time}}.",
+    "checked_on": "Checked on {{name}}."
   },
   "panel": {
     "status": "Status",
@@ -1210,7 +1211,8 @@
       "list_held": "Held",
       "list_off": "Backup off",
       "list_next": "Next: {{name}}",
-      "list_unready": "Backup not ready"
+      "list_unready": "Backup not ready",
+      "list_backup": "Backup: {{name}}"
     },
     "where": {
       "title": "Where it runs",

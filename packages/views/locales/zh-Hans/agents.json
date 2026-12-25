@@ -187,7 +187,8 @@
     "model_unlisted": "运行时的模型列表中没有 {{model}}。运行可能失败。",
     "model_unverified": "无法根据运行时的模型列表检查 {{model}}。",
     "check_again": "重新检查",
-    "runs_failing": "最近 {{runs}} 次运行均失败：{{reason}}。首次失败于{{time}}。"
+    "runs_failing": "最近 {{runs}} 次运行均失败：{{reason}}。首次失败于{{time}}。",
+    "checked_on": "已在 {{name}} 上检查。"
   },
   "panel": {
     "status": "状态",
@@ -1169,7 +1170,8 @@
       "list_held": "已固定",
       "list_off": "备用已关闭",
       "list_next": "下一个：{{name}}",
-      "list_unready": "备用未就绪"
+      "list_unready": "备用未就绪",
+      "list_backup": "备用：{{name}}"
     },
     "where": {
       "title": "运行位置",

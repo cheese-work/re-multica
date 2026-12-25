@@ -1067,7 +1067,8 @@
     "model_unlisted": "{{model}} no está en la lista de modelos del entorno de ejecución. Las ejecuciones pueden fallar.",
     "model_unverified": "No se pudo comprobar {{model}} en la lista de modelos del entorno de ejecución.",
     "check_again": "Comprobar de nuevo",
-    "runs_failing": "Las últimas {{runs}} ejecuciones fallaron: {{reason}}. Primer fallo: {{time}}."
+    "runs_failing": "Las últimas {{runs}} ejecuciones fallaron: {{reason}}. Primer fallo: {{time}}.",
+    "checked_on": "Comprobado en {{name}}."
   },
   "panel": {
     "status": "Estado",
@@ -1210,7 +1211,8 @@
       "list_held": "Retenido",
       "list_off": "Respaldo desactivado",
       "list_next": "Siguiente: {{name}}",
-      "list_unready": "Respaldo no disponible"
+      "list_unready": "Respaldo no disponible",
+      "list_backup": "Respaldo: {{name}}"
     },
     "where": {
       "title": "Dónde se ejecuta",
