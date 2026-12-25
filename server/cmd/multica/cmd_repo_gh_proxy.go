@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 var repoGHProxyCmd = &cobra.Command{
@@ -163,7 +165,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 func resolveRealGHExecutable() string {
 	for _, envKey := range []string{"MULTICA_REAL_GH_PATH", "MULTICA_GH_REAL_BIN"} {
 		if explicit := strings.TrimSpace(os.Getenv(envKey)); explicit != "" {
-			if info, err := os.Stat(explicit); err == nil && !info.IsDir() {
+			if info, err := os.Stat(explicit); err == nil && !info.IsDir() && !agent.IsGuardShim(explicit) {
 				return explicit
 			}
 		}
@@ -184,6 +186,10 @@ func resolveRealGHExecutable() string {
 				continue
 			}
 			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+				continue
+			}
+			// The guard shim would send the call back here.
+			if agent.IsGuardShim(candidate) {
 				continue
 			}
 			return candidate
