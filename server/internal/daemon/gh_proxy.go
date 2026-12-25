@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 const (
@@ -459,10 +461,13 @@ func findRealGHPath(shimDir string) string {
 			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 				continue
 			}
+			if agent.IsGuardShim(candidate) {
+				continue
+			}
 			return candidate
 		}
 	}
-	if p, err := exec.LookPath("gh"); err == nil {
+	if p, err := exec.LookPath("gh"); err == nil && !agent.IsGuardShim(p) {
 		if absP, err := filepath.Abs(filepath.Dir(p)); err != nil || filepath.Clean(absP) != cleanShim {
 			return p
 		}

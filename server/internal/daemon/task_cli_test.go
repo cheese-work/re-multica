@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 func stubTaskCLI(t *testing.T, path string) {
@@ -224,5 +226,37 @@ func TestGuardShimsCoverWaitsOnEveryOS(t *testing.T) {
 		if _, ok := shims["gh.cmd"]; ok != (goos == "windows") {
 			t.Errorf("%s: gh.cmd present = %v", goos, ok)
 		}
+	}
+}
+
+// RC-491: lookups of real tools recognise shims by content, so every shim the
+// daemon writes must be recognised, and no other wrapper.
+func TestEveryGuardShimIsRecognised(t *testing.T) {
+	dir := t.TempDir()
+	recognised := func(name, body string) bool {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		writeTestExecutable(t, path, []byte(body))
+		return agent.IsGuardShim(path)
+	}
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		for name, body := range guardShims("/opt/Desktop App ' $ %/multica", goos) {
+			if !recognised(goos+"-"+name, body) {
+				t.Errorf("%s: %s shim not recognised: %q", goos, name, body)
+			}
+		}
+	}
+	for name, body := range map[string]string{
+		"gh-proxy":     "#!/bin/sh\nexec \"$MULTICA_CLI_PATH\" repo gh-proxy -- \"$@\"\n",
+		"gh-proxy.cmd": "@echo off\r\n\"%MULTICA_CLI_PATH%\" repo gh-proxy -- %*\r\n",
+		"wrapper":      "#!/bin/sh\nexec /usr/bin/timeout \"$@\"\n",
+		"binary":       "\x7fELF' wait-guard -- ",
+	} {
+		if recognised(name, body) {
+			t.Errorf("%s taken for a guard shim", name)
+		}
+	}
+	if agent.IsGuardShim(dir) || agent.IsGuardShim(filepath.Join(dir, "missing")) {
+		t.Error("a directory or a missing file taken for a guard shim")
 	}
 }
