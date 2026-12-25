@@ -52,7 +52,7 @@ merging or deployment.
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
 | S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | planned | public | — |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
-| S6 | Highlight mentions of the current user and `@all` | planned | public | — |
+| S6 | Highlight mentions of the current user and `@all` | delivered | public | #181 |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
 | S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
