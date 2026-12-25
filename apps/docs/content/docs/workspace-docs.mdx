@@ -35,6 +35,29 @@ A doc can contain up to 262,144 characters of Markdown. Live co-editing is avail
 
 On a wide window, a doc with three or more headings shows its outline on the right. Click a heading to jump to it.
 
+## Component maps
+
+A doc with a map id and a component table opens as a map. The **Map** / **Text** switch under the title moves between the drawing and the page itself. A link to a comment discussion opens on **Text**.
+
+```markdown
+Map id: `storefront/checkout`
+
+| Id | Name | Problem | Status | Step | Links |
+| --- | --- | --- | --- | --- | --- |
+| `storefront/cart` | Cart | Items vanish after sign-in | open | 1 | - |
+| `storefront/orders` | Orders | Cancelled orders stay open | partial | 2 | - |
+
+| From | To | Label | State |
+| --- | --- | --- | --- |
+| `storefront/cart` | `storefront/orders` | basket | works |
+```
+
+- A status is one of `done`, `partial`, `open`, `unknown`; a connection is one of `works`, `missing`, `conflict`. A problem has at most 60 characters. Write `-` for no step or no link.
+- Select a box to see its problem, status, links and neighbours. **Edit in Docs** takes you to its row.
+- While the map has focus, the arrow keys walk to a connected box, `Enter` opens it (press it again to follow its first link), `/` finds a box by name and `Esc` goes back. On a narrow screen the map starts as a list.
+- When a row cannot be read, the map draws the rest and names the line.
+- A `%% layout: TB`, `LR` or `rows` line in the doc's Mermaid block sets how the boxes are laid out.
+
 ## Comment on a doc
 
 Open the **Comments** panel from the top right (or press `⌘⇧M` / `Ctrl+Shift+M`) to comment on the whole doc from the composer at the bottom. To discuss a specific passage, select text (up to 4,000 characters) and choose **Comment** in the selection toolbar — the quote attaches to the same composer, and you can remove it at any time to switch back to a document-level comment. The comments button shows how many discussions are open, and the panel splits them into **Open** and **Resolved**. Commented passages are highlighted, and clicking one opens its discussion. If a passage is later edited away, the discussion stays and is marked **Text changed**.

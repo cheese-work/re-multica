@@ -196,5 +196,41 @@
     "make_private_confirm": "移至僅自己",
     "published_toast": "已發布到工作區",
     "made_private_toast": "已轉為僅自己可見"
+  },
+  "map": {
+    "view": "檢視",
+    "view_map": "地圖",
+    "view_text": "文字",
+    "label": "元件地圖",
+    "loading": "正在繪製地圖",
+    "error": "地圖有錯誤",
+    "error_line": "第 {{line}} 行：{{message}}",
+    "open_line": "在知識庫中開啟第 {{line}} 行",
+    "duplicate_id": "兩個元件使用了相同的 ID {{id}}",
+    "status": {
+      "done": "已完成",
+      "partial": "部分完成",
+      "open": "未完成",
+      "unknown": "未知"
+    },
+    "hint": "選擇一個元件以查看詳情。",
+    "close": "關閉",
+    "back": "返回",
+    "links": "相關工作",
+    "neighbours": "相鄰元件",
+    "from": "來自 {{name}}",
+    "to": "前往 {{name}}",
+    "you_are_here": "目前位置：{{name}}",
+    "edge": {
+      "missing": "缺少",
+      "conflict": "衝突"
+    },
+    "other_map": "位於 {{title}}",
+    "no_map": "不在任何地圖中",
+    "edit": "在知識庫中編輯",
+    "find": "尋找元件",
+    "find_placeholder": "依名稱尋找",
+    "show_drawing": "顯示圖示",
+    "show_list": "顯示清單"
   }
 }

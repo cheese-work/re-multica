@@ -197,5 +197,41 @@
     "make_private_confirm": "Make private",
     "published_toast": "Published to workspace",
     "made_private_toast": "Moved to Only me"
+  },
+  "map": {
+    "view": "View",
+    "view_map": "Map",
+    "view_text": "Text",
+    "label": "Component map",
+    "loading": "Drawing the map",
+    "error": "The map has a mistake",
+    "error_line": "Line {{line}}: {{message}}",
+    "open_line": "Open line {{line}} in Docs",
+    "duplicate_id": "Two components share the id {{id}}",
+    "status": {
+      "done": "Done",
+      "partial": "Partial",
+      "open": "Open",
+      "unknown": "Unknown"
+    },
+    "hint": "Select a component to see its details.",
+    "close": "Close",
+    "back": "Back",
+    "links": "Work here",
+    "neighbours": "Neighbours",
+    "from": "From {{name}}",
+    "to": "To {{name}}",
+    "you_are_here": "You are here: {{name}}",
+    "edge": {
+      "missing": "missing",
+      "conflict": "conflict"
+    },
+    "other_map": "in {{title}}",
+    "no_map": "not in any map",
+    "edit": "Edit in Docs",
+    "find": "Find a component",
+    "find_placeholder": "Find by name",
+    "show_drawing": "Show drawing",
+    "show_list": "Show list"
   }
 }
