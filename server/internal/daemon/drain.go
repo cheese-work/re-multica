@@ -36,6 +36,9 @@ type DrainResult struct {
 type drainLedger struct {
 	PID   int      `json:"pid"`
 	Tasks []string `json:"tasks"`
+	// Lock marks a predecessor that holds the ledger's lock while it lives. A
+	// ledger without it was written by an older daemon and is judged by PID.
+	Lock bool `json:"lock,omitempty"`
 }
 
 var drainPollInterval = 200 * time.Millisecond
@@ -203,7 +206,14 @@ func (d *Daemon) writeDrainLedger() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	body, err := json.Marshal(drainLedger{PID: d.selfPID(), Tasks: d.heldTaskIDs()})
+	if d.drainLock.Load() == nil {
+		f, err := holdDrainLock(path + ".lock")
+		if err != nil {
+			return err
+		}
+		d.drainLock.Store(f)
+	}
+	body, err := json.Marshal(drainLedger{PID: d.selfPID(), Tasks: d.heldTaskIDs(), Lock: true})
 	if err != nil {
 		return err
 	}
@@ -222,15 +232,25 @@ func (d *Daemon) drainPeer() (drainLedger, bool) {
 		return l, false
 	}
 	body, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(body, &l) != nil || l.PID == d.selfPID() {
+	if err != nil || json.Unmarshal(body, &l) != nil {
 		return l, false
 	}
-	return l, true
+	if l.Lock {
+		return l, d.drainLock.Load() == nil // holding it makes the ledger ours
+	}
+	return l, l.PID != d.selfPID()
+}
+
+func (d *Daemon) drainPeerAlive(l drainLedger) bool {
+	if l.Lock {
+		return drainLockHeld(d.drainLedgerPath() + ".lock")
+	}
+	return pidAlive(l.PID)
 }
 
 // drainPeerTasks returns the task IDs a live drain-only predecessor still holds.
 func (d *Daemon) drainPeerTasks() []string {
-	if l, ok := d.drainPeer(); ok && pidAlive(l.PID) {
+	if l, ok := d.drainPeer(); ok && d.drainPeerAlive(l) {
 		return l.Tasks
 	}
 	return nil
@@ -245,7 +265,7 @@ func (d *Daemon) recoverOrphans(ctx context.Context, runtimeID string) error {
 		if d.drainWatching.CompareAndSwap(false, true) {
 			go d.watchDrainPeer(d.recoveryContext())
 		}
-		if pidAlive(l.PID) {
+		if d.drainPeerAlive(l) {
 			return nil
 		}
 	}
@@ -270,7 +290,7 @@ func (d *Daemon) watchDrainPeer(ctx context.Context) {
 		if !ok {
 			return
 		}
-		if pidAlive(l.PID) {
+		if d.drainPeerAlive(l) {
 			continue
 		}
 		if err := d.queuePeerRecovery(l.Tasks); err != nil {

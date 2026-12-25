@@ -2,7 +2,7 @@
 
 // Package updatetx installs a staged daemon release and puts the previous one
 // back when the install fails or is interrupted. It runs in a helper process
-// outside the daemon's service group. Nothing calls it yet.
+// outside the daemon's service group. Nothing calls Install yet.
 package updatetx
 
 import (
