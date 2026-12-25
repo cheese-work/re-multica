@@ -31,6 +31,11 @@ func (h *Handler) checkDeployments(ctx context.Context) error {
 	if h.DeployAncestry == nil {
 		return nil
 	}
+	// First, so a newly classified merge is checked in the same sweep. A failure
+	// here must not hold back the checks and releases below.
+	if err := h.classifyMergedPullRequests(ctx); err != nil {
+		slog.Warn("delivery: unclassified merges not listed", "err", err)
+	}
 	sweep := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	for {
 		batch, err := h.listDeploymentChecks(ctx, sweep)
@@ -83,16 +88,34 @@ func (h *Handler) recordDeliveryClass(ctx context.Context, pr db.GithubPullReque
 		return
 	}
 	// The merge is acted on once, so GitHub hanging up on the webhook must not
-	// leave it unclassified.
-	ctx = context.WithoutCancel(ctx)
+	// cancel its first classification.
+	h.classifyDelivery(context.WithoutCancel(ctx), pr)
+}
+
+// classifyMergedPullRequests retries the merges that have no class: made with the
+// gate off, or whose classification failed. One batch per sweep, each pull
+// request at most hourly.
+func (h *Handler) classifyMergedPullRequests(ctx context.Context) error {
+	due, err := h.Queries.ClaimUnclassifiedPullRequests(ctx)
+	for _, pr := range due {
+		h.classifyDelivery(ctx, pr)
+	}
+	return err
+}
+
+// classifyDelivery asks GitHub for a merged pull request's class and stores the
+// answer; a failure stores only the attempt.
+func (h *Handler) classifyDelivery(ctx context.Context, pr db.GithubPullRequest) {
 	classifyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	class, err := h.DeployAncestry.DeliveryClass(classifyCtx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
-	if err == nil {
-		err = h.Queries.SetPullRequestDeliveryClass(ctx, db.SetPullRequestDeliveryClassParams{ID: pr.ID, DeliveryClass: class})
-	}
 	if err != nil {
 		slog.Warn("delivery: merged pull request not classified", "err", err, "pr_id", uuidToString(pr.ID))
+	}
+	if err := h.Queries.SetPullRequestDeliveryClass(ctx, db.SetPullRequestDeliveryClassParams{
+		ID: pr.ID, DeliveryClass: pgtype.Text{String: class, Valid: err == nil},
+	}); err != nil {
+		slog.Warn("delivery: classification not stored", "err", err, "pr_id", uuidToString(pr.ID))
 	}
 }
 
