@@ -14,7 +14,7 @@ const READS = /\bagent\??\.(runtime_id|model|thinking_level|service_tier)\b/;
 
 const CURRENT_VALUE_IS_ENOUGH: Record<string, string> = {
   "agents/components/agent-detail-page.tsx": "looks up the runtime; the panel and Where it runs show it",
-  "agents/components/agent-map-section.tsx": "current model on the page that also has the panel's note",
+  "agents/components/agent-map-section.tsx": "current model, shown only while the properties panel is off screen",
   "agents/components/agents-page.tsx": "list column and filter: what runs now",
   "agents/components/agent-list-toolbar.tsx": "filter options: what runs now",
   "agents/components/agent-activity-hover-content.tsx": "presence of the current runtime",

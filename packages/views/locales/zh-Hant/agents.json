@@ -1153,6 +1153,7 @@
       "moved": "已從 {{from}} 移到這裡。",
       "next": "下一個備用：{{name}}",
       "settings": "這些是 {{name}} 上的設定。移動後會使用為目標執行環境儲存的設定。",
+      "settings_short": "目前執行環境的設定",
       "confirm_title": "要手動更換執行環境嗎？",
       "confirm_effect": "在重新儲存執行環境順序之前，此代理不會再自動移動。",
       "confirm": "更換執行環境"

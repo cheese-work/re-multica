@@ -1194,6 +1194,7 @@
       "moved": "Se movió aquí desde {{from}}.",
       "next": "Siguiente respaldo: {{name}}",
       "settings": "Estos ajustes son para {{name}}. Al moverse se usan los guardados para el otro entorno.",
+      "settings_short": "Del entorno actual",
       "confirm_title": "¿Cambiar el entorno a mano?",
       "confirm_effect": "Los movimientos automáticos de este agente se detienen hasta que se vuelva a guardar su orden de entornos.",
       "confirm": "Cambiar entorno"

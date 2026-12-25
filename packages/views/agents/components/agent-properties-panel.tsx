@@ -25,7 +25,7 @@ import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { useLocale, useT } from "../../i18n";
 import { AgentAppsProperty } from "./agent-apps-property";
 import { AgentPresenceIndicator } from "./agent-presence-indicator";
-import { AgentRuntimePicker, RuntimePlaceNote, showsWhereItRuns } from "./agent-runtime-place";
+import { AgentRuntimePicker, RuntimeSettingsNote, showsWhereItRuns } from "./agent-runtime-place";
 import { CHIP_CLASS } from "./inspector/chip";
 import { ModelPicker } from "./inspector/model-picker";
 import { ThinkingPropRow } from "./inspector/thinking-prop-row";
@@ -183,7 +183,7 @@ export function AgentPropertiesPanel({
               canEdit={canEdit}
               onChange={(thinkingLevel) => update({ thinking_level: thinkingLevel })}
             />
-            <RuntimePlaceNote agent={agent} runtimes={runtimes} canManage={canEdit} />
+            <RuntimeSettingsNote agent={agent} canManage={canEdit} />
           </>
         )}
 

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   runtimeOrderOptions,
+  runtimePlace,
   startedRuntimeOrder,
   useSaveRuntimeOrder,
 } from "@multica/core/agents/runtime-order";
@@ -68,8 +69,7 @@ export function AgentWhereItRunsSection({
         ...listed,
       ];
   const currentIndex = rows.findIndex((row) => row.id === agent.runtime_id);
-  const nextIndex = rows.findIndex((row, index) => index > currentIndex && !row.blocked);
-  const hasBackup = rows.length > 1;
+  const { hasBackup, nextId, movedFromId } = runtimePlace(order, agent.runtime_id);
 
   // Saving also ends a hold, so while one is on only the full order offers it.
   const suggestions = order && !order.held && !hasBackup && current && currentIndex === 0
@@ -85,6 +85,7 @@ export function AgentWhereItRunsSection({
 
   const notes = order
     ? [
+        movedFromId && t(($) => $.runtime_order.place.moved, { from: nameOf(movedFromId) }),
         !hasBackup && t(($) => $.runtime_order.where.no_backup, { name: nameOf(agent.runtime_id) }),
         order.held && t(($) => $.runtime_order.state_held),
         !order.enabled && t(($) => $.runtime_order.state_off),
@@ -116,7 +117,7 @@ export function AgentWhereItRunsSection({
                 </span>
               ) : index !== currentIndex ? (
                 <span className="text-muted-foreground">
-                  {index === nextIndex ? t(($) => $.runtime_order.where.next_backup) : t(($) => $.runtime_order.ready)}
+                  {id === nextId ? t(($) => $.runtime_order.where.next_backup) : t(($) => $.runtime_order.ready)}
                 </span>
               ) : null}
             </MachineRow>

@@ -1153,6 +1153,7 @@
       "moved": "已从 {{from}} 移到这里。",
       "next": "下一个备用：{{name}}",
       "settings": "这些是 {{name}} 上的设置。移动后会使用为目标运行时保存的设置。",
+      "settings_short": "当前运行时的设置",
       "confirm_title": "要手动更换运行时吗？",
       "confirm_effect": "在重新保存运行时顺序之前，该智能体不会再自动移动。",
       "confirm": "更换运行时"

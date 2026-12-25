@@ -1,6 +1,6 @@
 "use client";
 
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type AgentAvailability, providerSupportsMcpConfig } from "@multica/core/agents";
 import { agentToolUseOptions } from "@multica/core/agents/tool-use";
@@ -11,7 +11,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { type IconComponent, Lock, Plug, Plus } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
-import { ObjectSection } from "../../layout/object-page";
+import { ObjectPanelShownContext, ObjectSection } from "../../layout/object-page";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import { availabilityConfig } from "../presence";
 import { AgentSkillsSection } from "./agent-skills-section";
@@ -53,6 +53,8 @@ export function AgentMapSection({
   const { data: use, isError, isPending } = useQuery(agentToolUseOptions(useWorkspaceId(), agent.id));
   const { data: assigned = [] } = useQuery(agentMcpServersOptions(agent.id));
   const [adding, setAdding] = useState(false);
+  // The properties panel lists the model too, so only one of the two shows it.
+  const panelShown = useContext(ObjectPanelShownContext);
 
   // The assignments come from their own lists, so a failed count hides no row.
   const total = use?.runs ?? 0;
@@ -85,10 +87,12 @@ export function AgentMapSection({
               <span className={cn("size-2 shrink-0 rounded-full", availabilityConfig[availability].dotClass)} aria-hidden="true" />
               {t(($) => $.availability[availability])}
             </p>
-            <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption">
-              <Setting label={t(($) => $.inspector.prop_model)} value={agent.model || t(($) => $.pickers.model_default)} />
-              {agent.thinking_level && <Setting label={t(($) => $.inspector.prop_thinking)} value={agent.thinking_level} />}
-            </dl>
+            {!panelShown && (
+              <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption">
+                <Setting label={t(($) => $.inspector.prop_model)} value={agent.model || t(($) => $.pickers.model_default)} />
+                {agent.thinking_level && <Setting label={t(($) => $.inspector.prop_thinking)} value={agent.thinking_level} />}
+              </dl>
+            )}
           </div>
           <Side
             side="left"

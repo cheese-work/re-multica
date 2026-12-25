@@ -1194,6 +1194,7 @@
       "moved": "Moved here from {{from}}.",
       "next": "Next backup: {{name}}",
       "settings": "These settings are for {{name}}. A move uses the ones saved for the other runtime.",
+      "settings_short": "For the current runtime",
       "confirm_title": "Change the runtime by hand?",
       "confirm_effect": "Automatic moves stop for this agent until its runtime order is saved again.",
       "confirm": "Change runtime"

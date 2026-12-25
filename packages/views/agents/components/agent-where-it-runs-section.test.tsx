@@ -93,6 +93,7 @@ describe("AgentWhereItRunsSection", () => {
     expect(await screen.findByText(text.state_held)).toBeInTheDocument();
     expect(screen.getByText(text.state_off)).toBeInTheDocument();
     expect(screen.queryByText(text.where.caption)).toBeNull();
+    expect(screen.queryByText(text.where.next_backup)).toBeNull();
     expect(screen.queryByRole("button", { name: /Use as backup/ })).toBeNull();
   });
 
@@ -103,6 +104,14 @@ describe("AgentWhereItRunsSection", () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toContain(`one`);
     expect(rows[0]).toContain(text.where.runs_here);
+  });
+
+  it("says where the agent was moved from", async () => {
+    renderSection(order({
+      entries: [entry("two"), entry("one")],
+      last_move: { from_runtime_id: "two", to_runtime_id: "one", reason: "offline", applied: true, created_at: "" },
+    }));
+    expect(await screen.findByText("Moved here from two.")).toBeInTheDocument();
   });
 
   it("shows the quota left as upstream words it", async () => {

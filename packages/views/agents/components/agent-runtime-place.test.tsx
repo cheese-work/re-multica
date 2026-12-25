@@ -15,7 +15,7 @@ vi.mock("./inspector/runtime-picker", () => ({
   ),
 }));
 
-import { AgentRuntimePicker, RuntimePlaceNote } from "./agent-runtime-place";
+import { AgentRuntimePicker, RuntimePlaceNote, RuntimeSettingsNote } from "./agent-runtime-place";
 
 const agent = { id: "agent-1", workspace_id: "ws-1", runtime_id: "rt-a" } as Agent;
 const runtimes = ["a", "b", "c"].map((id) => ({
@@ -74,6 +74,19 @@ describe("RuntimePlaceNote", () => {
     api.getAgentRuntimeOrder.mockClear();
     show(<RuntimePlaceNote agent={agent} runtimes={runtimes} canManage={false} />);
     expect(api.getAgentRuntimeOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe("RuntimeSettingsNote", () => {
+  it("speaks only for an order with more than one entry", async () => {
+    api.getAgentRuntimeOrder.mockResolvedValue(order({ entries: [entry("rt-a")] }));
+    const one = show(<RuntimeSettingsNote agent={agent} canManage />);
+    await waitFor(() => expect(api.getAgentRuntimeOrder).toHaveBeenCalled());
+    expect(one.container).toHaveTextContent("");
+    cleanup();
+    api.getAgentRuntimeOrder.mockResolvedValue(order());
+    show(<RuntimeSettingsNote agent={agent} canManage />);
+    expect(await screen.findByText("For the current runtime")).toBeInTheDocument();
   });
 });
 

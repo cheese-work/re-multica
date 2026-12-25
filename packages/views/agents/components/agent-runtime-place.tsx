@@ -67,6 +67,21 @@ export function RuntimePlaceNote({
 }
 
 /**
+ * The properties panel's one line under Model and Thinking: with a backup in
+ * the order, they are this runtime's. Aligned with the panel's value column.
+ */
+export function RuntimeSettingsNote({ agent, canManage }: { agent: Agent; canManage: boolean }) {
+  const { t } = useT("agents");
+  const { data: order } = useRuntimeOrder(agent, canManage);
+  if (!order || order.entries.length <= 1) return null;
+  return (
+    <p className="truncate pl-22 text-caption text-muted-foreground">
+      {t(($) => $.runtime_order.place.settings_short)}
+    </p>
+  );
+}
+
+/**
  * The runtime picker for an existing agent. Changing the runtime by hand holds
  * automatic moves, so an agent with an order asks first.
  */
