@@ -3994,8 +3994,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil && changed > 0 && oldContent == req.Content {
 				comment, err = qtx.BumpCommentRevision(r.Context(), db.BumpCommentRevisionParams{
-					ID:          comment.ID,
-					WorkspaceID: existing.WorkspaceID,
+					ID:                   comment.ID,
+					WorkspaceID:          existing.WorkspaceID,
+					EditActorSource:      updateParams.EditActorSource,
+					EditActorSourceLabel: updateParams.EditActorSourceLabel,
 				})
 			}
 		}

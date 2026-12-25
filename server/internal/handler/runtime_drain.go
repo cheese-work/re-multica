@@ -171,7 +171,7 @@ func (h *Handler) machineRuns(r *http.Request, rt db.AgentRuntime, member db.Mem
 		if err != nil {
 			return nil, err
 		}
-		if move != nil && move(row.AgentTaskQueue) && row.Paused && run.State == drainRunning && run.StaysReason == "" && h.handOverRun(ctx, row.AgentTaskQueue, member) {
+		if move != nil && move(row.AgentTaskQueue) && row.Paused && run.State == drainRunning && run.StaysReason == "" && h.drainRun(r, row.AgentTaskQueue, member) {
 			run.State = drainMoving
 		}
 		runs = append(runs, run)
@@ -236,9 +236,16 @@ func (h *Handler) machineRun(ctx context.Context, row db.ListMachineRunsRow, mem
 	return run, nil
 }
 
+// drainRun hands a run over. The message to the running turn is the member's
+// comment, so it records how the drain was asked.
+func (h *Handler) drainRun(r *http.Request, task db.AgentTaskQueue, member db.Member) bool {
+	source, label := commentOrigin(r, "member")
+	return h.handOverRun(r.Context(), task, member, source, label)
+}
+
 // handOverRun queues the run that takes over and asks the running one to finish.
 // The task was read before other runs were handed over, so it may have changed.
-func (h *Handler) handOverRun(ctx context.Context, task db.AgentTaskQueue, member db.Member) bool {
+func (h *Handler) handOverRun(ctx context.Context, task db.AgentTaskQueue, member db.Member, source, label pgtype.Text) bool {
 	// A client that disconnects must not leave a run half handed over.
 	ctx = context.WithoutCancel(ctx)
 	var asked *db.CreateTaskSupplementRow
@@ -248,6 +255,7 @@ func (h *Handler) handOverRun(ctx context.Context, task db.AgentTaskQueue, membe
 		created, err := q.CreateTaskSupplement(ctx, db.CreateTaskSupplementParams{
 			TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: member.WorkspaceID,
 			AuthorID: member.UserID, Content: drainMessage, ClientRequestID: task.ID,
+			ActorSource: source, ActorSourceLabel: label,
 		})
 		asked = &created
 		return err

@@ -318,9 +318,11 @@ WITH locked_task AS MATERIALIZED (
     RETURNING i.id, i.workspace_id, i.revision, i.updated_at, i.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (
-        issue_id, workspace_id, author_type, author_id, content, type, parent_id
+        issue_id, workspace_id, author_type, author_id, content, type, parent_id,
+        actor_source, actor_source_label
     )
-    SELECT i.id, i.workspace_id, 'member', $4, $5, 'comment', t.trigger_comment_id
+    SELECT i.id, i.workspace_id, 'member', $4, $5, 'comment', t.trigger_comment_id,
+           $6::text, $7::text
     FROM touched_issue i
     JOIN locked_task t ON t.issue_id = i.id
     RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
@@ -336,7 +338,7 @@ WITH locked_task AS MATERIALIZED (
         client_request_id, status
     )
     SELECT t.id, i.workspace_id, i.id, c.id, $4,
-           $6,
+           $8,
            'pending'
     FROM locked_task t
     JOIN touched_issue i ON i.id = t.issue_id
@@ -355,12 +357,14 @@ JOIN inserted_supplement s ON s.comment_id = c.id
 `
 
 type CreateTaskSupplementParams struct {
-	TaskID          pgtype.UUID `json:"task_id"`
-	IssueID         pgtype.UUID `json:"issue_id"`
-	WorkspaceID     pgtype.UUID `json:"workspace_id"`
-	AuthorID        pgtype.UUID `json:"author_id"`
-	Content         string      `json:"content"`
-	ClientRequestID pgtype.UUID `json:"client_request_id"`
+	TaskID           pgtype.UUID `json:"task_id"`
+	IssueID          pgtype.UUID `json:"issue_id"`
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
+	AuthorID         pgtype.UUID `json:"author_id"`
+	Content          string      `json:"content"`
+	ActorSource      pgtype.Text `json:"actor_source"`
+	ActorSourceLabel pgtype.Text `json:"actor_source_label"`
+	ClientRequestID  pgtype.UUID `json:"client_request_id"`
 }
 
 type CreateTaskSupplementRow struct {
@@ -414,6 +418,8 @@ func (q *Queries) CreateTaskSupplement(ctx context.Context, arg CreateTaskSupple
 		arg.WorkspaceID,
 		arg.AuthorID,
 		arg.Content,
+		arg.ActorSource,
+		arg.ActorSourceLabel,
 		arg.ClientRequestID,
 	)
 	var i CreateTaskSupplementRow

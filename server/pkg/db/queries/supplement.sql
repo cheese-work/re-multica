@@ -70,9 +70,11 @@ WITH locked_task AS MATERIALIZED (
     RETURNING i.id, i.workspace_id, i.revision, i.updated_at, i.last_activity_at
 ), inserted_comment AS (
     INSERT INTO comment (
-        issue_id, workspace_id, author_type, author_id, content, type, parent_id
+        issue_id, workspace_id, author_type, author_id, content, type, parent_id,
+        actor_source, actor_source_label
     )
-    SELECT i.id, i.workspace_id, 'member', @author_id, @content, 'comment', t.trigger_comment_id
+    SELECT i.id, i.workspace_id, 'member', @author_id, @content, 'comment', t.trigger_comment_id,
+           sqlc.narg(actor_source)::text, sqlc.narg(actor_source_label)::text
     FROM touched_issue i
     JOIN locked_task t ON t.issue_id = i.id
     RETURNING *
