@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -17,6 +18,9 @@ func foldSQL(expr string) string {
 func foldParam(expr string) string {
 	return "(SELECT " + foldSQL(expr) + ")"
 }
+
+// escapeFolded escapes what unaccent later turns into a LIKE wildcard or escape.
+var escapeFolded = strings.NewReplacer("％", `\％`, "﹪", `\﹪`, "＿", `\＿`, "＼", `\＼`, "﹨", `\﹨`, "∖", `\∖`)
 
 // rankExactSpelling puts the query's own spelling first within each direct rank.
 func rankExactSpelling(directRank string, terms int, comments bool) string {
@@ -38,10 +42,8 @@ func foldText(s string) string {
 			return 'd'
 		}
 		parts := []rune(norm.NFD.String(string(r)))
-		for _, mark := range parts[1:] {
-			if !unicode.Is(unicode.Mn, mark) {
-				return r
-			}
+		if slices.ContainsFunc(parts[1:], func(p rune) bool { return !unicode.Is(unicode.Mn, p) }) {
+			return r
 		}
 		return parts[0]
 	}, s)

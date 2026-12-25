@@ -782,8 +782,8 @@ func descriptionContains(desc pgtype.Text, phrase string, terms []string) bool {
 	if !desc.Valid || desc.String == "" {
 		return false
 	}
-	lower := strings.ToLower(desc.String)
-	if strings.Contains(lower, strings.ToLower(phrase)) {
+	lower := foldText(desc.String)
+	if strings.Contains(lower, foldText(phrase)) {
 		return true
 	}
 	if len(terms) > 1 {
@@ -802,7 +802,7 @@ func escapeLike(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `%`, `\%`)
 	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
+	return escapeFolded.Replace(s)
 }
 
 // splitSearchTerms splits a query into individual search terms, filtering empty strings.
