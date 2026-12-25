@@ -149,7 +149,9 @@ export function MachinePauseSection({
           />
         )}
       </ObjectSectionCard>
-      {!!runs?.length && <MachineRuns wsId={wsId} runs={runs} paused={paused.length > 0} />}
+      {machineRuntime && !!runs?.length && (
+        <MachineRuns wsId={wsId} runtimeId={machineRuntime.id} runs={runs} paused={paused.length > 0} />
+      )}
 
       <AlertDialog open={confirming} onOpenChange={(open) => !update.isPending && setConfirming(open)}>
         <AlertDialogContent>

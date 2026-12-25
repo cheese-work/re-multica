@@ -76,7 +76,7 @@ export function useRevokeRuntimeWorkspaceAccess(wsId: string) {
 export function useDrainMachine(wsId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (runtimeId: string) => api.drainMachine(runtimeId),
+    mutationFn: ({ runtimeId, taskId }: { runtimeId: string; taskId?: string }) => api.drainMachine(runtimeId, taskId),
     onSettled: () => qc.invalidateQueries({ queryKey: runtimeKeys.all(wsId) }),
   });
 }

@@ -3921,9 +3921,12 @@ export class ApiClient {
     })?.runs ?? null;
   }
 
-  /** Pauses the machine and hands its runs to backup machines. */
-  async drainMachine(runtimeId: string): Promise<void> {
-    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/drain`, { method: "POST" });
+  /** Pauses the machine and hands its runs, or only `taskId`, to backup machines. */
+  async drainMachine(runtimeId: string, taskId?: string): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/drain`, {
+      method: "POST",
+      body: JSON.stringify({ task_id: taskId }),
+    });
   }
 
   async getDaemonMirror(): Promise<DaemonMirrorSummary> {

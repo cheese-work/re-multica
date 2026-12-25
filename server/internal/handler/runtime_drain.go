@@ -2,6 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -53,14 +56,15 @@ type machineRunResponse struct {
 // each would go.
 func (h *Handler) GetMachineRuns(w http.ResponseWriter, r *http.Request) {
 	if rt, member, ok := h.loadOwnMachine(w, r); ok {
-		h.writeMachineRuns(w, r, rt, member, false)
+		h.writeMachineRuns(w, r, rt, member, nil)
 	}
 }
 
 // DrainMachine pauses a machine and hands its runs to backup machines. Nothing
 // is cancelled: each run is asked to save its work and finish, and a rerun
 // queued behind it moves with the agent. A run that cannot move finishes here.
-// Calling it again retries only the runs that were not handed over.
+// Calling it again retries only the runs that were not handed over. An optional
+// task_id moves that run alone.
 func (h *Handler) DrainMachine(w http.ResponseWriter, r *http.Request) {
 	rt, member, ok := h.loadOwnMachine(w, r)
 	if !ok {
@@ -71,6 +75,19 @@ func (h *Handler) DrainMachine(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 		return
 	}
+	var body struct {
+		TaskID *string `json:"task_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	only := pgtype.UUID{}
+	if body.TaskID != nil {
+		if only, ok = parseUUIDOrBadRequest(w, *body.TaskID, "task_id"); !ok {
+			return
+		}
+	}
 	paused := true
 	req := UpdateAgentRuntimeRequest{Paused: &paused, PauseReason: textToPtr(rt.PauseReason), ApplyToMachine: true}
 	if _, err := h.setRuntimesPaused(r.Context(), rt, member, req); err != nil {
@@ -79,7 +96,7 @@ func (h *Handler) DrainMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.publish(protocol.EventDaemonRegister, uuidToString(rt.WorkspaceID), "member", uuidToString(member.UserID), map[string]any{"action": "update"})
-	h.writeMachineRuns(w, r, rt, member, true)
+	h.writeMachineRuns(w, r, rt, member, func(task db.AgentTaskQueue) bool { return !only.Valid || task.ID == only })
 }
 
 // loadOwnMachine loads a runtime with a machine that the caller may pause.
@@ -99,7 +116,7 @@ func (h *Handler) loadOwnMachine(w http.ResponseWriter, r *http.Request) (db.Age
 	return rt, member, true
 }
 
-func (h *Handler) writeMachineRuns(w http.ResponseWriter, r *http.Request, rt db.AgentRuntime, member db.Member, move bool) {
+func (h *Handler) writeMachineRuns(w http.ResponseWriter, r *http.Request, rt db.AgentRuntime, member db.Member, move func(db.AgentTaskQueue) bool) {
 	runs, err := h.machineRuns(r, rt, member, move)
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
@@ -112,7 +129,8 @@ func (h *Handler) writeMachineRuns(w http.ResponseWriter, r *http.Request, rt db
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
-func (h *Handler) machineRuns(r *http.Request, rt db.AgentRuntime, member db.Member, move bool) ([]machineRunResponse, error) {
+// machineRuns lists the runs and hands over those that move picks, if any.
+func (h *Handler) machineRuns(r *http.Request, rt db.AgentRuntime, member db.Member, move func(db.AgentTaskQueue) bool) ([]machineRunResponse, error) {
 	ctx, wsID := r.Context(), uuidToString(rt.WorkspaceID)
 	params := db.ListMachineRunsParams{WorkspaceID: rt.WorkspaceID, DaemonID: rt.DaemonID.String}
 	if !roleAllowed(member.Role, "owner", "admin") {
@@ -153,7 +171,7 @@ func (h *Handler) machineRuns(r *http.Request, rt db.AgentRuntime, member db.Mem
 		if err != nil {
 			return nil, err
 		}
-		if move && row.Paused && run.State == drainRunning && run.StaysReason == "" && h.handOverRun(ctx, row.AgentTaskQueue, member) {
+		if move != nil && move(row.AgentTaskQueue) && row.Paused && run.State == drainRunning && run.StaysReason == "" && h.handOverRun(ctx, row.AgentTaskQueue, member) {
 			run.State = drainMoving
 		}
 		runs = append(runs, run)
@@ -195,8 +213,6 @@ func (h *Handler) machineRun(ctx context.Context, row db.ListMachineRunsRow, mem
 	switch {
 	case !task.IssueID.Valid:
 		run.StaysReason = drainStaysNotIssue
-	case !backup.Valid:
-		run.StaysReason = drainStaysNoBackup
 	case task.Status != "running" || !row.CanSteer || service.IsTriageTask(task):
 		run.StaysReason = drainStaysCannotSteer
 	case row.HasPending:
@@ -210,8 +226,11 @@ func (h *Handler) machineRun(ctx context.Context, row db.ListMachineRunsRow, mem
 		if err != nil {
 			return run, err
 		}
+		// No backup comes last, so that it means a backup is all that is missing.
 		if stays {
 			run.StaysReason = drainStaysFolder
+		} else if !backup.Valid {
+			run.StaysReason = drainStaysNoBackup
 		}
 	}
 	return run, nil
