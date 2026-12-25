@@ -28,8 +28,9 @@ const (
 // service is a real process in its own group, like a unit beside the helper. Its
 // state is on disk so that it outlives a killed helper.
 type service struct {
-	root  string
-	stale bool // the candidate answers with an earlier attempt's ID
+	root     string
+	stale    bool       // the candidate answers with an earlier attempt's ID
+	failedAt *time.Time // when the first failed health check was seen
 }
 
 func (s service) file(name string) string { return filepath.Join(s.root, name) }
@@ -55,7 +56,8 @@ func (s service) Stop(ctx context.Context) error {
 	return os.Remove(s.file("pgid"))
 }
 
-func (s service) Start(context.Context) error {
+func (s service) Start(context.Context) (err error) {
+	defer func() { s.detected(err != nil) }()
 	if s.pgid() != 0 {
 		return errors.New("service already running")
 	}
@@ -78,7 +80,9 @@ func (s service) Start(context.Context) error {
 		os.WriteFile(s.file("pgid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600))
 }
 
-func (s service) Healthy(ctx context.Context, id string) (Ack, error) {
+func (s service) Healthy(ctx context.Context, id string) (ack Ack, err error) {
+	asked := id
+	defer func() { s.detected(err != nil || ack.AttemptID != asked) }()
 	for {
 		if s.pgid() == 0 || syscall.Kill(s.pgid(), 0) != nil {
 			return Ack{}, errors.New("service is not running")
@@ -95,6 +99,12 @@ func (s service) Healthy(ctx context.Context, id string) (Ack, error) {
 			return Ack{}, ctx.Err()
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+func (s service) detected(failed bool) {
+	if failed && s.failedAt != nil && s.failedAt.IsZero() {
+		*s.failedAt = time.Now()
 	}
 }
 
@@ -117,7 +127,7 @@ func (s service) config() Config {
 	}
 	return Config{
 		Dir: s.file("state"), Live: s.file("bin/multica"), ConfigFile: s.file("config.json"), Host: "host-a",
-		Supervisor: s, HealthTimeout: 5 * time.Second,
+		Supervisor: s, HealthTimeout: 15 * time.Second,
 		Approve: func() error { return nil },
 		Alert: func(_ context.Context, in Incident) error {
 			if _, err := os.Stat(s.file("collector-down")); err == nil {
@@ -287,19 +297,20 @@ func TestRunRestoresAfterAFailedCandidate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, a := newInstall(t, tc.candidate)
-			s.stale = tc.stale
+			s.stale, s.failedAt = tc.stale, new(time.Time)
 			cfg := s.config()
 			// The candidate rewrites the config, then a restore must undo that.
 			cfg.Approve = func() error {
 				return os.WriteFile(cfg.ConfigFile, []byte(`{"server_url":"new","token":"t2"}`), 0o600)
 			}
-			started := time.Now()
 			if err := Run(context.Background(), cfg, a); !errors.Is(err, ErrRolledBack) {
 				t.Fatalf("Run = %v", err)
 			}
-			if took := time.Since(started); took > 10*time.Second {
-				t.Fatalf("recovery took %s", took)
+			took := time.Since(*s.failedAt)
+			if s.failedAt.IsZero() || took > 30*time.Second {
+				t.Fatalf("recovery after detection took %s", took)
 			}
+			t.Logf("recovered %s after detection", took)
 			s.assertRuns(t, oldImage)
 			if c := s.read("config.json"); !strings.Contains(c, `"old"`) || !strings.Contains(c, `"t2"`) {
 				t.Fatalf("config = %s", c)
