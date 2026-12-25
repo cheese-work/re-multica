@@ -705,15 +705,16 @@ type SearchIssueResponse struct {
 // earliest occurring individual term and centers the snippet around it.
 func extractSnippet(content, query string) string {
 	runes := []rune(content)
-	lowerRunes := []rune(strings.ToLower(content))
-	queryRunes := []rune(strings.ToLower(query))
+	needle := foldText(query) // rows match across diacritics
+	lowerRunes := []rune(foldText(content))
+	queryRunes := []rune(needle)
 
 	idx := findRuneSubstring(lowerRunes, queryRunes)
 
 	// If phrase not found, try individual terms for multi-word queries.
 	matchLen := len(queryRunes)
 	if idx < 0 {
-		terms := strings.Fields(strings.ToLower(query))
+		terms := strings.Fields(needle)
 		if len(terms) > 1 {
 			earliest := -1
 			earliestLen := 0
@@ -787,7 +788,7 @@ func descriptionContains(desc pgtype.Text, phrase string, terms []string) bool {
 	}
 	if len(terms) > 1 {
 		for _, t := range terms {
-			if !strings.Contains(lower, strings.ToLower(t)) {
+			if !strings.Contains(lower, foldText(t)) {
 				return false
 			}
 		}
@@ -945,6 +946,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		loweredIssueTitle       = "lowered_issue_title.lowered"
 		loweredIssueDescription = "lowered_issue_description.lowered"
 	)
+	const foldedIssueTitle, foldedIssueDescription = "lowered_issue_title.folded", "lowered_issue_description.folded"
 	titlePhrasePredicate := fmt.Sprintf("%s LIKE %s", loweredIssueTitle, phraseContainsParam)
 	titleTermPredicates := make([]string, 0, len(termContainsParams))
 	for _, termParam := range termContainsParams {
@@ -961,20 +963,31 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		"i.status",
 		"COALESCE(i.last_activity_at, i.updated_at) AS activity_at",
 		fmt.Sprintf("%s = %s AS title_exact", loweredIssueTitle, phraseParam),
-		fmt.Sprintf("%s LIKE %s AS title_starts_with", loweredIssueTitle, phraseStartsWithParam),
-		fmt.Sprintf("%s AS title_phrase", titlePhrasePredicate),
-		fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_phrase", loweredIssueDescription, phraseContainsParam),
+		fmt.Sprintf("%s LIKE %s AS title_starts_with", foldedIssueTitle, foldParam(phraseStartsWithParam)),
+		fmt.Sprintf("%s LIKE %s AS title_phrase", foldedIssueTitle, foldParam(phraseContainsParam)),
+		fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_phrase", foldedIssueDescription, foldParam(phraseContainsParam)),
 	}
 	if hasNum {
 		issueFlagColumns = append(issueFlagColumns, fmt.Sprintf("i.number = %s AS number_exact", numParam))
 	}
 	for index, termParam := range termContainsParams {
 		issueFlagColumns = append(issueFlagColumns,
-			fmt.Sprintf("%s AS title_term_%d", titleTermPredicates[index], index),
-			fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_term_%d", loweredIssueDescription, termParam, index),
+			fmt.Sprintf("%s LIKE %s AS title_term_%d", foldedIssueTitle, foldParam(termParam), index),
+			fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_term_%d", foldedIssueDescription, foldParam(termParam), index),
 		)
 	}
 
+	// Rows that hold every term with its own diacritics rank ahead of rows
+	// found only by folding. A phrase match implies all terms.
+	exactParams := termContainsParams
+	if len(exactParams) < 2 {
+		exactParams = []string{phraseContainsParam}
+	}
+	for index, param := range exactParams {
+		issueFlagColumns = append(issueFlagColumns, fmt.Sprintf(
+			"(%s LIKE %s OR COALESCE(%s LIKE %s, FALSE)) AS exact_%d",
+			loweredIssueTitle, param, loweredIssueDescription, param, index))
+	}
 	issueWhere := "i.workspace_id = " + wsParam
 	if projectParam != "" {
 		issueWhere += " AND i.project_id = " + projectParam
@@ -1001,16 +1014,19 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		SELECT %s
 		FROM issue i
 		CROSS JOIN LATERAL (
-			SELECT LOWER(i.title) AS lowered
+			SELECT lowered, %s AS folded
+			FROM (SELECT LOWER(i.title) AS lowered OFFSET 0) title_text
 			OFFSET 0
 		) lowered_issue_title
 		LEFT JOIN LATERAL (
-			SELECT LOWER(COALESCE(i.description, '')) AS lowered
+			SELECT lowered, %s AS folded
+			FROM (SELECT LOWER(COALESCE(i.description, '')) AS lowered OFFSET 0) description_text
 			WHERE NOT %s
 			OFFSET 0
 		) lowered_issue_description ON TRUE
 		WHERE %s
-	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), titleMatchExpr, issueWhere)
+	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), foldSQL("lowered"),
+		foldSQL("lowered"), titleMatchExpr, issueWhere)
 
 	// Comments are also scanned once, workspace-first. This intentionally avoids
 	// the legacy planner choice between global content GIN postings and repeated
@@ -1031,11 +1047,12 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// with no matching row was never a candidate, so filtering first is
 	// equivalent.
 	const loweredCommentContent = "lowered_comment.lowered"
+	const foldedCommentContent = "lowered_comment.folded"
 	commentRowColumns := []string{
 		"c.issue_id",
 		"c.id",
 		"c.created_at",
-		fmt.Sprintf("%s LIKE %s AS phrase", loweredCommentContent, phraseContainsParam),
+		fmt.Sprintf("%s LIKE %s AS phrase", foldedCommentContent, foldParam(phraseContainsParam)),
 	}
 	commentFlagColumns := []string{
 		"comment_rows.issue_id",
@@ -1045,12 +1062,18 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	for index, termParam := range termContainsParams {
 		column := fmt.Sprintf("term_%d", index)
 		commentRowColumns = append(commentRowColumns,
-			fmt.Sprintf("%s LIKE %s AS %s", loweredCommentContent, termParam, column),
+			fmt.Sprintf("%s LIKE %s AS %s", foldedCommentContent, foldParam(termParam), column),
 		)
 		commentFlagColumns = append(commentFlagColumns,
 			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS comment_%s", column, column),
 		)
 		commentTerms = append(commentTerms, "comment_rows."+column)
+	}
+	for index, param := range exactParams {
+		commentRowColumns = append(commentRowColumns,
+			fmt.Sprintf("%s LIKE %s AS exact_%d", loweredCommentContent, param, index))
+		commentFlagColumns = append(commentFlagColumns,
+			fmt.Sprintf("BOOL_OR(comment_rows.exact_%[1]d) AS comment_exact_%[1]d", index))
 	}
 	commentRowMatch := strings.Join(append([]string{"comment_rows.phrase"}, commentTerms...), " OR ")
 
@@ -1098,7 +1121,8 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 			SELECT %s
 			FROM comment c
 			CROSS JOIN LATERAL (
-				SELECT LOWER(c.content) AS lowered
+				SELECT lowered, %s AS folded
+				FROM (SELECT LOWER(c.content) AS lowered OFFSET 0) comment_text
 				OFFSET 0
 			) lowered_comment
 			WHERE %s
@@ -1109,6 +1133,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	)`,
 		strings.Join(commentFlagColumns, ",\n\t\t\t"),
 		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
+		foldSQL("lowered"),
 		commentWhere,
 		commentRowMatch,
 	)
@@ -1117,7 +1142,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// number, title, and description matching and ranking stay unchanged.
 	if isDigitsOnly(phrase) {
 		commentMatchesCTE = `comment_matches AS (
-		SELECT NULL::uuid AS issue_id, FALSE AS comment_phrase, NULL::uuid AS snippet_comment_id
+		SELECT NULL::uuid AS issue_id, FALSE AS comment_phrase, FALSE AS comment_exact_0, NULL::uuid AS snippet_comment_id
 		WHERE FALSE
 	)`
 	}
@@ -1246,22 +1271,29 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	}
 	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE 'comment' END"
 
+	exactTerms := make([]string, len(exactParams))
+	for index := range exactParams {
+		exactTerms[index] = fmt.Sprintf("(im.exact_%[1]d OR COALESCE(cm.comment_exact_%[1]d, FALSE))", index)
+	}
+	exactRankExpr := "CASE WHEN " + strings.Join(exactTerms, " AND ") + " THEN 0 ELSE 1 END"
+
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
 		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
 			%s AS cancelled_rank,
 			%s AS direct_rank,
+			%s AS exact_rank,
 			%s AS search_score,
 			%s AS match_source
 		FROM issue_matches im
 		LEFT JOIN comment_matches cm ON cm.issue_id = im.issue_id
 		LEFT JOIN issue_status st ON st.workspace_id = %s AND st.key = im.status
 		WHERE %s
-	)`, cancelledRank, directRankExpr, searchScoreExpr, matchSourceExpr, wsParam, eligibleExpr)
+	)`, cancelledRank, directRankExpr, exactRankExpr, searchScoreExpr, matchSourceExpr, wsParam, eligibleExpr)
 
 	pageCandidatesCTE := fmt.Sprintf(`page_candidates AS MATERIALIZED (
-		SELECT issue_id, activity_at, snippet_comment_id, cancelled_rank, direct_rank, search_score, match_source
+		SELECT issue_id, activity_at, snippet_comment_id, cancelled_rank, direct_rank, exact_rank, search_score, match_source
 		FROM ranked_candidates
-		ORDER BY cancelled_rank, direct_rank, search_score DESC, activity_at DESC, issue_id ASC
+		ORDER BY cancelled_rank, direct_rank, exact_rank, search_score DESC, activity_at DESC, issue_id ASC
 		LIMIT %s OFFSET %s
 	)`, limitParam, offsetParam)
 
@@ -1279,7 +1311,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	FROM page_candidates pc
 	JOIN issue i ON i.id = pc.issue_id AND i.workspace_id = %s
 	LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = %s
-	ORDER BY pc.cancelled_rank, pc.direct_rank, pc.search_score DESC, pc.activity_at DESC, pc.issue_id ASC`,
+	ORDER BY pc.cancelled_rank, pc.direct_rank, pc.exact_rank, pc.search_score DESC, pc.activity_at DESC, pc.issue_id ASC`,
 		issueMatchesCTE,
 		commentMatchesCTE,
 		rankedCandidatesCTE,
@@ -1440,7 +1472,19 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// is bound into the query.
 		results, err = dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
-				return readIssueSearchResults(ctx, starter, sqlQuery, args)
+				found, err := readIssueSearchResults(ctx, starter, sqlQuery, args)
+				if err != nil || !shouldRunFuzzyFallback(q, offset, len(found)) {
+					return found, err
+				}
+				fuzzySQL, fuzzyArgs := buildFuzzySearchQuery(q, wsUUID, limit, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+				fuzzyCtx, cancel := context.WithTimeout(ctx, fuzzySearchTimeout)
+				defer cancel()
+				near, err := readIssueSearchResults(fuzzyCtx, starter, fuzzySQL, fuzzyArgs)
+				if err != nil {
+					slog.Warn("typo-tolerant issue search failed", "error", err, "workspace_id", workspaceID)
+					return found, nil
+				}
+				return near, nil
 			})
 	}
 	if err != nil {
