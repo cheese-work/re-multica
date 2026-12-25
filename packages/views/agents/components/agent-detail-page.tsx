@@ -93,10 +93,10 @@ import {
 } from "./agent-advanced-settings";
 import { AgentAppsSection } from "./agent-apps-section";
 import { AgentInstructionsSection } from "./agent-instructions-section";
+import { AgentMapSection, hasAgentMap, SkillsSectionWithoutMap as AgentSkillsSection } from "./agent-map-section";
 import { AgentPropertiesPanel } from "./agent-properties-panel";
 import { describeCancelImpact } from "./agent-row-actions";
 import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-section";
-import { AgentSkillsSection } from "./agent-skills-section";
 import { AgentWhereItRunsSection } from "./agent-where-it-runs-section";
 import { AgentWorkDialog } from "./agent-work-dialog";
 import { AgentWorkSections } from "./tabs/activity-tab";
@@ -706,6 +706,15 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
             scrollParent={scrollParent}
             onViewAll={() => openWork(true)}
           >
+            {hasAgentMap(agent, canEdit.allowed) && runtime?.provider !== "qoder_cloud" && (
+              <AgentMapSection
+                agent={agent}
+                provider={runtime?.provider}
+                availability={presence?.availability ?? "offline"}
+                onManageSkills={() => openAdvanced("skills")}
+                onManageTools={() => openAdvanced("mcp_config")}
+              />
+            )}
             {canEdit.allowed && !isArchived && runtime && runtime.provider !== "qoder_cloud" && (
               <AgentWhereItRunsSection agent={agent} runtimes={runtimes} currentUserId={currentUserId} onManage={() => openAdvanced("runtime_order")} />
             )}

@@ -1176,6 +1176,19 @@
     "unconfirmed_toast": "Impossible de confirmer le résultat. Vérifiez les variables d'environnement des agents avant de réessayer.",
     "apply_failed_toast": "Échec de la mise à jour des variables d'environnement"
   },
+  "agent_map": {
+    "title": "Ce qu'il utilise",
+    "tools": "Outils et plugins",
+    "used": "{{runs}} sur {{total}}",
+    "not_seen": "Pas vu",
+    "paused": "En pause",
+    "caption": "Les chiffres portent sur les dernières exécutions terminées ({{total}}).",
+    "no_runs": "Les chiffres apparaissent après la première exécution terminée.",
+    "failed": "Impossible de charger la fréquence d'utilisation.",
+    "add_skill": "Ajouter un skill",
+    "add_tool": "Ajouter un outil",
+    "no_tools": "Aucun outil assigné"
+  },
   "runtime_order": {
     "where": {
       "title": "Où il s'exécute",

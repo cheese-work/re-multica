@@ -1176,6 +1176,19 @@
     "unconfirmed_toast": "Couldn't confirm the result. Check the agents' environment variables before retrying.",
     "apply_failed_toast": "Failed to update environment variables"
   },
+  "agent_map": {
+    "title": "What it uses",
+    "tools": "Tools and plugins",
+    "used": "{{runs}} of {{total}}",
+    "not_seen": "Not seen",
+    "paused": "Paused",
+    "caption": "Counts cover the last {{total}} finished runs.",
+    "no_runs": "Counts appear after the first finished run.",
+    "failed": "Could not load how often these are used.",
+    "add_skill": "Add skill",
+    "add_tool": "Add tool",
+    "no_tools": "No tools assigned"
+  },
   "runtime_order": {
     "where": {
       "title": "Where it runs",
