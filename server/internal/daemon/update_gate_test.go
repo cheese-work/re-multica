@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -325,6 +325,7 @@ func TestClaimIsCountedBeforeTheJournalIsRead(t *testing.T) {
 	if claims != 1 {
 		t.Fatalf("claims in flight while reading the journal = %d, want 1", claims)
 	}
+	os.Remove(journal) // /health reads it too
 	if got := healthOf(t, d).ClaimsInFlight; got != 0 {
 		t.Fatalf("claims in flight after the refusal = %d", got)
 	}
