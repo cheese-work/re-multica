@@ -136,6 +136,7 @@ func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
 	t.Run("matching green candidate is accepted and hands off", func(t *testing.T) {
 		issue := dbfx.Issue(t, "gate valid", testutil.Cols{"project_id": project, "status": "in_progress"})
 		linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+		recordGatePreviewForTest(t, issue)
 		updateIssueForTest(t, issue, preview).Want(http.StatusOK)
 		if status, assigneeType, _ := issueStatusAndAssignee(t, issue); status != "cheese_decision" || assigneeType != "agent" {
 			t.Fatalf("status/assignee = %s/%s, want cheese_decision handed to the agent", status, assigneeType)

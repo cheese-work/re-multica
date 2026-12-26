@@ -1,6 +1,6 @@
 // Package transitiongate checks moves into decision or acceptance statuses when
 // settings.transition_evidence_gate is on (RC-343). Acceptance of merged pull
-// requests needs their deployment (RC-342). It does not prove a preview.
+// requests needs their deployment (RC-342); preview decisions need current records.
 package transitiongate
 
 import (
@@ -127,6 +127,9 @@ func Check(ctx context.Context, q *db.Queries, workspaceID, issueID pgtype.UUID,
 		return reject("candidate_missing", to, "this move needs a linked pull request that is not closed",
 			"link the candidate pull request to the issue, or declare gate1_design or risk if no build is under review")
 	}
+	if !accepting && kind == "gate2_preview" {
+		return checkPreview(ctx, q, workspaceID, issueID, to, cands)
+	}
 	return nil
 }
 
@@ -181,7 +184,11 @@ func CheckBulk(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, to s
 }
 
 // candidate is a linked pull request (GitHub or self-hosted): its head, the head its checks ran on, and their result.
-type candidate struct{ url, head, checkedHead, rollup string }
+type candidate struct {
+	url, head, checkedHead, rollup string
+	id                             pgtype.UUID
+	open                           bool
+}
 
 // candidates lists the self-hosted candidates and, with github, the GitHub ones.
 func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID, github bool) ([]candidate, error) {
@@ -193,7 +200,7 @@ func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID, github 
 		}
 		for _, pr := range prs {
 			if pr.State != "closed" {
-				out = append(out, candidate{pr.HtmlUrl, pr.HeadSha, pr.SnapshotHeadSha, pr.ChecksRollupState.String})
+				out = append(out, candidate{url: pr.HtmlUrl, head: pr.HeadSha, checkedHead: pr.SnapshotHeadSha, rollup: pr.ChecksRollupState.String, id: pr.ID, open: pr.State == "open" || pr.State == "draft"})
 			}
 		}
 	}
@@ -206,7 +213,7 @@ func candidates(ctx context.Context, q *db.Queries, issueID pgtype.UUID, github 
 			continue
 		}
 		// Statuses are joined on the current head: a total of zero means none reported.
-		c := candidate{url: pr.HtmlUrl, head: pr.HeadSha, rollup: "SUCCESS"}
+		c := candidate{url: pr.HtmlUrl, head: pr.HeadSha, rollup: "SUCCESS", id: pr.ID, open: pr.State == "open" || pr.State == "draft"}
 		if pr.ChecksTotal > 0 {
 			c.checkedHead = pr.HeadSha
 		}

@@ -18,4 +18,4 @@ multica issue preview-proof list RC-712 --output json
 [{"action":"click Save","expected":"toast","observed":"toast","passed":true}]
 ```
 
-A draft counts as open. Failed steps may be recorded. This command records evidence; it does not enforce an acceptance gate.
+A draft counts as open. Failed steps may be recorded. With `transition_evidence_gate` enabled, a `gate2_preview` decision requires every open linked PR to have proof at its current head, with every step passed, an agent writer different from the agent moving the status, and a video still attached to the issue. The gate is off by default.
