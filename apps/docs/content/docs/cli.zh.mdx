@@ -591,6 +591,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `pull-requests <id>` | 列出关联的 PR | |
 | | `pull-requests link <id> <pr-url>` | 关联一个已同步、但标题和分支里没有任务编号的 PR | 也能恢复用 `unlink` 移除的 PR |
 | | `pull-requests unlink <id> <pr>` | 移除关联的 PR，之后不会再自动关联 | `<pr>` 可以是 PR 链接、编号或 id |
+| | `preview-proof add <id>` / `preview-proof list <id>` | 记录并列出预览操作凭证 | `add`: `--pull-request`, `--head-sha`, `--preview-url`, `--steps-file`, `--attachment-id`. 至少一个附件必须是视频；记录不能修改或删除 |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | 管理评论 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`：置顶或取消置顶任务评论 |
 | | `question ask <issue-id>` | 发一张提问卡片，智能体下一轮等它的回答；参见[回答智能体的提问](/comments#回答智能体的提问) | `--file`（必填，JSON 格式的问题）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | 按时间列出活动记录和评论 | `--action`（可重复）、`--activity-only`、`--since`、`--tail` |
