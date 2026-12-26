@@ -89,11 +89,13 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 	}
 	// Build from this package's directory: other tests here change the working directory.
 	_, file, _, _ := runtime.Caller(0)
-	build := exec.Command("go", "build", "-o", bin, ".")
+	args := append([]string{"build"}, cliFixtureBuildFlags...)
+	build := cliFixtureGoCommand(append(args, "-o", bin, ".")...)
 	build.Dir = filepath.Dir(file)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	assertCLIFixtureBuildMode(t, bin)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no POSIX shell to run the hook command the way Claude Code does")
