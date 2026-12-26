@@ -37,6 +37,9 @@ type DispatchPolicy struct {
 	HeadAnswered bool `json:"head_answered,omitempty"`
 	RunCap7d     int  `json:"run_cap_7d,omitempty"` // runs per issue in 7 days; 0: off
 	WIPCap       int  `json:"wip_cap,omitempty"`    // started issues per agent; 0: off
+	// BurnGovernor applies the burn governor's decisions (RC-659). Off, they
+	// are only logged.
+	BurnGovernor bool `json:"burn_governor,omitempty"`
 }
 
 // AdmitFacts is everything Admit decides on.
@@ -50,7 +53,13 @@ type AdmitFacts struct {
 	HeadAnswered   bool // the agent already answered the current pull request head
 	Runs7d         int  // runs created on the issue in the last 7 days
 	Unstarted      bool
-	OwnerStarted   int // other started issues the agent holds
+	OwnerStarted   int  // other started issues the agent holds
+	PersonRequest  bool // a person's own action asked for the run
+	Urgent         bool // the issue's priority is urgent
+	BurnSteps      int  // the burn governor's latest decision
+	BurnUrgentOnly bool
+	ActiveRuns     int // the agent's queued and running tasks
+	AgentLimit     int // the agent's own concurrency limit
 }
 
 // Admit returns "" when the run may be queued, else why it is declined.
@@ -69,6 +78,22 @@ func Admit(f AdmitFacts) dispatch.ReasonCode {
 		return dispatch.ReasonRunCap
 	case p.WIPCap > 0 && f.Unstarted && f.OwnerStarted >= p.WIPCap:
 		return dispatch.ReasonWIPFull
+	case p.BurnGovernor:
+		return paceDecline(f)
+	}
+	return ""
+}
+
+// paceDecline is the burn governor's rule. A person's request always passes.
+// The steps come off the agent's own limit, so the governor never goes above
+// it, and at least one run stays.
+func paceDecline(f AdmitFacts) dispatch.ReasonCode {
+	switch {
+	case f.HumanMention || f.PersonRequest:
+	case f.BurnUrgentOnly && !f.Urgent:
+		return dispatch.ReasonPaceUrgentOnly
+	case f.BurnSteps > 0 && f.ActiveRuns >= max(f.AgentLimit-f.BurnSteps, 1):
+		return dispatch.ReasonPaceLimit
 	}
 	return ""
 }
@@ -114,6 +139,7 @@ type admitRequest struct {
 	HeadSHA          string
 	Instruction      string // a wakeup's instruction, part of its input
 	HumanMention     bool
+	PersonRequest    bool // counts for the burn governor only
 	ReviewRequest    bool
 	ClockWakeup      bool
 	HeldNote         string // the kept wakeup's note: a repeat is not a new decline
@@ -169,13 +195,20 @@ func admitIssueRun(ctx context.Context, q *db.Queries, req admitRequest) (string
 	if err = errors.Join(err, perr); err != nil {
 		return "", fmt.Errorf("run admission: %w", err)
 	}
-	reason := Admit(AdmitFacts{
+	facts := AdmitFacts{
 		Policy: policy, Now: time.Now(),
 		HumanMention: req.HumanMention, ReviewRequest: req.ReviewRequest, ClockWakeup: req.ClockWakeup,
 		InputUnchanged: row.LastFingerprint != "" && row.LastFingerprint == row.InputFingerprint,
 		HeadAnswered:   row.HeadAnswered, Runs7d: int(row.Runs7d),
 		Unstarted: row.StatusCategory == issuestatus.CategoryUnstarted, OwnerStarted: int(row.OwnerStarted),
-	})
+		PersonRequest: req.PersonRequest, Urgent: row.Urgent,
+		BurnSteps: int(row.BurnSteps), BurnUrgentOnly: row.BurnUrgentOnly,
+		ActiveRuns: int(row.ActiveRuns), AgentLimit: int(row.AgentLimit),
+	}
+	reason := Admit(facts)
+	if would := paceDecline(facts); reason == "" && would != "" {
+		slog.Info("burn governor would refuse (log only)", "issue_id", util.UUIDToString(req.IssueID), "agent_id", util.UUIDToString(req.AgentID), "reason", would)
+	}
 	if reason == "" {
 		return row.InputFingerprint, nil
 	}
@@ -287,7 +320,7 @@ func (s *TaskService) publishAdmission(ctx context.Context, err error) {
 }
 
 // admitWorkspaceRun refuses an issue-less derived run while the workspace is
-// paused.
+// paused, or while the burn governor admits urgent issues only.
 func admitWorkspaceRun(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID) error {
 	ws, err := q.GetWorkspace(ctx, workspaceID)
 	if err != nil {
@@ -297,7 +330,15 @@ func admitWorkspaceRun(ctx context.Context, q *db.Queries, workspaceID pgtype.UU
 	if err != nil {
 		return fmt.Errorf("run admission: %w", err)
 	}
-	if reason := Admit(AdmitFacts{Policy: policy, Now: time.Now()}); reason != "" {
+	facts := AdmitFacts{Policy: policy, Now: time.Now()}
+	if policy != nil && policy.BurnGovernor {
+		last, err := q.GetLatestBurnDecision(ctx, workspaceID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("run admission: %w", err)
+		}
+		facts.BurnUrgentOnly = last.UrgentOnly
+	}
+	if reason := Admit(facts); reason != "" {
 		obsmetrics.RunAdmissionDeclined.WithLabelValues(string(reason)).Inc()
 		return &RunNotAdmittedError{Reason: reason}
 	}

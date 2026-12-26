@@ -568,6 +568,16 @@ type AutopilotTrigger struct {
 	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
 }
 
+type BurnDecision struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	At          pgtype.Timestamptz `json:"at"`
+	Pace        pgtype.Float8      `json:"pace"`
+	Steps       int32              `json:"steps"`
+	UrgentOnly  bool               `json:"urgent_only"`
+	Enforced    bool               `json:"enforced"`
+	Detail      []byte             `json:"detail"`
+}
+
 type ChannelBindingToken struct {
 	TokenHash      string             `json:"token_hash"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`

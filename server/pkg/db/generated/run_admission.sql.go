@@ -15,7 +15,8 @@ const getNextTodoIssueForAgent = `-- name: GetNextTodoIssueForAgent :one
 SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision FROM issue i JOIN workspace w ON w.id = i.workspace_id
 WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND i.assignee_id = $2
   AND i.status = 'todo' AND jsonb_typeof(w.settings->'dispatch') = 'object'
-  AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
+  AND (COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
+      OR COALESCE((w.settings->'dispatch'->>'burn_governor')::boolean, false))
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = i.id
       AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))
 ORDER BY i.created_at, i.id LIMIT 1
@@ -26,7 +27,8 @@ type GetNextTodoIssueForAgentParams struct {
 	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
-// The agent's oldest todo issue with no pending run, when its workspace has a WIP cap (RC-329).
+// The agent's oldest todo issue with no pending run, when its workspace has a WIP cap
+// (RC-329) or applies the burn governor (RC-659).
 func (q *Queries) GetNextTodoIssueForAgent(ctx context.Context, arg GetNextTodoIssueForAgentParams) (Issue, error) {
 	row := q.db.QueryRow(ctx, getNextTodoIssueForAgent, arg.WorkspaceID, arg.AgentID)
 	var i Issue
@@ -115,7 +117,14 @@ SELECT t.settings, t.gated::boolean AS gated,
             OR (COALESCE(os.category, CASE WHEN o.status = 'todo' THEN 'unstarted' END) = 'unstarted'
               AND EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = o.id AND q.agent_id = $2
                 AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))))
-    ) ELSE 0 END)::int AS owner_started
+    ) ELSE 0 END)::int AS owner_started,
+    -- Burn governor (RC-659): its latest decision and the agent's load.
+    (t.priority = 'urgent')::boolean AS urgent,
+    COALESCE((SELECT b.steps FROM burn_decision b WHERE t.gated AND b.workspace_id = t.workspace_id ORDER BY b.at DESC LIMIT 1), 0)::int AS burn_steps,
+    COALESCE((SELECT b.urgent_only FROM burn_decision b WHERE t.gated AND b.workspace_id = t.workspace_id ORDER BY b.at DESC LIMIT 1), false)::boolean AS burn_urgent_only,
+    (CASE WHEN t.gated THEN (SELECT count(*) FROM agent_task_queue q WHERE q.agent_id = $2
+        AND q.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')) ELSE 0 END)::int AS active_runs,
+    COALESCE((SELECT a.max_concurrent_tasks FROM agent a WHERE a.id = $2), 1)::int AS agent_limit
 FROM t LEFT JOIN issue_status st ON st.workspace_id = t.workspace_id AND st.key = t.status
 `
 
@@ -135,6 +144,11 @@ type GetRunAdmissionFactsRow struct {
 	LastFingerprint  string `json:"last_fingerprint"`
 	HeadAnswered     bool   `json:"head_answered"`
 	OwnerStarted     int32  `json:"owner_started"`
+	Urgent           bool   `json:"urgent"`
+	BurnSteps        int32  `json:"burn_steps"`
+	BurnUrgentOnly   bool   `json:"burn_urgent_only"`
+	ActiveRuns       int32  `json:"active_runs"`
+	AgentLimit       int32  `json:"agent_limit"`
 }
 
 // Run admission inputs (RC-329). Counts run only for a gated workspace.
@@ -155,6 +169,11 @@ func (q *Queries) GetRunAdmissionFacts(ctx context.Context, arg GetRunAdmissionF
 		&i.LastFingerprint,
 		&i.HeadAnswered,
 		&i.OwnerStarted,
+		&i.Urgent,
+		&i.BurnSteps,
+		&i.BurnUrgentOnly,
+		&i.ActiveRuns,
+		&i.AgentLimit,
 	)
 	return i, err
 }

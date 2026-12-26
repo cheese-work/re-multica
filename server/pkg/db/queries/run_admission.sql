@@ -47,7 +47,14 @@ SELECT t.settings, t.gated::boolean AS gated,
             OR (COALESCE(os.category, CASE WHEN o.status = 'todo' THEN 'unstarted' END) = 'unstarted'
               AND EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = o.id AND q.agent_id = sqlc.arg('agent_id')
                 AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))))
-    ) ELSE 0 END)::int AS owner_started
+    ) ELSE 0 END)::int AS owner_started,
+    -- Burn governor (RC-659): its latest decision and the agent's load.
+    (t.priority = 'urgent')::boolean AS urgent,
+    COALESCE((SELECT b.steps FROM burn_decision b WHERE t.gated AND b.workspace_id = t.workspace_id ORDER BY b.at DESC LIMIT 1), 0)::int AS burn_steps,
+    COALESCE((SELECT b.urgent_only FROM burn_decision b WHERE t.gated AND b.workspace_id = t.workspace_id ORDER BY b.at DESC LIMIT 1), false)::boolean AS burn_urgent_only,
+    (CASE WHEN t.gated THEN (SELECT count(*) FROM agent_task_queue q WHERE q.agent_id = sqlc.arg('agent_id')
+        AND q.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory')) ELSE 0 END)::int AS active_runs,
+    COALESCE((SELECT a.max_concurrent_tasks FROM agent a WHERE a.id = sqlc.arg('agent_id')), 1)::int AS agent_limit
 FROM t LEFT JOIN issue_status st ON st.workspace_id = t.workspace_id AND st.key = t.status;
 
 -- name: LockRunAdmission :exec
@@ -56,11 +63,13 @@ SELECT pg_advisory_xact_lock(hashtextextended('run-admission:issue:' || sqlc.arg
        pg_advisory_xact_lock(hashtextextended('run-admission:agent:' || sqlc.arg('agent_id')::uuid::text, 0));
 
 -- name: GetNextTodoIssueForAgent :one
--- The agent's oldest todo issue with no pending run, when its workspace has a WIP cap (RC-329).
+-- The agent's oldest todo issue with no pending run, when its workspace has a WIP cap
+-- (RC-329) or applies the burn governor (RC-659).
 SELECT i.* FROM issue i JOIN workspace w ON w.id = i.workspace_id
 WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.assignee_type = 'agent' AND i.assignee_id = sqlc.arg('agent_id')
   AND i.status = 'todo' AND jsonb_typeof(w.settings->'dispatch') = 'object'
-  AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
+  AND (COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
+      OR COALESCE((w.settings->'dispatch'->>'burn_governor')::boolean, false))
   AND NOT EXISTS (SELECT 1 FROM agent_task_queue q WHERE q.issue_id = i.id
       AND q.status IN ('queued', 'dispatched', 'running', 'deferred', 'waiting_local_directory'))
 ORDER BY i.created_at, i.id LIMIT 1;
