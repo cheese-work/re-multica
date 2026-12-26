@@ -156,9 +156,6 @@
     "account": "アカウント {{id}}",
     "over_pace": "ペース超過",
     "on_pace": "ペース内",
-    "reported": "報告あり",
-    "pin": "サイドバーにピン留め",
-    "unpin": "サイドバーから外す",
-    "sidebar_label": "ダッシュボードカード"
+    "reported": "報告あり"
   }
 }

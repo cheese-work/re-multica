@@ -12,14 +12,16 @@ import (
 )
 
 const getDashboardPage = `-- name: GetDashboardPage :one
-SELECT workspace_id, source, surface, updated_by, updated_at FROM dashboard_page WHERE workspace_id = $1
+SELECT id, workspace_id, page, source, surface, updated_by, updated_at FROM dashboard_spec WHERE workspace_id = $1 AND page = 'workspace'
 `
 
-func (q *Queries) GetDashboardPage(ctx context.Context, workspaceID pgtype.UUID) (DashboardPage, error) {
+func (q *Queries) GetDashboardPage(ctx context.Context, workspaceID pgtype.UUID) (DashboardSpec, error) {
 	row := q.db.QueryRow(ctx, getDashboardPage, workspaceID)
-	var i DashboardPage
+	var i DashboardSpec
 	err := row.Scan(
+		&i.ID,
 		&i.WorkspaceID,
+		&i.Page,
 		&i.Source,
 		&i.Surface,
 		&i.UpdatedBy,
@@ -29,11 +31,11 @@ func (q *Queries) GetDashboardPage(ctx context.Context, workspaceID pgtype.UUID)
 }
 
 const upsertDashboardPage = `-- name: UpsertDashboardPage :one
-INSERT INTO dashboard_page (workspace_id, source, surface, updated_by)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (workspace_id) DO UPDATE
+INSERT INTO dashboard_spec (workspace_id, page, source, surface, updated_by)
+VALUES ($1, 'workspace', $2, $3, $4)
+ON CONFLICT (workspace_id, page) WHERE page IS NOT NULL DO UPDATE
 SET source = EXCLUDED.source, surface = EXCLUDED.surface, updated_by = EXCLUDED.updated_by, updated_at = now()
-RETURNING workspace_id, source, surface, updated_by, updated_at
+RETURNING id, workspace_id, page, source, surface, updated_by, updated_at
 `
 
 type UpsertDashboardPageParams struct {
@@ -43,16 +45,18 @@ type UpsertDashboardPageParams struct {
 	UpdatedBy   pgtype.UUID `json:"updated_by"`
 }
 
-func (q *Queries) UpsertDashboardPage(ctx context.Context, arg UpsertDashboardPageParams) (DashboardPage, error) {
+func (q *Queries) UpsertDashboardPage(ctx context.Context, arg UpsertDashboardPageParams) (DashboardSpec, error) {
 	row := q.db.QueryRow(ctx, upsertDashboardPage,
 		arg.WorkspaceID,
 		arg.Source,
 		arg.Surface,
 		arg.UpdatedBy,
 	)
-	var i DashboardPage
+	var i DashboardSpec
 	err := row.Scan(
+		&i.ID,
 		&i.WorkspaceID,
+		&i.Page,
 		&i.Source,
 		&i.Surface,
 		&i.UpdatedBy,

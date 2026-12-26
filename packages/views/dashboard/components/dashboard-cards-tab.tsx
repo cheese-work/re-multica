@@ -3,12 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import type { DashboardPage } from "@multica/core/api/schemas";
-import { useAuthStore } from "@multica/core/auth";
 import { dashboardPageOptions } from "@multica/core/dashboard";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { pinListOptions, useCreatePin, useDeletePin } from "@multica/core/pins";
 import { Badge } from "@multica/ui/components/ui/badge";
-import { Button } from "@multica/ui/components/ui/button";
 import {
   ChartContainer,
   ChartLegend,
@@ -200,29 +197,6 @@ function CardBody({ card, result }: { card: Card; result: DashboardPage["queries
   return <SeriesList card={card} points={points} />;
 }
 
-function PinPageButton({ wsId }: { wsId: string }) {
-  const { t } = useT("usage");
-  const userId = useAuthStore((s) => s.user?.id ?? "");
-  const { data: pins = [] } = useQuery({ ...pinListOptions(wsId, userId), enabled: !!userId });
-  const createPin = useCreatePin();
-  const deletePin = useDeletePin();
-  const pinned = pins.some((pin) => pin.item_type === "dashboard" && pin.item_id === wsId);
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={createPin.isPending || deletePin.isPending}
-      onClick={() =>
-        pinned
-          ? deletePin.mutate({ itemType: "dashboard", itemId: wsId })
-          : createPin.mutate({ item_type: "dashboard", item_id: wsId })
-      }
-    >
-      {pinned ? t(($) => $.cards.unpin) : t(($) => $.cards.pin)}
-    </Button>
-  );
-}
-
 /** The workspace page of agent-written cards. */
 export function DashboardCardsTab() {
   const { t } = useT("usage");
@@ -239,9 +213,6 @@ export function DashboardCardsTab() {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <PinPageButton wsId={wsId} />
-      </div>
       {cards.length === 0 ? (
         <div className="space-y-1 text-center">
           <p className="font-medium">{t(($) => $.cards.empty_title)}</p>

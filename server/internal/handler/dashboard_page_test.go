@@ -15,14 +15,21 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
+	const otherWorkspace = "00000000-0000-0000-0000-000000000661"
 	clean := func() {
-		dbfx.Exec(t, `DELETE FROM dashboard_page WHERE workspace_id = $1`, testWorkspaceID)
+		dbfx.Exec(t, `DELETE FROM dashboard_spec WHERE workspace_id IN ($1, $2)`, testWorkspaceID, otherWorkspace)
 		dbfx.Exec(t, `DELETE FROM metric_point WHERE workspace_id = $1 AND scope_id = 'rc661'`, testWorkspaceID)
 	}
 	clean()
 	t.Cleanup(clean)
 	dbfx.Exec(t, `INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
 		VALUES ($1, 'usd_per_merged_pr', 'maker', 'rc661', $2, 4.5, 'v2-scorecard')`, testWorkspaceID, time.Now().Format(time.DateOnly))
+
+	// The page is one spec among many: another spec of this workspace, and
+	// another workspace's page, are neither read nor overwritten.
+	keep := `INSERT INTO dashboard_spec (workspace_id, page, source, surface, updated_by) VALUES ($1, $2, 'keep', '{}', $1)`
+	dbfx.Exec(t, keep, testWorkspaceID, nil)
+	dbfx.Exec(t, keep, otherWorkspace, "workspace")
 
 	put := func(source string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -52,6 +59,16 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 		if w := put(source); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unknown") {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
 		}
+	}
+	var kept int
+	if err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM dashboard_spec WHERE source = 'keep' AND workspace_id IN ($1, $2)`,
+		testWorkspaceID, otherWorkspace).Scan(&kept); err != nil || kept != 2 {
+		t.Fatalf("saving the page changed another spec: kept=%d err=%v", kept, err)
+	}
+	pin := httptest.NewRecorder()
+	testHandler.CreatePin(pin, newRequest("POST", "/api/pins", map[string]string{"item_type": "dashboard", "item_id": testWorkspaceID}))
+	if pin.Code != http.StatusBadRequest {
+		t.Fatalf("dashboards cannot be pinned yet: %d %s", pin.Code, pin.Body.String())
 	}
 	page := read()
 	if page.Source != good {

@@ -156,9 +156,6 @@
     "account": "계정 {{id}}",
     "over_pace": "속도 초과",
     "on_pace": "적정 속도",
-    "reported": "보고됨",
-    "pin": "사이드바에 고정",
-    "unpin": "사이드바에서 고정 해제",
-    "sidebar_label": "대시보드 카드"
+    "reported": "보고됨"
   }
 }

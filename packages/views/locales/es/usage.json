@@ -158,9 +158,6 @@
     "account": "Cuenta {{id}}",
     "over_pace": "Por encima del ritmo",
     "on_pace": "A buen ritmo",
-    "reported": "Con datos",
-    "pin": "Fijar en la barra lateral",
-    "unpin": "Quitar de la barra lateral",
-    "sidebar_label": "Tarjetas del panel"
+    "reported": "Con datos"
   }
 }

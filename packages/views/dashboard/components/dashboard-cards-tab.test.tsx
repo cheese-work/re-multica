@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DashboardPage } from "@multica/core/api/schemas";
 import { renderWithI18n } from "../../test/i18n";
@@ -8,15 +7,9 @@ import { DashboardCardsTab } from "./dashboard-cards-tab";
 
 const api = vi.hoisted(() => ({
   getDashboardPage: vi.fn(),
-  listPins: vi.fn(async () => []),
-  createPin: vi.fn(async () => ({})),
-  deletePin: vi.fn(async () => undefined),
 }));
 vi.mock("@multica/core/api", async (orig) => ({ ...(await orig<object>()), api }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-vi.mock("@multica/core/auth", () => ({
-  useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: "user-1" } }),
-}));
 
 const card = (id: string, component: string, query: string) => ({
   id,
@@ -127,9 +120,4 @@ describe("DashboardCardsTab", () => {
     expect(await screen.findByText("No cards yet")).toBeTruthy();
   }, 20_000);
 
-  it("pins the page as a dashboard item", async () => {
-    show({ source: "", surface: null, updated_at: null, queries: {} });
-    await userEvent.click(await screen.findByRole("button", { name: "Pin to sidebar" }));
-    expect(api.createPin).toHaveBeenCalledWith({ item_type: "dashboard", item_id: "ws-1" });
-  });
 });

@@ -158,9 +158,6 @@
     "account": "Account {{id}}",
     "over_pace": "Over pace",
     "on_pace": "On pace",
-    "reported": "Reported",
-    "pin": "Pin to sidebar",
-    "unpin": "Unpin from sidebar",
-    "sidebar_label": "Dashboard cards"
+    "reported": "Reported"
   }
 }

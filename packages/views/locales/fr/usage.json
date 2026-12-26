@@ -158,9 +158,6 @@
     "account": "Compte {{id}}",
     "over_pace": "Au-dessus du rythme",
     "on_pace": "Dans le rythme",
-    "reported": "Renseigné",
-    "pin": "Épingler à la barre latérale",
-    "unpin": "Retirer de la barre latérale",
-    "sidebar_label": "Cartes du tableau de bord"
+    "reported": "Renseigné"
   }
 }

@@ -13,7 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Archive, BarChart3, ChevronRight, Folder, X } from "@multica/ui/icons";
+import { Archive, ChevronRight, Folder, X } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { TooltipHint } from "@multica/ui/components/common/tooltip-hint";
 import { ShimmerText } from "@multica/ui/components/common/shimmer-text";
@@ -27,7 +27,7 @@ import { useDeletePin, useReorderPins } from "@multica/core/pins/mutations";
 import { useIssueUnread } from "@multica/core/issues/unread";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import type { Issue, PinnedItem } from "@multica/core/types";
-import { AppLink, useNavigation } from "../../navigation";
+import { AppLink } from "../../navigation";
 import { IssueActionsContextMenu } from "../../issues/actions";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { ProjectIcon } from "../../projects/components/project-icon";
@@ -81,8 +81,6 @@ export function usePanelPins(
   currentIssueId: string | null,
 ) {
   const p = useWorkspacePaths();
-  // The dashboard pin is one tab of the Analytics page.
-  const onCardsTab = useNavigation().searchParams.get("tab") === "cards";
   const { data: allPins = EMPTY_PINS, isLoading } = useQuery({
     ...pinListOptions(wsId ?? "", userId ?? ""),
     enabled: !!wsId && !!userId,
@@ -112,9 +110,7 @@ export function usePanelPins(
   const isPinActive = (pin: PinnedItem) =>
     pin.item_type === "issue"
       ? pin.item_id === currentIssueId
-      : pin.item_type === "dashboard"
-        ? onCardsTab && pathname === p.usage()
-        : isPathWithin(pathname, p.projectDetail(pin.item_id));
+      : isPathWithin(pathname, p.projectDetail(pin.item_id));
   // A collapsed section shows no rows, so it must not keep the tree unlit.
   const pinnedCollapsed = useSidebarTreeStore((s) => s.pinnedCollapsed);
   const isActivePinnedRoute = !pinnedCollapsed && displayed.some(isPinActive);
@@ -408,13 +404,12 @@ function PinRow({
   v1?: boolean;
 }) {
   const { t: tProjects } = useT("projects");
-  const { t: tUsage } = useT("usage");
   const p = useWorkspacePaths();
   const isIssue = pin.item_type === "issue";
   const agents = useIssueAgentState(wsId, isIssue ? pin.item_id : "");
   const unread = useIssueUnread(wsId, isIssue ? pin.item_id : "");
   const waitingWakeup = useIssueWaitingWakeup(wsId, isIssue && !agents ? pin.item_id : "");
-  const hasReply = useHasProjectReply(pin.item_type === "project" ? pin.item_id : "");
+  const hasReply = useHasProjectReply(isIssue ? "" : pin.item_id);
   const statusCatalog = useIssueStatuses(wsId);
   const statusLabel = useStatusLabel(wsId);
   const issueQuery = useQuery({ ...issueDetailOptions(wsId, pin.item_id), enabled: isIssue });
@@ -468,20 +463,6 @@ function PinRow({
             statusNode
           )
         }
-      />
-    );
-  }
-
-  if (pin.item_type === "dashboard") {
-    return (
-      <SortablePinItem
-        pin={pin}
-        href={`${p.usage()}?tab=cards`}
-        onUnpin={onUnpin}
-        label={tUsage(($) => $.cards.sidebar_label)}
-        active={active}
-        v1={v1}
-        iconNode={<BarChart3 aria-hidden="true" className={v1 ? "size-4 shrink-0" : "size-3.5 shrink-0"} />}
       />
     );
   }

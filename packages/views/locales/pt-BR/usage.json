@@ -158,9 +158,6 @@
     "account": "Conta {{id}}",
     "over_pace": "Acima do ritmo",
     "on_pace": "No ritmo",
-    "reported": "Informado",
-    "pin": "Fixar na barra lateral",
-    "unpin": "Desafixar da barra lateral",
-    "sidebar_label": "Cartões do painel"
+    "reported": "Informado"
   }
 }

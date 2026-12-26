@@ -25,7 +25,6 @@ const state = vi.hoisted(() => ({
   waiting: [] as IssueWaitingSummaryRow[],
   deletePin: vi.fn(),
   replies: [] as string[],
-  search: "",
 }));
 
 vi.mock("../../projects/components/project-chat-activity", () => ({
@@ -40,7 +39,6 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
 vi.mock("../../navigation", () => ({
-  useNavigation: () => ({ searchParams: new URLSearchParams(state.search) }),
   AppLink: ({ children, href, ...props }: { children: ReactNode; href: string } & React.ComponentProps<"a">) => (
     <a href={href} {...props}>
       {children}
@@ -111,7 +109,6 @@ beforeEach(() => {
   state.unread = [];
   state.replies = [];
   state.waiting = [];
-  state.search = "";
   state.deletePin.mockReset();
   activePinnedRoute = false;
   useSidebarTreeStore.setState({ pinnedCollapsed: false });
@@ -370,23 +367,5 @@ describe("PinnedSection", () => {
     expect(projectIconSlot?.className).toContain("size-4");
     expect(projectIconSlot).toHaveTextContent("🚀");
     expect(projectIconSlot?.firstElementChild?.className).toContain("size-3.5");
-  });
-
-  it("links a dashboard pin to the cards tab without loading a project", async () => {
-    state.pins = [{ ...pin(1), item_type: "dashboard", item_id: "ws-1" }];
-    state.detail = { isPending: true, isError: false, data: null, error: null };
-    renderWithI18n(<Harness pathname="/acme/issues" />);
-    const link = (await screen.findByText("Dashboard cards")).closest("a")!;
-    expect(link.getAttribute("href")).toBe("/acme/usage?tab=cards");
-  });
-
-  it("lights a dashboard pin on the cards tab only", () => {
-    state.pins = [{ ...pin(1), item_type: "dashboard", item_id: "ws-1" }];
-    const { unmount } = renderWithI18n(<Harness pathname="/acme/usage" />);
-    expect(activePinnedRoute).toBe(false);
-    unmount();
-    state.search = "tab=cards";
-    renderWithI18n(<Harness pathname="/acme/usage" />);
-    expect(activePinnedRoute).toBe(true);
   });
 });

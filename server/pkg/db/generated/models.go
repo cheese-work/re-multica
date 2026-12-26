@@ -1055,14 +1055,6 @@ type DaemonToken struct {
 	OwnerID     pgtype.UUID        `json:"owner_id"`
 }
 
-type DashboardPage struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Source      string             `json:"source"`
-	Surface     []byte             `json:"surface"`
-	UpdatedBy   pgtype.UUID        `json:"updated_by"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
-}
-
 type DashboardRangeView struct {
 	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
 	Day                    pgtype.Date        `json:"day"`
@@ -1079,6 +1071,16 @@ type DashboardRangeView struct {
 	LastViewedAt           pgtype.Timestamptz `json:"last_viewed_at"`
 	CreatedAt              pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
+}
+
+type DashboardSpec struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Page        pgtype.Text        `json:"page"`
+	Source      string             `json:"source"`
+	Surface     []byte             `json:"surface"`
+	UpdatedBy   pgtype.UUID        `json:"updated_by"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 // KMS-wrapped data keys shared by encrypted columns. Written by the key service only; the newest id seals new values.

@@ -78,7 +78,6 @@ func (h *Handler) ListPins(w http.ResponseWriter, r *http.Request) {
 	// opening the sidebar — so view rows only ship to clients that declare
 	// they understand them (?include=view).
 	includeViews := strings.Contains(r.URL.Query().Get("include"), "view")
-	includeDashboards := strings.Contains(r.URL.Query().Get("include"), "dashboard")
 
 	// Pins on private projects (or their issues) the caller cannot see are
 	// left out rather than deleted, so they come back if access does.
@@ -89,7 +88,7 @@ func (h *Handler) ListPins(w http.ResponseWriter, r *http.Request) {
 
 	resp := make([]PinnedItemResponse, 0, len(pins))
 	for _, p := range pins {
-		if p.ItemType == "view" && !includeViews || p.ItemType == "dashboard" && !includeDashboards {
+		if p.ItemType == "view" && !includeViews {
 			continue
 		}
 		if !hidden.Empty() && !h.pinVisible(r, hidden, p) {
@@ -112,8 +111,8 @@ func (h *Handler) CreatePin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.ItemType != "issue" && req.ItemType != "project" && req.ItemType != "view" && req.ItemType != "dashboard" {
-		writeError(w, http.StatusBadRequest, "item_type must be 'issue', 'project', 'view' or 'dashboard'")
+	if req.ItemType != "issue" && req.ItemType != "project" && req.ItemType != "view" {
+		writeError(w, http.StatusBadRequest, "item_type must be 'issue', 'project' or 'view'")
 		return
 	}
 	if req.ItemID == "" {
@@ -151,12 +150,6 @@ func (h *Handler) CreatePin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !h.requireProjectVisible(w, r, workspaceID, itemUUID, http.StatusNotFound, "project not found") {
-			return
-		}
-	case "dashboard":
-		// The workspace page is the only dashboard; its id is the workspace's.
-		if itemUUID != wsUUID {
-			writeError(w, http.StatusNotFound, "dashboard not found")
 			return
 		}
 	case "view":

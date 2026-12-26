@@ -1,4 +1,4 @@
-export type PinnedItemType = "issue" | "project" | "view" | "dashboard";
+export type PinnedItemType = "issue" | "project" | "view";
 
 /**
  * Pin metadata only. Title / status / identifier / icon are NOT here —
