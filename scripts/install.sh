@@ -302,8 +302,20 @@ install_cli_binary() {
 }
 
 # An update helper owns a marked binary and replaces it only under its own lock.
+# The marker sits beside the binary itself, so follow links to it. No
+# `readlink -f`: older macOS lacks it.
 refuse_managed() {
-  [ ! -e "$1.update-journal" ] || fail "$1 is managed by an update helper; run 'multica update' instead."
+  local path="$1" link hops=0
+  while :; do
+    [ ! -e "$path.update-journal" ] || fail "$path is managed by an update helper; run 'multica update' instead."
+    [ -L "$path" ] && [ "$hops" -lt 40 ] || return 0
+    link="$(readlink "$path")"
+    case "$link" in
+      /*) path="$link" ;;
+      *) path="$(dirname "$path")/$link" ;;
+    esac
+    hops=$((hops + 1))
+  done
 }
 
 add_to_path() {

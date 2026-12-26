@@ -39,21 +39,41 @@ func markManaged(t *testing.T) (journal string) {
 // A start from a shell runs outside the unit, so it skips the launch guard.
 func TestManagedInstallRefusesAShellStart(t *testing.T) {
 	markManaged(t)
-	t.Setenv("HOME", t.TempDir())
-	for _, key := range []string{"MULTICA_TASK_ID", "MULTICA_AGENT_ID", "MULTICA_RUN_SCOPE", "MULTICA_DAEMON_PORT", "MULTICA_DAEMON_UPDATE_JOURNAL"} {
-		t.Setenv(key, "")
+	clearDaemonTaskEnv(t)
+	t.Setenv("MULTICA_DAEMON_UPDATE_JOURNAL", "")
+	// Without a login, a start that gets past the guard stops before it runs a daemon.
+	const idle, live = "shell-start-test", "shell-restart-test"
+	home := mkProfiles(t, idle, live)
+
+	// Restart has a login and a running daemon it could stop.
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{}`)) }))
+	defer api.Close()
+	config := filepath.Join(home, ".multica", "profiles", live, "config.json")
+	if err := os.WriteFile(config, []byte(`{"token":"test","server_url":"`+api.URL+`"}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	cmd := &cobra.Command{}
-	cmd.Flags().String("profile", "managed-start-test", "")
-	cmd.Flags().Bool("foreground", false, "")
+	stopped := fakeRunningDaemon(t, live)
+
+	command := func(profile string) *cobra.Command {
+		cmd := &cobra.Command{}
+		cmd.Flags().String("profile", profile, "")
+		cmd.Flags().Bool("foreground", false, "")
+		return cmd
+	}
+	const refusal = "this install is managed by an update helper"
 	for name, run := range map[string]func() error{
-		"start":              func() error { return runDaemonBackground(cmd) },
-		"start --foreground": func() error { return runDaemonForeground(cmd) },
-		"restart":            func() error { return runDaemonRestart(cmd, nil) },
+		"start":              func() error { return runDaemonBackground(command(idle)) },
+		"start --foreground": func() error { return runDaemonForeground(command(idle)) },
+		"restart":            func() error { return runDaemonRestart(command(live), nil) },
 	} {
-		if err := run(); err == nil || !strings.Contains(err.Error(), "managed") {
+		if err := run(); err == nil || !strings.HasPrefix(err.Error(), refusal) {
 			t.Errorf("%s = %v", name, err)
 		}
+	}
+	select {
+	case <-stopped:
+		t.Error("restart stopped the running daemon")
+	default:
 	}
 }
 

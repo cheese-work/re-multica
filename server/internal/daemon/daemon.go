@@ -6133,15 +6133,19 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 // either right after a failed/empty claim, or via the handleTask goroutine's
 // defer once the task is handed off.
 func (d *Daemon) tryEnterClaim() bool {
-	if d.updateGate.holdReason() != "" {
-		return false
-	}
 	d.claimMu.Lock()
-	defer d.claimMu.Unlock()
 	if d.pauseClaims {
+		d.claimMu.Unlock()
 		return false
 	}
 	d.claimsInFlight++
+	d.claimMu.Unlock()
+	// Counted before the journal is read: the update helper saves the journal
+	// and then reads this count.
+	if d.updateGate.holdReason() != "" {
+		d.exitClaim()
+		return false
+	}
 	return true
 }
 

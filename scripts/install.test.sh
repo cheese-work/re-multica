@@ -910,7 +910,32 @@ test_managed_binary_is_not_replaced() {
   fi
 }
 
+test_link_to_a_managed_binary_is_not_replaced() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_sandbox "$tmp"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/stub-bin/brew"
+  chmod +x "$tmp/stub-bin/brew"
+  mkdir -p "$tmp/install-bin" "$tmp/managed"
+  echo managed >"$tmp/managed/multica"
+  : >"$tmp/managed/multica.update-journal"
+  ln -s ../managed/multica "$tmp/managed/hop"
+  ln -s "$tmp/managed/hop" "$tmp/install-bin/multica"
+
+  if _run_installer "$tmp" >"$tmp/out" 2>&1; then
+    echo "installer replaced a link to a managed binary" >&2
+    return 1
+  fi
+  if ! grep -q "managed by an update helper" "$tmp/out" || [ ! -L "$tmp/install-bin/multica" ]; then
+    cat "$tmp/out" >&2
+    return 1
+  fi
+}
+
 test_managed_binary_is_not_replaced
+test_link_to_a_managed_binary_is_not_replaced
 test_brew_install_failure_falls_back_to_release_binary
 test_brew_tap_failure_falls_back_to_release_binary
 test_remote_ssh_install_prints_token_login_hint

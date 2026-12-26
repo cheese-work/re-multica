@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"sync"
 	"testing"
 	"time"
@@ -294,5 +295,37 @@ func TestHealthReportsClaimsInFlight(t *testing.T) {
 	}
 	if got := healthOf(t, d).ClaimsInFlight; got != 1 {
 		t.Fatalf("claims_in_flight = %d", got)
+	}
+}
+
+// The helper saves the journal, then reads claims_in_flight. A claim that read
+// the journal first must already be counted. A FIFO pauses it inside that read.
+func TestClaimIsCountedBeforeTheJournalIsRead(t *testing.T) {
+	d := newDrainDaemon(t, t.TempDir(), 1).d
+	dir := t.TempDir()
+	d.updateGate = newUpdateGate(dir)
+	journal := filepath.Join(dir, "journal.json")
+	if err := syscall.Mkfifo(journal, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan bool, 1)
+	go func() { entered <- d.tryEnterClaim() }()
+	w, err := os.OpenFile(journal, os.O_WRONLY, 0) // returns once the claim is reading
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.claimMu.Lock()
+	claims := d.claimsInFlight
+	d.claimMu.Unlock()
+	w.WriteString(`{"ID":"a1","Phase":"swap"}`)
+	w.Close()
+	if <-entered {
+		t.Fatal("claimed during an update")
+	}
+	if claims != 1 {
+		t.Fatalf("claims in flight while reading the journal = %d, want 1", claims)
+	}
+	if got := healthOf(t, d).ClaimsInFlight; got != 0 {
+		t.Fatalf("claims in flight after the refusal = %d", got)
 	}
 }
