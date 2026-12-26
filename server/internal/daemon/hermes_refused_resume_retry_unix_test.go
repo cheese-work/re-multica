@@ -84,14 +84,19 @@ func TestHermesRefusedResumeRunsAgainInFreshSession(t *testing.T) {
 // refusal: the server blocks the issue on it instead of leaving it in_progress.
 func TestReconcileFreshRetryKeepsRefusedResumeVisible(t *testing.T) {
 	first := agent.Result{Status: "failed", Error: "hermes session/prompt failed: unknown_execution: do not resend accepted input", ResumeRejected: true}
-	for name, retry := range map[string]agent.Result{
-		"new session": {Status: "failed", Error: "boom", SessionID: "ses_fresh"},
-		"no session":  {Status: "failed", Error: "boom"},
-		"completed":   {Status: "completed", SessionID: "ses_fresh"},
+	for name, tt := range map[string]struct {
+		retry       agent.Result
+		wantRefused bool
+	}{
+		"new session":   {agent.Result{Status: "failed", Error: "boom", SessionID: "ses_fresh"}, true},
+		"no session":    {agent.Result{Status: "failed", Error: "boom"}, true},
+		"idle watchdog": {agent.Result{Status: "idle_watchdog", Error: "idle timeout", SessionID: "ses_fresh"}, true},
+		"completed":     {agent.Result{Status: "completed", SessionID: "ses_fresh"}, false},
+		"cancelled":     {agent.Result{Status: "cancelled", SessionID: "ses_fresh"}, false},
 	} {
-		got, _ := reconcileFreshRetryResult(first, nil, 0, retry, 0, nil)
-		if want := retry.Status == "failed"; strings.Contains(got.Error, "unknown_execution") != want {
-			t.Errorf("%s: error = %q, refusal named want %v", name, got.Error, want)
+		got, _ := reconcileFreshRetryResult(first, nil, 0, tt.retry, 0, nil)
+		if strings.Contains(got.Error, "unknown_execution") != tt.wantRefused {
+			t.Errorf("%s: error = %q, refusal named want %v", name, got.Error, tt.wantRefused)
 		}
 	}
 }
