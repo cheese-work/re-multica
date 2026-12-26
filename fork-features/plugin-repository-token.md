@@ -8,4 +8,4 @@
 - **Scope:** The `repositories:read` scope, `POST /v1/github/repository-token` (installation token only; contents, pull requests and metadata read; audited) and its label on the install screen.
 - **Retire when:** Upstream gives plugins a GitHub scope with a read-only token.
 - **Rollback:** Revert the PR. Tokens already issued expire within an hour. No migration.
-- **Upstream checked:** 62f5ebd493922ad107841ee5450c149d7f3d009a 2026-12-26; nearest: none (searched: plugin github scope, plugin repository token); lacks: any GitHub scope for plugins
+- **Upstream checked:** 62f5ebd493922ad107841ee5450c149d7f3d009a 2026-12-26; nearest: none (read the scope list and public API routes at that SHA; upstream issues and PRs not searched); lacks: any GitHub scope for plugins
