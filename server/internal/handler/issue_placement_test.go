@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -48,6 +49,13 @@ func TestCreateIssuePlacement(t *testing.T) {
 			testHandler.CreateIssue(w, r)
 			if w.Code != tc.want {
 				t.Fatalf("status %d, want %d: %s", w.Code, tc.want, w.Body.String())
+			}
+			if w.Code == http.StatusCreated {
+				var created IssueResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil {
+					t.Fatal(err)
+				}
+				dbfx.Cleanup(t, testutil.DeleteIssueByID, created.ID)
 			}
 			if tc.want == 400 {
 				for _, s := range []string{"project", "multica project list", "multica project create"} {

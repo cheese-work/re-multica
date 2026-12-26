@@ -9,6 +9,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/publicmcp"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestMCPCreateIssuePlacement(t *testing.T) {
@@ -37,6 +38,13 @@ func TestMCPCreateIssuePlacement(t *testing.T) {
 				rec := httptest.NewRecorder()
 				testHandler.CreateIssue(rec, r)
 				status = rec.Code
+				if rec.Code == http.StatusCreated {
+					var created IssueResponse
+					if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+						t.Fatal(err)
+					}
+					dbfx.Cleanup(t, testutil.DeleteIssueByID, created.ID)
+				}
 				for k, v := range rec.Header() {
 					w.Header()[k] = v
 				}
