@@ -20,21 +20,26 @@ Read-only sandbox visibility for agents, machines and saved run starts.
 24 A screens cover Agents, Agent detail, Machine, Issue runs, Transcript and
 Runtimes at 1440 and 390 pixels, in light and dark themes. The two state specimens,
 motion frame, six original screen-doc frames, readable screen docs, component
-definitions and tokens are included. B, Baseline and the navigation index remain
-on the live canvas and are excluded from this lock.
+definitions and tokens are included. B, Baseline, the navigation index, Report
+cases and Verify/Refuse remain on the live canvas and are excluded from this lock.
 
 `frames/*.html` are unchanged expanded Doop exports, with component markup and
 tokens resolved by Doop. Fonts require access to doop.design. Preview navigation
 still targets the live canvas; use the prototype above for the complete flow.
 `source-frames.json` records each source ID, dimensions and update time.
 `SHA256SUMS` detects local export changes.
+Use the 390 light frames as the mobile spacing reference for both themes; the
+390 dark exports (except Runtimes) omit a spacing CSS block present in light.
 
 ## Required behavior
 
 - Machine reports use Sandbox on / Sandbox off / Sandbox unknown.
-- Agents and runs use In sandbox / Outside sandbox / Unknown. Mixed runtime orders
+- Agents use In sandbox / Outside sandbox / Sandbox unknown; runs use
+  In sandbox / Outside sandbox / Unknown. Mixed runtime orders
   retain the state of every machine. Only an explicit maintenance report earns
   Host maintenance, outside sandbox; never infer maintenance from an agent's name.
+- Match both daemon and runtime ID when several runtimes share a host. An off
+  report without an explicit maintenance purpose always warns.
 - Missing, stale or disconnected reports remain unknown. A warning survives on
   an unassigned machine and on the collapsed row of an outside-sandbox run.
 - Refresh the agent, machine and runtime list when a report changes without a
