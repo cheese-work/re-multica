@@ -178,7 +178,7 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
               return shown.length > 0 && <RowGroup key={group.title} {...group} rows={shown} live={live} incomplete={incomplete} />;
             })}
             {isMobile && unused > 0 && (
-              <Button variant="link" size="sm" className="relative ml-7 bg-background px-0 text-muted-foreground underline" aria-expanded={showUnused} onClick={() => setShowUnused(!showUnused)}>
+              <Button variant="link" size="sm" className={cn("relative ml-7 bg-background px-0 text-muted-foreground underline", TOUCH)} aria-expanded={showUnused} onClick={() => setShowUnused(!showUnused)}>
                 {t(($) => (incomplete ? $.run_timeline.unrecorded : $.run_timeline.unused), { count: unused })}
               </Button>
             )}
@@ -234,7 +234,7 @@ function TimelinePage({ agent, issue, panel, children }: { agent: Agent; issue?:
       leaf={<AppLink href={paths.agentDetail(agent.id)} className="truncate hover:underline">{agent.name}</AppLink>}
       actions={
         issue && (
-          <Button size="sm" variant="outline" render={<AppLink href={paths.issueDetail(issueRouteRef(issue))} />} nativeButton={false}>
+          <Button size="sm" variant="outline" className={TOUCH} render={<AppLink href={paths.issueDetail(issueRouteRef(issue))} />} nativeButton={false}>
             {t(($) => $.run_timeline.open_issue, { issue: issue.identifier })}
           </Button>
         )
@@ -245,6 +245,9 @@ function TimelinePage({ agent, issue, panel, children }: { agent: Agent; issue?:
     </ObjectPage>
   );
 }
+
+/** A small button keeps a full touch target on a phone. */
+const TOUCH = "max-md:min-h-11 max-md:min-w-11";
 
 /** A live run leaves room on a wide page for what is still to come. */
 const trackClass = (live: boolean) => cn("relative col-start-3 h-full", live && "@2xl:w-3/4");
@@ -278,16 +281,18 @@ function Axis({ segments, live, compact, clock, machineOf, nameOf }: {
             const current = live && index === segments.length - 1;
             const machine = machineOf(run);
             const name = nameOf(run.runtime_id);
+            const stillHere = compact && current;
             const label = compact
               ? current ? t(($) => $.run_timeline.current, { name }) : name
               : wasHandedOver(run, segments[index + 1]?.run) ? t(($) => $.run_timeline.drained, { name }) : name;
             return (
-              <li key={run.id} style={{ width: percent(width) }} className="min-w-0 px-0.5 first:pl-0 last:pr-0">
+              <li key={run.id} style={{ width: percent(width) }} className={cn("px-0.5 first:pl-0 last:pr-0", stillHere ? "min-w-12" : "min-w-0")}>
                 <span title={label} className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-caption", current ? "bg-brand/15" : "bg-muted",
                   // On a phone the last name also takes the space above the counts.
                   compact && index === segments.length - 1 && "-mr-11")}>
                   {machine && !compact && <ProviderLogo provider={machine.provider} className="size-4 shrink-0" />}
-                  <span className="truncate">{label}</span>
+                  <span className="truncate">{stillHere ? name : label}</span>
+                  {stillHere && <span className="shrink-0 font-medium text-brand">{t(($) => $.run_timeline.now)}</span>}
                 </span>
               </li>
             );
@@ -366,7 +371,7 @@ function LoadFailed({ onRetry }: { onRetry: () => void }) {
       tone="destructive"
       icon={AlertCircle}
       title={t(($) => $.run_timeline.load_failed)}
-      actions={<Button size="sm" variant="outline" onClick={onRetry}>{t(($) => $.detail.try_again)}</Button>}
+      actions={<Button size="sm" variant="outline" className={TOUCH} onClick={onRetry}>{t(($) => $.detail.try_again)}</Button>}
     />
   );
 }
