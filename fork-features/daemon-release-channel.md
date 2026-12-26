@@ -1,8 +1,8 @@
 ### daemon-release-channel · Stage only signed, approved daemon releases without installing them
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #216
 - **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
 - **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. `go test ./internal/daemon/releasechannel` covers the policy checks, staging and quarantine.
 - **Scope:** `server/internal/daemon/releasechannel` only. It has no caller yet: RC-190 slice 3b, the update helper command, is its consumer, so it is not unused code.
