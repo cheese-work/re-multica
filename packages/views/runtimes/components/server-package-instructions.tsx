@@ -6,6 +6,7 @@ import { api, parseWithFallback } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { ServerPackageResponseSchema, serverPackageCommand } from "@multica/core/runtimes";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@multica/ui/components/ui/collapsible";
 import { Button } from "@multica/ui/components/ui/button";
 import { copyText } from "@multica/ui/lib/clipboard";
 import { CODE_LIGATURE_CLASS } from "@multica/ui/lib/code-style";
@@ -22,10 +23,10 @@ export function ServerPackageInstructions() {
     gcTime: 0,
     retry: false,
     queryFn: async () => parseWithFallback(
-      await api.request("/runtime-package"),
+      await api.request("/api/runtime-package"),
       ServerPackageResponseSchema,
       { server_package: null },
-      { endpoint: "/runtime-package" },
+      { endpoint: "/api/runtime-package" },
     ),
   });
   const command = serverPackageCommand(query.data?.server_package, wsId);
@@ -50,17 +51,22 @@ export function ServerPackageInstructions() {
         <>
           <p className="text-caption font-medium">{t(($) => $.server.run)}</p>
           <pre className={cn("whitespace-pre-wrap break-all rounded-lg bg-muted p-3 text-caption font-mono", CODE_LIGATURE_CLASS)}><code>{command}</code></pre>
-          <Button variant="outline" onClick={() => void copy()}>{copied ? t(($) => $.server.copied) : t(($) => $.server.copy)}</Button>
+          <Button onClick={() => void copy()}>{copied ? t(($) => $.server.copied) : t(($) => $.server.copy)}</Button>
           {copyFailed && <p role="alert">{t(($) => $.server.copy_failed)}</p>}
-          <p role="status" aria-live="polite">{t(($) => $.connect.live_listening)}</p>
+          <p role="status" aria-live="polite" className="flex items-center gap-2"><span aria-hidden className="h-2 w-2 rounded-full bg-success" />{t(($) => $.connect.live_listening)}</p>
           <p className="text-caption text-muted-foreground">{t(($) => $.server.footer)}</p>
         </>
       ) : (
         <div role="status" className="space-y-3">
           <p>{query.isError ? t(($) => $.server.offline) : t(($) => $.server.unavailable)}</p>
+          <p>{t(($) => $.server.use_computer)}</p>
           {userId && <Button variant="outline" onClick={() => void query.refetch()}>{t(($) => $.server.retry)}</Button>}
         </div>
       )}
+      <Collapsible>
+        <CollapsibleTrigger className="text-caption underline focus-visible:outline-2 focus-visible:outline-ring">{t(($) => $.server.stopped)}</CollapsibleTrigger>
+        <CollapsibleContent><p className="py-3 text-caption text-muted-foreground">{t(($) => $.server.recovery)}</p></CollapsibleContent>
+      </Collapsible>
     </div>
   );
 }

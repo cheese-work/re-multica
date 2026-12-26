@@ -75,6 +75,7 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
   const qc = useQueryClient();
   const navigation = useNavigation();
   const shouldReduceMotion = useReducedMotion();
+  const newRuntimeNameRef = useRef<string | null>(null);
   const newRuntimeIdRef = useRef<string | null>(null);
   const initialDaemonIds = useRef<Set<string> | null>(null);
   const pendingInitialRefresh = useRef(false);
@@ -126,6 +127,7 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
       runtime.metadata.runtime_profile_registration_error !== true,
     );
     if (!runtime) return;
+    newRuntimeNameRef.current = runtime.name;
     newRuntimeIdRef.current = runtime.id;
     setStep("success");
   }, [step, currentUserId, isSuccess, isFetchedAfterMount, isFetching, runtimes, wsId]);
@@ -166,7 +168,7 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
                 <InstructionsStep onClose={onClose} machineKind={machineKind} onMachineKindChange={setMachineKind} />
               ) : (
                 <SuccessStep
-                  server={machineKind === "server"}
+                  machineName={newRuntimeNameRef.current}
                   shouldReduceMotion={shouldReduceMotion}
                   onGoToAgents={handleGoToAgents}
                   onGoToRuntime={
@@ -454,14 +456,14 @@ function LiveListening() {
 // Step 2: Success
 
 function SuccessStep({
-  server,
+  machineName,
   shouldReduceMotion,
   onGoToAgents,
   onGoToRuntime,
 }: {
-  server: boolean;
   shouldReduceMotion: boolean;
   onGoToAgents: () => void;
+  machineName: string | null;
   onGoToRuntime?: () => void;
 }) {
   const { t } = useT("runtimes");
@@ -472,11 +474,12 @@ function SuccessStep({
           {t(($) => $.connect.success_title)}
         </DialogTitle>
         <DialogDescription className="text-caption text-balance">
-          {server ? t(($) => $.server.connected) : t(($) => $.connect.success_description)}
+          {t(($) => $.server.connected)}
         </DialogDescription>
       </DialogHeader>
 
       <div className="flex flex-col items-center gap-3 px-6 py-8">
+        {machineName && <p className="text-caption">{machineName}</p>}
         <motion.div
           initial={shouldReduceMotion ? false : { scale: 0.7, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
