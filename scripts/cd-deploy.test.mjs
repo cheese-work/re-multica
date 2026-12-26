@@ -245,7 +245,7 @@ function history() {
   mkdirSync(join(dir, "server/migrations"), { recursive: true });
   const commit = (file, msg) => (writeFileSync(join(dir, file), msg), git(dir, "add", "."), git(dir, "commit", "-qm", msg), git(dir, "rev-parse", "HEAD"));
   const base = commit("0.txt", "base");
-  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); -- long enough for rename detection");
+  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);");
   const plain = commit("b.txt", "plain");
   const migrating = commit("server/migrations/990100_x.up.sql", "migration");
   git(dir, "checkout", "-q", "-b", "side", base);
@@ -255,7 +255,12 @@ function history() {
   git(dir, "commit", "-qm", "renumber");
   const renamed = git(dir, "rev-parse", "HEAD");
   git(dir, "checkout", "-q", "main");
-  return { dir, base, live, plain, migrating, side, renamed };
+  git(dir, "checkout", "-q", "-b", "additive", plain);
+  const additive = commit("server/migrations/990300_add.up.sql", "ALTER TABLE y ADD COLUMN label text; CREATE INDEX y_label ON y(label);");
+  const destructive = commit("server/migrations/990400_drop.up.sql", "ALTER TABLE y DROP COLUMN id;");
+  git(dir, "checkout", "-q", "-b", "fk-drop", plain);
+  const fkDrop = commit("server/migrations/990500_fk.up.sql", "ALTER TABLE y DROP CONSTRAINT y_fk;");
+  return { dir, base, live, plain, migrating, side, renamed, additive, destructive, fkDrop };
 }
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
@@ -267,7 +272,7 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
     "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
-  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed };
+  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed, [dg("7")]: h.additive, [dg("8")]: h.destructive };
   const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], images: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
   const lastJob = { run: "100", attempt: "1", runner: "e5-1" };
   if (marker) {
@@ -309,11 +314,12 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
     if (url.endsWith("/readyz")) return unready.includes(d) ? { ok: false, status: 503 } : { ok: true, json: async () => ({ status: "ok" }) };
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
-  const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: () => {} };
+  const logs = [];
+  const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: s => logs.push(s) };
   const served = [];
   const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, { ...deps, served: (sha) => served.push(sha) });
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
-  return { h, host, go, read, state, served };
+  return { h, host, go, read, state, served, logs };
 }
 
 // Every host command that is not a read.
@@ -734,4 +740,87 @@ test("a live but unready E5 (database or migrations) is not a healthy deployment
   const flaky = e5({ unready: [dg("a")], marker: null });
   await assert.rejects(flaky.go({ sha: flaky.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), /cannot adopt/);
   assert.equal(await late.go({ sha: late.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
+});
+
+
+test("configured merger bot deploys slots but cannot dispatch or rerun", () => {
+  const bot = "re-cheese-dev[bot]";
+  for (const GITHUB_EVENT_NAME of ["schedule", "workflow_run"]) {
+    assert.equal(authorize(sched({ GITHUB_EVENT_NAME, DEPLOY_MERGERS: ` other, ${bot} ` }), bot).deploy, "true");
+    assert.equal(authorize(sched({ GITHUB_EVENT_NAME }), bot).deploy, "false");
+    assert.throws(() => authorize(sched({ GITHUB_EVENT_NAME, DEPLOY_MERGERS: bot, GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: bot }), bot), /may not rerun/);
+  }
+  assert.throws(() => authorize(manual({ DEPLOY_MERGERS: bot, GITHUB_ACTOR: bot, GITHUB_TRIGGERING_ACTOR: bot })), /may not start or rerun/);
+  assert.throws(() => authorize(manual({ DEPLOY_MERGERS: bot, GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: bot })), /may not start or rerun/);
+});
+
+
+test("additive slot migration rolls back failed readback by digest and suspends", async () => {
+  const e = e5({ broken: [dg("7")] });
+  await assert.rejects(e.go({ sha: e.h.additive, backend: ref("backend", "7"), web: ref("web", "7"), slot: true }), /rolled back to/);
+  assert.deepEqual(e.host.running, { be: ref("backend", "a"), fe: ref("web", "a") });
+  assert.equal(e.read().state, "suspended");
+  assert.equal(e.read().rolledBackFrom, e.h.additive);
+  assert.ok(e.host.calls.includes("/opt/e5/backup"));
+});
+
+test("destructive and unknown SQL stop automatic slots before any build or mutation", async () => {
+  for (const kind of ["destructive", "migrating", "renamed"]) {
+    const e = e5();
+    assert.equal(await e.go({ sha: e.h[kind], slot: true, automatic: true, plan: true, dryRun: true }), "approval");
+    assert.match(e.logs.join("\n"), /::notice::.*allowed actor runs: gh run rerun/);
+    assert.equal(e.read().state, "clear");
+    assert.equal(e.host.calls.some(c => /pull|backup|compose/.test(c)), false);
+  }
+  const safe = e5();
+  assert.equal(await safe.go({ sha: safe.h.additive, slot: true, automatic: true, plan: true, dryRun: true }), "planned");
+  const rerun = e5();
+  assert.equal(await rerun.go({ sha: rerun.h.destructive, slot: true, automatic: false, plan: true, dryRun: true }), "planned");
+});
+
+
+test("SQL compatibility allows only known additive statements, without lexical bypasses", () => {
+  const safe = [
+    "CREATE TABLE example (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), label text);",
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS example_label ON example(label);",
+    "ALTER TABLE example ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT false;",
+    "ALTER TABLE example ADD COLUMN label text DEFAULT 'a; DROP TABLE y; --';",
+    "DROP INDEX IF EXISTS example_label;",
+    "-- comment\n /* comment */ ALTER TABLE example ADD COLUMN label text;",
+    "ALTER TABLE example ADD COLUMN created_at timestamptz DEFAULT now();",
+  ];
+  for (const sql of safe) assert.equal(mod.additiveSQL(sql), true, sql);
+  const unsafe = [
+    "DROP TABLE example;", "ALTER TABLE example RENAME TO other;",
+    "ALTER TABLE example ALTER COLUMN label TYPE int;", "ALTER TABLE example ALTER COLUMN label SET NOT NULL;",
+    "UPDATE example SET label = 'x';", "DO $$ BEGIN END $$;", "GRANT ALL ON example TO public;",
+    "ALTER TABLE example ADD COLUMN label text NOT NULL;", "ALTER TABLE example ADD COLUMN label text NOT NULL DEFAULT NULL;",
+    "ALTER TABLE example ADD COLUMN id uuid PRIMARY KEY;", "ALTER TABLE example ADD COLUMN id int UNIQUE DEFAULT 1;",
+    "CREATE TABLE example AS SELECT dangerous();", "CREATE INDEX idx ON example (dangerous(id));",
+    "ALTER TABLE example ADD COLUMN x text DEFAULT dangerous();",
+    "ALTER TABLE example DROP CONSTRAINT example_check;",
+    "/* outer /* inner */ DROP TABLE y; */", "ALTER TABLE example ADD COLUMN x text; DELETE FROM example;",
+    "ALTER TABLE example ADD COLUMN x text DEFAULT E'escape\\\\'; DROP TABLE y;",
+  ];
+  for (const sql of unsafe) assert.equal(mod.additiveSQL(sql), false, sql);
+  assert.equal(mod.additiveSQL("ALTER TABLE example DROP CONSTRAINT example_fk;", new Set(["example.example_fk"])), true);
+  assert.equal(mod.additiveSQL("ALTER TABLE other DROP CONSTRAINT example_fk;", new Set(["example.example_fk"])), false);
+});
+
+test("workflow wires the merger variable and unsafe plan cannot reach the build", () => {
+  assert.match(workflow(), /DEPLOY_MERGERS: \$\{\{ vars.CD_DEPLOY_MERGERS \}\}/);
+  assert.match(job("build"), /needs\.plan\.outputs\.state == 'planned'/);
+  assert.match(readFileSync(repoFile("scripts/cd-deploy.mjs"), "utf8"), /plan: async.*\.\.\.slotOptions/);
+});
+
+test("manual dispatch still blocks rollback for additive migrations", async () => {
+  const e = e5({ broken: [dg("7")] });
+  await assert.rejects(e.go({ sha: e.h.additive, backend: ref("backend", "7"), web: ref("web", "7") }), /rollback blocked/);
+  assert.equal(e.read().state, "suspended");
+  assert.equal(e.read().rolledBackFrom, undefined);
+});
+
+test("a slot admits a dropped foreign key only when old SQL proves its declaration", async () => {
+  const e = e5();
+  assert.equal(await e.go({ sha: e.h.fkDrop, slot: true, automatic: true, plan: true, dryRun: true }), "planned");
 });
