@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
@@ -16,27 +17,33 @@ var issueRepoPattern = regexp.MustCompile("(?i)https?://[^\\s<>\"`]+|[a-z0-9_.-]
 
 func warnIssueRepos(ctx context.Context, client *cli.APIClient, cmd *cobra.Command, description string) {
 	repos := make(map[string]bool)
+	explicit := make(map[string]bool)
+	owners := make(map[string]bool)
 	for _, match := range issueRepoPattern.FindAllString(description, -1) {
 		repo := normalizeGHRepoSpec(strings.TrimRight(match, ".,;:!?)\"\x60"))
 		if repo != "" {
 			repos[repo] = false
+			explicit[repo] = explicit[repo] || strings.Contains(match, "://")
 		}
 	}
 	if len(repos) == 0 {
 		return
 	}
-	if err := findIssueRepoProjects(ctx, client, repos); err != nil {
+	// Advisory reads have a separate bounded budget; creation keeps its context.
+	lookupCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if err := findIssueRepoProjects(lookupCtx, client, repos, owners); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not check repository project links: %v\n", err)
 		return
 	}
 	for repo, attached := range repos {
-		if !attached {
+		if !attached && (explicit[repo] || owners[issueRepoOwner(repo)]) {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: repository %s is attached to no visible project. Create one with: multica project create --title <name> --repo %s\n", repo, repo)
 		}
 	}
 }
 
-func findIssueRepoProjects(ctx context.Context, client *cli.APIClient, repos map[string]bool) error {
+func findIssueRepoProjects(ctx context.Context, client *cli.APIClient, repos, owners map[string]bool) error {
 	for offset := 0; ; {
 		params := url.Values{"workspace_id": {client.WorkspaceID}, "include_archived": {"true"}, "limit": {"200"}, "offset": {fmt.Sprint(offset)}}
 		var page struct {
@@ -63,6 +70,9 @@ func findIssueRepoProjects(ctx context.Context, client *cli.APIClient, repos map
 			for _, resource := range result.Resources {
 				if resource.Type == "github_repo" {
 					repo := normalizeGHRepoSpec(resource.Ref.URL)
+					if repo != "" {
+						owners[issueRepoOwner(repo)] = true
+					}
 					if _, wanted := repos[repo]; wanted {
 						repos[repo] = true
 					}
@@ -77,4 +87,8 @@ func findIssueRepoProjects(ctx context.Context, client *cli.APIClient, repos map
 		}
 		offset += len(page.Projects)
 	}
+}
+
+func issueRepoOwner(repo string) string {
+	return strings.Split(strings.TrimPrefix(repo, "https://github.com/"), "/")[0]
 }
