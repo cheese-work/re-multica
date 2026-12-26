@@ -133,16 +133,20 @@ type AgentMcpServer struct {
 }
 
 type AgentReviewPass struct {
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	PullRequestID   pgtype.UUID        `json:"pull_request_id"`
-	IssueID         pgtype.UUID        `json:"issue_id"`
-	TaskID          pgtype.UUID        `json:"task_id"`
-	ReviewerAgentID pgtype.UUID        `json:"reviewer_agent_id"`
-	ReviewerLab     string             `json:"reviewer_lab"`
-	HeadSha         string             `json:"head_sha"`
-	BaseSha         string             `json:"base_sha"`
-	Labels          []string           `json:"labels"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	PullRequestID      pgtype.UUID        `json:"pull_request_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	ReviewerAgentID    pgtype.UUID        `json:"reviewer_agent_id"`
+	ReviewerLab        string             `json:"reviewer_lab"`
+	HeadSha            string             `json:"head_sha"`
+	BaseSha            string             `json:"base_sha"`
+	Labels             []string           `json:"labels"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	RetryAt            pgtype.Timestamptz `json:"retry_at"`
+	CleanSessionReason string             `json:"clean_session_reason"`
+	LastStatusKey      string             `json:"last_status_key"`
+	RetryAttempts      int32              `json:"retry_attempts"`
 }
 
 type AgentRuntime struct {
