@@ -345,3 +345,12 @@ runs the read, board and thread checks on those fixtures, and
 so its performance and access-control evidence is partial.
 
 - RC-693: Plugin issue and Docs discovery with page totals; private resources require admin-chosen named grants in the installation request (independent of the manifest) (`projects:read:<uuid>`, `docs:read:<uuid>`), plus `issues:read` / `docs:read`. Issue callbacks cannot read Docs. Adapted issue listing from multica-ai/multica#8851; task creation excluded.
+
+### Task command guard (RC-749)
+
+Claude Code and Codex task runs use `multica ci-wait-hook` to refuse CI polling
+and broad test commands as one tool call. Codex receives an inline hook in its
+isolated task home, with trust for that exact declaration only; inherited hook
+indices and trust remain unchanged. No system configuration or hook-trust bypass
+is used. Named tests still run locally; `MULTICA_ALLOW_WHOLE_SUITE=1` on the same
+command retains the existing exception for repositories whose CI runs no tests.

@@ -339,3 +339,15 @@ func TestScopeFromCheckoutRecordsRepoPathAndBlob(t *testing.T) {
 		t.Fatalf("scope = %+v, %v; want %+v", got, err, want)
 	}
 }
+
+func TestQuestionStepReceiptContinuesWork(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.Flags().String("output", "table", "")
+	result := map[string]any{"question": map[string]any{"holds_step": "preview"}}
+	if err := finishIssueQuestionAsk(cmd, "TEST-1", result, false); err != nil {
+		t.Fatal(err)
+	}
+	if result["next_action"] != "continue_other_work" {
+		t.Fatalf("receipt stopped independent work: %v", result)
+	}
+}

@@ -380,7 +380,7 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 			*opts.HooksFallback = codexHookFallbackNotice(err)
 		}
 	}
-	return nil
+	return ensureCodexTaskGuard(codexHome)
 }
 
 // resolveSharedCodexHome returns the path to the user's shared Codex home.

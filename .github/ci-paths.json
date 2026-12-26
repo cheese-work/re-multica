@@ -135,6 +135,8 @@
     ".github/ci-paths.json"
   ],
   "scripts": [
+    "scripts/human-preflight*",
+    "scripts/preflight-trial*",
     ".goreleaser.yml",
     ".github/workflows/release.yml",
     ".github/workflows/promote-release.yml",

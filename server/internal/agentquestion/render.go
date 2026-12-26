@@ -10,6 +10,9 @@ import (
 // sees.
 func RenderQuestion(p Payload) string {
 	var b strings.Builder
+	if p.HoldsStep != "" {
+		b.WriteString("Only this step waits: " + escapeInline(p.HoldsStep) + "\n\n")
+	}
 	if t := strings.TrimSpace(p.Text); t != "" {
 		b.WriteString(t)
 		b.WriteString("\n\n")

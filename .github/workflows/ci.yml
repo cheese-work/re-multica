@@ -1659,6 +1659,9 @@ jobs:
       - name: Test check script
         run: bash scripts/check.test.sh
 
+      - name: Test silent preflight
+        run: node --test scripts/human-preflight.test.mjs
+
       - name: Test delivery metrics
         run: python3 -m unittest discover -s scripts/metrics
 

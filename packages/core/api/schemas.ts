@@ -1397,6 +1397,7 @@ const AgentQuestionItemSchema = z.object({
 });
 
 const AgentQuestionSchema = z.object({
+  holds_step: z.string().optional().catch(undefined),
   text: z.string().optional().catch(undefined),
   questions: z.array(AgentQuestionItemSchema).min(1),
 }).nullable().optional().catch(undefined);
