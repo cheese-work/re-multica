@@ -66,14 +66,47 @@ func TestBurnGovernorLevelRules(t *testing.T) {
 	if got := NextBurnState(hot, []map[string]any{quotaRowAt(3, 5, 0.5, later)}, 9, later); got.Steps != 0 || got.UrgentOnly {
 		t.Fatalf("reset window still held the level: %+v", got)
 	}
-	// One spent account does not stop a pool that has room.
-	pool := []map[string]any{quotaRowAt(1, 100, 0.5, burnNow), quotaRowAt(2, 10, 0.5, burnNow), quotaRowAt(3, 10, 0.5, burnNow)}
-	if got := NextBurnState(BurnState{}, pool, 9, burnNow); got.Steps != 0 || *got.Pace != 0.8 || got.Accounts["1/5h"] != 2 {
-		t.Fatalf("pool pace: %+v", got)
-	}
 	// Steps never exceed what the largest agent limit can give up.
-	if got := NextBurnState(BurnState{Steps: 3}, pool[:1], 3, burnNow); got.Steps != 3 {
+	if got := NextBurnState(BurnState{Steps: 3}, []map[string]any{quotaRowAt(1, 100, 0.5, burnNow)}, 3, burnNow); got.Steps != 3 {
 		t.Fatalf("steps = %d, want 3", got.Steps)
+	}
+}
+
+// Idle accounts must not average away one that is burning too fast.
+func TestBurnGovernorOneAccountIsNotDiluted(t *testing.T) {
+	rows := []map[string]any{quotaRowAt(1, 100, 0.5, burnNow), quotaRowAt(2, 5, 0.5, burnNow), quotaRowAt(3, 5, 0.5, burnNow)}
+	got := NextBurnState(BurnState{Steps: 2, UrgentOnly: true}, rows, 9, burnNow)
+	if got.Steps != 3 || !got.UrgentOnly || got.Pace == nil || *got.Pace != 2 {
+		t.Fatalf("diluted: %+v", got)
+	}
+}
+
+// Losing any account that was read, hot or not, never raises the level.
+func TestBurnGovernorIncompleteSnapshotNeverRaises(t *testing.T) {
+	complete := []map[string]any{quotaRowAt(1, 30, 0.5, burnNow), quotaRowAt(2, 30, 0.5, burnNow)}
+	first := NextBurnState(BurnState{Steps: 3}, complete, 9, burnNow)
+	if first.Steps != 2 {
+		t.Fatalf("complete snapshot: %+v", first)
+	}
+	unread := func(resets any) map[string]any {
+		return map[string]any{"account_id": int64(2), "platform": "anthropic", "window": "5h", "used_percent": nil, "resets_at": resets}
+	}
+	for name, rows := range map[string][]map[string]any{
+		"account gone":            complete[:1],
+		"reading failed":          {complete[0], unread(nil)},
+		"stale in an open window": {complete[0], unread(complete[1]["resets_at"])},
+		"0% in an open 5h window": {complete[0], quotaRowAt(2, 0, 0.5, burnNow)},
+	} {
+		if got := NextBurnState(first, rows, 9, burnNow); got.Steps != 2 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// Unread in an open window blocks even without an earlier reading of it.
+	if got := NextBurnState(BurnState{Steps: 3}, []map[string]any{complete[0], unread(complete[1]["resets_at"])}, 9, burnNow); got.Steps != 3 {
+		t.Errorf("never read: %+v", got)
+	}
+	if got := NextBurnState(first, complete, 9, burnNow); got.Steps != 1 {
+		t.Errorf("complete again: %+v", got)
 	}
 }
 

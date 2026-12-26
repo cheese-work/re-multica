@@ -34,61 +34,51 @@ var burnWindows = map[string]time.Duration{"5h": 5 * time.Hour, "7d": 7 * 24 * t
 type BurnState struct {
 	Steps      int      `json:"-"`
 	UrgentOnly bool     `json:"-"`
-	Pace       *float64 `json:"-"` // highest pool pace; nil: no reading
+	Pace       *float64 `json:"-"` // highest account pace; nil: no reading
 	// Accounts is the pace of every account window that was read.
 	Accounts map[string]float64 `json:"accounts,omitempty"`
-	// Hot holds the reset time of each account window last read at burnSpeedUp
-	// or above. While one of them cannot be read, the level does not rise.
-	Hot map[string]time.Time `json:"hot,omitempty"`
+	// Seen holds the reset time of every account window that was read. Until
+	// then, a tick that cannot read it does not raise the level.
+	Seen map[string]time.Time `json:"seen,omitempty"`
 }
 
 // NextBurnState applies one tick of quota readings (the rows of the Sub2API
-// get_account_quota query) to prev. A pool is one platform and window; its pace
-// is the used share of its readable accounts over their elapsed share, so one
-// spent account does not stop a pool that still has room.
+// get_account_quota query) to prev. The fastest burning account window decides.
+// An incomplete snapshot can slow runs down but never speeds them up.
 func NextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time.Time) BurnState {
-	next := BurnState{Steps: prev.Steps, UrgentOnly: prev.UrgentOnly, Accounts: map[string]float64{}, Hot: maps.Clone(prev.Hot)}
-	if next.Hot == nil {
-		next.Hot = map[string]time.Time{}
+	next := BurnState{Steps: prev.Steps, UrgentOnly: prev.UrgentOnly, Accounts: map[string]float64{}, Seen: maps.Clone(prev.Seen)}
+	if next.Seen == nil {
+		next.Seen = map[string]time.Time{}
 	}
-	used, elapsed := map[string]float64{}, map[string]float64{}
+	incomplete := false
 	for _, row := range rows {
 		window, _ := row["window"].(string)
-		percent, ok := row["used_percent"].(float64)
-		// Sub2API can report 0% for an active 5h window it has no reading of.
-		if !ok || (window == "5h" && percent == 0) {
-			continue
-		}
 		at, _ := row["resets_at"].(string)
 		resets, err := time.Parse(time.RFC3339, at)
 		length := burnWindows[window]
 		if err != nil || length == 0 || !resets.After(now) {
+			continue // no open window
+		}
+		percent, ok := row["used_percent"].(float64)
+		// Sub2API can report 0% for an active 5h window it has no reading of.
+		if !ok || (window == "5h" && percent == 0) {
+			incomplete = true
 			continue
 		}
 		passed := max(1-float64(resets.Sub(now))/float64(length), burnMinElapsed) * 100
 		id, _ := row["account_id"].(int64)
 		account := strconv.FormatInt(id, 10) + "/" + window
-		next.Accounts[account] = percent / passed
-		platform, _ := row["platform"].(string)
-		used[platform+"/"+window] += percent
-		elapsed[platform+"/"+window] += passed
-		if percent/passed >= burnSpeedUp {
-			next.Hot[account] = resets
-		} else {
-			delete(next.Hot, account)
-		}
-	}
-	missingHot := false
-	for account, resets := range next.Hot {
-		if !resets.After(now) {
-			delete(next.Hot, account)
-		} else if _, read := next.Accounts[account]; !read {
-			missingHot = true
-		}
-	}
-	for pool := range used {
-		if pace := used[pool] / elapsed[pool]; next.Pace == nil || pace > *next.Pace {
+		pace := percent / passed
+		next.Accounts[account], next.Seen[account] = pace, resets
+		if next.Pace == nil || pace > *next.Pace {
 			next.Pace = &pace
+		}
+	}
+	for account, resets := range next.Seen {
+		if !resets.After(now) {
+			delete(next.Seen, account)
+		} else if _, read := next.Accounts[account]; !read {
+			incomplete = true
 		}
 	}
 	switch pace := next.Pace; {
@@ -97,8 +87,8 @@ func NextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time
 		next.Steps, next.UrgentOnly = next.Steps+1, true
 	case *pace > burnSlowDown:
 		next.Steps++
-		next.UrgentOnly = next.UrgentOnly && missingHot
-	case !missingHot:
+		next.UrgentOnly = next.UrgentOnly && incomplete
+	case !incomplete:
 		next.UrgentOnly = false
 		if *pace < burnSpeedUp {
 			next.Steps--
