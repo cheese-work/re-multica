@@ -1539,6 +1539,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						} else {
 							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
 						}
+						appsCfg.Connectors = connectedapps.ConnectorsFromEnv(os.Getenv)
 						appsSvc, aerr := connectedapps.New(appsCfg)
 						if aerr != nil {
 							slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
