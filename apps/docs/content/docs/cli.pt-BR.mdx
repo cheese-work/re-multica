@@ -537,6 +537,26 @@ multica api GET '/api/issues?limit=5'
 
 O caminho deve começar com `/api/`; redirecionamentos não são seguidos, um status fora de 2xx encerra com código diferente de zero, e todo método diferente de `GET` pede confirmação, a menos que você passe `--yes` (obrigatório quando o corpo vem da entrada padrão). Envie o corpo com `--field key=value` (strings) ou `--input <file|->` (JSON). Dentro de uma execução de agente, somente `GET` é permitido.
 
+## Ações de runtimes, agentes e automações [#more-actions]
+
+Esses comandos imprimem JSON. Os que removem algo, assim como `agent cancel-tasks`, pedem confirmação; `--yes` pula. Alguns são reservados a pessoas, e o servidor os recusa para agentes.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+```
+
 ## IDs e formatos de saída
 
 Tarefas usam chaves como `MUL-123` ou UUIDs completos; prefixos curtos de UUID não são aceitos.

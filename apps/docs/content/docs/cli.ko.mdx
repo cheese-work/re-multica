@@ -537,6 +537,26 @@ multica api GET '/api/issues?limit=5'
 
 경로는 `/api/`로 시작해야 합니다. 리디렉션은 따라가지 않고, 2xx가 아닌 상태는 0이 아닌 값으로 종료하며, `GET` 이외의 메서드는 `--yes`를 주지 않으면 먼저 확인합니다(본문을 표준 입력에서 읽을 때는 필수입니다). 본문은 `--field key=value`(문자열) 또는 `--input <file|->`(JSON)로 보냅니다. 에이전트 실행 안에서는 `GET`만 허용됩니다.
 
+## 런타임, 에이전트, 자동화 작업 [#more-actions]
+
+모두 JSON을 출력합니다. 제거하는 명령과 `agent cancel-tasks`는 먼저 확인하며 `--yes`로 건너뜁니다. 일부는 사람 전용이며 서버가 에이전트의 요청을 거부합니다.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+```
+
 ## ID와 출력 형식
 
 태스크에는 `MUL-123` 같은 key 또는 전체 UUID를 사용하며 UUID 짧은 접두사는 허용하지 않습니다.
