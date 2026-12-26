@@ -523,7 +523,19 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | 查看或更新当前用户资料 |
 | `auth`、`login`、`setup` | 登录、查看认证状态和初始化连接 |
 | `config` | 查看或修改当前 CLI profile 的本地配置 |
+| `api` | 调用你已有权限访问的任意 API 接口 |
 | `update`、`version` | 更新 CLI 或查看版本 |
+
+## 直接调用 API [#api]
+
+`multica api <method> <path>` 使用当前的 profile、工作区和登录身份发送一个请求，并输出响应。当没有对应的命名命令时使用它。服务器照常执行访问权限检查。
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+路径必须以 `/api/` 开头；不跟随重定向，非 2xx 状态以非零值退出，`DELETE` 会先询问确认，除非传入 `--yes`。请求体用 `--field key=value`（字符串）或 `--input <file|->`（JSON）提供。在智能体运行中只允许 `GET`。
 
 ## ID 和输出格式
 

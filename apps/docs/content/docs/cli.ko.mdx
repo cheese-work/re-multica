@@ -523,7 +523,19 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | 현재 사용자 profile 확인 또는 업데이트 |
 | `auth`, `login`, `setup` | 로그인, 인증 상태 확인, 연결 초기화 |
 | `config` | 현재 CLI profile의 로컬 설정 확인 또는 변경 |
+| `api` | 이미 권한이 있는 모든 API 엔드포인트 호출 |
 | `update`, `version` | CLI 업데이트 또는 버전 확인 |
+
+## API 직접 호출 [#api]
+
+`multica api <method> <path>`는 현재 프로필, 워크스페이스, 로그인으로 요청 하나를 보내고 응답을 출력합니다. 해당하는 전용 명령이 없는 작업에 사용하세요. 서버의 접근 권한 검사는 평소와 동일하게 적용됩니다.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+경로는 `/api/`로 시작해야 합니다. 리디렉션은 따라가지 않고, 2xx가 아닌 상태는 0이 아닌 값으로 종료하며, `DELETE`는 `--yes`를 주지 않으면 먼저 확인합니다. 본문은 `--field key=value`(문자열) 또는 `--input <file|->`(JSON)로 보냅니다. 에이전트 실행 안에서는 `GET`만 허용됩니다.
 
 ## ID와 출력 형식
 
