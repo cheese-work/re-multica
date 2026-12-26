@@ -121,7 +121,7 @@ func TestGraphQLCommentLineTerminators(t *testing.T) {
 	}
 
 	read := `{repository(owner:"acme",name:"widget"){id}}`
-	write := `mutation{addStar(input:{starrableId:"x"}){clientMutationId}}\nquery Q` + read
+	write := `mutation{addStar(input:{starrableId:"x"}){clientMutationId}}` + "\nquery Q" + read
 	for name, eol := range map[string]string{"CR": "\r", "LF": "\n", "CRLF": "\r\n"} {
 		for _, tc := range []struct{ kind, document, wantRepo, wantMode string }{
 			{"read", read, widget, "bot"},
