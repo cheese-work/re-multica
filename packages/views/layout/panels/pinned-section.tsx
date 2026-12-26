@@ -27,7 +27,7 @@ import { useDeletePin, useReorderPins } from "@multica/core/pins/mutations";
 import { useIssueUnread } from "@multica/core/issues/unread";
 import { useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
 import type { Issue, PinnedItem } from "@multica/core/types";
-import { AppLink } from "../../navigation";
+import { AppLink, useNavigation } from "../../navigation";
 import { IssueActionsContextMenu } from "../../issues/actions";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { ProjectIcon } from "../../projects/components/project-icon";
@@ -81,6 +81,8 @@ export function usePanelPins(
   currentIssueId: string | null,
 ) {
   const p = useWorkspacePaths();
+  // The dashboard pin is one tab of the Analytics page.
+  const onCardsTab = useNavigation().searchParams.get("tab") === "cards";
   const { data: allPins = EMPTY_PINS, isLoading } = useQuery({
     ...pinListOptions(wsId ?? "", userId ?? ""),
     enabled: !!wsId && !!userId,
@@ -110,7 +112,9 @@ export function usePanelPins(
   const isPinActive = (pin: PinnedItem) =>
     pin.item_type === "issue"
       ? pin.item_id === currentIssueId
-      : isPathWithin(pathname, pin.item_type === "dashboard" ? p.usage() : p.projectDetail(pin.item_id));
+      : pin.item_type === "dashboard"
+        ? onCardsTab && pathname === p.usage()
+        : isPathWithin(pathname, p.projectDetail(pin.item_id));
   // A collapsed section shows no rows, so it must not keep the tree unlit.
   const pinnedCollapsed = useSidebarTreeStore((s) => s.pinnedCollapsed);
   const isActivePinnedRoute = !pinnedCollapsed && displayed.some(isPinActive);

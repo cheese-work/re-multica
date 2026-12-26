@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   waiting: [] as IssueWaitingSummaryRow[],
   deletePin: vi.fn(),
   replies: [] as string[],
+  search: "",
 }));
 
 vi.mock("../../projects/components/project-chat-activity", () => ({
@@ -39,6 +40,7 @@ vi.mock("@multica/core/issue-statuses/hooks", () => ({
   useIssueStatuses: () => buildIssueStatusCatalog([]),
 }));
 vi.mock("../../navigation", () => ({
+  useNavigation: () => ({ searchParams: new URLSearchParams(state.search) }),
   AppLink: ({ children, href, ...props }: { children: ReactNode; href: string } & React.ComponentProps<"a">) => (
     <a href={href} {...props}>
       {children}
@@ -109,6 +111,7 @@ beforeEach(() => {
   state.unread = [];
   state.replies = [];
   state.waiting = [];
+  state.search = "";
   state.deletePin.mockReset();
   activePinnedRoute = false;
   useSidebarTreeStore.setState({ pinnedCollapsed: false });
@@ -375,5 +378,15 @@ describe("PinnedSection", () => {
     renderWithI18n(<Harness pathname="/acme/issues" />);
     const link = (await screen.findByText("Dashboard cards")).closest("a")!;
     expect(link.getAttribute("href")).toBe("/acme/usage?tab=cards");
+  });
+
+  it("lights a dashboard pin on the cards tab only", () => {
+    state.pins = [{ ...pin(1), item_type: "dashboard", item_id: "ws-1" }];
+    const { unmount } = renderWithI18n(<Harness pathname="/acme/usage" />);
+    expect(activePinnedRoute).toBe(false);
+    unmount();
+    state.search = "tab=cards";
+    renderWithI18n(<Harness pathname="/acme/usage" />);
+    expect(activePinnedRoute).toBe(true);
   });
 });
