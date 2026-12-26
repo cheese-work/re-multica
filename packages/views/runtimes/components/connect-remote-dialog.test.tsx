@@ -21,8 +21,8 @@ const workspaceState = vi.hoisted(() => ({
   slug: "workspace-test",
 }));
 const authState = vi.hoisted(() => ({ user: { id: "user-test" } as { id: string } | null }));
-const runtimeApi = vi.hoisted(() => ({ listRuntimes: vi.fn<() => Promise<AgentRuntime[]>>() }));
-vi.mock("@multica/core/api", () => ({ api: runtimeApi }));
+const runtimeApi = vi.hoisted(() => ({ listRuntimes: vi.fn<() => Promise<AgentRuntime[]>>(), request: vi.fn() }));
+vi.mock("@multica/core/api", async (importOriginal) => ({ ...await importOriginal<typeof import("@multica/core/api")>(), api: runtimeApi }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: Object.assign(
     (select: (state: typeof authState) => unknown) => select(authState),
@@ -159,6 +159,7 @@ describe("ConnectRemoteDialog", () => {
     workspaceState.slug = "workspace-test";
     authState.user = { id: USER_ID };
     runtimeApi.listRuntimes.mockReset().mockResolvedValue([]);
+    runtimeApi.request.mockReset().mockResolvedValue({ server_package: null });
     navigationState.push.mockReset();
     wsEventState.reconnect = null;
     wsEventState.handler = null;
@@ -492,4 +493,32 @@ describe("ConnectRemoteDialog", () => {
     await refreshRuntimes(view.qc, { runtime_profile_id: "existing-profile" });
     expect(screen.queryByText("Machine connected")).not.toBeInTheDocument();
   });
+
+  it("renders the complete server path and expandable installer recovery", async () => {
+    await renderListeningDialog();
+    await userEvent.click(screen.getByRole("tab", { name: "Linux server" }));
+    expect(await screen.findByText(/Server package unavailable/)).toBeVisible();
+    expect(screen.getByText(/Ubuntu 24.04, x86-64/)).toBeVisible();
+    expect(screen.getByText(/You can still use the Computer tab/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Installer stopped?" }));
+    expect(screen.getByText(/Fix the step that failed in the terminal/)).toBeVisible();
+    expect(screen.getByText(/Do not share model keys or tokens/)).toBeVisible();
+  });
+
+  it.each(["Computer", "Linux server"])(
+    "keeps DONE guidance and the detected machine name when %s is selected",
+    async (selectedTab) => {
+      const { qc } = await renderListeningDialog();
+      await userEvent.click(screen.getByRole("tab", { name: "Linux server" }));
+      await screen.findByText(/Server package unavailable/);
+      await userEvent.click(screen.getByRole("tab", { name: selectedTab }));
+      const runtime = makeRuntime();
+      runtimeApi.listRuntimes.mockResolvedValue([runtime]);
+      await refreshRuntimes(qc, { action: "update" });
+      expect(await screen.findByText("Machine connected")).toBeVisible();
+      expect(screen.getByText(runtime.name)).toBeVisible();
+      expect(screen.getByText(/For a packaged server, wait until the terminal says DONE/)).toBeVisible();
+    },
+  );
 });

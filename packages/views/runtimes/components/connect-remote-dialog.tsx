@@ -15,6 +15,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { runtimeKeys, runtimeListOptions } from "@multica/core/runtimes/queries";
+import { ServerPackageInstructions } from "./server-package-instructions";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@multica/ui/components/ui/tabs";
 import { useDaemonSetupCommands } from "@multica/core/runtimes";
 import { useWSEvent, useWSReconnect } from "@multica/core/realtime";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
@@ -67,11 +69,13 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
   currentUserId: string | undefined;
   onClose: () => void;
 }) {
+  const [machineKind, setMachineKind] = useState("computer");
   const [step, setStep] = useState<Step>("instructions");
   const slug = useWorkspaceSlug();
   const qc = useQueryClient();
   const navigation = useNavigation();
   const shouldReduceMotion = useReducedMotion();
+  const newRuntimeNameRef = useRef<string | null>(null);
   const newRuntimeIdRef = useRef<string | null>(null);
   const initialDaemonIds = useRef<Set<string> | null>(null);
   const pendingInitialRefresh = useRef(false);
@@ -123,6 +127,7 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
       runtime.metadata.runtime_profile_registration_error !== true,
     );
     if (!runtime) return;
+    newRuntimeNameRef.current = runtime.name;
     newRuntimeIdRef.current = runtime.id;
     setStep("success");
   }, [step, currentUserId, isSuccess, isFetchedAfterMount, isFetching, runtimes, wsId]);
@@ -160,9 +165,10 @@ function WorkspaceConnectDialog({ wsId, currentUserId, onClose }: {
           <AnimatePresence mode="wait" initial={false}>
             <ConnectStepPane key={step} shouldReduceMotion={shouldReduceMotion}>
               {step === "instructions" ? (
-                <InstructionsStep onClose={onClose} />
+                <InstructionsStep onClose={onClose} machineKind={machineKind} onMachineKindChange={setMachineKind} />
               ) : (
                 <SuccessStep
+                  machineName={newRuntimeNameRef.current}
                   shouldReduceMotion={shouldReduceMotion}
                   onGoToAgents={handleGoToAgents}
                   onGoToRuntime={
@@ -288,7 +294,7 @@ function CommandStep({
 
 // Step 1: Instructions
 
-function InstructionsStep({ onClose }: { onClose: () => void }) {
+function InstructionsStep({ onClose, machineKind, onMachineKindChange }: { onClose: () => void; machineKind: string; onMachineKindChange: (value: string) => void }) {
   const { t } = useT("runtimes");
   const commands = useDaemonSetupCommands();
   return (
@@ -298,12 +304,17 @@ function InstructionsStep({ onClose }: { onClose: () => void }) {
           {t(($) => $.connect.title)}
         </DialogTitle>
         <DialogDescription className="text-caption text-balance">
-          {t(($) => $.connect.description)}
+          {machineKind === "server" ? t(($) => $.server.description) : t(($) => $.connect.description)}
         </DialogDescription>
       </DialogHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        <div className="space-y-4">
+        <Tabs value={machineKind} onValueChange={(value) => onMachineKindChange(String(value))}>
+          <TabsList aria-label={t(($) => $.server.kind)}>
+            <TabsTrigger value="computer">{t(($) => $.server.computer)}</TabsTrigger>
+            <TabsTrigger value="server">{t(($) => $.server.tab)}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="computer" keepMounted className="space-y-4 data-[hidden]:hidden">
           {/* Step 1 owns the platform switch: the install command differs by
               OS, so the user picks instead of us guessing. Step 2's
               `multica setup` is platform-independent. */}
@@ -348,7 +359,9 @@ function InstructionsStep({ onClose }: { onClose: () => void }) {
               <TroubleshootingDetails tokenCmd={commands.tokenCmd} />
             </>
           )}
-        </div>
+          </TabsContent>
+          <TabsContent value="server"><ServerPackageInstructions /></TabsContent>
+        </Tabs>
       </div>
 
       <DialogFooter className="m-0 rounded-b-xl border-t bg-muted/30 px-6 py-3">
@@ -443,12 +456,14 @@ function LiveListening() {
 // Step 2: Success
 
 function SuccessStep({
+  machineName,
   shouldReduceMotion,
   onGoToAgents,
   onGoToRuntime,
 }: {
   shouldReduceMotion: boolean;
   onGoToAgents: () => void;
+  machineName: string | null;
   onGoToRuntime?: () => void;
 }) {
   const { t } = useT("runtimes");
@@ -459,11 +474,12 @@ function SuccessStep({
           {t(($) => $.connect.success_title)}
         </DialogTitle>
         <DialogDescription className="text-caption text-balance">
-          {t(($) => $.connect.success_description)}
+          {t(($) => $.server.connected)}
         </DialogDescription>
       </DialogHeader>
 
       <div className="flex flex-col items-center gap-3 px-6 py-8">
+        {machineName && <p className="text-caption">{machineName}</p>}
         <motion.div
           initial={shouldReduceMotion ? false : { scale: 0.7, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}

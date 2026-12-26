@@ -169,6 +169,7 @@ services:
       # Optional API URL shown in self-host daemon setup commands. Set this
       # when the daemon reaches the API through a different URL than the one
       # used for public webhook URLs; otherwise MULTICA_PUBLIC_URL is used.
+      MULTICA_SERVER_PACKAGE: ${MULTICA_SERVER_PACKAGE:-}
       MULTICA_DAEMON_SERVER_URL: ${MULTICA_DAEMON_SERVER_URL:-}
       # Comma-separated CIDRs whose source IP is allowed to report the client
       # address through X-Forwarded-For / X-Real-IP (rate limits, webhooks,
