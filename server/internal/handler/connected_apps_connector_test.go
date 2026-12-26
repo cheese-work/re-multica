@@ -32,6 +32,10 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 			fmt.Fprintf(w, `{"data":{"total":1,"items":[{"id":4,"name":"pool","platform":"openai","type":"oauth","extra":{"codex_7d_used_percent":55,"codex_usage_updated_at":%q}}]}}`,
 				time.Now().UTC().Format(time.RFC3339))
 		case "/api/v1/admin/dashboard/api-keys-trend":
+			if r.URL.Query().Get("start_date") != ict {
+				w.Write([]byte(`{"data":{"trend":[]}}`))
+				return
+			}
 			fmt.Fprintf(w, `{"data":{"trend":[{"date":%q,"api_key_id":9,"key_name":"runner","requests":3,"tokens":1200}]}}`, ict)
 		}
 	}))

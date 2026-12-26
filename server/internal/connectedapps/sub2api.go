@@ -30,7 +30,7 @@ func Sub2APIConnector(getenv func(string) string) (Connector, bool) {
 				},
 			},
 			{
-				Name: "list_key_usage", Description: "Requests and tokens per API key and day (ICT) over the last 7 days, for the 200 busiest keys.",
+				Name: "list_key_usage", Description: "Requests and tokens per API key and day (ICT) over the last 7 days, for the 200 busiest keys of each day.",
 				Freshness: sub2apiFreshness, Run: sub2apiKeyUsage, Points: sub2apiKeyPoints,
 				Fields: []Field{
 					{Name: "date", Type: "string"}, {Name: "key_id", Type: "number"}, {Name: "key_name", Type: "string"},
@@ -66,7 +66,7 @@ type sub2apiWindow struct {
 // sub2apiAccountQuota only reads what Sub2API has already stored. Its default
 // account usage read can probe the provider, so it asks for source=passive.
 func sub2apiAccountQuota(ctx context.Context, get Get, now time.Time) ([]Row, error) {
-	var rows []Row
+	rows := []Row{}
 	for page := 1; ; page++ {
 		var list struct {
 			Data struct {
@@ -96,6 +96,10 @@ func sub2apiAccountQuota(ctx context.Context, get Get, now time.Time) ([]Row, er
 				}
 				// One unreadable account is no data for it, not for all.
 				if err := get(ctx, fmt.Sprintf("/api/v1/admin/accounts/%d/usage", a.ID), url.Values{"source": {"passive"}}, &usage); err != nil {
+					// Out of time is a failed read, not a reading of no data.
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
 					usage.Data.UpdatedAt = nil
 				}
 				rows = append(rows, quotaRow(a, "5h", usage.Data.FiveHour, usage.Data.UpdatedAt, now),
@@ -124,7 +128,8 @@ func sub2apiTime(v any) *time.Time {
 }
 
 // quotaRow reports used_percent only for a reading that is recent and whose
-// window has not reset since.
+// window has not reset since. A 5h window without a reset time is no window:
+// Sub2API reports it as 0%.
 func quotaRow(a sub2apiAccount, window string, w *sub2apiWindow, observed *time.Time, now time.Time) Row {
 	row := Row{"account_id": a.ID, "account_name": a.Name, "platform": a.Platform, "window": window,
 		"used_percent": nil, "resets_at": nil, "observed_at": nil}
@@ -137,36 +142,49 @@ func quotaRow(a sub2apiAccount, window string, w *sub2apiWindow, observed *time.
 	if w.ResetsAt != nil {
 		row["resets_at"] = w.ResetsAt.UTC().Format(time.RFC3339)
 	}
-	fresh := observed != nil && now.Sub(*observed) <= sub2apiFreshness && (w.ResetsAt == nil || w.ResetsAt.After(now))
+	fresh := observed != nil && now.Sub(*observed) <= sub2apiFreshness && (w.ResetsAt == nil && window != "5h" || w.ResetsAt != nil && w.ResetsAt.After(now))
 	if fresh && w.Utilization != nil && !w.Unknown && !w.UtilizationUnknown {
 		row["used_percent"] = *w.Utilization
 	}
 	return row
 }
 
+// sub2apiKeyUsage asks for one ICT day at a time and dates the rows itself: the
+// date labels Sub2API returns follow its database's time zone, not the
+// requested one.
 func sub2apiKeyUsage(ctx context.Context, get Get, now time.Time) ([]Row, error) {
-	today := now.In(ictZone)
-	var out struct {
-		Data struct {
-			Trend []struct {
-				Date     string `json:"date"`
-				APIKeyID int64  `json:"api_key_id"`
-				KeyName  string `json:"key_name"`
-				Requests int64  `json:"requests"`
-				Tokens   int64  `json:"tokens"`
-			} `json:"trend"`
-		} `json:"data"`
-	}
-	err := get(ctx, "/api/v1/admin/dashboard/api-keys-trend", url.Values{
-		"start_date": {today.AddDate(0, 0, -6).Format(time.DateOnly)}, "end_date": {today.Format(time.DateOnly)},
-		"granularity": {"day"}, "limit": {"200"}, "timezone": {"Asia/Ho_Chi_Minh"},
-	}, &out)
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]Row, 0, len(out.Data.Trend))
-	for _, p := range out.Data.Trend {
-		rows = append(rows, Row{"date": p.Date, "key_id": p.APIKeyID, "key_name": p.KeyName, "requests": p.Requests, "tokens": p.Tokens})
+	rows := []Row{}
+	for ago := 6; ago >= 0; ago-- {
+		date := now.In(ictZone).AddDate(0, 0, -ago).Format(time.DateOnly)
+		var out struct {
+			Data struct {
+				Trend []struct {
+					APIKeyID int64  `json:"api_key_id"`
+					KeyName  string `json:"key_name"`
+					Requests int64  `json:"requests"`
+					Tokens   int64  `json:"tokens"`
+				} `json:"trend"`
+			} `json:"data"`
+		}
+		err := get(ctx, "/api/v1/admin/dashboard/api-keys-trend", url.Values{
+			"start_date": {date}, "end_date": {date},
+			"granularity": {"day"}, "limit": {"200"}, "timezone": {"Asia/Ho_Chi_Minh"},
+		}, &out)
+		if err != nil {
+			return nil, err
+		}
+		// One ICT day can come back under two labels.
+		byKey := map[int64]Row{}
+		for _, p := range out.Data.Trend {
+			if row, ok := byKey[p.APIKeyID]; ok {
+				row["requests"] = row["requests"].(int64) + p.Requests
+				row["tokens"] = row["tokens"].(int64) + p.Tokens
+				continue
+			}
+			row := Row{"date": date, "key_id": p.APIKeyID, "key_name": p.KeyName, "requests": p.Requests, "tokens": p.Tokens}
+			byKey[p.APIKeyID] = row
+			rows = append(rows, row)
+		}
 	}
 	return rows, nil
 }

@@ -30,12 +30,52 @@ var connectorFixtures = map[string]struct {
 			return map[string]string{"MULTICA_SUB2API_URL": base, "MULTICA_SUB2API_READ_KEY": contractSecret,
 				"MULTICA_SUB2API_WORKSPACE_ID": "00000000-0000-0000-0000-000000000001"}
 		},
-		answer:  sub2apiFake,
+		answer:  sub2apiFake(time.UTC),
 		secrets: []string{contractSecret, "upstream-refresh-token", "upstream-key-value", "upstream-proxy-password"},
 	},
 }
 
-func sub2apiFake(path string, query url.Values) string {
+// sub2apiTrend answers like Sub2API: start_date and end_date select days in the
+// requested zone (ICT here), but the date labels follow the database's zone.
+func sub2apiTrend(query url.Values, database *time.Location) string {
+	var labels []string
+	sums := map[string][2]int{}
+	for _, use := range []struct {
+		at               time.Time
+		requests, tokens int
+	}{
+		{time.Date(2030, 1, 1, 23, 30, 0, 0, ictZone), 5, 50},
+		{time.Date(2030, 1, 2, 3, 0, 0, 0, ictZone), 1, 400},
+		{time.Date(2030, 1, 2, 12, 0, 0, 0, ictZone), 2, 800},
+	} {
+		if day := use.at.Format(time.DateOnly); day < query.Get("start_date") || day > query.Get("end_date") {
+			continue
+		}
+		label := use.at.In(database).Format(time.DateOnly)
+		sum, seen := sums[label]
+		if !seen {
+			labels = append(labels, label)
+		}
+		sums[label] = [2]int{sum[0] + use.requests, sum[1] + use.tokens}
+	}
+	points := make([]string, 0, len(labels))
+	for _, label := range labels {
+		points = append(points, fmt.Sprintf(`{"date":%q,"api_key_id":9,"key_name":"team-desk-automation-runner","requests":%d,"tokens":%d,"key":"upstream-key-value"}`,
+			label, sums[label][0], sums[label][1]))
+	}
+	return `{"data":{"trend":[` + strings.Join(points, ",") + `]}}`
+}
+
+func sub2apiFake(database *time.Location) func(string, url.Values) string {
+	return func(path string, query url.Values) string {
+		if path == "/api/v1/admin/dashboard/api-keys-trend" {
+			return sub2apiTrend(query, database)
+		}
+		return sub2apiAccounts(path, query)
+	}
+}
+
+func sub2apiAccounts(path string, query url.Values) string {
 	fresh := contractNow.Add(-10 * time.Minute).Format(time.RFC3339)
 	stale := contractNow.Add(-2 * time.Hour).Format(time.RFC3339)
 	reset := contractNow.Add(24 * time.Hour).Format(time.RFC3339)
@@ -49,7 +89,7 @@ func sub2apiFake(path string, query url.Values) string {
 	}
 	switch path {
 	case "/api/v1/admin/accounts":
-		return `{"data":{"total":7,"items":[` + strings.Join([]string{
+		return `{"data":{"total":8,"items":[` + strings.Join([]string{
 			account(1, "openai", "oauth", codex(fresh, reset)),
 			account(2, "openai", "oauth", codex(stale, reset)),
 			account(3, "openai", "oauth", codex(fresh, past)),
@@ -57,14 +97,16 @@ func sub2apiFake(path string, query url.Values) string {
 			account(5, "anthropic", "oauth", ""),
 			account(6, "anthropic", "setup-token", ""),
 			account(7, "gemini", "oauth", ""),
+			account(8, "anthropic", "setup-token", ""),
 		}, ",") + `]}}`
 	case "/api/v1/admin/accounts/5/usage":
 		if query.Get("source") != "passive" {
 			return ""
 		}
 		return fmt.Sprintf(`{"data":{"updated_at":%q,"five_hour":{"utilization":12.5,"resets_at":%q},"seven_day":{"utilization":0,"unknown":true}}}`, fresh, reset)
-	case "/api/v1/admin/dashboard/api-keys-trend":
-		return `{"data":{"trend":[{"date":"2030-01-02","api_key_id":9,"key_name":"team-desk-automation-runner","requests":3,"tokens":1200,"key":"upstream-key-value"}]}}`
+	case "/api/v1/admin/accounts/8/usage":
+		// No session window, or an expired one.
+		return fmt.Sprintf(`{"data":{"updated_at":%q,"five_hour":{"utilization":0,"resets_at":null}}}`, fresh)
 	}
 	return ""
 }
@@ -226,8 +268,9 @@ func TestSub2APIMissingAndStaleAreNull(t *testing.T) {
 			}
 		}
 	}
-	// 2 is stale, 3 has reset since, 4 and 7 have no reading, 6 cannot be read.
-	want := "1/7d=40 2/7d=<nil> 3/7d=<nil> 4/7d=<nil> 5/5h=12.5 5/7d=<nil> 6/5h=<nil> 6/7d=<nil> 7/7d=<nil>"
+	// 2 is stale, 3 has reset since, 4 and 7 have no reading, 6 cannot be read,
+	// 8 has no 5h window.
+	want := "1/7d=40 2/7d=<nil> 3/7d=<nil> 4/7d=<nil> 5/5h=12.5 5/7d=<nil> 6/5h=<nil> 6/7d=<nil> 7/7d=<nil> 8/5h=<nil> 8/7d=<nil>"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("rows = %v\nwant %s", got, want)
 	}
@@ -235,6 +278,51 @@ func TestSub2APIMissingAndStaleAreNull(t *testing.T) {
 		if strings.Contains(read, "/usage") && !strings.HasSuffix(read, "source=passive") {
 			t.Errorf("account usage must be read passively: %s", read)
 		}
+	}
+}
+
+func TestSub2APIKeyUsageCountsICTDays(t *testing.T) {
+	// ictZone is the control: there the labels already are ICT days.
+	for _, database := range []*time.Location{time.UTC, time.FixedZone("UTC+8", 8*60*60), ictZone} {
+		upstream := newFakeService(t, sub2apiFake(database))
+		c := Connector{Slug: "sub2api", BaseURL: upstream.URL, Header: "x-api-key", Secret: contractSecret}
+		rows, err := sub2apiKeyUsage(context.Background(), c.get, contractNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, row := range rows {
+			got = append(got, fmt.Sprintf("%v/%v=%v,%v", row["date"], row["key_id"], row["requests"], row["tokens"]))
+		}
+		if want := "2030-01-01/9=5,50 2030-01-02/9=3,1200"; strings.Join(got, " ") != want {
+			t.Errorf("database in %s: rows = %v, want %s", database, got, want)
+		}
+	}
+}
+
+func TestSub2APINoAccountsIsAnEmptyList(t *testing.T) {
+	upstream := newFakeService(t, func(string, url.Values) string { return `{"data":{"total":0,"items":[]}}` })
+	c, _ := Sub2APIConnector(func(string) string { return "x" })
+	c.BaseURL = upstream.URL
+	rows, err := c.run(context.Background(), c.Queries[0], contractNow)
+	if raw, _ := json.Marshal(rows); err != nil || string(raw) != "[]" {
+		t.Fatalf("rows = %s, error = %v, want []", raw, err)
+	}
+}
+
+// A read cut off by the time limit must fail, so stored values are cleared.
+func TestSub2APIQuotaFailsWhenTimeRunsOut(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	get := func(_ context.Context, path string, _ url.Values, out any) error {
+		if path == "/api/v1/admin/accounts" {
+			return json.Unmarshal([]byte(`{"data":{"total":1,"items":[{"id":5,"platform":"anthropic","type":"oauth"}]}}`), out)
+		}
+		cancel()
+		return ctx.Err()
+	}
+	if rows, err := sub2apiAccountQuota(ctx, get, contractNow); err == nil {
+		t.Fatalf("rows = %v, want an error", rows)
 	}
 }
 
