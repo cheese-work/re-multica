@@ -1,9 +1,6 @@
 ---
 title: Preview interaction proofs
-description: Record preview steps and video at a linked pull request head.
 ---
-
-# Preview interaction proofs
 
 | Command | Subcommand | Purpose | Flags |
 | --- | --- | --- | --- |
@@ -15,7 +12,6 @@ The server records the writer and time. Use an issue attachment ID for each vide
 multica issue preview-proof add RC-712 --pull-request https://github.com/example/repo/pull/1 --head-sha FULL_HEAD_SHA --preview-url https://preview.example.test --steps-file ./steps.json --attachment-id VIDEO_ATTACHMENT_ID
 multica issue preview-proof list RC-712 --output json
 ```
-
 `steps.json` contains an array such as:
 
 ```json
