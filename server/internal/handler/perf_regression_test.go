@@ -647,6 +647,24 @@ func BenchmarkPerfRegression(b *testing.B) {
 // testPerfDaemonClaim measures the actual mutating sqlc claim, then explains it
 // in a rolled-back transaction so the plan check cannot dispatch another task.
 func testPerfDaemonClaim(t *testing.T) {
+	// Index use is meaningful only when this agent owns a selective slice of
+	// the table. Without background rows the large fixture owns almost every
+	// row, so a sequential scan can legitimately beat an index scan; leftover
+	// rows and statistics from earlier tests then decide whether CI passes.
+	// Own the background as well as the measured rows instead of relying on
+	// the other tests to leave a representative task history behind.
+	// Spread history over distinct owners too: a single background agent can
+	// make the planner estimate that the measured agent owns half the table
+	// in correlated rerun subplans, even though its real share is much smaller.
+	const backgroundAgents = 100
+	for i := range backgroundAgents {
+		backgroundRuntime := dbfx.Runtime(t, fmt.Sprintf("perf claim background runtime %d", i))
+		backgroundAgent := dbfx.Agent(t, fmt.Sprintf("perf claim background agent %d", i), backgroundRuntime)
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("agent_id = $1"), backgroundAgent)
+		dbfx.Exec(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, created_at)
+  SELECT $1, $2, 'completed', 0, TIMESTAMPTZ '2025-01-01' + n * INTERVAL '1 second'
+  FROM generate_series(1, $3::int) n`, backgroundAgent, backgroundRuntime, 10*perfLargeIssues/backgroundAgents)
+	}
 	for _, size := range []int{perfSmallIssues, perfLargeIssues} {
 		t.Run(fmt.Sprintf("queue=%d", size), func(t *testing.T) {
 			ctx := t.Context()
