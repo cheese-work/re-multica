@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -58,8 +59,17 @@ func TestCLIFixtureCachesSurviveHomeIsolation(t *testing.T) {
 	if len(cliFixtureCacheEnv) != 2 {
 		t.Fatalf("missing cache paths: %v", cliFixtureCacheEnv)
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, entry := range cliFixtureCacheEnv {
 		key, value, _ := strings.Cut(entry, "=")
+		rel, err := filepath.Rel(home, value)
+		// Absolute paths on a different Windows volume are outside HOME too.
+		if !filepath.IsAbs(value) || (err == nil && (rel == "." || filepath.IsLocal(rel))) {
+			t.Fatalf("%s = %q must be outside scratch HOME %q (relative %q, %v)", key, value, home, rel, err)
+		}
 		if value == "" || actual[key] != value {
 			t.Fatalf("%s = %q, want original cache %q", key, actual[key], value)
 		}
