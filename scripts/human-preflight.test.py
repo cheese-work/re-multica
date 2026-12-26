@@ -34,6 +34,31 @@ class Checks(unittest.TestCase):
             result = m.evaluate({"id": "x"}, [], facts)
             self.assertEqual([x["status"] for x in result[2:6]], [state]*4)
 
+    def test_helper_failure_is_unknown(self):
+        self.assertEqual(m.failure_status(128, "helper: HTTP 502; could not read Username"), "unknown")
+
+    def test_empty_scopes_and_null_metadata(self):
+        class Fake:
+            def command(self, args): return "x-oauth-scopes: ", "present"
+        agents = [{"id": "a", "model": "gpt", "runtime_id": "r"}]
+        runtimes = [{"id": "r", "status": "online", "metadata": None}]
+        with patch.dict(m.os.environ, {"MULTICA_GH_PATH": "fixture"}):
+            facts = m.collect(Fake(), {"assignee_id": "a"}, [], agents, runtimes)
+        self.assertEqual(facts["github_permissions"]["status"], "unknown")
+
+    def test_null_project(self):
+        class Fake:
+            deadline = m.time.monotonic() + 9
+            def command(self, args): return None, "unknown"
+            def read(self, *args):
+                if args[:2] == ("issue", "get"): return {"id": "x", "project_id": None}
+                if args[:2] == ("project", "resource"):
+                    self.assert_no_null = all(isinstance(x, str) for x in args)
+                    if not self.assert_no_null: raise TypeError("null argv")
+                return []
+        with patch.object(m, "Probes", Fake):
+            self.assertTrue(m.report("x")["report_only"])
+
     def test_git_and_ssh_denial(self):
         self.assertEqual(m.failure_status(128, "fatal: Authentication failed"), "missing")
         self.assertEqual(m.failure_status(255, "Permission denied (publickey)."), "missing")
@@ -52,7 +77,8 @@ class Checks(unittest.TestCase):
             runtimes = [{"id": "r", "status": "online", "metadata": {"quota_remaining": 1 if state == "present" else 0}}]
             with patch.dict(m.os.environ, {"MULTICA_GH_PATH": "fixture-gh", "PREFLIGHT_FIXTURE": "set" if state == "present" else ""}):
                 facts = m.collect(Fake(state), {"description": text, "assignee_id": "a"}, [], agents, runtimes)
-            self.assertEqual({k: v["status"] for k,v in facts.items()}, {k: state for k in facts})
+            self.assertEqual({k: v["status"] for k,v in facts.items() if k != "runtime_reviewer"}, {k: state for k in facts if k != "runtime_reviewer"})
+            self.assertEqual(facts["runtime_reviewer"]["status"], "unknown")
 
     def test_parent_aggregation_and_unstaged_children(self):
         class Fake:
