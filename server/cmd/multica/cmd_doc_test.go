@@ -19,7 +19,7 @@ func TestDocCommandsExposeOnlyAgentReadWrite(t *testing.T) {
 	expected := map[string]bool{
 		"list": true, "search": true, "get": true, "create": true,
 		"edit": true, "update": true, "move": true, "history": true,
-		"restore": true, "comment": true, "folder": true,
+		"restore": true, "comment": true, "folder": true, "delete": true,
 	}
 	for _, command := range docCmd.Commands() {
 		if !expected[command.Name()] {
@@ -41,9 +41,10 @@ func TestDocCommandsExposeOnlyAgentReadWrite(t *testing.T) {
 	if len(expectedFolder) != 0 {
 		t.Fatalf("missing doc folder commands: %v", expectedFolder)
 	}
-	// Agents reply in doc discussions; resolving and deleting stay with people.
-	if names := commandNames(docCommentCmd); len(names) != 2 || names[0] != "add" || names[1] != "list" {
-		t.Fatalf("doc comment commands = %v, want add and list", names)
+	// Agents reply in doc discussions; resolving and deleting stay with people,
+	// which the server enforces on the resolve, reopen and doc delete routes.
+	if names := strings.Join(commandNames(docCommentCmd), " "); names != "add list reopen resolve" {
+		t.Fatalf("doc comment commands = %q, want add, list, reopen and resolve", names)
 	}
 	if !docFolderUpdateCmd.HasAlias("rename") {
 		t.Fatal("doc folder update should accept rename as an alias")

@@ -62,6 +62,11 @@ func apiSession(cmd *cobra.Command) (*cli.APIClient, context.Context, context.Ca
 	return client, ctx, cancel, nil
 }
 
+type apiRun struct {
+	client *cli.APIClient
+	ctx    context.Context
+}
+
 // sendAndPrint performs one request and prints the JSON answer, or done when
 // the server answers with no body.
 func sendAndPrint(ctx context.Context, cmd *cobra.Command, client *cli.APIClient, method, path string, body any, done string) error {
