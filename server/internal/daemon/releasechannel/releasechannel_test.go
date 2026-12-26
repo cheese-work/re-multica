@@ -446,19 +446,19 @@ func TestStageRejects(t *testing.T) {
 			os.Symlink(filepath.Join(f.cfg.StateDir, "absent"), filepath.Join(f.cfg.StateDir, stateFileName))
 		}},
 		{name: "live executable resolves into the state directory", before: func(f *fixture) {
-			target := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			target := filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 			os.WriteFile(target, []byte(liveBytes), 0o700)
 			os.Remove(f.live)
 			os.Symlink(target, f.live)
 		}},
 		{name: "relative live path inside the state directory", before: func(f *fixture) {
-			f.live = filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			f.live = filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 			os.WriteFile(f.live, []byte(liveBytes), 0o700)
 			cwd, _ := os.Getwd()
 			f.cfg.LiveExecutable, _ = filepath.Rel(cwd, f.live)
 		}},
 		{name: "live link at the staged destination pointing outside", before: func(f *fixture) {
-			f.cfg.LiveExecutable = filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			f.cfg.LiveExecutable = filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 			os.Symlink(f.live, f.cfg.LiveExecutable)
 		}},
 		{name: "wrong probe version", before: func(f *fixture) {
@@ -573,7 +573,7 @@ func TestStageRejectsBadStateBeforeFetching(t *testing.T) {
 func TestStageKeepsPreexistingDestination(t *testing.T) {
 	f := newFixture(t)
 	f.publish()
-	dst := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+	dst := filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 	if err := os.Mkdir(dst, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +592,7 @@ func TestProbeRejectsStagedFileChangedBeforeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(filepath.Dir(f.cfg.StateDir), "executed")
-	staged := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+	staged := filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 	changed := "#!/bin/sh\ntouch '" + marker + "'\necho 'multica 1.3.0'\n"
 	if err := os.WriteFile(staged, []byte(changed), 0o700); err != nil {
 		t.Fatal(err)
@@ -649,5 +649,189 @@ func TestQuarantineSyncsItsDirectory(t *testing.T) {
 		if err := Quarantine(f.cfg.StateDir, p.BinarySHA256); !errors.Is(err, os.ErrPermission) {
 			t.Fatalf("Quarantine = %v, want the sync failure", err)
 		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+// A quarantine that lands while Stage fetches must not be overwritten by the
+// state Stage loaded before it.
+func TestStageKeepsAQuarantineSavedWhileItRuns(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	if _, _, err := f.stage(); err != nil {
+		t.Fatal(err)
+	}
+	const digest = "bad-digest"
+	next, done := f.cfg.Transport, make(chan error, 1)
+	var once sync.Once
+	f.cfg.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		once.Do(func() {
+			go func() { done <- Quarantine(f.cfg.StateDir, digest) }()
+			select {
+			case err := <-done:
+				done <- err
+			case <-time.After(200 * time.Millisecond): // it waits for Stage
+			}
+		})
+		return next.RoundTrip(r)
+	})
+	f.p.Generation++
+	f.republish()
+	if _, _, err := f.stage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := readState(t, f.cfg.StateDir); !slices.Contains(got.Quarantined, digest) || got.Generation != f.p.Generation {
+		t.Fatalf("state = %+v", got)
+	}
+}
+
+// A newer signed policy withdraws the older one even when this installation
+// cannot take the newer release.
+func TestStageRemembersARefusedNewerPolicy(t *testing.T) {
+	for name, refuse := range map[string]func(*Policy){
+		"server range": func(p *Policy) { p.ServerMin = "0.18.0" },
+		"expired":      func(p *Policy) { p.ExpiresAt = time.Now().Add(-time.Minute).UTC() },
+		"platform":     func(p *Policy) { p.OS = "plan9" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish()
+			older := f.p
+			refuse(&f.p)
+			f.p.Generation++
+			f.republish()
+			if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
+				t.Fatalf("newer policy: %v", err)
+			}
+			f.p = older
+			f.republish()
+			if _, _, err := f.stage(); !errors.Is(err, ErrRejected) || !strings.Contains(err.Error(), "replayed") {
+				t.Fatalf("older policy: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecheckNeedsTheApprovalToStillCoverTheStagedRelease(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*fixture, string)
+		want   error
+	}{
+		"unchanged": {func(*fixture, string) {}, nil},
+		"renewed":   {func(f *fixture, _ string) { f.p.Generation++; f.republish() }, nil},
+		"replaced":  {func(f *fixture, _ string) { f.p.Generation++; f.p.Version = "1.4.0"; f.republish() }, ErrRejected},
+		"expired":   {func(f *fixture, _ string) { f.p.ExpiresAt = time.Now().UTC(); f.republish() }, ErrRejected},
+		"pinned":    {func(f *fixture, _ string) { f.cfg.VersionPin = "1.2.5" }, ErrRejected},
+		"frozen":    {func(f *fixture, _ string) { f.cfg.Frozen = true }, ErrFrozen},
+		"disabled":  {func(f *fixture, _ string) { f.cfg.Enabled = false }, ErrDisabled},
+		"tampered":  {func(_ *fixture, staged string) { os.WriteFile(staged, []byte("other"), 0o700) }, ErrRejected},
+		"quarantined": {func(f *fixture, _ string) {
+			if err := Quarantine(f.cfg.StateDir, f.p.BinarySHA256); err != nil {
+				f.t.Fatal(err)
+			}
+		}, ErrRejected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish()
+			staged, p, err := f.stage()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(f, staged)
+			if err := Recheck(context.Background(), f.cfg, staged, p); !errors.Is(err, tc.want) {
+				t.Fatalf("Recheck = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRecheckStopsAtItsDeadline(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	staged, p, err := f.stage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cfg.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	// Another holder of the state lock must not make the wait unbounded either.
+	for _, held := range []bool{false, true} {
+		if held {
+			unlock, err := lockState(context.Background(), f.cfg.StateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if err := Recheck(ctx, f.cfg, staged, p); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("held=%v: Recheck = %v", held, err)
+		}
+	}
+}
+
+// republish signs the policy as it is now.
+func (f *fixture) republish() {
+	f.mu.Lock()
+	f.policyBody = nil
+	f.mu.Unlock()
+	f.publish()
+}
+
+func TestStageIsOvertakenByANewerPolicy(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	release, result := StallDownload(t, &f.cfg)
+	f.p.Generation++
+	f.republish()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	staged, _, err := Stage(ctx, f.cfg)
+	if err != nil {
+		t.Fatalf("second Stage: %v", err)
+	}
+	release()
+	if err := <-result; !errors.Is(err, ErrRejected) {
+		t.Fatalf("overtaken Stage = %v", err)
+	}
+	if _, err := os.Stat(staged); err != nil { // the loser removes only its own file
+		t.Fatalf("newer staged file: %v", err)
+	}
+}
+
+// Saving a refused policy must never lower the generation or cross channels.
+func TestStageLeavesStateAloneForAnOlderOrForeignPolicy(t *testing.T) {
+	for name, change := range map[string]func(*Policy){
+		"older":         func(p *Policy) { p.Generation-- },
+		"other channel": func(p *Policy) { p.Channel, p.Generation = "beta", p.Generation+1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish()
+			if _, _, err := f.stage(); err != nil {
+				t.Fatal(err)
+			}
+			seen := readState(t, f.cfg.StateDir)
+			change(&f.p)
+			f.republish()
+			for range 2 {
+				if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
+					t.Fatalf("Stage = %v", err)
+				}
+			}
+			if got := readState(t, f.cfg.StateDir); got.Generation != seen.Generation || got.PayloadSHA256 != seen.PayloadSHA256 {
+				t.Fatalf("state = %+v, was %+v", got, seen)
+			}
+		})
 	}
 }

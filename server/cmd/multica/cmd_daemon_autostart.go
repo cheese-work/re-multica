@@ -244,6 +244,10 @@ func runDaemonAutostartEnable(cmd *cobra.Command, _ []string) error {
 	if err := requireHumanLocalCommand("daemon autostart enable"); err != nil {
 		return err
 	}
+	// A login entry would start a managed binary outside its unit, which is refused.
+	if err := refuseUnguardedStart(false); err != nil {
+		return err
+	}
 	profile := resolveProfile(cmd)
 	if err := requireKnownProfile(profile); err != nil {
 		return err
