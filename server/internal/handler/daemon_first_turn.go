@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -75,46 +77,14 @@ func firstTurnIssueContext(parent context.Context) (context.Context, context.Can
 	return ctx, cancel, true
 }
 
-// claimNeedsFirstTurnIssue reports whether this claim starts an agent cold on
-// an issue with nothing but the assignment to go on: the run whose prompt opens
-// with the issue read and the comment scan. Every other issue run has its own
-// opening — a triggering comment, a wakeup, an autopilot run, a doc
-// discussion, a resumed session with its deltas — and keeps it.
+// Issue claims share one optional, claim-time pack, including resumes and wakeups.
 func claimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *AgentTaskResponse) bool {
 	return requestHasClientCapability(r, protocol.DaemonCapabilityFirstTurnIssueV1) &&
-		task.IssueID.Valid &&
-		!task.TriggerCommentID.Valid && len(task.CoalescedCommentIds) == 0 &&
-		!task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && !task.DocID.Valid &&
-		resp.WakeupID == "" && resp.PriorSessionID == "" &&
-		resp.PriorWorkDir == "" && !resp.PriorSessionResumeUnavailable
+		task.IssueID.Valid && !task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && !task.DocID.Valid
 }
 
-// firstTurnIssue renders the claim's FirstTurnIssue (MUL-11508): the record
-// `multica issue get <id> --compact --output json` would print for this run's
-// agent, sent only when the issue has no comments, so that together they
-// answer workflow steps 1 and 2 before the agent starts.
-//
-// The record goes through GetIssue's own rendering, with what that read would
-// apply for the agent: the run's project visibility (the originator's and the
-// agent owner's, projectaccess.RunPrincipals), the description people are
-// still typing, and stable attachment URLs, which the CLI asks for. Pinned
-// comments need no read: an issue without comments has none, and the compact
-// record omits an empty list.
-//
-// When live collaborative editing is enabled, flush runs fail-closed under the
-// request's shared optional budget, and both run-principal project visibility
-// and comment emptiness are re-verified against the reloaded issue row so a
-// concurrent project move, permission change, or new comment during the flush
-// can never leak restricted content or skip comment catch-up.
-//
-// It also returns the issue the record was rendered from, which can carry a
-// newer description than the row the claim loaded, so that the claim's issue
-// snapshot describes what this run was handed.
-//
-// It returns a nil record whenever any part of that cannot be established —
-// budget exhausted, flush error, failed read, a comment on the issue, an issue
-// the run may not see, or a record over maxFirstTurnIssueBytes — and the agent
-// then reads the issue itself.
+// firstTurnIssue uses the run's visibility and the existing detail renderer.
+// Any unavailable read or exhausted budget falls back to the ordinary CLI reads.
 func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origIssue db.Issue) (json.RawMessage, db.Issue) {
 	budgetCtx, cancel, ok := firstTurnIssueContext(r.Context())
 	if !ok {
@@ -122,14 +92,6 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 	}
 	defer cancel()
 
-	comments, err := h.Queries.ListCommentsForIssue(budgetCtx, db.ListCommentsForIssueParams{
-		IssueID:     origIssue.ID,
-		WorkspaceID: origIssue.WorkspaceID,
-		Limit:       1,
-	})
-	if err != nil || len(comments) > 0 {
-		return nil, origIssue
-	}
 	hidden, err := h.hiddenProjectsForAgentRun(budgetCtx, origIssue.WorkspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
 	if err != nil || !hidden.CanSeeProject(origIssue.ProjectID) {
 		return nil, origIssue
@@ -148,14 +110,7 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 		if err != nil || !hidden.CanSeeProject(issue.ProjectID) {
 			return nil, origIssue
 		}
-		comments, err = h.Queries.ListCommentsForIssue(budgetCtx, db.ListCommentsForIssueParams{
-			IssueID:     issue.ID,
-			WorkspaceID: issue.WorkspaceID,
-			Limit:       1,
-		})
-		if err != nil || len(comments) > 0 {
-			return nil, origIssue
-		}
+
 	}
 
 	// The claim request is the daemon's, not the agent's. The detail's
@@ -171,14 +126,136 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 	if err != nil || budgetCtx.Err() != nil {
 		return nil, origIssue
 	}
-	encoded, err := json.Marshal(projectIssueDetailPayload(detail, nil, true))
+	issueJSON, err := json.Marshal(projectIssueDetailPayload(detail, nil, true))
 	if err != nil {
 		return nil, origIssue
 	}
-	if len(encoded) > maxFirstTurnIssueBytes {
-		slog.Debug("claim: first-turn issue over budget; agent reads it",
-			"task_id", uuidToString(task.ID), "issue_id", uuidToString(issue.ID), "bytes", len(encoded))
+	pack, err := h.firstTurnPack(budgetCtx, task, issue, issueJSON)
+	if err != nil || budgetCtx.Err() != nil {
+		return nil, origIssue
+	}
+	current, err := h.Queries.GetIssue(budgetCtx, issue.ID)
+	if err != nil || current.ProjectID != issue.ProjectID {
+		return nil, origIssue
+	}
+	visible, err := h.hiddenProjectsForAgentRun(budgetCtx, issue.WorkspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
+	if err != nil || !visible.CanSeeProject(current.ProjectID) {
+		return nil, origIssue
+	}
+	encoded := fitFirstTurnPack(pack)
+	if len(encoded) == 0 || budgetCtx.Err() != nil {
+		slog.Debug("claim: start pack over budget; agent reads it", "task_id", uuidToString(task.ID))
 		return nil, origIssue
 	}
 	return encoded, issue
+}
+
+type firstTurnPack struct {
+	Issue           json.RawMessage   `json:"issue"`
+	Comments        []json.RawMessage `json:"comments"`
+	PullRequests    []map[string]any  `json:"pull_requests"`
+	Wakeups         json.RawMessage   `json:"open_wakeups"`
+	ActiveRuns      json.RawMessage   `json:"active_runs"`
+	ReadAt          string            `json:"read_at"`
+	DroppedComments int               `json:"dropped_comments"`
+	protected       []bool
+}
+
+// All member comments are protected, a conservative superset of owner comments.
+// If protected content alone exceeds the cap, omit the pack, never truncate it.
+func fitFirstTurnPack(p firstTurnPack) json.RawMessage {
+	for {
+		encoded, err := json.Marshal(p)
+		if err != nil {
+			return nil
+		}
+		if len(encoded) <= maxFirstTurnIssueBytes {
+			return encoded
+		}
+		drop := -1
+		for i, protected := range p.protected {
+			if !protected {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			return nil
+		}
+		p.Comments = append(p.Comments[:drop], p.Comments[drop+1:]...)
+		p.protected = append(p.protected[:drop], p.protected[drop+1:]...)
+		p.DroppedComments++
+	}
+}
+
+func (h *Handler) firstTurnPack(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, issueJSON json.RawMessage) (firstTurnPack, error) {
+	p := firstTurnPack{Issue: issueJSON, Comments: []json.RawMessage{}, PullRequests: []map[string]any{}}
+	// A prior run's start includes comments posted while that run was working.
+	// Without one, carry root summaries and every complete triggering thread.
+	rows, err := h.DB.Query(ctx, `
+ WITH anchor AS (SELECT max(started_at) AS at FROM agent_task_queue
+ WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id=$1) AND issue_id=$2 AND agent_id=$3 AND id<>$4),
+ triggers AS (SELECT comment_thread_root_id(id) AS root FROM comment
+ WHERE workspace_id=$1 AND issue_id=$2 AND (id=$5 OR id=ANY($6::uuid[])))
+ SELECT jsonb_build_object('id',c.id,'parent_id',c.parent_id,'author_type',c.author_type,
+ 'author_id',c.author_id,'content',c.content,'created_at',c.created_at,'updated_at',c.updated_at,
+ 'resolved_at',c.resolved_at,'reply_count',(SELECT count(*) FROM comment r WHERE r.parent_id=c.id)),
+ coalesce(c.author_type='member' OR c.id=$5 OR c.id=ANY($6::uuid[]),false)
+ FROM comment c CROSS JOIN anchor a WHERE c.workspace_id=$1 AND c.issue_id=$2 AND c.deleted_at IS NULL
+ AND (c.created_at>=a.at OR c.updated_at>=a.at OR (a.at IS NULL AND c.parent_id IS NULL)
+ OR comment_thread_root_id(c.id) IN (SELECT root FROM triggers))
+ ORDER BY c.created_at,c.id`, issue.WorkspaceID, issue.ID, task.AgentID, task.ID, task.TriggerCommentID, task.CoalescedCommentIds)
+	if err != nil {
+		return p, err
+	}
+	for rows.Next() {
+		var raw json.RawMessage
+		var protected bool
+		if err := rows.Scan(&raw, &protected); err != nil {
+			rows.Close()
+			return p, err
+		}
+		p.Comments = append(p.Comments, raw)
+		p.protected = append(p.protected, protected)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return p, err
+	}
+	prs, err := h.Queries.ListPullRequestsByIssue(ctx, issue.ID)
+	if err != nil {
+		return p, err
+	}
+	for _, pr := range prs {
+		// Never present checks from another head as current. Labels and reviews are
+		// read from the stored review receipt, never from live GitHub.
+		snapshot := issuePullRequestRowToResponse(pr, true)
+		entry := map[string]any{"number": pr.PrNumber, "url": pr.HtmlUrl, "head_sha": pr.HeadSha, "draft": pr.State == "draft", "snapshot": snapshot,
+			"snapshot_head_sha": pr.SnapshotHeadSha, "snapshot_fetched_at": timestampToPtr(pr.SnapshotFetchedAt), "labels": nil, "last_verdict": nil, "verdict_sha": nil}
+		pass, err := h.Queries.GetAgentReviewPass(ctx, db.GetAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return p, err
+		}
+		if err == nil {
+			entry["labels"] = pass.Labels
+			entry["last_verdict"] = "PASS"
+			entry["verdict_sha"] = pass.HeadSha
+			entry["verdict_at"] = timestampToString(pass.CreatedAt)
+		}
+		entry["labels_source"] = "last recorded review; not a live label lookup"
+		p.PullRequests = append(p.PullRequests, entry)
+	}
+	err = h.DB.QueryRow(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'instruction',instruction,
+ 'kind',kind,'condition',condition,'next_fire_at',next_fire_at) ORDER BY created_at,id),'[]'::jsonb)
+ FROM issue_wakeup WHERE workspace_id=$1 AND issue_id=$2 AND agent_id=$3 AND enabled
+ AND (expires_at IS NULL OR expires_at>now())`, issue.WorkspaceID, issue.ID, task.AgentID).Scan(&p.Wakeups)
+	if err != nil {
+		return p, err
+	}
+	err = h.DB.QueryRow(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_object('id',id,'agent_id',agent_id,
+ 'status',status,'started_at',started_at) ORDER BY created_at,id),'[]'::jsonb)
+ FROM agent_task_queue WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id=$1) AND issue_id=$2 AND status IN ('queued','dispatched','running')`, issue.WorkspaceID, issue.ID).Scan(&p.ActiveRuns)
+	p.ReadAt = time.Now().UTC().Format(time.RFC3339Nano)
+	return p, err
 }

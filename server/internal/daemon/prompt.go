@@ -515,7 +515,12 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		// Same opening read as the assignment path: workflow step 2 owns the
 		// catch-up rule and the thread expansion; this line only hands over the
 		// two commands that carry this issue's real id (MUL-10559, MUL-10759).
-		fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID, task.IssueID)
+		if len(task.FirstTurnIssue) > 0 {
+			b.WriteString(firstTurnPackPrompt(task))
+		} else {
+			fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID, task.IssueID)
+		}
+		b.WriteString("Decide whether the wakeup goal is met; the trigger reports a fact, not business completion.\n")
 		if task.WakeupSystemRule != "" {
 			// Platform rules belong to the issue, not to a run; members manage them.
 			fmt.Fprintf(&b, "This wakeup is the platform's sub-issue rule for this issue. Do not try to change or disable it; members manage it on the issue.\n")
@@ -558,15 +563,8 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		}
 		b.WriteString("\n")
 	}
-	// The claim already answered both opening reads (MUL-11514): the server
-	// rendered the issue as this agent would read it and found no comments.
-	// Workflow steps 1 and 2 name this record as their answer. The compact
-	// record is one line of JSON, so nothing in it can close the fence.
 	if len(task.FirstTurnIssue) > 0 {
-		fmt.Fprintf(&b, "The server read this issue when it handed you this run, which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get %s --compact --output json` prints it:\n\n", task.IssueID)
-		b.WriteString("```json\n")
-		b.Write(task.FirstTurnIssue)
-		b.WriteString("\n```\n\nDo NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.\n")
+		b.WriteString(firstTurnPackPrompt(task))
 		return b.String()
 	}
 	// The issue read and the comment scan are independent, so this line asks
@@ -841,6 +839,15 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	if block := explicitSkillSelectionBlock(task, opts.chatSkillRefs, opts.skillDirectories); block != "" {
 		b.WriteString(block)
 	}
+	replyParentID := task.TriggerCommentID
+	effectiveThreadID := task.TriggerThreadID
+	if task.TriggerReplyOverride {
+		replyParentID = task.TriggerReplyParentID
+		if replyParentID == "" {
+			effectiveThreadID = ""
+		}
+	}
+	openingReadsStart := b.Len()
 	// Issue-reading pointer (MUL-7344). Same gate as the comment hint below —
 	// `resumed` is computed once for both, so one turn can never claim the
 	// session is warm enough to skip the issue read while treating it as cold
@@ -887,14 +894,6 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	// recovery outbox row), route both thread reads and the reply --parent to
 	// the original discussion thread (or top-level when TriggerReplyParentID is
 	// empty) instead of nesting replies under the hidden signal row (MUL-10854).
-	replyParentID := task.TriggerCommentID
-	effectiveThreadID := task.TriggerThreadID
-	if task.TriggerReplyOverride {
-		replyParentID = task.TriggerReplyParentID
-		if replyParentID == "" {
-			effectiveThreadID = ""
-		}
-	}
 
 	var hint string
 	if replyParentID != "" {
@@ -917,6 +916,13 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 	} else {
 		fmt.Fprintf(&b, "Read the discussion: scan with `multica issue comment list %s --roots-only --summary --compact --output json`, then expand what matters with `--thread <thread-id> --tail 30 --compact`.\n\n", task.IssueID)
 	}
+	if len(task.FirstTurnIssue) > 0 {
+		prefix := b.String()[:openingReadsStart]
+		b.Reset()
+		b.WriteString(prefix)
+		b.WriteString(firstTurnPackPrompt(task))
+	}
+
 	// Reply routing. When this run coalesced comments spanning MORE THAN ONE
 	// root thread, answer each thread in its own thread instead of dumping one
 	// merged comment (MUL-4348). Same-thread follow-ups collapse to a single
@@ -1358,3 +1364,8 @@ const memberAsksInCommandEditedNote = "For an edited comment shown as a label, t
 // editedCommentGuidance is the shared instruction for any edited comment a
 // resumed session receives, trigger or folded-in (MUL-8218).
 const editedCommentGuidance = "The text quoted in this prompt is the current version and the only one to act on; treat any earlier wording, and plans that depended on it, as withdrawn. Work already done in this session (file changes, commands, posted comments) still happened and was not rolled back — re-evaluate what remains against the current text instead of repeating it or assuming it was undone."
+
+// One renderer replaces the same board reads for assignments, comments and wakeups.
+func firstTurnPackPrompt(task Task) string {
+	return "The server assembled this issue start pack at claim time. It answers workflow steps 1 and 2 for the included content.\n\n```json\n" + string(task.FirstTurnIssue) + "\n```\n\nStart at step 3. Do not repeat issue, comment, PR-list, wakeup-list or active-run reads unless new activity arrives or dropped_comments is nonzero and the omitted discussion is needed. PR snapshots are observations, not merge authorization: verify the live head, labels, checks and exact-head review before any PR mutation. Unknown snapshot fields are not PASS.\n"
+}

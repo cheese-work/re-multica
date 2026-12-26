@@ -147,21 +147,21 @@ func TestClaimFirstTurnIssueMatchesTheRunsOwnRead(t *testing.T) {
 				t.Fatalf("first_turn_issue is not JSON: %v", err)
 			}
 			read := readIssueAsRun(t, claim.AuthToken, issueID)
-			if !reflect.DeepEqual(carried, read) {
+			if !reflect.DeepEqual(carried["issue"], read) {
 				t.Fatalf("first_turn_issue differs from the run's own read:\n  claim %s\n  read  %v", claim.FirstTurnIssue, read)
 			}
-			attachments, _ := carried["attachments"].([]any)
+			attachments, _ := carried["issue"].(map[string]any)["attachments"].([]any)
 			if len(attachments) != 1 || attachments[0].(map[string]any)["filename"] != "spec.txt" {
-				t.Fatalf("attachments = %v, want only the referenced spec.txt", carried["attachments"])
+				t.Fatalf("attachments = %v, want only the referenced spec.txt", carried["issue"].(map[string]any)["attachments"])
 			}
-			blockedBy, _ := carried["blocked_by"].([]any)
+			blockedBy, _ := carried["issue"].(map[string]any)["blocked_by"].([]any)
 			if len(blockedBy) != tc.wantBlockedBy {
-				t.Fatalf("blocked_by = %v, want %d visible blocker(s)", carried["blocked_by"], tc.wantBlockedBy)
+				t.Fatalf("blocked_by = %v, want %d visible blocker(s)", carried["issue"].(map[string]any)["blocked_by"], tc.wantBlockedBy)
 			}
-			if carried["blocked_count"] != float64(1) {
-				t.Fatalf("blocked_count = %v, want 1", carried["blocked_count"])
+			if carried["issue"].(map[string]any)["blocked_count"] != float64(1) {
+				t.Fatalf("blocked_count = %v, want 1", carried["issue"].(map[string]any)["blocked_count"])
 			}
-			if _, ok := carried["pinned_comments"]; ok {
+			if _, ok := carried["issue"].(map[string]any)["pinned_comments"]; ok {
 				t.Fatalf("compact record carries an empty pinned_comments: %s", claim.FirstTurnIssue)
 			}
 		})
@@ -171,7 +171,7 @@ func TestClaimFirstTurnIssueMatchesTheRunsOwnRead(t *testing.T) {
 // Every run that does not open with the two reads, and every issue the record
 // would not fully answer, gets no first-turn record: the daemon then hands the
 // reads over as before.
-func TestClaimFirstTurnIssueOnlyForColdStartsWithoutComments(t *testing.T) {
+func TestClaimFirstTurnIssueIncludesDiscussionAndContinuations(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
@@ -221,7 +221,7 @@ func TestClaimFirstTurnIssueOnlyForColdStartsWithoutComments(t *testing.T) {
 			runtimeID := createClaimReclaimRuntime(t, ctx, "First turn runtime "+tc.name)
 			agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "First turn agent "+tc.name)
 			tc.seed(t, agentID, runtimeID, issueID)
-			if claim := claimFirstTurn(t, runtimeID, tc.capable); len(claim.FirstTurnIssue) != 0 {
+			if claim := claimFirstTurn(t, runtimeID, tc.capable); (len(claim.FirstTurnIssue) != 0) != (tc.name == "issue with a comment" || tc.name == "comment-triggered run" || tc.name == "resumed session") {
 				t.Fatalf("first_turn_issue = %s, want none", claim.FirstTurnIssue)
 			}
 		})
@@ -268,9 +268,11 @@ func TestClaimFirstTurnIssueSnapshotsTheFlushedDescription(t *testing.T) {
 		t.Fatalf("collab flush calls = %d, want 1", got)
 	}
 	var carried struct {
-		Description string `json:"description"`
+		Issue struct {
+			Description string `json:"description"`
+		} `json:"issue"`
 	}
-	if err := json.Unmarshal(claim.FirstTurnIssue, &carried); err != nil || carried.Description != "Typed live" {
+	if err := json.Unmarshal(claim.FirstTurnIssue, &carried); err != nil || carried.Issue.Description != "Typed live" {
 		t.Fatalf("first_turn_issue must carry the flushed description, got %s (%v)", claim.FirstTurnIssue, err)
 	}
 	var raw []byte
@@ -286,7 +288,7 @@ func TestClaimFirstTurnIssueSnapshotsTheFlushedDescription(t *testing.T) {
 	}
 }
 
-func TestClaimNeedsFirstTurnIssueExcludesPriorWorkDirAndUnavailableResume(t *testing.T) {
+func TestClaimNeedsFirstTurnIssueIncludesPriorWorkDirAndUnavailableResume(t *testing.T) {
 	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/api/daemon/runtimes/r1/tasks/claim", nil)
 	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityFirstTurnIssueV1)
@@ -295,11 +297,11 @@ func TestClaimNeedsFirstTurnIssueExcludesPriorWorkDirAndUnavailableResume(t *tes
 	if !claimNeedsFirstTurnIssue(req, baseTask, &AgentTaskResponse{}) {
 		t.Fatal("expected cold-start assignment with capability to be eligible")
 	}
-	if claimNeedsFirstTurnIssue(req, baseTask, &AgentTaskResponse{PriorWorkDir: "/tmp/prior-workdir"}) {
-		t.Fatal("expected run with PriorWorkDir (cross-runtime continuation) to be excluded")
+	if !claimNeedsFirstTurnIssue(req, baseTask, &AgentTaskResponse{PriorWorkDir: "/tmp/prior-workdir"}) {
+		t.Fatal("expected cross-runtime continuation to receive a pack")
 	}
-	if claimNeedsFirstTurnIssue(req, baseTask, &AgentTaskResponse{PriorSessionResumeUnavailable: true}) {
-		t.Fatal("expected run with PriorSessionResumeUnavailable to be excluded")
+	if !claimNeedsFirstTurnIssue(req, baseTask, &AgentTaskResponse{PriorSessionResumeUnavailable: true}) {
+		t.Fatal("expected unavailable resume to receive a pack")
 	}
 }
 
@@ -418,8 +420,8 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 		if got := flushCalls.Load(); got != 1 {
 			t.Fatalf("collab flush calls = %d, want 1 (test must actually exercise post-flush recheck)", got)
 		}
-		if len(claim.FirstTurnIssue) != 0 {
-			t.Fatalf("first_turn_issue carried despite comment arriving during flush: %s", claim.FirstTurnIssue)
+		if !strings.Contains(string(claim.FirstTurnIssue), "New concurrent comment") {
+			t.Fatalf("start pack missing comment arriving during flush: %s", claim.FirstTurnIssue)
 		}
 	})
 
@@ -617,5 +619,64 @@ func TestClaimFirstTurnIssueIgnoresPriorQuickCreateSession(t *testing.T) {
 	}
 	if len(resp.Task.FirstTurnIssue) == 0 {
 		t.Fatal("first_turn_issue omitted after prior quick_create task on the same agent")
+	}
+}
+
+func TestFirstTurnPackBudgetProtectsMemberAndTrigger(t *testing.T) {
+	p := firstTurnPack{Issue: json.RawMessage(`{"id":"i"}`), Comments: []json.RawMessage{
+		json.RawMessage(`{"content":"` + strings.Repeat("x", maxFirstTurnIssueBytes) + `"}`),
+		json.RawMessage(`{"content":"owner"}`), json.RawMessage(`{"content":"trigger"}`)}, protected: []bool{false, true, true}}
+	got := fitFirstTurnPack(p)
+	if len(got) > maxFirstTurnIssueBytes || !strings.Contains(string(got), `"dropped_comments":1`) || !strings.Contains(string(got), "owner") || !strings.Contains(string(got), "trigger") {
+		t.Fatalf("bad pack %s", got)
+	}
+	p.Comments = []json.RawMessage{json.RawMessage(`{"content":"` + strings.Repeat("x", maxFirstTurnIssueBytes) + `"}`)}
+	p.protected = []bool{true}
+	if got := fitFirstTurnPack(p); got != nil {
+		t.Fatal("oversize protected content must fall back")
+	}
+}
+
+func TestFirstTurnPackClaimStoredStateAndDelta(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	ctx := context.Background()
+	issue, err := testHandler.Queries.GetIssue(ctx, parseUUID(f.issueID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := dbfx.Comment(t, f.issueID, "old unrelated reply")
+	trigger := dbfx.Comment(t, f.issueID, "trigger kept")
+	child := dbfx.Comment(t, f.issueID, "trigger discussion", testutil.Cols{"parent_id": trigger})
+	_ = child
+	dbfx.Exec(t, `UPDATE comment SET created_at=now()-interval '3 hour',updated_at=now()-interval '3 hour' WHERE id=$1`, old)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET started_at=now()-interval '1 hour' WHERE id=$1`, f.authorTaskID)
+	// Prior anchor belongs to this agent, independent of provider resume availability.
+	dbfx.Exec(t, `UPDATE agent_task_queue SET agent_id=$2 WHERE id=$1`, f.authorTaskID, f.reviewerID)
+	task.TriggerCommentID = parseUUID(trigger)
+	dbfx.Insert(t, "issue_wakeup", testutil.Cols{"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": f.issueID, "agent_id": f.reviewerID, "created_by": testUserID, "instruction": "own wakeup", "kind": "condition", "mode": "once", "condition": testutil.Raw(`'{"type":"pr_checks_terminal"}'::jsonb`)})
+	_, err = testHandler.Queries.UpsertAgentReviewPass(ctx, db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: parseUUID(f.prID), IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: "openai", HeadSha: reviewHeadH, BaseSha: reviewBaseB, Labels: []string{"hold"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.gh.calls.Load()
+	pack, err := testHandler.firstTurnPack(ctx, &task, issue, json.RawMessage(`{"id":"issue"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(fitFirstTurnPack(pack))
+	for _, want := range []string{"trigger kept", "trigger discussion", "own wakeup", reviewHeadH, `"last_verdict":"PASS"`, `"labels":["hold"]`, f.taskID, `"read_at"`} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("pack missing %q: %s", want, raw)
+		}
+	}
+	if strings.Contains(raw, "old unrelated reply") {
+		t.Fatal("delta includes old unrelated comment")
+	}
+	if f.gh.calls.Load() != before {
+		t.Fatal("pack contacted GitHub")
 	}
 }
