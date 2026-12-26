@@ -165,7 +165,7 @@ func (s *Service) remoteRun(ctx context.Context, rn *run, app RemoteApp, name st
 			if err != nil && !unauthorized(err) {
 				err = errors.New("Apify request failed")
 			} else if err == nil {
-				result = app.guard.result(result, util.UUIDToString(acct.connectionID), token)
+				result = app.guard.result(result, util.UUIDToString(acct.connectionID), token, args)
 			}
 		}
 		return err

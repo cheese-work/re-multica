@@ -640,10 +640,7 @@ func (s *Service) remoteTools(ctx context.Context, app RemoteApp, acct account) 
 			continue
 		}
 		if app.guard != nil {
-			var descriptor map[string]any
-			_ = json.Unmarshal(raw, &descriptor)
-			descriptor["description"] = "Bounded public-data access. call-actor permits only automation-lab/google-play-app-catalog-details (maxItems), webdatalabs/google-play-reviews-scraper (maxReviews, includeAuthorNames=false), apify/facebook-ads-scraper (resultsLimit), lexis-solutions/google-ads-scraper (maxItems). Supply one public startUrls entry, an integer limit 1..100, and callOptions with maxItems 1..100 and maxTotalChargeUsd >0 and <=0.1. get-dataset-items requires limit 1..100 and a datasetId returned by an allowed call in this account within one hour. Other inputs and tools are refused. Free-form output is omitted."
-			raw, _ = json.Marshal(descriptor)
+			raw = apifyDescriptor(raw)
 		}
 		tool := RemoteTool{Name: t.Name, Description: t.Description, Raw: raw}
 		if t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint {
