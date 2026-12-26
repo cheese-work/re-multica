@@ -1320,7 +1320,7 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	}
 	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE '" + fallbackSource + "' END"
 
-	directRankExpr = rankExactSpelling(directRankExpr, len(exactParams), !isDigitsOnly(phrase))
+	directRankExpr = rankExactSpelling(directRankExpr, len(exactParams), !skipComments && !isDigitsOnly(phrase))
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
 		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
 			%s AS cancelled_rank,

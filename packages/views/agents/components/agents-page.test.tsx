@@ -571,7 +571,8 @@ describe("AgentsPage status hierarchy and duplicate suppression (MUL-12329)", ()
 
     // Unbound: warning badge in Status only — Runtime cell drops the duplicate label.
     const unboundRow = rowFor("Zeta Unbound");
-    expect(within(unboundRow).getAllByText("Needs a runtime")).toHaveLength(1);
+    // The name cell's phone line is hidden on wide lists, where Status shows.
+    expect(within(unboundRow).getAllByText("Needs a runtime", { ignore: "[class*='@2xl:hidden']" })).toHaveLength(1);
     expect(unboundRow.querySelector('[data-slot="badge"]')).toHaveAttribute("data-variant", "warning");
   });
 
@@ -584,7 +585,7 @@ describe("AgentsPage status hierarchy and duplicate suppression (MUL-12329)", ()
 
     renderPage();
 
-    expect(screen.getByText("Needs a runtime")).toBeInTheDocument();
+    expect(screen.getByText("Needs a runtime", { ignore: "[class*='@2xl:hidden']" })).toBeInTheDocument();
     expect(avatarPropsSpy).toHaveBeenCalledWith(
       expect.objectContaining({ actorType: "agent", showStatusDot: true }),
     );
