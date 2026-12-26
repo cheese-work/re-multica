@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -41,7 +43,7 @@ func TestIssueCreateRepoWarning(t *testing.T) {
 						select {
 						case <-r.Context().Done():
 							return
-						case <-time.After(300 * time.Millisecond):
+						case <-time.After(10 * time.Second):
 						}
 					}
 					resources := []any{}
@@ -90,6 +92,83 @@ func TestIssueCreateRepoWarning(t *testing.T) {
 			}
 			if tc.wantWarning && !strings.Contains(got, "--repo https://github.com/example/video") {
 				t.Fatalf("missing repo command: %s", got)
+			}
+		})
+	}
+}
+
+func TestIssueCreateRepoWarningLatency(t *testing.T) {
+	for _, withEmpty := range []bool{false, true} {
+		t.Run(fmt.Sprint("empty-projects-", withEmpty), func(t *testing.T) {
+			var active, peak, calls atomic.Int32
+			posted := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/projects":
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+					projects := []any{}
+					for i := 0; i < 30; i++ {
+						projects = append(projects, map[string]any{"id": fmt.Sprintf("p%d", i), "resource_count": 1})
+					}
+					if withEmpty {
+						projects = append(projects, map[string]any{"id": "empty", "resource_count": 0})
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"projects": projects})
+				case strings.HasSuffix(r.URL.Path, "/resources"):
+					if strings.Contains(r.URL.Path, "/empty/") {
+						t.Error("fetched empty project")
+						http.NotFound(w, r)
+						return
+					}
+					calls.Add(1)
+					n := active.Add(1)
+					defer active.Add(-1)
+					for old := peak.Load(); n > old; old = peak.Load() {
+						if peak.CompareAndSwap(old, n) {
+							break
+						}
+					}
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"resources": []any{}})
+				case r.URL.Path == "/api/issues":
+					posted = true
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": "i1", "title": "latency control"})
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("MULTICA_SERVER_URL", srv.URL)
+			t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+			t.Setenv("MULTICA_TOKEN", "mul_test")
+			for _, key := range []string{"MULTICA_TASK_ID", "MULTICA_AGENT_ID", "MULTICA_QUICK_CREATE_TASK_ID", "MULTICA_QUICK_CREATE_ATTACHMENT_IDS"} {
+				t.Setenv(key, "")
+			}
+			cmd := newIssueCreateTestCmd()
+			_ = cmd.Flags().Set("title", "latency control")
+			_ = cmd.Flags().Set("project", "")
+			_ = cmd.Flags().Set("description", "https://github.com/example/unattached")
+			var stderr bytes.Buffer
+			cmd.SetErr(&stderr)
+			if err := runIssueCreate(cmd, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !posted || !strings.Contains(stderr.String(), "--repo https://github.com/example/unattached") {
+				t.Fatalf("posted=%v warning=%q", posted, stderr.String())
+			}
+			if calls.Load() != 30 {
+				t.Fatalf("resource requests=%d, want 30", calls.Load())
+			}
+			if peak.Load() > 5 {
+				t.Fatalf("unbounded resource concurrency: %d", peak.Load())
 			}
 		})
 	}

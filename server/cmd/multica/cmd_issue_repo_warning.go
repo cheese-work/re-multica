@@ -10,6 +10,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 )
 
 // URLs include deep links; bare owner/repo references also occur in briefs.
@@ -30,7 +31,7 @@ func warnIssueRepos(ctx context.Context, client *cli.APIClient, cmd *cobra.Comma
 		return
 	}
 	// Advisory reads have a separate bounded budget; creation keeps its context.
-	lookupCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := findIssueRepoProjects(lookupCtx, client, repos, owners); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not check repository project links: %v\n", err)
@@ -48,37 +49,57 @@ func findIssueRepoProjects(ctx context.Context, client *cli.APIClient, repos, ow
 		params := url.Values{"workspace_id": {client.WorkspaceID}, "include_archived": {"true"}, "limit": {"200"}, "offset": {fmt.Sprint(offset)}}
 		var page struct {
 			Projects []struct {
-				ID string `json:"id"`
+				ID            string `json:"id"`
+				ResourceCount *int   `json:"resource_count"`
 			} `json:"projects"`
 			HasMore bool `json:"has_more"`
 		}
 		if err := client.GetJSON(ctx, "/api/projects?"+params.Encode(), &page); err != nil {
 			return err
 		}
-		for _, project := range page.Projects {
-			var result struct {
-				Resources []struct {
-					Type string `json:"resource_type"`
-					Ref  struct {
-						URL string `json:"url"`
-					} `json:"resource_ref"`
-				} `json:"resources"`
+		reposByProject := make([][]string, len(page.Projects))
+		group, fetchCtx := errgroup.WithContext(ctx)
+		group.SetLimit(5)
+		for index, project := range page.Projects {
+			// Older servers omit counts; unknown counts still need a lookup.
+			if project.ResourceCount != nil && *project.ResourceCount == 0 {
+				continue
 			}
-			if err := client.GetJSON(ctx, "/api/projects/"+project.ID+"/resources", &result); err != nil {
-				return err
-			}
-			for _, resource := range result.Resources {
-				if resource.Type == "github_repo" {
-					repo := normalizeGHRepoSpec(resource.Ref.URL)
-					if repo != "" {
-						owners[issueRepoOwner(repo)] = true
+			group.Go(func() error {
+				var result struct {
+					Resources []struct {
+						Type string `json:"resource_type"`
+						Ref  struct {
+							URL string `json:"url"`
+						} `json:"resource_ref"`
+					} `json:"resources"`
+				}
+				if err := client.GetJSON(fetchCtx, "/api/projects/"+project.ID+"/resources", &result); err != nil {
+					return err
+				}
+				for _, resource := range result.Resources {
+					if resource.Type == "github_repo" {
+						if repo := normalizeGHRepoSpec(resource.Ref.URL); repo != "" {
+							reposByProject[index] = append(reposByProject[index], repo)
+						}
 					}
-					if _, wanted := repos[repo]; wanted {
-						repos[repo] = true
-					}
+				}
+				return nil
+			})
+		}
+		if err := group.Wait(); err != nil {
+			return err
+		}
+		// Merge only after readers finish; the shared maps stay single-writer.
+		for _, projectRepos := range reposByProject {
+			for _, repo := range projectRepos {
+				owners[issueRepoOwner(repo)] = true
+				if _, wanted := repos[repo]; wanted {
+					repos[repo] = true
 				}
 			}
 		}
+
 		if !page.HasMore {
 			return nil
 		}
