@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 )
 
 // Agent questions (MUL-7067). `issue question ask` posts a comment that the
@@ -78,6 +79,7 @@ func init() {
 	issueQuestionCmd.AddCommand(issueQuestionRevokeCmd)
 
 	f := issueQuestionAskCmd.Flags()
+	f.String("decision-kind", "", "Decision route: gate1_design, gate2_preview or risk (required when parking under the evidence gate)")
 	f.String("file", "", "UTF-8 JSON file with the questions (see the format above). The path must be inside the current working directory unless --allow-external-file is set.")
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
@@ -104,6 +106,14 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	payload.Text = text
+	if cmd.Flags().Changed("decision-kind") {
+		raw, _ := cmd.Flags().GetString("decision-kind")
+		kind, err := transitiongate.ParseDecisionKind(raw)
+		if err != nil {
+			return err
+		}
+		payload.DecisionKind = kind
+	}
 	if file, _ := cmd.Flags().GetString("scope-file"); file != "" {
 		if payload.Scope, err = scopeFromCheckout(file); err != nil {
 			return fmt.Errorf("--scope-file: %w", err)
@@ -168,9 +178,10 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	body := map[string]any{
 		"content": content,
 		"question": agentquestion.Payload{
-			Gate:      normalized.Gate,
-			Scope:     normalized.Scope,
-			Questions: normalized.Questions,
+			DecisionKind: normalized.DecisionKind,
+			Gate:         normalized.Gate,
+			Scope:        normalized.Scope,
+			Questions:    normalized.Questions,
 		},
 	}
 	if parentID != "" {
