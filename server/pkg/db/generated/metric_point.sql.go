@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearMetricPoints = `-- name: ClearMetricPoints :exec
+UPDATE metric_point SET value = NULL
+WHERE workspace_id = $1 AND source = $2 AND at = $3
+`
+
+type ClearMetricPointsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Source      string      `json:"source"`
+	At          pgtype.Date `json:"at"`
+}
+
+func (q *Queries) ClearMetricPoints(ctx context.Context, arg ClearMetricPointsParams) error {
+	_, err := q.db.Exec(ctx, clearMetricPoints, arg.WorkspaceID, arg.Source, arg.At)
+	return err
+}
+
 const listMetricPoints = `-- name: ListMetricPoints :many
 SELECT metric, scope_type, scope_id, at, value, source
 FROM metric_point
@@ -58,4 +74,34 @@ func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const upsertMetricPoint = `-- name: UpsertMetricPoint :exec
+INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE
+SET value = EXCLUDED.value, source = EXCLUDED.source
+`
+
+type UpsertMetricPointParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Metric      string        `json:"metric"`
+	ScopeType   string        `json:"scope_type"`
+	ScopeID     string        `json:"scope_id"`
+	At          pgtype.Date   `json:"at"`
+	Value       pgtype.Float8 `json:"value"`
+	Source      string        `json:"source"`
+}
+
+func (q *Queries) UpsertMetricPoint(ctx context.Context, arg UpsertMetricPointParams) error {
+	_, err := q.db.Exec(ctx, upsertMetricPoint,
+		arg.WorkspaceID,
+		arg.Metric,
+		arg.ScopeType,
+		arg.ScopeID,
+		arg.At,
+		arg.Value,
+		arg.Source,
+	)
+	return err
 }

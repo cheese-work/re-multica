@@ -3,3 +3,13 @@ SELECT metric, scope_type, scope_id, at, value, source
 FROM metric_point
 WHERE workspace_id = @workspace_id AND at >= @since AND at <= @until
 ORDER BY at, metric, scope_type, scope_id;
+
+-- name: UpsertMetricPoint :exec
+INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
+VALUES (@workspace_id, @metric, @scope_type, @scope_id, @at, @value, @source)
+ON CONFLICT (workspace_id, metric, scope_type, scope_id, at) DO UPDATE
+SET value = EXCLUDED.value, source = EXCLUDED.source;
+
+-- name: ClearMetricPoints :exec
+UPDATE metric_point SET value = NULL
+WHERE workspace_id = @workspace_id AND source = @source AND at = @at;
