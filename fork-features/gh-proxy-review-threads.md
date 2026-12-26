@@ -1,8 +1,8 @@
 ### gh-proxy-review-threads · Resolve review threads with scoped App credentials
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #240
 - **Gap:** ID-only review thread mutations cannot select an App credential outside a repository checkout.
 - **Reproduce:** Run `gh api graphql` with an ID-only `resolveReviewThread` outside a checkout in a managed run; no repository token is selected.
 - **Retire when:** Upstream resolves review thread node ownership with existing single-repository run credentials before selecting the mutation token.
