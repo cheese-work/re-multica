@@ -100,3 +100,46 @@ func TestRequestGHProxyAuth_GraphQLRepo(t *testing.T) {
 		})
 	}
 }
+
+// GraphQL ends a comment at CR, LF or CRLF. Reading past a CR would hide the
+// mutation after it and pick the App token for a write.
+func TestGraphQLCommentLineTerminators(t *testing.T) {
+	const widget = "https://github.com/acme/widget"
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req ghProxyAuthRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		resp := ghProxyAuthResponse{Mode: "host_fallback"}
+		if req.RepoURL == widget {
+			resp = ghProxyAuthResponse{Mode: "bot", Token: "app-token"}
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer daemon.Close()
+	u, err := url.Parse(daemon.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	read := `{repository(owner:"acme",name:"widget"){id}}`
+	write := `mutation{addStar(input:{starrableId:"x"}){clientMutationId}}\nquery Q` + read
+	for name, eol := range map[string]string{"CR": "\r", "LF": "\n", "CRLF": "\r\n"} {
+		for _, tc := range []struct{ kind, document, wantRepo, wantMode string }{
+			{"read", read, widget, "bot"},
+			{"mutation", write, "", "host_fallback"},
+		} {
+			t.Run(name+" "+tc.kind, func(t *testing.T) {
+				args := []string{"api", "graphql", "-f", "query=# note" + eol + tc.document}
+				if got := graphQLQueryRepoURL(args); got != tc.wantRepo {
+					t.Errorf("graphQLQueryRepoURL = %q, want %q", got, tc.wantRepo)
+				}
+				resp, err := requestGHProxyAuth(u.Port(), "task-token", classifyGHInvocation(args, "", ""))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resp.Mode != tc.wantMode {
+					t.Errorf("Mode = %q, want %q", resp.Mode, tc.wantMode)
+				}
+			})
+		}
+	}
+}

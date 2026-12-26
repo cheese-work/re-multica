@@ -10,7 +10,7 @@ import (
 
 // Strings and comments are whole tokens, so text inside them never reads as
 // syntax. Whitespace and commas are insignificant in GraphQL.
-var graphQLToken = regexp.MustCompile(`"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*|\$?[_A-Za-z][_0-9A-Za-z]*|[^\s,]`)
+var graphQLToken = regexp.MustCompile(`"""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\\r\n])*"|#[^\r\n]*|\$?[_A-Za-z][_0-9A-Za-z]*|[^\s,]`)
 
 // graphQLQueryRepoURL returns the one repository a `gh api graphql` query names
 // through repository(owner:, name:), with literals or -f/-F variables. It
