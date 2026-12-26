@@ -310,9 +310,10 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
   const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: () => {} };
-  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, deps);
+  const served = [];
+  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, { ...deps, served: (sha) => served.push(sha) });
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
-  return { h, host, go, read, state };
+  return { h, host, go, read, state, served };
 }
 
 // Every host command that is not a read.
@@ -552,6 +553,42 @@ test("verify never touches containers after a failed cutover, another deployment
   await refuses(none, none.h.live, /no runner baseline/);
 });
 
+// ---- what may be recorded as live ----
+
+const release = (e, c) => ({ sha: c, backend: ref("backend", "1"), web: ref("web", "1") });
+
+test("verify reports the candidate as served only when it passes", async () => {
+  const ok = e5();
+  await ok.go(release(ok, ok.h.plain));
+  assert.deepEqual(ok.served, [], "the deploy job itself reports nothing");
+  await ok.go({ sha: ok.h.plain, verify: true });
+  assert.deepEqual(ok.served, [ok.h.plain]);
+  const dead = e5();
+  dead.host.dead.add("fe");
+  await assert.rejects(dead.go({ sha: dead.h.live, verify: true }), /recreated once/);
+  const unfinished = e5({ marker: "armed" });
+  await assert.rejects(unfinished.go({ sha: unfinished.h.live, verify: true }), /deployments are armed/);
+  const untouched = e5();
+  await assert.rejects(untouched.go({ sha: untouched.h.plain, verify: true }), /not the candidate/);
+  assert.deepEqual([...dead.served, ...unfinished.served, ...untouched.served], []);
+});
+
+test("after a successful rollback verify reports the commit now served, and nothing when the rollback failed", async () => {
+  const back = e5({ broken: [dg("1")] });
+  await assert.rejects(back.go(release(back, back.h.plain)), /rolled back to/);
+  await assert.rejects(back.go({ sha: back.h.plain, verify: true }), /suspended/);
+  assert.deepEqual(back.served, [back.h.live]);
+  const lost = e5({ broken: [dg("1")] });
+  lost.host.onCall = (args) => { if (args[0] === "pull" && args[1].endsWith(dg("a"))) lost.host.dead.add("fe"); };
+  lost.host.stuck = true;
+  await assert.rejects(lost.go(release(lost, lost.h.plain)), /rollback to .* failed/);
+  await assert.rejects(lost.go({ sha: lost.h.plain, verify: true }));
+  const blocked = e5({ broken: [dg("3")] });
+  await assert.rejects(blocked.go({ sha: blocked.h.migrating, backend: ref("backend", "3"), web: ref("web", "3") }), /rollback blocked/);
+  await assert.rejects(blocked.go({ sha: blocked.h.migrating, verify: true }));
+  assert.deepEqual([...lost.served, ...blocked.served], []);
+});
+
 // ---- workflow wiring ----
 
 const workflowPath = repoFile(".github/workflows/cd-deploy.yml");
@@ -627,6 +664,36 @@ test("every action the deploy workflow uses is pinned in actions.lock", { skip: 
   const lock = readFileSync(repoFile(".github/workflows/actions.lock"), "utf8").split("\n    '.github/workflows/cd-deploy.yml':\n")[1]?.split(/\n    '/)[0] ?? "";
   const used = [...new Set([...workflow().matchAll(/uses: ([^.]\S+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(used, [...lock.matchAll(/- '(\S+)'/g)].map((m) => m[1]).sort());
+});
+
+test("only the record job may write deployments, and it runs no repository code", { skip: workflowSkip }, () => {
+  const wf = workflow();
+  assert.equal((wf.match(/deployments: write/g) ?? []).length, 1);
+  const record = job("record").replace(/^ *#.*$/gm, "");
+  assert.match(record, /^ {4}permissions:\n {6}deployments: write\n {4}steps:$/m);
+  assert.match(record, /^ {4}needs: verify$/m);
+  assert.match(record, /^ {4}runs-on: ubuntu-24\.04$/m);
+  assert.doesNotMatch(record, /uses:|checkout|node |scripts\//);
+  assert.match(job("verify"), /^ {4}outputs:\n {6}served: \$\{\{ steps\.verify\.outputs\.served \}\}$/m);
+  assert.match(job("verify"), /id: verify\n[\s\S]*cd-deploy\.mjs verify/);
+  assert.match(job("verify"), /!inputs\.dry_run/);
+  const runs = (served) => new Function("needs", "always", `return ${record.match(/^ {4}if: \$\{\{ (.*) \}\}$/m)[1]}`)({ verify: { outputs: { served } } }, () => true);
+  assert.equal(runs(SHA), true);
+  assert.equal(runs(""), false, "a failed verify or a dry run reports nothing");
+});
+
+test("the record job creates a successful live deployment of the served commit", { skip: workflowSkip }, () => {
+  const script = job("record").split("        run: |\n")[1].replace(/^ {10}/gm, "");
+  const dir = mkdtempSync(join(tmpdir(), "cd-record-"));
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncase "$*" in *--input*) cat > "${dir}/body"; echo 42;; esac\nexit \${GH_EXIT:-0}\n`, { mode: 0o755 });
+  const env = { PATH: `${dir}:${process.env.PATH}`, SERVED_SHA: SHA, GITHUB_REPOSITORY: "acme/fork", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "77" };
+  execFileSync("bash", ["-c", script], { env });
+  const body = JSON.parse(readFileSync(join(dir, "body"), "utf8"));
+  assert.deepEqual([body.ref, body.environment, body.auto_merge, body.required_contexts], [SHA, "live", false, []]);
+  const [create, status] = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  assert.match(create, /^api repos\/acme\/fork\/deployments /);
+  assert.match(status, /^api repos\/acme\/fork\/deployments\/42\/statuses .*state=success/);
+  assert.notEqual(spawnSync("bash", ["-c", script], { env: { ...env, GH_EXIT: "1" } }).status, 0, "an API failure turns the run red");
 });
 
 // ---- review findings on the first head: each case fails without its guard; the healthy control is the deploy test above ----
