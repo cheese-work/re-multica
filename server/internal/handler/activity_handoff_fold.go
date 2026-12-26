@@ -111,14 +111,14 @@ type handoffTaskLink struct {
 //  2. It was genuinely handed off to another agent and carried forward —
 //     proven by either:
 //     - a downstream task for a DIFFERENT agent triggered by, coalesced/delivered
-//     with (`TriggerCommentID`, `DeliveredCommentIds`, `CoalescedCommentIds`),
-//     or successfully steered (`Supplements` status != "failed") by this
-//     comment that is currently active OR produced a visible comment AFTER
-//     this comment (and at/after `delivered_at` for steering); OR
+//       with (`TriggerCommentID`, `DeliveredCommentIds`, `CoalescedCommentIds`),
+//       or successfully steered (`Supplements` status != "failed") by this
+//       comment that is currently active OR produced a visible comment AFTER
+//       this comment (and at/after `delivered_at` for steering); OR
 //     - a non-human `squad_handoff` activity (`dispatch`/`member`/`leader`)
-//     when no downstream task/steer link exists, carried forward by a
-//     subsequent different-agent comment in the same thread/round before any
-//     human comment.
+//       when no downstream task/steer link exists, carried forward by a
+//       subsequent different-agent comment in the same thread/round before any
+//       human comment.
 //
 // Failed steers, steers delivered after the target's only reply, independent
 // parallel replies to the same human request, standalone reports without pickup,

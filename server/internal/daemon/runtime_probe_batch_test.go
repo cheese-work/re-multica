@@ -381,8 +381,8 @@ func newBatchFixture(t *testing.T) *batchFixture {
 			call := registeredCall{
 				workspaceID:  body.WorkspaceID,
 				updateSource: body.UpdateSource,
-				versions:     map[string]string{},
-				names:        map[string]string{},
+				versions:    map[string]string{},
+				names:       map[string]string{},
 			}
 			var resp RegisterResponse
 			fx.mu.Lock()

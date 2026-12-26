@@ -31,8 +31,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
-	"github.com/multica-ai/multica/server/pkg/agent"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
 // larksuite/cli/sidecar Protocol V1 constants (retained for backward-compatible
@@ -54,8 +54,8 @@ const (
 )
 
 var allowedLarkSidecarHosts = map[string]bool{
-	"open.feishu.cn":     true,
-	"mcp.feishu.cn":      true,
+	"open.feishu.cn":    true,
+	"mcp.feishu.cn":     true,
 	"open.larksuite.com": true,
 	"mcp.larksuite.com":  true,
 }
