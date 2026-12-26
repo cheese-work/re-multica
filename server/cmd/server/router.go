@@ -2685,6 +2685,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/pull-requests/{prId}", h.UnlinkIssuePullRequest)
 					r.Post("/pull-requests/{prId}/agent-review-pass", h.RecordAgentReviewPass)
 					r.Put("/pr-auto-complete", h.SetIssuePRAutoComplete)
+					r.Get("/preview-proofs", h.ListPreviewProofs)
+					r.Post("/preview-proofs", h.CreatePreviewProof)
 				})
 			})
 
