@@ -817,6 +817,7 @@
       "members_read": "讀取成員列表",
       "storage_user": "為每位成員單獨儲存資料",
       "storage_workspace": "儲存工作區共享資料",
+      "repositories_read": "讀取此工作區連結的 GitHub 儲存庫中的程式碼和拉取請求",
       "net": "向 {{domain}} 傳送資料",
       "unknown": "無法識別的權限 — 請勿安裝"
     },

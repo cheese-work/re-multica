@@ -817,6 +817,7 @@
       "members_read": "멤버 목록 읽기",
       "storage_user": "멤버별로 데이터 저장",
       "storage_workspace": "워크스페이스 공유 데이터 저장",
+      "repositories_read": "이 워크스페이스에 연결된 GitHub 저장소의 코드와 풀 리퀘스트 읽기",
       "net": "{{domain}}(으)로 데이터 전송",
       "unknown": "알 수 없는 권한 — 설치하지 마세요"
     },

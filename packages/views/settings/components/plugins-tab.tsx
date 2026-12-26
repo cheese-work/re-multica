@@ -147,6 +147,7 @@ function scopeDescription(scope: string, t: Translate): string {
     case "members:read": return t(($) => $.plugins.scopes.members_read);
     case "storage:user": return t(($) => $.plugins.scopes.storage_user);
     case "storage:workspace": return t(($) => $.plugins.scopes.storage_workspace);
+    case "repositories:read": return t(($) => $.plugins.scopes.repositories_read);
     default: return t(($) => $.plugins.scopes.unknown);
   }
 }

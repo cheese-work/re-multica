@@ -825,6 +825,7 @@
       "members_read": "Lire la liste des membres",
       "storage_user": "Stocker des données pour chaque membre séparément",
       "storage_workspace": "Stocker des données partagées par l'espace de travail",
+      "repositories_read": "Lire le code et les pull requests des dépôts GitHub liés à cet espace de travail",
       "net": "Envoyer des données vers {{domain}}",
       "unknown": "Accès non reconnu — ne pas installer"
     },
