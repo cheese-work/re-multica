@@ -821,5 +821,23 @@
     "stale_hint": "The installed build is older than the server pin. This view only reports version status.",
     "unavailable_hint": "No version can be confirmed. Check again or contact the server operator.",
     "check_again": "Check again"
+  },
+  "server": {
+    "kind": "Machine type",
+    "computer": "Computer",
+    "tab": "Linux server",
+    "requirements": "Ubuntu 24.04, x86-64. Connect this server to your workspace’s tailnet first.",
+    "signin": "The terminal asks for sudo, a hidden model key and one sign-in. Never paste a key here.",
+    "loading": "Loading server package…",
+    "copy": "Copy command",
+    "copied": "Copied",
+    "copy_failed": "Copy failed. Select the command above and copy it manually.",
+    "offline": "Could not load the server package. Check your connection and retry.",
+    "unavailable": "Server package unavailable. Ask your workspace administrator to configure it, then retry.",
+    "retry": "Retry",
+    "footer": "Sandbox verification comes before readiness. Build tools can be added after setup.",
+    "connected": "Wait until the terminal says DONE before you give it work.",
+    "description": "Run one command in the server’s terminal. We’ll detect it when its service comes online.",
+    "run": "Run in the server’s terminal"
   }
 }

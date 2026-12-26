@@ -608,3 +608,16 @@ multica daemon start
 ## Advanced Configuration
 
 For environment variables, manual setup (without Docker), reverse proxy configuration, database setup, and more, see the [Advanced Configuration Guide](SELF_HOSTING_ADVANCED.md).
+
+
+### Packaged Linux servers
+
+The Add a machine dialog keeps Computer as its default and offers a separate Linux server tab for Ubuntu 24.04 x86-64. Set `MULTICA_SERVER_PACKAGE` on the API process to JSON with the following fields. Supply immutable HTTPS URLs and the corresponding SHA-256 digests:
+
+```json
+{"installer_url":"https://files.example.test/install.sh","installer_sha256":"<64 hex characters>","package_url":"https://files.example.test/runtime.tar.gz","package_sha256":"<64 hex characters>","server_url":"https://api.example.test","app_url":"https://app.example.test","gateway_url":"https://gateway.example.test"}
+```
+
+This is separate from CLI-only installation. The signed-in `GET /api/runtime-package` response contains `server_package`; anonymous `/api/config` never contains it. Unset configuration yields the unavailable state. Invalid JSON yields a retryable error. The client rejects incomplete data, insecure URLs, URL credentials and invalid digests. No package configuration is bundled into the web build.
+
+Connect the new server to the workspace tailnet before copying the command. The command verifies the installer digest before invoking sudo and supplies the archive digest and current workspace ID. Enter secrets only at the installer's prompts. Online status does not prove the installer's test issue finished: wait for `DONE` in the terminal before giving the server work.
