@@ -60,6 +60,11 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
+	args, cleanup, intentErr := defaultPartialIntent(args, os.Getenv, os.Stderr)
+	if intentErr != nil {
+		return intentErr
+	}
+	defer cleanup()
 	// Agents reach this through MULTICA_GH_PATH without the PATH gh guard, so
 	// the agent PR rules run here, before any auth request.
 	if strings.TrimSpace(os.Getenv("MULTICA_GH_GUARD_DIR")) != "" {

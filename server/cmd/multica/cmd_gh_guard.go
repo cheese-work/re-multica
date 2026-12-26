@@ -56,6 +56,11 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
+	args, cleanup, err := defaultPartialIntent(args, getenv, stderr)
+	if err != nil {
+		return 0, err
+	}
+	defer cleanup()
 	// With the managed proxy next, it decides which gh config the call uses and
 	// checks again with that environment.
 	check := checkGHRules
@@ -200,6 +205,57 @@ var (
 	// Standard names shaped like an issue key: UTF-8, SHA-256, CVE-2026-1234.
 	standardName = regexp.MustCompile(`^(?:AES|CRC|CVE|CWE|ECMA|HTTP|IEEE|ISO|PEP|RFC|RSA|SHA|SSL|TLS|UCS|UTF)-`)
 )
+
+// defaultPartialIntent supplies a safe reference only when the task identity and
+// every title key agree on one issue. Never change the caller's body file.
+func defaultPartialIntent(args []string, getenv func(string) string, stderr io.Writer) ([]string, func(), error) {
+	noop := func() {}
+	c, err := prtitle.ParseGH(args)
+	if err != nil || c.Command != "create" || c.Help {
+		return args, noop, nil
+	}
+	id := strings.TrimSpace(getenv("MULTICA_ISSUE_IDENTIFIER"))
+	if !issueKey.MatchString(id) || issueKey.FindString(id) != id {
+		return args, noop, nil
+	}
+	title, _ := c.Flag("title")
+	for _, group := range parenthesized.FindAllStringSubmatch(title, -1) {
+		for _, key := range issueKey.FindAllString(group[1], -1) {
+			if !standardName.MatchString(key) && key != id {
+				return args, noop, nil
+			}
+		}
+	}
+	if checkCloseIntent(c, getenv) == nil {
+		return args, noop, nil
+	}
+	body, err := prBody(c)
+	if err != nil {
+		return args, noop, nil
+	} // Keep unreadable files/streams fail-closed.
+	if regexp.MustCompile(`(?im)^[ \t]*(?:[-*][ \t]+)?(?:closes|fixes|resolves|part of):?[ \t]+[A-Z][A-Z0-9]*-[0-9]+\b`).MatchString(htmlComment.ReplaceAllString(body, "")) {
+		return args, noop, nil
+	}
+
+	f, err := os.CreateTemp("", "multica-pr-body-*.md")
+	if err != nil {
+		return nil, noop, err
+	}
+	cleanup := func() { _ = os.Remove(f.Name()) }
+	_, err = io.WriteString(f, body+"\n\nPart of "+id+"\n")
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		cleanup()
+		return nil, noop, err
+	}
+	if stderr != nil {
+		fmt.Fprintf(stderr, "multica: added Part of %s to the PR body\n", id)
+	}
+	return append(append([]string{}, args...), "--body-file", f.Name()), cleanup, nil
+}
 
 // checkCloseIntent applies to a PR for an issue: one named by
 // MULTICA_ISSUE_IDENTIFIER or by a key in parentheses in the title that is
