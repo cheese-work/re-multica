@@ -70,6 +70,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
 	"confirmed_answer":                   workspaceDelete,
+	"preview_proof":                      workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
 	"comment_delivery_obligation":        workspaceDelete,
 	"comment_reaction":                   workspaceDelete,
