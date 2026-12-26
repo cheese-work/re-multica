@@ -143,3 +143,52 @@ func TestGraphQLCommentLineTerminators(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestGHProxyAuth_IDOnlyThread(t *testing.T) {
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		resp := ghProxyAuthResponse{Mode: "host_fallback"}
+		if ids, ok := req["review_thread_ids"].([]any); ok && len(ids) == 1 && ids[0] == "T1" {
+			resp = ghProxyAuthResponse{Mode: "bot", Token: "scoped-token"}
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer daemon.Close()
+	u, _ := url.Parse(daemon.URL)
+	for _, op := range []string{"resolveReviewThread", "unresolveReviewThread"} {
+		args := []string{"api", "graphql", "-f", `query=mutation($id:ID!){` + op + `(input:{threadId:$id}){thread{isResolved}}}`, "-f", "id=T1"}
+		got, err := requestGHProxyAuth(u.Port(), "run", classifyGHInvocation(args, "", ""))
+		if err != nil || got.Mode != "bot" {
+			t.Errorf("%s mode=%s err=%v; want scoped App token", op, got.Mode, err)
+		}
+	}
+}
+
+func TestGraphQLReviewThreadIDs_ConservativeBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{
+		{`mutation { resolveReviewThread(input:{threadId:"T1"}){thread{id isResolved}} }`, true},
+		{"mutation M { # comment\r a:unresolveReviewThread(input:{threadId:\"T1\"}){thread{isResolved}} }", true},
+		{`mutation {a:resolveReviewThread(input:{threadId:"T1"}){thread{isResolved}} b:unresolveReviewThread(input:{threadId:"T2"}){thread{isResolved}}}`, true},
+		{`mutation{addStar(input:{starrableId:"T1"}){clientMutationId}}`, false},
+		{`mutation{resolveReviewThread(input:{threadId:"T1"}){thread{id}} addStar(input:{starrableId:"T1"}){clientMutationId}}`, false},
+		{`mutation{resolveReviewThread(input:{threadId:$missing}){thread{id}}}`, false},
+		{`mutation{resolveReviewThread(input:{threadId:"T1"}){thread{id}}} query{viewer{login}}`, false},
+		{`mutation{resolveReviewThread(input:{threadId:"T1"}){...Result}} fragment Result on ResolveReviewThreadPayload{thread{id}}`, false},
+		{`mutation($input:ResolveReviewThreadInput!){resolveReviewThread(input:$input){thread{id}}}`, false},
+		{`query{node(id:"T1"){id}}`, false},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got := graphQLReviewThreadIDs([]string{"api", "graphql", "-f", "query=" + tc.query})
+			if (len(got) > 0) != tc.want {
+				t.Fatalf("ids=%v want recognized=%v", got, tc.want)
+			}
+		})
+	}
+	if ids := graphQLReviewThreadIDs([]string{"api", "graphql", "--input", "body.json"}); len(ids) > 0 {
+		t.Fatal(ids)
+	}
+}
