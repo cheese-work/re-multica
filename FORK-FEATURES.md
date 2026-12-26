@@ -344,4 +344,4 @@ runs the read, board and thread checks on those fixtures, and
 `scripts/check-fork-features*.mjs` only. No base measurement exists to cite yet,
 so its performance and access-control evidence is partial.
 
-- RC-693: Plugin issue and Docs discovery with page totals; private resources require admin-approved named scopes (`projects:read:<uuid>`, `docs:read:<uuid>`), plus `issues:read` / `docs:read`. Issue callbacks cannot read Docs. Adapted issue listing from multica-ai/multica#8851; task creation excluded.
+- RC-693: Plugin issue and Docs discovery with page totals; private resources require admin-chosen named grants in the installation request (independent of the manifest) (`projects:read:<uuid>`, `docs:read:<uuid>`), plus `issues:read` / `docs:read`. Issue callbacks cannot read Docs. Adapted issue listing from multica-ai/multica#8851; task creation excluded.

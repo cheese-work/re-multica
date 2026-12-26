@@ -176,3 +176,107 @@ func TestPluginCollectionPrivateGrantsRequireAdmin(t *testing.T) {
 		t.Fatal("non-admin granted private resources")
 	}
 }
+
+// A named grant belongs to the plugin, never to a session using its surface.
+func TestPluginCollectionMemberIgnoresNamedDocGrants(t *testing.T) {
+	doc := collectionDoc(t, "Other person private Doc", "private", testWorkspaceID)
+	otherUser := dbfx.User(t, "Doc owner", "doc-owner@example.test")
+	dbfx.Exec(t, "UPDATE doc SET owner_id=$1 WHERE id=$2", otherUser, doc)
+	id, token := collectionToken(t, []string{"docs:read", "docs:read:" + doc})
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 200)
+	rec := httptest.NewRecorder()
+	testHandler.ListPluginDocs(rec, pluginActionRequest("GET", "/v1/docs", id, nil, nil))
+	if rec.Code != 200 {
+		t.Fatalf("list status=%d body=%s", rec.Code, rec.Body)
+	}
+	var page struct {
+		Docs  []json.RawMessage
+		Total int64
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Docs) != 0 || page.Total != 0 {
+		t.Fatalf("member inherited installation grant: %s", rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	testHandler.GetPluginDoc(rec, pluginActionRequest("GET", "/v1/docs/"+doc, id, nil, map[string]string{"doc_id": doc}))
+	if rec.Code != 404 {
+		t.Fatalf("member detail status=%d body=%s", rec.Code, rec.Body)
+	}
+}
+func TestPluginCollectionAdminChoosesGrantsOutsideManifest(t *testing.T) {
+	project := dbfx.Project(t, "Admin-chosen project", testutil.Cols{"visibility": "private"})
+	issue := dbfx.Issue(t, "Named issue", testutil.Cols{"project_id": project})
+	doc := collectionDoc(t, "Admin-chosen Doc", "private", testWorkspaceID)
+	id, token := collectionToken(t, []string{"issues:read", "docs:read"})
+	installation, err := testHandler.Queries.GetPluginInstallation(context.Background(), parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := []string{"issues:read", "docs:read", "projects:read:" + project, "docs:read:" + doc}
+	// Non-admin consent cannot add named grants, even outside the manifest.
+	dbfx.Exec(t, "UPDATE member SET role='member' WHERE workspace_id=$1 AND user_id=$2", testWorkspaceID, testUserID)
+	t.Cleanup(func() {
+		dbfx.Exec(t, "UPDATE member SET role='owner' WHERE workspace_id=$1 AND user_id=$2", testWorkspaceID, testUserID)
+	})
+	denied := httptest.NewRecorder()
+	testHandler.InstallPlugin(denied, pluginHandlerRequest("POST", "/plugins", mustCollectionJSON(t, map[string]any{"version_id": uuidToString(installation.PackageVersionID), "granted_scopes": grant}), map[string]string{"id": testWorkspaceID}))
+	if denied.Code != 403 {
+		t.Fatalf("non-admin grants: %d %s", denied.Code, denied.Body)
+	}
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	dbfx.Exec(t, "UPDATE member SET role='owner' WHERE workspace_id=$1 AND user_id=$2", testWorkspaceID, testUserID)
+	// The published artifact contains no IDs. Consent names these on installation.
+	body := map[string]any{"version_id": uuidToString(installation.PackageVersionID), "granted_scopes": grant}
+	rec := httptest.NewRecorder()
+	testHandler.InstallPlugin(rec, pluginHandlerRequest("POST", "/plugins", mustCollectionJSON(t, body), map[string]string{"id": testWorkspaceID}))
+	if rec.Code != 201 {
+		t.Fatalf("admin selected IDs: status=%d body=%s", rec.Code, rec.Body)
+	}
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 200)
+	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 200)
+	// Reinstalling without the extra grants revokes them on an already issued token.
+	body["granted_scopes"] = []string{"issues:read", "docs:read"}
+	rec = httptest.NewRecorder()
+	testHandler.InstallPlugin(rec, pluginHandlerRequest("POST", "/plugins", mustCollectionJSON(t, body), map[string]string{"id": testWorkspaceID}))
+	if rec.Code != 201 {
+		t.Fatalf("revoke status=%d body=%s", rec.Code, rec.Body)
+	}
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 404)
+}
+func mustCollectionJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestPluginCollectionReadGrantDoesNotPermitWrites(t *testing.T) {
+	project := dbfx.Project(t, "Read only project", testutil.Cols{"visibility": "private"})
+	issue := dbfx.Issue(t, "Read only issue", testutil.Cols{"project_id": project})
+	_, token := collectionToken(t, []string{"issues:read", "issues:write", "projects:read:" + project})
+	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 200)
+	rec := httptest.NewRecorder()
+	testHandler.PatchPluginIssue(rec, pluginInstallTokenRequest("PATCH", "/v1/issues/"+issue, token, map[string]any{"title": "Forbidden edit"}, map[string]string{"issue_ref": issue}))
+	if rec.Code != 404 {
+		t.Fatalf("read grant authorized mutation: %d %s", rec.Code, rec.Body)
+	}
+}
+func TestPluginCollectionTranscriptHidesPrivateProjects(t *testing.T) {
+	withPluginsV1Flag(t, testHandler, true)
+	cleanupPluginInstallations(t)
+	installationID := installTaskReaderPlugin(t)
+	token, err := testHandler.PluginService.IssueInstallToken(context.Background(), parseUUID(installationID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID, issueID := seedTranscript(t, "Private transcript")
+	collectionGet(t, token, "/v1/tasks/"+taskID+"/messages", testHandler.ListPluginTaskMessages, map[string]string{"task_id": taskID}, 200)
+	project := dbfx.Project(t, "Private transcript project", testutil.Cols{"visibility": "private"})
+	dbfx.Exec(t, "UPDATE issue SET project_id=$1 WHERE id=$2", project, issueID)
+	collectionGet(t, token, "/v1/tasks/"+taskID+"/messages", testHandler.ListPluginTaskMessages, map[string]string{"task_id": taskID}, 404)
+}

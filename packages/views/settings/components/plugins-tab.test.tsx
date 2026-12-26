@@ -5,6 +5,14 @@ import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enSettings from "../../locales/en/settings.json";
+import consent0 from "../../locales/es/settings.json";
+import consent1 from "../../locales/fr/settings.json";
+import consent2 from "../../locales/ja/settings.json";
+import consent3 from "../../locales/ko/settings.json";
+import consent4 from "../../locales/pt-BR/settings.json";
+import consent5 from "../../locales/ru/settings.json";
+import consent6 from "../../locales/zh-Hans/settings.json";
+import consent7 from "../../locales/zh-Hant/settings.json";
 
 const mockPreview = vi.hoisted(() => vi.fn());
 const mockInstall = vi.hoisted(() => vi.fn());
@@ -168,6 +176,18 @@ describe("PluginsTab", () => {
     }));
   });
 
+  it("explains Docs and named private read grants at consent", async () => {
+    data.packages.packages = [{ ...PACKAGE, versions: [{ ...PACKAGE.versions[0] }] }];
+    const id = "11111111-1111-4111-8111-111111111111";
+    mockPreview.mockResolvedValue({ ...PREVIEW, scopes: ["docs:read", `docs:read:${id}`, `projects:read:${id}`] });
+    render(<PluginsTab />, { wrapper: Wrapper });
+    await userEvent.click(screen.getByRole("button", { name: "Review and install" }));
+    expect(await screen.findByText("Read workspace Docs")).toBeInTheDocument();
+    expect(screen.getByText(`Read private Doc ${id}`)).toBeInTheDocument();
+    expect(screen.getByText(`Read issues in private project ${id}`)).toBeInTheDocument();
+    expect(screen.queryByText("Unrecognized access — do not install")).not.toBeInTheDocument();
+  });
+
   it("marks the running version and offers an upgrade only for the others", async () => {
     // A publish does not move an installed workspace, so "which one am I on"
     // has to be answerable on this screen or the guarantee is invisible.
@@ -254,4 +274,14 @@ describe("PluginsTab", () => {
     expect(screen.getByRole("switch", { name: "Enable Plugin" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Uninstall" })).toBeDisabled();
   });
+});
+
+const consentLocales = [enSettings, consent0, consent1, consent2, consent3, consent4, consent5, consent6, consent7];
+it("includes Docs and private resource consent labels in every locale", () => {
+  expect(consentLocales).toHaveLength(9);
+  for (const locale of consentLocales) {
+    expect(locale.plugins.scopes.docs_read).toBeTruthy();
+    expect(locale.plugins.scopes.private_doc_read).toContain("{{id}}");
+    expect(locale.plugins.scopes.private_project_read).toContain("{{id}}");
+  }
 });

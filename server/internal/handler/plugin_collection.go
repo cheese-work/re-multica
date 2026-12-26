@@ -171,7 +171,7 @@ func (h *Handler) pluginHiddenProjects(r *http.Request, caller service.PluginAct
 	ids, err := h.Queries.ListPrivateProjectIDs(r.Context(), caller.WorkspaceID)
 	hidden := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
-		if !hasGrantedScope(caller.Scopes, "projects:read:"+uuidToString(id)) {
+		if r.Method != http.MethodGet || !hasGrantedScope(caller.Scopes, "projects:read:"+uuidToString(id)) {
 			hidden = append(hidden, id)
 		}
 	}
@@ -193,10 +193,12 @@ func (h *Handler) ListPluginDocs(w http.ResponseWriter, r *http.Request) {
 	if actor.isMember() {
 		params.OwnerID = actor.Member.UserID
 	}
-	for _, scope := range caller.Scopes {
-		if raw, ok := strings.CutPrefix(scope, "docs:read:"); ok {
-			if id, err := util.ParseUUID(raw); err == nil {
-				params.GrantedDocIds = append(params.GrantedDocIds, id)
+	if !actor.isMember() {
+		for _, scope := range caller.Scopes {
+			if raw, ok := strings.CutPrefix(scope, "docs:read:"); ok {
+				if id, err := util.ParseUUID(raw); err == nil {
+					params.GrantedDocIds = append(params.GrantedDocIds, id)
+				}
 			}
 		}
 	}

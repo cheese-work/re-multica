@@ -442,6 +442,8 @@ components:
         - metadata
         - properties
       properties:
+        url: { type: string, format: uri-reference, description: Workspace-relative issue URL }
+        active_task_count: { type: integer, format: int32 }
         id: { type: string }
         workspace_id: { type: string }
         number: { type: integer, format: int32 }

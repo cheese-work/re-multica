@@ -527,10 +527,16 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
-	// A person reads the transcript of a run only about projects they can
-	// see, as pluginIssueForUser does for issues.
-	if actor.isMember() {
-		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+	// Transcripts inherit project visibility. A plugin identity has no human
+	// principal; named issue grants do not grant private task transcripts.
+	{
+		var hidden projectaccess.Hidden
+		var err error
+		if actor.isMember() {
+			hidden, err = projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+		} else {
+			hidden, err = projectaccess.ForPrincipals(r.Context(), h.Queries, caller.WorkspaceID)
+		}
 		if err == nil && !hidden.Empty() {
 			var projects []pgtype.UUID
 			projects, err = projectaccess.TaskProjects(r.Context(), h.Queries, task)
