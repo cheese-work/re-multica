@@ -118,10 +118,20 @@ describe("AgentRunTimeline", () => {
     renderTimeline();
     const more = await screen.findByRole("button", { name: "2 not used in this run" });
     expect(screen.queryByText("Slack")).toBeNull();
-    expect(screen.getByText("maple-01, now")).toBeInTheDocument();
+    // jsdom lays nothing out: hold the classes that keep "now" readable beside a long name.
+    const lane = within(screen.getByTitle("maple-01, now"));
+    expect(lane.getByText("maple-01")).toHaveClass("truncate");
+    expect(lane.getByText(text.now)).toHaveClass("shrink-0");
+    for (const target of [more, screen.getByRole("button", { name: "Open ORC-118" })]) expect(target).toHaveClass("max-md:min-h-11", "max-md:min-w-11");
     expect(await within(screen.getByRole("main")).findByText("Read 14 of 31.")).toBeInTheDocument();
     fireEvent.click(more);
     expect(screen.getByText("Slack")).toBeInTheDocument();
+  });
+
+  it("gives the retry a full target on a phone", async () => {
+    api.listTasksByIssue.mockRejectedValue(new Error("offline"));
+    renderTimeline();
+    expect(await screen.findByRole("button", { name: enAgents.detail.try_again })).toHaveClass("max-md:min-h-11", "max-md:min-w-11");
   });
 
   it("says who cleared the log instead of drawing an empty chart", async () => {
