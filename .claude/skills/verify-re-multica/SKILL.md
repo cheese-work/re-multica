@@ -16,12 +16,33 @@ Outside Multica, use `make up C=api,collab,web`. Note what you started for clean
 Missing tools or a failed start is a blocker: preserve the first error; never use the live app instead.
 
 ## Doctor
-Run `make status` and read `.env.worktree` (or `.env`) locally without publishing secrets.
-Use its real frontend URL for `PLAYWRIGHT_BASE_URL`; the daemon URL is a redirect.
-Check `curl -fsS "$PLAYWRIGHT_BASE_URL/login" -o /dev/null` and
-`curl -fsS "$NEXT_PUBLIC_API_URL/health"`. Verify the configured database is reachable.
+Inside Multica, use `"$MULTICA_CLI_PATH" env list --output json` to check this checkout's
+environment state; `make status` can fail there even while the environment is running.
+Outside Multica, use `make status`. In either case, verify the actual endpoints below.
+App URL variables may be unset in the run shell. Load this checkout's `.env.worktree`
+(or `.env`) in a separate test shell, without printing secrets; keep the original
+runtime shell for Multica commands so app settings do not replace its credentials:
+
+```bash
+set -e
+env_file=.env.worktree
+[ -f "$env_file" ] || env_file=.env
+set -a
+. "./$env_file"
+set +a
+export PLAYWRIGHT_BASE_URL="${FRONTEND_ORIGIN:?Missing checkout frontend origin}"
+: "${NEXT_PUBLIC_API_URL:?Missing checkout API URL}"
+curl -fsS "$PLAYWRIGHT_BASE_URL/login" -o /dev/null
+curl -fsS "$NEXT_PUBLIC_API_URL/health"
+curl -fsS "$NEXT_PUBLIC_API_URL/readyz"
+pnpm exec playwright install chromium
+```
+
+`/health` identifies the API process/build; `/readyz` must report the database and
+required migrations healthy. Use the real frontend origin; the daemon URL is a redirect.
 The daemon's ready signal alone is insufficient (it accepts redirects and 404s).
-Run `pnpm exec playwright --version`; install Chromium with `pnpm exec playwright install chromium` if needed.
+Always run the Chromium install above before Drive; `playwright --version` succeeds
+even when the browser is absent. An already installed browser is reused.
 Keep API, frontend and database from the same checkout; do not silently switch builds.
 
 ## Drive
@@ -50,7 +71,13 @@ Report PASS, PARTIAL or NOT-RUN per check. A missing browser or unhealthy API is
 
 ## Cleanup
 The smoke suite calls `api.cleanup()` and `api.deleteWorkspace()` even after failure.
+In this repository, `env stop web` can run `make destroy` when the last owned component
+stops: it can drop the environment database and remove its CLI profile. Use it only
+for the disposable checkout database established in Launch, after preserving evidence.
 Stop only the environment you started: `"$MULTICA_CLI_PATH" env stop web`, or `make down`
 outside Multica. Do not stop a borrowed environment or delete a shared database.
-Run `make status` and the environment list again, and record the stopped/borrowed receipt.
+Inside Multica, list environments again and confirm this checkout has no running instance;
+record the stop output, including whether the database was destroyed or retained.
+Outside Multica, use `make status`; after destruction, "No environment registered" is expected.
+Record a stopped/borrowed receipt; a borrowed environment should remain running.
 Keep evidence until attached; leave no browser or test-owned service running.
