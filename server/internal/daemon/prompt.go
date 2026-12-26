@@ -151,6 +151,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
+	b.WriteString(opts.confirmedAnswers)
 	return b.String()
 }
 
@@ -238,6 +239,7 @@ type promptOpts struct {
 	priorContext                *sessionContextSnapshot
 	forFreshFallback            bool
 	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
+	confirmedAnswers            string
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -314,6 +316,11 @@ func WithFreshFallbackContext() PromptOption {
 // entrypoint wired into the child process.
 func WithGitHubCLIAuthMode(mode execenv.GitHubCLIAuthMode) PromptOption {
 	return func(o *promptOpts) { o.gitHubCLIAuthMode = mode }
+}
+
+// WithConfirmedAnswers adds the verified "# Confirmed answers" block (RC-678).
+func WithConfirmedAnswers(block string) PromptOption {
+	return func(o *promptOpts) { o.confirmedAnswers = block }
 }
 
 // buildWorktreeBranchBlock states the delivery contract of a worktree turn.

@@ -4494,6 +4494,10 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 			return out, err
 		}
 	}
+	// A deleted or withdrawn answer is no longer kept for its file.
+	if err := qtx.DeleteConfirmedAnswer(ctx, db.DeleteConfirmedAnswerParams{WorkspaceID: workspaceID, SourceCommentID: target.ID}); err != nil {
+		return out, err
+	}
 	if err := qtx.DeleteCommentDeliveryObligationsForComment(ctx, target.ID); err != nil {
 		return out, err
 	}
