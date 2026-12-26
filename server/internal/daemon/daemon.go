@@ -12277,6 +12277,11 @@ func reconcileFreshRetryResult(first agent.Result, firstUsage map[string]agent.T
 		first.Usage = firstUsage
 		return first, firstTools
 	case retry.SessionID != "":
+		// The server blocks the issue on a refused resume, so a fresh
+		// session that fails too must still name it (RC-726).
+		if retry.Status == "failed" && taskfailure.RefusedResume(first.Error) {
+			retry.Error += "; fresh session after: " + first.Error
+		}
 		retry.Usage = mergeUsage(firstUsage, retry.Usage)
 		return retry, retryTools
 	case retry.Status == "completed":

@@ -7731,7 +7731,9 @@ func exhaustedTransientFailure(t db.AgentTaskQueue) bool {
 	if !t.IssueID.Valid || IsTriageTask(t) {
 		return false
 	}
-	if reason == string(taskfailure.ReasonRuntimeReconnectTimeout) {
+	// A refused resume the daemon's fresh session did not recover has no
+	// further retry either (RC-726).
+	if reason == string(taskfailure.ReasonRuntimeReconnectTimeout) || taskfailure.RefusedResume(t.Error.String) {
 		return true
 	}
 	schedule := retrySchedule(reason, t.Error.String)
@@ -7753,6 +7755,9 @@ func (s *TaskService) blockIssueAfterExhaustedRetries(ctx context.Context, t db.
 		"Blocked: automatic retries are exhausted. Failure class `%s`, attempt %d of %d. Next action: check the runtime and model provider connection, then rerun the task.",
 		reason, t.Attempt, retryAttemptCeiling(reason, t.MaxAttempts),
 	)
+	if taskfailure.RefusedResume(t.Error.String) {
+		note = "Blocked: the agent runtime refused to resume this work and a fresh session did not recover it. Next action: check the runtime, then rerun the task."
+	}
 	var blocked db.Issue
 	var prevStatus string
 	var comment db.CreateCommentRow
