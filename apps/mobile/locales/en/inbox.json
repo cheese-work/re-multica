@@ -73,6 +73,7 @@
     "project_owner_joined": "Owner joined project",
     "autopilot_quota_exceeded": "Autopilot run limit reached",
     "app_tool_calls_quota_exceeded": "App call limit reached",
+    "agent_cache_alarm": "Prompt cache lost",
     "set_status": "Set status to",
     "set_priority": "Set priority to",
     "assigned_to": "Assigned to {{name}}",

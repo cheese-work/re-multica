@@ -73,6 +73,7 @@
     "project_owner_joined": "所有者加入了项目",
     "autopilot_quota_exceeded": "自动化运行次数已达上限",
     "app_tool_calls_quota_exceeded": "应用调用次数已用完",
+    "agent_cache_alarm": "提示缓存失效",
     "set_status": "状态设为",
     "set_priority": "优先级设为",
     "assigned_to": "分配给 {{name}}",
