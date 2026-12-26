@@ -1141,6 +1141,16 @@
     "stop_tooltip": "Parar agente",
     "cancel_failed": "Falha ao parar a execução"
   },
+  "run_label": {
+    "button": "Detalhes da execução: {{label}}",
+    "title": "Esta execução usou",
+    "preset": "Predefinição",
+    "model": "Modelo",
+    "also": "Também",
+    "effort": "Esforço",
+    "model_id": "ID do modelo",
+    "no_preset": "Sem predefinição de execução. O esforço não foi registrado."
+  },
   "execution_log": {
     "latest": "Mais recente",
     "include_children": "Incluir subtarefas",
