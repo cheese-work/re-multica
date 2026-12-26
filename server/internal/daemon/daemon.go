@@ -11706,6 +11706,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			d.contextLedger().Delete(provider, initialPriorSessionID)
 		}
 	}()
+	if err := silentPreflight(ctx, task.ProjectID, task.IssueID, task.ID, env.WorkDir, agentEnv, time.Now()); err != nil {
+		taskLog.Warn("silent preflight observation unavailable", "error", err)
+	}
 	result, tools, err := d.executeAndDrain(ctx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
 	if err != nil {
 		return TaskResult{}, err

@@ -15,7 +15,7 @@ import time
 
 
 def failure_status(code, error=""):
-    if code in (128, 255) and re.search(r"Authentication failed|Permission denied \(publickey|could not read Username", error):
+    if code in (128, 255) and re.search(r"Authentication failed|Permission denied \(publickey", error):
         return "missing"
     # Only the CLI's typed authentication/authorization exit is definitive.
     return "missing" if code == 3 else "unknown"
@@ -115,7 +115,7 @@ def collect(probes, issue, repos, agents, runtimes):
         # Classic scopes are affirmative evidence; App boolean false is not a denial.
         headers, _ = probes.command([gh, "api", "-i", "user"])
         scopes = re.search(r"(?im)^x-oauth-scopes: (.*)$", headers or "")
-        if scopes:
+        if scopes and scopes[1].strip():
             granted = set(x.strip() for x in scopes[1].split(","))
             needs_workflow = "Preflight workflows: yes" in text
             ok = "repo" in granted and (not needs_workflow or "workflow" in granted)
@@ -145,21 +145,13 @@ def collect(probes, issue, repos, agents, runtimes):
             if runtime.get("status") == "offline" or runtime.get("paused_at"):
                 availability.append(receipt("missing", a["name"] + ": runtime unavailable"))
             elif runtime.get("status") == "online":
-                quota = runtime.get("metadata", {}).get("quota_remaining")
-                availability.append(receipt("unknown" if not isinstance(quota, (int, float)) else "present" if quota > 0 else "missing",
-                                             a["name"] + ": online; quota " + ("unreported" if quota is None else "checked")))
-        # One eligible candidate with capacity is sufficient; a busy reviewer is not a human need.
-        if any(x["status"] == "present" for x in availability):
-            availability = [receipt("present", "Other-lab reviewer runtime with quota available")]
+                availability.append(receipt("unknown", a["name"] + ": online; capacity check unsupported"))
     reviewer = (receipt("unknown", "An eligible reviewer has unreported availability/quota")
                 if any(x["status"] == "unknown" for x in availability)
                 else combine(availability, "No eligible reviewer runtime receipt"))
     author = next((a for a in (agents or []) if a.get("id") == issue.get("assignee_id")), {}) if isinstance(agents, list) else {}
     runtime = next((r for r in (runtimes or []) if r.get("id") == author.get("runtime_id")), {}) if isinstance(runtimes, list) else {}
-    quota = runtime.get("metadata", {}).get("quota_remaining")
-    state = ("missing" if runtime.get("status") == "offline" or runtime.get("paused_at") else
-             "present" if runtime.get("status") == "online" and isinstance(quota, (int, float)) and quota > 0 else
-             "missing" if isinstance(quota, (int, float)) and quota <= 0 else "unknown")
+    state = "missing" if runtime.get("status") == "offline" or runtime.get("paused_at") else "unknown"
     facts["runtime_reviewer"] = combine([reviewer, receipt(state, "Author runtime and quota: " + state)], "Runtime unavailable")
     # An explicit author declaration describes the current release policy; never infer approval from merge rights.
     declaration = re.findall(r"(?m)^Preflight merge: (approval-required|approved|no-deploy)$", text)
@@ -169,22 +161,22 @@ def collect(probes, issue, repos, agents, runtimes):
     return facts
 
 
-def report(issue_id):
+def report(issue_id, single=False):
     probes = Probes()
     requested = probes.read("issue", "get", issue_id, "--compact")
     if not isinstance(requested, dict):
         return dict(issue=issue_id, report_only=True, status="unknown", reason="Issue read unavailable")
     root = requested
-    if requested.get("parent_issue_id"):
+    if not single and requested.get("parent_issue_id"):
         root = probes.read("issue", "get", requested["parent_issue_id"], "--compact")
         if not isinstance(root, dict):
             return dict(issue=issue_id, report_only=True, status="unknown", reason="Parent read unavailable")
     # The pool bounds ALL v2 reads to at most three simultaneous requests.
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        children_future = pool.submit(probes.read, "issue", "children", root["id"])
+        children_future = pool.submit(lambda: [] if single else probes.read("issue", "children", root["id"]))
         agents_future = pool.submit(probes.read, "agent", "list")
         runtimes_future = pool.submit(probes.read, "runtime", "list")
-        resources_future = pool.submit(probes.read, "project", "resource", "list", root.get("project_id", ""))
+        resources_future = pool.submit(probes.read, "project", "resource", "list", root.get("project_id") or "")
         children, resources = children_future.result(), resources_future.result()
         if isinstance(children, dict) and isinstance(children.get("stages"), list):
             children = ([x for stage in children["stages"] for x in stage.get("issues", [])]
@@ -216,7 +208,7 @@ def report(issue_id):
         else:
             bundled[key] = row
     return dict(issue=root.get("identifier", root["id"]), report_only=True,
-                coverage=coverage, observations=list(bundled.values()),
+                coverage="single issue" if single else coverage, observations=list(bundled.values()),
                 elapsed_seconds=round(9 - max(0, probes.deadline-time.monotonic()), 3))
 
 

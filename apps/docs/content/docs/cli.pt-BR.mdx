@@ -523,7 +523,39 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | Visualizar ou atualizar o perfil do usuário atual |
 | `auth`, `login`, `setup` | Fazer login, conferir status de autenticação e inicializar uma conexão |
 | `config` | Visualizar ou editar a configuração local do perfil atual da CLI |
+| `api` | Chamar qualquer endpoint da API ao qual você já tem acesso |
 | `update`, `version` | Atualizar a CLI ou imprimir a versão |
+
+## Chamar a API diretamente [#api]
+
+`multica api <method> <path>` envia uma requisição com o perfil, o workspace e o login atuais e imprime a resposta. Use quando nenhum comando específico cobrir a ação. O servidor aplica as mesmas verificações de acesso de sempre.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+O caminho deve começar com `/api/`; redirecionamentos não são seguidos, um status fora de 2xx encerra com código diferente de zero, e todo método diferente de `GET` pede confirmação, a menos que você passe `--yes` (obrigatório quando o corpo vem da entrada padrão). Envie o corpo com `--field key=value` (strings) ou `--input <file|->` (JSON). Dentro de uma execução de agente, somente `GET` é permitido.
+
+## Ações de runtimes, agentes e automações [#more-actions]
+
+Esses comandos imprimem JSON. Os que removem algo, assim como `agent cancel-tasks`, pedem confirmação; `--yes` pula. Alguns são reservados a pessoas, e o servidor os recusa para agentes.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+```
 
 ## IDs e formatos de saída
 

@@ -538,7 +538,39 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | View or update the current user's profile |
 | `auth`, `login`, `setup` | Log in, check auth status, and initialize a connection |
 | `config` | View or edit the current CLI profile's local configuration |
+| `api` | Call any API endpoint you already have access to |
 | `update`, `version` | Update the CLI or print the version |
+
+## Call the API directly [#api]
+
+`multica api <method> <path>` sends one request with the current profile, workspace, and login, and prints the response. Use it when no named command covers an action. The server applies the same access checks as usual.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+The path must start with `/api/`; redirects are not followed, a non-2xx status exits non-zero, and every method other than `GET` asks first unless you pass `--yes` (required when the body comes from stdin). Send a body with `--field key=value` (strings) or `--input <file|->` (JSON). Inside an agent run only `GET` is allowed.
+
+## Runtime, agent, and automation actions [#more-actions]
+
+These print JSON. Commands that remove something, and `agent cancel-tasks`, ask first; `--yes` skips. Some are reserved for people, and the server refuses them for agents.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+```
 
 ## IDs and output formats
 

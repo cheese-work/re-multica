@@ -1,6 +1,6 @@
 # Issue time estimates
 
-Python 3, standard library only. No model, table, dispatch hook or scheduled job.
+Python 3, standard library only. No model or new table. The batch entry point supports a daily caller.
 Use the authenticated `MULTICA_CLI_PATH`. Collect explicit project UUIDs only:
 
 ```sh
@@ -10,11 +10,11 @@ python3 scripts/issue-estimate.py record source.json ISSUE_UUID
 python3 scripts/issue-estimate.py record source.json ISSUE_UUID --write
 ```
 
-Call collect/record at the first run, and again after completion. Keep one writer
+Call collect/record at the first run, and again after completion, or use the batch command below. Keep one writer
 per issue. `record` previews by default; `--write` stores `time_estimate_v1` in
 issue metadata as a JSON string and never posts comments. Decode this string before reading fields. An existing forecast is preserved on
 retry. History-based first-run reconstruction is explicitly marked. No lifecycle
-hook is installed: callers must invoke the command. Remove the script to stop;
+hook is installed. Disable the external schedule to stop;
 existing metadata remains readable and can be deleted with issue metadata delete.
 
 Forecast fields are `agent_hours.p50/p80`, in hours, plus sample count and status.
@@ -46,3 +46,37 @@ and fails on truncated timelines, repeated pages or request errors. Raw collecti
 contains only IDs, project IDs, run times and status events. Keep real workspace
 data out of Git; use synthetic fixtures in tests. Run the guard with
 `node --test scripts/issue-estimate.test.mjs`.
+
+
+## Scheduled catch-up
+
+```sh
+python3 scripts/issue-estimate-batch.py PROJECT_UUID --rollout-start 2026-01-01T00:00:00Z         # preview
+python3 scripts/issue-estimate-batch.py PROJECT_UUID --rollout-start 2026-01-01T00:00:00Z --write # single writer
+```
+
+This collects started issues, freezes missing forecasts and fills missing actuals
+after first completion. Unstarted issues and unchanged records are skipped.
+All collection and validation complete before the first write. Metadata writes are
+atomic per issue, not across issues: on a write failure the process exits nonzero
+and lists completed IDs and the failing ID. Retry preserves completed forecasts.
+Do not run overlapping writers; the metadata CLI has no compare-and-set operation.
+A timed-out write has an unknown outcome; retry reads metadata again.
+
+The batch output includes UTC weekly agent-time P80 coverage and median miss.
+Choose one fixed rollout cutoff before the first scheduled run and keep it unchanged.
+The example date above is illustrative; use your deployment's cutoff. Scoring uses
+first-run time at or after that cutoff, including issues started and completed
+between daily collections. Reconstruction uses only completions before first run.
+Pre-rollout issues remain excluded even if recorded before completion; recording
+time never decides eligibility. Stored forecasts remain immutable on retry.
+The output echoes the cutoff so callers can verify they used the same cohort.
+Fewer than 20 scored issues is insufficient evidence, not a passing gate.
+Elapsed stays locked and no price or promised completion date is introduced.
+
+Use an authenticated durable scheduler if available. Otherwise a single daily
+run-only autopilot can invoke the batch with runtime-scoped credentials: never
+install task credentials into cron or create a model call per issue. Pin both
+Python files to a reviewed merged revision. Report command failure on the owning
+tracker; publish the weekly summary there, keeping the raw source out of Git.
+Pause the autopilot to roll back; stored metadata remains readable.

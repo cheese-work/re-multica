@@ -2722,6 +2722,9 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
+		if writeSetupQuarantineError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
 		return
 	}
@@ -5405,6 +5408,9 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		outcome = "error_claim"
 		slog.Warn("claim task failed", append(logger.RequestAttrs(r), "error", err)...)
+		if writeSetupQuarantineError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to claim task")
 		return
 	}
@@ -5852,6 +5858,9 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 			}
 			writeError(w, status, "task claim is stale or task is no longer startable")
 		} else {
+			if writeSetupQuarantineError(w, err) {
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "failed to start task")
 		}
 		return

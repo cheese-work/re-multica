@@ -252,6 +252,15 @@ func handOverChildEvents(ctx context.Context, tx pgx.Tx, q *db.Queries, parentID
 	if err != nil {
 		return nil, created, err
 	}
+	// Quarantined targets stay editable, but child hints must not wait forever
+	// at the front of the global sweep or become runs after activation.
+	var ready bool
+	if err = tx.QueryRow(ctx, `SELECT workspace_execution_ready(ARRAY[$1::uuid])`, parent.WorkspaceID).Scan(&ready); err != nil {
+		return nil, created, err
+	}
+	if !ready {
+		return nil, created, q.FinishChildEvents(ctx, ids)
+	}
 	active, err := wakeupIssueActive(ctx, q, parent)
 	if err != nil {
 		return nil, created, err
