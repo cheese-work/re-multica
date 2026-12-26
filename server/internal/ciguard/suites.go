@@ -26,6 +26,7 @@ func CheckWholeSuite(command string) string {
 			exempt = exempt || words[0] == "MULTICA_ALLOW_WHOLE_SUITE=1"
 			words = words[1:]
 		}
+		words, _ = unwrapCommandWords(words)
 		if exempt || len(words) < 2 {
 			continue
 		}
@@ -39,7 +40,14 @@ func CheckWholeSuite(command string) string {
 			}
 			targeted := false
 			for i, arg := range args[1:] {
-				if strings.HasPrefix(arg, "-run=") && len(arg) > len("-run=") || arg == "-run" && i+2 < len(args) && args[i+2] != "" {
+				if arg == "-c" || arg == "--c" {
+					targeted = true
+				}
+				if !strings.HasPrefix(arg, "-") {
+					continue
+				}
+				flag, value, equal := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+				if (flag == "run" || flag == "list") && (equal && value != "" || !equal && i+2 < len(args) && args[i+2] != "") {
 					targeted = true
 				}
 			}
