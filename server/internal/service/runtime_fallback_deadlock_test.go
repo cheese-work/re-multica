@@ -191,7 +191,8 @@ func TestRuntimeFallbackDoesNotDeadlock(t *testing.T) {
 func (f *fallbackFixture) planMove() func() error {
 	f.t.Helper()
 	f.setOnline(0, false)
-	entries, err := f.svc.Queries.ListRuntimeFallbackEntries(f.t.Context(), db.ListRuntimeFallbackEntriesParams{AgentID: util.MustParseUUID(f.agentID)})
+	entries, err := f.svc.Queries.ListRuntimeFallbackEntries(f.t.Context(), db.ListRuntimeFallbackEntriesParams{
+		AgentID: util.MustParseUUID(f.agentID), Now: pgtype.Timestamptz{Time: f.now, Valid: true}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
