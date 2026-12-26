@@ -44,6 +44,7 @@ type ghProxyAuthResponse struct {
 
 type ghInvocationInfo struct {
 	RepoURL          string
+	QueryRepoURL     string // the one repository a `gh api graphql` query names
 	OperationKind    string // "repo" | "host_only"
 	PRMutating       bool
 	PRSubcommand     string
@@ -89,10 +90,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 
 	authResp := ghProxyAuthResponse{Mode: "host"}
 	if daemonPort != "" && taskToken != "" {
-		resp, err := requestDaemonGHAuth(daemonPort, taskToken, ghProxyAuthRequest{
-			RepoURL:       info.RepoURL,
-			OperationKind: info.OperationKind,
-		})
+		resp, err := requestGHProxyAuth(daemonPort, taskToken, info)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[multica] gh auth error: %v\n", err)
 			os.Exit(1)
@@ -293,6 +291,7 @@ func buildGHEnv(base []string, auth ghProxyAuthResponse) []string {
 func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo {
 	var info ghInvocationInfo
 	info.OperationKind = "repo"
+	info.QueryRepoURL = graphQLQueryRepoURL(args)
 
 	var positionals []string
 	var explicitRepo string
