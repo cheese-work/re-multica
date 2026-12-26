@@ -18,10 +18,11 @@ import (
 // stops claiming for that provider scope, so work stays queued instead of
 // failing. While held, Codex scopes are probed with a tiny turn of the daemon's
 // own; other providers let one queued task at a time probe. A success lifts the
-// hold in steps.
+// hold in steps. A task succeeds with its first answer, not when it ends: a run
+// can take an hour.
 //
 // A broken turn probe must not be worse than no breaker: after a few failures in
-// a row one real task is the test, and if it completes the probe is dropped.
+// a row one real task is the test, and if it is answered the probe is dropped.
 const (
 	breakerThreshold = 3
 	// Five minutes, not two: a first-turn timeout takes a full minute, so three
@@ -45,7 +46,7 @@ type breakerScope struct {
 	nextProbe time.Time
 	probe     string // task id of the probe in flight
 	limit     int    // in-flight allowance while draining; 0 means unlimited
-	running   int
+	running   int    // claimed tasks the provider has not answered yet
 
 	turnProbe  agent.CodexTurnProbe // nil: a queued task probes instead
 	probing    bool
@@ -62,7 +63,13 @@ func (s *breakerScope) taskProbes() bool { return s.turnProbe == nil || s.testBy
 type providerBreaker struct {
 	mu           sync.Mutex
 	scopes       map[string]*breakerScope
-	probeTimeout time.Duration // zero means breakerProbeTimeout; tests shorten it
+	tasks        map[string]*breakerTask // claimed tasks by id
+	probeTimeout time.Duration           // zero means breakerProbeTimeout; tests shorten it
+}
+
+type breakerTask struct {
+	key      string
+	answered bool
 }
 
 func (b *providerBreaker) scope(key string) *breakerScope {
@@ -98,6 +105,10 @@ func (b *providerBreaker) admit(key, taskID string) {
 	defer b.mu.Unlock()
 	s := b.scope(key)
 	s.running++
+	if b.tasks == nil {
+		b.tasks = make(map[string]*breakerTask)
+	}
+	b.tasks[taskID] = &breakerTask{key: key}
 	if s.reason != "" && s.probe == "" && s.taskProbes() {
 		s.probe = taskID
 	}
@@ -109,7 +120,10 @@ func (b *providerBreaker) release(key, taskID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.scope(key)
-	s.running--
+	if t := b.tasks[taskID]; t == nil || !t.answered {
+		s.running--
+	}
+	delete(b.tasks, taskID)
 	if s.probe == taskID {
 		s.probe = ""
 	}
@@ -161,13 +175,45 @@ func (b *providerBreaker) skipProbe(key string) {
 	b.scope(key).probing = false
 }
 
-// succeeded reports whether this success lifted a hold, and whether it showed
-// the turn probe to be wrong. Only the probe task lifts a hold: a run that
-// started before the hold opened says nothing about the provider now.
+// answered records a claimed task's first answer from the provider. It frees
+// the task's drain place and counts as its success; later calls do nothing.
+func (b *providerBreaker) answered(taskID string) (key string, lifted, probeDropped bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t := b.tasks[taskID]
+	if t == nil || t.answered {
+		return "", false, false
+	}
+	t.answered = true
+	s := b.scope(t.key)
+	s.running--
+	// A closed breaker forgets failures only when a task completes: a provider
+	// that answers and then fails every run must still open it.
+	if s.reason != "" || s.limit > 0 {
+		lifted, probeDropped = s.success(taskID)
+	}
+	return t.key, lifted, probeDropped
+}
+
+// succeeded records a completed task. One already counted by its first answer
+// only clears the failures.
 func (b *providerBreaker) succeeded(key, taskID string) (lifted, probeDropped bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s := b.scope(key)
+	if t := b.tasks[taskID]; t != nil && t.answered {
+		if s.reason == "" {
+			s.failures = nil
+		}
+		return false, false
+	}
+	return s.success(taskID)
+}
+
+// success reports whether it lifted a hold, and whether it showed the turn probe
+// to be wrong. Only the probe task lifts a hold: a run that started before the
+// hold opened says nothing about the provider now. The caller holds the lock.
+func (s *breakerScope) success(taskID string) (lifted, probeDropped bool) {
 	lifted = s.reason != ""
 	if lifted && s.probe != taskID {
 		return false, false
@@ -262,12 +308,7 @@ func (d *Daemon) observeProviderOutcome(task Task, completed bool, reason, errMs
 	key := d.breakerKey(task.RuntimeID)
 	if completed {
 		lifted, probeDropped := d.breaker.succeeded(key, task.ID)
-		if lifted {
-			d.logger.Info("provider answers again; draining the queue", "scope", key)
-		}
-		if probeDropped {
-			d.logger.Warn("a task completed while the provider probe kept failing; probe unused until restart", "scope", key)
-		}
+		d.logProviderRecovery(key, lifted, probeDropped)
 		return
 	}
 	var reset time.Time
@@ -286,6 +327,38 @@ func (d *Daemon) observeProviderOutcome(task Task, completed bool, reason, errMs
 	if d.breaker.failed(key, task.ID, reason, time.Now(), reset) {
 		d.logger.Warn("provider failing; holding queued tasks", "scope", key, "reason", reason)
 	}
+}
+
+// observeProviderAnswer feeds a running task's first answer into the breaker.
+func (d *Daemon) observeProviderAnswer(taskID string) {
+	key, lifted, probeDropped := d.breaker.answered(taskID)
+	if key == "" {
+		return
+	}
+	d.logProviderRecovery(key, lifted, probeDropped)
+	// A drain place is free: claim now rather than at the next poll.
+	signalPollerWakeup(d.pollerWakeup)
+}
+
+func (d *Daemon) logProviderRecovery(key string, lifted, probeDropped bool) {
+	if lifted {
+		d.logger.Info("provider answers again; draining the queue", "scope", key)
+	}
+	if probeDropped {
+		d.logger.Warn("a task was answered while the provider probe kept failing; probe unused until restart", "scope", key)
+	}
+}
+
+// isProviderAnswer reports whether msg is something only a working provider
+// sends.
+func isProviderAnswer(msg agent.Message) bool {
+	switch msg.Type {
+	case agent.MessageText, agent.MessageThinking:
+		return !msg.Synthetic && msg.Content != ""
+	case agent.MessageToolUse:
+		return !msg.Synthetic
+	}
+	return false
 }
 
 // exhaustedUntil is the latest reset among the runtime's used-up quota windows.

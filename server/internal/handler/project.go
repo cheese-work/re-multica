@@ -1565,8 +1565,12 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 
 	escapedPhrase := escapeLike(phrase)
 	phraseParam := nextArg(escapedPhrase)
-	phraseContains := "'%' || " + phraseParam + " || '%'"
-	phraseStartsWith := phraseParam + " || '%'"
+	// Matching compares folded text; the unfolded phrase only decides rank.
+	contains := func(param string) string { return "'%' || " + param + " || '%'" }
+	phraseContains := foldParam(contains(phraseParam))
+	phraseStartsWith := foldParam(phraseParam + " || '%'")
+	foldedTitle := foldSQL("LOWER(p.title)")
+	foldedDescription := foldSQL("LOWER(COALESCE(p.description, ''))")
 
 	wsParam := nextArg(nil) // workspace_id placeholder
 
@@ -1583,8 +1587,8 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 
 	// Full phrase match: title or description
 	phraseMatch := fmt.Sprintf(
-		"(LOWER(p.title) LIKE %s OR LOWER(COALESCE(p.description, '')) LIKE %s)",
-		phraseContains, phraseContains,
+		"(%s LIKE %s OR %s LIKE %s)",
+		foldedTitle, phraseContains, foldedDescription, phraseContains,
 	)
 	whereParts = append(whereParts, phraseMatch)
 
@@ -1592,10 +1596,10 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 	if len(termParams) > 1 {
 		var termConditions []string
 		for _, tp := range termParams {
-			tc := "'%' || " + tp + " || '%'"
+			tc := foldParam(contains(tp))
 			termConditions = append(termConditions, fmt.Sprintf(
-				"(LOWER(p.title) LIKE %s OR LOWER(COALESCE(p.description, '')) LIKE %s)",
-				tc, tc,
+				"(%s LIKE %s OR %s LIKE %s)",
+				foldedTitle, tc, foldedDescription, tc,
 			))
 		}
 		whereParts = append(whereParts, "("+strings.Join(termConditions, " AND ")+")")
@@ -1617,22 +1621,22 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(p.title) = %s THEN 0", phraseParam))
 
 	// Tier 1: Title starts with phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(p.title) LIKE %s THEN 1", phraseStartsWith))
+	rankCases = append(rankCases, fmt.Sprintf("WHEN %s LIKE %s THEN 1", foldedTitle, phraseStartsWith))
 
 	// Tier 2: Title contains phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(p.title) LIKE %s THEN 2", phraseContains))
+	rankCases = append(rankCases, fmt.Sprintf("WHEN %s LIKE %s THEN 2", foldedTitle, phraseContains))
 
 	// Tier 3: Title matches all words (multi-word only)
 	if len(termParams) > 1 {
 		var titleTerms []string
 		for _, tp := range termParams {
-			titleTerms = append(titleTerms, fmt.Sprintf("LOWER(p.title) LIKE '%s' || %s || '%s'", "%", tp, "%"))
+			titleTerms = append(titleTerms, fmt.Sprintf("%s LIKE %s", foldedTitle, foldParam(contains(tp))))
 		}
 		rankCases = append(rankCases, fmt.Sprintf("WHEN (%s) THEN 3", strings.Join(titleTerms, " AND ")))
 	}
 
 	// Tier 4: Description contains phrase
-	rankCases = append(rankCases, fmt.Sprintf("WHEN LOWER(COALESCE(p.description, '')) LIKE %s THEN 4", phraseContains))
+	rankCases = append(rankCases, fmt.Sprintf("WHEN %s LIKE %s THEN 4", foldedDescription, phraseContains))
 
 	rankExpr := "CASE " + strings.Join(rankCases, " ") + " ELSE 5 END"
 
@@ -1651,23 +1655,34 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 
 	// --- match_source expression ---
 	matchSourceExpr := fmt.Sprintf(`CASE
-		WHEN LOWER(p.title) LIKE %s THEN 'title'
+		WHEN %s LIKE %s THEN 'title'
 		ELSE 'description'
-	END`, phraseContains)
+	END`, foldedTitle, phraseContains)
 
 	if len(termParams) > 1 {
 		var titleTerms []string
 		for _, tp := range termParams {
-			titleTerms = append(titleTerms, fmt.Sprintf("LOWER(p.title) LIKE '%s' || %s || '%s'", "%", tp, "%"))
+			titleTerms = append(titleTerms, fmt.Sprintf("%s LIKE %s", foldedTitle, foldParam(contains(tp))))
 		}
 		matchSourceExpr = fmt.Sprintf(`CASE
-			WHEN LOWER(p.title) LIKE %s THEN 'title'
+			WHEN %s LIKE %s THEN 'title'
 			WHEN (%s) THEN 'title'
 			ELSE 'description'
 		END`,
-			phraseContains, strings.Join(titleTerms, " AND "),
+			foldedTitle, phraseContains, strings.Join(titleTerms, " AND "),
 		)
 	}
+
+	// Projects holding every term with its own diacritics rank first.
+	exactParams := termParams
+	if len(exactParams) < 2 {
+		exactParams = []string{phraseParam}
+	}
+	exactTerms := make([]string, len(exactParams))
+	for i, p := range exactParams {
+		exactTerms[i] = fmt.Sprintf("LOWER(p.title || ' ' || COALESCE(p.description, '')) LIKE %s", contains(p))
+	}
+	exactRank := "CASE WHEN " + strings.Join(exactTerms, " AND ") + " THEN 0 ELSE 1 END"
 
 	if len(hiddenProjectIDs) > 0 {
 		whereClause += fmt.Sprintf(" AND NOT (p.id = ANY(%s::uuid[]))", nextArg(hiddenProjectIDs))
@@ -1684,12 +1699,13 @@ func buildProjectSearchQuery(phrase string, terms []string, includeClosed, inclu
 		%s AS match_source
 	FROM project p
 	WHERE p.workspace_id = %s AND %s
-	ORDER BY %s, %s, p.updated_at DESC
+	ORDER BY %s, %s, %s, p.updated_at DESC
 	LIMIT %s OFFSET %s`,
 		matchSourceExpr,
 		wsParam,
 		whereClause,
 		cancelledRank,
+		exactRank,
 		rankExpr,
 		limitParam,
 		offsetParam,
@@ -1748,7 +1764,7 @@ func (h *Handler) SearchProjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var results []projectSearchRow
-	err := runSearchQuery(ctx, h.TxStarter, sqlQuery, args, func(rows pgx.Rows) error {
+	scan := func(rows pgx.Rows) error {
 		for rows.Next() {
 			var row projectSearchRow
 			if err := rows.Scan(
@@ -1778,7 +1794,17 @@ func (h *Handler) SearchProjects(w http.ResponseWriter, r *http.Request) {
 			results = append(results, row)
 		}
 		return rows.Err()
-	})
+	}
+	err := runSearchQuery(ctx, h.TxStarter, sqlQuery, args, scan)
+	if err == nil && shouldRunFuzzyFallback(q, offset, len(results)) {
+		fuzzySQL, fuzzyArgs := buildFuzzyProjectSearchQuery(q, wsUUID, limit, includeClosed, includeArchived, hidden.Param()...)
+		fuzzyCtx, cancel := context.WithTimeout(ctx, fuzzySearchTimeout)
+		defer cancel()
+		if fuzzyErr := runSearchQuery(fuzzyCtx, h.TxStarter, fuzzySQL, fuzzyArgs, scan); fuzzyErr != nil {
+			slog.Warn("typo-tolerant project search failed", "error", fuzzyErr, "workspace_id", workspaceID)
+			results = nil
+		}
+	}
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return

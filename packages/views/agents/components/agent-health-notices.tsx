@@ -9,6 +9,7 @@ import type { Agent, AgentRuntime } from "@multica/core/types";
 import { AlertCircle } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT, useTimeAgo } from "../../i18n";
+import { useBackedRuntimeName } from "./agent-runtime-place";
 import { failureReasonLabel } from "./tabs/task-failure";
 
 type NoticeProps = {
@@ -55,6 +56,8 @@ export function AgentHealthNotices({
       ? modelWarning(agent.model, models.data?.models, agent.custom_args)
       : null;
 
+  const checkedOn = useBackedRuntimeName(agent, runtime, !!warning);
+
   if (!streak && !warning) return null;
   const icon = <AlertCircle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />;
 
@@ -86,6 +89,11 @@ export function AgentHealthNotices({
             : warning.kind === "unlisted"
               ? t(($) => $.health.model_unlisted, { model: agent.model })
               : t(($) => $.health.model_unverified, { model: agent.model })}
+          {checkedOn && (
+            <span className="block text-muted-foreground">
+              {t(($) => $.health.checked_on, { name: checkedOn })}
+            </span>
+          )}
         </Notice>
       )}
       {streak && (

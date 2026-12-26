@@ -53,7 +53,7 @@ func mergeWakeupEvidence(w db.IssueWakeup, previous db.AgentTaskQueue, receipts 
 		evidence = wakeupEvidence{Version: 1}
 	}
 
-	header := wakeupNoteHeader(w, wakeupRuleAllowsCheckin(w))
+	header := wakeupNoteHeader(w)
 	budget := wakeupNoteLimit - len(header) - len(wakeupOmittedEvidence) - len(wakeupLegacyHeading)
 	budget = max(budget, 0)
 	total := len(evidence.Legacy)
@@ -107,7 +107,7 @@ func mergeWakeupEvidence(w db.IssueWakeup, previous db.AgentTaskQueue, receipts 
 }
 
 func renderWakeupEvidence(w db.IssueWakeup, evidence wakeupEvidence) string {
-	header := wakeupNoteHeader(w, wakeupAllowsCheckin(w, evidence))
+	header := wakeupNoteHeader(w)
 	if evidence.Omitted {
 		header += wakeupOmittedEvidence
 	}
@@ -134,56 +134,40 @@ func canonicalWakeupPayload(raw json.RawMessage) json.RawMessage {
 	return result
 }
 
-const (
-	wakeupScheduledCheckOfferPrefix = "This is a scheduled check. If it finds nothing that needs a reply, end with `multica issue wakeup checkin "
-	wakeupRepeatingEventOfferPrefix = "This is a repeating event rule. If it finds nothing that needs a reply, end with `multica issue wakeup checkin "
-)
+const wakeupCheckinOfferPrefix = "If this run finds nothing to report, end with `multica issue wakeup checkin "
 
-// wakeupNoteHeader opens the [WAKEUP] block. Runs allowed by
-// wakeupAllowsCheckin (scheduled checks and repeating raw-event rules without
-// timeout/condition facts) may end with a check-in instead of a comment when
-// nothing needs a reply; offer the exact command only for those runs.
-func wakeupNoteHeader(w db.IssueWakeup, allowCheckin bool) string {
+// wakeupNoteHeader opens the [WAKEUP] block.
+func wakeupNoteHeader(w db.IssueWakeup) string {
 	header := "Wakeup " + util.UUIDToString(w.ID) + " triggered. Instruction:\n" + w.Instruction + "\n"
-	if allowCheckin {
-		prefix := wakeupScheduledCheckOfferPrefix
-		if w.Kind == "event" {
-			prefix = wakeupRepeatingEventOfferPrefix
-		}
-		header += prefix + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` instead of posting a comment; the note is shown on the rule. Post a comment when something needs attention, requires a reply, or the rule's work is done.\n"
-	}
+	header += wakeupCheckinOfferPrefix + util.UUIDToString(w.IssueID) + " " + util.UUIDToString(w.ID) + " --note \"<what you checked and found>\"` and post no comment.\n"
 	return header + "Trigger facts (read current state before deciding what to do):\n"
 }
 
-// EffectiveWakeupHandoffNote removes the primary wakeup's check-in offer when
-// another wakeup joined this run at claim time or when a follow-up comment was
-// appended to an earlier attempt of this retry chain, so the [WAKEUP] block
-// never offers a check-in that the server will refuse.
+// EffectiveWakeupHandoffNote removes the wakeup's check-in offer when a member's
+// follow-up comment was appended to an earlier attempt of this retry chain, so
+// the [WAKEUP] block never offers a check-in that the server will refuse.
 func EffectiveWakeupHandoffNote(handoffNote string, taskContext []byte) string {
 	if handoffNote == "" || len(taskContext) == 0 {
 		return handoffNote
 	}
 	var stored struct {
-		WakeupID            string         `json:"wakeup_id"`
-		Joined              []joinedWakeup `json:"wakeup_joined"`
-		SupplementInherited bool           `json:"wakeup_supplement_inherited"`
+		WakeupID            string `json:"wakeup_id"`
+		SupplementInherited bool   `json:"wakeup_supplement_inherited"`
 	}
 	if json.Unmarshal(taskContext, &stored) != nil || stored.WakeupID == "" {
 		return handoffNote
 	}
-	if len(stored.Joined) == 0 && !stored.SupplementInherited {
+	if !stored.SupplementInherited {
 		return handoffNote
 	}
 	out := stripWakeupCheckinOffer(handoffNote)
-	if stored.SupplementInherited {
-		const notice = "A follow-up comment was appended to an earlier attempt of this run. Read the latest comments and post a comment replying to it rather than ending with a check-in.\n"
-		if !strings.Contains(out, notice) {
-			const factsMarker = "Trigger facts (read current state before deciding what to do):\n"
-			if idx := strings.LastIndex(out, factsMarker); idx >= 0 {
-				out = out[:idx] + notice + out[idx:]
-			} else {
-				out += "\n" + notice
-			}
+	const notice = "A follow-up comment was appended to an earlier attempt of this run. Read the latest comments and post a comment replying to it rather than ending with a check-in.\n"
+	if !strings.Contains(out, notice) {
+		const factsMarker = "Trigger facts (read current state before deciding what to do):\n"
+		if idx := strings.LastIndex(out, factsMarker); idx >= 0 {
+			out = out[:idx] + notice + out[idx:]
+		} else {
+			out += "\n" + notice
 		}
 	}
 	return out
@@ -196,19 +180,13 @@ func stripWakeupCheckinOffer(handoffNote string) string {
 		return handoffNote
 	}
 	prefix := handoffNote[:markerIdx]
-	for _, offerPrefix := range []string{wakeupScheduledCheckOfferPrefix, wakeupRepeatingEventOfferPrefix} {
-		idx := strings.LastIndex(prefix, offerPrefix)
-		if idx == -1 {
-			continue
-		}
-		if idx > 0 && prefix[idx-1] != '\n' {
-			continue
-		}
-		end := strings.IndexByte(prefix[idx:], '\n')
-		if end == -1 {
-			continue
-		}
-		return prefix[:idx] + prefix[idx+end+1:] + handoffNote[markerIdx:]
+	idx := strings.LastIndex(prefix, wakeupCheckinOfferPrefix)
+	if idx == -1 || (idx > 0 && prefix[idx-1] != '\n') {
+		return handoffNote
 	}
-	return handoffNote
+	end := strings.IndexByte(prefix[idx:], '\n')
+	if end == -1 {
+		return handoffNote
+	}
+	return prefix[:idx] + prefix[idx+end+1:] + handoffNote[markerIdx:]
 }

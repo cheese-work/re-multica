@@ -213,6 +213,9 @@ lark_apps AS (
 composio AS (
     DELETE FROM user_composio_connection WHERE user_id = $1
 ),
+push_devices AS (
+    DELETE FROM push_subscription WHERE user_id = $1
+),
 client_usage AS (
     DELETE FROM client_usage_daily WHERE user_id = $1
 ),

@@ -10,6 +10,8 @@
 -- while the failed runtime's window is used up, only if it ran there.
 -- The windows are those the daemon holds its claims on (exhaustedUntil in
 -- provider_breaker.go): change both together. 32 days covers a monthly window.
+-- The daemon lifts its hold on a probe run's first answer; this waits for the
+-- run to complete, so it can only call a provider back later, never earlier.
 WITH failed AS (
     SELECT rt.workspace_id, rt.provider, t.runtime_id, t.completed_at, t.failure_reason,
            EXISTS (
@@ -23,6 +25,7 @@ WITH failed AS (
     WHERE t.status = 'failed'
       AND t.completed_at > sqlc.arg('now')::timestamptz - interval '32 days'
       AND t.failure_reason IN ('agent_error.provider_quota_limit', 'agent_error.provider_capacity_or_rate_limit')
+      AND (sqlc.narg('workspace_id')::uuid IS NULL OR rt.workspace_id = sqlc.narg('workspace_id')::uuid)
 ), exhausted AS (
     SELECT f.workspace_id, f.provider
     FROM failed f
@@ -38,7 +41,7 @@ WITH failed AS (
         OR count(*) FILTER (WHERE f.completed_at > sqlc.arg('now')::timestamptz - interval '1 hour') >= 3
         OR bool_or(f.capped)
 )
-SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
+SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL)::bool AS runtime_present,
@@ -57,6 +60,7 @@ JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
 WHERE p.position IS NOT NULL
   AND (sqlc.narg('agent_id')::uuid IS NULL OR p.agent_id = sqlc.narg('agent_id')::uuid)
+  AND (sqlc.narg('workspace_id')::uuid IS NULL OR p.workspace_id = sqlc.narg('workspace_id')::uuid)
 ORDER BY p.agent_id, p.position, p.runtime_id;
 
 -- name: SetRuntimeFallbackHealth :exec
@@ -69,6 +73,12 @@ SELECT * FROM agent_runtime_move
 WHERE agent_id = @agent_id AND (applied OR NOT @applied_only::bool)
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
+
+-- name: ListLastRuntimeMoves :many
+-- Per agent, the newest applied move and the newest recorded-only one.
+SELECT DISTINCT ON (agent_id, applied) * FROM agent_runtime_move
+WHERE agent_id = ANY(@agent_ids::uuid[])
+ORDER BY agent_id, applied, created_at DESC, id DESC;
 
 -- name: InsertRuntimeMove :exec
 INSERT INTO agent_runtime_move (agent_id, created_at, workspace_id, from_runtime_id, to_runtime_id, reason, applied)

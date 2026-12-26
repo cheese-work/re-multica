@@ -31,11 +31,11 @@ import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
 import { Button } from "@multica/ui/components/ui/button";
 import { HelpPopover } from "../../../common/help-popover";
 import { useT } from "../../../i18n";
-import { buildRuntimeMachines, runtimeRowLabel } from "../../../runtimes/components/runtime-machines";
 import {
   SettingsCard,
   SettingsSection,
 } from "../../../settings/components/settings-layout";
+import { runtimeNames, runtimeRow, toolOn } from "../agent-runtime-place";
 import { RuntimePicker } from "../inspector/runtime-picker";
 import { RuntimeOrderEntryDialog } from "./runtime-order-entry-dialog";
 import { RuntimeOrderRow } from "./runtime-order-row";
@@ -74,17 +74,11 @@ export function RuntimeOrderTab({
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const labels = useMemo(() => {
-    const byId = new Map<string, string>();
-    for (const machine of buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId })) {
-      for (const runtime of machine.runtimes) {
-        const name = runtimeRowLabel(runtime, machine.title);
-        byId.set(runtime.id, name === machine.title ? name : `${name} · ${machine.title}`);
-      }
-    }
-    return byId;
-  }, [runtimes, currentUserId]);
-  const labelOf = (id: string | null) => (id && labels.get(id)) || t(($) => $.runtime_order.unknown_runtime);
+  const names = useMemo(() => runtimeNames(runtimes), [runtimes]);
+  const labelOf = (id: string | null) => {
+    const name = id ? names.get(id) : undefined;
+    return name ? toolOn(name) : t(($) => $.runtime_order.unknown_runtime);
+  };
 
   if (isError && !order) {
     return <p className="text-body text-muted-foreground">{t(($) => $.runtime_order.load_failed)}</p>;
@@ -155,6 +149,7 @@ export function RuntimeOrderTab({
                   entry={entry}
                   position={index + 1}
                   label={labelOf(entry.runtime_id)}
+                  {...(runtimeRow(names, entry.runtime_id) ?? { title: labelOf(entry.runtime_id), detail: null })}
                   current={entry.runtime_id === agent.runtime_id}
                   // The runtime in use may go only when the whole list goes.
                   lockedReason={

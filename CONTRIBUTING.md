@@ -789,6 +789,26 @@ The same list appears in the summary of the "Upstream sync check" workflow on
 the pull request. It informs and does not block. An empty list does not prove
 that nothing broke.
 
+## Upstream Watch
+
+Do not build what upstream is building. Before code, record the search in the
+`Upstream checked` field of the change's `fork-features/` entry. While the work
+is open, run this daily:
+
+```bash
+git fetch https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+node scripts/check-upstream-overlap.mjs          # print likely overlaps
+node scripts/check-upstream-overlap.mjs --post   # and comment each once on its issue
+```
+
+It matches upstream commits of the last 7 days (`--since`) with open pull
+requests and `planned` entries, by shared files and title words. The issue is
+the `RC-<n>` in the pull request title, or in the commit that added the entry. No
+match, no output. It does not read upstream pull requests or issues.
+
+For another fork, run it from that checkout with `--repo`, `--upstream`,
+`--upstream-repo` and `--entries none` if it has no ledger.
+
 ## Local Codex Daemon
 
 Run the local daemon:

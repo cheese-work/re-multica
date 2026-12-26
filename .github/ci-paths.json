@@ -156,6 +156,7 @@
     "scripts/composio-spec.mjs",
     "scripts/fake-composio.mjs",
     "scripts/fake-composio.test.mjs",
+    "scripts/metrics/**",
     "server/pkg/composio/composiotest/openapi-v3.1.json",
     "scripts/selfhost-wait.sh",
     "scripts/selfhost-wait.test.sh",

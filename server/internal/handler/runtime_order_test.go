@@ -191,3 +191,75 @@ func mustAgent(t *testing.T, id string) db.Agent {
 	}
 	return a
 }
+
+func TestAgentListRuntimeOrder(t *testing.T) {
+	if testHandler == nil {
+		t.Skip("database not available")
+	}
+	first, ownerID, plainID := runtimeVisibilityFixture(t)
+	fx := testutil.New(testPool, testWorkspaceID, ownerID)
+	second := fx.Runtime(t, "list backup machine", testutil.Cols{"owner_id": ownerID, "provider": "claude", "status": "offline"})
+	cols := testutil.Cols{"owner_id": ownerID, "model": "current", "visibility": "workspace", "permission_mode": "public_to"}
+	ordered := fx.Agent(t, "list-ordered", first, cols)
+	bare := fx.Agent(t, "list-bare", first, cols)
+	// The whole workspace may see them, so what the plain member misses below
+	// is the order alone.
+	for _, agentID := range []string{ordered, bare} {
+		fx.Exec(t, `INSERT INTO agent_invocation_target (agent_id, target_type, target_id) VALUES ($1, 'workspace', $2)`, agentID, testWorkspaceID)
+		fx.Cleanup(t, `DELETE FROM agent_invocation_target WHERE agent_id = $1`, agentID)
+	}
+	fx.Cleanup(t, `DELETE FROM agent_runtime_pool_member WHERE agent_id = $1`, ordered)
+	fx.Cleanup(t, `DELETE FROM agent_runtime_move WHERE agent_id = $1`, ordered)
+	for i, runtimeID := range []string{first, second} {
+		fx.Exec(t, `INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, position, model, authorized_by) VALUES ($1, $2, $3, $4, 'saved', $5)`,
+			ordered, runtimeID, testWorkspaceID, i, ownerID)
+	}
+	fx.Exec(t, `INSERT INTO agent_runtime_move (agent_id, workspace_id, to_runtime_id, reason, applied) VALUES ($1, $2, $3, 'manual', true)`, ordered, testWorkspaceID, first)
+
+	list := func(actorID, actorSource string) map[string]*ListedRuntimeOrder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := newRequestAs(actorID, http.MethodGet, "/api/agents", nil)
+		if actorSource != "" {
+			req.Header.Set("X-Actor-Source", actorSource)
+		}
+		testHandler.ListAgents(w, req)
+		var agents []AgentResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &agents) != nil {
+			t.Fatalf("got %d: %s", w.Code, w.Body.String())
+		}
+		out := map[string]*ListedRuntimeOrder{}
+		for _, a := range agents {
+			if a.ID == ordered || a.ID == bare {
+				out[a.ID] = a.RuntimeOrder
+			}
+		}
+		if len(out) != 2 {
+			t.Fatalf("listed %d of the two agents", len(out))
+		}
+		return out
+	}
+
+	got := list(ownerID, "")
+	order := got[ordered]
+	if order == nil || !order.Held || order.LastMove == nil || len(order.Entries) != 2 ||
+		order.Entries[0].Model != "current" || order.Entries[1].Model != "saved" || order.Entries[1].Blocked != service.RuntimeMoveOffline {
+		t.Fatalf("listed order = %+v", order)
+	}
+	if got[bare] == nil || len(got[bare].Entries) != 0 {
+		t.Fatalf("an agent without an order = %+v, want an empty one", got[bare])
+	}
+	for name, hidden := range map[string]map[string]*ListedRuntimeOrder{"another member": list(plainID, ""), "a machine credential": list(ownerID, "task_token")} {
+		if hidden[ordered] != nil || hidden[bare] != nil {
+			t.Fatalf("%s sees an order: %+v", name, hidden[ordered])
+		}
+	}
+
+	// The list must judge the provider with the same clock as the sweep.
+	fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, bare)
+	fx.Exec(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, completed_at, failure_reason)
+		VALUES ($1, $2, 'failed', now(), 'agent_error.provider_quota_limit')`, bare, first)
+	if entry := list(ownerID, "")[ordered].Entries[0]; entry.Blocked != service.RuntimeMoveExhausted {
+		t.Fatalf("listed entry after a quota failure = %+v", entry)
+	}
+}

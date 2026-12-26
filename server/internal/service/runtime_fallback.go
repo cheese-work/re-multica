@@ -333,7 +333,7 @@ func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving
 		}
 	}
 	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
-		AgentID: agent.ID, Now: pgtype.Timestamptz{Time: s.now(), Valid: true}})
+		AgentID: agent.ID, WorkspaceID: agent.WorkspaceID, Now: pgtype.Timestamptz{Time: s.now(), Valid: true}})
 	if err != nil || len(entries) == 0 || !entries[0].Enabled {
 		return pgtype.UUID{}, err
 	}

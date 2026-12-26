@@ -187,6 +187,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 托管 Redis 禁止 `CLIENT SETNAME` 时设为 `true` |
 | `MULTICA_BACKEND_REPLICAS` | `1` | 本部署运行的后端进程数。大于 `1` 时，没有有效的 `REDIS_URL` 后端会拒绝启动，否则每个进程只会把实时事件发给连到自己的客户端。Helm chart 会按 `backend.replicas` 自动设置；用其他方式运行多个后端时请自行设置 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 没人打开的运行，daemon 上报实时 transcript 的间隔；有人打开的运行和 chat 回复保持 `150ms`。需要 `REDIS_URL`；设为 `150ms` 则所有运行都保持实时 |
+| `MULTICA_COMMENT_QUIET_WINDOW` | `10s` | 由评论新建的运行在守护进程认领前等待的静默时间，使连续评论合并为一次运行。每合并一条评论重新计时，最长一分钟。紧急任务不等待；`0` 表示关闭 |
 | `RATE_LIMIT_AUTH` | `5` | 单 IP 每分钟发送验证码或发起 Google 登录的次数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 单 IP 每分钟验证验证码的次数 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀请人在 10 分钟滑动窗口内可创建的工作区邀请数；设为 `0` 可关闭此项限流 |
@@ -311,6 +312,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭；Codex `clock.sleep`（最长 `12h`）期间的静默不计入，等 sleep 结束或过了它声明的结束时间才开始计时；Claude Code 上报会话状态时，运行中自己启动的非 ambient 后台任务（`run_in_background`、后台 agent、Monitor）还在跑或其结果尚未处理时，运行会保持进行中且没有输出，这段等待计入静默；不上报会话状态时，运行在首个结果处结束，若这类任务仍在跑则运行失败 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `30m`，若 `MULTICA_AGENT_IDLE_WATCHDOG` 更短则取其值 | 单个工具调用持续静默的上限；只有真实构建需要更长的静默步骤时才调高，`0` 表示工具执行期间永不强制停止。Cursor 的后台 shell 在它启动的进程退出前一直算作执行中；到达这个上限时，守护进程会停止这些进程，并给 Cursor 一段新的 watchdog 预算来产出终态结果。若进程归属或清理无法验证，则回到普通的运行取消策略 |
 | `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | 仅 Linux 和 macOS。`run` 在运行结束时停止这次运行启动的所有进程；`group` 只停止运行时的进程组，与旧版本相同。见[运行启动的进程](/daemon-runtimes#run-processes) |
+| `MULTICA_AGENT_MAX_PROCESSES` | `1000` | 仅 Linux 和 macOS。单次运行的进程数超过此值时会被停止，该次运行会失败，daemon 日志会指出此限制，以避免它耗尽其他所有运行的任务数上限。每 5 秒检查一次。`0` 表示关闭 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 专用静默阈值 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 与 tool 预算中较大的值；守护进程的 watchdog 关闭时为 `10m` | Codex 语义静默阈值。Codex 的计时器无法判断是否正在执行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 为 `0` 且未设置此变量时，Codex 使用自己的默认值 `10m`。Codex `clock.sleep`（最长 `12h`）期间会等到声明的结束时间再加最多 `1m`，且从 sleep 开始起至少等满此阈值。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 显式覆盖 Codex 首轮无进展上限；`0` 保持默认值。实际首轮等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和总执行超时限制——需将 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 设为严格大于此值（并留出余量），否则等待会被截断至该值，且会跳过模型目录启动重试。设为相等还不够：语义计时器先启动，两者相等时仍可能丢失该重试 |

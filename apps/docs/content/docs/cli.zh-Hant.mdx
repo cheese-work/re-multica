@@ -180,6 +180,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--attachment` 為說明附上圖片和檔案，`--parent` 的用法和 `issue comment add` 相同。提問只是這一輪在該討論裡的回覆：智能體回覆完這一輪要回的其他討論後再結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
 
+加上 `--scope-file <path>`(簽出目錄中已提交的檔案)可將問題綁定到該檔案:成員的回答會連同檔案目前內容一起儲存,`multica issue question revoke <answer-comment-id>` 可撤銷。
+
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```

@@ -187,7 +187,8 @@
     "model_unlisted": "執行環境的模型清單中沒有 {{model}}。執行可能失敗。",
     "model_unverified": "無法依據執行環境的模型清單檢查 {{model}}。",
     "check_again": "重新檢查",
-    "runs_failing": "最近 {{runs}} 次執行皆失敗：{{reason}}。首次失敗於{{time}}。"
+    "runs_failing": "最近 {{runs}} 次執行皆失敗：{{reason}}。首次失敗於{{time}}。",
+    "checked_on": "已在 {{name}} 上檢查。"
   },
   "panel": {
     "status": "狀態",
@@ -328,7 +329,7 @@
     },
     "live_draft": "AI 代理配置",
     "live_draft_hint": "可直接修改草稿。",
-    "duplicate_env_notice": "指令、skill 和命令列引數會被複制。環境變數、MCP 伺服器和本機執行時配置不會複製。",
+    "duplicate_env_notice": "指令、skill 和命令列引數會被複制。環境變數、MCP 伺服器和本機執行時配置不會複製。備用執行時也不會複製。",
     "duplicate_restricted_skills_notice_other": "有 {{count}} 個受限 skill 你沒有存取權限，不會被複製。",
     "duplicate_runtime_reset_notice": "原執行時當前不可用，副本已改用其他執行時。模型、思考等級和速度只在所選執行時上有效，因此已被清空。",
     "create_agent": "建立 AI 代理",
@@ -1047,9 +1048,9 @@
   "toolbar": {
     "section_availability": "可用性",
     "section_access": "訪問權限",
-    "section_runtime": "執行時",
+    "section_runtime": "目前執行於",
     "section_owner": "owner",
-    "section_model": "模型"
+    "section_model": "目前模型"
   },
   "intro": {
     "title": "招募第一位 AI 隊友",
@@ -1156,6 +1157,22 @@
     "no_tools": "尚未分配工具"
   },
   "runtime_order": {
+    "place": {
+      "moved": "已從 {{from}} 移到這裡。",
+      "next": "下一個備用：{{name}}",
+      "settings": "這些是 {{name}} 上的設定。移動後會使用為目標執行環境儲存的設定。",
+      "settings_short": "目前執行環境的設定",
+      "confirm_title": "要手動更換執行環境嗎？",
+      "confirm_effect": "在重新儲存執行環境順序之前，此代理不會再自動移動。",
+      "confirm": "更換執行環境",
+      "list_moved": "從 {{name}} 移來",
+      "list_none": "無備用",
+      "list_held": "已固定",
+      "list_off": "備用已關閉",
+      "list_next": "下一個：{{name}}",
+      "list_unready": "備用未就緒",
+      "list_backup": "備用：{{name}}"
+    },
     "where": {
       "title": "執行位置",
       "caption": "使用第一臺就緒的機器",

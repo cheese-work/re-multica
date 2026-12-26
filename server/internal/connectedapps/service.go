@@ -114,6 +114,9 @@ type Config struct {
 	CallQuota CallQuota
 	// RemoteApps overrides BuiltinRemoteApps; RemoteUpstream and LarkUpstream
 	// override the network clients. All are for tests.
+	// Connectors are the read-only data apps this server is configured for.
+	// They need SecretBox and DB like remote apps do.
+	Connectors     []Connector
 	RemoteApps     []RemoteApp
 	RemoteUpstream RemoteUpstream
 	LarkUpstream   LarkUpstream

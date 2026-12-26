@@ -203,6 +203,42 @@ func (q *Queries) InsertRuntimeMove(ctx context.Context, arg InsertRuntimeMovePa
 	return err
 }
 
+const listLastRuntimeMoves = `-- name: ListLastRuntimeMoves :many
+SELECT DISTINCT ON (agent_id, applied) agent_id, created_at, id, workspace_id, from_runtime_id, to_runtime_id, reason, applied FROM agent_runtime_move
+WHERE agent_id = ANY($1::uuid[])
+ORDER BY agent_id, applied, created_at DESC, id DESC
+`
+
+// Per agent, the newest applied move and the newest recorded-only one.
+func (q *Queries) ListLastRuntimeMoves(ctx context.Context, agentIds []pgtype.UUID) ([]AgentRuntimeMove, error) {
+	rows, err := q.db.Query(ctx, listLastRuntimeMoves, agentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentRuntimeMove{}
+	for rows.Next() {
+		var i AgentRuntimeMove
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.CreatedAt,
+			&i.ID,
+			&i.WorkspaceID,
+			&i.FromRuntimeID,
+			&i.ToRuntimeID,
+			&i.Reason,
+			&i.Applied,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeFallbackEntries = `-- name: ListRuntimeFallbackEntries :many
 WITH failed AS (
     SELECT rt.workspace_id, rt.provider, t.runtime_id, t.completed_at, t.failure_reason,
@@ -211,12 +247,13 @@ WITH failed AS (
                    CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) w
                WHERE rl.runtime_id = t.runtime_id
                  AND (w->>'status' = 'rejected' OR (w->>'used_percent')::float8 >= 100)
-                 AND (w->>'resets_at')::timestamptz > $2::timestamptz) AS capped
+                 AND (w->>'resets_at')::timestamptz > $3::timestamptz) AS capped
     FROM agent_task_queue t
     JOIN agent_runtime rt ON rt.id = t.runtime_id
     WHERE t.status = 'failed'
-      AND t.completed_at > $2::timestamptz - interval '32 days'
+      AND t.completed_at > $3::timestamptz - interval '32 days'
       AND t.failure_reason IN ('agent_error.provider_quota_limit', 'agent_error.provider_capacity_or_rate_limit')
+      AND ($2::uuid IS NULL OR rt.workspace_id = $2::uuid)
 ), exhausted AS (
     SELECT f.workspace_id, f.provider
     FROM failed f
@@ -227,12 +264,12 @@ WITH failed AS (
           AND okrt.workspace_id = f.workspace_id AND okrt.provider = f.provider
           AND (ok.runtime_id = f.runtime_id OR NOT f.capped))
     GROUP BY f.workspace_id, f.provider
-    HAVING count(*) FILTER (WHERE f.completed_at > $2::timestamptz - interval '1 hour'
+    HAVING count(*) FILTER (WHERE f.completed_at > $3::timestamptz - interval '1 hour'
                               AND f.failure_reason = 'agent_error.provider_quota_limit') > 0
-        OR count(*) FILTER (WHERE f.completed_at > $2::timestamptz - interval '1 hour') >= 3
+        OR count(*) FILTER (WHERE f.completed_at > $3::timestamptz - interval '1 hour') >= 3
         OR bool_or(f.capped)
 )
-SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position,
+SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL)::bool AS runtime_present,
@@ -251,12 +288,14 @@ JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
 WHERE p.position IS NOT NULL
   AND ($1::uuid IS NULL OR p.agent_id = $1::uuid)
+  AND ($2::uuid IS NULL OR p.workspace_id = $2::uuid)
 ORDER BY p.agent_id, p.position, p.runtime_id
 `
 
 type ListRuntimeFallbackEntriesParams struct {
-	AgentID pgtype.UUID        `json:"agent_id"`
-	Now     pgtype.Timestamptz `json:"now"`
+	AgentID     pgtype.UUID        `json:"agent_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Now         pgtype.Timestamptz `json:"now"`
 }
 
 type ListRuntimeFallbackEntriesRow struct {
@@ -264,6 +303,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	RuntimeID          pgtype.UUID        `json:"runtime_id"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	Position           int32              `json:"position"`
+	Model              pgtype.Text        `json:"model"`
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
@@ -292,8 +332,10 @@ type ListRuntimeFallbackEntriesRow struct {
 // while the failed runtime's window is used up, only if it ran there.
 // The windows are those the daemon holds its claims on (exhaustedUntil in
 // provider_breaker.go): change both together. 32 days covers a monthly window.
+// The daemon lifts its hold on a probe run's first answer; this waits for the
+// run to complete, so it can only call a provider back later, never earlier.
 func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntimeFallbackEntriesParams) ([]ListRuntimeFallbackEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, arg.AgentID, arg.Now)
+	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, arg.AgentID, arg.WorkspaceID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +348,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.RuntimeID,
 			&i.WorkspaceID,
 			&i.Position,
+			&i.Model,
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,

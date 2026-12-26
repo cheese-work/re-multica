@@ -130,6 +130,10 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	dbfx.Insert(t, "pinned_item", testutil.Cols{
 		"workspace_id": shared, "user_id": userID, "item_type": "issue", "item_id": sharedIssue, "position": 1,
 	})
+	dbfx.Insert(t, "push_subscription", testutil.Cols{
+		"user_id": userID, "endpoint": "https://fcm.googleapis.com/fcm/send/" + uuid.NewString(),
+		"p256dh": "p", "auth": "a", "session_id": uuid.NewString(), "session_valid_until": testutil.Raw("now() + interval '1 hour'"),
+	})
 	pat := "mul_" + uuid.NewString()
 	dbfx.Insert(t, "personal_access_token", testutil.Cols{
 		"user_id": userID, "name": "deletion test", "token_hash": auth.HashToken(pat), "token_prefix": pat[:12],
@@ -260,6 +264,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM issue WHERE id = $1 AND creator_id = $2`, sharedIssue, userID); n != 1 {
 		t.Fatal("content in a shared workspace should stay with the tombstone as author")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM push_subscription WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("push subscriptions left after deletion = %d", n)
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM pinned_item WHERE user_id = $1`, userID); n != 0 {
 		t.Fatalf("pinned items left = %d", n)

@@ -86,7 +86,9 @@ export function useWorkbenchLeadAgents(
           ? runtime.provider.charAt(0).toUpperCase() + runtime.provider.slice(1)
           : null;
         const desc = agent.description?.trim() || "";
-        const subtitle = desc || providerLabel || "";
+        // The provider is searchable but not shown: an agent with a backup
+        // does not stay on one.
+        const subtitle = desc;
         return { agent, isOnline, providerLabel, subtitle };
       });
     active.sort((a, b) => {

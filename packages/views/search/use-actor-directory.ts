@@ -12,6 +12,7 @@ import {
   squadListOptions,
 } from "@multica/core/workspace/queries";
 import type { Agent, MemberWithUser, Squad } from "@multica/core/types";
+import { runtimeNames, useDescribeRuntimePlace } from "../agents/components/agent-runtime-place";
 
 export interface AgentEntry {
   agent: Agent;
@@ -45,9 +46,11 @@ export function useActorDirectory(enabled: boolean) {
   const { data: members = EMPTY_MEMBERS } = useQuery({ ...memberListOptions(wsId), enabled });
   const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled });
   const { byAgent } = useWorkspacePresenceMap(enabled ? wsId : undefined);
+  const describe = useDescribeRuntimePlace();
 
   const agents = useMemo<AgentEntry[]>(() => {
     const runtimeById = new Map((runtimes ?? []).map((runtime) => [runtime.id, runtime]));
+    const names = runtimeNames(runtimes ?? []);
     return agentsData
       .filter((agent) => !agent.archived_at)
       .map((agent) => {
@@ -59,10 +62,12 @@ export function useActorDirectory(enabled: boolean) {
           assignable: decision.allowed && runtimeBound,
           runtimeBound,
           availability: byAgent.get(agent.id)?.availability ?? null,
-          runtimeLabel: runtime ? runtimeDisplayLabel(runtime) : null,
+          runtimeLabel: runtime
+            ? [runtimeDisplayLabel(runtime), describe(agent, names, true)?.note].filter(Boolean).join(" · ")
+            : null,
         };
       });
-  }, [agentsData, byAgent, role, runtimes, userId]);
+  }, [agentsData, byAgent, describe, role, runtimes, userId]);
 
   const squads = useMemo<SquadEntry[]>(() => {
     const assignable = new Set(agents.filter((entry) => entry.assignable).map((entry) => entry.agent.id));

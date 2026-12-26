@@ -244,3 +244,32 @@ func TestIssueWakeupCLIConditionsAndManagement(t *testing.T) {
 		t.Error("check-in without a note accepted")
 	}
 }
+
+func TestIssueWakeupCheckinPathWithAndWithoutWakeup(t *testing.T) {
+	const issue = "a57c0511-1ebc-471d-a314-438ca16cc75d"
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "test-token")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"checkin", issue, "--note", "nothing changed"}, "/api/issues/" + issue + "/wakeups/checkin"},
+		{[]string{"checkin", issue, "wake-1", "--note", "nothing changed"}, "/api/issues/" + issue + "/wakeups/wake-1/checkin"},
+	} {
+		cmd := newIssueWakeupCommand()
+		cmd.SetArgs(tc.args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if path != tc.want {
+			t.Errorf("path = %s, want %s", path, tc.want)
+		}
+	}
+}

@@ -309,7 +309,7 @@
     },
     "live_draft": "Configuración del agente",
     "live_draft_hint": "Puedes editar el borrador directamente.",
-    "duplicate_env_notice": "Se copian las instrucciones, las skills y los argumentos de comando. Las variables de entorno, los servidores MCP y la config de runtime local de la máquina no.",
+    "duplicate_env_notice": "Se copian las instrucciones, las skills y los argumentos de comando. Las variables de entorno, los servidores MCP y la config de runtime local de la máquina no. Los runtimes de respaldo tampoco se copian.",
     "duplicate_restricted_skills_notice_one": "No se copia {{count}} skill restringida porque no tienes acceso a ella.",
     "duplicate_restricted_skills_notice_other": "No se copian {{count}} skills restringidas porque no tienes acceso a ellas.",
     "duplicate_runtime_reset_notice": "El runtime original no está disponible, así que esta copia se ejecuta en otro. El modelo, el nivel de razonamiento y la velocidad se limpiaron porque solo se aplican al runtime en el que se eligieron.",
@@ -1046,9 +1046,9 @@
   "toolbar": {
     "section_availability": "Disponibilidad",
     "section_access": "Acceso",
-    "section_runtime": "Runtime",
+    "section_runtime": "En ejecución en",
     "section_owner": "Propietario",
-    "section_model": "Modelo"
+    "section_model": "Modelo actual"
   },
   "sections": {
     "runs_count_one": "{{count}} ejecución",
@@ -1067,7 +1067,8 @@
     "model_unlisted": "{{model}} no está en la lista de modelos del entorno de ejecución. Las ejecuciones pueden fallar.",
     "model_unverified": "No se pudo comprobar {{model}} en la lista de modelos del entorno de ejecución.",
     "check_again": "Comprobar de nuevo",
-    "runs_failing": "Las últimas {{runs}} ejecuciones fallaron: {{reason}}. Primer fallo: {{time}}."
+    "runs_failing": "Las últimas {{runs}} ejecuciones fallaron: {{reason}}. Primer fallo: {{time}}.",
+    "checked_on": "Comprobado en {{name}}."
   },
   "panel": {
     "status": "Estado",
@@ -1197,6 +1198,22 @@
     "no_tools": "Sin herramientas asignadas"
   },
   "runtime_order": {
+    "place": {
+      "moved": "Se movió aquí desde {{from}}.",
+      "next": "Siguiente respaldo: {{name}}",
+      "settings": "Estos ajustes son para {{name}}. Al moverse se usan los guardados para el otro entorno.",
+      "settings_short": "Del entorno actual",
+      "confirm_title": "¿Cambiar el entorno a mano?",
+      "confirm_effect": "Los movimientos automáticos de este agente se detienen hasta que se vuelva a guardar su orden de entornos.",
+      "confirm": "Cambiar entorno",
+      "list_moved": "Movido desde {{name}}",
+      "list_none": "Sin respaldo",
+      "list_held": "Retenido",
+      "list_off": "Respaldo desactivado",
+      "list_next": "Siguiente: {{name}}",
+      "list_unready": "Respaldo no disponible",
+      "list_backup": "Respaldo: {{name}}"
+    },
     "where": {
       "title": "Dónde se ejecuta",
       "caption": "Usa la primera máquina que esté lista",

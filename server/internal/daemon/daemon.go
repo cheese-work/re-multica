@@ -34,6 +34,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -823,6 +824,8 @@ type Daemon struct {
 	// former into a second handoff.
 	restartMu             sync.Mutex
 	bootID                string
+	updateGate            *updateGate // nil unless the install is managed
+	drainLock             atomic.Pointer[os.File]
 	restartPreflight      func(context.Context, string) error
 	previousRestart       *RestartHandoff
 	restartHandoff        *RestartHandoff               // guarded by restartMu
@@ -1082,6 +1085,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.executionEnvironmentCommand = defaultExecutionEnvironmentCommand
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
+	d.updateGate = newUpdateGate(cfg.UpdateJournalDir)
 	return d
 }
 
@@ -5256,7 +5260,11 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		interval = 15 * time.Second
 	}
 	state := &heartbeatRoundState{interval: interval}
-	timer := time.NewTimer(time.Duration(rand.Int63n(int64(interval))))
+	first := time.Duration(rand.Int63n(int64(interval)))
+	if d.updateGate != nil && d.updateGate.boot.AttemptID != "" {
+		first = 0 // the helper's health timeout is already running
+	}
+	timer := time.NewTimer(first)
 	defer timer.Stop()
 
 	consecutiveTransientFailures := 0
@@ -5421,6 +5429,7 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	if resp == nil {
 		return
 	}
+	d.updateGate.serverAnswered(runtimeID)
 	if resp.PendingRestart != nil || resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
 		d.logger.Debug("heartbeat: pending actions",
 			"runtime_id", runtimeID,
@@ -5908,6 +5917,10 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 		})
 		return
 	}
+	if d.updateGate != nil {
+		d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{"status": "failed", "error": "CLI is managed by the update helper on this machine"})
+		return
+	}
 	if update.Deferrable {
 		d.handleQueuedUpdate(ctx, runtimeID, update)
 		return
@@ -6026,7 +6039,15 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 // `updating` CAS guard and for reporting status back to the server / triggering
 // the restart — extracted so the server-triggered path (handleUpdate) and the
 // auto-update poller (autoUpdateLoop) share the exact same execution body.
-func (d *Daemon) runUpdate(targetVersion string) (string, error) {
+func (d *Daemon) runUpdate(targetVersion string) (out string, err error) {
+	_, err = updatetx.ExclusiveSelf(func() (err error) {
+		out, err = d.installUpdate(targetVersion)
+		return err
+	})
+	return out, err
+}
+
+func (d *Daemon) installUpdate(targetVersion string) (string, error) {
 	if d.updatesFromMirror() {
 		d.logger.Info("updating CLI from the server release mirror...", "target_version", targetVersion)
 		return updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
@@ -6113,11 +6134,18 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 // defer once the task is handed off.
 func (d *Daemon) tryEnterClaim() bool {
 	d.claimMu.Lock()
-	defer d.claimMu.Unlock()
 	if d.pauseClaims {
+		d.claimMu.Unlock()
 		return false
 	}
 	d.claimsInFlight++
+	d.claimMu.Unlock()
+	// Counted before the journal is read: the update helper saves the journal
+	// and then reads this count.
+	if d.updateGate.holdReason() != "" {
+		d.exitClaim()
+		return false
+	}
 	return true
 }
 
@@ -6195,6 +6223,11 @@ func (d *Daemon) scheduleRestart(target string, handoff *RestartHandoff) bool {
 }
 
 func (d *Daemon) scheduleRestartLocked(newBin string, handoff *RestartHandoff) bool {
+	// A restart in place skips the unit's launch guard.
+	if d.updateGate != nil {
+		d.logger.Warn("daemon restart refused on a managed install")
+		return false
+	}
 	d.logger.Info("scheduling daemon restart", "new_binary", newBin)
 	d.restartHandoff = handoff
 	d.restartBinary = newBin
@@ -11127,6 +11160,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if gitHubCLIAuthMode != execenv.GitHubCLIAuthDefault {
 		promptOptions = append(promptOptions, WithGitHubCLIAuthMode(gitHubCLIAuthMode))
 	}
+	if block := d.confirmedAnswersBlock(ctx, task); block != "" {
+		promptOptions = append(promptOptions, WithConfirmedAnswers(block))
+	}
 	curContextSnap := buildSessionContextSnapshot(task, gitHubCLIAuthMode)
 	basePromptOptions := append([]PromptOption(nil), promptOptions...)
 	priorContextUsed := false
@@ -12724,6 +12760,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 
 		var sessionPinned atomic.Bool
+		var providerAnswered bool
 		for {
 			select {
 			case msg, ok := <-session.Messages:
@@ -12744,6 +12781,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				}
 				if isTaskToolUse(msg) {
 					phaseRecorder.Mark(taskPhaseFirstToolUse)
+				}
+				if !providerAnswered && isProviderAnswer(msg) {
+					providerAnswered = true
+					d.observeProviderAnswer(taskID)
 				}
 				// Stamp activity as soon as a message lands. The idle
 				// watchdog reads this to decide whether the backend has
