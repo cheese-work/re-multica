@@ -54,13 +54,16 @@ export function authorize(env, mergedBy = "") {
 }
 
 // Small fail-closed SQL allowlist. Unsupported syntax requires an allowed actor.
-export function additiveSQL(sql, foreignKeys = new Set()) {
+export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Set()) {
   const tokens = sql.match(/--[^\n]*(?:\n|$)|\/\*[^]*?\*\/|'(?:''|[^'\\])*'|"(?:""|[^"\\])*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+|[^]/gi) ?? [];
   let clean = "";
   for (const t of tokens) {
     if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; continue; }
     if (t.startsWith("--")) continue;
-    if (t.startsWith("'")) clean += " literal ";
+    if (t.startsWith("'")) {
+      if (t.length < 2 || !t.endsWith("'")) return false;
+      clean += " literal ";
+    }
     else if (t.startsWith('"')) return false; // quoted names require manual review
     else if (/^(?:[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+)$/i.test(t)) clean += t.toLowerCase();
     else return false;
@@ -68,15 +71,39 @@ export function additiveSQL(sql, foreignKeys = new Set()) {
   const id = "[a-z_][a-z_0-9]*";
   const name = id + "(?:\\s*\\.\\s*" + id + ")?";
   const type = "(?:text|uuid|boolean|bool|integer|int|bigint|smallint|real|double precision|jsonb?|bytea|date|timestamptz|timestamp(?: with(?:out)? time zone)?|numeric(?:\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?|varchar(?:\\s*\\(\\s*\\d+\\s*\\))?)(?:\\s*\\[\\s*\\])?";
-  const def = "(?:literal|[+-]?\\d+(?:\\.\\d+)?|true|false|null|(?:now|gen_random_uuid)\\s*\\(\\s*\\))";
+  const def = "(?:literal|[+-]?\\d+(?:\\.\\d+)?|true|false|null|(?:now|clock_timestamp|gen_random_uuid)\\s*\\(\\s*\\))";
   const column = id + "\\s+" + type + "(?:\\s+(?:not null|null|default\\s+" + def + "|primary key|unique))*";
+  // Split only at top-level commas, keeping type parameters and composite keys intact.
+  const clauses = text => {
+    const parts = [];
+    let depth = 0, from = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === "(") depth++;
+      if (text[i] === ")" && --depth < 0) return [];
+      if (text[i] === "," && depth === 0) { parts.push(text.slice(from, i).trim()); from = i + 1; }
+    }
+    return depth === 0 ? [...parts, text.slice(from).trim()] : [];
+  };
+  const matches = (text, pattern) => new RegExp("^" + pattern + "$").test(text);
   return clean.split(";").map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean).every(s => {
-    const matches = pattern => new RegExp("^" + pattern + "$").test(s);
-    if (matches("create table(?: if not exists)? " + name + "\\s*\\(\\s*" + column + "(?:\\s*,\\s*" + column + ")*\\s*\\)")) return true;
-    if (matches("create(?: unique)? index(?: concurrently)?(?: if not exists)? " + id + " on " + name + "\\s*\\(\\s*" + id + "(?: (?:asc|desc))?(?:\\s*,\\s*" + id + "(?: (?:asc|desc))?)*\\s*\\)")) return true;
-    if (matches("drop index(?: concurrently)?(?: if exists)? " + name + "(?: restrict)?")) return true;
-    if (matches("alter table(?: if exists)? " + name + " add(?: column)?(?: if not exists)? " + column)) {
-      return !/\b(primary key|unique)\b/.test(s) && (!/\bnot null\b/.test(s) || (/\bdefault\b/.test(s) && !/\bdefault null\b/.test(s)));
+    const table = s.match(new RegExp("^create table( if not exists)? (" + name + ")\\s*\\((.*)\\)$"));
+    if (table) {
+      const entries = clauses(table[3]);
+      const key = "(?:constraint " + id + " )?primary key\\s*\\(\\s*" + id + "(?:\\s*,\\s*" + id + ")*\\s*\\)";
+      if (!entries.length || !entries.every(c => matches(c, column) || matches(c, key))) return false;
+      // A plain CREATE guarantees a new table if it succeeds. IF NOT EXISTS does not.
+      if (!table[1]) createdTables.add(table[2]);
+      return true;
+    }
+    const index = s.match(new RegExp("^create( unique)? index(?: concurrently)?(?: if not exists)? " + id + " on (" + name + ")\\s*\\(\\s*" + id + "(?: (?:asc|desc))?(?:\\s*,\\s*" + id + "(?: (?:asc|desc))?)*\\s*\\)$"));
+    if (index) return !index[1] || createdTables.has(index[2]);
+    if (matches(s, "drop index(?: concurrently)?(?: if exists)? " + name + "(?: restrict)?")) return true;
+    const alter = s.match(new RegExp("^alter table(?: if exists)? " + name + " (.*)$"));
+    if (alter) {
+      const additions = clauses(alter[1]);
+      if (additions.length && additions.every(c => matches(c, "add(?: column)?(?: if not exists)? " + column) &&
+        !/\b(primary key|unique)\b/.test(c) &&
+        (!/\bnot null\b/.test(c) || (/\bdefault\b/.test(c) && !/\bdefault null\b/.test(c))))) return true;
     }
     const drop = s.match(new RegExp("^alter table (" + name + ") drop constraint(?: if exists)? (" + id + ")(?: restrict)?$"));
     return !!drop && foreignKeys.has(drop[1] + "." + drop[2]);
@@ -171,7 +198,7 @@ export async function cutover(o, deps = {}) {
   // conmon and rootlessport inherit the environment of whatever starts a container.
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
   const exec = (cmd, args) => {
-    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, env });
+    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, env });
     if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
     return (r.stdout ?? "").trim();
   };
@@ -302,7 +329,8 @@ export async function cutover(o, deps = {}) {
       if (occurrences.length === 1) foreignKeys.add((match[1] + "." + match[2]).toLowerCase());
     }
   }
-  const compatible = !changed.length && sql.every(s => additiveSQL(s, foreignKeys));
+  const createdTables = new Set();
+  const compatible = !changed.length && sql.every(s => additiveSQL(s, foreignKeys, createdTables));
   if (o.automatic && !compatible) {
     log("::notice::" + o.sha + " has destructive or unknown migrations: " + [...changed, ...migrations].join(", ") + ". To deploy it, an allowed actor runs: gh run rerun " + o.run + " -R " + o.repository);
     return "approval";

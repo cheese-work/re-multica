@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readdirSync, existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -237,7 +237,7 @@ test("admit refuses tampered, mismatched and untrusted records", () => {
 // ---- cutover against a simulated E5 (fake podman, compose and health at the process and HTTP boundary) ----
 
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-function history() {
+function history(largeHistory = false) {
   const dir = mkdtempSync(join(tmpdir(), "cd-deploy-git-"));
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@t");
@@ -245,6 +245,11 @@ function history() {
   mkdirSync(join(dir, "server/migrations"), { recursive: true });
   const commit = (file, msg) => (writeFileSync(join(dir, file), msg), git(dir, "add", "."), git(dir, "commit", "-qm", msg), git(dir, "rev-parse", "HEAD"));
   const base = commit("0.txt", "base");
+  if (largeHistory) {
+    writeFileSync(join(dir, "server/migrations/990000_padding.up.sql"), "-- padding\n".repeat(110000));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "large history");
+  }
   const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);");
   const plain = commit("b.txt", "plain");
   const migrating = commit("server/migrations/990100_x.up.sql", "migration");
@@ -265,8 +270,8 @@ function history() {
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
-  const h = history();
+function e5({ largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+  const h = history(largeHistory);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
@@ -823,4 +828,37 @@ test("manual dispatch still blocks rollback for additive migrations", async () =
 test("a slot admits a dropped foreign key only when old SQL proves its declaration", async () => {
   const e = e5();
   assert.equal(await e.go({ sha: e.h.fkDrop, slot: true, automatic: true, plan: true, dryRun: true }), "planned");
+});
+
+// Review regression guards (RC-785, review comment 8099013013).
+test("review: all seven ordinary additive migrations on main are admitted", () => {
+  const dir = repoFile("server/migrations");
+  for (const prefix of ["990005_", "990010_", "990011_", "990021_", "990022_", "990023_", "990025_"]) {
+    const file = readdirSync(dir).find(f => f.startsWith(prefix) && f.endsWith(".up.sql"));
+    assert.ok(file, prefix);
+    assert.equal(mod.additiveSQL(readFileSync(join(dir, file), "utf8")), true, file);
+  }
+});
+
+test("review: foreign key history above one MiB works for slots and manual planning", async () => {
+  for (const slot of [true, false]) {
+    const e = e5({ largeHistory: true });
+    assert.equal(await e.go({ sha: e.h.fkDrop, slot, plan: true, dryRun: true }), "planned");
+  }
+});
+
+test("review: unmatched quotes refuse SQL", () => {
+  assert.equal(mod.additiveSQL("ALTER TABLE example ADD COLUMN x text DEFAULT '"), false);
+  assert.equal(mod.additiveSQL("ALTER TABLE example ADD COLUMN x text DEFAULT '--" + String.fromCharCode(92) + "'; DROP TABLE y;"), false);
+});
+
+test("review: unique indexes cannot constrain old tables", () => {
+  assert.equal(mod.additiveSQL("CREATE UNIQUE INDEX idx ON old_table(id);"), false);
+  assert.equal(mod.additiveSQL("CREATE TABLE fresh (id int); CREATE UNIQUE INDEX idx ON fresh(id);"), true);
+  assert.equal(mod.additiveSQL("CREATE TABLE IF NOT EXISTS old_table (id int); CREATE UNIQUE INDEX idx ON old_table(id);"), false);
+  const created = new Set();
+  assert.equal(mod.additiveSQL("CREATE TABLE new_table (id int);", new Set(), created), true);
+  assert.equal(mod.additiveSQL("CREATE UNIQUE INDEX idx ON new_table(id);", new Set(), created), true);
+  assert.equal(mod.additiveSQL("ALTER TABLE old_table ADD COLUMN x text, DROP COLUMN id;"), false);
+  assert.equal(mod.additiveSQL("ALTER TABLE old_table ADD COLUMN x numeric(10, 2), ADD COLUMN y text;"), true);
 });
