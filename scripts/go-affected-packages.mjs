@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Computes the minimal set of Go packages affected by a PR diff using the
+// Computes the minimal set of Go packages affected by an exact diff using the
 // exact transitive reverse-import graph from `go list`.
 //
 // Fail-closed contract: any non-.go change, out-of-server change, missing git
 // base, deleted/unlisted package, or error prints `ALL` so scripts/test-go.sh
-// runs the full suite. Used on pull_request only; merge_group, push to main,
-// and scheduled/manual full runs never narrow Go tests.
+// runs the full suite. PRs and main pushes use this through go-test-scope.mjs;
+// merge_group and scheduled/manual full runs never narrow Go tests.
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
@@ -174,12 +174,12 @@ function main(argv) {
 
   let changedFiles;
   try {
-    const out = execFileSync("git", ["diff", "--name-only", base, head], {
+    const out = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", base, head], {
       cwd: repoRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
-    changedFiles = out.split("\n").map((line) => line.trim()).filter(Boolean);
+    changedFiles = out.split("\0").filter(Boolean);
   } catch (error) {
     console.error(`[go-affected] mode=all reason=git-diff-failed (${error.message})`);
     console.log("ALL");

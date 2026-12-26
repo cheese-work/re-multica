@@ -62,6 +62,8 @@
     "docker/daemon-mirror.sh",
     "scripts/agent-cli-command-names.txt",
     "scripts/go-test-with-agent-cli-guard.sh",
+    "scripts/go-test-scope.mjs",
+    "scripts/go-test-scope.test.mjs",
     "scripts/go-affected-packages.mjs",
     "scripts/go-affected-packages.test.mjs",
     "scripts/test-go-handler-shard.mjs",
