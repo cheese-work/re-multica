@@ -914,6 +914,10 @@ type Daemon struct {
 	diskSpaceProbe func(path string) (free, total int64, err error)
 	diskClaimPause atomic.Pointer[string]
 
+	// Memory claim gate, see memory_gate.go.
+	memoryProbe func() (available, total int64, ok bool)
+	memoryGate  atomic.Int32
+
 	activeStoresMu   sync.Mutex
 	activeStoresCond *sync.Cond      // signalled when an in-flight store deletion finishes, so a blocked markActive can proceed
 	activeStores     map[string]int  // persistent store path (per-conversation Codex sessions, per-agent Hermes memories) -> live-task refcount; guards the store from GC mid-task (MUL-4424)
@@ -6381,7 +6385,8 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 
 		// A nearly full disk fails whatever starts next and can cost the tasks
 		// already running their work, so nothing is claimed until space is back.
-		if d.claimsPausedForDisk() != "" {
+		// Low memory is the same: see memory_gate.go.
+		if d.claimsPausedForDisk() != "" || d.claimsPausedForMemory() {
 			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
 				return
 			}

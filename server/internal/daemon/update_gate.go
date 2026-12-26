@@ -5,6 +5,7 @@ package daemon
 // the attempt proves on /health which image the server is talking to (RC-190).
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -128,5 +129,5 @@ func (d *Daemon) claimsPausedReason() string {
 	if reason := d.updateGate.holdReason(); reason != "" {
 		return reason
 	}
-	return d.claimsPausedForDisk()
+	return cmp.Or(d.claimsPausedForDisk(), d.memoryPauseReason())
 }
