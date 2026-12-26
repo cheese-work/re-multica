@@ -2174,6 +2174,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
 					r.Get("/setup-manifest", h.InspectWorkspaceTemplate)
+					r.Post("/setup-plans", h.PlanWorkspaceSetup)
 					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
 					// Paid-feature states for read-only and upgrade UI; the
@@ -2569,6 +2570,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// A person's attestation that a commit is deployed (RC-308).
+			r.Get("/api/deployments", h.ListDeployments)
 			r.With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
 
 			// Issues

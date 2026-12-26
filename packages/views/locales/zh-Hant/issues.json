@@ -828,6 +828,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "僅此步驟等待：{{step}}",
       "multiple_hint": "可複選。",
       "other": "其他",
       "other_placeholder": "寫下你的回答",

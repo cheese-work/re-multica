@@ -862,3 +862,11 @@ test("review: unique indexes cannot constrain old tables", () => {
   assert.equal(mod.additiveSQL("ALTER TABLE old_table ADD COLUMN x text, DROP COLUMN id;"), false);
   assert.equal(mod.additiveSQL("ALTER TABLE old_table ADD COLUMN x numeric(10, 2), ADD COLUMN y text;"), true);
 });
+
+test("SQL line comments end at CR, LF and CRLF before destructive statements", () => {
+  for (const newline of ["\r", "\n", "\r\n"]) {
+    assert.equal(mod.additiveSQL("-- c" + newline + "; DROP TABLE y"), false);
+    assert.equal(mod.additiveSQL("CREATE TABLE n (a int) -- c" + newline + "; DROP TABLE y"), false);
+    assert.equal(mod.additiveSQL("-- c" + newline + "CREATE TABLE n (a int);"), true);
+  }
+});
