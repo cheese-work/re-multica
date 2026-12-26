@@ -27,6 +27,7 @@ it("shows unavailable without a package and retries", async () => {
  state.request.mockResolvedValue({server_package:null}); show();
  expect(await screen.findByText(/Server package unavailable/)).toBeVisible();
  expect(screen.queryByRole("button", {name:"Copy command"})).toBeNull();
+ expect(screen.queryByRole("button", {name:"Installer stopped?"})).toBeNull();
  state.request.mockResolvedValue({server_package:pkg});
  await userEvent.click(screen.getByRole("button", {name:"Retry"}));
  expect(await screen.findByRole("button", {name:"Copy command"})).toBeVisible();

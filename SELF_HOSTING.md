@@ -618,6 +618,12 @@ The Add a machine dialog keeps Computer as its default and offers a separate Lin
 {"installer_url":"https://files.example.test/install.sh","installer_sha256":"<64 hex characters>","package_url":"https://files.example.test/runtime.tar.gz","package_sha256":"<64 hex characters>","server_url":"https://api.example.test","app_url":"https://app.example.test","gateway_url":"https://gateway.example.test"}
 ```
 
+For Docker Compose, put the descriptor on one line in the repository's `.env` file, with no outer single or double quotes. Keep the double quotes around JSON keys and string values. This form works both with `docker compose` and `make selfhost`; Make preserves outer quotes as part of the environment value, which would make the JSON invalid. Replace the example URLs and digest values before use:
+
+```dotenv
+MULTICA_SERVER_PACKAGE={"installer_url":"https://files.example.test/install.sh","installer_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","package_url":"https://files.example.test/runtime.tar.gz","package_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","server_url":"https://api.example.test","app_url":"https://app.example.test","gateway_url":"https://gateway.example.test"}
+```
+
 This is separate from CLI-only installation. The signed-in `GET /api/runtime-package` response contains `server_package`; anonymous `/api/config` never contains it. Unset configuration yields the unavailable state. Invalid JSON yields a retryable error. The client rejects incomplete data, insecure URLs, URL credentials and invalid digests. No package configuration is bundled into the web build.
 
 Connect the new server to the workspace tailnet before copying the command. The command verifies the installer digest before invoking sudo and supplies the archive digest and current workspace ID. Enter secrets only at the installer's prompts. Online status does not prove the installer's test issue finished: wait for `DONE` in the terminal before giving the server work.

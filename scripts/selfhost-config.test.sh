@@ -63,6 +63,21 @@ require_config "$config" 'MULTICA_SERVER_PACKAGE: rc630-package-from-env'
 require_config "$config" 'MULTICA_DATABASE_STARTUP_TIMEOUT: 3m'
 require_config "$config" 'MULTICA_DATABASE_CONNECT_TIMEOUT: 5s'
 require_config "$config" 'MAINTENANCE_PORT: ""'
+# Copy the documented dotenv assignment through the same Make -> Compose path
+# as selfhost. Outer shell quotes would survive Make's export and corrupt JSON.
+package_assignment=$(grep '^MULTICA_SERVER_PACKAGE={' SELF_HOSTING.md)
+printf '%s\nJWT_SECRET=%s\n' "$package_assignment" "$JWT_SECRET" >>"$tmp_env"
+package_config=$(make --no-print-directory -s ENV_FILE="$tmp_env" \
+  --eval 'package-config:;@docker compose --env-file "$(ENV_FILE)" -f docker-compose.selfhost.yml config --format json' package-config)
+printf '%s' "$package_config" | node -e '
+let raw = "";
+process.stdin.on("data", chunk => raw += chunk);
+process.stdin.on("end", () => {
+  const descriptor = JSON.parse(JSON.parse(raw).services.backend.environment.MULTICA_SERVER_PACKAGE);
+  if (descriptor.installer_url !== "https://files.example.test/install.sh" ||
+      descriptor.server_url !== "https://api.example.test") process.exit(1);
+});
+'
 maintenance_config="$(MAINTENANCE_PORT=6061 docker compose --env-file "$tmp_env" -f docker-compose.selfhost.yml config)"
 require_config "$maintenance_config" 'MAINTENANCE_PORT: "6061"'
 if grep -Eq '(published|target):.*6061' <<<"$maintenance_config"; then
