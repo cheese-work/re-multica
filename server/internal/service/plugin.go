@@ -349,6 +349,14 @@ func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID p
 	if err := manifest.CheckCapabilities(s.Host); err != nil {
 		return db.PluginInstallation{}, &PluginError{Kind: PluginErrorIncompatible, Message: capabilityMessage(err), Err: err}
 	}
+	for _, scope := range manifest.Scopes {
+		if strings.HasPrefix(scope, "docs:read:") || strings.HasPrefix(scope, "projects:read:") {
+			member, err := s.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userID, WorkspaceID: workspaceID})
+			if err != nil || (member.Role != "admin" && member.Role != "owner") {
+				return db.PluginInstallation{}, pluginErrf(PluginErrorForbidden, "private resource grants require an admin")
+			}
+		}
+	}
 	if err := requireExactScopes(manifest.Scopes, grantedScopes); err != nil {
 		return db.PluginInstallation{}, err
 	}

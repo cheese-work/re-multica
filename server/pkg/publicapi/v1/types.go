@@ -57,6 +57,9 @@ type Issue struct {
 	LastActivityAt *string        `json:"last_activity_at"`
 	Metadata       map[string]any `json:"metadata"`
 	Properties     map[string]any `json:"properties"`
+
+	URL             string `json:"url"`
+	ActiveTaskCount int32  `json:"active_task_count,omitempty"`
 }
 
 type PatchIssueRequest struct {
@@ -114,4 +117,10 @@ type StorageValueResponse struct {
 
 type PutStorageValueRequest struct {
 	Value string `json:"value"`
+}
+
+type IssueListResponse struct {
+	Issues     []Issue `json:"issues"`
+	NextCursor string  `json:"next_cursor,omitempty"`
+	Total      int64   `json:"total"`
 }
