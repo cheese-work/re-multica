@@ -190,13 +190,31 @@ func sub2apiKeyUsage(ctx context.Context, get Get, now time.Time) ([]Row, error)
 }
 
 // Stored points carry numeric ids only: owners and admins read them.
+// The pace is used quota over elapsed window: above 1 the quota runs out early.
 func sub2apiQuotaPoints(row Row, now time.Time) []Point {
-	p := Point{Metric: "sub2api_quota_used_percent_" + row["window"].(string), ScopeType: "sub2api_account",
-		ScopeID: strconv.FormatInt(row["account_id"].(int64), 10), Day: now.In(ictZone)}
-	if used, ok := row["used_percent"].(float64); ok {
-		p.Value = &used
+	window := row["window"].(string)
+	id := strconv.FormatInt(row["account_id"].(int64), 10)
+	used := Point{Metric: "sub2api_quota_used_percent_" + window, ScopeType: "sub2api_account", ScopeID: id, Day: now.In(ictZone)}
+	pace := used
+	pace.Metric = "sub2api_quota_pace_" + window
+	percent, ok := row["used_percent"].(float64)
+	// Sub2API reports 0% for an active 5h window it has no reading of.
+	if !ok || window == "5h" && percent == 0 {
+		return []Point{used, pace}
 	}
-	return []Point{p}
+	used.Value = &percent
+	length := 7 * 24 * time.Hour
+	if window == "5h" {
+		length = 5 * time.Hour
+	}
+	resets, _ := row["resets_at"].(string)
+	if end, err := time.Parse(time.RFC3339, resets); err == nil {
+		if elapsed := 1 - float64(end.Sub(now))/float64(length); elapsed > 0 && elapsed <= 1 {
+			v := percent / 100 / elapsed
+			pace.Value = &v
+		}
+	}
+	return []Point{used, pace}
 }
 
 func sub2apiKeyPoints(row Row, _ time.Time) []Point {

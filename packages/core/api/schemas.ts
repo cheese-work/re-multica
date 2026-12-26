@@ -2539,6 +2539,46 @@ const CostSplitShape = {
   uncosted_cache_write_tokens: z.number().optional(),
 };
 
+// Cards an agent wrote, and the data of the named queries they bind to.
+export const DashboardPageSchema = z.object({
+  source: z.string().default(""),
+  surface: z
+    .object({
+      createSurface: z.object({
+        components: z.array(
+          z.object({
+            id: z.string(),
+            component: z.string(),
+            title: z.string().default(""),
+            query: z.string().default(""),
+            children: z.array(z.string()).optional(),
+          }).loose(),
+        ),
+      }).loose(),
+    }).loose()
+    .nullable(),
+  updated_at: z.string().nullable().default(null),
+  queries: z.record(
+    z.string(),
+    z.object({
+      status: z.string(),
+      points: z
+        .array(
+          z.object({
+            series: z.string(),
+            at: z.string(),
+            // null means "no data", never zero.
+            value: z.number().nullable(),
+            updated_at: z.string().nullable().default(null),
+          }).loose(),
+        )
+        .default([]),
+    }).loose(),
+  ),
+}).loose();
+
+export type DashboardPage = z.infer<typeof DashboardPageSchema>;
+
 const DashboardUsageDailySchema = z.object({
   date: z.string().default(""),
   provider: z.string().default(""),

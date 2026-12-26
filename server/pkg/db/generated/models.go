@@ -1073,6 +1073,16 @@ type DashboardRangeView struct {
 	UpdatedAt              pgtype.Timestamptz `json:"updated_at"`
 }
 
+type DashboardSpec struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Page        pgtype.Text        `json:"page"`
+	Source      string             `json:"source"`
+	Surface     []byte             `json:"surface"`
+	UpdatedBy   pgtype.UUID        `json:"updated_by"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
 // KMS-wrapped data keys shared by encrypted columns. Written by the key service only; the newest id seals new values.
 type DataEncryptionKey struct {
 	ID         int32              `json:"id"`
@@ -2016,13 +2026,14 @@ type MemberSearchAccess struct {
 }
 
 type MetricPoint struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	Metric      string        `json:"metric"`
-	ScopeType   string        `json:"scope_type"`
-	ScopeID     string        `json:"scope_id"`
-	At          pgtype.Date   `json:"at"`
-	Value       pgtype.Float8 `json:"value"`
-	Source      string        `json:"source"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Metric      string             `json:"metric"`
+	ScopeType   string             `json:"scope_type"`
+	ScopeID     string             `json:"scope_id"`
+	At          pgtype.Date        `json:"at"`
+	Value       pgtype.Float8      `json:"value"`
+	Source      string             `json:"source"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type NotificationPreference struct {

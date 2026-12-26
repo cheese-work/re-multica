@@ -52,6 +52,16 @@ func (a RemoteApp) ServesWorkspace(workspaceID string) bool {
 	return a.connector == nil || a.connector.WorkspaceID == workspaceID
 }
 
+// TeamConnected reports whether the workspace lets its members use slug and has
+// connected it as the team account.
+func (s *Service) TeamConnected(ctx context.Context, workspaceID pgtype.UUID, slug string) bool {
+	if !s.Catalog(ctx, workspaceID).Allows(slug) {
+		return false
+	}
+	_, err := s.resolveRemoteAccount(ctx, workspaceID, pgtype.UUID{}, slug, ScopeTeam)
+	return err == nil
+}
+
 // TeamOnly reports an app that has no personal account.
 func (a RemoteApp) TeamOnly() bool { return a.connector != nil || a.guard != nil }
 

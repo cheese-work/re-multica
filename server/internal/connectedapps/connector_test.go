@@ -263,7 +263,7 @@ func TestSub2APIMissingAndStaleAreNull(t *testing.T) {
 	for _, row := range rows {
 		got = append(got, fmt.Sprintf("%v/%v=%v", row["account_id"], row["window"], row["used_percent"]))
 		for _, p := range c.Queries[0].Points(row, contractNow) {
-			if (p.Value == nil) != (row["used_percent"] == nil) {
+			if strings.Contains(p.Metric, "used_percent") && (p.Value == nil) != (row["used_percent"] == nil) {
 				t.Errorf("point for %v has value %v", row, p.Value)
 			}
 		}
@@ -277,6 +277,35 @@ func TestSub2APIMissingAndStaleAreNull(t *testing.T) {
 	for _, read := range upstream.reads {
 		if strings.Contains(read, "/usage") && !strings.HasSuffix(read, "source=passive") {
 			t.Errorf("account usage must be read passively: %s", read)
+		}
+	}
+}
+
+func TestSub2APIQuotaPace(t *testing.T) {
+	now := time.Date(2030, 1, 2, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		window string
+		used   any
+		resets time.Duration
+		want   string
+	}{
+		"half the window, 40% used": {"5h", 40.0, 150 * time.Minute, "40 0.8"},
+		"7d running hot":            {"7d", 75.0, 84 * time.Hour, "75 1.5"},
+		"no reading":                {"7d", nil, 84 * time.Hour, "- -"},
+		"5h 0% is no reading":       {"5h", 0.0, time.Hour, "- -"},
+		"reset beyond the window":   {"5h", 12.0, 24 * time.Hour, "12 -"},
+	} {
+		row := Row{"account_id": int64(1), "window": tc.window, "used_percent": tc.used, "resets_at": now.Add(tc.resets).Format(time.RFC3339)}
+		got := []string{}
+		for _, p := range sub2apiQuotaPoints(row, now) {
+			if p.Value == nil {
+				got = append(got, "-")
+			} else {
+				got = append(got, fmt.Sprintf("%.3g", *p.Value))
+			}
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s: points = %v, want %s", name, got, tc.want)
 		}
 	}
 }

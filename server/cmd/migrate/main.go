@@ -178,6 +178,7 @@ var concurrentIndexCleanups = map[string]string{
 	"990026_preview_proof_issue_index":                          "idx_preview_proof_issue",
 	"990027_preview_proof_workspace_index":                      "idx_preview_proof_workspace",
 	"990003_agent_task_run_preset_issue_idx":                    "agent_task_run_preset_issue_idx",
+	"990030_dashboard_spec_page_index":                          "idx_dashboard_spec_page",
 	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",
 	"1046_agent_task_queue_issue_unfinished_idx":                "idx_agent_task_queue_issue_unfinished",
 	"1043_user_passkey_ceremony_user_idx":                       "idx_user_passkey_ceremony_user",

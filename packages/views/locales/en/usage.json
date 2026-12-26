@@ -141,5 +141,23 @@
   },
   "duration": {
     "less_than_minute": "<1m"
+  },
+  "cards": {
+    "tab": "Cards",
+    "empty_title": "No cards yet",
+    "empty_hint": "Ask an agent to write them with the multica dashboard set command.",
+    "load_failed": "Couldn't load the cards",
+    "not_connected": "Not connected",
+    "no_access": "You do not have access to this data",
+    "unknown_query": "Unknown query",
+    "no_data": "No data",
+    "unsupported": "This app version cannot show this card",
+    "series": "Series",
+    "value": "Value",
+    "age": "Age",
+    "account": "Account {{id}}",
+    "over_pace": "Over pace",
+    "on_pace": "On pace",
+    "reported": "Reported"
   }
 }

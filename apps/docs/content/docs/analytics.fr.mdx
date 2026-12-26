@@ -10,7 +10,7 @@ La page **Statistiques** de la barre latérale regroupe la consommation des agen
 
 ## Organisation de la page
 
-La page a deux onglets, **Consommation** et **Erreurs**, qui partagent les filtres en haut à droite :
+La page a trois onglets : **Consommation**, **Erreurs** et **Cartes**. Consommation et Erreurs partagent les filtres en haut à droite :
 
 - **Période** : `1d`, `7d`, `30d` (par défaut), `90d`, `180d`, `365d`. `1d` signifie aujourd'hui, à partir de minuit dans votre fuseau horaire, et non les dernières 24 heures. Sur Multica Cloud, les périodes proposées dépendent du forfait ; voir [Forfaits et facturation](/billing#analytics-history).
 - **Projet** : **Tous les projets** par défaut. Avec un projet sélectionné, seules les exécutions des tâches de ce projet comptent ; celles qui n'appartiennent à aucune tâche, comme les exécutions de chat, sont exclues.
@@ -19,6 +19,8 @@ La page a deux onglets, **Consommation** et **Erreurs**, qui partagent les filtr
 Les jours sont découpés selon votre fuseau horaire : celui choisi dans **Paramètres → Préférences → Fuseau horaire**, ou celui du navigateur si vous n'en avez pas choisi. L'en-tête affiche ce fuseau et l'heure de la dernière mise à jour. Le serveur agrège les chiffres toutes les 5 minutes et une page ouverte se rafraîchit au même rythme ; une exécution qui vient de se terminer peut donc mettre quelques minutes à apparaître. Le bouton d'actualisation récupère tout de suite les derniers chiffres.
 
 Passer sur l'onglet Erreurs ajoute `?tab=errors` à l'adresse : le lien que vous envoyez à un collègue s'ouvre directement sur cet onglet.
+
+**Cartes** (`?tab=cards`) affiche les cartes qu’un agent a rédigées pour l’espace de travail avec `multica dashboard set --file <path>` : nombres, courbes, histogrammes, tableaux et listes d’état, chacun lié à une requête nommée (`multica dashboard set --help` les liste). Les filtres ne s’y appliquent pas. Chaque valeur indique son ancienneté ; une valeur absente affiche **Aucune donnée**, et un connecteur sans compte d’équipe affiche **Non connecté**. Une carte avec un composant ou une requête inconnus, ou dont vous ne pouvez pas lire les données, est refusée à l’enregistrement. Les données de connecteur, comme le quota de compte, sont réservées aux propriétaires et administrateurs de l’espace de travail : les autres membres et les exécutions d’agent ne peuvent pas les lire, et les membres ne peuvent pas enregistrer une carte qui les utilise.
 
 ## Onglet Consommation
 

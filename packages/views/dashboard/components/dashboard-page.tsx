@@ -85,6 +85,7 @@ import {
   dimsForDays,
   type TimeRange,
 } from "./dashboard-shared";
+import { DashboardCardsTab } from "./dashboard-cards-tab";
 import { ProjectFilter, SquadFilter, TimeRangeFilter } from "./dashboard-filters";
 import { UsageTrendCard } from "./usage-trend-card";
 import { Leaderboard, type LeaderboardGroupBy } from "./leaderboard";
@@ -115,7 +116,7 @@ const EMPTY_FAILURE_BY_SQUAD: import("@multica/core/types").DashboardFailureBySq
 const EMPTY_AGENTS: Agent[] = [];
 const EMPTY_SQUADS: Squad[] = [];
 
-type DashboardTab = "usage" | "errors";
+type DashboardTab = "usage" | "errors" | "cards";
 const TAB_QUERY_KEY = "tab";
 const DEFAULT_TAB: DashboardTab = "usage";
 
@@ -247,7 +248,8 @@ export function DashboardPage() {
   // flipping tabs does not stack up history entries. An unknown ?tab= value
   // falls back to Usage rather than rendering nothing.
   const tabFromUrl = navigation.searchParams.get(TAB_QUERY_KEY);
-  const tab: DashboardTab = tabFromUrl === "errors" ? "errors" : DEFAULT_TAB;
+  const tab: DashboardTab =
+    tabFromUrl === "errors" || tabFromUrl === "cards" ? tabFromUrl : DEFAULT_TAB;
   const handleTabChange = (next: string) => {
     const params = new URLSearchParams(navigation.searchParams);
     if (next === DEFAULT_TAB) params.delete(TAB_QUERY_KEY);
@@ -711,10 +713,16 @@ export function DashboardPage() {
             >
               {t(($) => $.errors.title)}
             </TabsTrigger>
+            <TabsTrigger
+              value="cards"
+              className="h-full rounded-none px-2.5"
+            >
+              {t(($) => $.cards.tab)}
+            </TabsTrigger>
           </TabsList>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {tzLabel ? (
+          {tzLabel && tab !== "cards" ? (
             <span className="mr-1 hidden text-caption text-muted-foreground lg:inline">
               {updatedLabel
                 ? t(($) => $.header.timezone_and_updated, {
@@ -724,7 +732,7 @@ export function DashboardPage() {
                 : tzLabel}
             </span>
           ) : null}
-          {!squadsQuery.isLoading && (
+          {!squadsQuery.isLoading && tab !== "cards" && (
             <>
               <TimeRangeFilter
                 days={days}
@@ -930,6 +938,10 @@ export function DashboardPage() {
                 locales={locales}
               />
             )}
+          </TabsContent>
+
+          <TabsContent value="cards">
+            <DashboardCardsTab />
           </TabsContent>
         </div>
       </div>

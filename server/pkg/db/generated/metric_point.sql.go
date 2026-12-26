@@ -28,7 +28,7 @@ func (q *Queries) ClearMetricPoints(ctx context.Context, arg ClearMetricPointsPa
 }
 
 const listMetricPoints = `-- name: ListMetricPoints :many
-SELECT metric, scope_type, scope_id, at, value, source
+SELECT metric, scope_type, scope_id, at, value, source, updated_at
 FROM metric_point
 WHERE workspace_id = $1 AND at >= $2 AND at <= $3
   -- Per-agent rows are job state (RC-703); the endpoint has no agent visibility check.
@@ -46,12 +46,13 @@ type ListMetricPointsParams struct {
 }
 
 type ListMetricPointsRow struct {
-	Metric    string        `json:"metric"`
-	ScopeType string        `json:"scope_type"`
-	ScopeID   string        `json:"scope_id"`
-	At        pgtype.Date   `json:"at"`
-	Value     pgtype.Float8 `json:"value"`
-	Source    string        `json:"source"`
+	Metric    string             `json:"metric"`
+	ScopeType string             `json:"scope_type"`
+	ScopeID   string             `json:"scope_id"`
+	At        pgtype.Date        `json:"at"`
+	Value     pgtype.Float8      `json:"value"`
+	Source    string             `json:"source"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsParams) ([]ListMetricPointsRow, error) {
@@ -75,6 +76,7 @@ func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsPara
 			&i.At,
 			&i.Value,
 			&i.Source,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -415,6 +415,8 @@ import {
   DashboardSquadRunTimeListSchema,
   DashboardRunTimeDailyListSchema,
   DashboardDeliveryDailyListSchema,
+  DashboardPageSchema,
+  type DashboardPage,
   DashboardFailureDailyListSchema,
   DashboardFailureByAgentListSchema,
   DashboardFailureBySquadListSchema,
@@ -4070,6 +4072,16 @@ export class ApiClient {
     );
     const raw: unknown = await res.json();
     return parseWithFallback<T[]>(raw, schema, [], { endpoint });
+  }
+
+  // Throws on an unreadable response: an empty page would claim there are no cards.
+  async getDashboardPage(): Promise<DashboardPage> {
+    const raw: unknown = await this.fetch("/api/dashboard/page");
+    const page = parseWithFallback<DashboardPage | null>(raw, DashboardPageSchema, null, {
+      endpoint: "GET /api/dashboard/page",
+    });
+    if (!page) throw new Error("unreadable dashboard page response");
+    return page;
   }
 
   async getDashboardUsageDaily(params: DashboardRequestParams): Promise<DashboardUsageDaily[]> {

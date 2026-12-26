@@ -139,5 +139,23 @@
   },
   "duration": {
     "less_than_minute": "<1分钟"
+  },
+  "cards": {
+    "tab": "卡片",
+    "empty_title": "还没有卡片",
+    "empty_hint": "让智能体使用 multica dashboard set 命令编写卡片。",
+    "load_failed": "无法加载卡片",
+    "not_connected": "未连接",
+    "no_access": "你无权访问这些数据",
+    "unknown_query": "未知查询",
+    "no_data": "暂无数据",
+    "unsupported": "当前应用版本无法显示此卡片",
+    "series": "系列",
+    "value": "数值",
+    "age": "更新时间",
+    "account": "账号 {{id}}",
+    "over_pace": "超出节奏",
+    "on_pace": "节奏正常",
+    "reported": "已上报"
   }
 }
