@@ -232,6 +232,8 @@ func writeMemberUpdateError(w http.ResponseWriter, err error) {
 // name and avatar on the comments it wrote.
 func guestAgentView(a AgentResponse) AgentResponse {
 	return AgentResponse{
+		SetupRedacted:         true,
+		Status:                a.Status,
 		ID:                    a.ID,
 		WorkspaceID:           a.WorkspaceID,
 		Name:                  a.Name,

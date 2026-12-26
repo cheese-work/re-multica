@@ -20,7 +20,7 @@ import { inboxKeys } from "../inbox/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys, runtimeListOptions } from "../runtimes/queries";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
-import { agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
+import { cacheAgentResponse, agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
 import { issueViewKeys } from "../issue-views/queries";
@@ -392,6 +392,25 @@ describe("useRealtimeSync — ws instance change", () => {
 
       for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
       expect(qc.getQueryState(workspaceKeys.agents("ws-2"))?.isInvalidated).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves an open editor's full instructions after a redacted agent event", async () => {
+    vi.useFakeTimers();
+    try {
+      const key = workspaceKeys.agent("ws-1", "agent-1");
+      const full = { id: "agent-1", instructions: "EditorCanary751" };
+      qc.setQueryData(key, full);
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+      onAny({ type: "agent:status", payload: { agent: { id: "agent-1", name: "Changed", setup_redacted: true } } } as never);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      cacheAgentResponse(qc, "ws-1", { id: "agent-1", setup_redacted: true, instructions: "" } as never);
+      expect(qc.getQueryData(key)).toEqual(full);
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     } finally {
       vi.useRealTimers();
     }

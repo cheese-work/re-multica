@@ -55,8 +55,9 @@ type AgentConversationStarter struct {
 }
 
 type AgentResponse struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
+	SetupRedacted bool   `json:"setup_redacted,omitempty"`
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspace_id"`
 	// RuntimeID is the empty string when the agent is unbound — it kept its
 	// configuration and history when its runtime was deleted, and needs a new
 	// runtime before it can run again (MUL-5559). The wire type stays a string
@@ -1449,6 +1450,21 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Resolve one setup reader for the list and reuse batch-loaded targets.
+	setupUser, setupRole, setupAll := actorID, member.Role, false
+	if actorType == "agent" {
+		setupUser, setupRole = "", ""
+		if task, ok := h.taskFromRequestHeader(r); ok && uuidToString(task.AgentID) == actorID {
+			if !task.OriginatorUserID.Valid {
+				setupAll = true
+			} else {
+				setupUser = uuidToString(task.OriginatorUserID)
+				if reader, err := h.getWorkspaceMember(r.Context(), setupUser, workspaceID); err == nil {
+					setupRole = reader.Role
+				}
+			}
+		}
+	}
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1456,6 +1472,10 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 			if !memberAllowedToViewAgent(a, targets, actorID, member.Role) {
 				continue
 			}
+		}
+		if !setupAll && (setupRole == "" || setupRole == "guest" || !memberAllowedToViewAgent(a, targets, setupUser, setupRole)) {
+			visible = append(visible, guestAgentView(h.agentToResponse(a)))
+			continue
 		}
 		resp := h.agentToResponse(a)
 		// The map is keyed by runtime, and active + archived agents may share one.
@@ -1510,8 +1530,12 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := uuidToString(agent.WorkspaceID)
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if !h.canAccessPrivateAgent(r.Context(), agent, actorType, actorID, workspaceID) {
-		writeError(w, http.StatusForbidden, "you do not have access to this agent")
+	if !h.canReadAgentSetup(r, agent, actorType, actorID, workspaceID) {
+		if actorType != "agent" {
+			writeError(w, http.StatusForbidden, "you do not have access to this agent")
+			return
+		}
+		writeJSON(w, http.StatusOK, guestAgentView(h.agentToResponse(agent)))
 		return
 	}
 	resp := h.agentToResponse(agent)
@@ -1584,6 +1608,12 @@ func (h *Handler) redactAgentSecretsForViewer(r *http.Request, agent db.Agent, a
 // still apply. The mutation has already committed, so a failed workspace
 // lookup redacts everything instead of failing the request.
 func (h *Handler) redactAgentMutationResponse(r *http.Request, agent db.Agent, actorType, userID string, resp *AgentResponse) {
+	_, actorID := h.resolveActor(r, userID, uuidToString(agent.WorkspaceID))
+	if !h.canReadAgentSetup(r, agent, actorType, actorID, uuidToString(agent.WorkspaceID)) {
+		*resp = guestAgentView(*resp)
+		return
+	}
+
 	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, resp); err != nil {
 		slog.Warn("agent response: redact check failed; redacting secrets", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		redactMcpConfig(resp)
@@ -2142,37 +2172,14 @@ func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool 
 	return uuidToString(agent.OwnerID) == userID
 }
 
-// broadcastAgentResponse strips secret-bearing fields from an
-// AgentResponse before it goes onto the WebSocket bus. Mutation
-// handlers call this when fanning out create/update/archive/restore
-// events: subscribers (which include agent processes that have
-// authenticated with their own task tokens) must not learn another
-// agent's mcp_config via a WS push that bypassed the read-path
-// redaction in ListAgents / GetAgent. The caller still receives the
-// canonical form in the HTTP response; only the broadcast copy is
-// redacted.
-//
-// composio_toolkit_allowlist follows the same fan-out rule: every
-// workspace member subscribes to agent:created/updated/archived, so
-// a non-redacted broadcast would leak the agent owner's per-toolkit
-// allowlist to every member regardless of whether they would have
-// been allowed to read it via GET. Redact unconditionally on the
-// broadcast copy.
-func broadcastAgentResponse(resp AgentResponse) AgentResponse {
-	out := resp
-	// Every member receives the broadcast, so members-only skills show only
-	// their names.
-	out.Skills = publicAgentSkills(resp.Skills)
-	redactMcpConfig(&out)
-	redactComposioToolkitAllowlist(&out)
-	// Belt-and-suspenders: agentToResponse already masks gateway.token on
-	// every read, so by the time a response reaches this broadcast helper
-	// the field is already "***". Re-mask anyway so a future refactor that
-	// bypasses agentToResponse (e.g. constructing AgentResponse from raw
-	// db.Agent in a new handler) cannot silently leak the token to every
-	// WebSocket subscriber on the workspace, agent processes included.
-	maskGatewayToken(out.RuntimeConfig)
-	return out
+// broadcastAgentResponse publishes identity only. Subscribers refetch setup
+// through the role-aware REST endpoint instead of merging a stripped resource.
+func broadcastAgentResponse(resp AgentResponse) map[string]any {
+	return map[string]any{
+		"id": resp.ID, "workspace_id": resp.WorkspaceID, "name": resp.Name,
+		"avatar_url": resp.AvatarURL, "status": resp.Status, "archived_at": resp.ArchivedAt,
+		"setup_redacted": true, "mcp_config_redacted": true, "composio_toolkit_allowlist_redacted": true,
+	}
 }
 
 // maskedCustomArgsError rejects a custom_args list that still carries the mask
@@ -2312,6 +2319,13 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+
+	for key, value := range rawFields {
+		if strings.EqualFold(key, "setup_redacted") && string(value) != "false" {
+			writeError(w, http.StatusBadRequest, "a redacted agent reply cannot be saved; fetch the full agent first")
+			return
+		}
 	}
 
 	// Hard-reject any attempt to write custom_env through the generic

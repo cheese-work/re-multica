@@ -42,10 +42,7 @@ WHERE id = $1`, fx.AgentID)
 	if !ok {
 		t.Fatalf("payload = %#v, want a map", archived[0].Payload)
 	}
-	agent, ok := payload["agent"].(AgentResponse)
-	if !ok {
-		t.Fatalf("payload agent = %#v, want an AgentResponse", payload["agent"])
-	}
+	agent := decodeAgentEventResponse(t, payload["agent"])
 	if agent.McpConfig != nil || !agent.McpConfigRedacted {
 		t.Fatalf("broadcast mcp_config = %s (redacted=%v), want it redacted", agent.McpConfig, agent.McpConfigRedacted)
 	}
