@@ -105,6 +105,10 @@ func TestBurnGovernorIncompleteSnapshotNeverRaises(t *testing.T) {
 	if got := NextBurnState(BurnState{Steps: 3}, []map[string]any{complete[0], unread(complete[1]["resets_at"])}, 9, burnNow); got.Steps != 3 {
 		t.Errorf("never read: %+v", got)
 	}
+	// So does a failed usage read: no reading, no time of one, no reset.
+	if got := NextBurnState(BurnState{Steps: 3}, []map[string]any{complete[0], unread(nil)}, 9, burnNow); got.Steps != 3 {
+		t.Errorf("failed read: %+v", got)
+	}
 	if got := NextBurnState(first, complete, 9, burnNow); got.Steps != 1 {
 		t.Errorf("complete again: %+v", got)
 	}

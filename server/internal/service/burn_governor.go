@@ -53,6 +53,10 @@ func NextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time
 	incomplete := false
 	for _, row := range rows {
 		window, _ := row["window"].(string)
+		// A 5h row with neither a value nor a read time is a failed usage read.
+		if window == "5h" && row["used_percent"] == nil && row["observed_at"] == nil {
+			incomplete = true
+		}
 		at, _ := row["resets_at"].(string)
 		resets, err := time.Parse(time.RFC3339, at)
 		length := burnWindows[window]
