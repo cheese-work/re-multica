@@ -321,6 +321,12 @@ func commandWords(segment string) (words []string, timeout float64) {
 	for i := range words {
 		words[i] = strings.Trim(words[i], `"'`)
 	}
+	return unwrapCommandWords(words)
+}
+
+// unwrapCommandWords also accepts already parsed argv, preserving quoted arguments.
+func unwrapCommandWords(words []string) ([]string, float64) {
+	var timeout float64
 	for len(words) > 0 {
 		switch w := words[0]; {
 		case commandPrefixes[w] || assignment.MatchString(w):

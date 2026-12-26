@@ -8,6 +8,11 @@ func TestCheckWholeSuite(t *testing.T) {
 		deny    bool
 	}{
 		{"go test ./...", true},
+		{"timeout 600 go test ./...", true},
+		{"timeout 10m bun run test", true},
+		{"go test -c ./internal/handler", false},
+		{"go test -list . ./...", false},
+		{"go test --run X ./...", false},
 		{"go test -race ./...", true},
 		{"go test ./internal/handler", true},
 		{"bun run test", true},
