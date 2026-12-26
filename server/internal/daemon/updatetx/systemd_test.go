@@ -154,3 +154,19 @@ func TestSystemdPreflightWaitsForClaimsInFlight(t *testing.T) {
 		t.Fatalf("after the claim ended: %v", err)
 	}
 }
+
+func TestSystemdPreflightRequiresTheHelpersOwnGuard(t *testing.T) {
+	u := newUnit(t)
+	u.Guard = u.Journal + "/guard"
+	if err := u.Preflight(context.Background()); err != nil {
+		t.Fatalf("guard is the helper: %v", err)
+	}
+	other := u.Journal + "/newer"
+	if err := os.WriteFile(other, []byte("x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	u.Guard = other
+	if err := u.Preflight(context.Background()); err == nil || !strings.Contains(err.Error(), "launch guard") {
+		t.Fatalf("guard is another copy: %v", err)
+	}
+}
