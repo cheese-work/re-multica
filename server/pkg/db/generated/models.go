@@ -574,7 +574,6 @@ type BurnDecision struct {
 	Pace        pgtype.Float8      `json:"pace"`
 	Steps       int32              `json:"steps"`
 	UrgentOnly  bool               `json:"urgent_only"`
-	Enforced    bool               `json:"enforced"`
 	Detail      []byte             `json:"detail"`
 }
 

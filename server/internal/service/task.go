@@ -1568,7 +1568,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
 	}
 	originatorUserID := attr.UserID
-	admit := admitRequest{IssueID: issue.ID, AgentID: issue.AssigneeID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, PersonRequest: attr.HumanAction}
+	admit := admitRequest{IssueID: issue.ID, AgentID: issue.AssigneeID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction}
 	var declined error
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
 	if err != nil {
@@ -1824,7 +1824,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		headSha = s.ResolveIssueReviewSHAParam(ctx, issue.ID)
 	}
 	originatorUserID := attr.UserID
-	admit := admitRequest{IssueID: issue.ID, AgentID: agentID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, PersonRequest: attr.HumanAction, ReviewRequest: origin == OriginNamed && !attr.HumanAction}
+	admit := admitRequest{IssueID: issue.ID, AgentID: agentID, HeadSHA: headSha.String, HumanMention: origin == OriginNamed && attr.HumanAction, ReviewRequest: origin == OriginNamed && !attr.HumanAction}
 	var declined error
 	runtimeMCPOverlay, err := s.buildRuntimeMCPOverlay(ctx, originatorUserID, agent)
 	if err != nil {

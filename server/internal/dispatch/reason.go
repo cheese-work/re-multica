@@ -118,10 +118,6 @@ const (
 	ReasonHeadAnswered   ReasonCode = "head_answered"
 	ReasonRunCap         ReasonCode = "run_cap"
 	ReasonWIPFull        ReasonCode = "wip_full"
-	// The burn governor (RC-659) declines: the agent is at its limit less the
-	// governor's steps, or only urgent issues run. Both lift by themselves.
-	ReasonPaceLimit      ReasonCode = "pace_limit"
-	ReasonPaceUrgentOnly ReasonCode = "pace_urgent_only"
 	// ReasonInternalError: an unexpected server error prevented a clean decision.
 	ReasonInternalError ReasonCode = "internal_error"
 )

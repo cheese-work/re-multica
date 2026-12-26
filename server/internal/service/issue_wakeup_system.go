@@ -854,12 +854,10 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	_, admitErr := admitIssueRun(ctx, q, admitRequest{IssueID: issue.ID, AgentID: agent.ID, HeldNote: w.LastError.String})
 	if reason, declined := AdmissionReason(admitErr); declined {
 		facts["outcome"], facts["reason"] = "none", string(reason)
-		// The signal fires only once. A pause, a full WIP cap and the burn
-		// governor lift by
+		// The signal fires only once. A pause and a full WIP cap lift by
 		// themselves, so its inputs stay and a later pass asks again; the
 		// timeline says so once.
-		held := reason == dispatch.ReasonDispatchPaused || reason == dispatch.ReasonWIPFull ||
-			reason == dispatch.ReasonPaceLimit || reason == dispatch.ReasonPaceUrgentOnly
+		held := reason == dispatch.ReasonDispatchPaused || reason == dispatch.ReasonWIPFull
 		if held {
 			err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{ID: w.ID, LastError: pgtype.Text{String: heldNote(reason), Valid: true}})
 		} else {

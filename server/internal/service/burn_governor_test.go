@@ -3,8 +3,6 @@ package service
 import (
 	"testing"
 	"time"
-
-	"github.com/multica-ai/multica/server/internal/dispatch"
 )
 
 var burnNow = time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
@@ -114,26 +112,44 @@ func TestBurnGovernorIncompleteSnapshotNeverRaises(t *testing.T) {
 	}
 }
 
-func TestAdmitBurnGovernor(t *testing.T) {
-	on := &DispatchPolicy{BurnGovernor: true}
-	for _, tc := range []struct {
-		name  string
-		facts AdmitFacts
-		want  dispatch.ReasonCode
-	}{
-		{"log only refuses nothing", AdmitFacts{Policy: &DispatchPolicy{}, BurnUrgentOnly: true, BurnSteps: 5, ActiveRuns: 9, AgentLimit: 6}, ""},
-		{"urgent only refuses", AdmitFacts{Policy: on, BurnUrgentOnly: true, AgentLimit: 6}, dispatch.ReasonPaceUrgentOnly},
-		{"urgent issue passes", AdmitFacts{Policy: on, BurnUrgentOnly: true, Urgent: true, AgentLimit: 6}, ""},
-		{"urgent issue still counts slots", AdmitFacts{Policy: on, BurnUrgentOnly: true, Urgent: true, BurnSteps: 2, ActiveRuns: 4, AgentLimit: 6}, dispatch.ReasonPaceLimit},
-		{"a step below the limit is full", AdmitFacts{Policy: on, BurnSteps: 1, ActiveRuns: 5, AgentLimit: 6}, dispatch.ReasonPaceLimit},
-		{"a free slot", AdmitFacts{Policy: on, BurnSteps: 1, ActiveRuns: 4, AgentLimit: 6}, ""},
-		{"one run always stays", AdmitFacts{Policy: on, BurnSteps: 9, AgentLimit: 2}, ""},
-		{"no steps leaves the limit to the claim", AdmitFacts{Policy: on, ActiveRuns: 9, AgentLimit: 6}, ""},
-		{"a person's mention passes", AdmitFacts{Policy: on, BurnUrgentOnly: true, HumanMention: true}, ""},
-		{"a person's assignment passes", AdmitFacts{Policy: on, BurnUrgentOnly: true, PersonRequest: true}, ""},
-	} {
-		if got := Admit(tc.facts); got != tc.want {
-			t.Errorf("%s: Admit() = %q, want %q", tc.name, got, tc.want)
+// Every window, every way of not having its reading: the level never comes
+// down. The other account alone would take a step back and lift urgent only.
+func TestBurnGovernorIncompleteWindowNeverLowers(t *testing.T) {
+	for window, length := range burnWindows {
+		ahead := burnNow.Add(length / 2).Format(time.RFC3339)
+		row := func(account int64, used, resets, observed any) map[string]any {
+			return map[string]any{"account_id": account, "platform": "openai", "window": window,
+				"used_percent": used, "resets_at": resets, "observed_at": observed}
+		}
+		now := burnNow.Format(time.RFC3339)
+		old := burnNow.Add(-2 * time.Hour).Format(time.RFC3339)
+		past := burnNow.Add(-time.Minute).Format(time.RFC3339)
+		good := row(1, 30.0, ahead, now)
+		full := []map[string]any{good, row(2, 30.0, ahead, now)}
+		before := NextBurnState(BurnState{Steps: 4}, full, 9, burnNow)
+		before.UrgentOnly = true
+		if got := NextBurnState(before, full, 9, burnNow); got.Steps != before.Steps-1 || got.UrgentOnly {
+			t.Fatalf("%s complete: %+v", window, got)
+		}
+		for name, c := range map[string]struct {
+			prev BurnState
+			rows []map[string]any
+		}{
+			"missing":          {before, []map[string]any{good}},
+			"unread":           {BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{good, row(2, nil, ahead, now)}},
+			"failed":           {BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{good, row(2, nil, nil, nil)}},
+			"stale":            {BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{good, row(2, nil, ahead, old)}},
+			"stale past reset": {BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{good, row(2, nil, past, old)}},
+			"no reset time":    {BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{good, row(2, 30.0, nil, now)}},
+			"malformed reset":  {BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{good, row(2, 30.0, "soon", now)}},
+		} {
+			// A lower owner limit must not lower the count on such a tick either.
+			for _, maxSteps := range []int{9, 1} {
+				got := NextBurnState(c.prev, c.rows, maxSteps, burnNow)
+				if got.Steps != c.prev.Steps || !got.UrgentOnly {
+					t.Errorf("%s %s (max %d): steps=%d urgent=%v", window, name, maxSteps, got.Steps, got.UrgentOnly)
+				}
+			}
 		}
 	}
 }

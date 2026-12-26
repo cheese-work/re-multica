@@ -17,8 +17,8 @@ import (
 
 // The burn governor (RC-659) compares how much of each upstream quota window is
 // used with how much of it has passed, and turns that into a number of steps
-// below every agent's concurrency limit. It records its decision every tick;
-// Admit applies it only when settings.dispatch.burn_governor is true.
+// below every agent's concurrency limit. It only records that decision; run
+// admission does not read it.
 
 const (
 	burnSlowDown   = 1.0  // above: one step fewer parallel runs
@@ -42,47 +42,51 @@ type BurnState struct {
 	Seen map[string]time.Time `json:"seen,omitempty"`
 }
 
-// NextBurnState applies one tick of quota readings (the rows of the Sub2API
-// get_account_quota query) to prev. The fastest burning account window decides.
-// An incomplete snapshot can slow runs down but never speeds them up.
-func NextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time.Time) BurnState {
-	next := BurnState{Steps: prev.Steps, UrgentOnly: prev.UrgentOnly, Accounts: map[string]float64{}, Seen: maps.Clone(prev.Seen)}
-	if next.Seen == nil {
-		next.Seen = map[string]time.Time{}
-	}
-	incomplete := false
+// readQuota is the one place that judges a snapshot. It returns the current
+// readings, and whether every expected one is there: each row, and each account
+// window read before whose reset is still ahead. It drops reset windows from
+// seen and adds the ones it reads.
+func readQuota(rows []map[string]any, seen map[string]time.Time, now time.Time) (paces map[string]float64, complete bool) {
+	paces, complete = map[string]float64{}, true
 	for _, row := range rows {
 		window, _ := row["window"].(string)
-		// A 5h row with neither a value nor a read time is a failed usage read.
-		if window == "5h" && row["used_percent"] == nil && row["observed_at"] == nil {
-			incomplete = true
-		}
+		percent, ok := row["used_percent"].(float64)
 		at, _ := row["resets_at"].(string)
 		resets, err := time.Parse(time.RFC3339, at)
 		length := burnWindows[window]
-		if err != nil || length == 0 || !resets.After(now) {
-			continue // no open window
-		}
-		percent, ok := row["used_percent"].(float64)
 		// Sub2API can report 0% for an active 5h window it has no reading of.
-		if !ok || (window == "5h" && percent == 0) {
-			incomplete = true
+		if !ok || (window == "5h" && percent == 0) || err != nil || length == 0 || !resets.After(now) {
+			complete = false
 			continue
 		}
 		passed := max(1-float64(resets.Sub(now))/float64(length), burnMinElapsed) * 100
 		id, _ := row["account_id"].(int64)
 		account := strconv.FormatInt(id, 10) + "/" + window
-		pace := percent / passed
-		next.Accounts[account], next.Seen[account] = pace, resets
-		if next.Pace == nil || pace > *next.Pace {
-			next.Pace = &pace
+		paces[account], seen[account] = percent/passed, resets
+	}
+	for account, resets := range seen {
+		if !resets.After(now) {
+			delete(seen, account)
+		} else if _, read := paces[account]; !read {
+			complete = false
 		}
 	}
-	for account, resets := range next.Seen {
-		if !resets.After(now) {
-			delete(next.Seen, account)
-		} else if _, read := next.Accounts[account]; !read {
-			incomplete = true
+	return paces, complete
+}
+
+// NextBurnState applies one tick of quota readings (the rows of the Sub2API
+// get_account_quota query) to prev. The fastest burning account window decides.
+// An incomplete snapshot can slow runs down but never speeds them up.
+func NextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time.Time) BurnState {
+	next := BurnState{Steps: prev.Steps, UrgentOnly: prev.UrgentOnly, Seen: maps.Clone(prev.Seen)}
+	if next.Seen == nil {
+		next.Seen = map[string]time.Time{}
+	}
+	var complete bool
+	next.Accounts, complete = readQuota(rows, next.Seen, now)
+	for _, pace := range next.Accounts {
+		if next.Pace == nil || pace > *next.Pace {
+			next.Pace = &pace
 		}
 	}
 	switch pace := next.Pace; {
@@ -91,14 +95,19 @@ func NextBurnState(prev BurnState, rows []map[string]any, maxSteps int, now time
 		next.Steps, next.UrgentOnly = next.Steps+1, true
 	case *pace > burnSlowDown:
 		next.Steps++
-		next.UrgentOnly = next.UrgentOnly && incomplete
-	case !incomplete:
+		next.UrgentOnly = next.UrgentOnly && !complete
+	case complete:
 		next.UrgentOnly = false
 		if *pace < burnSpeedUp {
 			next.Steps--
 		}
 	}
-	next.Steps = min(max(next.Steps, 0), max(maxSteps, 0))
+	// A lowered owner limit caps the steps only on a complete snapshot.
+	limit := max(maxSteps, 0)
+	if !complete {
+		limit = max(limit, prev.Steps)
+	}
+	next.Steps = min(max(next.Steps, 0), limit)
 	return next
 }
 
@@ -120,14 +129,6 @@ func (g BurnGovernor) Tick(ctx context.Context, at time.Time) error {
 	workspace, rows, ok, readErr := g.Source.AccountQuota(ctx)
 	if !ok {
 		return readErr
-	}
-	ws, err := g.Queries.GetWorkspace(ctx, workspace)
-	if err != nil {
-		return fmt.Errorf("burn governor: %w", err)
-	}
-	policy, err := ParseDispatchPolicy(ws.Settings)
-	if err != nil {
-		return fmt.Errorf("burn governor: %w", err)
 	}
 	var prev BurnState
 	last, err := g.Queries.GetLatestBurnDecision(ctx, workspace)
@@ -153,15 +154,14 @@ func (g BurnGovernor) Tick(ctx context.Context, at time.Time) error {
 	if next.Pace != nil {
 		pace = pgtype.Float8{Float64: *next.Pace, Valid: true}
 	}
-	enforced := policy != nil && policy.BurnGovernor
 	if err := g.Queries.InsertBurnDecision(ctx, db.InsertBurnDecisionParams{
 		WorkspaceID: workspace, At: pgtype.Timestamptz{Time: at, Valid: true}, Pace: pace,
-		Steps: int32(next.Steps), UrgentOnly: next.UrgentOnly, Enforced: enforced, Detail: detail,
+		Steps: int32(next.Steps), UrgentOnly: next.UrgentOnly, Detail: detail,
 	}); err != nil {
 		return fmt.Errorf("burn governor: %w", err)
 	}
 	slog.Info("burn governor decision", "pace", pace.Float64, "readings", len(next.Accounts),
-		"steps", next.Steps, "urgent_only", next.UrgentOnly, "enforced", enforced)
+		"steps", next.Steps, "urgent_only", next.UrgentOnly)
 	return errors.Join(readErr, g.Queries.PruneBurnDecisions(ctx, db.PruneBurnDecisionsParams{
 		WorkspaceID: workspace, Before: pgtype.Timestamptz{Time: at.Add(-burnKeep), Valid: true},
 	}))

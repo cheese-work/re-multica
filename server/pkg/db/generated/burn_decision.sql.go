@@ -12,7 +12,7 @@ import (
 )
 
 const getLatestBurnDecision = `-- name: GetLatestBurnDecision :one
-SELECT workspace_id, at, pace, steps, urgent_only, enforced, detail FROM burn_decision WHERE workspace_id = $1 ORDER BY at DESC LIMIT 1
+SELECT workspace_id, at, pace, steps, urgent_only, detail FROM burn_decision WHERE workspace_id = $1 ORDER BY at DESC LIMIT 1
 `
 
 func (q *Queries) GetLatestBurnDecision(ctx context.Context, workspaceID pgtype.UUID) (BurnDecision, error) {
@@ -24,7 +24,6 @@ func (q *Queries) GetLatestBurnDecision(ctx context.Context, workspaceID pgtype.
 		&i.Pace,
 		&i.Steps,
 		&i.UrgentOnly,
-		&i.Enforced,
 		&i.Detail,
 	)
 	return i, err
@@ -42,8 +41,8 @@ func (q *Queries) GetMaxAgentConcurrency(ctx context.Context, workspaceID pgtype
 }
 
 const insertBurnDecision = `-- name: InsertBurnDecision :exec
-INSERT INTO burn_decision (workspace_id, at, pace, steps, urgent_only, enforced, detail)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO burn_decision (workspace_id, at, pace, steps, urgent_only, detail)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (workspace_id, at) DO NOTHING
 `
 
@@ -53,7 +52,6 @@ type InsertBurnDecisionParams struct {
 	Pace        pgtype.Float8      `json:"pace"`
 	Steps       int32              `json:"steps"`
 	UrgentOnly  bool               `json:"urgent_only"`
-	Enforced    bool               `json:"enforced"`
 	Detail      []byte             `json:"detail"`
 }
 
@@ -64,7 +62,6 @@ func (q *Queries) InsertBurnDecision(ctx context.Context, arg InsertBurnDecision
 		arg.Pace,
 		arg.Steps,
 		arg.UrgentOnly,
-		arg.Enforced,
 		arg.Detail,
 	)
 	return err
