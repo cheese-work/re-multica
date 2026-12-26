@@ -66,8 +66,8 @@ func (s service) Stop(ctx context.Context) error {
 
 func (s service) Start(context.Context) (err error) {
 	defer func() { s.detected(err != nil) }()
-	if s.pgid() != 0 {
-		return errors.New("service already running")
+	if s.pgid() != 0 && syscall.Kill(s.pgid(), 0) == nil {
+		return nil // as systemctl start on an active unit
 	}
 	if err := Guard(s.file("state"), s.file("bin/multica")); err != nil {
 		return err
@@ -226,6 +226,7 @@ func TestEveryCrashPointLeavesThePriorOrVerifiedBinary(t *testing.T) {
 		quarantined            bool
 	}{
 		{point: "swap saved", candidate: newImage, want: oldImage, recoverErr: ErrRolledBack},
+		{point: "stopped", candidate: newImage, want: oldImage, recoverErr: ErrRolledBack},
 		{point: "swapped", candidate: newImage, want: oldImage, recoverErr: ErrRolledBack},
 		{point: "trial saved", candidate: newImage, want: oldImage, recoverErr: ErrRolledBack, quarantined: true},
 		{point: "trial started", candidate: newImage, want: oldImage, recoverErr: ErrRolledBack, quarantined: true},
@@ -458,4 +459,22 @@ func TestOnlyOneProcessOwnsTheInstallation(t *testing.T) {
 		t.Fatalf("Run = %v", err)
 	}
 	s.assertRuns(t, oldImage)
+}
+
+// The daemon still runs when the helper dies before the stop, and it may have
+// taken a task in the meantime.
+func TestRecoverLeavesARunningDaemonAlone(t *testing.T) {
+	s, _ := newInstall(t, newImage)
+	pid := s.pgid()
+	crashAt(t, s, "swap saved")
+	if err := Recover(context.Background(), s.config()); !errors.Is(err, ErrRolledBack) {
+		t.Fatalf("Recover = %v", err)
+	}
+	if s.pgid() != pid {
+		t.Fatal("restarted a running daemon")
+	}
+	s.assertRuns(t, oldImage)
+	if !strings.Contains(s.read("alerts"), "a1 rolled_back") {
+		t.Fatalf("alerts = %q", s.read("alerts"))
+	}
 }

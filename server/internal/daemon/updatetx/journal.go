@@ -27,6 +27,7 @@ const (
 	phaseBaseline  = "baseline" // the prior was granted its single start
 	phaseCommitted = "committed"
 	phaseBlocked   = "blocked"
+	phaseUntouched = "untouched" // the binary was never replaced: the prior may start
 
 	journalFile, grantFile, configCopy = "journal.json", "grant", "config.prev"
 )
@@ -73,6 +74,12 @@ func Guard(dir, live string) error {
 	if err != nil || j == nil || j.Phase == phaseCommitted {
 		return err
 	}
+	if j.Phase == phaseUntouched {
+		if got, err := hashFile(live); err != nil || got != j.PriorSHA {
+			return fmt.Errorf("%w: live executable is not the prior image: %w", ErrBlocked, err)
+		}
+		return nil
+	}
 	if j.Phase != phaseTrial && j.Phase != phaseBaseline {
 		return fmt.Errorf("%w: no start allowed in phase %s", ErrBlocked, j.Phase)
 	}
@@ -100,7 +107,7 @@ func (d journalDir) load() (*journal, error) {
 		err = json.Unmarshal(data, &j)
 	}
 	switch j.Phase {
-	case phaseSwap, phaseTrial, phaseRestore, phaseBaseline, phaseCommitted, phaseBlocked:
+	case phaseSwap, phaseTrial, phaseRestore, phaseBaseline, phaseCommitted, phaseBlocked, phaseUntouched:
 		if err == nil {
 			return &j, nil
 		}

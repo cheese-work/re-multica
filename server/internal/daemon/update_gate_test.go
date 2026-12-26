@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -257,5 +258,75 @@ func TestManagedDaemonReportsAServerRestartAsUnavailable(t *testing.T) {
 	d.handleRestart(rid, protocol.PendingRestart{ID: strings.Repeat("1", 32), WorkspaceID: "ws", InstanceID: d.bootID})
 	if !slices.Equal(reports, []string{"unavailable"}) || d.pauseClaims || d.updating.Load() {
 		t.Fatalf("reports = %v", reports)
+	}
+}
+
+// The helper's health timeout starts with the unit, so a daemon on trial beats
+// at once instead of after its usual jittered interval.
+func TestTrialDaemonSendsItsFirstHeartbeatAtOnce(t *testing.T) {
+	beats := make(chan struct{}, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "heartbeat") {
+			beats <- struct{}{}
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	writeUpdatePhase(t, dir, "trial")
+	d := newDrainDaemonOn(t, &drainFixture{}, t.TempDir(), 1, srv.URL)
+	d.updateGate = newUpdateGate(dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); d.heartbeatLoop(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-beats:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no heartbeat within the health timeout")
+	}
+}
+
+// A claim decided before the journal held claiming can still become a task.
+func TestHealthReportsClaimsInFlight(t *testing.T) {
+	d := newDrainDaemon(t, t.TempDir(), 1).d
+	if !d.tryEnterClaim() {
+		t.Fatal("claim refused")
+	}
+	if got := healthOf(t, d).ClaimsInFlight; got != 1 {
+		t.Fatalf("claims_in_flight = %d", got)
+	}
+}
+
+// The helper saves the journal, then reads claims_in_flight. A claim that read
+// the journal first must already be counted. A FIFO pauses it inside that read.
+func TestClaimIsCountedBeforeTheJournalIsRead(t *testing.T) {
+	d := newDrainDaemon(t, t.TempDir(), 1).d
+	dir := t.TempDir()
+	d.updateGate = newUpdateGate(dir)
+	journal := filepath.Join(dir, "journal.json")
+	if err := syscall.Mkfifo(journal, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan bool, 1)
+	go func() { entered <- d.tryEnterClaim() }()
+	w, err := os.OpenFile(journal, os.O_WRONLY, 0) // returns once the claim is reading
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.claimMu.Lock()
+	claims := d.claimsInFlight
+	d.claimMu.Unlock()
+	w.WriteString(`{"ID":"a1","Phase":"swap"}`)
+	w.Close()
+	if <-entered {
+		t.Fatal("claimed during an update")
+	}
+	if claims != 1 {
+		t.Fatalf("claims in flight while reading the journal = %d, want 1", claims)
+	}
+	os.Remove(journal) // /health reads it too
+	if got := healthOf(t, d).ClaimsInFlight; got != 0 {
+		t.Fatalf("claims in flight after the refusal = %d", got)
 	}
 }

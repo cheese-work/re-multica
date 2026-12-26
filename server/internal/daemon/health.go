@@ -79,6 +79,7 @@ type HealthResponse struct {
 	// `multica daemon concurrency` can change without a restart.
 	MaxConcurrentTasks    int   `json:"max_concurrent_tasks"`
 	ActiveTaskCount       int64 `json:"active_task_count"`
+	ClaimsInFlight        int   `json:"claims_in_flight"` // decided to claim, not yet a task
 	RunningTaskCount      int64 `json:"running_task_count"`
 	ResourceWaitTaskCount int64 `json:"resource_wait_task_count"`
 	// Repo maintenance stays a liveness-safe background activity, so health
@@ -669,6 +670,11 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 
 		activeSummaries, recentSummaries := d.snapshotTaskSummaries()
 
+		// Read before the task count: a claim becomes a task before it ends.
+		d.claimMu.Lock()
+		claims := d.claimsInFlight
+		d.claimMu.Unlock()
+
 		resp := HealthResponse{
 			Status:                status,
 			PID:                   os.Getpid(),
@@ -685,6 +691,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			CodexHooksEnvOverride: d.cfg.CodexHooksEnvOverride,
 			Draining:              d.draining.Load(),
 			MaxConcurrentTasks:    d.slotLimiter().currentLimit(),
+			ClaimsInFlight:        claims,
 			ActiveTaskCount:       d.activeTasks.Load(),
 			RunningTaskCount:      d.runningTasks.Load(),
 			ResourceWaitTaskCount: d.resourceWaitTasks.Load(),
