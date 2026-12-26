@@ -3,7 +3,7 @@ import "../../../e2e/env";
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "proof.spec.ts",
+  testMatch: ["proof.spec.ts", "feature-map.spec.ts"],
   outputDir: "../../../test-results/verify-re-multica",
   timeout: 120_000,
   workers: 1,

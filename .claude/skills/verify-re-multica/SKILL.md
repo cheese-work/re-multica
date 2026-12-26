@@ -9,6 +9,10 @@ description: Launch the local web app, drive a changed feature, and collect repr
 Work from the repository root. Use synthetic data and an isolated development database;
 the E2E login fixture writes verification rows. Never point it at a shared or production database.
 Read `CONTRIBUTING.md` for prerequisites (Node 22+, pnpm, Go, PostgreSQL).
+Before starting the disposable backend, set `RATE_LIMIT_AUTH=1000` and
+`RATE_LIMIT_AUTH_VERIFY=1000` in its checkout env file, matching CI's E2E setup.
+The map suite creates many logins; default limits produce `send-code failed: 429`.
+Never raise these limits on a shared server; do not retry a throttled suite blindly.
 Record `git rev-parse HEAD` and `git status --short` before testing.
 Inside a Multica run, list environments with `"$MULTICA_CLI_PATH" env list --output json`,
 then start `"$MULTICA_CLI_PATH" env start web` from this checkout if none belongs to it.
@@ -50,7 +54,13 @@ Read [feature-map.md](feature-map.md): routes/spec references are generated, ent
 Run `node scripts/check-verification-map.mjs`; after a route/spec change, update
 `features.json`, run the checker with `--write`, and inspect the diff.
 Start with `pnpm exec playwright test --config=.claude/skills/verify-re-multica/playwright.config.ts`.
-This opens Issues, Agents and Settings at 1440px and 390px, saving six screenshots.
+This opens Issues, Agents and Settings at 1440px and 390px, saving six screenshots,
+and checks the map's exact selectors on every screen without an extra seed at both widths.
+Selectors use `page.locator(selector)`, not executable JavaScript. The map records the
+English locale, default server configuration and seed fixtures. Apps checks its
+unavailable state with Composio disabled; this does not prove the configured directory.
+The four rows needing seeds are skipped by this guard; run their linked specs separately.
+Run only the map guard with the same config plus `feature-map.spec.ts`.
 Set `VERIFY_CHROME=1` to use an installed Chrome instead of Playwright Chromium.
 For the changed behavior, reuse `e2e/helpers.ts` and `e2e/fixtures.ts` in a focused spec;
 run `pnpm exec playwright test e2e/<spec>.spec.ts --trace on --screenshot on`.
