@@ -40,7 +40,7 @@ import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
-import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
+import { providerDisplayName, runtimeListOptions } from "@multica/core/runtimes";
 import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
@@ -48,7 +48,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
@@ -181,6 +180,7 @@ export function rowMatchesFilters(
  */
 import { isAccessChangeReady } from "@multica/core/agents";
 import { AgentBatchToolbar } from "./agent-batch-toolbar";
+import { runtimeLabel, runtimeNames, useDescribeRuntimePlace, type RuntimeNames } from "./agent-runtime-place";
 import { AgentsIntro } from "./agents-intro";
 export { isAccessChangeReady };
 
@@ -225,9 +225,16 @@ function ListError({
 
 // Cells
 
-function NameCell({ row }: { row: AgentListRow }) {
+function NameCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
+  // The runtime column is off on a narrow list, so the name carries it there.
+  const place = useDescribeRuntimePlace()(row.agent, names);
   const { t } = useT("agents");
   const { agent, isOwnedByMe } = row;
+  // Tool only: the machine would push the state off a phone's second line.
+  const here = names.get(agent.runtime_id);
+  const phoneLine = isAgentRuntimeBound(agent)
+    ? [here && providerDisplayName(here.provider), place?.note].filter(Boolean).join(" · ")
+    : t(($) => $.row.needs_runtime);
   const isArchived = !!agent.archived_at;
   const isPrivate = agent.visibility === "private";
   return (
@@ -241,10 +248,17 @@ function NameCell({ row }: { row: AgentListRow }) {
           showStatusDot
         />
       }
-      title={agent.name}
+      title={
+        <span className="flex min-w-0 flex-col leading-4">
+          <span className="truncate">{agent.name}</span>
+          {phoneLine && (
+            <span className="truncate text-caption font-normal text-muted-foreground @2xl:hidden" title={phoneLine}>{phoneLine}</span>
+          )}
+        </span>
+      }
       muted={isArchived}
       badges={
-        <>
+        <span className="hidden items-center gap-2 @2xl:flex">
           {isPrivate && !isArchived && (
             <Tooltip>
               <TooltipTrigger
@@ -254,9 +268,10 @@ function NameCell({ row }: { row: AgentListRow }) {
             </Tooltip>
           )}
           {isOwnedByMe && <CollectionTag>{t(($) => $.row.you)}</CollectionTag>}
-        </>
+        </span>
       }
-      description={agent.description || undefined}
+      // Hidden on a narrow list: the phone line needs that width.
+      description={agent.description ? <span className="hidden @2xl:inline">{agent.description}</span> : undefined}
     />
   );
 }
@@ -351,8 +366,9 @@ export function AccessCell({ row }: { row: AgentListRow }) {
   return <span className="min-w-0 truncate">{label}</span>;
 }
 
-function RuntimeCell({ row }: { row: AgentListRow }) {
+function RuntimeCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
   const { t } = useT("agents");
+  const place = useDescribeRuntimePlace()(row.agent, names);
   if (!isAgentRuntimeBound(row.agent)) {
     return (
       <span className="truncate text-warning">
@@ -361,14 +377,31 @@ function RuntimeCell({ row }: { row: AgentListRow }) {
     );
   }
   const runtime = row.runtime;
-  if (!runtime) return <CollectionEmptyValue />;
+  const name = names.get(row.agent.runtime_id);
+  const label = runtimeLabel(names, row.agent.runtime_id);
+  if (!runtime || !name) return <CollectionEmptyValue />;
   // Provider mark before the label: scanning this column for "which of these
   // run on Codex" is a shape match, not a read.
   return (
-    <>
+    <span className="flex min-w-0 items-center gap-1.5" title={[name.full, place?.note].filter(Boolean).join(" · ")}>
       <ProviderLogo provider={runtime.provider} className="h-3.5 w-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{runtimeDisplayLabel(runtime)}</span>
-    </>
+      <span className="flex min-w-0 flex-col leading-4">
+        <span className="truncate">{label}</span>
+        {place?.note && <span className="truncate text-caption text-muted-foreground">{place.note}</span>}
+      </span>
+    </span>
+  );
+}
+
+function ModelCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
+  const { t } = useT("agents");
+  const nextModel = useDescribeRuntimePlace()(row.agent, names)?.nextModel;
+  const next = nextModel && t(($) => $.runtime_order.place.list_next, { name: nextModel });
+  return (
+    <span className="flex min-w-0 flex-col leading-4" title={[row.agent.model, next].filter(Boolean).join(" · ") || undefined}>
+      <span className="truncate">{row.agent.model || "—"}</span>
+      {next && <span className="truncate text-caption text-muted-foreground">{next}</span>}
+    </span>
   );
 }
 
@@ -597,20 +630,23 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
 
   const selectedRows = rows.filter((row) => selectedIds.has(row.agent.id));
 
+  const names = useMemo(() => runtimeNames(runtimes), [runtimes]);
+
   const columns = useMemo<CollectionColumn<AgentListRow>[]>(
     () => [
       {
         key: "name",
         header: t(($) => $.columns.agent),
         sortKey: "name",
-        cell: (row) => <NameCell row={row} />,
+        cell: (row) => <NameCell row={row} names={names} />,
       },
       {
         key: "status",
         // Sized for the worst case "Online · 2 tasks".
+        // Not core: on a narrow list the name needs the room, and the avatar's
+        // dot already says whether the agent is online.
         header: t(($) => $.columns.status),
         width: 132,
-        core: true,
         hideable: true,
         cell: (row) => <StatusCell row={row} />,
       },
@@ -631,20 +667,16 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
       {
         key: "runtime",
         header: t(($) => $.columns.runtime),
-        width: 152,
+        width: 180,
         hideable: true,
-        cell: (row) => <RuntimeCell row={row} />,
+        cell: (row) => <RuntimeCell row={row} names={names} />,
       },
       {
         key: "model",
         header: t(($) => $.columns.model),
         width: 140,
         hideable: true,
-        cell: (row) => (
-          <TruncatedTooltip content={row.agent.model || undefined}>
-            <span className="min-w-0 truncate">{row.agent.model || "—"}</span>
-          </TruncatedTooltip>
-        ),
+        cell: (row) => <ModelCell row={row} names={names} />,
       },
       {
         key: "lastActive",
@@ -694,7 +726,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           ]
         : []),
     ],
-    [t, locale, starsEnabled, scope, wsId, latestChatByAgent],
+    [t, locale, starsEnabled, scope, wsId, latestChatByAgent, names],
   );
 
   const sort: CollectionSort = {

@@ -180,6 +180,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--attachment`는 설명에 첨부할 이미지와 파일, `--parent`는 `issue comment add`와 같습니다. 질문은 그 스레드에 대한 답글입니다. 에이전트는 이번 실행에서 답할 다른 스레드에도 답글을 단 뒤 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
 
+`--scope-file <path>`(체크아웃에 커밋된 파일)를 추가하면 질문이 해당 파일에 연결됩니다. 멤버의 답변은 파일의 현재 내용과 함께 보관되며 `multica issue question revoke <answer-comment-id>` 로 철회할 수 있습니다.
+
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```

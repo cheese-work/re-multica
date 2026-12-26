@@ -568,6 +568,10 @@ test("the workflow is off until configured and deploys only on the listed E5 run
   assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 4, "all runner jobs recheck the trigger on every attempt");
 });
 
+test("the deploy job's name records the commit it deploys, for the changelog", { skip: workflowSkip }, () => {
+  assert.match(job("deploy"), /^ {4}name: deploy \$\{\{ needs\.authorize\.outputs\.sha \}\}$/m);
+});
+
 test("a second job verifies E5 after the deploy job ended, even when that job failed", { skip: workflowSkip }, () => {
   const [deploy, verify] = workflow().split("\n  deploy:\n")[1].split("\n  verify:\n");
   assert.ok(verify, "verify job");

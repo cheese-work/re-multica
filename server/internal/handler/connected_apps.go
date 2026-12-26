@@ -389,12 +389,15 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 	out := make([]AppCatalogEntry, 0, len(remoteApps)+len(cliApps)+len(toolkits))
 	for _, app := range remoteApps {
 		allowed := catalog.Allows(app.Slug)
-		if !allowed && !viewAll {
+		if (!allowed && !viewAll) || !app.ServesWorkspace(uuidToString(workspaceID)) {
 			continue
 		}
 		entry := AppCatalogEntry{Slug: app.Slug, Name: app.Name, Category: app.Category, Provider: connectedapps.RemoteProvider, Allowed: allowed}
 		if curated, ok := connectedapps.Curated(app.Slug); ok {
 			entry.Curated, entry.RecommendedScope = true, curated.Scope
+		}
+		if app.TeamOnly() {
+			entry.RecommendedScope = connectedapps.ScopeTeam
 		}
 		out = append(out, entry)
 	}

@@ -75,9 +75,9 @@ Quand l'assigné de la tâche est un agent, les commentaires des membres le déc
 ## Après le réveil [#after-wake]
 
 - L'agent démarre une exécution ordinaire sur la tâche, lit la tâche, les commentaires et l'instruction du réveil, puis publie en général un commentaire. Ce commentaire porte l'étiquette « Réveil » avec la condition, et le [journal d'exécution](/tasks) affiche le même déclencheur.
-- Si un contrôle périodique ou une règle d'événement répétée ne nécessite pas de réponse, l'agent peut effectuer une **vérification silencieuse**. La note figure dans l'historique de la règle. Une fois l'exécution terminée sans commentaire, la note remplace les lignes du déclenchement et de l'exécution dans la chronologie.
+- Si une exécution lancée par un réveil n'a rien à signaler, l'agent peut effectuer une **vérification silencieuse**. La note figure dans l'historique de la règle. Une fois l'exécution terminée sans commentaire, la note remplace les lignes du déclenchement et de l'exécution dans la chronologie.
 - Les vérifications silencieuses automatiques consécutives du même agent pour la même règle sont regroupées sur une ligne avec la dernière note. **Réveiller maintenant** conserve une ligne distincte avec le nom de la personne qui a lancé la vérification.
-- Un commentaire reste obligatoire pour les règles ponctuelles, les conditions de la plateforme, les règles système et les réveils à l'échéance. Il l'est aussi si un autre réveil rejoint l'exécution ou si elle reçoit un commentaire via **Ajouter à l'exécution en cours**.
+- Toute exécution sans rien à signaler peut se terminer ainsi, y compris celles lancées par une étape de statut. Une exécution lancée par le commentaire d'un membre, ou qui reçoit un commentaire via **Ajouter à l'exécution en cours**, doit répondre.
 - Les commentaires et les modifications d'un agent ne le réveillent jamais lui-même.
 - Si le même agent a déjà une exécution en attente de démarrage sur la tâche, le réveil rejoint cette exécution au lieu d'en lancer une autre.
 
@@ -178,7 +178,7 @@ Pour gérer les règles existantes :
 | `multica issue wakeup disable <tâche> <id-réveil>` | Désactiver et retirer les exécutions pas encore démarrées |
 | `multica issue wakeup trigger <tâche> <id-réveil>` | Réveiller l'agent une fois tout de suite |
 | `multica issue wakeup delete <tâche> <id-réveil>` | Supprimer la règle et retirer les exécutions pas encore démarrées |
-| `multica issue wakeup checkin <tâche> <id-réveil> --note "..."` | Enregistrer une vérification silencieuse avec une note de 1 à 500 caractères. Seule une exécution lancée par cette règle et remplissant les conditions ci-dessus peut le faire. Après remplacement de la règle par `update`, l'exécution initiale doit publier un commentaire. |
+| `multica issue wakeup checkin <tâche> [id-réveil] --note "..."` | Terminer sans commentaire une exécution qui n'a rien à signaler, avec une note de 1 à 500 caractères. Les exécutions lancées ou complétées par le commentaire d'un membre doivent répondre. Indiquez l'ID du réveil si un réveil a lancé l'exécution. |
 
 `list`, `get` et `runs` affichent un tableau avec `--output table`. Pour les autres commandes, voir [Utiliser le CLI](/cli).
 

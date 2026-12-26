@@ -987,6 +987,7 @@ func (s *Service) deliver(ctx context.Context, req db.AppActionRequest, notifTyp
 // RunSweeper runs Sweep every minute until ctx ends. Safe on every replica:
 // both statements claim rows with SKIP LOCKED.
 func (s *Service) RunSweeper(ctx context.Context) {
+	go s.runConnectorMetrics(ctx)
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {

@@ -801,8 +801,14 @@ WHERE issue_id = @issue_id
   AND question IS NOT NULL;
 
 -- name: BumpCommentRevision :one
+-- An edit of the attachments alone. It takes the editor's origin like a text
+-- edit does (see UpdateComment); NULL keeps the stored one.
 UPDATE comment
-SET revision = revision + 1,
+SET actor_source = COALESCE(sqlc.narg(edit_actor_source)::text, actor_source),
+    actor_source_label = CASE WHEN sqlc.narg(edit_actor_source)::text IS NOT NULL
+                              THEN sqlc.narg(edit_actor_source_label)::text
+                              ELSE actor_source_label END,
+    revision = revision + 1,
     updated_at = now()
 WHERE id = @id
   AND workspace_id = @workspace_id

@@ -58,13 +58,13 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		"sleep -s 30",
 		"[Threading.Thread]::Sleep(30000)",
 	} {
-		reason := pollingCommand(command)
+		reason := PollingCommand(command)
 		if reason == "" {
-			t.Errorf("pollingCommand(%q) missed a poll", command)
+			t.Errorf("PollingCommand(%q) missed a poll", command)
 			continue
 		}
 		if !strings.Contains(reason, "multica issue wakeup create") {
-			t.Errorf("pollingCommand(%q) reason lacks the wakeup hint: %s", command, reason)
+			t.Errorf("PollingCommand(%q) reason lacks the wakeup hint: %s", command, reason)
 		}
 	}
 	for _, command := range []string{
@@ -72,8 +72,8 @@ func TestPollingCommandSeesShellAndPowerShellPolls(t *testing.T) {
 		// Like CheckCommand, a duration it cannot read is allowed outside a loop.
 		"Start-Sleep -Seconds $delay", "Start-Sleep -Seconds:5", "Start-Sleep -Milliseconds 500 -Verbose", "[Threading.Thread]::Sleep(500)",
 	} {
-		if reason := pollingCommand(command); reason != "" {
-			t.Errorf("pollingCommand(%q) = %q, want no poll", command, reason)
+		if reason := PollingCommand(command); reason != "" {
+			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
 		}
 	}
 }
@@ -124,6 +124,57 @@ func TestWaitWatchdogStopsAPollStillRunningAfterGrace(t *testing.T) {
 	f.pollings.observe(agent.Message{Type: agent.MessageToolResult, CallID: "poll"}, start+10*time.Second)
 	if f.w.tick(start+time.Hour) || len(f.stopped) != 0 {
 		t.Fatalf("a finished poll was stopped: %v", f.stopped)
+	}
+}
+
+// A runtime announces a call when the model writes it, which can be before an
+// earlier call ends. A queued call has not started: no hook has seen it yet.
+func TestWaitWatchdogTimesAPollOnlyOnceEarlierCommandsEnd(t *testing.T) {
+	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
+	start := time.Hour
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "fetch", Input: map[string]any{"command": "git fetch upstream"}}, start)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "for q in a b; do gh search prs $q; sleep 0; done"}}, start+2*time.Second)
+
+	if f.w.tick(start+5*time.Minute) || len(f.stopped) != 0 {
+		t.Fatalf("stopped for a call still queued behind another: %v", f.stopped)
+	}
+	ended := start + 5*time.Minute
+	f.pollings.observe(agent.Message{Type: agent.MessageToolResult, CallID: "fetch"}, ended)
+	if f.w.tick(ended+pollingGrace-time.Second) || len(f.stopped) != 0 {
+		t.Fatalf("the grace did not restart when the poll reached the front: %v", f.stopped)
+	}
+	if !f.w.tick(ended+pollingGrace) || len(f.stopped) != 1 {
+		t.Fatalf("a poll running alone for %s was not stopped: %v", pollingGrace, f.stopped)
+	}
+}
+
+// Some runtimes report no end for a command they moved to the background, so
+// an open command must not hide the polls after it.
+func TestWaitWatchdogStopsAPollBehindACommandThatNeverReturns(t *testing.T) {
+	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
+	start := time.Hour
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "server", Input: map[string]any{"command": "pnpm dev"}}, start)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "while true; do gh pr checks 1; sleep 5; done"}}, start+time.Minute)
+	announced := start + time.Minute
+
+	if f.w.tick(announced+queuedPollingGrace-time.Second) || len(f.stopped) != 0 {
+		t.Fatalf("stopped before the queued grace ended: %v", f.stopped)
+	}
+	if !f.w.tick(announced+queuedPollingGrace) || len(f.stopped) != 1 {
+		t.Fatalf("a poll behind an open command was not stopped after %s: %v", queuedPollingGrace, f.stopped)
+	}
+}
+
+func TestWaitWatchdogKeepsOneEntryForACallAnnouncedTwice(t *testing.T) {
+	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
+	start := time.Hour
+	poll := agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "sleep 30"}}
+	f.pollings.observe(poll, start)
+	f.pollings.observe(poll, start+time.Second)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolResult, CallID: "poll"}, start+2*time.Second)
+
+	if f.w.tick(start+time.Hour) || len(f.stopped) != 0 {
+		t.Fatalf("a finished call announced twice was stopped: %v", f.stopped)
 	}
 }
 
@@ -209,9 +260,18 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		"sleep 2\nforeach ($f in $files) { Get-Item $f }\nStart-Sleep 2",
 		"echo wait for sleep 30",
 		`git commit -m "do not sleep 30"`,
+		// Codex reports a script inside its shell launcher.
+		"/bin/bash -lc 'cat > w.sh <<EOF\ncheck; sleep 30\nEOF'",
+		"/bin/bash -lc \"cat > w.sh <<'EOF'\ncheck; sleep 30; check\nEOF\"",
+		"/bin/bash -lc 'cat > w.sh <<EOF\nwhile true; do sleep 5; done\nEOF'",
+		// Separators inside quoted text start no command when no shell reads it.
+		`git commit -m "wait; sleep 30"`,
+		"echo 'example; gh run watch 42'",
+		`grep -rn 'while true; do gh pr checks 1; sleep 5; done' .`,
+		`grep -rnE "(wait|sleep 60)" .`,
 	} {
-		if reason := pollingCommand(command); reason != "" {
-			t.Errorf("pollingCommand(%q) = %q, want no poll", command, reason)
+		if reason := PollingCommand(command); reason != "" {
+			t.Errorf("PollingCommand(%q) = %q, want no poll", command, reason)
 		}
 	}
 	for _, command := range []string{
@@ -220,9 +280,21 @@ func TestPollingCommandIgnoresTextThatDoesNotRun(t *testing.T) {
 		"1..9 | ForEach-Object -Process { Start-Sleep 1 }",
 		`pwsh -c "while ($true) { if ($x) { break }; Start-Sleep 5 }"`,
 		"# don't stop\nStart-Sleep 30",
+		// What a launched script runs still counts, after its heredoc too.
+		"/bin/bash -lc 'cat > w.sh <<EOF\nx\nEOF\nsleep 30'",
+		"/bin/bash -lc 'git push\nsleep 60\ngh pr checks 1'",
+		// Code between two quoted strings without separators is still read.
+		`while ($true) { Write-Host "checking"; Start-Sleep 5; Write-Host "again" }`,
+		`Write-Host "a"; Start-Sleep -Seconds 60; Write-Host "b"`,
+		// A remote shell runs the quoted text.
+		`adb shell "while true; do sleep 5; done"`,
+		`ssh h 'make; sleep 60; tail log'`,
+		// An escaped quote would shift the pairing: nothing is blanked then.
+		`while true; do echo 'don'\''t'; sleep 5; echo 'b'; done`,
+		`while ($true) { Get-ChildItem "C:\build\"; Start-Sleep 5; Write-Host "b" }`,
 	} {
-		if pollingCommand(command) == "" {
-			t.Errorf("pollingCommand(%q) missed a poll", command)
+		if PollingCommand(command) == "" {
+			t.Errorf("PollingCommand(%q) missed a poll", command)
 		}
 	}
 }

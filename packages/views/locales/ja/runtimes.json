@@ -324,14 +324,17 @@
           "visibility_workspace": "ワークスペース",
           "visibility_private": "非公開"
         }
-      }
+      },
+      "backup_loss": "{{names}} はこのマシンをバックアップとして失います。",
+      "backup_loss_unseen": "管理権限のないエージェントもバックアップを失う可能性があります。"
     },
     "toast_deleted": "ランタイムを削除しました",
     "toast_delete_failed": "ランタイムを削除できませんでした",
     "running_chip_other": "· 実行中 {{count}} 件",
     "queued_chip_other": "· キュー待ち {{count}} 件",
     "registration_error_title": "カスタムランタイムの登録に失敗しました",
-    "registration_error_hint": "コマンドがインストールされ、このマシンのデーモンが使用する PATH に含まれていることを確認してから、デーモンを再起動してください。コマンド自体が間違っている場合は、ワークスペース管理者がカスタムランタイムで修正できます。"
+    "registration_error_hint": "コマンドがインストールされ、このマシンのデーモンが使用する PATH に含まれていることを確認してから、デーモンを再起動してください。コマンド自体が間違っている場合は、ワークスペース管理者がカスタムランタイムで修正できます。",
+    "backup_title": "バックアップ先として使用"
   },
   "detail_page": {
     "not_found_title": "ランタイムが見つかりません",
@@ -430,7 +433,8 @@
     "pending_health_error": "登録エラー",
     "pending_health_disabled": "無効",
     "pending_cli_unknown": "待機中",
-    "col_rate_limits": "上限"
+    "col_rate_limits": "上限",
+    "backup_count": "+{{count}} バックアップ"
   },
   "profiles": {
     "cta": "ランタイムを追加",

@@ -116,7 +116,7 @@ func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, moved
 	if s.Now != nil {
 		now = s.Now()
 	}
-	rows, err := s.Queries.ListRuntimeFallbackEntries(ctx, pgtype.UUID{})
+	rows, err := s.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{})
 	if err != nil {
 		return 0, 0, fmt.Errorf("list runtime fallback entries: %w", err)
 	}
@@ -329,7 +329,7 @@ func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving
 			return agent.RuntimeID, nil
 		}
 	}
-	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, agent.ID)
+	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{AgentID: agent.ID})
 	if err != nil || len(entries) == 0 || !entries[0].Enabled {
 		return pgtype.UUID{}, err
 	}

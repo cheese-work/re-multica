@@ -705,15 +705,16 @@ type SearchIssueResponse struct {
 // earliest occurring individual term and centers the snippet around it.
 func extractSnippet(content, query string) string {
 	runes := []rune(content)
-	lowerRunes := []rune(strings.ToLower(content))
-	queryRunes := []rune(strings.ToLower(query))
+	needle := foldText(query) // rows match across diacritics
+	lowerRunes := []rune(foldText(content))
+	queryRunes := []rune(needle)
 
 	idx := findRuneSubstring(lowerRunes, queryRunes)
 
 	// If phrase not found, try individual terms for multi-word queries.
 	matchLen := len(queryRunes)
 	if idx < 0 {
-		terms := strings.Fields(strings.ToLower(query))
+		terms := strings.Fields(needle)
 		if len(terms) > 1 {
 			earliest := -1
 			earliestLen := 0
@@ -781,13 +782,13 @@ func descriptionContains(desc pgtype.Text, phrase string, terms []string) bool {
 	if !desc.Valid || desc.String == "" {
 		return false
 	}
-	lower := strings.ToLower(desc.String)
-	if strings.Contains(lower, strings.ToLower(phrase)) {
+	lower := foldText(desc.String)
+	if strings.Contains(lower, foldText(phrase)) {
 		return true
 	}
 	if len(terms) > 1 {
 		for _, t := range terms {
-			if !strings.Contains(lower, strings.ToLower(t)) {
+			if !strings.Contains(lower, foldText(t)) {
 				return false
 			}
 		}
@@ -801,7 +802,7 @@ func escapeLike(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `%`, `\%`)
 	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
+	return escapeFolded.Replace(s)
 }
 
 // splitSearchTerms splits a query into individual search terms, filtering empty strings.
@@ -945,6 +946,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		loweredIssueTitle       = "lowered_issue_title.lowered"
 		loweredIssueDescription = "lowered_issue_description.lowered"
 	)
+	const foldedIssueTitle, foldedIssueDescription = "lowered_issue_title.folded", "lowered_issue_description.folded"
 	titlePhrasePredicate := fmt.Sprintf("%s LIKE %s", loweredIssueTitle, phraseContainsParam)
 	titleTermPredicates := make([]string, 0, len(termContainsParams))
 	for _, termParam := range termContainsParams {
@@ -961,20 +963,30 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		"i.status",
 		"COALESCE(i.last_activity_at, i.updated_at) AS activity_at",
 		fmt.Sprintf("%s = %s AS title_exact", loweredIssueTitle, phraseParam),
-		fmt.Sprintf("%s LIKE %s AS title_starts_with", loweredIssueTitle, phraseStartsWithParam),
-		fmt.Sprintf("%s AS title_phrase", titlePhrasePredicate),
-		fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_phrase", loweredIssueDescription, phraseContainsParam),
+		fmt.Sprintf("%s LIKE %s AS title_starts_with", foldedIssueTitle, foldParam(phraseStartsWithParam)),
+		fmt.Sprintf("%s LIKE %s AS title_phrase", foldedIssueTitle, foldParam(phraseContainsParam)),
+		fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_phrase", foldedIssueDescription, foldParam(phraseContainsParam)),
 	}
 	if hasNum {
 		issueFlagColumns = append(issueFlagColumns, fmt.Sprintf("i.number = %s AS number_exact", numParam))
 	}
 	for index, termParam := range termContainsParams {
 		issueFlagColumns = append(issueFlagColumns,
-			fmt.Sprintf("%s AS title_term_%d", titleTermPredicates[index], index),
-			fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_term_%d", loweredIssueDescription, termParam, index),
+			fmt.Sprintf("%s LIKE %s AS title_term_%d", foldedIssueTitle, foldParam(termParam), index),
+			fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_term_%d", foldedIssueDescription, foldParam(termParam), index),
 		)
 	}
 
+	// Unfolded matches, for ranking. A phrase match implies all terms.
+	exactParams := termContainsParams
+	if len(exactParams) < 2 {
+		exactParams = []string{phraseContainsParam}
+	}
+	for index, param := range exactParams {
+		issueFlagColumns = append(issueFlagColumns, fmt.Sprintf(
+			"(%s LIKE %s OR COALESCE(%s LIKE %s, FALSE)) AS exact_%d",
+			loweredIssueTitle, param, loweredIssueDescription, param, index))
+	}
 	issueWhere := "i.workspace_id = " + wsParam
 	if projectParam != "" {
 		issueWhere += " AND i.project_id = " + projectParam
@@ -1001,16 +1013,19 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		SELECT %s
 		FROM issue i
 		CROSS JOIN LATERAL (
-			SELECT LOWER(i.title) AS lowered
+			SELECT lowered, %s AS folded
+			FROM (SELECT LOWER(i.title) AS lowered OFFSET 0) title_text
 			OFFSET 0
 		) lowered_issue_title
 		LEFT JOIN LATERAL (
-			SELECT LOWER(COALESCE(i.description, '')) AS lowered
+			SELECT lowered, %s AS folded
+			FROM (SELECT LOWER(COALESCE(i.description, '')) AS lowered OFFSET 0) description_text
 			WHERE NOT %s
 			OFFSET 0
 		) lowered_issue_description ON TRUE
 		WHERE %s
-	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), titleMatchExpr, issueWhere)
+	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), foldSQL("lowered"),
+		foldSQL("lowered"), titleMatchExpr, issueWhere)
 
 	// Comments are also scanned once, workspace-first. This intentionally avoids
 	// the legacy planner choice between global content GIN postings and repeated
@@ -1031,11 +1046,12 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// with no matching row was never a candidate, so filtering first is
 	// equivalent.
 	const loweredCommentContent = "lowered_comment.lowered"
+	const foldedCommentContent = "lowered_comment.folded"
 	commentRowColumns := []string{
 		"c.issue_id",
 		"c.id",
 		"c.created_at",
-		fmt.Sprintf("%s LIKE %s AS phrase", loweredCommentContent, phraseContainsParam),
+		fmt.Sprintf("%s LIKE %s AS phrase", foldedCommentContent, foldParam(phraseContainsParam)),
 	}
 	commentFlagColumns := []string{
 		"comment_rows.issue_id",
@@ -1045,12 +1061,18 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	for index, termParam := range termContainsParams {
 		column := fmt.Sprintf("term_%d", index)
 		commentRowColumns = append(commentRowColumns,
-			fmt.Sprintf("%s LIKE %s AS %s", loweredCommentContent, termParam, column),
+			fmt.Sprintf("%s LIKE %s AS %s", foldedCommentContent, foldParam(termParam), column),
 		)
 		commentFlagColumns = append(commentFlagColumns,
 			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS comment_%s", column, column),
 		)
 		commentTerms = append(commentTerms, "comment_rows."+column)
+	}
+	for index, param := range exactParams {
+		commentRowColumns = append(commentRowColumns,
+			fmt.Sprintf("%s LIKE %s AS exact_%d", loweredCommentContent, param, index))
+		commentFlagColumns = append(commentFlagColumns,
+			fmt.Sprintf("BOOL_OR(comment_rows.exact_%[1]d) AS comment_exact_%[1]d", index))
 	}
 	commentRowMatch := strings.Join(append([]string{"comment_rows.phrase"}, commentTerms...), " OR ")
 
@@ -1098,7 +1120,8 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 			SELECT %s
 			FROM comment c
 			CROSS JOIN LATERAL (
-				SELECT LOWER(c.content) AS lowered
+				SELECT lowered, %s AS folded
+				FROM (SELECT LOWER(c.content) AS lowered OFFSET 0) comment_text
 				OFFSET 0
 			) lowered_comment
 			WHERE %s
@@ -1109,6 +1132,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	)`,
 		strings.Join(commentFlagColumns, ",\n\t\t\t"),
 		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
+		foldSQL("lowered"),
 		commentWhere,
 		commentRowMatch,
 	)
@@ -1246,6 +1270,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	}
 	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE 'comment' END"
 
+	directRankExpr = rankExactSpelling(directRankExpr, len(exactParams), !isDigitsOnly(phrase))
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
 		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
 			%s AS cancelled_rank,
@@ -1467,6 +1492,8 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
+
+	results = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
 
 	var originals []pgtype.UUID
 	var blockerPageIDs []pgtype.UUID

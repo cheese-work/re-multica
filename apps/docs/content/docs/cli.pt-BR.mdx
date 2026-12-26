@@ -180,6 +180,8 @@ Se `issue comment add` der timeout ou perder a conexão, o comentário já pode 
 
 Quando um agente precisa da decisão de uma pessoa, ele publica um cartão de pergunta com `issue question ask` em vez de um comentário comum. `--file` é um arquivo JSON com as perguntas e suas opções (o formato está em `multica issue question ask --help`), `--content-file` adiciona um texto acima do cartão, `--attachment` anexa imagens e arquivos a esse texto e `--parent` funciona como em `issue comment add`. O cartão de pergunta é a resposta da execução apenas nessa discussão. O agente responde às outras discussões que a execução atende e então encerra o turno, e a próxima execução começa quando alguém responde ao cartão. Veja [Responder à pergunta de um agente](/comments#answer-an-agents-question).
 
+Adicione `--scope-file <path>` (um arquivo commitado em um checkout) para vincular a pergunta a esse arquivo: a resposta de um membro é guardada com o conteúdo atual do arquivo, e `multica issue question revoke <answer-comment-id>` a revoga.
+
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```

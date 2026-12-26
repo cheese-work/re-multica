@@ -279,12 +279,14 @@ install_cli_binary() {
   # Try /usr/local/bin first, fall back to ~/.local/bin. Tests and scripted
   # installs can override the first choice with MULTICA_BIN_DIR.
   local bin_dir="${MULTICA_BIN_DIR:-/usr/local/bin}"
+  refuse_managed "$bin_dir/multica"
   if [ -w "$bin_dir" ]; then
     mv "$tmp_dir/multica" "$bin_dir/multica"
   elif command_exists sudo; then
     sudo mv "$tmp_dir/multica" "$bin_dir/multica"
   else
     bin_dir="$HOME/.local/bin"
+    refuse_managed "$bin_dir/multica"
     mkdir -p "$bin_dir"
     mv "$tmp_dir/multica" "$bin_dir/multica"
     chmod +x "$bin_dir/multica"
@@ -297,6 +299,23 @@ install_cli_binary() {
 
   rm -rf "$tmp_dir"
   ok "Multica CLI installed to $bin_dir/multica"
+}
+
+# An update helper owns a marked binary and replaces it only under its own lock.
+# The marker sits beside the binary itself, so follow links to it. No
+# `readlink -f`: older macOS lacks it.
+refuse_managed() {
+  local path="$1" link hops=0
+  while :; do
+    [ ! -e "$path.update-journal" ] || fail "$path is managed by an update helper; run 'multica update' instead."
+    [ -L "$path" ] && [ "$hops" -lt 40 ] || return 0
+    link="$(readlink "$path")"
+    case "$link" in
+      /*) path="$link" ;;
+      *) path="$(dirname "$path")/$link" ;;
+    esac
+    hops=$((hops + 1))
+  done
 }
 
 add_to_path() {

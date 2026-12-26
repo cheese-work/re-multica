@@ -111,7 +111,7 @@ func (d *Daemon) handleRestart(runtimeID string, req protocol.PendingRestart) {
 		}
 	}()
 	target, err := d.restartTargetBinary()
-	if err != nil || !executableCandidate(target) {
+	if err != nil || !executableCandidate(target) || d.updateGate != nil { // managed: only the helper restarts
 		_, _ = report("unavailable")
 		return
 	}

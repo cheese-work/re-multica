@@ -287,6 +287,7 @@ type AgentTaskQueue struct {
 	TranscriptPurgedAt pgtype.Timestamptz `json:"transcript_purged_at"`
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
+	NotBefore          pgtype.Timestamptz `json:"not_before"`
 }
 
 type AgentTaskRunPreset struct {
@@ -994,6 +995,17 @@ type CommentReaction struct {
 	ActorID     pgtype.UUID        `json:"actor_id"`
 	Emoji       string             `json:"emoji"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type ConfirmedAnswer struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ScopeRepo       string             `json:"scope_repo"`
+	ScopePath       string             `json:"scope_path"`
+	AnchorBlobSha   string             `json:"anchor_blob_sha"`
+	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
+	ContentMd5      string             `json:"content_md5"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
 type ContactSalesInquiry struct {
@@ -1989,6 +2001,16 @@ type MemberSearchAccess struct {
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
 }
 
+type MetricPoint struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Metric      string        `json:"metric"`
+	ScopeType   string        `json:"scope_type"`
+	ScopeID     string        `json:"scope_id"`
+	At          pgtype.Date   `json:"at"`
+	Value       pgtype.Float8 `json:"value"`
+	Source      string        `json:"source"`
+}
+
 type NotificationPreference struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
@@ -2254,6 +2276,17 @@ type ProjectSubscriber struct {
 	ProjectID   pgtype.UUID        `json:"project_id"`
 	UserID      pgtype.UUID        `json:"user_id"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type PushSubscription struct {
+	ID                pgtype.UUID        `json:"id"`
+	UserID            pgtype.UUID        `json:"user_id"`
+	Endpoint          string             `json:"endpoint"`
+	P256dh            string             `json:"p256dh"`
+	Auth              string             `json:"auth"`
+	SessionID         string             `json:"session_id"`
+	SessionValidUntil pgtype.Timestamptz `json:"session_valid_until"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 }
 
 type QoderSessionCleanup struct {
