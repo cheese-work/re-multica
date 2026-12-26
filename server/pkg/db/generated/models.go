@@ -3030,6 +3030,18 @@ type WorkspaceObjectPurge struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
+type WorkspaceSetup struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	OwnerID         pgtype.UUID        `json:"owner_id"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+	BodyFingerprint string             `json:"body_fingerprint"`
+	PlanRevision    string             `json:"plan_revision"`
+	TargetID        pgtype.UUID        `json:"target_id"`
+	ReservedSlug    pgtype.Text        `json:"reserved_slug"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+}
+
 type WorkspaceShareLink struct {
 	ID          pgtype.UUID        `json:"id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`

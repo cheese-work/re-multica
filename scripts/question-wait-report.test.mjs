@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {isNight,night,measure,report} from './question-wait-report.mjs';
+import {isNight,night,measure,report,collect} from './question-wait-report.mjs';
 const card={id:'c',created_at:'2026-12-20T17:00:00Z',question:{questions:[{title:'Continue?'}]}};
 const issue={id:'i',identifier:'TEST-1',priority:'high',status:'in_progress',created_at:'2026-12-20T00:00:00Z',timeline:[card],runs:[]};
 test('ICT night half-open bounds; open only, urgent excluded, decision included',()=>{
@@ -8,6 +8,27 @@ test('ICT night half-open bounds; open only, urgent excluded, decision included'
  assert.equal(night([{...issue,status:'cheese_decision'}],Date.parse('2026-12-21T02:00:00Z')).length,1);
  for(const c of [{question_answered_at:'2026-12-21'},{question_dismissed:true}])assert.equal(night([{...issue,timeline:[{...card,...c}]}],Date.parse('2026-12-21T02:00:00Z')).length,0);
  assert.equal(night([{...issue,priority:'urgent'}],Date.parse('2026-12-21T02:00:00Z')).length,0);
+});
+
+test('night collection skips inactive issues before timeline reads, with conservative unknowns',()=>{
+ const now=Date.parse('2026-12-21T02:00:00Z');
+ const entries=[['stale','2026-12-20T16:59:59Z'],['boundary','2026-12-20T17:00:00Z'],['recent','2026-12-21T01:00:00Z'],['unknown',undefined],['invalid','invalid']].map(([id,last_activity_at])=>({...issue,id,last_activity_at}));
+ const seen=[];
+ const reader=(...args)=>{
+  if(args[1]==='list'){
+   assert.ok(args[args.indexOf('--fields')+1].includes('last_activity_at'));
+   return args.includes('100') && args[args.indexOf('--offset')+1]==='0' ? {issues:entries.slice(0,2),has_more:true} : {issues:entries.slice(2),has_more:false};
+  }
+  seen.push(args.slice(1));return [card];
+ };
+ const result=collect('project',false,now,reader);
+ assert.deepEqual(result.map(i=>i.id),['boundary','recent','unknown','invalid']);
+ assert.deepEqual(seen,[['timeline','boundary'],['timeline','recent'],['timeline','unknown'],['timeline','invalid']]);
+ seen.length=0;
+ assert.equal(collect('project',true,now,reader).length,5);
+ assert.ok(seen.some(a=>a[0]==='runs' && a[1]==='stale'));
+ // Before 06:00 ICT the previous completed night must still be collected.
+ assert.ok(collect('project',false,Date.parse('2026-12-20T22:59:59Z'),reader).some(i=>i.id==='stale'));
 });
 test('idle subtracts union of runs, clips windows and counts finished issues',()=>{
  const change=(at,from,to)=>({action:'status_changed',created_at:at,details:{from,to}});
