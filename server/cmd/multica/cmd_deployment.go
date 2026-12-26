@@ -12,7 +12,8 @@ import (
 func init() {
 	cmd := &cobra.Command{
 		Use: "deployment", Short: "Show the latest live commit per repository",
-		Args: cobra.NoArgs,
+		Args:    cobra.NoArgs,
+		GroupID: groupCore,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, _, err := repoCommandClient(cmd)
 			if err != nil {
