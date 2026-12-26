@@ -8,13 +8,15 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 // runMachineCommand runs `multica runtime <args>` against replies keyed by
 // "METHOD path" and returns stdout and the request bodies. A reply that is a
-// string starting with a digit is an error status with its message.
+// string starting with a digit is an error status with its message. An "after
+// METHOD path" entry replaces the shutdown state once that request came in.
 func runMachineCommand(t *testing.T, replies map[string]string, args ...string) (string, map[string]map[string]any, error) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -27,6 +29,9 @@ func runMachineCommand(t *testing.T, replies map[string]string, args ...string) 
 		body := map[string]any{}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		got[key] = body
+		if next, ok := replies["after "+key]; ok {
+			replies[shutdownPath] = next
+		}
 		reply, ok := replies[key]
 		switch {
 		case !ok:
@@ -195,5 +200,37 @@ func TestRuntimeDrainNeverClaimsMoreThanTheServerSaid(t *testing.T) {
 		if out, _, err := runMachineCommand(t, map[string]string{drainPath: reply}, "drain", "rt-1"); err == nil || out != "" {
 			t.Errorf("drain reply %s: err = %v, output = %q", reply, err, out)
 		}
+	}
+}
+
+func TestRuntimeDrainVerdictIsNotOlderThanTheTable(t *testing.T) {
+	out, _, err := runMachineCommand(t, map[string]string{
+		drainPath:                 drainReply,
+		shutdownPath:              `{"running":0,"taking_work":false,"elsewhere":false}`,
+		"GET /api/runtimes":       `[]`,
+		"after GET /api/runtimes": `{"running":0,"taking_work":true,"elsewhere":false}`,
+	}, "drain", "rt-1")
+	if err != nil || strings.Contains(out, "Safe to shut down: yes") || !strings.Contains(out, "still takes new runs") {
+		t.Fatalf("machine resumed during the names lookup: %v\n%s", err, out)
+	}
+}
+
+func TestRuntimeDrainTableHasOnlyPrintableText(t *testing.T) {
+	out, _, err := runMachineCommand(t, map[string]string{
+		drainPath: `{"runs":[{"task_id":"t1","issue_number":7,"issue_title":"Sửa\u001b[8m\u009b2J\u202e\r\nlogin","state":"mov\u0007ing\u0008","backup_runtime_id":"rt-2"},
+			{"task_id":"t2","state":"running","stays_reason":"new\u001breason"}]}`,
+		"GET /api/runtimes": `[{"id":"rt-2","name":"Off\u001b[1Aice"}]`,
+		shutdownPath:        `{"running":1,"taking_work":false,"elsewhere":false}`,
+	}, "drain", "rt-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range out {
+		if r != '\n' && !unicode.IsPrint(r) {
+			t.Errorf("output has %U:\n%q", r, out)
+		}
+	}
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 4 || !strings.Contains(lines[1], "#7 Sửa[8m2J login") || !strings.HasPrefix(lines[3], "Safe to shut down: not yet") {
+		t.Errorf("output = %q", out)
 	}
 }

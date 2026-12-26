@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -124,18 +125,19 @@ func runRuntimeDrain(cmd *cobra.Command, args []string) error {
 		return errors.New("the server did not list the machine's runs, so the drain is not confirmed")
 	}
 
-	// The drain is done by now, so its result is printed even if this fails.
+	output, _ := cmd.Flags().GetString("output")
+	if output != "json" {
+		printDrainedRuns(ctx, client, drained.Runs)
+	}
+	// The last request, so that the verdict is not older than the table. The
+	// drain is done by now, so its result is printed even if this fails.
 	state, stateErr := machineShutdown(ctx, client, path)
-
-	if output, _ := cmd.Flags().GetString("output"); output == "json" {
+	if output == "json" {
 		if err := cli.PrintJSON(os.Stdout, map[string]any{"runs": drained.Runs, "shutdown": state}); err != nil {
 			return err
 		}
-	} else {
-		printDrainedRuns(ctx, client, drained.Runs)
-		if state != nil {
-			fmt.Fprintln(os.Stdout, state.verdict())
-		}
+	} else if state != nil {
+		fmt.Fprintln(os.Stdout, state.verdict())
 	}
 	if stateErr != nil {
 		return fmt.Errorf("the machine is drained, but it is unknown whether it is safe to shut down: %s", cli.UserMessage(stateErr))
@@ -193,15 +195,31 @@ func printDrainedRuns(ctx context.Context, client *cli.APIClient, runs []map[str
 	for _, run := range runs {
 		issue := "-"
 		if number := strVal(run, "issue_number"); number != "" {
-			issue = "#" + number + " " + strings.Join(strings.Fields(strVal(run, "issue_title")), " ")
+			issue = "#" + number + " " + strVal(run, "issue_title")
 		}
 		target := strVal(run, "backup_runtime_id")
 		if name := names[target]; name != "" {
 			target = name + " (" + target + ")"
 		}
-		rows = append(rows, []string{strVal(run, "task_id"), issue, strVal(run, "state"), drainedRunGoesTo(run, target)})
+		row := []string{strVal(run, "task_id"), issue, strVal(run, "state"), drainedRunGoesTo(run, target)}
+		for i := range row {
+			row[i] = printableCell(row[i])
+		}
+		rows = append(rows, row)
 	}
 	cli.PrintTable(os.Stdout, []string{"RUN", "ISSUE", "STATE", "GOES TO"}, rows)
+}
+
+// printableCell keeps text written by other people, such as an issue title, on
+// one line and free of characters that a terminal would act on.
+func printableCell(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // drainStayReasons explains the server's stays_reason codes.
