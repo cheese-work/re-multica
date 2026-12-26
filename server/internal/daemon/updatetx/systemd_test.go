@@ -170,3 +170,11 @@ func TestSystemdPreflightRequiresTheHelpersOwnGuard(t *testing.T) {
 		t.Fatalf("guard is another copy: %v", err)
 	}
 }
+
+func TestSystemdPreflightReportsABusyDaemon(t *testing.T) {
+	u := newUnit(t)
+	u.answer("active_task_count", 1)
+	if err := u.Preflight(context.Background()); !errors.Is(err, ErrNotIdle) {
+		t.Fatalf("Preflight = %v", err)
+	}
+}

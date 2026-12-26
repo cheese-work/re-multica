@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -25,7 +27,12 @@ import (
 	"github.com/multica-ai/multica/server/internal/selfexec"
 )
 
-var approvalTimeout = 10 * time.Second // the daemon is stopped while this runs; a variable only for tests
+// Variables only for tests.
+var (
+	approvalTimeout = 10 * time.Second // the daemon is stopped while this runs
+	stageTimeout    = 15 * time.Minute // a slow download must not eat into the install
+	installTimeout  = 5 * time.Minute
+)
 
 // helperConfig is the administrator's file. See updatetx/OPERATIONS.md.
 type helperConfig struct {
@@ -76,11 +83,30 @@ func init() {
 				if err := requireHumanLocalCommand("daemon update-helper"); err != nil {
 					return err
 				}
-				return runUpdateHelper(cmd.Context(), config, sub.install)
+				// A stop signal rolls the install back instead of leaving the daemon stopped.
+				ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+				defer stop()
+				err := runUpdateHelper(ctx, config, sub.install)
+				if nothingToDo(err) {
+					fmt.Fprintln(cmd.ErrOrStderr(), "nothing to do:", err)
+					return nil
+				}
+				return err
 			},
 		})
 	}
 	daemonCmd.AddCommand(helper)
+}
+
+// nothingToDo separates the outcomes a timer can expect from real failures:
+// those exit 0 and every other error exits non-zero.
+func nothingToDo(err error) bool {
+	for _, expected := range []error{releasechannel.ErrDisabled, releasechannel.ErrFrozen, releasechannel.ErrNoUpdate, updatetx.ErrBusy, updatetx.ErrNotIdle} {
+		if errors.Is(err, expected) {
+			return true
+		}
+	}
+	return false
 }
 
 // loadHelperConfig refuses a file others can change and any key it does not
@@ -103,8 +129,14 @@ func loadHelperConfig(path string) (c helperConfig, err error) {
 	if err := dec.Decode(&c); err != nil {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
-	if c.JournalDir == "" || c.Live == "" || c.DaemonConfig == "" || c.Unit == "" || c.HealthURL == "" || c.Host == "" || c.CollectorURL == "" {
-		return c, fmt.Errorf("%s: journal_dir, live, daemon_config, unit, health_url, host and collector_url are required", path)
+	if _, err := dec.Token(); err != io.EOF {
+		return c, fmt.Errorf("%s: trailing data after the configuration", path)
+	}
+	if c.JournalDir == "" || c.StateDir == "" || c.Live == "" || c.DaemonConfig == "" || c.Unit == "" || c.HealthURL == "" || c.Host == "" || c.CollectorURL == "" {
+		return c, fmt.Errorf("%s: journal_dir, state_dir, live, daemon_config, unit, health_url, host and collector_url are required", path)
+	}
+	if !filepath.IsAbs(c.JournalDir) || !filepath.IsAbs(c.StateDir) || !filepath.IsAbs(c.Live) || !filepath.IsAbs(c.DaemonConfig) {
+		return c, fmt.Errorf("%s: journal_dir, state_dir, live and daemon_config must be absolute paths", path)
 	}
 	return c, nil
 }
@@ -140,15 +172,17 @@ func postIncident(url string) func(context.Context, updatetx.Incident) error {
 	}
 }
 
-// runUpdateHelper always recovers first. Turning updates off or freezing them
-// stops new installs only.
+// runUpdateHelper runs one helper at a time. It always recovers first: turning
+// updates off or freezing them stops new installs only.
 func runUpdateHelper(ctx context.Context, path string, install bool) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
 	c, err := loadHelperConfig(path)
 	if err != nil {
 		return err
 	}
+	return updatetx.HelperLock(c.JournalDir, func() error { return recoverAndInstall(ctx, path, c, install) })
+}
+
+func recoverAndInstall(ctx context.Context, path string, c helperConfig, install bool) error {
 	self, err := selfexec.Resolve()
 	if err != nil {
 		return err
@@ -174,21 +208,25 @@ func runUpdateHelper(ctx context.Context, path string, install bool) error {
 	if c.Frozen {
 		return releasechannel.ErrFrozen
 	}
-	out, err := exec.CommandContext(ctx, c.Live, "--version").Output()
+	stageCtx, cancel := context.WithTimeout(ctx, stageTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(stageCtx, c.Live, "--version").Output()
 	fields := strings.Fields(string(out))
 	if err != nil || len(fields) < 2 {
 		return fmt.Errorf("cannot read the installed version: %q: %w", out, err)
 	}
 	current := fields[1]
-	server, err := cli.NewAPIClient(c.ServerURL, "", "").FetchServerVersion(ctx)
+	server, err := cli.NewAPIClient(c.ServerURL, "", "").FetchServerVersion(stageCtx)
 	if err != nil {
 		return fmt.Errorf("cannot read the server version: %w", err)
 	}
-	staged, p, err := releasechannel.Stage(ctx, c.channel(current, server))
+	staged, p, err := releasechannel.Stage(stageCtx, c.channel(current, server))
 	if err != nil {
 		return err
 	}
 	defer os.Remove(staged) // already renamed after a swap
+	ctx, cancelInstall := context.WithTimeout(ctx, installTimeout)
+	defer cancelInstall()
 	approve = func() error {
 		fresh, err := loadHelperConfig(path) // a freeze or pin set since staging counts
 		if err != nil {

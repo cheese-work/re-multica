@@ -42,7 +42,8 @@ var (
 	ErrDisabled     = errors.New("release channel: not enabled")
 	ErrFrozen       = errors.New("release channel: updates frozen")
 	ErrRejected     = errors.New("release channel: rejected")
-	maxProbeTimeout = 10 * time.Second // caps Config.ProbeTimeout; a variable only for tests
+	ErrNoUpdate     = errors.New("release channel: nothing to install") // comes with ErrRejected
+	maxProbeTimeout = 10 * time.Second                                  // caps Config.ProbeTimeout; a variable only for tests
 )
 
 // Config is private administrator configuration. StateDir must already exist, private, owned and link-free.
@@ -138,7 +139,9 @@ func removeOtherStaged(stateDir, keep string) {
 	entries, _ := os.ReadDir(stateDir)
 	for _, e := range entries {
 		name := e.Name()
-		if name != keep && e.Type().IsRegular() && strings.HasPrefix(name, "multica-") && strings.HasSuffix(name, ".staged") {
+		staged := strings.HasPrefix(name, "multica-") && strings.HasSuffix(name, ".staged")
+		partial := strings.HasPrefix(name, ".multica-") && strings.Contains(name, ".staged-") // a killed write
+		if name != keep && e.Type().IsRegular() && (staged || partial) {
 			os.Remove(filepath.Join(stateDir, name))
 		}
 	}
@@ -204,10 +207,16 @@ func approve(ctx context.Context, client *http.Client, cfg Config) (*Policy, err
 	}
 	seen := st.Generation
 	p, err := verifyPolicy(cfg, &st, raw)
+	var serr error
 	if st.Generation != seen {
-		return p, errors.Join(err, saveState(cfg.StateDir, st))
+		serr = saveState(cfg.StateDir, st)
+	} else {
+		serr = syncDir(cfg.StateDir) // an earlier save may not have synced
 	}
-	return p, errors.Join(err, syncDir(cfg.StateDir)) // an earlier save may not have synced
+	if serr != nil {
+		return p, serr // alone, so that ErrNoUpdate never covers it
+	}
+	return p, err
 }
 
 // stillApproved rechecks what may have been saved while Stage ran unlocked.
@@ -320,8 +329,7 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 		failIf(!time.Now().Before(p.ExpiresAt), "policy expired at %s", p.ExpiresAt.Format(time.RFC3339)),
 		failIf(p.OS != runtime.GOOS || p.Arch != runtime.GOARCH, "policy is for %s/%s", p.OS, p.Arch),
 		failIf(p.HelperProtocol != HelperProtocol, "unsupported helper protocol %d", p.HelperProtocol),
-		failIf(!cli.IsReleaseVersion(p.Version) || !cli.IsNewerVersion(p.Version, cfg.CurrentVersion), "version %q is not a release newer than %q", p.Version, cfg.CurrentVersion),
-		failIf(cfg.VersionPin != "" && strings.TrimPrefix(p.Version, "v") != strings.TrimPrefix(cfg.VersionPin, "v"), "version %s conflicts with pin %s", p.Version, cfg.VersionPin),
+		failIf(!cli.IsReleaseVersion(p.Version) || !cli.IsReleaseVersion(cfg.CurrentVersion), "version %q and installed %q must be releases", p.Version, cfg.CurrentVersion),
 		failIf(!serverOK, "server %q is outside %q..%q", cfg.ServerVersion, p.ServerMin, p.ServerMax),
 		failIf(!isDigest(p.ArchiveSHA256) || !isDigest(p.BinarySHA256), "policy digests must be lowercase SHA-256 hex"),
 		failIf(!urlOK, "artifact URL %q is outside the allowed origin", p.ArtifactURL),
@@ -329,6 +337,11 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 		failIf(p.Generation == st.Generation && digest != st.PayloadSHA256, "conflicting policy for generation %d", p.Generation),
 		failIf(slices.Contains(st.Quarantined, p.BinarySHA256), "binary %s is quarantined", p.BinarySHA256),
 	)
+	// A sound policy this installation has no use for is not a fault.
+	pinned := cfg.VersionPin != "" && strings.TrimPrefix(p.Version, "v") != strings.TrimPrefix(cfg.VersionPin, "v")
+	if err == nil && (pinned || !cli.IsNewerVersion(p.Version, cfg.CurrentVersion)) {
+		err = fmt.Errorf("%w: %w: version %s, installed %s, pin %q", ErrRejected, ErrNoUpdate, p.Version, cfg.CurrentVersion, cfg.VersionPin)
+	}
 	if p.Channel == cfg.Channel && p.Generation > st.Generation {
 		st.Generation, st.PayloadSHA256 = p.Generation, digest
 	}

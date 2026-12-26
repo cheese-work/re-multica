@@ -852,6 +852,10 @@ func TestStageRemovesOlderStagedFiles(t *testing.T) {
 	if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
 		t.Fatalf("Stage = %v", err)
 	}
+	partial := filepath.Join(f.cfg.StateDir, ".multica-1.3.0-4.staged-1")
+	if err := os.WriteFile(partial, nil, 0o600); err != nil { // left by a killed write
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(older); err != nil {
 		t.Fatalf("a failed Stage removed an earlier file: %v", err)
 	}
@@ -864,6 +868,9 @@ func TestStageRemovesOlderStagedFiles(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(f.cfg.StateDir, "*.staged")); !slices.Equal(left, []string{newer}) {
 		t.Fatalf("staged files = %v, want only %s", left, newer)
+	}
+	if _, err := os.Stat(partial); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial file kept: %v", err)
 	}
 }
 
@@ -934,5 +941,46 @@ func TestStageLeavesStateAloneForAnOlderOrForeignPolicy(t *testing.T) {
 				t.Fatalf("state = %+v, was %+v", got, seen)
 			}
 		})
+	}
+}
+
+func TestStageTellsNothingToInstallFromAFault(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*fixture)
+		idle   bool
+	}{
+		"installed":         {func(f *fixture) { f.cfg.CurrentVersion = "1.3.0" }, true},
+		"pinned":            {func(f *fixture) { f.cfg.VersionPin = "1.2.0" }, true},
+		"expired":           {func(f *fixture) { f.cfg.CurrentVersion = "1.3.0"; f.p.ExpiresAt = time.Now().Add(-time.Minute) }, false},
+		"unreleased binary": {func(f *fixture) { f.cfg.CurrentVersion = "dev" }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.change(f)
+			f.publish()
+			if _, _, err := f.stage(); !errors.Is(err, ErrRejected) || errors.Is(err, ErrNoUpdate) != tc.idle {
+				t.Fatalf("Stage = %v", err)
+			}
+		})
+	}
+}
+
+// A replay generation that could not be saved is a fault, whatever the policy says.
+func TestStageDoesNotHideAFailedStateSave(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.CurrentVersion = "1.3.0"
+	f.publish()
+	// The lock files exist, so only the state write needs the directory.
+	for _, name := range []string{"channel-state.lock", "channel-staging.lock"} {
+		if err := os.WriteFile(filepath.Join(f.cfg.StateDir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(f.cfg.StateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(f.cfg.StateDir, 0o700) })
+	if _, _, err := f.stage(); err == nil || errors.Is(err, ErrNoUpdate) || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Stage = %v", err)
 	}
 }

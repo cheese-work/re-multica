@@ -47,11 +47,19 @@ type journalDir string
 func (d journalDir) path(name string) string { return filepath.Join(string(d), name) }
 
 // locked makes one process the owner of the installation for the whole attempt.
-func (d journalDir) locked(fn func() error) error {
+func (d journalDir) locked(fn func() error) error { return d.lockedOn("lock", fn) }
+
+// HelperLock runs fn as the only update helper of the journal directory, from
+// staging to the end of the install. It never waits: a second caller gets ErrBusy.
+func HelperLock(dir string, fn func() error) error {
+	return journalDir(dir).lockedOn("helper.lock", fn)
+}
+
+func (d journalDir) lockedOn(name string, fn func() error) error {
 	if info, err := os.Lstat(string(d)); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("update: journal directory must be a private directory: %w", err)
 	}
-	f, err := os.OpenFile(d.path("lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(d.path(name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}

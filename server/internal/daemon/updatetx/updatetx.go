@@ -64,16 +64,22 @@ func (cfg Config) owned(fn func() error) error {
 var (
 	ErrPending    = errors.New("update: an earlier attempt still needs recovery")
 	ErrRolledBack = errors.New("update: previous installation restored")
+	ErrNotIdle    = errors.New("update: the daemon is not idle")
 )
 
 // Run stops the drained service, swaps in the candidate and starts it once.
-// Any failure, including cancellation, restores the previous installation.
+// Any failure, including cancellation, restores the previous installation. A
+// cancelled attempt says nothing about the release, so it is not quarantined.
 func Run(ctx context.Context, cfg Config, a Attempt) error {
 	return cfg.owned(func() error {
 		if _, err := os.Lstat(cfg.dir().path(journalFile)); !errors.Is(err, fs.ErrNotExist) {
 			return errors.Join(ErrPending, err)
 		}
-		if err := errors.Join(mark(cfg.Dir, cfg.Live), cfg.Supervisor.Preflight(ctx)); err != nil {
+		err := mark(cfg.Dir, cfg.Live) // alone, so that ErrNotIdle never covers a fault
+		if err == nil {
+			err = cfg.Supervisor.Preflight(ctx)
+		}
+		if err != nil {
 			return fmt.Errorf("update: installation not ready: %w", err)
 		}
 		prior, err := hashFile(cfg.Live)
@@ -96,7 +102,10 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		}
 		// A task may have started before the journal held claiming.
 		if err := cfg.Supervisor.Preflight(ctx); err != nil {
-			return errors.Join(fmt.Errorf("update: installation not ready: %w", err), cfg.dir().clear())
+			if cerr := cfg.dir().clear(); cerr != nil { // then this is not merely a busy daemon
+				return fmt.Errorf("update: journal not cleared after %v: %w", err, cerr)
+			}
+			return fmt.Errorf("update: installation not ready: %w", err)
 		}
 		if err := cfg.stop(ctx); err != nil {
 			return cfg.restore(ctx, j, "stop failed")
@@ -110,6 +119,9 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		}
 		crashPoint("swapped")
 		if err := cfg.launch(ctx, j, phaseTrial, a.SHA256); err != nil {
+			if ctx.Err() != nil {
+				return cfg.restore(ctx, j, "install interrupted")
+			}
 			j.Quarantine = true
 			return cfg.restore(ctx, j, "new daemon failed its health check")
 		}
@@ -121,10 +133,13 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 }
 
 // Recover finishes an interrupted attempt and resends unacknowledged alerts.
-// The helper calls it on every start, before anything else.
+// The helper calls it on every start, before anything else. Cancellation does not
+// stop it, because each of its steps has its own timeout; it only keeps a failure
+// from being final.
 func Recover(ctx context.Context, cfg Config) error {
+	live := context.WithoutCancel(ctx) // for every step; ctx still tells of a stop
 	return cfg.owned(func() error {
-		defer cfg.flush(ctx)
+		defer cfg.flush(live)
 		j, err := cfg.dir().load()
 		if j == nil {
 			return err
@@ -134,7 +149,7 @@ func Recover(ctx context.Context, cfg Config) error {
 			return cfg.dir().clear()
 		case phaseBlocked:
 			if !j.Alerted { // the helper died before the incident was recorded
-				return cfg.block(ctx, j)
+				return cfg.block(live, j)
 			}
 			return ErrBlocked
 		case phaseBaseline:
@@ -142,13 +157,13 @@ func Recover(ctx context.Context, cfg Config) error {
 			if os.Remove(cfg.dir().path(grantFile)) == nil {
 				break // unused, so restoring again is safe
 			}
-			if err := cfg.verify(ctx, j, j.PriorSHA); err != nil {
-				return cfg.block(ctx, j)
+			if err := cfg.verify(live, j, j.PriorSHA); err != nil {
+				return cfg.unproven(ctx, j, err)
 			}
-			return cfg.restored(ctx, j)
+			return cfg.restored(live, j)
 		case phaseSwap, phaseUntouched:
 			if got, err := hashFile(cfg.Live); err == nil && got == j.PriorSHA {
-				return cfg.resume(ctx, j)
+				return cfg.resume(live, j)
 			}
 		case phaseTrial:
 			j.Quarantine = true
@@ -174,8 +189,8 @@ func (cfg Config) resume(ctx context.Context, j *journal) error {
 	return cfg.restored(ctx, j)
 }
 
-func (cfg Config) restore(ctx context.Context, j *journal, reason string) error {
-	ctx = context.WithoutCancel(ctx) // a cancelled install still has to recover
+func (cfg Config) restore(parent context.Context, j *journal, reason string) error {
+	ctx := context.WithoutCancel(parent) // a cancelled install still has to recover
 	j.Reason = reason
 	if err := cfg.dir().save(j, phaseRestore); err != nil {
 		return errors.Join(ErrBlocked, err)
@@ -213,9 +228,19 @@ func (cfg Config) restore(ctx context.Context, j *journal, reason string) error 
 		return errors.Join(ErrBlocked, err)
 	}
 	if err := cfg.launch(ctx, j, phaseBaseline, j.PriorSHA); err != nil {
-		return errors.Join(cfg.block(ctx, j), err)
+		return cfg.unproven(parent, j, err)
 	}
 	return cfg.restored(ctx, j)
+}
+
+// unproven handles a prior daemon that did not acknowledge. A helper told to stop
+// cannot tell a broken install from a host going down, so it grants the start of
+// the prior binary again and leaves the baseline phase for the next Recover.
+func (cfg Config) unproven(ctx context.Context, j *journal, cause error) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return errors.Join(ErrPending, cause, writeDurable(cfg.dir().path(grantFile), []byte(j.PriorSHA), 0o600))
+	}
+	return errors.Join(cfg.block(context.WithoutCancel(ctx), j), cause)
 }
 
 func (cfg Config) launch(ctx context.Context, j *journal, phase, sha string) error {
@@ -308,7 +333,11 @@ func (cfg Config) flush(ctx context.Context) {
 func (cfg Config) send(ctx context.Context, in Incident) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return cfg.Alert(ctx, in) == nil
+	err := cfg.Alert(ctx, in)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "multica update incident not acknowledged: %v\n", err)
+	}
+	return err == nil
 }
 
 // restoreConfig puts the old config back but keeps a token refreshed since then.

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -26,7 +27,9 @@ type Systemd struct {
 
 var (
 	systemctl = func(ctx context.Context, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
+		cmd := exec.CommandContext(ctx, "systemctl", append([]string{"--user"}, args...)...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a stop of the helper must not kill it
+		return cmd.CombinedOutput()
 	}
 	cgroupRoot = "/sys/fs/cgroup"
 	pollEvery  = 200 * time.Millisecond
@@ -123,7 +126,7 @@ wait:
 	case h.Status != "running" || h.Ready != s.Journal:
 		return errors.New("update: the daemon cannot acknowledge a release: it needs this journal, a runtime, and a recent server answer for each")
 	case h.Tasks != 0 || h.Claims != 0:
-		return errors.New("update: the daemon is not idle")
+		return ErrNotIdle
 	}
 	return nil
 }
