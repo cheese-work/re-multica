@@ -153,6 +153,8 @@
     ".multica/environments.toml",
     "scripts/perf-compare.mjs",
     "scripts/perf-compare.test.sh",
+    "scripts/runtime-fallback-harness.sh",
+    "scripts/runtime-fallback-harness.test.sh",
     "scripts/composio-spec.mjs",
     "scripts/fake-composio.mjs",
     "scripts/fake-composio.test.mjs",

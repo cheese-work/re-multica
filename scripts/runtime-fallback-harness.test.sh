@@ -6,12 +6,14 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin"
 cat > "$scratch/bin/go" <<'GO'
 #!/usr/bin/env bash
+[[ ${RUNTIME_FALLBACK_ISOLATED_DB:-} == 1 ]] || { echo 'missing isolated DB opt-in' >&2; exit 98; }
 cat "$HARNESS_TRANSCRIPT"
 exit "${HARNESS_EXIT:-0}"
 GO
 chmod +x "$scratch/bin/go"
 export PATH="$scratch/bin:$PATH" HARNESS_TRANSCRIPT="$scratch/output"
 export DATABASE_URL=postgres://example.invalid/test
+unset RUNTIME_FALLBACK_ISOLATED_DB
 runner="$root/scripts/runtime-fallback-harness.sh"
 printf '%s\n' '--- SKIP: TestRuntimeFallbackHarness (0.00s)' 'PASS' > "$scratch/output"
 if bash "$runner" > "$scratch/log" 2>&1; then
@@ -26,6 +28,12 @@ if bash "$runner" > "$scratch/log" 2>&1; then
 fi
 sed -i '1,2d' "$scratch/output"
 echo '--- PASS: TestRuntimeFallbackHarness (1.00s)' >> "$scratch/output"
+if bash "$runner" > "$scratch/log" 2>&1; then
+  echo 'FAIL: missing started-recovery results were accepted' >&2; exit 1
+fi
+for i in {1..3}; do
+  echo "started-recovery scenario-$i completed_elsewhere=2 failed_no_retry=0 stuck=0 run_twice=0" >> "$scratch/output"
+done
 bash "$runner" > "$scratch/log" 2>&1
 if RUNTIME_FALLBACK_TRIALS=oops bash "$runner" > "$scratch/log" 2>&1; then
   echo 'FAIL: invalid trial count was accepted' >&2; exit 1
