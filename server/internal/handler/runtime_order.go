@@ -65,7 +65,8 @@ func (h *Handler) runtimeOrder(ctx context.Context, a db.Agent) (RuntimeOrderRes
 		return out, err
 	}
 	out.Enabled = runtimeFallbackEnabled(ws)
-	health, err := h.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{AgentID: a.ID})
+	health, err := h.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+		AgentID: a.ID, WorkspaceID: a.WorkspaceID, Now: pgtype.Timestamptz{Time: time.Now(), Valid: true}})
 	if err != nil {
 		return out, err
 	}
@@ -134,7 +135,8 @@ func (h *Handler) listedRuntimeOrders(ctx context.Context, ws db.Workspace, agen
 		current[a.ID] = a
 		ids = append(ids, a.ID)
 	}
-	rows, err := h.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{WorkspaceID: ws.ID})
+	rows, err := h.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+		WorkspaceID: ws.ID, Now: pgtype.Timestamptz{Time: time.Now(), Valid: true}})
 	if err != nil {
 		return nil, err
 	}

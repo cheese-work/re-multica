@@ -254,4 +254,12 @@ func TestAgentListRuntimeOrder(t *testing.T) {
 			t.Fatalf("%s sees an order: %+v", name, hidden[ordered])
 		}
 	}
+
+	// The list must judge the provider with the same clock as the sweep.
+	fx.Cleanup(t, `DELETE FROM agent_task_queue WHERE agent_id = $1`, bare)
+	fx.Exec(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, completed_at, failure_reason)
+		VALUES ($1, $2, 'failed', now(), 'agent_error.provider_quota_limit')`, bare, first)
+	if entry := list(ownerID, "")[ordered].Entries[0]; entry.Blocked != service.RuntimeMoveExhausted {
+		t.Fatalf("listed entry after a quota failure = %+v", entry)
+	}
 }
