@@ -47,8 +47,6 @@ const output = [
   "Empty dedicated coverage is an explicit gap, not a passing test.", "",
   "| Route / source | Reach from the app | Stable selector | Configuration / seed | Covering E2E spec |",
   "| --- | --- | --- | --- | --- |", ...rows, "",
-  "## Available specs (generated)", "",
-  ...specs.map((spec) => `- [${spec}](../../../e2e/${spec})`), "",
 ].join("\n");
 const target = join(dir, "feature-map.md");
 if (process.argv.includes("--write")) writeFileSync(target, output);
