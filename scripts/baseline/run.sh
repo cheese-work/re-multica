@@ -30,7 +30,8 @@ ssh -M -S "$sock" -fN -L $web:localhost:$web -L $api:localhost:$api -L $db:local
 if [ -z "${BASELINE_REUSE:-}" ]; then
 remote "test ! -e $dir" || { echo "$dir exists on $host: another run owns it" >&2; ssh -S "$sock" -O exit "$host"; exit 1; }
 trap stop EXIT
-remote "mkdir -p $dir"
+# auto.mjs removes a leftover stack only when this says `job`.
+remote "mkdir -p $dir && echo ${BASELINE_OWNER:-manual} > $dir/.baseline-owner"
 git archive --format=tar "$commit" | remote "tar -xf - -C $dir"
 # The fork section of /changelog, written as CD writes it. The GitHub token stays in the
 # environment of this one command (the existing gh login), never on a command line.

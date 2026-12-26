@@ -17,9 +17,11 @@ it). Set `BASELINE_CHROMIUM` if Playwright's own Chromium is not installed.
 
 `auto.mjs` runs the steps above when `/health` reports a commit with UI changes that
 `doop-baseline` does not have. It runs one at a time, does nothing for a recorded commit, waits when
-the Docker host is unreachable, and on a failure publishes no branch move and comments once on
+the Docker host is unreachable, and on a failure publishes no branch move and comments once (retried
+until delivered) on
 [RC-461](https://congvc-e5.taila6fa8a.ts.net:38443/rc/issues/RC-461). State, logs and pictures are in
-`~/.local/state/multica-baseline`. It never force-pushes, so a rollback needs a person.
+`~/.local/state/multica-baseline`. A stack it left on the Docker host is marked as its own there and
+removed on the next run; a stack started by hand is left alone. It never force-pushes, so a rollback needs a person.
 
     BASELINE_HOST=user@docker-host BASELINE_LIVE=https://deployment node scripts/baseline/auto.mjs
 

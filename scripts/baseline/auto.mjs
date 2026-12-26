@@ -46,9 +46,16 @@ if (check(sha, "origin/doop-baseline", repo).ok) {
   say(`nothing to do: the Baseline shows ${sha.slice(0, 9)}`);
   process.exit(0);
 }
+// `failed` holds the report and stops another capture; `reported` exists once it was delivered.
 const failed = join(state, `failed-${sha}`);
+const reported = join(state, `reported-${sha}`);
+const report = () => {
+  if (run("multica", ["--profile", "re-cheese", "issue", "comment", "add", issue, "--content-file", failed, "--allow-external-file"])) writeFileSync(reported, "");
+  else say("the report was not delivered; the next run sends it again");
+};
 if (existsSync(failed)) {
-  say(`${sha.slice(0, 9)} already failed and was reported; delete ${failed} to try again`);
+  if (!existsSync(reported)) report();
+  say(`${sha.slice(0, 9)} already failed; delete ${failed} to try again`);
   process.exit(1);
 }
 // Not a finding: the Mac just woke, is off the network, or the SSH key wants approval. Next time.
@@ -56,14 +63,14 @@ if (!ssh("true")) {
   say("the Docker host is not reachable");
   process.exit(0);
 }
-// A run cut off by sleep can leave its stack; the marker says it is ours to remove.
-const running = join(state, "running");
-if (existsSync(running)) ssh("cd /tmp/baseline-stack && docker compose -p baseline --env-file stack.env -f docker-compose.selfhost.yml -f stack.yml down -v --rmi local; rm -rf /tmp/baseline-stack");
+// A run cut off by sleep or a dropped connection can leave its stack. The stack itself says on the
+// host that it is the job's, so nothing on this side can lose track of it.
+ssh('if [ "$(cat /tmp/baseline-stack/.baseline-owner 2>/dev/null)" = job ]; then cd /tmp/baseline-stack && docker compose -p baseline --env-file stack.env -f docker-compose.selfhost.yml -f stack.yml down -v --rmi local; rm -rf /tmp/baseline-stack; fi');
+process.env.BASELINE_OWNER = "job"; // run.sh writes it into the stack
 if (!ssh("test ! -e /tmp/baseline-stack")) {
   say("a capture started by hand is using the Docker host");
   process.exit(0);
 }
-writeFileSync(running, sha);
 
 const out = join(state, "captures", sha.slice(0, 9));
 rmSync(out, { recursive: true, force: true });
@@ -72,7 +79,6 @@ const step =
   !run(process.execPath, [join(here, "publish.mjs"), out, sha]) ? "publish" :
   !run("git", ["push", "origin", `${sha}:refs/heads/doop-baseline`]) ? "push of doop-baseline (never forced)" :
   "";
-rmSync(running);
 
 if (!step) {
   say(`done: doop-baseline is at ${sha.slice(0, 9)}`);
@@ -91,14 +97,13 @@ for (const [screen] of Object.entries(JSON.parse(readFileSync(join(here, "titles
     if (percent === null || percent < 99.99) scores.push(`- ${screen} ${width}: ${percent === null ? "not captured" : `${percent}%`}`);
   }
 }
-const note = join(state, "report.md");
-writeFileSync(note, [
+rmSync(reported, { force: true });
+writeFileSync(failed, [
   `Baseline job on the MacBook (scripts/baseline/auto.mjs): the ${step} step failed for deployed \`${sha}\` (${version}).`,
   "`doop-baseline` was not moved, so the `baseline` job stays red. This is reported once for this commit.",
   ...scores,
   `Logs and pictures: \`${out}\` on the MacBook. To retry, delete \`${failed}\`.`,
 ].join("\n"));
-writeFileSync(failed, step);
 say(`${step} failed`);
-run("multica", ["--profile", "re-cheese", "issue", "comment", "add", issue, "--content-file", note, "--allow-external-file"]);
+report();
 process.exit(1);
