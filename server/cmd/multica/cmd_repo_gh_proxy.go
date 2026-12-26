@@ -32,8 +32,9 @@ var repoGHProxyCmd = &cobra.Command{
 }
 
 type ghProxyAuthRequest struct {
-	RepoURL       string `json:"repo_url,omitempty"`
-	OperationKind string `json:"operation_kind,omitempty"`
+	ReviewThreadIDs []string `json:"review_thread_ids,omitempty"`
+	RepoURL         string   `json:"repo_url,omitempty"`
+	OperationKind   string   `json:"operation_kind,omitempty"`
 }
 
 type ghProxyAuthResponse struct {
@@ -44,6 +45,7 @@ type ghProxyAuthResponse struct {
 
 type ghInvocationInfo struct {
 	RepoURL          string
+	ReviewThreadIDs  []string
 	QueryRepoURL     string // the one repository a `gh api graphql` query names
 	OperationKind    string // "repo" | "host_only"
 	PRMutating       bool
@@ -292,6 +294,7 @@ func classifyGHInvocation(args []string, envGHRepo, cwd string) ghInvocationInfo
 	var info ghInvocationInfo
 	info.OperationKind = "repo"
 	info.QueryRepoURL = graphQLQueryRepoURL(args)
+	info.ReviewThreadIDs = graphQLReviewThreadIDs(args)
 
 	var positionals []string
 	var explicitRepo string

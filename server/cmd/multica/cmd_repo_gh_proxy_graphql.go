@@ -106,6 +106,15 @@ func requestGHProxyAuth(daemonPort, taskToken string, info ghInvocationInfo) (gh
 			OperationKind: info.OperationKind,
 		})
 	}
+	if len(info.ReviewThreadIDs) > 0 {
+		resp, err := requestDaemonGHAuth(daemonPort, taskToken, ghProxyAuthRequest{ReviewThreadIDs: info.ReviewThreadIDs})
+		if err != nil {
+			return resp, err
+		}
+		if resp.Mode == "bot" {
+			return resp, nil
+		}
+	}
 	if info.QueryRepoURL != "" && info.QueryRepoURL != info.RepoURL {
 		if resp, err := request(info.QueryRepoURL); err == nil && resp.Mode == "bot" {
 			return resp, nil
