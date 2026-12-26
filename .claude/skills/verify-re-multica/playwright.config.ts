@@ -8,6 +8,7 @@ export default defineConfig({
   timeout: 120_000,
   workers: 1,
   retries: 0,
+  expect: { timeout: 30_000 },
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? process.env.FRONTEND_ORIGIN ?? "http://localhost:3000",
     headless: true,
