@@ -1361,6 +1361,8 @@ type InboxItem struct {
 	SnoozedUntil  pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt     pgtype.Timestamptz `json:"snoozed_at"`
 	ReturnedAt    pgtype.Timestamptz `json:"returned_at"`
+	SettledAt     pgtype.Timestamptz `json:"settled_at"`
+	ResultAt      pgtype.Timestamptz `json:"result_at"`
 }
 
 type InstanceTelemetryState struct {
@@ -1407,6 +1409,7 @@ type Issue struct {
 	DuplicateOfIssueID  pgtype.UUID        `json:"duplicate_of_issue_id"`
 	RequesterUserID     pgtype.UUID        `json:"requester_user_id"`
 	DescriptionRevision int64              `json:"description_revision"`
+	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
 }
 
 type IssueBlocker struct {
@@ -1419,17 +1422,18 @@ type IssueBlocker struct {
 }
 
 type IssueChildEvent struct {
-	ID           pgtype.UUID        `json:"id"`
-	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
-	ParentID     pgtype.UUID        `json:"parent_id"`
-	ChildID      pgtype.UUID        `json:"child_id"`
-	Kind         string             `json:"kind"`
-	SourceTaskID pgtype.UUID        `json:"source_task_id"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	ClaimedAt    pgtype.Timestamptz `json:"claimed_at"`
-	ProcessedAt  pgtype.Timestamptz `json:"processed_at"`
-	ActorType    pgtype.Text        `json:"actor_type"`
-	ActorID      pgtype.UUID        `json:"actor_id"`
+	ID             pgtype.UUID        `json:"id"`
+	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
+	ParentID       pgtype.UUID        `json:"parent_id"`
+	ChildID        pgtype.UUID        `json:"child_id"`
+	Kind           string             `json:"kind"`
+	SourceTaskID   pgtype.UUID        `json:"source_task_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ClaimedAt      pgtype.Timestamptz `json:"claimed_at"`
+	ProcessedAt    pgtype.Timestamptz `json:"processed_at"`
+	ActorType      pgtype.Text        `json:"actor_type"`
+	ActorID        pgtype.UUID        `json:"actor_id"`
+	PreviousStatus pgtype.Text        `json:"previous_status"`
 }
 
 type IssueDependency struct {
@@ -2710,6 +2714,7 @@ type User struct {
 	GithubLogin           pgtype.Text        `json:"github_login"`
 	GitName               pgtype.Text        `json:"git_name"`
 	GitEmail              pgtype.Text        `json:"git_email"`
+	LayoutTourSeenAt      pgtype.Timestamptz `json:"layout_tour_seen_at"`
 }
 
 type UserComposioConnection struct {

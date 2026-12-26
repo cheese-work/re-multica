@@ -34,7 +34,7 @@ func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, qu
 		sqlQuery, args := buildFuzzySearchQuery(source, query, workspaceID, limit, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
 		near, err := dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
-				return readIssueSearchResults(ctx, starter, sqlQuery, args)
+				return readIssueSearchResults(ctx, starter, fuzzySearchTimeout, sqlQuery, args)
 			})
 		if err != nil {
 			slog.Warn("typo-tolerant issue search failed", "error", err, "source", source.name, "workspace_id", uuidToString(workspaceID))
