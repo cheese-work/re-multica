@@ -58,8 +58,9 @@ function useLiveRun(agent: Agent, assigned: { skills: string[]; servers: string[
   const { data: issue } = useQuery({ ...issueDetailOptions(wsId, run?.issue_id ?? ""), enabled: !!run });
   const chain = useMemo(() => (run ? runChain(issueRuns ?? [], run.id) : []), [issueRuns, run]);
   const log = useRunLog(chain, assigned);
-  // Without its log the map keeps the counts of the finished runs.
-  return run && log.live && log.loaded ? { ...log, run, issue } : null;
+  // Without its whole log the map keeps the counts of the finished runs.
+  const partial = chain.some((part) => part.transcript_purged_at);
+  return run && log.live && log.loaded && !partial ? { ...log, run, issue } : null;
 }
 
 /** The map is for people who can change what it shows. */

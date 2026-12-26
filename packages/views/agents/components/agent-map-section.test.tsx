@@ -124,6 +124,16 @@ describe("AgentMapSection", () => {
       expect(rows("Skills")).toEqual(["skill a", "skill b", `skill off${text.paused}`]);
     });
 
+    it("shows no partial count when an earlier log was cleared", async () => {
+      listRuns.mockResolvedValue([working, { ...drained, transcript_purged_at: ago(1) }]);
+      renderMap();
+      // Wait past the load: an intact chain shows the live caption within this time.
+      await expect(screen.findByText(text.live_caption)).rejects.toThrow();
+      expect(listMessages).toHaveBeenCalledWith(SECOND);
+      expect(screen.getByText("18 of 20")).toBeInTheDocument();
+      expect(screen.queryByText(text.not_yet)).toBeNull();
+    });
+
     it.each([
       ["the log cannot be read", () => listMessages.mockRejectedValue(new Error("no"))],
       ["the run is a chat", () => getSnapshot.mockResolvedValue([run(SECOND, { issue_id: "", chat_session_id: "chat-1" })])],
