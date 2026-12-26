@@ -21,6 +21,7 @@ import (
 type Systemd struct {
 	Unit, Health  string // unit name and the daemon's /health URL
 	Journal, Live string
+	Guard         string // if set, the only executable ExecStartPre may guard with
 }
 
 var (
@@ -94,6 +95,9 @@ func (s Systemd) Preflight(ctx context.Context) error {
 	for _, pre := range strings.Split(props["ExecStartPre"], "\n") {
 		path, _, _ := strings.Cut(strings.TrimPrefix(pre, "{ path="), " ;")
 		info, err := os.Stat(path) // a pinned copy: a candidate cannot vouch for itself
+		if want, werr := os.Stat(s.Guard); s.Guard != "" && (werr != nil || !os.SameFile(info, want)) {
+			continue
+		}
 		guarded = guarded || err == nil && !os.SameFile(info, live) && strings.Contains(pre, "ignore_errors=no") &&
 			strings.Contains(pre, " daemon update-guard --journal "+s.Journal+" --live "+s.Live+" ;")
 	}
