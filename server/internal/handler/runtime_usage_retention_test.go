@@ -21,6 +21,10 @@ func TestDeleteRuntimePreservesQueuedUsage(t *testing.T) {
 	testRuntimeUsageRetention(t, "queued")
 }
 
+func TestDeleteRuntimeThenProjectMoveNoDoubleCount(t *testing.T) {
+	testRuntimeUsageRetention(t, "project-move")
+}
+
 func testRuntimeUsageRetention(t *testing.T, state string) {
 	t.Helper()
 	target := createClaimReclaimRuntime(t, t.Context(), "usage-retention")
@@ -67,6 +71,17 @@ func testRuntimeUsageRetention(t *testing.T, state string) {
 	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM task_usage WHERE task_id=$1`, task); n != 1 {
 		t.Fatal("raw usage was deleted")
+	}
+	if state == "project-move" {
+		nextProject := dbfx.Project(t, "retention-project")
+		dbfx.Exec(t, `UPDATE issue SET project_id=$2 WHERE id=$1`, issue, nextProject)
+		for i := 0; i < 2; i++ {
+			rollup()
+			assertTotals()
+			if n := dbfx.Count(t, `SELECT count(*) FROM task_usage_hourly WHERE runtime_id=$1 AND project_id IS DISTINCT FROM $2::uuid`, target, nextProject); n != 0 {
+				t.Fatal("usage remained attributed to the old project")
+			}
+		}
 	}
 	for i := 0; i < 2; i++ {
 		if state == "queued" {

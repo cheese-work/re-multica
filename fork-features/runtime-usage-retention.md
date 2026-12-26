@@ -10,3 +10,5 @@
 - **Upstream checked:** cb0260f685941dfa5aade2f653b6179b91c0cef9 2026-12-27; nearest: none (searched: runtime deleting usage; rollup delete, open PRs and issues); lacks: detach preservation in hourly invalidation trigger (legacy daily pipeline was dropped in migration 103).
 
 - **Pending usage:** Retain detached task attribution so new usage and queued corrections remain discoverable (RC-741 follow-up).
+
+- **Correction:** Retained attribution also follows issue project changes; both migration directions preserve migration 957 queue fairness.
