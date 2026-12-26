@@ -857,6 +857,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "Somente esta etapa aguarda: {{step}}",
       "multiple_hint": "Escolha uma ou mais.",
       "other": "Outra",
       "other_placeholder": "Escreva sua resposta",

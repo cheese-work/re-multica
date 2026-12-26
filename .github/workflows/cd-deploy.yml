@@ -5,9 +5,12 @@ name: CD deploy to E5
 # that had green CI by then, once: it stops when E5 runs that commit or no image would change, else
 # builds it once and deploys it. Slots are off until CD_SCHEDULE is `on`, and need
 # the variables of cd-qualification.yml. All runs are off until repository variables are set:
-# CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (whose merges deploy on schedule),
+# CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (owners), CD_DEPLOY_MERGERS (additional slot mergers only),
 # CD_DEPLOY_ACTORS (who else may start or rerun runs), CD_DEPLOY_RUNNER_LABEL
 # and CD_DEPLOY_HOST_CONFIG (path of the host's private config).
+# Slots stop before building on destructive or unknown migrations; an allowed actor may rerun.
+# Known additive migrations keep digest rollback; manual dispatch retains its existing policy.
+# Stop slots: gh variable set CD_SCHEDULE -R cheese-work/re-multica -b off
 # The e5-production environment should allow only refs/heads/main.
 on:
   # GitHub starts timers hours late here, but a finished CI run starts this at once. Whichever comes
@@ -46,6 +49,7 @@ concurrency:
 
 env:
   TRUSTED_REPOSITORY: ${{ vars.CD_DEPLOY_REPOSITORY }}
+  DEPLOY_MERGERS: ${{ vars.CD_DEPLOY_MERGERS }}
   DEPLOY_OWNERS: ${{ vars.CD_DEPLOY_OWNERS }}
   DEPLOY_ACTORS: ${{ vars.CD_DEPLOY_ACTORS }}
   DISPATCH_SHA: ${{ inputs.sha }}
