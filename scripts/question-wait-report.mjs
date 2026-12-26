@@ -5,11 +5,14 @@ const ms = x => Date.parse(x);
 const day=86400000;
 export const isNight = x => (new Date(ms(x)+7*3600000)).getUTCHours()<6;
 const cards = issue => issue.timeline.filter(c=>c.question);
-export function night(issues,now=Date.now()) {
+function nightStart(now) {
  const hour=3600000;
  let start=Math.floor((now+7*hour)/day)*day-7*hour;
  if(now<start+6*hour)start-=day;
- const end=start+6*hour;
+ return start;
+}
+export function night(issues,now=Date.now()) {
+ const start=nightStart(now),end=start+6*3600000;
  return issues.flatMap(i=>i.priority==='urgent'?[]:cards(i).filter(c=>!c.question_answered_at && !c.question_dismissed && ms(c.created_at)>=start && ms(c.created_at)<end).map(c=>`${i.identifier} #comment-${c.id} · ${c.created_at} · ${c.question.questions.map(q=>q.title.replace(/[\r\n]/g,' ')).join('; ')}`));
 }
 const median = a => { a.sort((x,y)=>x-y); return a.length ? (a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2 : null; };
@@ -41,19 +44,22 @@ export function report(issues,pivot,now=Date.now()) {
  const reduction=after.complete && before.idle_hours_per_card>0 && after.idle_hours_per_card!==null ? 1-after.idle_hours_per_card/before.idle_hours_per_card : null;
  return {before,after,reduction,pass:after.complete && before.complete && reduction!==null ? reduction>=0.3 : null};
 }
-export function collect(project,includeRuns=true) {
+export function collect(project,includeRuns=true,now=Date.now(),reader=read) {
  const issues=[];
  for(let offset=0;;){
-  const page=read('issue','list','--include-closed','--limit','100','--offset',String(offset),'--fields','id,identifier,status,priority,created_at',...(project?['--project',project]:[]));
+  const page=reader('issue','list','--include-closed','--limit','100','--offset',String(offset),'--fields','id,identifier,status,priority,created_at,last_activity_at',...(project?['--project',project]:[]));
   issues.push(...page.issues);offset+=page.issues.length;
   if(!page.has_more)break;
   if(!page.issues.length)throw Error('Empty paginated response');
  }
- return issues.map(i=>({...i,timeline:read('issue','timeline',i.id),runs:includeRuns?read('issue','runs',i.id):[]}));
+ // Missing or malformed activity dates cannot safely rule out a night card.
+ const active=includeRuns?issues:issues.filter(i=>!Number.isFinite(ms(i.last_activity_at)) || ms(i.last_activity_at)>=nightStart(now));
+ return active.map(i=>({...i,timeline:reader('issue','timeline',i.id),runs:includeRuns?reader('issue','runs',i.id):[]}));
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  const [mode,arg,project]=process.argv.slice(2);
  if(!['night','report'].includes(mode))throw Error('Usage: question-wait-report.mjs night [project] | report <rollout-ISO> [project]');
- const issues=collect(mode==='night'?arg:project,mode==='report');
- console.log(mode==='night'?night(issues).join('\n'):JSON.stringify(report(issues,arg),null,2));
+ const now=Date.now();
+ const issues=collect(mode==='night'?arg:project,mode==='report',now);
+ console.log(mode==='night'?night(issues,now).join('\n'):JSON.stringify(report(issues,arg,now),null,2));
 }
