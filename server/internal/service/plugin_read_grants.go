@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
@@ -12,6 +13,15 @@ import (
 // The artifact fixes capabilities; a human admin may additionally name private
 // resources at install time. Named read grants never authorize another capability.
 func (s *PluginService) installationReadScopes(ctx context.Context, workspaceID, userID pgtype.UUID, manifestScopes, grantedScopes []string) ([]byte, error) {
+	var err error
+	manifestScopes, err = canonicalReadScopes(manifestScopes)
+	if err != nil {
+		return nil, err
+	}
+	grantedScopes, err = canonicalReadScopes(grantedScopes)
+	if err != nil {
+		return nil, err
+	}
 	declared := make([]string, 0, len(grantedScopes))
 	seen := map[string]bool{}
 	named := false
@@ -50,4 +60,38 @@ func (s *PluginService) installationReadScopes(ctx context.Context, workspaceID,
 		}
 	}
 	return json.Marshal(grantedScopes)
+}
+
+func canonicalReadScopes(scopes []string) ([]string, error) {
+	result := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		if err := plugincontract.ValidateScope(scope); err != nil {
+			return nil, pluginErrf(PluginErrorInvalid, "invalid granted scope")
+		}
+		for _, prefix := range []string{"projects:read:", "docs:read:"} {
+			if raw, ok := strings.CutPrefix(scope, prefix); ok {
+				id, err := uuid.Parse(raw)
+				if err != nil {
+					return nil, pluginErrf(PluginErrorInvalid, "invalid grant UUID")
+				}
+				scope = prefix + id.String()
+				break
+			}
+		}
+		result = append(result, scope)
+	}
+	return result, nil
+}
+
+// Only current stored grants survive; a previously revoked ID is never inferred
+// from the preview or manifest. Dropped base capabilities drop their grants.
+func retainedReadGrants(manifestScopes, stored []string) []string {
+	kept := []string{}
+	for _, scope := range stored {
+		if (strings.HasPrefix(scope, "projects:read:") && hasScope(manifestScopes, plugincontract.ScopeIssuesRead)) ||
+			(strings.HasPrefix(scope, "docs:read:") && hasScope(manifestScopes, plugincontract.ScopeDocsRead)) {
+			kept = append(kept, scope)
+		}
+	}
+	return kept
 }

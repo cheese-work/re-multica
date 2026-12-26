@@ -233,8 +233,9 @@ func (h *Handler) PreviewPlugin(w http.ResponseWriter, r *http.Request) {
 }
 
 type installPluginRequest struct {
-	VersionID     string   `json:"version_id"`
-	GrantedScopes []string `json:"granted_scopes"`
+	VersionID          string   `json:"version_id"`
+	GrantedScopes      []string `json:"granted_scopes"`
+	PreserveReadGrants bool     `json:"preserve_read_grants"`
 }
 
 // InstallPlugin — POST /api/workspaces/{id}/plugins
@@ -260,7 +261,7 @@ func (h *Handler) InstallPlugin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	installation, err := h.PluginService.InstallPlugin(r.Context(), workspaceID, member.UserID, req.VersionID, req.GrantedScopes)
+	installation, err := h.PluginService.InstallPlugin(r.Context(), workspaceID, member.UserID, req.VersionID, req.GrantedScopes, req.PreserveReadGrants)
 	if err != nil {
 		writePluginError(w, err, "failed to install the Plugin")
 		return

@@ -280,3 +280,74 @@ func TestPluginCollectionTranscriptHidesPrivateProjects(t *testing.T) {
 	dbfx.Exec(t, "UPDATE issue SET project_id=$1 WHERE id=$2", project, issueID)
 	collectionGet(t, token, "/v1/tasks/"+taskID+"/messages", testHandler.ListPluginTaskMessages, map[string]string{"task_id": taskID}, 404)
 }
+
+func installReadGrants(t *testing.T, version string, scopes []string, preserve bool) []string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	testHandler.InstallPlugin(rec, pluginHandlerRequest("POST", "/plugins", mustCollectionJSON(t, map[string]any{"version_id": version, "granted_scopes": scopes, "preserve_read_grants": preserve}), map[string]string{"id": testWorkspaceID}))
+	if rec.Code != 201 {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body)
+	}
+	var body struct {
+		GrantedScopes []string `json:"granted_scopes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.GrantedScopes
+}
+func TestPluginCollectionPreservesCurrentGrants(t *testing.T) {
+	project := dbfx.Project(t, "Preserved project", testutil.Cols{"visibility": "private"})
+	issue := dbfx.Issue(t, "Preserved issue", testutil.Cols{"project_id": project})
+	doc := collectionDoc(t, "Preserved Doc", "private", testWorkspaceID)
+	bases := []string{"issues:read", "docs:read"}
+	id, token := collectionToken(t, bases)
+	installation, err := testHandler.Queries.GetPluginInstallation(context.Background(), parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := uuidToString(installation.PackageVersionID)
+	grants := append(append([]string{}, bases...), "projects:read:"+project, "docs:read:"+doc)
+	installReadGrants(t, version, grants, false)
+	rec := httptest.NewRecorder()
+	testHandler.PreviewPlugin(rec, pluginHandlerRequest("POST", "/plugins/preview", mustCollectionJSON(t, map[string]any{"version_id": version}), map[string]string{"id": testWorkspaceID}))
+	var preview struct {
+		Retained []string `json:"retained_read_grants"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &preview)
+	if len(preview.Retained) != 2 {
+		t.Fatalf("preview omitted retained grants: %s", rec.Body)
+	}
+	kept := installReadGrants(t, version, bases, true)
+	if len(kept) != 4 {
+		t.Fatalf("UI reinstall dropped grants: %v", kept)
+	}
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 200)
+	// A stale UI preview is not a grant: explicit API revocation wins.
+	installReadGrants(t, version, append(append([]string{}, bases...), "projects:read:"+project), false)
+	installReadGrants(t, version, bases, true)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 200)
+	installReadGrants(t, version, grants, false)
+	manifest := strings.Replace(handlerTestManifest, `"scopes": ["issues:read", "comments:write", "storage:user"]`, `"scopes": ["docs:read"]`, 1)
+	manifest = strings.Replace(manifest, `"version": "1.0.0"`, `"version": "1.0.1"`, 1)
+	next := withLocalPluginSource(t, manifest)
+	kept = installReadGrants(t, next, []string{"docs:read"}, true)
+	if len(kept) != 2 || !strings.Contains(strings.Join(kept, ","), "docs:read:"+doc) {
+		t.Fatalf("upgrade retained unsupported grants: %v", kept)
+	}
+}
+func TestPluginCollectionCanonicalGrantUUIDs(t *testing.T) {
+	project := dbfx.Project(t, "Canonical project", testutil.Cols{"visibility": "private"})
+	doc := collectionDoc(t, "Canonical Doc", "private", testWorkspaceID)
+	id, _ := collectionToken(t, []string{"issues:read", "docs:read"})
+	installation, err := testHandler.Queries.GetPluginInstallation(context.Background(), parseUUID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := installReadGrants(t, uuidToString(installation.PackageVersionID), []string{"issues:read", "docs:read", "projects:read:" + strings.ToUpper(project), "docs:read:" + strings.ReplaceAll(doc, "-", "")}, false)
+	joined := strings.Join(scopes, ",")
+	if !strings.Contains(joined, "projects:read:"+project) || !strings.Contains(joined, "docs:read:"+doc) {
+		t.Fatalf("noncanonical grants stored: %v", scopes)
+	}
+}

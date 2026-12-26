@@ -167,9 +167,10 @@ type PluginPreview struct {
 	Version      string                  `json:"version"`
 	Digest       string                  `json:"digest"`
 	// Upgrade describes what changes if this replaces an existing install.
-	Installed        bool     `json:"installed"`
-	InstalledVersion string   `json:"installed_version,omitempty"`
-	AddedScopes      []string `json:"added_scopes,omitempty"`
+	Installed          bool     `json:"installed"`
+	InstalledVersion   string   `json:"installed_version,omitempty"`
+	AddedScopes        []string `json:"added_scopes,omitempty"`
+	RetainedReadGrants []string `json:"retained_read_grants,omitempty"`
 }
 
 // PluginConfigField is one host-rendered configuration input.
@@ -286,6 +287,7 @@ func (s *PluginService) PreviewPlugin(ctx context.Context, workspaceID pgtype.UU
 		PluginKey:   manifest.Key,
 	})
 	if err == nil {
+		preview.RetainedReadGrants = retainedReadGrants(manifest.Scopes, decodeScopes(existing.GrantedScopes))
 		preview.Installed = true
 		preview.InstalledVersion = existing.Version
 		preview.AddedScopes = addedScopes(decodeScopes(existing.GrantedScopes), manifest.Scopes)
@@ -337,7 +339,7 @@ func decodeScopes(raw []byte) []string {
 // another version and does not touch this row — upgrading is a second, explicit
 // consent, which is what makes "approved the manifest, ran the code" a true
 // statement rather than an aspiration.
-func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID pgtype.UUID, versionID string, grantedScopes []string) (db.PluginInstallation, error) {
+func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID pgtype.UUID, versionID string, grantedScopes []string, preserveReadGrants ...bool) (db.PluginInstallation, error) {
 	version, err := s.VersionForWorkspace(ctx, workspaceID, versionID)
 	if err != nil {
 		return db.PluginInstallation{}, err
@@ -434,6 +436,23 @@ func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID p
 	}
 	if err := requireVersionStillPublished(ctx, queries, workspaceID, version.ID); err != nil {
 		return db.PluginInstallation{}, err
+	}
+
+	if len(preserveReadGrants) > 0 && preserveReadGrants[0] {
+		current, err := queries.GetPluginInstallation(ctx, existing.ID)
+		if err != nil {
+			return db.PluginInstallation{}, err
+		}
+		effective := decodeScopes(scopesJSON)
+		for _, scope := range retainedReadGrants(manifest.Scopes, decodeScopes(current.GrantedScopes)) {
+			if !hasScope(effective, scope) {
+				effective = append(effective, scope)
+			}
+		}
+		scopesJSON, err = s.installationReadScopes(ctx, workspaceID, userID, manifest.Scopes, effective)
+		if err != nil {
+			return db.PluginInstallation{}, err
+		}
 	}
 
 	for _, key := range orphanedSecrets {

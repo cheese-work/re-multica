@@ -173,6 +173,7 @@ describe("PluginsTab", () => {
     await waitFor(() => expect(mockInstall).toHaveBeenCalledWith({
       version_id: "version-1",
       granted_scopes: ["issues:read", "comments:write", "net:example.com"],
+ preserve_read_grants: true,
     }));
   });
 
@@ -274,6 +275,17 @@ describe("PluginsTab", () => {
     expect(screen.getByRole("switch", { name: "Enable Plugin" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Uninstall" })).toBeDisabled();
   });
+it("shows retained grants but leaves their live preservation to the server", async () => {
+ data.packages.packages = [{ ...PACKAGE, versions: [{ ...PACKAGE.versions[0] }] }];
+ const grant="docs:read:11111111-1111-4111-8111-111111111111";
+ mockPreview.mockResolvedValue({...PREVIEW,scopes:["docs:read"],retained_read_grants:[grant]});
+ render(<PluginsTab />, {wrapper:Wrapper});
+ await userEvent.click(screen.getByRole("button",{name:"Review and install"}));
+ expect(await screen.findByText(grant)).toBeInTheDocument();
+ await userEvent.click(screen.getByRole("button",{name:"Grant and install"}));
+ await waitFor(()=>expect(mockInstall).toHaveBeenCalledWith({version_id:"version-1",granted_scopes:["docs:read"],preserve_read_grants:true}));
+});
+
 });
 
 const consentLocales = [enSettings, consent0, consent1, consent2, consent3, consent4, consent5, consent6, consent7];

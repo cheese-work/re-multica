@@ -379,7 +379,7 @@ function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boole
   const confirmInstall = async () => {
     if (!preview) return;
     try {
-      await installMutation.mutateAsync({ version_id: preview.version_id, granted_scopes: preview.scopes });
+      await installMutation.mutateAsync({ version_id: preview.version_id, granted_scopes: preview.scopes, preserve_read_grants: true });
       setPreview(null);
       toast.success(t(($) => $.plugins.consent.installed));
     } catch (error) {
@@ -460,7 +460,7 @@ function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boole
               <AlertDescription>{t(($) => $.plugins.consent.description)}</AlertDescription>
             </Alert>
 
-            <ScopeList scopes={preview.scopes} highlighted={preview.added_scopes} />
+            <ScopeList scopes={[...preview.scopes, ...(preview.retained_read_grants ?? [])]} highlighted={preview.added_scopes} />
 
             {scheduledHooks.length > 0 ? (
               <Alert>
