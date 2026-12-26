@@ -3576,6 +3576,9 @@ type CreateIssueRequest struct {
 	// is left blank (MUL-11737). Omitting it preserves the historical 400
 	// "title is required" contract for existing API/CLI/MCP callers.
 	AutoTitle bool `json:"auto_title,omitempty"`
+
+	// Distinguish an omitted project from an intentional JSON null.
+	projectSpecified bool
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3598,6 +3601,11 @@ func (r *CreateIssueRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = CreateIssueRequest(decoded)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, r.projectSpecified = fields["project_id"]
 	return nil
 }
 
@@ -3758,6 +3766,13 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	// Get creator from context (set by auth middleware)
 	creatorID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+	creatorType, actualCreatorID := h.resolveActor(r, creatorID, workspaceID)
+	quickCreate := req.OriginType != nil && *req.OriginType == "quick_create"
+	if (actsAsAgent(r, creatorType) || middleware.IsPersonalAccessToken(r.Context())) &&
+		!req.projectSpecified && (req.ParentIssueID == nil || strings.TrimSpace(*req.ParentIssueID) == "") && !quickCreate {
+		writeError(w, http.StatusBadRequest, "agent and token issue creation requires project_id or parent_issue_id; use multica project list, or multica project create --title <name> --repo <url>; send project_id: null for no project on purpose")
 		return
 	}
 
@@ -3939,9 +3954,6 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		dueDate = d
 	}
-
-	// Determine creator identity: agent (via X-Agent-ID header) or member.
-	creatorType, actualCreatorID := h.resolveActor(r, creatorID, workspaceID)
 
 	// Optional origin stamping (quick-create / autopilot). Only the
 	// allowed origin types are accepted; anything else is rejected so a

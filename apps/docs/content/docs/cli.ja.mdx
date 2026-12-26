@@ -117,6 +117,8 @@ multica workspace resume
 
 ## よく使うタスク操作
 
+エージェントやトークンによる課題作成には `--project <id>` または `--parent <issue>` が必要です。意図的にプロジェクトを指定しない場合は `--project ""`（API: `project_id: null`）を使います。`multica project list` と `multica project create --title <name> --repo <url>` で確認・作成できます。説明内のリポジトリが表示可能なプロジェクトに未登録なら CLI が警告します。Web の手動作成とクイック作成は変更されません。
+
 ```bash
 # 表示と検索
 multica issue list

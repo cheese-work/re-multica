@@ -46,7 +46,8 @@ func TestCreateIssue_AgentCreate_StampsActingTaskOrigin(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
-		"title": "Agent-created via normal create (MUL-4305)",
+		"project_id": nil, // Intentional no-project placement for the origin regression.
+		"title":      "Agent-created via normal create (MUL-4305)",
 	})
 	req.Header.Set("X-Agent-ID", agentID)
 	req.Header.Set("X-Task-ID", taskID)

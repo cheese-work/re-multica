@@ -117,6 +117,8 @@ multica workspace resume
 
 ## 常用任务操作
 
+代理或令牌创建议题时必须指定 `--project <id>` 或 `--parent <issue>`；明确不使用项目时传入 `--project ""`（API：`project_id: null`）。可运行 `multica project list` 或 `multica project create --title <name> --repo <url>`。描述中的仓库未关联任何可见项目时，CLI 会发出警告。网页人工创建和快速创建不变。
+
 ```bash
 # 查看和搜索
 multica issue list
