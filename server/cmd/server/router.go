@@ -2569,6 +2569,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// A person's attestation that a commit is deployed (RC-308).
+			r.Get("/api/deployments", h.ListDeployments)
 			r.With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
 
 			// Issues

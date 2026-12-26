@@ -514,8 +514,10 @@ type Handler struct {
 	PRRefresh *ghsnapshot.Manager
 	// DeployAncestry checks whether a deployed commit contains a merged pull
 	// request (RC-308). Nil without the GitHub App client.
-	DeployAncestry deploymentAncestry
-	cfg            Config
+	DeployAncestry  deploymentAncestry
+	ServerCommit    string
+	ServerStartedAt time.Time
+	cfg             Config
 }
 
 func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *events.Bus, emailService *service.EmailService, store storage.Storage, cfSigner *auth.CloudFrontSigner, analyticsClient analytics.Client, cfg Config, daemonHubs ...*daemonws.Hub) *Handler {
