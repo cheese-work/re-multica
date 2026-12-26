@@ -826,6 +826,9 @@
       "secret_set": "Enregistré — saisissez une nouvelle valeur pour la remplacer"
     },
     "scopes": {
+      "docs_read": "Lire les Docs de l’espace de travail",
+      "private_doc_read": "Lire le Doc privé {{id}}",
+      "private_project_read": "Lire les tickets du projet privé {{id}}",
       "issues_read": "Lire les tâches",
       "issues_write": "Créer et modifier des tâches",
       "comments_read": "Lire les commentaires",

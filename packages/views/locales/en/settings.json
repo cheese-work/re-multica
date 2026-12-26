@@ -826,6 +826,9 @@
       "secret_set": "Saved — enter a new value to replace it"
     },
     "scopes": {
+      "docs_read": "Read workspace Docs",
+      "private_doc_read": "Read private Doc {{id}}",
+      "private_project_read": "Read issues in private project {{id}}",
       "issues_read": "Read issues",
       "issues_write": "Create and edit issues",
       "comments_read": "Read comments",

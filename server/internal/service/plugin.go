@@ -349,12 +349,9 @@ func (s *PluginService) InstallPlugin(ctx context.Context, workspaceID, userID p
 	if err := manifest.CheckCapabilities(s.Host); err != nil {
 		return db.PluginInstallation{}, &PluginError{Kind: PluginErrorIncompatible, Message: capabilityMessage(err), Err: err}
 	}
-	if err := requireExactScopes(manifest.Scopes, grantedScopes); err != nil {
-		return db.PluginInstallation{}, err
-	}
-	scopesJSON, err := json.Marshal(manifest.Scopes)
+	scopesJSON, err := s.installationReadScopes(ctx, workspaceID, userID, manifest.Scopes, grantedScopes)
 	if err != nil {
-		return db.PluginInstallation{}, &PluginError{Kind: PluginErrorInvalid, Message: "encode granted scopes", Err: err}
+		return db.PluginInstallation{}, err
 	}
 
 	existing, err := s.Queries.GetWorkspacePluginInstallationByKey(ctx, db.GetWorkspacePluginInstallationByKeyParams{

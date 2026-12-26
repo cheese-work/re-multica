@@ -60,6 +60,8 @@ const pluginInstallationHeader = "X-Multica-Plugin-Installation"
 // no person behind it, and attributing its writes to the last member who
 // happened to touch the issue would be a lie that the audit trail cannot undo.
 type pluginActor struct {
+	Callback bool
+
 	Type string
 	// Member is present only when Type is "member". A plugin-actor call has no
 	// member row to check permissions against, which is exactly why the
@@ -251,6 +253,7 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 		}
 		actor = pluginActor{Type: "member", Member: member}
 	}
+	actor.Callback = strings.HasPrefix(token, "mpc_")
 	return caller, actor, true
 }
 
@@ -283,20 +286,18 @@ func (h *Handler) pluginIssueForUser(w http.ResponseWriter, r *http.Request, cal
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
 		return db.Issue{}, false
 	}
-	// A call that acts as a person reaches only the projects that person can
-	// see (MUL-8472): an issue in a private project they are not a member of
-	// is as missing here as on the ordinary endpoint.
-	if actor.isMember() {
-		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
-		if err != nil {
-			publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to resolve project access")
-			return db.Issue{}, false
-		}
-		if !hidden.CanSeeProject(issue.ProjectID) {
-			publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
+	ids, err := h.pluginHiddenProjects(r, caller, actor)
+	if err != nil {
+		publicapiv1.WriteProblem(w, r, 500, "internal_error", "failed to resolve project access")
+		return db.Issue{}, false
+	}
+	for _, id := range ids {
+		if (issue.ProjectID.Valid && id == issue.ProjectID) || (!issue.ProjectID.Valid && id == projectaccess.NoProject) {
+			publicapiv1.WriteProblem(w, r, 404, "not_found", "issue not found")
 			return db.Issue{}, false
 		}
 	}
+
 	return issue, true
 }
 
@@ -526,10 +527,16 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
-	// A person reads the transcript of a run only about projects they can
-	// see, as pluginIssueForUser does for issues.
-	if actor.isMember() {
-		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+	// Transcripts inherit project visibility. A plugin identity has no human
+	// principal; named issue grants do not grant private task transcripts.
+	{
+		var hidden projectaccess.Hidden
+		var err error
+		if actor.isMember() {
+			hidden, err = projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+		} else {
+			hidden, err = projectaccess.ForPrincipals(r.Context(), h.Queries, caller.WorkspaceID)
+		}
 		if err == nil && !hidden.Empty() {
 			var projects []pgtype.UUID
 			projects, err = projectaccess.TaskProjects(r.Context(), h.Queries, task)
@@ -629,12 +636,14 @@ func writePublicIssueRevisionConflict(w http.ResponseWriter, r *http.Request) {
 // pluginIssuePayload explicitly maps the App response into the stable Public
 // DTO. New App-only fields cannot leak into the public contract by accident.
 func (h *Handler) pluginIssuePayload(r *http.Request, caller service.PluginActionCaller, issue db.Issue) publicapiv1.Issue {
-	prefix := ""
+	prefix, slug := "", ""
 	if workspace, err := h.Queries.GetWorkspace(r.Context(), caller.WorkspaceID); err == nil {
 		prefix = workspace.IssuePrefix
+		slug = workspace.Slug
 	}
 	app := issueToResponse(issue, prefix)
 	return publicapiv1.Issue{
+		URL:            "/" + slug + "/issues/" + app.Identifier,
 		ID:             app.ID,
 		WorkspaceID:    app.WorkspaceID,
 		Number:         app.Number,

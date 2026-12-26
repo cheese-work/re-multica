@@ -151,6 +151,9 @@ func newSecretBox(envVar string, key []byte) (*secretbox.Box, error) {
 func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
 	r.Get(publicapiv1.PathContext, h.GetPluginContext)
 	r.Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
+	r.Get(publicapiv1.PathIssues, h.ListPluginIssues)
+	r.Get("/docs", h.ListPluginDocs)
+	r.Get("/docs/{doc_id}", h.GetPluginDoc)
 	r.Get(publicapiv1.PathIssue, h.GetPluginIssue)
 	r.Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
 	r.Get(publicapiv1.PathIssueComments, h.ListPluginComments)

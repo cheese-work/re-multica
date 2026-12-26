@@ -133,10 +133,18 @@ function scheduleFrequency(cron: string, t: Translate): string {
 }
 
 function scopeDescription(scope: string, t: Translate): string {
+  if (scope.startsWith("docs:read:")) {
+    return t(($) => $.plugins.scopes.private_doc_read, { id: scope.slice("docs:read:".length) });
+  }
+  if (scope.startsWith("projects:read:")) {
+    return t(($) => $.plugins.scopes.private_project_read, { id: scope.slice("projects:read:".length) });
+  }
+
   if (scope.startsWith("net:")) {
     return t(($) => $.plugins.scopes.net, { domain: scope.slice("net:".length) });
   }
   switch (scope) {
+    case "docs:read": return t(($) => $.plugins.scopes.docs_read);
     case "issues:read": return t(($) => $.plugins.scopes.issues_read);
     case "issues:write": return t(($) => $.plugins.scopes.issues_write);
     case "comments:read": return t(($) => $.plugins.scopes.comments_read);
