@@ -888,7 +888,9 @@ func (s *Service) handleCreateIssue(ctx context.Context, cc *callContext, ws wor
 	copyStringArg(args, payload, "description")
 	copyStringArg(args, payload, "status")
 	copyStringArg(args, payload, "priority")
-	copyStringArg(args, payload, "project_id")
+	if project, present := args["project_id"]; present {
+		payload["project_id"] = project
+	}
 	copyStringArg(args, payload, "parent_issue_id")
 	copyStringArg(args, payload, "assignee_type")
 	copyStringArg(args, payload, "assignee_id")

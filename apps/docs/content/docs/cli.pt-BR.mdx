@@ -117,6 +117,8 @@ multica workspace resume
 
 ## Operações comuns com tarefas
 
+A criação por agente ou token exige `--project <id>` ou `--parent <issue>`; use `--project ""` para escolher nenhum projeto (API: `project_id: null`). Consulte `multica project list` ou crie com `multica project create --title <name> --repo <url>`. A CLI avisa quando um repositório na descrição não pertence a nenhum projeto visível. A criação humana na web e a criação rápida não mudam.
+
 ```bash
 # Visualizar e buscar
 multica issue list

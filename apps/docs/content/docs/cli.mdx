@@ -117,6 +117,8 @@ multica workspace resume
 
 ## Common issue operations
 
+Agent and token-authenticated issue creation requires `--project <id>` or `--parent <issue>`; use `--project ""` for no project on purpose (API: `project_id: null`). Find or create projects with `multica project list` and `multica project create --title <name> --repo <url>`. The CLI warns when a repository named in the description is attached to no visible project. Human web creation and quick-create are unchanged.
+
 ```bash
 # View and search
 multica issue list
