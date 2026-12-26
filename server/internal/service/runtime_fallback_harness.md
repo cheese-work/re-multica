@@ -19,6 +19,13 @@ It refuses a skipped DB test even if `go test` exits zero, disables test caching
 and requires all nine summaries. `bash scripts/runtime-fallback-harness.test.sh`
 checks this receipt guard without a database.
 
+The runner sets `RUNTIME_FALLBACK_ISOLATED_DB=1` for the harness and its two
+started-recovery controls. Without that exact opt-in, all three tests skip
+before opening a database or creating fixtures, including in the normal CI Go
+suite. The production sweep SQL writes across the whole table: never set this
+flag on a database shared with other test packages. The runner does not create
+isolation; supplying a dedicated database is the caller's responsibility.
+
 Each scenario (first machine lost, first two lost, first machine flapping) runs
 with the ordered fallback, no fallback, and a modeled shared queue. Only the
 first two use product claims; the shared queue is a comparison model.

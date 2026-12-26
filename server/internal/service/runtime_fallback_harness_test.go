@@ -233,6 +233,7 @@ func (s *simRace) claim(int) string {
 // TestRuntimeFallbackHarness prints the comparison and holds the ordered rule
 // to its promises. RUNTIME_FALLBACK_TRIALS raises the number of hours played.
 func TestRuntimeFallbackHarness(t *testing.T) {
+	requireIsolatedFallbackDB(t)
 	trials := 2
 	if n, err := strconv.Atoi(os.Getenv("RUNTIME_FALLBACK_TRIALS")); err == nil && n > 0 {
 		trials = n

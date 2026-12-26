@@ -6,12 +6,14 @@ trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin"
 cat > "$scratch/bin/go" <<'GO'
 #!/usr/bin/env bash
+[[ ${RUNTIME_FALLBACK_ISOLATED_DB:-} == 1 ]] || { echo 'missing isolated DB opt-in' >&2; exit 98; }
 cat "$HARNESS_TRANSCRIPT"
 exit "${HARNESS_EXIT:-0}"
 GO
 chmod +x "$scratch/bin/go"
 export PATH="$scratch/bin:$PATH" HARNESS_TRANSCRIPT="$scratch/output"
 export DATABASE_URL=postgres://example.invalid/test
+unset RUNTIME_FALLBACK_ISOLATED_DB
 runner="$root/scripts/runtime-fallback-harness.sh"
 printf '%s\n' '--- SKIP: TestRuntimeFallbackHarness (0.00s)' 'PASS' > "$scratch/output"
 if bash "$runner" > "$scratch/log" 2>&1; then

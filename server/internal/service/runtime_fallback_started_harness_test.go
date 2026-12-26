@@ -1,6 +1,7 @@
 package service
 
 import (
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -9,6 +10,15 @@ import (
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
+
+// The production sweep queries are global, including their writes. Filtering
+// returned rows cannot isolate them from another package's fixtures.
+func requireIsolatedFallbackDB(t *testing.T) {
+	t.Helper()
+	if os.Getenv("RUNTIME_FALLBACK_ISOLATED_DB") != "1" {
+		t.Skip("run scripts/runtime-fallback-harness.sh with a dedicated migrated database")
+	}
+}
 
 type startedRecoveryResult struct {
 	completed, failed, stuck, twice int
@@ -40,6 +50,7 @@ func (r startedRecoveryResult) report(t *testing.T, scenario string) {
 // than changing the server clock or reducing the production grace. These are
 // the same service calls used by sweepOfflineRuntimeTasks/HandleFailedTasks.
 func (s *simServer) recoverStarted(runs []*simClaim, staleBackstop bool) startedRecoveryResult {
+	requireIsolatedFallbackDB(s.f.t)
 	f, result := s.f, startedRecoveryResult{}
 	ctx := f.t.Context()
 	const grace = 3 * time.Hour
@@ -167,6 +178,7 @@ func (s *simServer) recoverStarted(runs []*simClaim, staleBackstop bool) started
 
 // A disabled retry is an intentional terminal outcome, not a stuck task.
 func TestRuntimeFallbackStartedRecoveryDisabledRetry(t *testing.T) {
+	requireIsolatedFallbackDB(t)
 	f := newFallbackFixture(t, true)
 	id := f.queue("running", testutil.Cols{"max_attempts": 1, "started_at": time.Now(), "dispatched_at": time.Now()})
 	f.setOnline(0, false)
@@ -178,6 +190,7 @@ func TestRuntimeFallbackStartedRecoveryDisabledRetry(t *testing.T) {
 }
 
 func TestRuntimeFallbackStartedRecoveryStaleBackstop(t *testing.T) {
+	requireIsolatedFallbackDB(t)
 	f := newFallbackFixture(t, true)
 	id := f.queue("running", testutil.Cols{"started_at": time.Now(), "dispatched_at": time.Now()})
 	f.setOnline(0, false)
