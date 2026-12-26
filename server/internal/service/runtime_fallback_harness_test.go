@@ -39,6 +39,7 @@ type simWindow struct{ from, to time.Duration }
 type simResult struct {
 	restarts                          []time.Duration // machine loss to the next start elsewhere
 	starts, stranded, lower, unstable int
+	losses, unfinished                int
 }
 
 type simClaim struct {
@@ -83,6 +84,7 @@ func simulate(t *testing.T, b simBackend, rng *rand.Rand, down [3][]simWindow) s
 			up := alive(m, now)
 			if m == 0 && !up && alive(0, now-simTick) {
 				lossAt = now
+				res.losses++
 			}
 			if !up {
 				usableSince[m] = now + simTick
@@ -155,6 +157,11 @@ func simulate(t *testing.T, b simBackend, rng *rand.Rand, down [3][]simWindow) s
 		}
 	}
 	res.stranded = arrived - len(started)
+	for _, r := range live {
+		if r.started {
+			res.unfinished++
+		}
+	}
 	return res
 }
 
@@ -259,21 +266,23 @@ func TestRuntimeFallbackHarness(t *testing.T) {
 				all.stranded += r.stranded
 				all.lower += r.lower
 				all.unstable += r.unstable
+				all.losses += r.losses
+				all.unfinished += r.unfinished
 			}
 			median, worst := "never", "never"
 			if n := len(all.restarts); n > 0 {
 				slices.Sort(all.restarts)
 				median, worst = all.restarts[n/2].String(), all.restarts[n-1].String()
 			}
-			t.Logf("%-40s %-8s hours=%d started=%d stranded=%d restart(median/worst)=%s/%s below_a_live_better_entry=%d below_a_stable_better_entry=%d",
-				sc.name, rule, trials, all.starts, all.stranded, median, worst, all.lower, all.unstable)
+			t.Logf("%-40s %-8s hours=%d started=%d stranded=%d restart(median/worst)=%s/%s below_a_live_better_entry=%d below_a_stable_better_entry=%d losses=%d restarts=%d unfinished_started=%d",
+				sc.name, rule, trials, all.starts, all.stranded, median, worst, all.lower, all.unstable, all.losses, len(all.restarts), all.unfinished)
 			if rule != "ordered" {
 				continue
 			}
 			// Detection, one sweep, one poll, the prepare time, and a tick of
 			// rounding for each.
 			limit := simStale + simSweep + simPoll + simPrepare + 4*simTick
-			if all.stranded != 0 || all.unstable != 0 || len(all.restarts) == 0 || all.restarts[len(all.restarts)-1] > limit {
+			if all.stranded != 0 || all.unstable != 0 || len(all.restarts) != all.losses || len(all.restarts) == 0 || all.restarts[len(all.restarts)-1] > limit {
 				t.Errorf("%s: stranded=%d, below a stable better entry=%d, restarts=%v (limit %s)", sc.name, all.stranded, all.unstable, all.restarts, limit)
 			}
 		}
