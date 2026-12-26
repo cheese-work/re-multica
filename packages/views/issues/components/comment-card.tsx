@@ -1232,7 +1232,7 @@ function CommentRowImpl({
           enableHoverCard
           showStatusDot
         />
-        <span className="shrink-0 cursor-pointer text-body font-medium">
+        <span className="min-w-0 truncate cursor-pointer text-body font-medium">
           {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
         </span>
         <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
@@ -1246,7 +1246,7 @@ function CommentRowImpl({
           <Tooltip>
             <TooltipTrigger
               render={
-                <span className="shrink-0 text-label text-muted-foreground cursor-default">
+                <span className="shrink-0 whitespace-nowrap text-label text-muted-foreground cursor-default">
                   {timeAgo(entry.created_at)}
                 </span>
               }
