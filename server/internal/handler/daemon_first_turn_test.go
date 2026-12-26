@@ -657,7 +657,7 @@ func TestFirstTurnPackClaimStoredStateAndDelta(t *testing.T) {
 	// Prior anchor belongs to this agent, independent of provider resume availability.
 	dbfx.Exec(t, `UPDATE agent_task_queue SET agent_id=$2 WHERE id=$1`, f.authorTaskID, f.reviewerID)
 	task.TriggerCommentID = parseUUID(trigger)
-	dbfx.Insert(t, "issue_wakeup", testutil.Cols{"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": f.issueID, "agent_id": f.reviewerID, "created_by": testUserID, "instruction": "own wakeup", "kind": "condition", "mode": "once", "condition": testutil.Raw(`'{"type":"pr_checks_terminal"}'::jsonb`)})
+	dbfx.Insert(t, "issue_wakeup", testutil.Cols{"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": f.issueID, "agent_id": f.reviewerID, "created_by": testUserID, "instruction": "own wakeup", "kind": "event", "mode": "once", "condition": testutil.Raw(`'{"type":"pr_checks_terminal"}'::jsonb`)})
 	_, err = testHandler.Queries.UpsertAgentReviewPass(ctx, db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: parseUUID(f.prID), IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: "openai", HeadSha: reviewHeadH, BaseSha: reviewBaseB, Labels: []string{"hold"}})
 	if err != nil {
 		t.Fatal(err)
