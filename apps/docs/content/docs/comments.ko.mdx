@@ -199,3 +199,5 @@ CLI에서는 `multica issue comment pin <comment-id>`와 `multica issue comment 
 - [댓글에서 에이전트 @멘션하기](/mentioning-agents) — @멘션, 답글, 할당의 차이를 이해합니다.
 - [인박스와 구독](/inbox) — 확인해야 할 작업 활동을 관리합니다.
 - [태스크를 에이전트에게 할당하기](/assigning-issues) — 에이전트를 태스크 담당자로 지정합니다.
+
+`holds_step`을 지정하면 해당 단계만 답변을 기다립니다. 에이전트는 다른 작업을 계속하고 독립적인 작업이 없을 때만 `cheese_decision`으로 전환합니다. 생략하면 기존처럼 이슈 전체가 대기합니다.

@@ -715,3 +715,5 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 - [认证与令牌](/auth-tokens) — PAT 的创建、续期和吊销。
 - [故障排查](/troubleshooting) — 命令报错和运行不开始的排查路径。
 - [创建和配置智能体](/agents-create) — `agent create` 各字段的完整语义。
+
+设置 `holds_step` 后，仅指定步骤等待回答。代理继续其他工作，只有没有独立工作时才自行切换到 `cheese_decision`。省略此字段时，仍暂停整个议题。

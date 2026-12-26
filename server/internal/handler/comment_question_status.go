@@ -74,6 +74,15 @@ func parkForQuestion(ctx context.Context, q *db.Queries, issue db.Issue, payload
 		return questionParking{payload: payload}, err
 	}
 	out := questionParking{payload: payload, prev: locked, parked: locked}
+	var card agentquestion.Payload
+	if err = json.Unmarshal(payload, &card); err != nil {
+		return out, err
+	}
+	if card.HoldsStep != "" {
+		// A scoped wait keeps the decision gate even though it does not move status.
+		err = transitiongate.Check(ctx, q, locked.WorkspaceID, locked.ID, locked.Status, cheeseDecisionStatus, card.DecisionKind)
+		return out, err
+	}
 	switch {
 	case locked.Status == cheeseDecisionStatus:
 		if open, err := q.GetOldestOpenQuestionOnIssue(ctx, db.GetOldestOpenQuestionOnIssueParams{IssueID: locked.ID, WorkspaceID: locked.WorkspaceID}); err == nil {
@@ -113,6 +122,11 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	current, err := q.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 	if err != nil {
 		return current, false, err
+	}
+	var card agentquestion.Payload
+	_ = json.Unmarshal(question.Question, &card)
+	if card.HoldsStep != "" && current.Status != cheeseDecisionStatus {
+		return current, false, nil
 	}
 	record := func(status string) error {
 		return q.SetCommentQuestionReleasedStatus(ctx, db.SetCommentQuestionReleasedStatusParams{
@@ -232,6 +246,9 @@ func checkedQuestionRepark(ctx context.Context, q *db.Queries, current db.Issue,
 	var card agentquestion.Payload
 	if err := json.Unmarshal(payload, &card); err != nil {
 		return parkedAgain{}, err
+	}
+	if card.HoldsStep != "" {
+		return parkedAgain{}, nil
 	}
 	err := transitiongate.Check(ctx, q, current.WorkspaceID, current.ID, current.Status, cheeseDecisionStatus, card.DecisionKind)
 	var refused *transitiongate.Rejection

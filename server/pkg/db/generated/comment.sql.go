@@ -244,6 +244,7 @@ SELECT count(*) FROM comment
 WHERE issue_id = $1
   AND workspace_id = $2
   AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = ''
   AND question_answered_at IS NULL
   AND deleted_at IS NULL
 `
@@ -829,6 +830,7 @@ SELECT question FROM comment
 WHERE issue_id = $1
   AND workspace_id = $2
   AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = ''
   AND question_answered_at IS NULL
   AND deleted_at IS NULL
 ORDER BY created_at, id
@@ -3412,6 +3414,7 @@ SET question = jsonb_set(question, '{released_status}', to_jsonb($1::text))
 WHERE issue_id = $2
   AND workspace_id = $3
   AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = ''
 `
 
 type SetCommentQuestionReleasedStatusParams struct {

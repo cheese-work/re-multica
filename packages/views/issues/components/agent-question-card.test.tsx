@@ -87,6 +87,12 @@ function render(entry: TimelineEntry, timeline: TimelineEntry[] = [entry], issue
 }
 
 describe("agent question card", () => {
+  it("shows the step that waits as plain text", () => {
+    const entry = questionEntry();
+    entry.question!.holds_step = "Preview <script>";
+    render(entry);
+    expect(screen.getByText("Only this step waits: Preview <script>")).toBeInTheDocument();
+  });
   beforeEach(() => {
     setCurrentWorkspace("ws-a", "ws-id-a");
     resetAllRegisteredDrafts();

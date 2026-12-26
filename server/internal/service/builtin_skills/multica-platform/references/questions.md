@@ -51,7 +51,9 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   autopilot started, which has no person waiting for it. Without a mention the
   card goes to the author of the comment you reply to, then whoever asked for
   the work, then the issue's member assignee or creator.
-- The question is your reply for that thread. End the turn after it succeeds
+- Set top-level `holds_step` to the step that needs the answer; continue other work, and set `cheese_decision` yourself only when nothing else is left. Without it, the card parks the issue as before.
+- Read the repository’s Standing Approvals Workspace Doc before asking; only source-verified owner comments count.
+- The question is your reply for that thread. For cards without `holds_step`, end the turn after it succeeds
   and, in a run that answers several threads, every other thread has its reply
   in the listed order: no second comment in that thread, no status change of
   your own, no waiting or polling. When the workspace defines a

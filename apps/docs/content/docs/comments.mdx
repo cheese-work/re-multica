@@ -199,3 +199,5 @@ Deleting a comment cannot be undone. Only that comment is deleted: if it has rep
 - [@-mention agents in comments](/mentioning-agents) — how @-mentions, replies, and assignment differ.
 - [Inbox and subscriptions](/inbox) — manage the work activity you need to follow.
 - [Assign issues to agents](/assigning-issues) — make an agent the issue's assignee.
+
+When a card sets `holds_step`, it shows “Only this step waits” and keeps other work moving. Only that step waits for the answer; the agent moves the issue to `cheese_decision` itself when no independent work remains. Without this field, the existing whole-issue wait applies.

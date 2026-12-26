@@ -77,6 +77,7 @@ type Question struct {
 // related questions answered together, and the agent's optional text shown
 // above them.
 type Payload struct {
+	HoldsStep string `json:"holds_step,omitempty"`
 	// DecisionKind declares the transition route; it is never evidence.
 	DecisionKind transitiongate.DecisionKind `json:"decision_kind,omitempty"`
 	Text         string                      `json:"text,omitempty"`
@@ -138,7 +139,10 @@ func Normalize(p Payload) (Payload, error) {
 	if err != nil {
 		return Payload{}, err
 	}
-	out := Payload{DecisionKind: kind, Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
+	out := Payload{HoldsStep: strings.TrimSpace(p.HoldsStep), DecisionKind: kind, Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
+	if err := checkText("holds_step", out.HoldsStep, 0, MaxTitleRunes); err != nil {
+		return Payload{}, err
+	}
 	if err := out.setGate(p.Gate); err != nil {
 		return Payload{}, err
 	}

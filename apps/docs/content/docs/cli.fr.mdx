@@ -723,3 +723,5 @@ Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui l
 - [Authentification et jetons](/auth-tokens) — créer, renouveler et révoquer des PAT.
 - [Dépannage](/troubleshooting) — diagnostiquer les erreurs de commande et les exécutions qui ne démarrent jamais.
 - [Créer et configurer un agent](/agents-create) — la sémantique complète de chaque champ de `agent create`.
+
+Avec `holds_step`, seule l’étape indiquée attend la réponse. L’agent poursuit le reste et passe à `cheese_decision` uniquement quand aucun travail indépendant ne reste. Sans ce champ, toute la tâche attend.
