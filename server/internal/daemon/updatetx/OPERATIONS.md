@@ -36,7 +36,8 @@ that runs as a systemd user unit. It is off unless an administrator sets it up.
 
 5. Give the helper its own units. The first finishes an interrupted attempt after
    a restart of the host, so do not order it before the daemon unit: it starts
-   that unit itself. `TimeoutStopSec` leaves room to put the daemon back.
+   that unit itself. A stop signals the helper alone (`KillMode=mixed`), and
+   `TimeoutStopSec` leaves it room to put the daemon back.
 
    `multica-update-recover.service`:
 
@@ -44,6 +45,7 @@ that runs as a systemd user unit. It is off unless an administrator sets it up.
    [Service]
    Type=oneshot
    ExecStart=<helper> daemon update-helper --config <config> recover
+   KillMode=mixed
    TimeoutStopSec=5min
 
    [Install]
@@ -56,6 +58,7 @@ that runs as a systemd user unit. It is off unless an administrator sets it up.
    [Service]
    Type=oneshot
    ExecStart=<helper> daemon update-helper --config <config> run
+   KillMode=mixed
    TimeoutStopSec=5min
    ```
 
@@ -93,8 +96,9 @@ the unit failed, including a release that was rolled back and a quarantined
 release that the policy still approves.
 
 A stop signal (SIGINT, SIGTERM or SIGHUP) during an install puts the previous
-binary back and does not quarantine the release. If the helper is killed, or the
-daemon is left stopped, run `recover`.
+binary back and does not quarantine the release. If the host goes down before the
+previous daemon answers, the attempt stays open rather than blocked. If the helper
+is killed or exits that way, or the daemon is left stopped, run `recover`.
 
 The collector receives each incident as a JSON `POST` and acknowledges it with a
 2xx answer. One attempt can raise more than one result, so deduplicate on `ID`
@@ -108,7 +112,8 @@ still works.
 
 To stop managing the daemon:
 
-1. `systemctl --user disable --now multica-update.timer`
+1. `systemctl --user disable --now multica-update.timer`, then
+   `systemctl --user stop multica-update.service`.
 2. Run `recover` and check that `<journal>/journal.json` is gone.
 3. `systemctl --user disable multica-update-recover.service`, then remove the
    three helper units, the two daemon unit lines from step 4 and

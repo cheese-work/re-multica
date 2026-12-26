@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -26,7 +27,9 @@ type Systemd struct {
 
 var (
 	systemctl = func(ctx context.Context, args ...string) ([]byte, error) {
-		return exec.CommandContext(ctx, "systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
+		cmd := exec.CommandContext(ctx, "systemctl", append([]string{"--user"}, args...)...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a stop of the helper must not kill it
+		return cmd.CombinedOutput()
 	}
 	cgroupRoot = "/sys/fs/cgroup"
 	pollEvery  = 200 * time.Millisecond

@@ -964,3 +964,23 @@ func TestStageTellsNothingToInstallFromAFault(t *testing.T) {
 		})
 	}
 }
+
+// A replay generation that could not be saved is a fault, whatever the policy says.
+func TestStageDoesNotHideAFailedStateSave(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.CurrentVersion = "1.3.0"
+	f.publish()
+	// The lock files exist, so only the state write needs the directory.
+	for _, name := range []string{"channel-state.lock", "channel-staging.lock"} {
+		if err := os.WriteFile(filepath.Join(f.cfg.StateDir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(f.cfg.StateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(f.cfg.StateDir, 0o700) })
+	if _, _, err := f.stage(); err == nil || errors.Is(err, ErrNoUpdate) || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Stage = %v", err)
+	}
+}

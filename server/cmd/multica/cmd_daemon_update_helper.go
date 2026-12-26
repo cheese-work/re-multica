@@ -132,11 +132,11 @@ func loadHelperConfig(path string) (c helperConfig, err error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return c, fmt.Errorf("%s: trailing data after the configuration", path)
 	}
-	if c.JournalDir == "" || c.Live == "" || c.DaemonConfig == "" || c.Unit == "" || c.HealthURL == "" || c.Host == "" || c.CollectorURL == "" {
-		return c, fmt.Errorf("%s: journal_dir, live, daemon_config, unit, health_url, host and collector_url are required", path)
+	if c.JournalDir == "" || c.StateDir == "" || c.Live == "" || c.DaemonConfig == "" || c.Unit == "" || c.HealthURL == "" || c.Host == "" || c.CollectorURL == "" {
+		return c, fmt.Errorf("%s: journal_dir, state_dir, live, daemon_config, unit, health_url, host and collector_url are required", path)
 	}
-	if !filepath.IsAbs(c.JournalDir) || !filepath.IsAbs(c.Live) || !filepath.IsAbs(c.DaemonConfig) {
-		return c, fmt.Errorf("%s: journal_dir, live and daemon_config must be absolute paths", path)
+	if !filepath.IsAbs(c.JournalDir) || !filepath.IsAbs(c.StateDir) || !filepath.IsAbs(c.Live) || !filepath.IsAbs(c.DaemonConfig) {
+		return c, fmt.Errorf("%s: journal_dir, state_dir, live and daemon_config must be absolute paths", path)
 	}
 	return c, nil
 }

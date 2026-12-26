@@ -251,22 +251,30 @@ func TestUpdateHelperRefusesAnUnsafeConfig(t *testing.T) {
 		h.save(t)
 		return nil
 	}
-	for name, change := range map[string]func() error{
-		"mistyped key":           func() error { return write(strings.Replace(string(full), "{", `{"frozzen":true,`, 1)) },
-		"missing key":            func() error { return without(func() { h.settings.Host = "" }) },
-		"trailing data":          func() error { return write(string(full) + "{}") },
-		"relative journal":       func() error { return without(func() { h.settings.JournalDir = "journal" }) },
-		"relative daemon config": func() error { return without(func() { h.settings.DaemonConfig = "daemon.json" }) },
-		"writable by others": func() error {
-			h.save(t)
+	for name, tc := range map[string]struct {
+		want   string // the rule that must be the one refusing
+		change func() error
+	}{
+		"mistyped key":           {"unknown field", func() error { return write(strings.Replace(string(full), "{", `{"frozzen":true,`, 1)) }},
+		"missing key":            {"are required", func() error { return without(func() { h.settings.Host = "" }) }},
+		"missing state dir":      {"are required", func() error { return without(func() { h.settings.StateDir = "" }) }},
+		"trailing data":          {"trailing data", func() error { return write(string(full) + "{}") }},
+		"relative journal":       {"absolute", func() error { return without(func() { h.settings.JournalDir = "journal" }) }},
+		"relative state dir":     {"absolute", func() error { return without(func() { h.settings.StateDir = "state" }) }},
+		"relative live":          {"absolute", func() error { return without(func() { h.settings.Live = "multica" }) }},
+		"relative daemon config": {"absolute", func() error { return without(func() { h.settings.DaemonConfig = "daemon.json" }) }},
+		"writable by others": {"writable", func() error {
+			if err := write(string(full)); err != nil {
+				return err
+			}
 			return os.Chmod(h.config, 0o620)
-		},
+		}},
 	} {
-		if err := change(); err != nil {
+		if err := tc.change(); err != nil {
 			t.Fatal(err)
 		}
-		if err := runUpdateHelper(context.Background(), h.config, true); err == nil {
-			t.Errorf("%s: accepted", name)
+		if err := runUpdateHelper(context.Background(), h.config, true); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", name, err)
 		}
 		if err := os.Chmod(h.config, 0o600); err != nil {
 			t.Fatal(err)
@@ -309,28 +317,27 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// Compares deadlines rather than racing them, so a loaded host cannot fail it.
 func TestUpdateHelperGivesTheInstallItsOwnDeadline(t *testing.T) {
 	h := newHelperHost(t)
 	oldStage, oldInstall := stageTimeout, installTimeout
 	t.Cleanup(func() { stageTimeout, installTimeout = oldStage, oldInstall })
-	stageTimeout, installTimeout = 2*time.Second, 2*time.Second
+	stageTimeout, installTimeout = 10*time.Second, 20*time.Second // both under the health check's own
+	var stage, install time.Time
 	next := helperTransport
 	helperTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(r.URL.Path, ".tar.gz") {
-			time.Sleep(1200 * time.Millisecond) // a slow download
+			stage, _ = r.Context().Deadline()
 		}
 		return next.RoundTrip(r)
 	})
-	h.onTrial = func(ctx context.Context) {
-		select {
-		case <-ctx.Done():
-		case <-time.After(1200 * time.Millisecond): // a slow start
-		}
-	}
+	h.onTrial = func(ctx context.Context) { install, _ = ctx.Deadline() }
 	if err := runUpdateHelper(context.Background(), h.config, true); err != nil {
 		t.Fatal(err)
 	}
-	h.assertLive(t, helperNew)
+	if stage.IsZero() || !install.After(stage) {
+		t.Fatalf("stage deadline %v, install deadline %v", stage, install)
+	}
 }
 
 // An interrupted install puts the daemon back and leaves the release usable.

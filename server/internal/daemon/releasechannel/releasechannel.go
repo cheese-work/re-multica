@@ -207,10 +207,16 @@ func approve(ctx context.Context, client *http.Client, cfg Config) (*Policy, err
 	}
 	seen := st.Generation
 	p, err := verifyPolicy(cfg, &st, raw)
+	var serr error
 	if st.Generation != seen {
-		return p, errors.Join(err, saveState(cfg.StateDir, st))
+		serr = saveState(cfg.StateDir, st)
+	} else {
+		serr = syncDir(cfg.StateDir) // an earlier save may not have synced
 	}
-	return p, errors.Join(err, syncDir(cfg.StateDir)) // an earlier save may not have synced
+	if serr != nil {
+		return p, serr // alone, so that ErrNoUpdate never covers it
+	}
+	return p, err
 }
 
 // stillApproved rechecks what may have been saved while Stage ran unlocked.
