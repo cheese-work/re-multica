@@ -82,11 +82,10 @@ func failIf(bad bool, format string, args ...any) error {
 
 // Stage returns the path of the verified, probed binary. A failure removes the file this call wrote.
 func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error) {
-	client, unlock, err := open(ctx, &cfg)
+	client, err := open(&cfg)
 	if err != nil {
 		return "", nil, err
 	}
-	defer unlock()
 	var archive, bin []byte
 	do := func(step func() error) {
 		if err == nil {
@@ -97,10 +96,12 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 	do(func() (e error) { archive, e = fetch(ctx, client, p.ArtifactURL, cfg.MaxArchiveBytes); return })
 	do(func() (e error) { bin, e = extractBinary(archive, p, cfg.MaxArchiveBytes); return })
 	do(func() (e error) {
-		staged, e = writeFileAtomic(cfg.StateDir, "multica-"+p.Version+".staged", bin, 0o700)
+		name := fmt.Sprintf("multica-%s-%d.staged", p.Version, p.Generation) // a newer policy's file is its own
+		staged, e = writeFileAtomic(cfg.StateDir, name, bin, 0o700)
 		return
 	})
 	do(func() error { return probe(ctx, cfg, staged, p) })
+	do(func() error { return stillApproved(ctx, cfg.StateDir, p) })
 	if err != nil {
 		os.Remove(staged)
 		return "", nil, err
@@ -111,11 +112,10 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 // Recheck fails unless the channel, as published now, still approves the release
 // that Stage returned. ctx bounds the whole check.
 func Recheck(ctx context.Context, cfg Config, staged string, p *Policy) error {
-	client, unlock, err := open(ctx, &cfg)
+	client, err := open(&cfg)
 	if err != nil {
 		return err
 	}
-	defer unlock()
 	now, err := approve(ctx, client, cfg)
 	if err != nil {
 		return err
@@ -125,22 +125,24 @@ func Recheck(ctx context.Context, cfg Config, staged string, p *Policy) error {
 		"the approval no longer covers the staged release"))
 }
 
-// open refuses a disabled or frozen channel, then takes the state lock.
-func open(ctx context.Context, cfg *Config) (*http.Client, func(), error) {
+// open refuses a disabled or frozen channel, and unreadable state before anything is fetched.
+func open(cfg *Config) (*http.Client, error) {
 	if !cfg.Enabled {
-		return nil, nil, ErrDisabled
+		return nil, ErrDisabled
 	}
 	if cfg.Frozen {
-		return nil, nil, ErrFrozen
+		return nil, ErrFrozen
 	}
-	if err := checkConfig(cfg); err != nil {
-		return nil, nil, err
+	err := checkConfig(cfg)
+	if err == nil {
+		err = loadState(cfg.StateDir, &State{}) // state is replaced atomically, so no lock to read it
 	}
-	unlock, err := lockState(ctx, cfg.StateDir)
-	return &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, unlock, err
+	return &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, err
 }
 
-// lockState makes one caller at a time read and rewrite the channel state.
+// lockState makes one caller at a time read and rewrite the channel state. It is
+// never held across network or probe work: a rollback waits for it in Quarantine
+// while the daemon is stopped.
 func lockState(ctx context.Context, stateDir string) (func(), error) {
 	f, err := os.OpenFile(filepath.Join(stateDir, lockFileName), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -166,14 +168,19 @@ func lockState(ctx context.Context, stateDir string) (func(), error) {
 
 // approve checks the published policy against the stored state. The generation
 // of every authentic newer policy is saved, even one that is refused, so that an
-// older approval cannot be served again. The caller holds the state lock.
+// older approval cannot be served again.
 func approve(ctx context.Context, client *http.Client, cfg Config) (*Policy, error) {
-	var st State
-	if err := loadState(cfg.StateDir, &st); err != nil {
-		return nil, err
-	}
 	raw, err := fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes)
 	if err != nil {
+		return nil, err
+	}
+	unlock, err := lockState(ctx, cfg.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	var st State
+	if err := loadState(cfg.StateDir, &st); err != nil {
 		return nil, err
 	}
 	seen := st.Generation
@@ -182,6 +189,22 @@ func approve(ctx context.Context, client *http.Client, cfg Config) (*Policy, err
 		err = errors.Join(err, saveState(cfg.StateDir, st))
 	}
 	return p, err
+}
+
+// stillApproved rechecks what may have been saved while Stage ran unlocked.
+func stillApproved(ctx context.Context, stateDir string, p *Policy) error {
+	unlock, err := lockState(ctx, stateDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var st State
+	if err := loadState(stateDir, &st); err != nil {
+		return err
+	}
+	return errors.Join(
+		failIf(slices.Contains(st.Quarantined, p.BinarySHA256), "binary %s is quarantined", p.BinarySHA256),
+		failIf(st.Generation != p.Generation, "generation %d was replaced by %d while staging", p.Generation, st.Generation))
 }
 
 // saveState returns once the state would survive power loss.

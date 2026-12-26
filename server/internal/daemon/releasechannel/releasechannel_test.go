@@ -446,19 +446,19 @@ func TestStageRejects(t *testing.T) {
 			os.Symlink(filepath.Join(f.cfg.StateDir, "absent"), filepath.Join(f.cfg.StateDir, stateFileName))
 		}},
 		{name: "live executable resolves into the state directory", before: func(f *fixture) {
-			target := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			target := filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 			os.WriteFile(target, []byte(liveBytes), 0o700)
 			os.Remove(f.live)
 			os.Symlink(target, f.live)
 		}},
 		{name: "relative live path inside the state directory", before: func(f *fixture) {
-			f.live = filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			f.live = filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 			os.WriteFile(f.live, []byte(liveBytes), 0o700)
 			cwd, _ := os.Getwd()
 			f.cfg.LiveExecutable, _ = filepath.Rel(cwd, f.live)
 		}},
 		{name: "live link at the staged destination pointing outside", before: func(f *fixture) {
-			f.cfg.LiveExecutable = filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+			f.cfg.LiveExecutable = filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 			os.Symlink(f.live, f.cfg.LiveExecutable)
 		}},
 		{name: "wrong probe version", before: func(f *fixture) {
@@ -573,7 +573,7 @@ func TestStageRejectsBadStateBeforeFetching(t *testing.T) {
 func TestStageKeepsPreexistingDestination(t *testing.T) {
 	f := newFixture(t)
 	f.publish()
-	dst := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+	dst := filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 	if err := os.Mkdir(dst, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +592,7 @@ func TestProbeRejectsStagedFileChangedBeforeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(filepath.Dir(f.cfg.StateDir), "executed")
-	staged := filepath.Join(f.cfg.StateDir, "multica-1.3.0.staged")
+	staged := filepath.Join(f.cfg.StateDir, "multica-1.3.0-5.staged")
 	changed := "#!/bin/sh\ntouch '" + marker + "'\necho 'multica 1.3.0'\n"
 	if err := os.WriteFile(staged, []byte(changed), 0o700); err != nil {
 		t.Fatal(err)
@@ -786,4 +786,52 @@ func (f *fixture) republish() {
 	f.policyBody = nil
 	f.mu.Unlock()
 	f.publish()
+}
+
+func TestStageIsOvertakenByANewerPolicy(t *testing.T) {
+	f := newFixture(t)
+	f.publish()
+	release, result := StallDownload(t, &f.cfg)
+	f.p.Generation++
+	f.republish()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	staged, _, err := Stage(ctx, f.cfg)
+	if err != nil {
+		t.Fatalf("second Stage: %v", err)
+	}
+	release()
+	if err := <-result; !errors.Is(err, ErrRejected) {
+		t.Fatalf("overtaken Stage = %v", err)
+	}
+	if _, err := os.Stat(staged); err != nil { // the loser removes only its own file
+		t.Fatalf("newer staged file: %v", err)
+	}
+}
+
+// Saving a refused policy must never lower the generation or cross channels.
+func TestStageLeavesStateAloneForAnOlderOrForeignPolicy(t *testing.T) {
+	for name, change := range map[string]func(*Policy){
+		"older":         func(p *Policy) { p.Generation-- },
+		"other channel": func(p *Policy) { p.Channel, p.Generation = "beta", p.Generation+1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish()
+			if _, _, err := f.stage(); err != nil {
+				t.Fatal(err)
+			}
+			seen := readState(t, f.cfg.StateDir)
+			change(&f.p)
+			f.republish()
+			for range 2 {
+				if _, _, err := f.stage(); !errors.Is(err, ErrRejected) {
+					t.Fatalf("Stage = %v", err)
+				}
+			}
+			if got := readState(t, f.cfg.StateDir); got.Generation != seen.Generation || got.PayloadSHA256 != seen.PayloadSHA256 {
+				t.Fatalf("state = %+v, was %+v", got, seen)
+			}
+		})
+	}
 }
