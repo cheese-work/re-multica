@@ -21,10 +21,12 @@ type DashboardMetricPoint struct {
 // GetDashboardMetrics lists the stored points between ?since and ?until
 // (YYYY-MM-DD, ICT days, inclusive; default: the last 30 days). The points are
 // workspace totals that include private projects, so a member who cannot see
-// every project gets none.
+// every project gets none. Scopes other than delivery totals (connector usage
+// and quota) go to human owners and admins only.
 func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
 		return
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
@@ -48,7 +50,10 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
-	params := db.ListMetricPointsParams{WorkspaceID: parseUUID(workspaceID)}
+	// An agent run acts as its owner; app data reaches it through Apps grants only.
+	actor, _ := h.resolveActor(r, requestUserID(r), workspaceID)
+	params := db.ListMetricPointsParams{WorkspaceID: parseUUID(workspaceID),
+		AllScopes: actor == "member" && roleAllowed(member.Role, "owner", "admin")}
 	params.Since.Time, params.Since.Valid = bounds["since"], true
 	params.Until.Time, params.Until.Valid = bounds["until"], true
 	rows, err := h.Queries.ListMetricPoints(r.Context(), params)
