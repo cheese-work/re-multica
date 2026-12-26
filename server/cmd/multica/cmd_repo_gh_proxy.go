@@ -91,6 +91,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 		strings.TrimSpace(os.Getenv("MULTICA_GH_PROXY")) == "1" {
 		if daemonPort == "" || taskToken == "" {
 			fmt.Fprintln(os.Stderr, "[multica] gh blocked: missing active task credential for managed gh proxy")
+			cleanup()
 			os.Exit(1)
 		}
 	}
@@ -100,6 +101,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 		resp, err := requestGHProxyAuth(daemonPort, taskToken, info)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[multica] gh auth error: %v\n", err)
+			cleanup()
 			os.Exit(1)
 		}
 		authResp = resp
@@ -109,6 +111,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	case "bot":
 		if authResp.Token == "" {
 			fmt.Fprintln(os.Stderr, "[multica] gh blocked: daemon returned empty bot token")
+			cleanup()
 			os.Exit(1)
 		}
 	case "host", "host_fallback":
@@ -121,6 +124,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 			reason = "operation is not permitted in this task context"
 		}
 		fmt.Fprintf(os.Stderr, "[multica] gh blocked: %s\n", reason)
+		cleanup()
 		os.Exit(1)
 	}
 
@@ -156,6 +160,7 @@ func runRepoGHProxy(_ *cobra.Command, args []string) error {
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
+			cleanup()
 			os.Exit(exitErr.ExitCode())
 		}
 		return runErr

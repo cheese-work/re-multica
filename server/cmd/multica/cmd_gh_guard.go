@@ -214,6 +214,11 @@ func defaultPartialIntent(args []string, getenv func(string) string, stderr io.W
 	if err != nil || c.Command != "create" || c.Help {
 		return args, noop, nil
 	}
+	for _, flag := range []string{"fill", "fill-first", "fill-verbose"} {
+		if value, ok := c.Flag(flag); ok && value != "false" {
+			return args, noop, nil
+		}
+	}
 	id := strings.TrimSpace(getenv("MULTICA_ISSUE_IDENTIFIER"))
 	if !issueKey.MatchString(id) || issueKey.FindString(id) != id {
 		return args, noop, nil

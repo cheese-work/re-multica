@@ -341,7 +341,7 @@ func TestGHGuardRequiresCloseIntent(t *testing.T) {
 		{"body from commits", "", create(keyed, "--fill"), "RC-315"},
 		{"run issue without a title key", "RC-315", create(plain, "--body", "x"), ""},
 		{"run issue closed", "RC-315", create(plain, "--body", "Closes RC-315"), ""},
-		{"run issue and no title", "RC-315", []string{"pr", "create", "--fill"}, ""},
+		{"run issue and no title", "RC-315", []string{"pr", "create", "--fill"}, "RC-315"},
 		{"not an issue PR", "", create(plain, "--body", "x"), ""},
 		{"not an issue PR without a body", "", create(plain), ""},
 		{"an encoding name outside parentheses", "", create("fix(x): read UTF-8 [squash]", "-b", "x"), ""},
@@ -588,5 +588,21 @@ func TestGHGuardPartialIntentRealInvocation(t *testing.T) {
 	original, _ := os.ReadFile(bodyFile)
 	if string(original) != "Summary" {
 		t.Fatal("caller body file changed")
+	}
+}
+
+func TestGHGuardAutofillIntentStillRefused(t *testing.T) {
+	for _, flag := range []string{"--fill", "--fill-first", "--fill-verbose"} {
+		args := []string{"pr", "create", "--title", "fix(x): y (RC-770) [squash]", flag}
+		var note strings.Builder
+		got, cleanup, err := defaultPartialIntent(args, mapEnv(map[string]string{"MULTICA_ISSUE_IDENTIFIER": "RC-770"}), &note)
+		defer cleanup()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := prtitle.ParseGH(got)
+		if checkCloseIntent(c, mapEnv(map[string]string{"MULTICA_ISSUE_IDENTIFIER": "RC-770"})) == nil || note.Len() != 0 {
+			t.Fatalf("%s must preserve refusal", flag)
+		}
 	}
 }
