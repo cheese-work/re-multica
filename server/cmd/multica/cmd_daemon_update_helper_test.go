@@ -437,9 +437,19 @@ func TestUpdateHelperRefusesTheInstallationBeforeDownloading(t *testing.T) {
 
 // Without its own copy as the required guard, an older guard would be accepted.
 func TestUpdateHelperSupervisorRequiresTheHelpersGuard(t *testing.T) {
-	got, ok := helperSupervisor(helperConfig{Unit: "multica.service"}, "/opt/helper").(updatetx.Systemd)
-	if !ok || got.Guard != "/opt/helper" {
-		t.Fatalf("supervisor = %+v", got)
+	var guard string
+	switch s := helperSupervisor(helperConfig{Unit: "multica.service"}, "/opt/helper").(type) {
+	case updatetx.Systemd:
+		if runtime.GOOS != "darwin" {
+			guard = s.Guard
+		}
+	case updatetx.Launchd:
+		if runtime.GOOS == "darwin" {
+			guard = s.Guard
+		}
+	}
+	if guard != "/opt/helper" {
+		t.Fatalf("guard of the supervisor for %s = %q", runtime.GOOS, guard)
 	}
 }
 

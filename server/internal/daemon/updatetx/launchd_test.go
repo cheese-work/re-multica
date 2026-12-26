@@ -138,6 +138,42 @@ func TestLaunchdStopWaitsForTheJobAndItsProcessGroup(t *testing.T) {
 	}
 }
 
+// A retry, possibly by a later helper, still waits for the group the first stop
+// could not prove empty, although launchd has forgotten the job.
+func TestLaunchdStopRetryStillSeesTheSurvivingGroup(t *testing.T) {
+	a := newAgent(t)
+	alive := true
+	groupAlive = func(pid int) bool { return pid == 42 && alive }
+	stop := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+		defer cancel()
+		return a.Launchd.Stop(ctx) // a copy: nothing is remembered in memory
+	}
+	for attempt := range 3 {
+		if err := stop(); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stop %d with group 42 alive: %v", attempt+1, err)
+		}
+	}
+	alive = false
+	if err := stop(); err != nil {
+		t.Fatalf("retry after the group exited: %v", err)
+	}
+	alive = true // the number is reused once the stop has been proven
+	if err := stop(); err != nil {
+		t.Fatalf("a proven stop must be forgotten: %v", err)
+	}
+}
+
+func TestLaunchdStopRefusesAnUnreadableGroupRecord(t *testing.T) {
+	a := newAgent(t)
+	if err := os.WriteFile(filepath.Join(a.Journal, groupFile), []byte("42 nonsense"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Stop(context.Background()); err == nil || slices.Contains(a.calls, "bootout") {
+		t.Fatalf("stop = %v, calls %v", err, a.calls)
+	}
+}
+
 // Recovery starts the daemon without knowing whether it still runs.
 func TestLaunchdStartLoadsOnlyAnUnloadedJob(t *testing.T) {
 	a := newAgent(t)
