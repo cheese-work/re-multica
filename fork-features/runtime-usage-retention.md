@@ -1,8 +1,8 @@
 ### runtime-usage-retention · Keep rolled-up usage when a runtime is removed
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #255
 - **Gap:** Detaching task history dirties the old runtime bucket although no replacement bucket exists.
 - **Reproduce:** Record usage, roll it up, delete its runtime, and run the rollup again; existing hourly totals disappear.
 - **Retire when:** Upstream preserves historical rollups on runtime detach.
