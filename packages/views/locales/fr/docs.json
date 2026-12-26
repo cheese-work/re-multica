@@ -197,5 +197,41 @@
     "make_private_confirm": "Déplacer vers Moi uniquement",
     "published_toast": "Publié dans l'espace de travail",
     "made_private_toast": "Déplacé vers Moi uniquement"
+  },
+  "map": {
+    "view": "Affichage",
+    "view_map": "Carte",
+    "view_text": "Texte",
+    "label": "Carte des composants",
+    "loading": "Dessin de la carte",
+    "error": "La carte contient une erreur",
+    "error_line": "Ligne {{line}} : {{message}}",
+    "open_line": "Ouvrir la ligne {{line}} dans Documents",
+    "duplicate_id": "Deux composants partagent l'identifiant {{id}}",
+    "status": {
+      "done": "Terminé",
+      "partial": "Partiel",
+      "open": "À faire",
+      "unknown": "Inconnu"
+    },
+    "hint": "Sélectionnez un composant pour voir ses détails.",
+    "close": "Fermer",
+    "back": "Retour",
+    "links": "Travaux ici",
+    "neighbours": "Voisins",
+    "from": "Depuis {{name}}",
+    "to": "Vers {{name}}",
+    "you_are_here": "Vous êtes ici : {{name}}",
+    "edge": {
+      "missing": "manquant",
+      "conflict": "conflit"
+    },
+    "other_map": "dans {{title}}",
+    "no_map": "dans aucune carte",
+    "edit": "Modifier dans Documents",
+    "find": "Chercher un composant",
+    "find_placeholder": "Chercher par nom",
+    "show_drawing": "Voir le dessin",
+    "show_list": "Voir la liste"
   }
 }

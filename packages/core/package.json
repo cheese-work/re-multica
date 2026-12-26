@@ -238,6 +238,8 @@
     "./runtimes/qoder": "./runtimes/qoder.ts",
     "./undo": "./undo/index.ts",
     "./docs": "./docs/index.ts",
+    "./docs/component-map": "./docs/component-map.ts",
+    "./docs/component-map-queries": "./docs/component-map-queries.ts",
     "./time/natural": "./time/natural.ts"
   },
   "dependencies": {

@@ -35,6 +35,29 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 窗口足够宽时，有三个及以上标题的文档会在右侧显示大纲，点击标题即可跳转。
 
+## 组件地图
+
+包含地图 ID 和组件表格的文档会以地图形式打开。标题下方的 **地图** / **文本** 开关可在图示和页面本身之间切换。指向评论讨论的链接会直接打开 **文本**。
+
+```markdown
+Map id: `storefront/checkout`
+
+| Id | Name | Problem | Status | Step | Links |
+| --- | --- | --- | --- | --- | --- |
+| `storefront/cart` | Cart | Items vanish after sign-in | open | 1 | - |
+| `storefront/orders` | Orders | Cancelled orders stay open | partial | 2 | - |
+
+| From | To | Label | State |
+| --- | --- | --- | --- |
+| `storefront/cart` | `storefront/orders` | basket | works |
+```
+
+- 状态取值为 `done`, `partial`, `open`, `unknown`；连接取值为 `works`, `missing`, `conflict`。问题描述最多 60 个字符。没有步骤或链接时填 `-`。
+- 选择一个方框即可查看它的问题、状态、链接和相邻组件。**在知识库中编辑** 会带你到对应的行。
+- 地图获得焦点时，方向键移动到相连的方框，`Enter` 打开它（再按一次打开它的第一个链接），`/` 按名称查找，`Esc` 返回。窄屏上地图默认以列表显示。
+- 某一行无法读取时，地图仍会绘制其余部分，并指出出错的行号。
+- 在文档的 Mermaid 代码块中写 `%% layout: TB`、`LR` 或 `rows` 可设置布局方向。
+
 ## 评论文档
 
 点击右上角的评论按钮（或按 `⌘⇧M` / `Ctrl+Shift+M`）打开评论面板，即可在底部输入框直接评论整篇文档。如需针对特定片段讨论，选中文字（每次最多 4,000 个字符）并在选区工具条里点 **评论**，原文摘录会附着到同一输入框上方（也可随时移除引用退回整篇评论）。评论按钮会显示未解决讨论的数量，面板分为 **未解决** 和 **已解决** 两栏。被划线的文字会高亮显示，点击即可打开对应讨论；若该段文字后来被改掉，讨论仍会保留并标记为 **原文已修改**。

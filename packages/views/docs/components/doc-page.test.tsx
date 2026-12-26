@@ -12,6 +12,7 @@ import {
   type ScrollRestorationAdapter,
 } from "../../platform/scroll-restoration";
 import { DOC_COMMENT_SHORTCUT, DocPage } from "./doc-page";
+import { storefrontMap } from "../../component-map/fixtures";
 import enDocs from "../../locales/en/docs.json";
 import enCommon from "../../locales/en/common.json";
 import enEditor from "../../locales/en/editor.json";
@@ -858,5 +859,35 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
 
     await waitFor(() => expect(onDelete).toHaveBeenCalledOnce());
     expect(navMock.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("component map docs", () => {
+  it("adds no switch to a doc that is not a map", async () => {
+    const { container } = mount("Steps");
+    expect((await screen.findByTestId("readonly")).closest("[hidden]")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Map" })).toBeNull();
+    expect(container.querySelector("[hidden]")).toBeNull();
+  });
+
+  it("opens on the map, with the text one click away", async () => {
+    mount(storefrontMap());
+    expect(await screen.findByRole("tab", { name: "Map" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: "Component map" })).toBeInTheDocument();
+    expect(screen.getByTestId("readonly").closest("[hidden]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Text" }));
+    expect(screen.getByTestId("readonly").closest("[hidden]")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Component map" })).toBeNull();
+  });
+
+  it("opens on the text when a link names a comment thread", async () => {
+    navMock.searchParams = new URLSearchParams("thread=t1");
+    try {
+      mount(storefrontMap());
+      expect(await screen.findByRole("tab", { name: "Text" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByTestId("readonly").closest("[hidden]")).toBeNull();
+    } finally {
+      navMock.searchParams = new URLSearchParams();
+    }
   });
 });

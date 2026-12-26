@@ -81,6 +81,9 @@ catalogs:
     cmdk:
       specifier: ^1.1.1
       version: 1.1.1
+    dagre-d3-es:
+      specifier: 7.0.14
+      version: 7.0.14
     entities:
       specifier: ^6.0.1
       version: 6.0.1
@@ -1366,6 +1369,9 @@ importers:
       cmdk:
         specifier: 'catalog:'
         version: 1.1.1(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      dagre-d3-es:
+        specifier: 'catalog:'
+        version: 7.0.14
       docx-preview:
         specifier: ^0.4.1
         version: 0.4.1

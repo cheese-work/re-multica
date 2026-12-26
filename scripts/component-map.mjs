@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Component maps: Markdown docs that hold a component table and an edge table.
 // The tables are the source. The Mermaid block is generated from them.
+// packages/core/docs/component-map.ts reads the tables, here and in the app.
 //
 //   node scripts/component-map.mjs check <file.md>...     fail on a bad or drifted map
 //   node scripts/component-map.mjs write <file.md>...     redraw the Mermaid blocks
@@ -11,11 +12,7 @@
 // `--docs` reads the maps from the workspace knowledge base through the
 // multica CLI; flags after it (such as --profile) go to that CLI.
 //
-// Format. Search indexes match these words literally, so a doc that differs fails:
-//   Mã bản đồ: `project/region`                           the map id
-//   | Mã | Tên | Vấn đề | Trạng thái | Bước | Link |      components
-//   | Từ | Đến | Nhãn | Tình trạng |                      edges
-// The English words in WORDS work too. An id is `project/slug` in backticks.
+// The table format is described there.
 // Component tables under different headings become groups in the diagram. An
 // edge to another map stays in the table and is not drawn.
 import { execFileSync } from "node:child_process";
@@ -23,119 +20,21 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseMap } from "../packages/core/docs/component-map.ts";
+
+export { parseMap };
 
 export const MAX_BOXES = 12;
-export const MAX_PROBLEM_CHARS = 60;
 // Characters per line in a box. Rows are wide, so their boxes are narrow.
 const WRAP = { TB: 22, LR: 28, rows: 17 };
 
-const WORDS = {
-  components: ["Mã | Tên | Vấn đề | Trạng thái | Bước | Link", "Id | Name | Problem | Status | Step | Links"],
-  edges: ["Từ | Đến | Nhãn | Tình trạng", "From | To | Label | State"],
-};
-
 const STATUS = {
-  done: { words: ["done", "xong"], mark: "●", style: "stroke:#16a34a,fill:#22c55e1f" },
-  partial: { words: ["partial", "một phần"], mark: "◐", style: "stroke:#d97706,fill:#f59e0b1f" },
-  open: { words: ["open", "chưa"], mark: "○", style: "stroke:#dc2626,fill:#ef44441f" },
-  unknown: { words: ["unknown", "chưa rõ"], mark: "?", style: "stroke:#6b7280,fill:#6b72801f,stroke-dasharray:4 3" },
+  done: { mark: "●", style: "stroke:#16a34a,fill:#22c55e1f" },
+  partial: { mark: "◐", style: "stroke:#d97706,fill:#f59e0b1f" },
+  open: { mark: "○", style: "stroke:#dc2626,fill:#ef44441f" },
+  unknown: { mark: "?", style: "stroke:#6b7280,fill:#6b72801f,stroke-dasharray:4 3" },
 };
-const EDGE = {
-  works: { words: ["works", "có"], arrow: "-->" },
-  missing: { words: ["missing", "chưa có"], arrow: "-.->" },
-  conflict: { words: ["conflict", "vướng"], arrow: "<-.->" },
-};
-const ID = /^`([a-z0-9-]+\/[a-z0-9-]+)`$/;
-const MAP_ID = /^(?:Mã bản đồ|Map id): `([a-z0-9-]+(?:\/[a-z0-9-]+)?)`\s*$/;
-// CommonMark: up to three spaces, three or more marks, then the info string.
-const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})\s*([\w-]*)/;
-// Mermaid has no such lines: a block with one ran past its end into the page.
-const MARKDOWN = /^\s*(?:\||#{1,6}\s|`{3}|~{3})/;
-// A line that only makes sense inside a table. The first bar is optional in Markdown.
-const TABLE_ROW = /^\s*(?:\||`[a-z0-9-]+\/[a-z0-9-]+`\s*\|)/;
-// Set by hand in the Mermaid block and kept when it is redrawn.
-const LAYOUT = /^%% layout: (TB|LR|rows)$/m;
-
-const keyOf = (table, word) =>
-  Object.keys(table).find((key) => table[key].words.includes(word.trim().toLowerCase().normalize("NFC")));
-
-function cellsOf(line) {
-  const inner = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
-  return inner.split(/(?<!\\)\|/).map((cell) => cell.replaceAll("\\|", "|").trim());
-}
-
-/** Reads one map. Returns null for a doc without a map id. */
-export function parseMap(markdown, name = "map") {
-  const lines = markdown.replaceAll("\r\n", "\n").split("\n");
-  const map = { name, id: null, title: "", components: [], edges: [], mermaid: null, layout: "TB", errors: [] };
-  const fail = (index, message) => map.errors.push(`${name}:${index + 1}: ${message}`);
-  let heading = "";
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const fence = line.match(FENCE);
-    if (fence) {
-      const start = i;
-      // The closing fence may be longer than the opening one.
-      const close = new RegExp(`^ {0,3}${fence[1]}${fence[1][0]}*\\s*$`);
-      while (++i < lines.length && !close.test(lines[i]));
-      if (i === lines.length) fail(start, "this code block is never closed");
-      if (fence[2] === "mermaid" && !map.mermaid) {
-        const source = lines.slice(start + 1, i).join("\n");
-        map.mermaid = { source, start: start + 1, end: i };
-        map.layout = source.match(LAYOUT)?.[1] ?? "TB";
-        const stray = lines.slice(start + 1, i).findIndex((text) => MARKDOWN.test(text));
-        if (stray >= 0) fail(start + 1 + stray, "the Mermaid block holds Markdown; close its fence above this line");
-      }
-      continue;
-    }
-    const title = line.match(/^#{1,6}\s+(.+)$/);
-    if (title) heading = title[1].trim();
-    map.id ??= line.match(MAP_ID)?.[1] ?? null;
-
-    if (!TABLE_ROW.test(line)) continue;
-    if (!line.trim().startsWith("|") || !/^\s*\|[\s|:-]+$/.test(lines[i + 1] ?? "")) {
-      fail(i, "this table row is outside a table; look for a blank line above it or a missing separator line");
-      continue;
-    }
-    const header = cellsOf(line).join(" | ").normalize("NFC");
-    const rows = [];
-    for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i++) rows.push([i, cellsOf(lines[i])]);
-    i--;
-    const isEdges = WORDS.edges.includes(header);
-    if (!isEdges && !WORDS.components.includes(header)) {
-      // A table with ids and other column names is a mistyped map table, not prose.
-      if (rows.some(([, cells]) => ID.test(cells[0]))) fail(rows[0][0] - 2, `unknown columns "${header}"`);
-      continue;
-    }
-    const width = isEdges ? 4 : 6;
-    for (const [at, cells] of rows) {
-      if (cells.length !== width) { fail(at, `expected ${width} cells, found ${cells.length}`); continue; }
-      const id = cells[0].match(ID)?.[1];
-      if (!id) { fail(at, `bad id ${cells[0] || "(empty)"}`); continue; }
-      if (isEdges) {
-        const to = cells[1].match(ID)?.[1];
-        const state = keyOf(EDGE, cells[3]);
-        if (!to) fail(at, `bad id ${cells[1] || "(empty)"}`);
-        if (!cells[2]) fail(at, "an edge needs a label");
-        // Mermaid prints escaped characters of an edge label as they are.
-        if (/["<>&#|`]/.test(cells[2])) fail(at, `the label "${cells[2]}" has a character Mermaid cannot draw`);
-        if (!state) fail(at, `unknown edge state "${cells[3]}"`);
-        if (to && state) map.edges.push({ from: id, to, label: cells[2], state, line: at + 1 });
-        continue;
-      }
-      const [, label, problem, statusWord, step, links] = cells;
-      const status = keyOf(STATUS, statusWord);
-      if (!label) fail(at, `${id} has no name`);
-      if (!problem) fail(at, `${id} has no problem`);
-      if ([...problem].length > MAX_PROBLEM_CHARS) fail(at, `the problem of ${id} is longer than ${MAX_PROBLEM_CHARS} characters`);
-      if (!status) fail(at, `unknown status "${statusWord}"`);
-      if (!/^(-|\d+)$/.test(step)) fail(at, `step of ${id} must be a number or "-"`);
-      map.components.push({ id, name: label, problem, status: status ?? "unknown", step: step === "-" ? null : Number(step), links, group: heading, line: at + 1 });
-    }
-  }
-  return map.id ? map : null;
-}
+const ARROW = { works: "-->", missing: "-.->", conflict: "<-.->" };
 
 // Characters with a meaning in a quoted Mermaid label.
 const text = (value) =>
@@ -155,7 +54,7 @@ function wrap(value, width) {
 export function drawMap(map) {
   const node = new Map(map.components.map((component, index) => [component.id, `c${index + 1}`]));
   const box = (c) => `${node.get(c.id)}["${STATUS[c.status].mark} ${text(c.name)}<br/>${wrap(c.problem, WRAP[map.layout])}"]:::${c.status}`;
-  const arrow = (from, to, label, state) => `${from} ${EDGE[state].arrow}|"${label}"| ${to}`;
+  const arrow = (from, to, label, state) => `${from} ${ARROW[state]}|"${label}"| ${to}`;
   const groups = [...new Set(map.components.map((c) => c.group))];
   const groupOf = new Map(map.components.map((c) => [c.id, groups.indexOf(c.group)]));
   const drawn = map.edges.filter((edge) => node.has(edge.from) && node.has(edge.to));
@@ -179,7 +78,7 @@ export function drawMap(map) {
     const [a, b] = key.split(" ").map((n) => `g${Number(n) + 1}`);
     const [down, up] = [edges.some((e) => e.down), edges.some((e) => !e.down)];
     const label = edges.map((e) => `${down && up ? (e.down ? "↓ " : "↑ ") : ""}${text(e.label)}`).join("<br/>");
-    const arrow = down && up ? "<-->" : EDGE[edges[0].state].arrow;
+    const arrow = down && up ? "<-->" : ARROW[edges[0].state];
     out.push(`  ${down ? a : b} ${arrow}|"${label}"| ${down ? b : a}`);
   }
 
