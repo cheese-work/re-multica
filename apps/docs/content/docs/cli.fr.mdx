@@ -539,7 +539,7 @@ Le chemin doit commencer par `/api/` ; les redirections ne sont pas suivies, un 
 
 ## Actions sur les runtimes, les agents et les automatisations [#more-actions]
 
-Ces commandes affichent du JSON. Celles qui annulent ou retirent quelque chose demandent confirmation ; `--yes` l'évite. Certaines sont réservées aux personnes et le serveur les refuse aux agents.
+Ces commandes affichent du JSON. Celles qui retirent quelque chose, ainsi que `agent cancel-tasks`, demandent confirmation ; `--yes` l'évite. Certaines sont réservées aux personnes et le serveur les refuse aux agents.
 
 ```bash
 multica runtime restart <runtime-id>
@@ -548,6 +548,7 @@ multica runtime cancel-update <runtime-id> <update-id>
 multica runtime rate-limits [runtime-id]
 multica agent runtime-order get <agent-id>
 multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
 multica agent cancel-tasks <agent-id>
 multica agent skills enable|disable <agent-id> <skill-id>
 multica autopilot replay-delivery <autopilot-id> <delivery-id>

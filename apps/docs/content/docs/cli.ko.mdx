@@ -539,7 +539,7 @@ multica api GET '/api/issues?limit=5'
 
 ## 런타임, 에이전트, 자동화 작업 [#more-actions]
 
-모두 JSON을 출력합니다. 취소하거나 제거하는 명령은 먼저 확인하며 `--yes`로 건너뜁니다. 일부는 사람 전용이며 서버가 에이전트의 요청을 거부합니다.
+모두 JSON을 출력합니다. 제거하는 명령과 `agent cancel-tasks`는 먼저 확인하며 `--yes`로 건너뜁니다. 일부는 사람 전용이며 서버가 에이전트의 요청을 거부합니다.
 
 ```bash
 multica runtime restart <runtime-id>
@@ -548,6 +548,7 @@ multica runtime cancel-update <runtime-id> <update-id>
 multica runtime rate-limits [runtime-id]
 multica agent runtime-order get <agent-id>
 multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
 multica agent cancel-tasks <agent-id>
 multica agent skills enable|disable <agent-id> <skill-id>
 multica autopilot replay-delivery <autopilot-id> <delivery-id>

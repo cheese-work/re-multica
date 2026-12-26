@@ -91,7 +91,7 @@ func TestAgentActions(t *testing.T) {
 	checkNamedActions(t, register, []namedActionCase{
 		{args: []string{"runtime-order", "get", "a1"}, want: "GET /api/agents/a1/runtime-order"},
 		{args: []string{"runtime-order", "set", "a1", "--runtime-ids", "r1,r2"}, want: `PUT /api/agents/a1/runtime-order {"entries":[{"keep_settings":true,"runtime_id":"r1"},{"keep_settings":true,"runtime_id":"r2"}]}`},
-		{args: []string{"runtime-order", "set", "a1", "--runtime-ids", ""}, want: `PUT /api/agents/a1/runtime-order {"entries":[]}`},
+		{args: []string{"runtime-order", "set", "a1", "--clear"}, want: `PUT /api/agents/a1/runtime-order {"entries":[]}`, remove: true},
 		{args: []string{"cancel-tasks", "a1"}, want: "POST /api/agents/a1/cancel-tasks", remove: true},
 		{args: []string{"skills", "enable", "a1", "s1"}, want: `PUT /api/agents/a1/skills/s1/enabled {"enabled":true}`},
 		{args: []string{"skills", "disable", "a1", "s1"}, want: `PUT /api/agents/a1/skills/s1/enabled {"enabled":false}`},
@@ -106,4 +106,17 @@ func TestAutopilotActions(t *testing.T) {
 		{args: []string{"collaborator-add", actionUUID, "Ada"}, want: "POST " + base + `/collaborators {"user_id":"` + actionUUID2 + `"}`},
 		{args: []string{"collaborator-remove", actionUUID, "Ada"}, want: "DELETE " + base + "/collaborators/" + actionUUID2, remove: true},
 	})
+}
+
+func TestRuntimeOrderSetNeverClearsByAccident(t *testing.T) {
+	for _, flags := range [][]string{
+		{}, {"--runtime-ids", ""}, {"--runtime-ids", ","}, {"--runtime-ids", "r1,"}, {"--runtime-ids", " "},
+		{"--runtime-ids", "r1", "--clear"},
+	} {
+		register := func(root *cobra.Command) { addAgentActions(root, &cobra.Command{Use: "skills"}) }
+		writes, err := runNamedAction(t, register, "", append([]string{"runtime-order", "set", "a1", "--yes"}, flags...)...)
+		if err == nil || len(writes) != 0 {
+			t.Errorf("%q: err = %v, sent %q", flags, err, writes)
+		}
+	}
 }

@@ -554,7 +554,7 @@ The path must start with `/api/`; redirects are not followed, a non-2xx status e
 
 ## Runtime, agent, and automation actions [#more-actions]
 
-These print JSON. Commands that cancel or remove something ask first; `--yes` skips. Some are reserved for people, and the server refuses them for agents.
+These print JSON. Commands that remove something, and `agent cancel-tasks`, ask first; `--yes` skips. Some are reserved for people, and the server refuses them for agents.
 
 ```bash
 multica runtime restart <runtime-id>
@@ -563,6 +563,7 @@ multica runtime cancel-update <runtime-id> <update-id>
 multica runtime rate-limits [runtime-id]
 multica agent runtime-order get <agent-id>
 multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
 multica agent cancel-tasks <agent-id>
 multica agent skills enable|disable <agent-id> <skill-id>
 multica autopilot replay-delivery <autopilot-id> <delivery-id>
