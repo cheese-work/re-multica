@@ -45,13 +45,13 @@ export function RunLabel({ issueId, taskId }: { issueId: string; taskId: string 
   if (model) rows.push([t(($) => $.run_label.model_id), model, true]);
 
   return (
-    // On phones the label gets a line of its own, clear of the header actions.
-    <span data-run-label="" className="contents max-[760px]:order-last max-[760px]:block max-[760px]:basis-full max-[760px]:pl-8">
+    // In narrow comment cards the label gets a line clear of the header actions.
+    <span data-run-label="" className="contents @max-[480px]/comment:order-last @max-[480px]/comment:block @max-[480px]/comment:basis-full @max-[480px]/comment:pl-8">
       <Popover>
         <PopoverTrigger
           className={cn(
             // The pseudo element gives the 22px chip a 44px press area.
-            "relative inline-flex h-[22px] min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-sm text-micro max-[760px]:after:top-0 after:absolute after:inset-x-0 after:-inset-y-[11px] hover:ring-1 hover:ring-border focus-visible:outline-2 focus-visible:outline-ring",
+            "relative inline-flex h-[22px] min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-micro @max-[480px]/comment:after:top-0 after:absolute after:inset-x-0 after:-inset-y-[11px] hover:ring-1 hover:ring-border focus-visible:outline-2 focus-visible:outline-ring",
             tier && "bg-muted px-1.5",
           )}
           aria-label={t(($) => $.run_label.button, {
@@ -59,9 +59,9 @@ export function RunLabel({ issueId, taskId }: { issueId: string; taskId: string 
           })}
         >
           {tier && <span className="font-medium text-foreground">{tier}</span>}
-          {tier && model && <span aria-hidden="true" className="text-muted-foreground max-[760px]:hidden">·</span>}
+          {tier && model && <span aria-hidden="true" className="text-muted-foreground @max-[480px]/comment:hidden">·</span>}
           {model && (
-            <span className={cn("max-w-[220px] truncate font-mono text-muted-foreground", tier && "max-[760px]:hidden")}>
+            <span className={cn("max-w-[220px] truncate font-mono text-muted-foreground", tier && "@max-[480px]/comment:hidden")}>
               {shortModel(model)}
             </span>
           )}

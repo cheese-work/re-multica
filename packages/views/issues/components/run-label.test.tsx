@@ -46,7 +46,7 @@ describe("RunLabel", () => {
 
   it("hides the model behind the tier on narrow screens only when there is a tier", () => {
     show({ preset: { tier: "deep", effort: "high" }, usage: [usage(opus, 1)] });
-    expect(screen.getByText("claude-opus-5-6").className).toContain("max-[760px]:hidden");
+    expect(screen.getByText("claude-opus-5-6").className).toContain("@max-[480px]/comment:hidden");
   });
 
   it.each([

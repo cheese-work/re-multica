@@ -2,13 +2,23 @@ import { expect, test } from "@playwright/test";
 import pg from "pg";
 import { createTestApi } from "./helpers";
 
+// Share authentication across the cases; repeated sign-ins hit the API rate limit.
+let api: Awaited<ReturnType<typeof createTestApi>>;
+test.beforeAll(async () => { api = await createTestApi(); });
+
 for (const scenario of [
   { width: 390, name: "Captain Lead", tier: "balanced" },
   { width: 390, name: "DevPool", tier: "eco" },
+  { width: 768, name: "Captain Lead", tier: "balanced" },
+  { width: 1024, name: "Captain Lead", tier: "balanced" },
+  { width: 1280, name: "Captain Lead", tier: "balanced" },
+  { width: 390, name: "Captain Lead", tier: null },
+  { width: 768, name: "Captain Lead", tier: null },
+  { width: 1024, name: "Captain Lead", tier: null },
+  { width: 1280, name: "Captain Lead", tier: null },
   { width: 1440, name: "Captain Lead", tier: "balanced" },
 ]) {
   test(`run label stays contained: ${scenario.name}, ${scenario.tier}, ${scenario.width}px`, async ({ page }, testInfo) => {
-    const api = await createTestApi();
     const db = new pg.Client(process.env.DATABASE_URL);
     await db.connect();
     let runtimeId: string | undefined;
@@ -44,12 +54,11 @@ for (const scenario of [
         const tasks = await response.json();
         await route.fulfill({ response, json: tasks.map((run: { id: string }) =>
           run.id === task.rows[0].id
-            ? { ...run, preset: { tier: scenario.tier, effort: "medium" } }
+            ? { ...run, preset: scenario.tier ? { tier: scenario.tier, effort: "medium" } : null, usage: [{ provider: "claude", model: "claude-opus-5-6-20261201", input_tokens: 1000, output_tokens: 900, cache_read_tokens: 0, cache_write_tokens: 0 }] }
             : run) });
       });
       await page.addInitScript((token) => {
         localStorage.setItem("multica_token", token!);
-        localStorage.setItem("multica:chat:isOpen", "false");
       }, api.getToken());
       await page.setViewportSize({ width: scenario.width, height: 900 });
       await page.goto(`/${workspace.slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
@@ -61,17 +70,26 @@ for (const scenario of [
         let row = el.parentElement!;
         while (!row.querySelector("[data-comment-actions]")) row = row.parentElement!;
         const rowBox = row.getBoundingClientRect();
-        const textBox = el.querySelector("span")!.getBoundingClientRect();
-        const actionsBox = row.querySelector("[data-comment-actions]")!.getBoundingClientRect();
+        const inside = (box: DOMRect, outer: DOMRect) =>
+          box.left >= outer.left - 1 && box.right <= outer.right + 1 &&
+          box.top >= outer.top - 1 && box.bottom <= outer.bottom + 1;
+        const textBoxes = [...el.querySelectorAll("span")]
+          .filter((span) => span.getClientRects().length)
+          .map((span) => span.getBoundingClientRect());
+        const buttons = [...row.querySelectorAll("button")]
+          .filter((button) => button.getClientRects().length);
         return {
-          textInside: textBox.left >= chipBox.left && textBox.right <= chipBox.right + 1,
-          actionsInside: actionsBox.left >= rowBox.left && actionsBox.right <= rowBox.right + 1,
+          rowWidth: rowBox.width,
+          chipWidth: chipBox.width,
+          textInside: textBoxes.every((box) => inside(box, chipBox)),
+          actionsInside: buttons.every((button) => inside(button.getBoundingClientRect(), rowBox)),
           rowOverflow: row.scrollWidth - row.clientWidth,
           pageOverflow: document.documentElement.scrollWidth - innerWidth,
         };
       });
       await page.screenshot({ path: testInfo.outputPath("run-label.png") });
-      expect(geometry).toEqual({ textInside: true, actionsInside: true, rowOverflow: 0, pageOverflow: 0 });
+      console.log(`${scenario.width}px / ${scenario.tier ?? "model only"}: ${JSON.stringify(geometry)}`);
+      expect(geometry).toMatchObject({ textInside: true, actionsInside: true, rowOverflow: 0, pageOverflow: 0 });
       await chip.click();
       await expect(page.getByText("This run used", { exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
