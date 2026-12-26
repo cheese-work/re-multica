@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -23,6 +24,21 @@ type agentListItem struct {
 	Instructions       *struct{}        `json:"instructions,omitempty"`
 	SystemInstructions *struct{}        `json:"system_instructions,omitempty"`
 	Skills             []agentListSkill `json:"skills"`
+}
+
+// MarshalJSON preserves the list projection when the embedded response has its
+// own marshaler, while retaining the identity-only form for restricted readers.
+func (a agentListItem) MarshalJSON() ([]byte, error) {
+	if a.SetupRedacted {
+		return a.AgentResponse.MarshalJSON()
+	}
+	type response AgentResponse
+	return json.Marshal(struct {
+		response
+		Instructions       *struct{}        `json:"instructions,omitempty"`
+		SystemInstructions *struct{}        `json:"system_instructions,omitempty"`
+		Skills             []agentListSkill `json:"skills"`
+	}{response: response(a.AgentResponse), Skills: a.Skills})
 }
 
 // agentListSkill is AgentSkillSummary without the description.

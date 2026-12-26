@@ -392,3 +392,23 @@ func (h *Handler) loadInvocationTargetsByAgent(ctx context.Context, agents []db.
 	}
 	return out, true
 }
+
+// canReadAgentSetup judges agent reads by their attributed human. Unattributed
+// automation retains workspace-internal access for scheduled collaboration.
+func (h *Handler) canReadAgentSetup(r *http.Request, a db.Agent, actorType, actorID, workspaceID string) bool {
+	if actorType == "agent" {
+		task, ok := h.taskFromRequestHeader(r)
+		if !ok || uuidToString(task.AgentID) != actorID {
+			return false
+		}
+		if !task.OriginatorUserID.Valid {
+			return true
+		}
+		actorType, actorID = "member", uuidToString(task.OriginatorUserID)
+	}
+	member, err := h.getWorkspaceMember(r.Context(), actorID, workspaceID)
+	if actorType == "member" && (err != nil || member.Role == "guest") {
+		return false
+	}
+	return h.canAccessPrivateAgent(r.Context(), a, actorType, actorID, workspaceID)
+}

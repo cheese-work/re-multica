@@ -55,8 +55,9 @@ type AgentConversationStarter struct {
 }
 
 type AgentResponse struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
+	SetupRedacted bool   `json:"setup_redacted,omitempty"`
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspace_id"`
 	// RuntimeID is the empty string when the agent is unbound — it kept its
 	// configuration and history when its runtime was deleted, and needs a new
 	// runtime before it can run again (MUL-5559). The wire type stays a string
@@ -158,6 +159,15 @@ type AgentResponse struct {
 	UpdatedAt             string                 `json:"updated_at"`
 	ArchivedAt            *string                `json:"archived_at"`
 	ArchivedBy            *string                `json:"archived_by"`
+}
+
+// MarshalJSON keeps restricted replies visibly partial and excludes setup keys.
+func (a AgentResponse) MarshalJSON() ([]byte, error) {
+	if a.SetupRedacted {
+		return json.Marshal(map[string]any{"id": a.ID, "workspace_id": a.WorkspaceID, "name": a.Name, "avatar_url": a.AvatarURL, "status": a.Status, "setup_redacted": true})
+	}
+	type full AgentResponse
+	return json.Marshal(full(a))
 }
 
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
@@ -1448,6 +1458,10 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+		if !h.canReadAgentSetup(r, a, actorType, actorID, workspaceID) {
+			visible = append(visible, guestAgentView(h.agentToResponse(a)))
+			continue
+		}
 		resp := h.agentToResponse(a)
 		// The map is keyed by runtime, and active + archived agents may share one.
 		// Keep the archived guard here as well as in the loader so an active sibling
@@ -1501,8 +1515,12 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := uuidToString(agent.WorkspaceID)
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if !h.canAccessPrivateAgent(r.Context(), agent, actorType, actorID, workspaceID) {
-		writeError(w, http.StatusForbidden, "you do not have access to this agent")
+	if !h.canReadAgentSetup(r, agent, actorType, actorID, workspaceID) {
+		if actorType != "agent" {
+			writeError(w, http.StatusForbidden, "you do not have access to this agent")
+			return
+		}
+		writeJSON(w, http.StatusOK, guestAgentView(h.agentToResponse(agent)))
 		return
 	}
 	resp := h.agentToResponse(agent)
@@ -2133,36 +2151,12 @@ func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool 
 	return uuidToString(agent.OwnerID) == userID
 }
 
-// broadcastAgentResponse strips secret-bearing fields from an
-// AgentResponse before it goes onto the WebSocket bus. Mutation
-// handlers call this when fanning out create/update/archive/restore
-// events: subscribers (which include agent processes that have
-// authenticated with their own task tokens) must not learn another
-// agent's mcp_config via a WS push that bypassed the read-path
-// redaction in ListAgents / GetAgent. The caller still receives the
-// canonical form in the HTTP response; only the broadcast copy is
-// redacted.
-//
-// composio_toolkit_allowlist follows the same fan-out rule: every
-// workspace member subscribes to agent:created/updated/archived, so
-// a non-redacted broadcast would leak the agent owner's per-toolkit
-// allowlist to every member regardless of whether they would have
-// been allowed to read it via GET. Redact unconditionally on the
-// broadcast copy.
+// broadcastAgentResponse publishes identity only. Subscribers refetch setup
+// through the role-aware REST endpoint instead of merging a stripped resource.
 func broadcastAgentResponse(resp AgentResponse) AgentResponse {
-	out := resp
-	// Every member receives the broadcast, so members-only skills show only
-	// their names.
-	out.Skills = publicAgentSkills(resp.Skills)
-	redactMcpConfig(&out)
-	redactComposioToolkitAllowlist(&out)
-	// Belt-and-suspenders: agentToResponse already masks gateway.token on
-	// every read, so by the time a response reaches this broadcast helper
-	// the field is already "***". Re-mask anyway so a future refactor that
-	// bypasses agentToResponse (e.g. constructing AgentResponse from raw
-	// db.Agent in a new handler) cannot silently leak the token to every
-	// WebSocket subscriber on the workspace, agent processes included.
-	maskGatewayToken(out.RuntimeConfig)
+	out := guestAgentView(resp)
+	out.McpConfigRedacted = true
+	out.ComposioToolkitAllowlistRedacted = true
 	return out
 }
 
@@ -2303,6 +2297,13 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+
+	for key, value := range rawFields {
+		if strings.EqualFold(key, "setup_redacted") && string(value) != "false" {
+			writeError(w, http.StatusBadRequest, "a redacted agent reply cannot be saved; fetch the full agent first")
+			return
+		}
 	}
 
 	// Hard-reject any attempt to write custom_env through the generic

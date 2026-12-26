@@ -280,7 +280,8 @@ func (h *Handler) ListIssueWorkflows(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
 		return
 	}
 	// Store Default on the first read so every client sees the same workflow.
@@ -312,7 +313,16 @@ func (h *Handler) ListIssueWorkflows(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("ListIssueWorkflows decode failed", append(logger.RequestAttrs(r), "workflow_id", uuidToString(row.ID), "error", err)...)
 			continue
 		}
-		resp = append(resp, issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)]))
+		view := issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)])
+		if projectaccess.IsGuestRole(member.Role) {
+			for i := range view.Steps {
+				view.Steps[i].Instructions = ""
+				view.Steps[i].Handler = IssueWorkflowHandlerPayload{Type: "none"}
+				view.Steps[i].RouteByInstructions = nil
+				view.Steps[i].Preset = nil
+			}
+		}
+		resp = append(resp, view)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"workflows": resp, "total": len(resp)})
 }

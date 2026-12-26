@@ -761,6 +761,7 @@ export interface Agent {
 export interface AgentDetail extends Agent {
   /** What this agent's owner wrote. For a system agent this holds only the
    *  workspace's own notes — the product half is `system_instructions`. */
+  setup_redacted?: boolean;
   instructions: string;
   /** Read-only product half of a system agent's prompt, served from the
    *  backend binary. Absent for ordinary agents. */

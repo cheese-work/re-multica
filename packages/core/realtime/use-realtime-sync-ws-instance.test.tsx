@@ -397,6 +397,24 @@ describe("useRealtimeSync — ws instance change", () => {
     }
   });
 
+  it("preserves an open editor's full instructions after a redacted agent event", async () => {
+    vi.useFakeTimers();
+    try {
+      const key = workspaceKeys.agent("ws-1", "agent-1");
+      const full = { id: "agent-1", instructions: "EditorCanary751" };
+      qc.setQueryData(key, full);
+      const ws = createMockWs();
+      renderHook(() => useRealtimeSync(ws, stores), { wrapper: createWrapper(qc) });
+      const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
+      onAny({ type: "agent:status", payload: { agent: { id: "agent-1", name: "Changed", setup_redacted: true } } } as never);
+      await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      expect(qc.getQueryData(key)).toEqual(full);
+      expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refreshes agent list/details after a remote skill update", async () => {
     vi.useFakeTimers();
     try {
