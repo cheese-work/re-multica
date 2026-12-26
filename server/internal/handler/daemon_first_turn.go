@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -79,13 +80,13 @@ func firstTurnIssueContext(parent context.Context) (context.Context, context.Can
 
 // Issue claims share one optional, claim-time pack, including resumes and wakeups.
 func claimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *AgentTaskResponse) bool {
-	return requestHasClientCapability(r, protocol.DaemonCapabilityFirstTurnIssueV1) &&
+	return requestHasClientCapability(r, protocol.DaemonCapabilityFirstTurnIssueV2) &&
 		task.IssueID.Valid && !task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && !task.DocID.Valid
 }
 
 // firstTurnIssue uses the run's visibility and the existing detail renderer.
 // Any unavailable read or exhausted budget falls back to the ordinary CLI reads.
-func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origIssue db.Issue) (json.RawMessage, db.Issue) {
+func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origIssue db.Issue, anchor *resumedRunAnchor) (json.RawMessage, db.Issue) {
 	budgetCtx, cancel, ok := firstTurnIssueContext(r.Context())
 	if !ok {
 		return nil, origIssue
@@ -126,11 +127,16 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 	if err != nil || budgetCtx.Err() != nil {
 		return nil, origIssue
 	}
+	pinned, err := h.pinnedCommentResponses(agentRead, issue)
+	if err != nil {
+		return nil, origIssue
+	}
+	detail.PinnedComments = &pinned
 	issueJSON, err := json.Marshal(projectIssueDetailPayload(detail, nil, true))
 	if err != nil {
 		return nil, origIssue
 	}
-	pack, err := h.firstTurnPack(budgetCtx, task, issue, issueJSON)
+	pack, err := h.firstTurnPack(budgetCtx, task, issue, issueJSON, anchor)
 	if err != nil || budgetCtx.Err() != nil {
 		return nil, origIssue
 	}
@@ -151,6 +157,7 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 }
 
 type firstTurnPack struct {
+	CommentsSince   string            `json:"comments_since,omitempty"`
 	Issue           json.RawMessage   `json:"issue"`
 	Comments        []json.RawMessage `json:"comments"`
 	PullRequests    []map[string]any  `json:"pull_requests"`
@@ -188,23 +195,27 @@ func fitFirstTurnPack(p firstTurnPack) json.RawMessage {
 	}
 }
 
-func (h *Handler) firstTurnPack(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, issueJSON json.RawMessage) (firstTurnPack, error) {
+func (h *Handler) firstTurnPack(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, issueJSON json.RawMessage, anchor *resumedRunAnchor) (firstTurnPack, error) {
 	p := firstTurnPack{Issue: issueJSON, Comments: []json.RawMessage{}, PullRequests: []map[string]any{}}
-	// A prior run's start includes comments posted while that run was working.
-	// Without one, carry root summaries and every complete triggering thread.
+	// Only an adopted session can supply prior conversational memory.
+	var since pgtype.Timestamptz
+	if anchor != nil {
+		since = anchor.StartedAt
+		if since.Valid {
+			p.CommentsSince = since.Time.UTC().Format(time.RFC3339Nano)
+		}
+	}
 	rows, err := h.DB.Query(ctx, `
- WITH anchor AS (SELECT max(started_at) AS at FROM agent_task_queue
- WHERE agent_id IN (SELECT id FROM agent WHERE workspace_id=$1) AND issue_id=$2 AND agent_id=$3 AND id<>$4),
- triggers AS (SELECT comment_thread_root_id(id) AS root FROM comment
- WHERE workspace_id=$1 AND issue_id=$2 AND (id=$5 OR id=ANY($6::uuid[])))
+ WITH triggers AS (SELECT comment_thread_root_id(id) AS root FROM comment
+ WHERE workspace_id=$1 AND issue_id=$2 AND (id=$4 OR id=ANY($5::uuid[])))
  SELECT jsonb_build_object('id',c.id,'parent_id',c.parent_id,'author_type',c.author_type,
  'author_id',c.author_id,'content',c.content,'created_at',c.created_at,'updated_at',c.updated_at,
- 'resolved_at',c.resolved_at,'reply_count',(SELECT count(*) FROM comment r WHERE r.parent_id=c.id)),
- coalesce(c.author_type='member' OR c.id=$5 OR c.id=ANY($6::uuid[]),false)
- FROM comment c CROSS JOIN anchor a WHERE c.workspace_id=$1 AND c.issue_id=$2 AND c.deleted_at IS NULL
- AND (c.created_at>=a.at OR c.updated_at>=a.at OR (a.at IS NULL AND c.parent_id IS NULL)
+ 'resolved_at',c.resolved_at,'attachments',(SELECT coalesce(jsonb_agg(jsonb_build_object('id',f.id,'filename',f.filename)),'[]'::jsonb) FROM attachment f WHERE f.comment_id=c.id AND f.workspace_id=c.workspace_id),'reply_count',(SELECT count(*) FROM comment r WHERE r.parent_id=c.id)),
+ coalesce(c.pinned_at IS NOT NULL OR c.author_type='member' OR c.id=$4 OR c.id=ANY($5::uuid[]),false)
+ FROM comment c WHERE c.workspace_id=$1 AND c.issue_id=$2 AND c.deleted_at IS NULL
+ AND ($3::timestamptz IS NULL OR c.created_at>=$3 OR c.updated_at>=$3 OR c.pinned_at IS NOT NULL
  OR comment_thread_root_id(c.id) IN (SELECT root FROM triggers))
- ORDER BY c.created_at,c.id`, issue.WorkspaceID, issue.ID, task.AgentID, task.ID, task.TriggerCommentID, task.CoalescedCommentIds)
+ ORDER BY c.created_at,c.id`, issue.WorkspaceID, issue.ID, since, task.TriggerCommentID, task.CoalescedCommentIds)
 	if err != nil {
 		return p, err
 	}
@@ -232,14 +243,14 @@ func (h *Handler) firstTurnPack(ctx context.Context, task *db.AgentTaskQueue, is
 		// read from the stored review receipt, never from live GitHub.
 		snapshot := issuePullRequestRowToResponse(pr, true)
 		entry := map[string]any{"number": pr.PrNumber, "url": pr.HtmlUrl, "head_sha": pr.HeadSha, "draft": pr.State == "draft", "snapshot": snapshot,
-			"snapshot_head_sha": pr.SnapshotHeadSha, "snapshot_fetched_at": timestampToPtr(pr.SnapshotFetchedAt), "labels": nil, "last_verdict": nil, "verdict_sha": nil}
+			"snapshot_head_sha": pr.SnapshotHeadSha, "snapshot_fetched_at": timestampToPtr(pr.SnapshotFetchedAt), "labels": nil, "last_pass": nil, "verdict_sha": nil}
 		pass, err := h.Queries.GetAgentReviewPass(ctx, db.GetAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return p, err
 		}
 		if err == nil {
 			entry["labels"] = pass.Labels
-			entry["last_verdict"] = "PASS"
+			entry["last_pass"] = "PASS"
 			entry["verdict_sha"] = pass.HeadSha
 			entry["verdict_at"] = timestampToString(pass.CreatedAt)
 		}

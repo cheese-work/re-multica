@@ -33,7 +33,7 @@ type firstTurnClaim struct {
 func firstTurnClaimRequest(runtimeID string, capable bool) *http.Request {
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
 	if capable {
-		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
+		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
 	}
 	return withURLParam(req, "runtimeId", runtimeID)
 }
@@ -291,7 +291,7 @@ func TestClaimFirstTurnIssueSnapshotsTheFlushedDescription(t *testing.T) {
 func TestClaimNeedsFirstTurnIssueIncludesPriorWorkDirAndUnavailableResume(t *testing.T) {
 	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/api/daemon/runtimes/r1/tasks/claim", nil)
-	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityFirstTurnIssueV1)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityFirstTurnIssueV2)
 	baseTask := &db.AgentTaskQueue{IssueID: pgtype.UUID{Bytes: [16]byte{1}, Valid: true}}
 
 	if !claimNeedsFirstTurnIssue(req, baseTask, &AgentTaskResponse{}) {
@@ -372,7 +372,7 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		record, snapshot := testHandler.firstTurnIssue(firstTurnClaimRequest(runtimeID, true), &task, issue)
+		record, snapshot := testHandler.firstTurnIssue(firstTurnClaimRequest(runtimeID, true), &task, issue, nil)
 		if len(record) != 0 || snapshot.Description != issue.Description {
 			t.Fatal("expected no opening record and the original issue description")
 		}
@@ -460,7 +460,7 @@ type firstTurnCommentObserverDBTX struct {
 }
 
 func (o *firstTurnCommentObserverDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "-- name: ListCommentsForIssue") {
+	if _, bounded := ctx.Deadline(); bounded && strings.Contains(sql, "-- name: ListPrivateProjectIDs") {
 		o.mu.Lock()
 		o.calls++
 		if o.firstCtx == nil {
@@ -524,7 +524,7 @@ func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.
 		"runtime_ids": runtimeIDs,
 		"max_tasks":   3,
 	})
-	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
 
 	var resp struct {
 		Tasks []firstTurnClaim `json:"tasks"`
@@ -600,7 +600,7 @@ func TestClaimFirstTurnIssueIgnoresPriorQuickCreateSession(t *testing.T) {
 	})
 
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
-	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
 	req = withURLParam(req, "runtimeId", runtimeID)
 	var resp struct {
 		Task *struct {
@@ -663,12 +663,12 @@ func TestFirstTurnPackClaimStoredStateAndDelta(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := f.gh.calls.Load()
-	pack, err := testHandler.firstTurnPack(ctx, &task, issue, json.RawMessage(`{"id":"issue"}`))
+	pack, err := testHandler.firstTurnPack(ctx, &task, issue, json.RawMessage(`{"id":"issue"}`), &resumedRunAnchor{StartedAt: pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw := string(fitFirstTurnPack(pack))
-	for _, want := range []string{"trigger kept", "trigger discussion", "own wakeup", reviewHeadH, `"last_verdict":"PASS"`, `"labels":["hold"]`, f.taskID, `"read_at"`} {
+	for _, want := range []string{"trigger kept", "trigger discussion", "own wakeup", reviewHeadH, `"last_pass":"PASS"`, `"labels":["hold"]`, f.taskID, `"read_at"`} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("pack missing %q: %s", want, raw)
 		}
@@ -678,5 +678,48 @@ func TestFirstTurnPackClaimStoredStateAndDelta(t *testing.T) {
 	}
 	if f.gh.calls.Load() != before {
 		t.Fatal("pack contacted GitHub")
+	}
+}
+
+// RC-770 review: cold sessions cannot rely on a previous run's memory.
+func TestStartPackFreshSessionIncludesOldDecisions(t *testing.T) {
+	withFirstTurnBudget(t, 30*time.Second)
+	ctx := context.Background()
+	rt := createClaimReclaimRuntime(t, ctx, "cold decision")
+	a, i := createClaimReclaimAgentAndIssue(t, ctx, rt, "cold decision")
+	dbfx.Task(t, a, testutil.Cols{"runtime_id": rt, "issue_id": i, "status": "completed", "started_at": testutil.Raw("now()-interval '1 hour'")})
+	c := dbfx.Comment(t, i, "older decision must survive")
+	dbfx.Exec(t, `UPDATE comment SET created_at=now()-interval '2 hour',updated_at=now()-interval '2 hour' WHERE id=$1`, c)
+	dbfx.Task(t, a, testutil.Cols{"runtime_id": rt, "issue_id": i})
+	got := claimFirstTurn(t, rt, true)
+	if !strings.Contains(string(got.FirstTurnIssue), "older decision must survive") {
+		t.Fatalf("cold pack lost decision: %s", got.FirstTurnIssue)
+	}
+}
+func TestStartPackColdIncludesOtherThreadMemberReply(t *testing.T) {
+	withFirstTurnBudget(t, 30*time.Second)
+	ctx := context.Background()
+	rt := createClaimReclaimRuntime(t, ctx, "other thread")
+	a, i := createClaimReclaimAgentAndIssue(t, ctx, rt, "other thread")
+	root := dbfx.Comment(t, i, "other topic")
+	dbfx.Comment(t, i, "owner reply outside trigger", testutil.Cols{"parent_id": root})
+	createCommentTriggeredClaimTask(t, ctx, a, rt, i, nil)
+	got := claimFirstTurn(t, rt, true)
+	if !strings.Contains(string(got.FirstTurnIssue), "owner reply outside trigger") {
+		t.Fatalf("cold pack silently lost reply: %s", got.FirstTurnIssue)
+	}
+}
+func TestStartPackResumedCarriesOldPinnedDecision(t *testing.T) {
+	withFirstTurnBudget(t, 30*time.Second)
+	ctx := context.Background()
+	rt := createClaimReclaimRuntime(t, ctx, "pinned")
+	a, i := createClaimReclaimAgentAndIssue(t, ctx, rt, "pinned")
+	seedPriorRunWithSnapshot(t, a, rt, i, "")
+	c := dbfx.Comment(t, i, "old pinned decision", testutil.Cols{"pinned_at": testutil.Raw("now()"), "pinned_by_type": "member", "pinned_by_id": testUserID})
+	dbfx.Exec(t, `UPDATE comment SET created_at=now()-interval '2 day',updated_at=now()-interval '2 day' WHERE id=$1`, c)
+	dbfx.Task(t, a, testutil.Cols{"runtime_id": rt, "issue_id": i})
+	got := claimFirstTurn(t, rt, true)
+	if !strings.Contains(string(got.FirstTurnIssue), "old pinned decision") {
+		t.Fatalf("pack lost pinned decision: %s", got.FirstTurnIssue)
 	}
 }

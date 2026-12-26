@@ -190,3 +190,21 @@ func TestFreshOpeningGuidanceGating(t *testing.T) {
 		t.Errorf("WithInPlaceLocalDirectory unexpectedly injected %q:\n%s", sharedHeading, inPlaceIssue)
 	}
 }
+
+func TestStartPackFreshFallbackRestoresReads(t *testing.T) {
+	task := Task{IssueID: "i", TriggerCommentID: "c", PriorSessionID: "prior", FirstTurnIssue: json.RawMessage(`{"comments":[]}`)}
+	got := BuildPrompt(task, "codex", WithFreshFallbackContext())
+	if !strings.Contains(got, "multica issue comment list") || strings.Contains(got, "Do not repeat issue") {
+		t.Fatalf("fallback waived cold reads: %s", got)
+	}
+}
+
+func TestStartPackDeltaWithoutConversationRestoresReads(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		task := Task{IssueID: "i", PriorSessionResumeUnavailable: unavailable, FirstTurnIssue: json.RawMessage(`{"comments_since":"2026-12-26T00:00:00Z"}`)}
+		got := BuildPrompt(task, "codex")
+		if !strings.Contains(got, "multica issue comment list i") || strings.Contains(got, "Do not repeat issue") {
+			t.Fatalf("lost conversation reused delta: %s", got)
+		}
+	}
+}

@@ -509,6 +509,9 @@ func buildPromptBody(task Task, provider string) string {
 }
 
 func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) string {
+	if !usableFirstTurnPack(task, opts) {
+		task.FirstTurnIssue = nil
+	}
 	if task.WakeupID != "" {
 		var b strings.Builder
 		fmt.Fprintf(&b, "You are running as a local coding agent for a Multica workspace.\n\nYour assigned issue ID is: %s\n\n[WAKEUP]\n%s\n\n", task.IssueID, task.HandoffNote)
@@ -678,6 +681,9 @@ func buildCommentPrompt(task Task, provider string) string {
 }
 
 func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) string {
+	if !usableFirstTurnPack(task, opts) {
+		task.FirstTurnIssue = nil
+	}
 	var b strings.Builder
 	b.WriteString("You are running as a local coding agent for a Multica workspace.\n\n")
 	fmt.Fprintf(&b, "Your assigned issue ID is: %s\n\n", task.IssueID)
@@ -1368,4 +1374,18 @@ const editedCommentGuidance = "The text quoted in this prompt is the current ver
 // One renderer replaces the same board reads for assignments, comments and wakeups.
 func firstTurnPackPrompt(task Task) string {
 	return "The server assembled this issue start pack at claim time. It answers workflow steps 1 and 2 for the included content.\n\n```json\n" + string(task.FirstTurnIssue) + "\n```\n\nStart at step 3. Do not repeat issue, comment, PR-list, wakeup-list or active-run reads unless new activity arrives or dropped_comments is nonzero and the omitted discussion is needed. PR snapshots are observations, not merge authorization: verify the live head, labels, checks and exact-head review before any PR mutation. Unknown snapshot fields are not PASS.\n"
+}
+
+// A delta is only complete together with the adopted provider conversation.
+func usableFirstTurnPack(task Task, opts promptOpts) bool {
+	if opts.forFreshFallback || len(task.FirstTurnIssue) == 0 {
+		return false
+	}
+	var p struct {
+		CommentsSince string `json:"comments_since"`
+	}
+	if json.Unmarshal(task.FirstTurnIssue, &p) != nil {
+		return false
+	}
+	return p.CommentsSince == "" || (task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable)
 }
