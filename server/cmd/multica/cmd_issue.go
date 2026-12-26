@@ -1964,6 +1964,9 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	body := map[string]any{"title": title}
+	if cmd.Flags().Changed("project") {
+		body["project_id"] = nil // Explicit --project "" survives JSON as an intentional choice.
+	}
 	noStart, _ := cmd.Flags().GetBool("no-start")
 	if noStart {
 		body["suppress_run"] = true
@@ -2001,6 +2004,7 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 	}
+	warnIssueRepos(ctx, client, cmd, desc)
 	if statusFlag != "" {
 		body["status"] = statusFlag
 	}

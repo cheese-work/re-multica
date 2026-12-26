@@ -117,6 +117,8 @@ multica workspace resume
 
 ## Opérations courantes sur les tâches
 
+La création par agent ou jeton exige `--project <id>` ou `--parent <issue>` ; `--project ""` choisit explicitement aucun projet (API : `project_id: null`). Utilisez `multica project list` ou `multica project create --title <name> --repo <url>`. Le CLI avertit si un dépôt cité dans la description ne figure dans aucun projet visible. La création web humaine et la création rapide restent inchangées.
+
 ```bash
 # Consulter et rechercher
 multica issue list

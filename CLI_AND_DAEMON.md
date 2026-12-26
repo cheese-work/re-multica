@@ -833,6 +833,8 @@ multica issue get <id> --fields id,title,status --compact   # server-side field 
 
 ### Create Issue
 
+Agent and token-authenticated issue creation requires `--project <id>` or `--parent <issue>`; use `--project ""` for no project on purpose (API: `project_id: null`). Find or create projects with `multica project list` and `multica project create --title <name> --repo <url>`. The CLI warns when a repository named in the description is attached to no visible project. Human web creation and quick-create are unchanged.
+
 ```bash
 multica issue create --title "Fix login bug" --description "..." --priority high --assignee "Lambda"
 multica issue create --title "Fix login bug" --assignee-id 5fb87ac7-23b5-4a7a-81fa-ed295a54545d
