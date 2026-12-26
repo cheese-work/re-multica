@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -58,9 +59,20 @@ type helperConfig struct {
 var (
 	helperTransport  http.RoundTripper
 	helperSupervisor = func(c helperConfig, self string) updatetx.Supervisor {
-		return updatetx.Systemd{Unit: c.Unit, Health: c.HealthURL, Journal: c.JournalDir, Live: c.Live, Guard: self}
+		return platformSupervisor(runtime.GOOS, c, self)
 	}
 )
+
+// platformSupervisor is launchd on macOS, where "unit" names the job, and a
+// systemd user unit everywhere else.
+func platformSupervisor(goos string, c helperConfig, self string) updatetx.Supervisor {
+	if goos != "darwin" {
+		return updatetx.Systemd{Unit: c.Unit, Health: c.HealthURL, Journal: c.JournalDir, Live: c.Live, Guard: self}
+	}
+	home, _ := os.UserHomeDir() // without one the plist is not found, which refuses
+	plist := filepath.Join(home, "Library", "LaunchAgents", c.Unit+".plist")
+	return updatetx.Launchd{Label: c.Unit, Plist: plist, Health: c.HealthURL, Journal: c.JournalDir, Live: c.Live, Guard: self}
+}
 
 func init() {
 	helper := &cobra.Command{
