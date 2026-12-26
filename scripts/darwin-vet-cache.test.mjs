@@ -7,23 +7,18 @@ const job = workflow.match(/^  backend-darwin-vet:\n([\s\S]*?)(?=^  [\w-]+:)/m)[
 
 test("Darwin vet reuses isolated compiler objects but always executes vet", () => {
   assert.match(job, /id: go\n/);
-  assert.match(job, /prefix=go-build-darwin-arm64-\$\{\{ runner.os }}-\$\{\{ runner.arch }}-\$ImageOS-\$\{\{ steps.go.outputs.go-version }}-/);
+  assert.match(job, /key=go-build-darwin-arm64-\$\{\{ runner.os }}-\$\{\{ runner.arch }}-\$ImageOS-\$\{\{ steps.go.outputs.go-version }}-\$\{\{ hashFiles\('server\/go.sum'\) }}/);
   assert.match(job, /uses: actions\/cache\/restore@/);
-  assert.match(job, /key: \$\{\{ steps.gocache.outputs.prefix }}\$\{\{ github.sha }}/);
-  assert.match(job, /restore-keys: \$\{\{ steps.gocache.outputs.prefix }}/);
+  assert.match(job, /key: \$\{\{ steps.gocache.outputs.key }}/);
+  assert.doesNotMatch(job, /github.sha|restore-keys:/);
   const vet = job.match(/      - name: Vet darwin build\n([\s\S]*?)(?=\n      - name:|$)/)[1];
   assert.doesNotMatch(vet, /\bif:/);
   assert.match(vet, /GOOS: darwin\n          GOARCH: arm64\n        run: go vet \.\/\.\.\./);
 });
 
-test("only a successful main push publishes pruned Darwin objects", () => {
-  const prune = job.match(/      - name: Prune Darwin build cache\n([\s\S]*?)(?=\n      - name:)/)[1];
+test("only a successful main push seeds a missing dependency cache", () => {
   const save = job.match(/      - name: Save Darwin build cache\n([\s\S]*)/)[1];
-  for (const step of [prune, save]) {
-    assert.match(step, /if: \$\{\{ github.event_name == 'push' && steps.gocache.outcome == 'success' }}/);
-    assert.doesNotMatch(step, /always\(\)|!cancelled\(\)/);
-  }
-  assert.match(job, /touch -d '-1 hour' "\$RUNNER_TEMP\/darwin-build-epoch"/);
-  assert.match(prune, /! -newer "\$RUNNER_TEMP\/darwin-build-epoch"/);
+  assert.match(save, /if: \$\{\{ github.event_name == 'push' && steps.gocache.outcome == 'success' && steps.darwincache.outputs.cache-hit != 'true' }}/);
+  assert.doesNotMatch(save, /always\(\)|!cancelled\(\)/);
   assert.match(save, /uses: actions\/cache\/save@/);
 });
