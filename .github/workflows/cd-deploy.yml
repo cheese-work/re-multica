@@ -132,6 +132,8 @@ jobs:
       sha: ${{ needs.authorize.outputs.sha }}
 
   deploy:
+    # The changelog reads the deployed commit from this name: a deployment names the workflow's.
+    name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
     if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]

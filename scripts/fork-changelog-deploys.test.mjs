@@ -29,13 +29,18 @@ const node = (sha, run, job, ...states) => ({
   statuses: { nodes: states.map((state, i) => ({ state, createdAt: `2026-12-24T0${i}:00:00Z`, logUrl: `https://github.com/o/r/actions/runs/${run}/job/${job}` })) },
 });
 const answer = (json) => ({ ok: true, status: 200, json: async () => json, headers: new Headers() });
-const github = (nodes, jobsByRun) => async (url) => {
+const text = (body) => ({ ok: true, status: 200, text: async () => body, headers: new Headers() });
+const runnerLog = (sha) => `2026-12-24T00:00:00.0000000Z   CANDIDATE_SHA: ${sha}\n`.repeat(2);
+// logsByJob: what the deploy job's log says it deployed; a number is the HTTP status instead.
+const github = (nodes, jobsByRun, logsByJob = {}) => async (url) => {
   if (url.endsWith("/graphql")) return answer({ data: { repository: { deployments: { nodes, pageInfo: { hasNextPage: false } } } } });
   if (url.includes("/pulls?")) return answer([]);
+  const log = logsByJob[/jobs\/(\d+)\/logs/.exec(url)?.[1]];
+  if (log) return typeof log === "number" ? { ok: false, status: log } : text(runnerLog(log));
   const jobs = jobsByRun[/runs\/(\d+)\/jobs/.exec(url)?.[1]];
   return jobs ? answer({ jobs }) : { ok: false, status: 404 };
 };
-const jobs = (deployId, verify) => [{ id: deployId, name: "deploy", conclusion: "success" }, { id: deployId + 1, name: "verify", conclusion: verify }];
+const jobs = (deployId, verify, name = "deploy") => [{ id: deployId, name, conclusion: "success" }, { id: deployId + 1, name: "verify", conclusion: verify }];
 
 test("a deploy is the deploy job of a run that was not a dry run", async () => {
   const fetchImpl = github([
@@ -43,9 +48,29 @@ test("a deploy is the deploy job of a run that was not a dry run", async () => {
     node(previous, 2, 21, "SUCCESS"), // the verify job's own deployment
     node(live, 1, 10, "SUCCESS"), // dry run
     node(older, 3, 30, "FAILURE"),
-  ], { 1: jobs(10, "skipped"), 2: jobs(20, "success") });
+  ], { 1: jobs(10, "skipped"), 2: jobs(20, "success") }, { 20: previous });
   const result = await fetchDeployments({ token: "t", repository: "o/r", fetchImpl });
   assert.deepEqual(result.map((d) => [d.sha, d.jobId]), [[previous, "20"]]);
+});
+
+// GitHub records the workflow's commit on the deployment; a manual run can deploy an older one.
+test("the deployed commit is the one the deploy job ran, not the workflow's", async () => {
+  const fetchImpl = github([
+    node(live, 1, 10, "SUCCESS"), // workflow on a newer commit than the candidate
+    node(live, 2, 20, "SUCCESS"), // the same, named by the job
+    node(older, 3, 30, "SUCCESS"), // control: both are the same commit
+  ], { 1: jobs(10, "success"), 2: jobs(20, "success", `deploy ${previous}`), 3: jobs(30, "success") }, { 10: previous, 30: older });
+  const result = await fetchDeployments({ token: "t", repository: "o/r", fetchImpl });
+  assert.deepEqual(result.map((d) => [d.sha, d.jobId]), [[previous, "10"], [previous, "20"], [older, "30"]]);
+});
+
+test("an expired log drops that deploy and the older ones; any other unknown commit fails the list", async () => {
+  const nodes = [node(live, 1, 10, "SUCCESS"), node(live, 2, 20, "SUCCESS"), node(live, 3, 30, "SUCCESS")];
+  const runs = { 1: jobs(10, "success"), 2: jobs(20, "success"), 3: jobs(30, "success") };
+  const read = (logs) => fetchDeployments({ token: "t", repository: "o/r", fetchImpl: github(nodes, runs, logs), retryDelayMs: 0 });
+  assert.deepEqual((await read({ 10: previous, 20: 410, 30: older })).map((d) => d.jobId), ["10"]);
+  await assert.rejects(read({ 10: previous, 20: 500, 30: older }), /log of job 20: HTTP 500/);
+  await assert.rejects(read({ 10: previous, 20: "no-sha", 30: older }), /log of job 20 does not name one deployed commit/);
 });
 
 test("a failed deploy read keeps the entries and drops only the bars", async (context) => {
