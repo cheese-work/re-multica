@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/events"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/realtime"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // A client that abandons a read while its query waits must be recorded as 499
@@ -22,10 +22,7 @@ import (
 // only connection is held, so the first query of GET /api/workspaces/{id}
 // blocks until the client goes away.
 func TestClientCanceledReadRecordedAs499(t *testing.T) {
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
+	dbURL := testutil.DatabaseURL()
 	t.Setenv("DATABASE_MAX_CONNS", "1")
 	t.Setenv("DATABASE_MIN_CONNS", "1")
 	pool, err := newDBPool(t.Context(), dbURL, 0)

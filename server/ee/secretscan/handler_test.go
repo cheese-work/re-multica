@@ -42,11 +42,8 @@ var (
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
-	dbURL := os.Getenv("DATABASE_URL")
-	dbConfigured := dbURL != ""
-	if !dbConfigured {
-		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
+	dbURL := testutil.DatabaseURL()
+	dbConfigured := true
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err == nil {
 		err = pool.Ping(ctx)

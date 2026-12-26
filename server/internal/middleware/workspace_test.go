@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -22,10 +21,7 @@ const testResolverSlug = "middleware-resolver-test"
 // require a DB in environments where one isn't available.
 func openPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
+	dbURL := testutil.DatabaseURL()
 	pool, err := pgxpool.New(context.Background(), dbURL)
 	if err != nil {
 		t.Skipf("skipping: could not connect to database: %v", err)
