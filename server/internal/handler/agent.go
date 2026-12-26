@@ -1576,6 +1576,8 @@ func (h *Handler) redactAgentMutationResponse(r *http.Request, agent db.Agent, a
 }
 
 type CreateAgentRequest struct {
+	// AllowRoleVariant admits a "<name> (<suffix>)" agent beside an active "<name>".
+	AllowRoleVariant     bool                       `json:"allow_role_variant"`
 	Name                 string                     `json:"name"`
 	Description          string                     `json:"description"`
 	Instructions         string                     `json:"instructions"`
@@ -1732,6 +1734,9 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if utf8.RuneCountInString(req.Description) > maxAgentDescriptionLength {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("description must be %d characters or fewer", maxAgentDescriptionLength))
+		return
+	}
+	if h.rejectRoleVariant(w, r, parseUUID(workspaceID), req.Name, pgtype.UUID{}, req.AllowRoleVariant) {
 		return
 	}
 	if req.RuntimeID == "" {
@@ -2026,6 +2031,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateAgentRequest struct {
+	// AllowRoleVariant admits a "<name> (<suffix>)" agent beside an active "<name>".
+	AllowRoleVariant     bool                        `json:"allow_role_variant"`
 	Name                 *string                     `json:"name"`
 	Description          *string                     `json:"description"`
 	Instructions         *string                     `json:"instructions"`
@@ -2319,6 +2326,12 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name != nil && *req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+
+	// Only a rename is checked, so existing variants stay editable.
+	if req.Name != nil && *req.Name != existing.Name &&
+		h.rejectRoleVariant(w, r, existing.WorkspaceID, *req.Name, existing.ID, req.AllowRoleVariant) {
 		return
 	}
 
@@ -3260,6 +3273,17 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if !agent.ArchivedAt.Valid {
 		writeError(w, http.StatusConflict, "agent is not archived")
+		return
+	}
+	var req struct {
+		AllowRoleVariant bool `json:"allow_role_variant"`
+	}
+	// The body is optional.
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if h.rejectRoleVariant(w, r, agent.WorkspaceID, agent.Name, agent.ID, req.AllowRoleVariant) {
 		return
 	}
 
