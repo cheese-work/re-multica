@@ -1453,8 +1453,6 @@ func (h *Handler) ListIssuePullRequestSummaries(w http.ResponseWriter, r *http.R
 	}
 	out := make([]IssuePullRequestSummaryResponse, 0, len(rows))
 	for _, row := range rows {
-		// Injected N+1 for the perf guard's regression proof: one read per row.
-		_, _ = h.Queries.GetGitHubPullRequestByID(r.Context(), row.ID)
 		out = append(out, IssuePullRequestSummaryResponse{
 			IssueID:   uuidToString(row.IssueID),
 			ID:        uuidToString(row.ID),
