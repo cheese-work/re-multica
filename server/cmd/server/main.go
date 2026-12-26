@@ -920,6 +920,7 @@ func main() {
 	// No-op when unconfigured (no App private key).
 	h.PRRefresh.Start(sweepCtx)
 	// Deployment ancestry checks for deployed waits (RC-308); no-op without the App.
+	h.ServerCommit, h.ServerStartedAt = commit, time.Now().UTC()
 	go h.RunDeploymentChecks(sweepCtx)
 
 	// Channel inbound supervisor (MUL-3620): holds the §4.4 WS lease per

@@ -108,3 +108,24 @@ UPDATE issue SET
     updated_at = now()
 WHERE id = @id AND workspace_id = @workspace_id AND revision = @revision
 RETURNING *;
+
+-- name: ListServerDeploymentWorkspaces :many
+SELECT DISTINCT workspace_id FROM github_installation WHERE lower(account_login) = 'cheese-work';
+
+-- name: ListLiveDeployments :many
+-- Include repositories whose delivery waits have never received a deployment.
+WITH repos AS (
+ SELECT repo_owner, repo_name FROM github_deployment_state WHERE workspace_id = @workspace_id AND environment = 'live'
+ UNION
+ SELECT lower(pr.repo_owner), lower(pr.repo_name) FROM github_pull_request pr
+ JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+ JOIN issue_wakeup w ON w.issue_id = ipr.issue_id
+ WHERE pr.workspace_id = @workspace_id AND w.enabled AND w.condition ->> 'type' = 'deployed'
+ AND w.condition ->> 'environment' = 'live'
+)
+SELECT r.repo_owner, r.repo_name, st.sha, st.deployed_at,
+ CASE WHEN st.sha IS NULL THEN 'unknown' WHEN st.status_id = -1 THEN 'server'
+ WHEN st.status_id = 0 THEN 'manual' ELSE 'webhook' END::text AS source
+FROM repos r LEFT JOIN github_deployment_state st ON st.workspace_id = @workspace_id
+ AND st.repo_owner = r.repo_owner AND st.repo_name = r.repo_name AND st.environment = 'live'
+ORDER BY r.repo_owner, r.repo_name;

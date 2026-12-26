@@ -124,6 +124,9 @@ func (h *Handler) RunDeploymentChecks(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
+		if err := h.recordServerDeployment(ctx); err != nil {
+			slog.Warn("deployment: server observation failed", "err", err)
+		}
 		if err := h.checkDeployments(ctx); err != nil {
 			slog.Warn("deployment: sweep failed", "err", err)
 		}
@@ -133,6 +136,38 @@ func (h *Handler) RunDeploymentChecks(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// recordServerDeployment trusts only the linked build commit, never request input.
+// The process start time is fixed: retries cannot supersede a later deployment.
+func (h *Handler) recordServerDeployment(ctx context.Context) error {
+	if !deploySHARe.MatchString(h.ServerCommit) || h.ServerStartedAt.IsZero() {
+		return nil
+	}
+	workspaces, err := h.Queries.ListServerDeploymentWorkspaces(ctx)
+	if err != nil {
+		return err
+	}
+	for _, ws := range workspaces {
+		if err := h.saveDeployment(ctx, ws, "cheese-work", "re-multica", "live", h.ServerCommit, h.ServerStartedAt, -1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListDeployments is a workspace-authenticated, read-only view.
+func (h *Handler) ListDeployments(w http.ResponseWriter, r *http.Request) {
+	ws := h.resolveWorkspaceID(r)
+	if _, ok := h.requireWorkspaceMember(w, r, ws, "workspace not found"); !ok {
+		return
+	}
+	rows, err := h.Queries.ListLiveDeployments(r.Context(), parseUUID(ws))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list deployments")
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, owner, repo, environment, sha string, at time.Time, statusID int64) error {
@@ -146,7 +181,7 @@ func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, o
 var (
 	deployRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 	// A full commit id: a branch or short sha could mean another commit later.
-	deploySHARe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	deploySHARe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
 // RecordDeployment (POST /api/deployments/record) is how a workspace owner or
@@ -228,7 +263,7 @@ func (h *Handler) handleDeploymentStatusEvent(ctx context.Context, body []byte) 
 	}
 	env := strings.ToLower(p.DeploymentStatus.Environment)
 	owner, repo, sha := p.Repository.Owner.Login, p.Repository.Name, p.Deployment.SHA
-	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || sha == "" || p.DeploymentStatus.CreatedAt.IsZero() || p.DeploymentStatus.ID <= 0 {
+	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || !deploySHARe.MatchString(sha) || p.DeploymentStatus.CreatedAt.IsZero() || p.DeploymentStatus.ID <= 0 {
 		return nil
 	}
 	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, p.Installation.ID)
