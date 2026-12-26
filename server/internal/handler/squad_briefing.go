@@ -553,8 +553,9 @@ your part, decide the next step yourself and state it in your result comment:
 - Another member should continue or review the work: @mention exactly that
   member, using the mention markdown under Your Squad. Never ask for a review
   of your own work.
-- A person needs to decide: @mention that person. The leader is not woken;
-  the person replies on the issue.
+- A person needs to decide: ask with a question card (` + "`multica issue question ask`" + `,
+  with a ` + "`gate`" + `) and @mention that person in its ` + "`--content-file`" + `. A plain
+  mention may be muted. The leader is not woken; the person answers on the issue.
 - You are blocked, the work is out of scope, or you are unsure what comes
   next: do not @mention anyone and say why. Your reply goes to the leader, %s.
 - The whole issue is done: say so without @mentioning anyone. The leader

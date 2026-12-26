@@ -623,6 +623,9 @@ export interface Agent {
   runtime_bound?: boolean;
   /** Privacy-safe coarse liveness for a runtime hidden from the runtime list. */
   runtime_availability?: "online" | "unstable" | "offline";
+  /** On list reads, for people who may manage the agent. Read it through
+   *  `listedRuntimeOrder`. Older servers omit it. */
+  runtime_order?: unknown;
   name: string;
   description: string;
   /** Up to three agent-authored first-turn suggestions. Older servers omit it. */

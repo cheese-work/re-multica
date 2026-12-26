@@ -38,6 +38,7 @@ import { agentListOptions } from "@multica/core/workspace/queries";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { AppLink } from "../../navigation";
 import { LarkMark } from "../../settings/components/lark-mark";
+import { useListedRuntimeNote } from "../../agents/components/agent-runtime-place";
 import { useT } from "../../i18n";
 
 function canManageRuntime(
@@ -457,6 +458,7 @@ export function AgentLarkFailureNotice({
   const nowMs = useStaleProgressTick(
     !!initialTool && (initialTool.status === "downloading" || initialTool.status === "verifying"),
   );
+  const placeNote = useListedRuntimeNote(agent);
 
   if (!agent.runtime_id || !runtime || runtime.runtime_mode !== "local" || runtime.status !== "online") {
     return null;
@@ -517,6 +519,7 @@ export function AgentLarkFailureNotice({
             : t(($) => $.connected_apps.lark_cli.manual_command)}
         </Button>
       </div>
+      {placeNote && <p className="text-muted-foreground">{placeNote}</p>}
       {showFallbackCommand && (
         <code
           data-testid="lark-cli-manual-command-fallback"

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   runtimeOrderOptions,
+  runtimePlace,
   startedRuntimeOrder,
   useSaveRuntimeOrder,
 } from "@multica/core/agents/runtime-order";
@@ -25,8 +26,8 @@ import {
   useRateLimitText,
   useWindowViews,
 } from "../../runtimes/components/rate-limit-section";
-import { buildRuntimeMachines, runtimeRowLabel } from "../../runtimes/components/runtime-machines";
 import { backupCandidates, backupEntry } from "../backup-machines";
+import { runtimeNames, runtimeRow, toolOn } from "./agent-runtime-place";
 
 /** More choices than this belong in the full order, which `onManage` opens. */
 const MAX_SUGGESTIONS = 2;
@@ -46,19 +47,19 @@ export function AgentWhereItRunsSection({
   const { t } = useT("agents");
   const { data: order, isError } = useQuery(runtimeOrderOptions(useWorkspaceId(), agent.id));
   const save = useSaveRuntimeOrder(agent.id);
-  const byId = useMemo(() => {
-    const names = new Map<string, { runtime: AgentRuntime; machine: string; tool: string }>();
-    for (const machine of buildRuntimeMachines(runtimes, { now: Date.now(), currentUserId })) {
-      for (const runtime of machine.runtimes) {
-        names.set(runtime.id, { runtime, machine: machine.title, tool: runtimeRowLabel(runtime, machine.title) });
-      }
-    }
-    return names;
-  }, [runtimes, currentUserId]);
-  const nameOf = (id: string) => byId.get(id)?.machine ?? t(($) => $.runtime_order.unknown_runtime);
+  const byId = useMemo(() => new Map(runtimes.map((runtime) => [runtime.id, runtime])), [runtimes]);
+  const names = useMemo(() => runtimeNames(runtimes), [runtimes]);
+  const nameOf = (id: string) => {
+    const name = names.get(id);
+    return name ? toolOn(name) : t(($) => $.runtime_order.unknown_runtime);
+  };
+  const rowOf = (id: string) => ({
+    runtime: byId.get(id),
+    ...(runtimeRow(names, id) ?? { title: t(($) => $.runtime_order.unknown_runtime), detail: null }),
+  });
 
   const entries = order?.entries ?? [];
-  const current = byId.get(agent.runtime_id)?.runtime;
+  const current = byId.get(agent.runtime_id);
   const listed = entries.map((entry) => ({ id: entry.runtime_id, blocked: entry.blocked }));
   // A runtime picked by hand need not be in the list, but the agent runs there.
   const rows = listed.some((row) => row.id === agent.runtime_id)
@@ -68,8 +69,7 @@ export function AgentWhereItRunsSection({
         ...listed,
       ];
   const currentIndex = rows.findIndex((row) => row.id === agent.runtime_id);
-  const nextIndex = rows.findIndex((row, index) => index > currentIndex && !row.blocked);
-  const hasBackup = rows.length > 1;
+  const { hasBackup, nextId, movedFromId } = runtimePlace(order, agent.runtime_id);
 
   // Saving also ends a hold, so while one is on only the full order offers it.
   const suggestions = order && !order.held && !hasBackup && current && currentIndex === 0
@@ -85,6 +85,7 @@ export function AgentWhereItRunsSection({
 
   const notes = order
     ? [
+        movedFromId && t(($) => $.runtime_order.place.moved, { from: nameOf(movedFromId) }),
         !hasBackup && t(($) => $.runtime_order.where.no_backup, { name: nameOf(agent.runtime_id) }),
         order.held && t(($) => $.runtime_order.state_held),
         !order.enabled && t(($) => $.runtime_order.state_off),
@@ -104,7 +105,7 @@ export function AgentWhereItRunsSection({
       <ObjectSectionCard>
         <ol className="divide-y">
           {rows.map(({ id, blocked }, index) => (
-            <MachineRow key={id} position={index + 1} known={byId.get(id)} name={nameOf(id)} current={index === currentIndex}>
+            <MachineRow key={id} position={index + 1} {...rowOf(id)} current={index === currentIndex}>
               {index === currentIndex && (
                 <span className="font-medium text-brand">{t(($) => $.runtime_order.where.runs_here)}</span>
               )}
@@ -116,13 +117,13 @@ export function AgentWhereItRunsSection({
                 </span>
               ) : index !== currentIndex ? (
                 <span className="text-muted-foreground">
-                  {index === nextIndex ? t(($) => $.runtime_order.where.next_backup) : t(($) => $.runtime_order.ready)}
+                  {id === nextId ? t(($) => $.runtime_order.where.next_backup) : t(($) => $.runtime_order.ready)}
                 </span>
               ) : null}
             </MachineRow>
           ))}
           {suggestions.map(({ id }) => (
-            <MachineRow key={id} known={byId.get(id)} name={nameOf(id)} current={false}>
+            <MachineRow key={id} {...rowOf(id)} current={false}>
               <Button
                 size="sm"
                 variant="outline"
@@ -145,14 +146,16 @@ export function AgentWhereItRunsSection({
 
 function MachineRow({
   position,
-  known,
-  name,
+  runtime,
+  title,
+  detail,
   current,
   children,
 }: {
   position?: number;
-  known?: { runtime: AgentRuntime; tool: string };
-  name: string;
+  runtime: AgentRuntime | undefined;
+  title: string;
+  detail: string | null;
   current: boolean;
   children: React.ReactNode;
 }) {
@@ -165,13 +168,13 @@ function MachineRow({
           current ? "border-brand" : "border-dashed border-input",
         )}
       >
-        {known ? <ProviderLogo provider={known.runtime.provider} className="size-4" /> : <Server className="size-4 text-muted-foreground" />}
+        {runtime ? <ProviderLogo provider={runtime.provider} className="size-4" /> : <Server className="size-4 text-muted-foreground" />}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-body font-medium">{name}</p>
-        {known && known.tool !== name && <p className="truncate text-caption text-muted-foreground">{known.tool}</p>}
+        <p className="truncate text-body font-medium">{title}</p>
+        {detail && <p className="truncate text-caption text-muted-foreground">{detail}</p>}
       </div>
-      {known && runtimeReportsRateLimits(known.runtime.provider) && <QuotaLeft runtimeId={known.runtime.id} />}
+      {runtime && runtimeReportsRateLimits(runtime.provider) && <QuotaLeft runtimeId={runtime.id} />}
       <div className="flex shrink-0 items-center justify-end gap-2 text-label sm:min-w-32">{children}</div>
     </li>
   );

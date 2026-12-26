@@ -22,6 +22,11 @@ import (
 // stops the run. A shim or hook refusal returns well within it.
 const pollingGrace = time.Minute
 
+// queuedPollingGrace is how long a polling call may stay open behind an earlier
+// one, counted from its announcement. Some runtimes never report the end of a
+// command they moved to the background, so the earlier call may stay open.
+const queuedPollingGrace = 10 * time.Minute
+
 var (
 	// A sleep counts only where a command starts, not as another's argument.
 	psSleep  = regexp.MustCompile(`(?i)(?:^|[\n;{(|&]|\$[\w:]+[ \t]*=|\bthen\b|\belse\b)[ \t\r]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
@@ -29,14 +34,58 @@ var (
 	psLoop   = regexp.MustCompile(`(?i)\b(?:while|until|do|for|foreach(?:-object(?:\s+-\w+)?)?)\b|\|\s*%`)
 )
 
-// pollingCommand returns why a tool command polls, or "". Inside a PowerShell
+// shellLauncher is how codex reports a command: `/bin/bash -lc '<script>'`.
+var shellLauncher = regexp.MustCompile(`^(?:\S*/)?(?:ba|z|da|k)?sh[ \t]+-l?c[ \t]+(['"])`)
+
+// launchedScript returns the script of a command that is nothing but a shell
+// launcher with one quoted argument, or command itself. Inside those quotes
+// Code cannot see the script's heredocs and comments.
+func launchedScript(command string) string {
+	trimmed := strings.TrimSpace(command)
+	m := shellLauncher.FindStringSubmatch(trimmed)
+	if m == nil {
+		return command
+	}
+	script, closed := strings.CutSuffix(trimmed[len(m[0]):], m[1])
+	if !closed || strings.Contains(script, m[1]) {
+		return command
+	}
+	return script
+}
+
+// A separator or block inside quoted text, as in a commit message or a search
+// pattern, looks like the start of a command. Unless the command names a shell
+// that would run the text, such a string is not read. quotedString matches every
+// string, so that a match never starts at another string's closing quote. An
+// escaped quote would still shift that pairing, so then nothing is blanked.
+var (
+	namesShell   = regexp.MustCompile(`(?i)\b(?:pwsh|powershell|(?:ba|z|da|k)?sh|ssh|adb|eval|iex|invoke-expression)\b`)
+	quotedString = regexp.MustCompile(`"(?:\\.|[^"\\])*"|'[^']*'`)
+	escapedQuote = regexp.MustCompile("[\\\\`@][\"']")
+)
+
+func blankQuotedBlocks(code string) string {
+	return quotedString.ReplaceAllStringFunc(code, func(s string) string {
+		if strings.ContainsAny(s, "\n;{(|&") {
+			return `""`
+		}
+		return s
+	})
+}
+
+// PollingCommand returns why a tool command polls, or "". Inside a PowerShell
 // loop's block any sleep polls; outside one, a sleep of SleepLimitSeconds or
-// more. Heredoc bodies and comments are not read.
-func pollingCommand(command string) string {
+// more. Heredoc bodies and comments are not read. The Claude Code hook refuses
+// what it matches, so such a Bash call fails alone and the run goes on.
+func PollingCommand(command string) string {
+	command = launchedScript(command)
 	if reason := ciguard.CheckCommand(command); reason != "" {
 		return reason
 	}
 	code := ciguard.Code(command)
+	if !namesShell.MatchString(code) && !escapedQuote.MatchString(code) {
+		code = blankQuotedBlocks(code)
+	}
 	loops := psLoopBlocks(code)
 	what := ""
 	check := func(at int, args string) {
@@ -146,15 +195,21 @@ func psSleepSeconds(args string) (seconds float64, ok bool) {
 	return n * unit, err == nil && n >= 0
 }
 
-type pollingCall struct {
-	since  time.Duration
-	reason string
+type commandCall struct {
+	id        string
+	announced time.Duration
+	oldest    time.Duration // when it became the oldest open call
+	reason    string        // why the command polls, or ""
 }
 
-// pollingCalls tracks the tool calls whose command polls until they return.
+// pollingCalls tracks the open command calls in the order they were announced.
+// A runtime announces a call when the model writes it, so a later one can still
+// be queued, unseen by the hook or shim that would refuse it. So pollingGrace
+// runs only for the oldest open call, from when it became the oldest; a call
+// behind it gets queuedPollingGrace.
 type pollingCalls struct {
 	mu   sync.Mutex
-	open map[string]pollingCall
+	open []commandCall
 }
 
 func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
@@ -162,23 +217,39 @@ func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
 	defer p.mu.Unlock()
 	switch msg.Type {
 	case agent.MessageToolUse:
-		command, _ := msg.Input["command"].(string)
-		if reason := pollingCommand(command); reason != "" && msg.CallID != "" {
-			if p.open == nil {
-				p.open = map[string]pollingCall{}
+		if command, _ := msg.Input["command"].(string); command != "" && msg.CallID != "" {
+			call := commandCall{id: msg.CallID, announced: now, oldest: now, reason: PollingCommand(command)}
+			if i := p.index(msg.CallID); i >= 0 {
+				p.open[i].reason = call.reason // announced twice
+			} else {
+				p.open = append(p.open, call)
 			}
-			p.open[msg.CallID] = pollingCall{since: now, reason: reason}
 		}
 	case agent.MessageToolResult:
-		delete(p.open, msg.CallID)
+		i := p.index(msg.CallID)
+		if i < 0 {
+			return
+		}
+		p.open = slices.Delete(p.open, i, i+1)
+		if i == 0 && len(p.open) > 0 {
+			p.open[0].oldest = now
+		}
 	}
+}
+
+func (p *pollingCalls) index(id string) int {
+	return slices.IndexFunc(p.open, func(c commandCall) bool { return c.id == id })
 }
 
 func (p *pollingCalls) overdue(now time.Duration) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, call := range p.open {
-		if now-call.since >= pollingGrace {
+	for i, call := range p.open {
+		since, grace := call.announced, queuedPollingGrace
+		if i == 0 {
+			since, grace = call.oldest, pollingGrace
+		}
+		if call.reason != "" && now-since >= grace {
 			return call.reason, true
 		}
 	}

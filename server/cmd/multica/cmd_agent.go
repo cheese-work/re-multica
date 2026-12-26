@@ -241,6 +241,9 @@ func init() {
 
 	// agent restore
 	agentRestoreCmd.Flags().String("output", "json", "Output format: table or json")
+	agentCreateCmd.Flags().Bool("allow-role-variant", false, "Allow a \"<name> (<suffix>)\" agent beside an active \"<name>\" (only when a person ordered it)")
+	agentUpdateCmd.Flags().Bool("allow-role-variant", false, "Allow a \"<name> (<suffix>)\" agent beside an active \"<name>\" (only when a person ordered it)")
+	agentRestoreCmd.Flags().Bool("allow-role-variant", false, "Allow a \"<name> (<suffix>)\" agent beside an active \"<name>\" (only when a person ordered it)")
 
 	// agent tasks
 	agentTasksCmd.Flags().String("output", "table", "Output format: table or json")
@@ -770,7 +773,7 @@ func runAgentCreate(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	var result map[string]any
-	if err := client.PostJSON(ctx, "/api/agents", body, &result); err != nil {
+	if err := client.PostJSON(ctx, "/api/agents", roleVariantBody(cmd, body), &result); err != nil {
 		return fmt.Errorf("create agent: %w", err)
 	}
 	if cmd.Flags().Changed("model") {
@@ -874,7 +877,7 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	var result map[string]any
-	if err := client.PutJSON(ctx, "/api/agents/"+args[0], body, &result); err != nil {
+	if err := client.PutJSON(ctx, "/api/agents/"+args[0], roleVariantBody(cmd, body), &result); err != nil {
 		return fmt.Errorf("update agent: %w", err)
 	}
 	if cmd.Flags().Changed("model") || cmd.Flags().Changed("runtime-id") || cmd.Flags().Changed("custom-args") {
@@ -913,6 +916,14 @@ func runAgentArchive(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// roleVariantBody adds the --allow-role-variant opt-in to an agent write.
+func roleVariantBody(cmd *cobra.Command, body map[string]any) map[string]any {
+	if allow, _ := cmd.Flags().GetBool("allow-role-variant"); allow {
+		body["allow_role_variant"] = true
+	}
+	return body
+}
+
 func runAgentRestore(cmd *cobra.Command, args []string) error {
 	client, err := newAPIClient(cmd)
 	if err != nil {
@@ -923,7 +934,7 @@ func runAgentRestore(cmd *cobra.Command, args []string) error {
 	defer cancel()
 
 	var result map[string]any
-	if err := client.PostJSON(ctx, "/api/agents/"+args[0]+"/restore", nil, &result); err != nil {
+	if err := client.PostJSON(ctx, "/api/agents/"+args[0]+"/restore", roleVariantBody(cmd, map[string]any{}), &result); err != nil {
 		return fmt.Errorf("restore agent: %w", err)
 	}
 

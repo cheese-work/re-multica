@@ -1,6 +1,6 @@
 //go:build unix
 
-// Package releasechannel stages signed, approved daemon releases without installing them. Nothing calls it yet.
+// Package releasechannel stages signed, approved daemon releases without installing them.
 package releasechannel
 
 import (
@@ -34,13 +34,16 @@ const (
 	DefaultMaxArchiveBytes         = 256 << 20
 	maxPolicyBytes, maxProbeOutput = 64 << 10, 4 << 10
 	stateFileName                  = "channel-state.json"
+	lockFileName                   = "channel-state.lock"
+	stagingLockName                = "channel-staging.lock" // one Stage at a time; Quarantine never takes it
 )
 
 var (
 	ErrDisabled     = errors.New("release channel: not enabled")
 	ErrFrozen       = errors.New("release channel: updates frozen")
 	ErrRejected     = errors.New("release channel: rejected")
-	maxProbeTimeout = 10 * time.Second // caps Config.ProbeTimeout; a variable only for tests
+	ErrNoUpdate     = errors.New("release channel: nothing to install") // comes with ErrRejected
+	maxProbeTimeout = 10 * time.Second                                  // caps Config.ProbeTimeout; a variable only for tests
 )
 
 // Config is private administrator configuration. StateDir must already exist, private, owned and link-free.
@@ -79,43 +82,174 @@ func failIf(bad bool, format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrRejected, fmt.Sprintf(format, args...))
 }
 
-// Stage returns the path of the verified, probed binary. Any failure leaves none behind.
+// Stage returns the path of the verified, probed binary. A failure removes the file this call wrote.
 func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error) {
-	if !cfg.Enabled {
-		return "", nil, ErrDisabled
+	client, err := open(&cfg)
+	if err != nil {
+		return "", nil, err
 	}
-	if cfg.Frozen {
-		return "", nil, ErrFrozen
+	unlock, err := lock(ctx, cfg.StateDir, stagingLockName)
+	if err != nil {
+		return "", nil, err
 	}
-	var raw, archive, bin []byte
-	var st State
-	client := &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer unlock()
+	var archive, bin []byte
 	do := func(step func() error) {
 		if err == nil {
 			err = step()
 		}
 	}
-	do(func() error { return checkConfig(&cfg) })
-	do(func() error { return loadState(cfg.StateDir, &st) })
-	do(func() (e error) { raw, e = fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes); return })
-	do(func() (e error) { p, e = verifyPolicy(cfg, &st, raw); return })
-	do(func() (e error) {
-		data, _ := json.Marshal(st)
-		_, e = writeFileAtomic(cfg.StateDir, stateFileName, data, 0o600)
-		return
-	})
+	do(func() (e error) { p, e = approve(ctx, client, cfg); return })
 	do(func() (e error) { archive, e = fetch(ctx, client, p.ArtifactURL, cfg.MaxArchiveBytes); return })
 	do(func() (e error) { bin, e = extractBinary(archive, p, cfg.MaxArchiveBytes); return })
 	do(func() (e error) {
-		staged, e = writeFileAtomic(cfg.StateDir, "multica-"+p.Version+".staged", bin, 0o700)
+		name := fmt.Sprintf("multica-%s-%d.staged", p.Version, p.Generation) // a newer policy's file is its own
+		staged, e = writeFileAtomic(cfg.StateDir, name, bin, 0o700)
 		return
 	})
 	do(func() error { return probe(ctx, cfg, staged, p) })
+	do(func() error { return stillApproved(ctx, cfg.StateDir, p) })
 	if err != nil {
 		os.Remove(staged)
 		return "", nil, err
 	}
+	removeOtherStaged(cfg.StateDir, filepath.Base(staged))
 	return staged, p, nil
+}
+
+// Recheck fails unless the channel, as published now, still approves the release
+// that Stage returned. ctx bounds the whole check.
+func Recheck(ctx context.Context, cfg Config, staged string, p *Policy) error {
+	client, err := open(&cfg)
+	if err != nil {
+		return err
+	}
+	now, err := approve(ctx, client, cfg)
+	if err != nil {
+		return err
+	}
+	bin, err := os.ReadFile(staged)
+	return errors.Join(err, failIf(now.Version != p.Version || now.BinarySHA256 != p.BinarySHA256 || sha256Hex(bin) != p.BinarySHA256,
+		"the approval no longer covers the staged release"))
+}
+
+// removeOtherStaged drops the files earlier calls left behind. Their releases
+// are no longer the current approval, and a failure here only costs disk space.
+func removeOtherStaged(stateDir, keep string) {
+	entries, _ := os.ReadDir(stateDir)
+	for _, e := range entries {
+		name := e.Name()
+		staged := strings.HasPrefix(name, "multica-") && strings.HasSuffix(name, ".staged")
+		partial := strings.HasPrefix(name, ".multica-") && strings.Contains(name, ".staged-") // a killed write
+		if name != keep && e.Type().IsRegular() && (staged || partial) {
+			os.Remove(filepath.Join(stateDir, name))
+		}
+	}
+}
+
+// open refuses a disabled or frozen channel, and unreadable state before anything is fetched.
+func open(cfg *Config) (*http.Client, error) {
+	if !cfg.Enabled {
+		return nil, ErrDisabled
+	}
+	if cfg.Frozen {
+		return nil, ErrFrozen
+	}
+	err := checkConfig(cfg)
+	if err == nil {
+		err = loadState(cfg.StateDir, &State{}) // state is replaced atomically, so no lock to read it
+	}
+	return &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, err
+}
+
+// lock waits until ctx is done for exclusive use of a lock file. lockFileName
+// guards the channel state and is never held across network or probe work: a
+// rollback waits for it in Quarantine while the daemon is stopped.
+func lock(ctx context.Context, stateDir, name string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(stateDir, name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+				continue
+			}
+		}
+		f.Close()
+		return nil, err
+	}
+}
+
+// approve checks the published policy against the stored state. The generation
+// of every authentic newer policy is saved, even one that is refused, so that an
+// older approval cannot be served again.
+func approve(ctx context.Context, client *http.Client, cfg Config) (*Policy, error) {
+	raw, err := fetch(ctx, client, cfg.PolicyURL, maxPolicyBytes)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := lock(ctx, cfg.StateDir, lockFileName)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	var st State
+	if err := loadState(cfg.StateDir, &st); err != nil {
+		return nil, err
+	}
+	seen := st.Generation
+	p, err := verifyPolicy(cfg, &st, raw)
+	var serr error
+	if st.Generation != seen {
+		serr = saveState(cfg.StateDir, st)
+	} else {
+		serr = syncDir(cfg.StateDir) // an earlier save may not have synced
+	}
+	if serr != nil {
+		return p, serr // alone, so that ErrNoUpdate never covers it
+	}
+	return p, err
+}
+
+// stillApproved rechecks what may have been saved while Stage ran unlocked.
+func stillApproved(ctx context.Context, stateDir string, p *Policy) error {
+	unlock, err := lock(ctx, stateDir, lockFileName)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var st State
+	if err := loadState(stateDir, &st); err != nil {
+		return err
+	}
+	return errors.Join(
+		failIf(slices.Contains(st.Quarantined, p.BinarySHA256), "binary %s is quarantined", p.BinarySHA256),
+		failIf(st.Generation != p.Generation, "generation %d was replaced by %d while staging", p.Generation, st.Generation))
+}
+
+// saveState returns once the state would survive power loss.
+func saveState(stateDir string, st State) error {
+	data, _ := json.Marshal(st)
+	if _, err := writeFileAtomic(stateDir, stateFileName, data, 0o600); err != nil {
+		return err
+	}
+	return syncDir(stateDir)
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 // loadState leaves st empty when no state exists yet.
@@ -134,8 +268,13 @@ func loadState(stateDir string, st *State) error {
 		"unreadable, linked, oversized, ambiguous or zero-generation channel state: %v", e)
 }
 
-// Quarantine makes later Stage calls refuse the binary with this digest.
+// Quarantine makes later Stage and Recheck calls refuse the binary with this digest.
 func Quarantine(stateDir, binarySHA256 string) error {
+	unlock, err := lock(context.Background(), stateDir, lockFileName)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	var st State
 	if err := loadState(stateDir, &st); err != nil {
 		return err
@@ -143,19 +282,12 @@ func Quarantine(stateDir, binarySHA256 string) error {
 	if err := failIf(st.Generation == 0, "no channel state to quarantine in"); err != nil {
 		return err
 	}
-	if !slices.Contains(st.Quarantined, binarySHA256) {
-		st.Quarantined = append(st.Quarantined, binarySHA256)
-		data, _ := json.Marshal(st)
-		if _, err := writeFileAtomic(stateDir, stateFileName, data, 0o600); err != nil {
-			return err
-		}
-	}
 	// The entry must survive power loss: the caller closes its journal next.
-	dir, err := os.Open(stateDir)
-	if err != nil {
-		return err
+	if slices.Contains(st.Quarantined, binarySHA256) {
+		return syncDir(stateDir)
 	}
-	return errors.Join(dir.Sync(), dir.Close())
+	st.Quarantined = append(st.Quarantined, binarySHA256)
+	return saveState(stateDir, st)
 }
 
 func checkConfig(cfg *Config) error {
@@ -197,8 +329,7 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 		failIf(!time.Now().Before(p.ExpiresAt), "policy expired at %s", p.ExpiresAt.Format(time.RFC3339)),
 		failIf(p.OS != runtime.GOOS || p.Arch != runtime.GOARCH, "policy is for %s/%s", p.OS, p.Arch),
 		failIf(p.HelperProtocol != HelperProtocol, "unsupported helper protocol %d", p.HelperProtocol),
-		failIf(!cli.IsReleaseVersion(p.Version) || !cli.IsNewerVersion(p.Version, cfg.CurrentVersion), "version %q is not a release newer than %q", p.Version, cfg.CurrentVersion),
-		failIf(cfg.VersionPin != "" && strings.TrimPrefix(p.Version, "v") != strings.TrimPrefix(cfg.VersionPin, "v"), "version %s conflicts with pin %s", p.Version, cfg.VersionPin),
+		failIf(!cli.IsReleaseVersion(p.Version) || !cli.IsReleaseVersion(cfg.CurrentVersion), "version %q and installed %q must be releases", p.Version, cfg.CurrentVersion),
 		failIf(!serverOK, "server %q is outside %q..%q", cfg.ServerVersion, p.ServerMin, p.ServerMax),
 		failIf(!isDigest(p.ArchiveSHA256) || !isDigest(p.BinarySHA256), "policy digests must be lowercase SHA-256 hex"),
 		failIf(!urlOK, "artifact URL %q is outside the allowed origin", p.ArtifactURL),
@@ -206,7 +337,14 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 		failIf(p.Generation == st.Generation && digest != st.PayloadSHA256, "conflicting policy for generation %d", p.Generation),
 		failIf(slices.Contains(st.Quarantined, p.BinarySHA256), "binary %s is quarantined", p.BinarySHA256),
 	)
-	st.Generation, st.PayloadSHA256 = p.Generation, digest
+	// A sound policy this installation has no use for is not a fault.
+	pinned := cfg.VersionPin != "" && strings.TrimPrefix(p.Version, "v") != strings.TrimPrefix(cfg.VersionPin, "v")
+	if err == nil && (pinned || !cli.IsNewerVersion(p.Version, cfg.CurrentVersion)) {
+		err = fmt.Errorf("%w: %w: version %s, installed %s, pin %q", ErrRejected, ErrNoUpdate, p.Version, cfg.CurrentVersion, cfg.VersionPin)
+	}
+	if p.Channel == cfg.Channel && p.Generation > st.Generation {
+		st.Generation, st.PayloadSHA256 = p.Generation, digest
+	}
 	return &p, err
 }
 

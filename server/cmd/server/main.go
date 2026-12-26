@@ -998,6 +998,12 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.StoppedIssueCheckJob((&service.IssueWakeupService{Tasks: taskSvc}).CheckStoppedIssues)); err != nil {
 		slog.Error("scheduler: register stopped-issue check", "error", err)
 	}
+	if h.ConnectedApps != nil {
+		governor := service.BurnGovernor{Queries: queries, Source: h.ConnectedApps}
+		if err := schedulerMgr.Register(scheduler.BurnGovernorJob(governor.Tick)); err != nil {
+			slog.Warn("scheduler: failed to register burn governor job", "error", err)
+		}
+	}
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
@@ -1042,6 +1048,12 @@ func main() {
 		return sweepPendingDelegatedFailureRecoveries(ctx, taskSvc)
 	})); err != nil {
 		slog.Error("scheduler: register delegated failure recovery", "error", err)
+	}
+	// RC-703: once a day, tell a person which agents lost their prompt cache.
+	if err := schedulerMgr.Register(scheduler.CacheAlarmJob((&service.CacheAlarmService{
+		Queries: queries, TxStarter: pool, Bus: bus,
+	}).Check)); err != nil {
+		slog.Error("scheduler: register prompt cache alarm", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

@@ -151,7 +151,7 @@ func checkAccepted(ctx context.Context, q *db.Queries, workspaceID, issueID pgty
 		case pr.DeliveryClass == ghsnapshot.DeliveryNone:
 		case pr.DeliveryClass != ghsnapshot.DeliveryPipeline && pr.DeliveryClass != ghsnapshot.DeliveryLive:
 			r.Code, r.Reason = "delivery_class_unknown", fmt.Sprintf("%s has no delivery class, so what it still needs is unknown", pr.HtmlUrl)
-			r.Hint = "check the default branch has a readable .multica/delivery.toml and the GitHub App can read it; this merge stays unclassified, so unlink it if it is not part of this delivery"
+			r.Hint = "check the default branch has a readable .multica/delivery.toml and the GitHub App can read it; the server retries hourly (reopen the issue first if it is done or cancelled); unlink it if it is not part of this delivery"
 		case pr.LiveSha != "" && pr.CheckedSha != pr.LiveSha:
 			r.Code, r.Reason = "deployment_check_pending", fmt.Sprintf("%s is not yet checked against the current live deployment %.12s", pr.HtmlUrl, pr.LiveSha)
 			r.Hint = "wait about a minute for the deployment check, then retry; reopen the issue first if it is done or cancelled"

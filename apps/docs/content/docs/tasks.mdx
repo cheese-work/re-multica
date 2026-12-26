@@ -94,7 +94,7 @@ When an agent has **Restrict tool details** turned on (under the agent's **Setti
 
 ## Failures and automatic retries
 
-Transient faults — a runtime going briefly offline, a daemon restart, an execution timeout, or a network interruption in the AI coding tool — can trigger an automatic retry. A regular run executes at most twice by default; tool network interruptions get up to three attempts. A model provider rejection with HTTP 429, 503 or 529 gets up to four attempts.
+Transient faults — a runtime going briefly offline, a daemon restart, an execution timeout, or a network interruption in the AI coding tool — can trigger an automatic retry. A regular run executes at most twice by default; tool network interruptions get up to three attempts. A model provider rejection with HTTP 429, 500, 502, 503, 504 or 529 gets up to four attempts.
 
 Errors returned by the agent itself are usually not retried automatically. Expired credentials, exhausted quota, misconfiguration, or a model unable to complete the request all need the cause fixed first, then a manual retry.
 
@@ -218,7 +218,7 @@ Automatic retry covers only the transient faults below, and only applies to runs
 | Codex stalled with no meaningful output | 2 by default |
 | Skill bundle download failure | 2 by default (the agent process has not started at this point; already-downloaded bundles come from the local cache) |
 | Tool network interruption | Up to 3; the final attempt starts after a delay of about 5 seconds |
-| Provider rejection with HTTP 429, 503 or 529 | Up to 4 (first run + 3 retries), starting 30 seconds, 2 minutes and 5 minutes after each failure |
+| Provider rejection with HTTP 429, 500, 502, 503, 504 or 529 | Up to 4 (first run + 3 retries), starting 30 seconds, 2 minutes and 5 minutes after each failure |
 
 All other failure reasons (auth, quota, configuration, model, and so on) never retry automatically; fix the cause first, then retry manually.
 

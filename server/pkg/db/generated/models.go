@@ -568,6 +568,15 @@ type AutopilotTrigger struct {
 	ScheduleChangedAt pgtype.Timestamptz `json:"schedule_changed_at"`
 }
 
+type BurnDecision struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	At          pgtype.Timestamptz `json:"at"`
+	Pace        pgtype.Float8      `json:"pace"`
+	Steps       int32              `json:"steps"`
+	UrgentOnly  bool               `json:"urgent_only"`
+	Detail      []byte             `json:"detail"`
+}
+
 type ChannelBindingToken struct {
 	TokenHash      string             `json:"token_hash"`
 	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
@@ -997,6 +1006,17 @@ type CommentReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type ConfirmedAnswer struct {
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ScopeRepo       string             `json:"scope_repo"`
+	ScopePath       string             `json:"scope_path"`
+	AnchorBlobSha   string             `json:"anchor_blob_sha"`
+	SourceCommentID pgtype.UUID        `json:"source_comment_id"`
+	ContentMd5      string             `json:"content_md5"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
 type ContactSalesInquiry struct {
 	ID              pgtype.UUID        `json:"id"`
 	FirstName       string             `json:"first_name"`
@@ -1276,36 +1296,37 @@ type GithubPendingInstallation struct {
 }
 
 type GithubPullRequest struct {
-	ID                  pgtype.UUID        `json:"id"`
-	WorkspaceID         pgtype.UUID        `json:"workspace_id"`
-	InstallationID      int64              `json:"installation_id"`
-	RepoOwner           string             `json:"repo_owner"`
-	RepoName            string             `json:"repo_name"`
-	PrNumber            int32              `json:"pr_number"`
-	Title               string             `json:"title"`
-	State               string             `json:"state"`
-	HtmlUrl             string             `json:"html_url"`
-	Branch              pgtype.Text        `json:"branch"`
-	AuthorLogin         pgtype.Text        `json:"author_login"`
-	AuthorAvatarUrl     pgtype.Text        `json:"author_avatar_url"`
-	MergedAt            pgtype.Timestamptz `json:"merged_at"`
-	ClosedAt            pgtype.Timestamptz `json:"closed_at"`
-	PrCreatedAt         pgtype.Timestamptz `json:"pr_created_at"`
-	PrUpdatedAt         pgtype.Timestamptz `json:"pr_updated_at"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
-	HeadSha             string             `json:"head_sha"`
-	MergeableState      pgtype.Text        `json:"mergeable_state"`
-	Additions           int32              `json:"additions"`
-	Deletions           int32              `json:"deletions"`
-	ChangedFiles        int32              `json:"changed_files"`
-	ApiMergeable        pgtype.Text        `json:"api_mergeable"`
-	ApiMergeStateStatus pgtype.Text        `json:"api_merge_state_status"`
-	ChecksRollupState   pgtype.Text        `json:"checks_rollup_state"`
-	SnapshotHeadSha     string             `json:"snapshot_head_sha"`
-	SnapshotFetchedAt   pgtype.Timestamptz `json:"snapshot_fetched_at"`
-	Deployments         []byte             `json:"deployments"`
-	DeliveryClass       pgtype.Text        `json:"delivery_class"`
+	ID                       pgtype.UUID        `json:"id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	InstallationID           int64              `json:"installation_id"`
+	RepoOwner                string             `json:"repo_owner"`
+	RepoName                 string             `json:"repo_name"`
+	PrNumber                 int32              `json:"pr_number"`
+	Title                    string             `json:"title"`
+	State                    string             `json:"state"`
+	HtmlUrl                  string             `json:"html_url"`
+	Branch                   pgtype.Text        `json:"branch"`
+	AuthorLogin              pgtype.Text        `json:"author_login"`
+	AuthorAvatarUrl          pgtype.Text        `json:"author_avatar_url"`
+	MergedAt                 pgtype.Timestamptz `json:"merged_at"`
+	ClosedAt                 pgtype.Timestamptz `json:"closed_at"`
+	PrCreatedAt              pgtype.Timestamptz `json:"pr_created_at"`
+	PrUpdatedAt              pgtype.Timestamptz `json:"pr_updated_at"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	HeadSha                  string             `json:"head_sha"`
+	MergeableState           pgtype.Text        `json:"mergeable_state"`
+	Additions                int32              `json:"additions"`
+	Deletions                int32              `json:"deletions"`
+	ChangedFiles             int32              `json:"changed_files"`
+	ApiMergeable             pgtype.Text        `json:"api_mergeable"`
+	ApiMergeStateStatus      pgtype.Text        `json:"api_merge_state_status"`
+	ChecksRollupState        pgtype.Text        `json:"checks_rollup_state"`
+	SnapshotHeadSha          string             `json:"snapshot_head_sha"`
+	SnapshotFetchedAt        pgtype.Timestamptz `json:"snapshot_fetched_at"`
+	Deployments              []byte             `json:"deployments"`
+	DeliveryClass            pgtype.Text        `json:"delivery_class"`
+	DeliveryClassAttemptedAt pgtype.Timestamptz `json:"delivery_class_attempted_at"`
 }
 
 type GithubPullRequestCheckRun struct {
@@ -1988,6 +2009,16 @@ type MemberSearchAccess struct {
 	UserID      pgtype.UUID        `json:"user_id"`
 	ChangedXid  pgtype.Uint64      `json:"changed_xid"`
 	ChangedAt   pgtype.Timestamptz `json:"changed_at"`
+}
+
+type MetricPoint struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Metric      string        `json:"metric"`
+	ScopeType   string        `json:"scope_type"`
+	ScopeID     string        `json:"scope_id"`
+	At          pgtype.Date   `json:"at"`
+	Value       pgtype.Float8 `json:"value"`
+	Source      string        `json:"source"`
 }
 
 type NotificationPreference struct {

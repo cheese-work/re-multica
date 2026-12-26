@@ -126,6 +126,7 @@
     "project_owner_joined": "オーナーがプロジェクトに参加",
     "autopilot_quota_exceeded": "自動化の実行上限に達しました",
     "app_tool_calls_quota_exceeded": "アプリ呼び出しの上限に達しました",
+    "agent_cache_alarm": "プロンプトキャッシュ低下",
     "app_action_requested": "確認が必要",
     "agent_question": "回答待ち",
     "question_follow_up": "要フォロー",

@@ -769,7 +769,7 @@ func init() {
 	issueCreateCmd.Flags().String("parent", "", "Parent issue ID")
 	issueCreateCmd.Flags().StringArray("blocked-by", nil, "Issue to wait for before starting (repeatable; UUID or identifier)")
 	issueCreateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) grouping this sub-issue into an ordered barrier group under its parent; omit for unstaged. Later stages wait for all earlier stages. Use todo for automatic start; for a parent checkpoint, use a parked status or leave the child unassigned in a status with no workflow handoff.")
-	issueCreateCmd.Flags().String("project", "", "Project ID")
+	issueCreateCmd.Flags().String("project", "", "Project ID. In an agent run pass this or --parent; \"\" means no project")
 	issueCreateCmd.Flags().String("start-date", "", "Start date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().String("due-date", "", "Due date (calendar day, YYYY-MM-DD)")
 	issueCreateCmd.Flags().Bool("allow-duplicate", false, "Allow creating an issue even when an active duplicate exists")
@@ -1907,6 +1907,19 @@ func pickIssueCreateAssignee(ctx context.Context, client *cli.APIClient, cmd *co
 	return aType, aID, true, nil
 }
 
+// requireIssuePlacement makes an agent run say where a new issue goes (RC-599):
+// --parent, --project, or --project "" for no project. People, and quick-create
+// runs filing what a person typed, are not asked.
+func requireIssuePlacement(cmd *cobra.Command) error {
+	if !inAgentExecutionContext() || os.Getenv("MULTICA_QUICK_CREATE_TASK_ID") != "" || cmd.Flags().Changed("project") {
+		return nil
+	}
+	if parent, _ := cmd.Flags().GetString("parent"); parent != "" {
+		return nil
+	}
+	return fmt.Errorf("an agent run must say where the issue goes: pass --project <project-id> (see `multica project list`), --parent <issue-id> to inherit its project, or --project \"\" for no project on purpose")
+}
+
 func runIssueCreate(cmd *cobra.Command, _ []string) error {
 	prAutoCompleteDisabled, err := issuePRAutoCompleteFlag(cmd)
 	if err != nil {
@@ -1927,6 +1940,10 @@ func runIssueCreate(cmd *cobra.Command, _ []string) error {
 		if err := validateIssuePriority(priorityFlag); err != nil {
 			return err
 		}
+	}
+
+	if err := requireIssuePlacement(cmd); err != nil {
+		return err
 	}
 
 	client, err := newAPIClient(cmd)

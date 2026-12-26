@@ -26,6 +26,8 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_invocation_target":            workspaceDelete,
 	"agent_config_proposal":              workspaceDelete,
 	"agent_review_pass":                  workspaceDelete,
+	"metric_point":                       workspaceDelete,
+	"burn_decision":                      workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
 	"agent_runtime_move":                 workspaceDelete,
 	"agent_runtime_pool_member":          workspaceDelete,
@@ -67,6 +69,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"cli_login_code":                     workspaceDeleteKeep, // Account-scoped one-time login codes; account deletion removes them.
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
+	"confirmed_answer":                   workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
 	"comment_delivery_obligation":        workspaceDelete,
 	"comment_reaction":                   workspaceDelete,

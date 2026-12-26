@@ -12,7 +12,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Transient provider rejections (429 / 503 / 529) requeue the task after a
+// Transient provider rejections (429 / 500 / 502 / 503 / 504 / 529) requeue the task after a
 // persisted cooldown. Everything here runs through the server's own fail,
 // promote and claim paths, so no model is involved at any step.
 
@@ -141,10 +141,14 @@ func restartedTaskService() *service.TaskService {
 
 func TestProviderCooldown_ScheduleAndExhaustion(t *testing.T) {
 	for name, errMsg := range map[string]string{
-		"429": `API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`,
-		"503": `unexpected status 503 Service Unavailable: upstream is down`,
+		"429":      `API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`,
+		"503":      `unexpected status 503 Service Unavailable: upstream is down`,
 		"503-code": `API error (attempt 3): request failed: unexpected status code 503`,
-		"529": `API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+		"500":      `API Error: 500 Internal server error`,
+		"502":      `API Error: 502 Upstream authentication failed`,
+		"502-line": `unexpected status 502 Bad Gateway: Upstream service temporarily unavailable`,
+		"504":      `API Error: 504 Gateway Timeout`,
+		"529":      `API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCooldownFixture(t, "schedule-"+name)
@@ -164,8 +168,8 @@ func TestProviderCooldown_ScheduleAndExhaustion(t *testing.T) {
 			if n := len(cooldownChildren(t, taskID)); n != 0 {
 				t.Fatalf("fourth failure created %d retries, want 0", n)
 			}
-			if got := f.comments(t); !strings.Contains(got, "Automatic retries exhausted after 4 attempts") {
-				t.Fatalf("exhaustion not reported, comments = %q", got)
+			if got := f.comments(t); strings.Count(got, "Automatic retries exhausted after 4 attempts") != 1 {
+				t.Fatalf("exhaustion not reported exactly once, comments = %q", got)
 			}
 		})
 	}
@@ -175,7 +179,7 @@ func TestProviderCooldown_RequeueSurvivesRestartAndClaimsOnce(t *testing.T) {
 	ctx := context.Background()
 	f := newCooldownFixture(t, "replay")
 	parentID := f.running(t, 2)
-	child := f.failExpectingCooldown(t, parentID, "API Error: 529 Overloaded", 30*time.Second)
+	child := f.failExpectingCooldown(t, parentID, "API Error: 502 Upstream authentication failed", 30*time.Second)
 	restarted := restartedTaskService()
 
 	early, err := restarted.ClaimTaskForRuntime(ctx, parseUUID(f.runtimeID))
@@ -241,9 +245,10 @@ func TestProviderCooldown_TerminalFailures(t *testing.T) {
 		errMsg      string
 		maxAttempts int
 	}{
-		"server-500":     {"API Error: 500 Internal server error", 2},
-		"gateway-502":    {"unexpected status 502 Bad Gateway", 2},
 		"auth-401":       {"API Error: 401 invalid api key", 2},
+		"auth-401-text":  {"API Error: 401 Upstream authentication failed", 2},
+		"auth-403":       {"API Error: 403 Forbidden", 2},
+		"tool-http-502":  {"deploy check failed: HTTP 502 Bad Gateway", 2},
 		"quota-429":      {"API Error: 429 You've hit your limit", 2},
 		"tool-http-503":  {"deploy check failed: HTTP 503 Service Unavailable", 2},
 		"number-only":    {"exit status 1 after 429 events", 2},
@@ -257,5 +262,66 @@ func TestProviderCooldown_TerminalFailures(t *testing.T) {
 				t.Fatalf("%q created %d retries, want 0", tc.errMsg, n)
 			}
 		})
+	}
+}
+
+// A pending retry must not wake whoever delegated the work, on the daemon's
+// fail path or the sweeper's. The exhausted case shows the wake is wired.
+func TestProviderCooldown_DelegatorWakesOnlyOnExhaustion(t *testing.T) {
+	const errMsg = "API Error: 502 Upstream authentication failed"
+	ctx := context.Background()
+	for _, path := range []string{"fail", "sweeper"} {
+		for name, attempt := range map[string]int{"pending": 1, "exhausted": 4} {
+			t.Run(path+"/"+name, func(t *testing.T) {
+				source := newCooldownFixture(t, "source-"+path+name)
+				worker := newCooldownFixture(t, "worker-"+path+name)
+				sourceTaskID := dbfx.Task(t, source.agentID, testutil.Cols{
+					"issue_id": source.issueID, "runtime_id": source.runtimeID, "status": "completed",
+					"originator_user_id": testUserID, "accountable_user_id": testUserID,
+					"originator_source": "direct_human",
+				})
+				taskID := dbfx.Task(t, worker.agentID, testutil.Cols{
+					"issue_id": worker.issueID, "runtime_id": worker.runtimeID, "status": "running",
+					"attempt": attempt, "max_attempts": 4,
+					"originator_user_id": testUserID, "accountable_user_id": testUserID,
+					"originator_source": "delegation", "delegated_from_task_id": sourceTaskID,
+					"trigger_evidence_kind": "comment",
+				})
+
+				if path == "fail" {
+					worker.fail(t, taskID, errMsg)
+				} else {
+					if _, err := testPool.Exec(ctx, `
+						UPDATE agent_task_queue SET status = 'failed', completed_at = now(),
+							failure_reason = 'agent_error.provider_server_error', error = $2
+						WHERE id = $1`, taskID, errMsg); err != nil {
+						t.Fatalf("mark failed: %v", err)
+					}
+					task, err := db.New(testPool).GetAgentTask(ctx, parseUUID(taskID))
+					if err != nil {
+						t.Fatalf("load task: %v", err)
+					}
+					testHandler.TaskService.HandleFailedTasks(ctx, []db.AgentTaskQueue{task})
+				}
+
+				var woken int
+				if err := testPool.QueryRow(ctx, `
+					SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND id <> $2`,
+					source.issueID, sourceTaskID).Scan(&woken); err != nil {
+					t.Fatalf("count delegator runs: %v", err)
+				}
+				if name == "pending" {
+					if n := len(cooldownChildren(t, taskID)); n != 1 {
+						t.Fatalf("retry children = %d, want 1", n)
+					}
+					if woken != 0 || source.comments(t) != "" || worker.comments(t) != "" {
+						t.Fatalf("pending retry: delegator runs = %d, comments = %q / %q; want silence",
+							woken, source.comments(t), worker.comments(t))
+					}
+				} else if woken != 1 || source.comments(t) == "" {
+					t.Fatalf("exhausted: delegator runs = %d, comments = %q; want one wake", woken, source.comments(t))
+				}
+			})
+		}
 	}
 }

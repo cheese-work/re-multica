@@ -187,7 +187,8 @@
     "model_unlisted": "{{model}}은(는) 런타임의 모델 목록에 없습니다. 실행이 실패할 수 있습니다.",
     "model_unverified": "런타임의 모델 목록에서 {{model}}을(를) 확인할 수 없습니다.",
     "check_again": "다시 확인",
-    "runs_failing": "최근 {{runs}}회 실행이 실패했습니다: {{reason}}. 첫 실패: {{time}}."
+    "runs_failing": "최근 {{runs}}회 실행이 실패했습니다: {{reason}}. 첫 실패: {{time}}.",
+    "checked_on": "{{name}}에서 확인했습니다."
   },
   "panel": {
     "status": "상태",
@@ -904,9 +905,9 @@
   "toolbar": {
     "section_availability": "가용성",
     "section_access": "접근 권한",
-    "section_runtime": "런타임",
+    "section_runtime": "실행 위치",
     "section_owner": "소유자",
-    "section_model": "모델"
+    "section_model": "현재 모델"
   },
   "creation_studio": {
     "title": "에이전트 만들기",
@@ -965,7 +966,7 @@
     },
     "live_draft": "에이전트 설정",
     "live_draft_hint": "초안을 직접 수정할 수 있습니다.",
-    "duplicate_env_notice": "지침, 스킬, 명령 인수는 복사됩니다. 환경 변수, MCP 서버, 머신 로컬 런타임 설정은 복사되지 않습니다.",
+    "duplicate_env_notice": "지침, 스킬, 명령 인수는 복사됩니다. 환경 변수, MCP 서버, 머신 로컬 런타임 설정은 복사되지 않습니다. 백업 런타임도 복사되지 않습니다.",
     "duplicate_restricted_skills_notice_other": "접근 권한이 없는 제한된 스킬 {{count}}개는 복사되지 않습니다.",
     "duplicate_runtime_reset_notice": "원래 런타임을 사용할 수 없어 이 복사본은 다른 런타임에서 실행됩니다. 모델, 추론 수준, 속도는 선택한 런타임에서만 유효하므로 초기화되었습니다.",
     "create_agent": "에이전트 만들기",
@@ -1180,7 +1181,44 @@
     "unused_other": "이 실행에서 사용하지 않음 {{count}}개",
     "unrecorded_other": "사용 기록 없음 {{count}}개"
   },
+  "run_timeline": {
+    "link": "타임라인 보기",
+    "open_issue": "{{issue}} 열기",
+    "this_run": "이 실행",
+    "runs_on": "실행 중인 기기",
+    "ran_on": "실행한 기기",
+    "so_far": "지금까지 {{duration}}.",
+    "using": "{{name}} 사용 중.",
+    "drained": "{{name}}, 이후 비움",
+    "current": "{{name}}, 지금",
+    "now": "지금",
+    "handoff": "{{time}} 인계",
+    "no_note": "{{name}}에서 남긴 메모가 없습니다.",
+    "empty": "이 실행은 스킬, 도구, 플러그인을 사용하지 않았습니다.",
+    "not_started": "이 실행은 아직 시작되지 않았습니다",
+    "not_found": "실행을 찾을 수 없습니다",
+    "not_found_hint": "삭제되었거나 해당 태스크에 접근 권한이 없을 수 있습니다.",
+    "load_failed": "이 실행을 불러오지 못했습니다",
+    "unused_other": "이 실행에서 사용하지 않음 {{count}}개",
+    "unrecorded_other": "사용 기록 없음 {{count}}개"
+  },
   "runtime_order": {
+    "place": {
+      "moved": "{{from}}에서 여기로 이동했습니다.",
+      "next": "다음 백업: {{name}}",
+      "settings": "{{name}}용 설정입니다. 이동하면 이동한 런타임에 저장된 설정을 사용합니다.",
+      "settings_short": "현재 런타임용",
+      "confirm_title": "런타임을 직접 변경할까요?",
+      "confirm_effect": "런타임 순서를 다시 저장할 때까지 이 에이전트의 자동 이동이 중지됩니다.",
+      "confirm": "런타임 변경",
+      "list_moved": "{{name}}에서 이동됨",
+      "list_none": "백업 없음",
+      "list_held": "고정됨",
+      "list_off": "백업 꺼짐",
+      "list_next": "다음: {{name}}",
+      "list_unready": "백업 준비 안 됨",
+      "list_backup": "백업: {{name}}"
+    },
     "where": {
       "title": "실행 위치",
       "caption": "준비된 첫 번째 기기를 사용합니다",

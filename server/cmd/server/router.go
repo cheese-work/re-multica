@@ -1539,6 +1539,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						} else {
 							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
 						}
+						appsCfg.Connectors = connectedapps.ConnectorsFromEnv(os.Getenv)
 						appsSvc, aerr := connectedapps.New(appsCfg)
 						if aerr != nil {
 							slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
@@ -2939,6 +2940,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				// ...or closes it without answering (MUL-11760).
 				r.With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
+				r.With(handler.RequireHumanActor).Delete("/confirmed-answer", h.RevokeConfirmedAnswer)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
@@ -3049,6 +3051,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/failures/daily", h.GetDashboardFailuresDaily)
 				r.Get("/failures/by-agent", h.GetDashboardFailuresByAgent)
 				r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
+				r.Get("/metrics", h.GetDashboardMetrics)
 			})
 
 			// Runtimes

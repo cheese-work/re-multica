@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type { Agent, AgentTask } from "@multica/core/types";
 import enAgents from "../../locales/en/agents.json";
@@ -36,6 +36,7 @@ vi.mock("./skill-add-dialog", () => ({ SkillAddDialog: ({ open }: { open: boolea
 
 vi.mock("./agent-skills-section", () => ({ AgentSkillsSection: () => <p>skills section</p> }));
 
+import { ObjectPanelShownContext } from "../../layout/object-page";
 import { AgentMapSection, SkillsSectionWithoutMap } from "./agent-map-section";
 
 const text = enAgents.agent_map;
@@ -43,10 +44,11 @@ const skill = (id: string, over = {}) => ({ id, name: `skill ${id}`, description
 const onManageSkills = vi.fn();
 const onManageTools = vi.fn();
 
-function renderMap(skills = [skill("a"), skill("b"), skill("off", { enabled: false })], provider = "claude") {
+function renderMap(skills = [skill("a"), skill("b"), skill("off", { enabled: false })], provider = "claude", panelShown = false) {
   const { container } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
+        <ObjectPanelShownContext.Provider value={panelShown}>
         <AgentMapSection
           agent={{ id: "a-1", model: "model-x", skills } as unknown as Agent}
           provider={provider}
@@ -54,6 +56,7 @@ function renderMap(skills = [skill("a"), skill("b"), skill("off", { enabled: fal
           onManageSkills={onManageSkills}
           onManageTools={onManageTools}
         />
+        </ObjectPanelShownContext.Provider>
       </I18nProvider>
     </QueryClientProvider>,
   );
@@ -71,6 +74,14 @@ describe("AgentMapSection", () => {
       skills: [{ id: "b", name: "skill b", runs: 18 }, { id: "a", name: "skill a", runs: 0 }],
       servers: [{ id: "s-1", name: "github", runs: 5 }, { id: "", name: "from-config", runs: 9 }],
     });
+  });
+
+  it("leaves the model to the properties panel while that is on screen", () => {
+    renderMap(undefined, "claude", true);
+    expect(screen.queryByText("model-x")).toBeNull();
+    cleanup();
+    renderMap();
+    expect(screen.getByText("model-x")).toBeInTheDocument();
   });
 
   it("puts the most used first, and tells no use apart from paused", async () => {

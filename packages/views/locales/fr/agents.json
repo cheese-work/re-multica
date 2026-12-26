@@ -198,7 +198,8 @@
     "model_unlisted": "{{model}} ne figure pas dans la liste des modèles de l'environnement d'exécution. Les exécutions peuvent échouer.",
     "model_unverified": "Impossible de vérifier {{model}} dans la liste des modèles de l'environnement d'exécution.",
     "check_again": "Revérifier",
-    "runs_failing": "Les {{runs}} dernières exécutions ont échoué : {{reason}}. Premier échec : {{time}}."
+    "runs_failing": "Les {{runs}} dernières exécutions ont échoué : {{reason}}. Premier échec : {{time}}.",
+    "checked_on": "Vérifié sur {{name}}."
   },
   "panel": {
     "status": "Statut",
@@ -341,7 +342,7 @@
     },
     "live_draft": "Configuration de l'agent",
     "live_draft_hint": "Vous pouvez modifier le brouillon directement.",
-    "duplicate_env_notice": "Les instructions, les skills et les arguments de commande sont copiés. Les variables d'environnement, les serveurs MCP et la configuration de runtime locale à la machine ne le sont pas.",
+    "duplicate_env_notice": "Les instructions, les skills et les arguments de commande sont copiés. Les variables d'environnement, les serveurs MCP et la configuration de runtime locale à la machine ne le sont pas. Les runtimes de secours ne sont pas copiés non plus.",
     "duplicate_restricted_skills_notice_one": "{{count}} skill restreint n'est pas copié, car vous n'y avez pas accès.",
     "duplicate_restricted_skills_notice_other": "{{count}} skills restreints ne sont pas copiés, car vous n'y avez pas accès.",
     "duplicate_runtime_reset_notice": "Le runtime d'origine est indisponible : cette copie s'exécute donc sur un autre. Le modèle, le niveau de réflexion et la vitesse ont été effacés car ils ne valent que pour le runtime sur lequel ils ont été choisis.",
@@ -1078,9 +1079,9 @@
   "toolbar": {
     "section_availability": "Disponibilité",
     "section_access": "Accès",
-    "section_runtime": "Runtime",
+    "section_runtime": "En cours sur",
     "section_owner": "Propriétaire",
-    "section_model": "Modèle"
+    "section_model": "Modèle actuel"
   },
   "intro": {
     "title": "Recrutez votre premier coéquipier IA",
@@ -1225,7 +1226,46 @@
     "unrecorded_one": "{{count}} sans utilisation enregistrée",
     "unrecorded_other": "{{count}} sans utilisation enregistrée"
   },
+  "run_timeline": {
+    "link": "Voir la chronologie",
+    "open_issue": "Ouvrir {{issue}}",
+    "this_run": "Cette exécution",
+    "runs_on": "S'exécute sur",
+    "ran_on": "Exécutée sur",
+    "so_far": "{{duration}} jusqu'ici.",
+    "using": "Utilise {{name}}.",
+    "drained": "{{name}}, puis vidée",
+    "current": "{{name}}, maintenant",
+    "now": "Maintenant",
+    "handoff": "Relais à {{time}}",
+    "no_note": "{{name}} n'a laissé aucune note.",
+    "empty": "Cette exécution n'a utilisé aucun skill, outil ni plugin.",
+    "not_started": "Cette exécution n'a pas encore commencé",
+    "not_found": "Exécution introuvable",
+    "not_found_hint": "Elle n'existe peut-être plus, ou vous n'avez pas accès à sa tâche.",
+    "load_failed": "Impossible de charger cette exécution",
+    "unused_one": "{{count}} non utilisé dans cette exécution",
+    "unused_other": "{{count}} non utilisés dans cette exécution",
+    "unrecorded_one": "{{count}} sans utilisation enregistrée",
+    "unrecorded_other": "{{count}} sans utilisation enregistrée"
+  },
   "runtime_order": {
+    "place": {
+      "moved": "Déplacé ici depuis {{from}}.",
+      "next": "Prochain secours : {{name}}",
+      "settings": "Ces réglages sont pour {{name}}. Un déplacement utilise ceux enregistrés pour l’autre runtime.",
+      "settings_short": "Pour le runtime actuel",
+      "confirm_title": "Changer le runtime à la main ?",
+      "confirm_effect": "Les déplacements automatiques de cet agent s’arrêtent jusqu’à ce que son ordre des runtimes soit de nouveau enregistré.",
+      "confirm": "Changer de runtime",
+      "list_moved": "Déplacé depuis {{name}}",
+      "list_none": "Aucun secours",
+      "list_held": "Maintenu",
+      "list_off": "Secours désactivé",
+      "list_next": "Ensuite : {{name}}",
+      "list_unready": "Secours indisponible",
+      "list_backup": "Secours : {{name}}"
+    },
     "where": {
       "title": "Où il s'exécute",
       "caption": "Utilise la première machine prête",

@@ -329,7 +329,9 @@
           "visibility_workspace": "Espaço de trabalho",
           "visibility_private": "Privado"
         }
-      }
+      },
+      "backup_loss": "{{names}} perderão esta máquina como reserva.",
+      "backup_loss_unseen": "Agentes que você não gerencia também podem perder uma reserva."
     },
     "toast_deleted": "Runtime excluído",
     "toast_delete_failed": "Falha ao excluir o runtime",
@@ -338,7 +340,8 @@
     "queued_chip_one": "· {{count}} na fila",
     "queued_chip_other": "· {{count}} na fila",
     "registration_error_title": "Falha ao registrar o runtime personalizado",
-    "registration_error_hint": "Verifique se o comando está instalado e no PATH usado pelo daemon desta máquina e reinicie o daemon. Se o comando estiver incorreto, um administrador do espaço de trabalho pode corrigi-lo no runtime personalizado."
+    "registration_error_hint": "Verifique se o comando está instalado e no PATH usado pelo daemon desta máquina e reinicie o daemon. Se o comando estiver incorreto, um administrador do espaço de trabalho pode corrigi-lo no runtime personalizado.",
+    "backup_title": "Reserva de"
   },
   "detail_page": {
     "not_found_title": "Runtime não encontrado",
@@ -440,7 +443,8 @@
     "pending_health_error": "Erro de registro",
     "pending_health_disabled": "Desativado",
     "pending_cli_unknown": "aguardando",
-    "col_rate_limits": "Limites"
+    "col_rate_limits": "Limites",
+    "backup_count": "+{{count}} como reserva"
   },
   "profiles": {
     "cta": "Adicionar runtime",

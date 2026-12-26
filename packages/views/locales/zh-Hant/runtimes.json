@@ -324,14 +324,17 @@
           "visibility_workspace": "工作區",
           "visibility_private": "私有"
         }
-      }
+      },
+      "backup_loss": "{{names}} 將失去這台備用機器。",
+      "backup_loss_unseen": "你無法管理的智能體也可能失去備用。"
     },
     "toast_deleted": "已刪除執行時",
     "toast_delete_failed": "刪除執行時失敗",
     "running_chip_other": "· {{count}} 個進行中",
     "queued_chip_other": "· {{count}} 個排隊中",
     "registration_error_title": "自定義執行時註冊失敗",
-    "registration_error_hint": "請確認該命令已安裝，並且在這臺機器的守護程序使用的 PATH 中，然後重新啟動守護程序。如果命令本身填寫有誤，工作區管理員可以在自定義執行時中修改。"
+    "registration_error_hint": "請確認該命令已安裝，並且在這臺機器的守護程序使用的 PATH 中，然後重新啟動守護程序。如果命令本身填寫有誤，工作區管理員可以在自定義執行時中修改。",
+    "backup_title": "作為備用"
   },
   "detail_page": {
     "not_found_title": "未找到執行時",
@@ -430,7 +433,8 @@
     "pending_health_error": "註冊錯誤",
     "pending_health_disabled": "已禁用",
     "pending_cli_unknown": "等待中",
-    "col_rate_limits": "額度"
+    "col_rate_limits": "額度",
+    "backup_count": "+{{count}} 備用"
   },
   "profiles": {
     "cta": "新增執行時",

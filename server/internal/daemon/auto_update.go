@@ -118,6 +118,10 @@ func (d *Daemon) autoUpdateLoop(ctx context.Context) {
 		d.logger.Info("auto-update: skipped (managed by Desktop)")
 		return
 	}
+	if d.updateGate != nil { // the update helper owns this binary
+		d.logger.Info("auto-update and auto-reload: skipped (managed install)")
+		return
+	}
 
 	pullEnabled := d.cfg.AutoUpdateEnabled
 	switch {

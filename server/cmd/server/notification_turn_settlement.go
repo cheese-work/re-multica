@@ -136,10 +136,13 @@ func (n commentNotice) deliver(ctx context.Context, q *db.Queries, pub inbox.Pub
 	details := n.details()
 	notified := map[string]bool{}
 	maps.Copy(notified, n.notified)
-	if len(n.mentions) > 0 {
+	// The ask guard stops a mention from reaching someone. n.mentions still
+	// decides the audience, so muting a name never adds anyone to it.
+	reach := commentMentions(ctx, q, n.event.WorkspaceID, n.content, n.event.ActorType, n.isQuestion)
+	if len(reach) > 0 {
 		skip := maps.Clone(notified)
 		skip[n.event.ActorID] = true
-		maps.Copy(notified, notifyMentionedMembers(pub, q, n.event, n.mentions, n.issueID, n.issueTitle, n.issueStatus,
+		maps.Copy(notified, notifyMentionedMembers(pub, q, n.event, reach, n.issueID, n.issueTitle, n.issueStatus,
 			n.issueTitle, n.content, skip, details))
 	}
 
@@ -149,7 +152,7 @@ func (n commentNotice) deliver(ctx context.Context, q *db.Queries, pub inbox.Pub
 		targeted := targetedMemberIDs(n.mentions, n.event.ActorID)
 		if !n.isQuestion || len(n.questionRecipients) > 0 || len(targeted) > 0 {
 			liveDetails = withDetail(details, inbox.SquadHandoffDetail, "true")
-			for id := range targeted {
+			for id := range targetedMemberIDs(reach, n.event.ActorID) {
 				if !notified[id] {
 					bypassHandoff[id] = true
 				}
@@ -434,7 +437,7 @@ func reportedBefore(ctx context.Context, q *db.Queries, workspaceID, issueID, ru
 	if comment.ID == service.FinalReplyID(run) {
 		return finalReplyIsResult(ctx, q, comment)
 	}
-	return canBeReport(storedCommentMentions(ctx, q, comment), isAgentQuestionPayload(comment.Question)), nil
+	return canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)), nil
 }
 
 // isRequestWaiting reports whether an agent of the request stopped to wait for
@@ -521,7 +524,7 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 		ActorID:     authorID,
 	}
 	toldBefore := maps.Clone(told)
-	mentioned := targetedMemberIDs(storedCommentMentions(ctx, q, comment), authorID)
+	mentioned := targetedMemberIDs(parseMentions(comment.Content), authorID)
 	requester, _ := runRequester(ctx, q, workspaceID, issueID, request)
 	asked := false
 	if requester != "" && !(mentioned[requester] && told[requester]) {
