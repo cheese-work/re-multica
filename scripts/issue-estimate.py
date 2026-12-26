@@ -129,13 +129,13 @@ def cli(*args):
     return json.loads(p.stdout)
 
 
-def collect(projects):
+def collect(projects, metadata=False):
     issues = {}
     for project in projects:
         offset = 0
         while True:
             page = cli("issue", "list", "--project", project, "--include-closed", "--limit", "100",
-                       "--offset", str(offset), "--fields", "id,project_id")
+                       "--offset", str(offset), "--fields", "id,project_id,metadata" if metadata else "id,project_id")
             batch = page["issues"]
             if any(i["id"] in issues for i in batch):
                 raise ValueError("duplicate page; retry collection")
