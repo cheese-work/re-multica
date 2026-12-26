@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { parse } from "yaml";
+import { parseListedTests, partitionShardTests } from "./test-go-handler-shard.mjs";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
 const read = (name) => parse(readFileSync(new URL(name, workflows), "utf8"));
@@ -42,4 +43,18 @@ test("release verification migrates its disposable Postgres before testing", () 
   const suite = verify.steps.findIndex((step) => /scripts\/test-go\.sh/.test(step.run ?? ""));
   assert.ok(migrate >= 0 && migrate < suite, "migrate before the suite");
   assert.equal(verify.steps[migrate]["working-directory"], "server");
+});
+
+// Validate the deployed matrix against actual handler test names: a stale total
+// or missing index must fail here rather than silently omitting part of CI.
+test("handler shard matrix covers every test exactly once within its runner budget", () => {
+  const matrix = read("ci.yml").jobs["backend-handler-tests"].strategy.matrix.include;
+  assert.ok(matrix.length > 0 && matrix.length <= 2, "handler runner budget is at most two shards");
+  const dir = new URL("../server/internal/handler/", import.meta.url);
+  const names = parseListedTests(readdirSync(dir).filter((name) => name.endsWith("_test.go"))
+    .flatMap((name) => [...readFileSync(new URL(name, dir), "utf8").matchAll(/^func (Test[A-Za-z0-9_]+)\(/gm)]
+      .map((match) => match[1])).join("\n"));
+  assert.ok(names.length > 0, "must discover the handler tests");
+  const assigned = matrix.flatMap(({ index, total }) => partitionShardTests(names, index, total));
+  assert.deepEqual(assigned.sort(), names, "matrix must run every handler test exactly once");
 });
