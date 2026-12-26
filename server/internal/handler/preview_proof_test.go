@@ -1,13 +1,52 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"maps"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
+
+func TestPreviewProofQuickTimeUpload(t *testing.T) {
+	issue, _, proof := proofFixtureForTest(t, "open")
+	original := testHandler.Storage
+	testHandler.Storage = &mockStorage{}
+	t.Cleanup(func() { testHandler.Storage = original })
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	part, err := form.CreateFormFile("file", "recording.MOV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// QuickTime's ftyp brand is not recognized by Go's HTTP sniffer.
+	clip := []byte("\x00\x00\x00\x18ftypqt  \x00\x00\x00\x00qt  \x00\x00\x00\x00")
+	if _, err := part.Write(clip); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.WriteField("issue_id", issue); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/upload-file", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	req.Header.Set("X-User-ID", testUserID)
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	var attachment AttachmentResponse
+	testutil.Call(t, testHandler.UploadFile, req).Want(http.StatusOK).JSON(&attachment)
+	t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM attachment WHERE id = $1`, attachment.ID) })
+	proof["attachment_ids"] = []string{attachment.ID}
+	addProofForTest(t, issue, proof).Want(http.StatusCreated)
+	if attachment.ContentType != "video/quicktime" {
+		t.Fatalf("QuickTime content type = %q", attachment.ContentType)
+	}
+}
 
 // Preview proofs (RC-342 stage 3a) record that someone operated a preview of a
 // linked pull request at its current head. They are records only.
