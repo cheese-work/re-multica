@@ -720,10 +720,12 @@ func TestDrainTimeoutContinuousQueueAtDefaultPoll(t *testing.T) {
 		mu.Lock()
 		queue = append(queue, fmt.Sprintf("q%d", i))
 		mu.Unlock()
+		signalPollerWakeup(d.pollerWakeup)
 		time.Sleep(15 * time.Millisecond)
 	}
 	waitDrain(t, "queued tasks completed", func() bool { mu.Lock(); defer mu.Unlock(); return len(completed) == 8 })
-	if d.activeTasks.Load() != 1 || f.cancelled.Load() != 0 {
+	waitDrain(t, "completed tasks to release their slots", func() bool { return d.activeTasks.Load() == 1 })
+	if f.cancelled.Load() != 0 {
 		t.Fatal("long task did not survive timeout")
 	}
 	once.Do(func() { close(release) })
