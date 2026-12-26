@@ -14,12 +14,15 @@ import sys
 import time
 
 
-def failure_status(code):
+def failure_status(code, error=""):
+    if code in (128, 255) and re.search(r"Authentication failed|Permission denied \(publickey|could not read Username", error):
+        return "missing"
     # Only the CLI's typed authentication/authorization exit is definitive.
     return "missing" if code == 3 else "unknown"
 
 
-def evaluate(issue, repos):
+def evaluate(issue, repos, facts=None):
+    facts = facts or {}
     identity = issue.get("identifier", issue.get("id", "unknown"))
     def row(check, status, owner, step, reason):
         return dict(check=check, status=status, owner=owner,
@@ -30,7 +33,7 @@ def evaluate(issue, repos):
     result = [row("blockers", "missing" if open_blockers else
                   "present" if known_blockers else "unknown",
                   "blocker owner", "dependent work",
-                  "Open blocker" if open_blockers else "No known open blocker")]
+                  "Open blockers: " + ", ".join(x.get("identifier", x.get("id", "unknown")) for x in open_blockers) if open_blockers else "No known open blocker")]
     result.append(row("repository", "unknown" if repos is None else
                       "present" if repos else "missing", "project owner",
                       "repository work", "Attached repositories checked separately" if repos
@@ -45,7 +48,8 @@ def evaluate(issue, repos):
         ("merge_effect", "release owner", "deploy / restart",
          "Merge effects and current approval requirements not proved"),
     ]:
-        result.append(row(check, "unknown", owner, step, reason))
+        receipt = facts.get(check, {})
+        result.append(row(check, receipt.get("status", "unknown"), owner, step, receipt.get("reason", reason)))
     lines = re.findall(r"^Human needed: (none|device|sign-in|product choice|design)\s*$",
                        issue.get("description") or "", re.M)
     status = "unknown" if len(lines) > 1 else "present" if lines == ["none"] else "missing"
@@ -69,7 +73,7 @@ class Probes:
                                timeout=min(remaining, 2), start_new_session=True,
                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0",
                                     "MULTICA_HTTP_TIMEOUT": "2s"})
-            return (p.stdout, "present") if p.returncode == 0 else (None, failure_status(p.returncode))
+            return (p.stdout, "present") if p.returncode == 0 else (None, failure_status(p.returncode, p.stderr))
         except (OSError, subprocess.TimeoutExpired):
             return None, "unknown"
 
@@ -81,6 +85,88 @@ class Probes:
             return json.loads(data) if data is not None else None
         except (TypeError, ValueError):
             return None
+
+
+def receipt(status, reason):
+    return dict(status=status, reason=reason)
+
+
+def combine(receipts, absent):
+    if not receipts:
+        return receipt("unknown", absent)
+    status = "missing" if any(x["status"] == "missing" for x in receipts) else (
+        "present" if all(x["status"] == "present" for x in receipts) else "unknown")
+    return receipt(status, "; ".join(x["reason"] for x in receipts))
+
+
+def lab(model):
+    if model and re.search(r"gpt|codex", model, re.I): return "OpenAI"
+    if model and "claude" in model.lower(): return "Anthropic"
+    if model and "gemini" in model.lower(): return "Google"
+    return None
+
+
+def collect(probes, issue, repos, agents, runtimes):
+    text = issue.get("description") or ""
+    facts = {}
+    gh = os.environ.get("MULTICA_GH_PATH")
+    permissions = []
+    if gh:
+        # Classic scopes are affirmative evidence; App boolean false is not a denial.
+        headers, _ = probes.command([gh, "api", "-i", "user"])
+        scopes = re.search(r"(?im)^x-oauth-scopes: (.*)$", headers or "")
+        if scopes:
+            granted = set(x.strip() for x in scopes[1].split(","))
+            needs_workflow = "Preflight workflows: yes" in text
+            ok = "repo" in granted and (not needs_workflow or "workflow" in granted)
+            permissions.append(receipt("present" if ok else "missing", "Classic token scopes checked"))
+    facts["github_permissions"] = combine(permissions, "Token scope metadata unavailable; App false permissions are not proof")
+    hosts = set(re.findall(r"(?m)^Preflight host: ([A-Za-z0-9_.@-]+)$", text))
+    hosts.update(re.findall(r"\bssh +([A-Za-z0-9_][A-Za-z0-9_.@-]*)", text))
+    observations = []
+    for host in sorted(hosts):
+        _, status = probes.command(["ssh", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+                                    "-oConnectTimeout=2", "--", host, "true"])
+        observations.append(receipt(status, "Noninteractive login: " + host + " (operation rights separate)"))
+    secrets = set(re.findall(r"(?m)^Preflight secret: ([A-Z][A-Z0-9_]+)$", text))
+    for name in sorted(secrets):
+        observations.append(receipt("present" if os.environ.get(name) else "missing", "Local secret presence: " + name))
+    facts["hosts_secrets"] = combine(observations, "No explicit host or local secret inventory")
+    availability = []
+    if isinstance(agents, list) and isinstance(runtimes, list):
+        author = next((a for a in agents if a.get("id") == issue.get("assignee_id")), {})
+        author_lab = lab(author.get("model"))
+        for a in agents:
+            if not author_lab or not lab(a.get("model")) or lab(a.get("model")) == author_lab:
+                continue
+            if a.get("name") not in ("ReviewMan", "Captain Lead"):
+                continue
+            runtime = next((r for r in runtimes if r.get("id") == a.get("runtime_id")), {})
+            if runtime.get("status") == "offline" or runtime.get("paused_at"):
+                availability.append(receipt("missing", a["name"] + ": runtime unavailable"))
+            elif runtime.get("status") == "online":
+                quota = runtime.get("metadata", {}).get("quota_remaining")
+                availability.append(receipt("unknown" if not isinstance(quota, (int, float)) else "present" if quota > 0 else "missing",
+                                             a["name"] + ": online; quota " + ("unreported" if quota is None else "checked")))
+        # One eligible candidate with capacity is sufficient; a busy reviewer is not a human need.
+        if any(x["status"] == "present" for x in availability):
+            availability = [receipt("present", "Other-lab reviewer runtime with quota available")]
+    reviewer = (receipt("unknown", "An eligible reviewer has unreported availability/quota")
+                if any(x["status"] == "unknown" for x in availability)
+                else combine(availability, "No eligible reviewer runtime receipt"))
+    author = next((a for a in (agents or []) if a.get("id") == issue.get("assignee_id")), {}) if isinstance(agents, list) else {}
+    runtime = next((r for r in (runtimes or []) if r.get("id") == author.get("runtime_id")), {}) if isinstance(runtimes, list) else {}
+    quota = runtime.get("metadata", {}).get("quota_remaining")
+    state = ("missing" if runtime.get("status") == "offline" or runtime.get("paused_at") else
+             "present" if runtime.get("status") == "online" and isinstance(quota, (int, float)) and quota > 0 else
+             "missing" if isinstance(quota, (int, float)) and quota <= 0 else "unknown")
+    facts["runtime_reviewer"] = combine([reviewer, receipt(state, "Author runtime and quota: " + state)], "Runtime unavailable")
+    # An explicit author declaration describes the current release policy; never infer approval from merge rights.
+    declaration = re.findall(r"(?m)^Preflight merge: (approval-required|approved|no-deploy)$", text)
+    facts["merge_effect"] = (receipt("missing" if declaration[0] == "approval-required" else "present",
+                                    "Author release-policy declaration: " + declaration[0])
+                             if len(declaration) == 1 else receipt("unknown", "Release-policy declaration missing or conflicting"))
+    return facts
 
 
 def report(issue_id):
@@ -96,6 +182,8 @@ def report(issue_id):
     # The pool bounds ALL v2 reads to at most three simultaneous requests.
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         children_future = pool.submit(probes.read, "issue", "children", root["id"])
+        agents_future = pool.submit(probes.read, "agent", "list")
+        runtimes_future = pool.submit(probes.read, "runtime", "list")
         resources_future = pool.submit(probes.read, "project", "resource", "list", root.get("project_id", ""))
         children, resources = children_future.result(), resources_future.result()
         if isinstance(children, dict) and isinstance(children.get("stages"), list):
@@ -112,7 +200,9 @@ def report(issue_id):
             details = list(pool.map(lambda x: probes.read("issue", "get", x["id"], "--compact"), children))
             issues.extend(x for x in details if isinstance(x, dict))
             coverage = "whole parent" if all(isinstance(x, dict) for x in details) else "partial child reads"
-        rows = [x for issue in issues for x in evaluate(issue, repos)]
+        agents, runtimes = agents_future.result(), runtimes_future.result()
+        facts = list(pool.map(lambda i: collect(probes, i, repos, agents, runtimes), issues))
+        rows = [x for i, f in zip(issues, facts) for x in evaluate(i, repos, f)]
         for url, (_, state) in zip(repos or [], pool.map(
                 lambda url: probes.command(["git", "-c", "core.sshCommand=ssh -oBatchMode=yes -oConnectTimeout=2", "ls-remote", "--", url]) if isinstance(url, str) and re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", url) else (None, "unknown"), repos or [])):
             rows.append(dict(check="repository_read", status=state, owner="repository admin",

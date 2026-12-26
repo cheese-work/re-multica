@@ -27,17 +27,44 @@ class Checks(unittest.TestCase):
                                ("Human needed: design", "missing"),
                                ("Human needed: none\nHuman needed: device", "unknown")]:
             self.assertEqual(m.evaluate({"id": "x", "description": text}, [])[6]["status"], expected)
+    def test_every_check_accepts_positive_and_negative_receipts(self):
+        for state in ["present", "missing"]:
+            facts = {key: {"status": state, "reason": "dated probe"} for key in
+                     ["github_permissions", "hosts_secrets", "runtime_reviewer", "merge_effect"]}
+            result = m.evaluate({"id": "x"}, [], facts)
+            self.assertEqual([x["status"] for x in result[2:6]], [state]*4)
+
+    def test_git_and_ssh_denial(self):
+        self.assertEqual(m.failure_status(128, "fatal: Authentication failed"), "missing")
+        self.assertEqual(m.failure_status(255, "Permission denied (publickey)."), "missing")
+        self.assertEqual(m.failure_status(128, "HTTP 502"), "unknown")
+        self.assertEqual(m.failure_status(128, "Repository not found"), "unknown")
+
+    def test_live_probes_have_both_outcomes(self):
+        class Fake:
+            def __init__(self, state): self.state = state
+            def command(self, args):
+                if "user" in args: return "x-oauth-scopes: " + ("repo, workflow" if self.state == "present" else "read:user"), "present"
+                return None, self.state
+        for state in ["present", "missing"]:
+            text = "Preflight host: fixture\nPreflight secret: PREFLIGHT_FIXTURE\nPreflight workflows: yes\nPreflight merge: " + ("no-deploy" if state == "present" else "approval-required")
+            agents = [{"id": "a", "model": "gpt-6", "runtime_id": "r"}, {"name": "ReviewMan", "model": "claude", "runtime_id": "r"}]
+            runtimes = [{"id": "r", "status": "online", "metadata": {"quota_remaining": 1 if state == "present" else 0}}]
+            with patch.dict(m.os.environ, {"MULTICA_GH_PATH": "fixture-gh", "PREFLIGHT_FIXTURE": "set" if state == "present" else ""}):
+                facts = m.collect(Fake(state), {"description": text, "assignee_id": "a"}, [], agents, runtimes)
+            self.assertEqual({k: v["status"] for k,v in facts.items()}, {k: state for k in facts})
+
     def test_parent_aggregation_and_unstaged_children(self):
         class Fake:
             deadline = m.time.monotonic() + 9
             def read(self, *args):
                 if args[:2] == ("issue", "children"):
                     return {"stages": [], "unstaged": [{"id": "child"}]}
-                if args[0] == "project":
+                if args[0] in ("project", "agent", "runtime"):
                     return []
                 return {"id": args[2], "project_id": "project"}
             def command(self, args):
-                raise AssertionError("No remote configured")
+                return None, "unknown"
         with patch.object(m, "Probes", Fake):
             r = m.report("root")
         self.assertEqual(r["coverage"], "whole parent")
