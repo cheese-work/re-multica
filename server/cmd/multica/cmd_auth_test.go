@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,6 +39,22 @@ func TestMain(m *testing.M) {
 		devEnvNameEnv,
 	}, agent.TaskEnvVolatileKeys...) {
 		os.Unsetenv(key)
+	}
+
+	// Keep Go's caches outside the scratch HOME used for CLI configuration.
+	// Otherwise each built-binary fixture downloads/recompiles dependencies
+	// into a new temporary module/build cache even when CI restored both.
+	cacheJSON, err := exec.Command("go", "env", "-json", "GOCACHE", "GOMODCACHE").Output()
+	var caches map[string]string
+	if err == nil {
+		err = json.Unmarshal(cacheJSON, &caches)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve fixture Go caches: %v\n", err)
+		os.Exit(1)
+	}
+	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
+		cliFixtureCacheEnv = append(cliFixtureCacheEnv, key+"="+caches[key])
 	}
 
 	// Redirect both home environment variables to one scratch directory for the
