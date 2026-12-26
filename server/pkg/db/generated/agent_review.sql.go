@@ -26,7 +26,7 @@ func (q *Queries) DeleteAgentReviewPass(ctx context.Context, arg DeleteAgentRevi
 }
 
 const getAgentReviewPass = `-- name: GetAgentReviewPass :one
-SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
+SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
 `
 
 type GetAgentReviewPassParams struct {
@@ -48,8 +48,69 @@ func (q *Queries) GetAgentReviewPass(ctx context.Context, arg GetAgentReviewPass
 		&i.BaseSha,
 		&i.Labels,
 		&i.CreatedAt,
+		&i.RetryAt,
+		&i.CleanSessionReason,
 	)
 	return i, err
+}
+
+const listAgentReviewRetries = `-- name: ListAgentReviewRetries :many
+SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.deployments, p.delivery_class, p.delivery_class_attempted_at FROM github_pull_request p
+JOIN agent_review_pass r ON r.pull_request_id = p.id AND r.workspace_id = p.workspace_id
+WHERE p.state = 'open' AND r.retry_at <= now()
+ORDER BY r.retry_at, p.id LIMIT 50
+`
+
+func (q *Queries) ListAgentReviewRetries(ctx context.Context) ([]GithubPullRequest, error) {
+	rows, err := q.db.Query(ctx, listAgentReviewRetries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GithubPullRequest{}
+	for rows.Next() {
+		var i GithubPullRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.InstallationID,
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.PrNumber,
+			&i.Title,
+			&i.State,
+			&i.HtmlUrl,
+			&i.Branch,
+			&i.AuthorLogin,
+			&i.AuthorAvatarUrl,
+			&i.MergedAt,
+			&i.ClosedAt,
+			&i.PrCreatedAt,
+			&i.PrUpdatedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.HeadSha,
+			&i.MergeableState,
+			&i.Additions,
+			&i.Deletions,
+			&i.ChangedFiles,
+			&i.ApiMergeable,
+			&i.ApiMergeStateStatus,
+			&i.ChecksRollupState,
+			&i.SnapshotHeadSha,
+			&i.SnapshotFetchedAt,
+			&i.Deployments,
+			&i.DeliveryClass,
+			&i.DeliveryClassAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPullRequestAuthorProviders = `-- name: ListPullRequestAuthorProviders :many
@@ -57,7 +118,7 @@ SELECT DISTINCT (a.name || ' (Multica)')::text AS author, r.provider FROM issue_
 JOIN agent_task_queue t ON t.issue_id = l.issue_id
 JOIN agent a ON a.id = t.agent_id
 JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE l.pull_request_id = $1 AND a.workspace_id = $2 AND a.name || ' (Multica)' = ANY($3::text[])
+WHERE t.started_at IS NOT NULL AND t.status IN ('running', 'completed') AND l.pull_request_id = $1 AND a.workspace_id = $2 AND a.name || ' (Multica)' = ANY($3::text[])
 `
 
 type ListPullRequestAuthorProvidersParams struct {
@@ -93,24 +154,25 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 
 const upsertAgentReviewPass = `-- name: UpsertAgentReviewPass :one
 INSERT INTO agent_review_pass (
-    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[])
+    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10)
 ON CONFLICT (workspace_id, pull_request_id) DO UPDATE SET (issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels,
-    created_at) = (EXCLUDED.issue_id, EXCLUDED.task_id, EXCLUDED.reviewer_agent_id, EXCLUDED.reviewer_lab,
-    EXCLUDED.head_sha, EXCLUDED.base_sha, EXCLUDED.labels, now())
-RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at
+    created_at, retry_at, clean_session_reason) = (EXCLUDED.issue_id, EXCLUDED.task_id, EXCLUDED.reviewer_agent_id, EXCLUDED.reviewer_lab,
+    EXCLUDED.head_sha, EXCLUDED.base_sha, EXCLUDED.labels, now(), now(), EXCLUDED.clean_session_reason)
+RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason
 `
 
 type UpsertAgentReviewPassParams struct {
-	WorkspaceID     pgtype.UUID `json:"workspace_id"`
-	PullRequestID   pgtype.UUID `json:"pull_request_id"`
-	IssueID         pgtype.UUID `json:"issue_id"`
-	TaskID          pgtype.UUID `json:"task_id"`
-	ReviewerAgentID pgtype.UUID `json:"reviewer_agent_id"`
-	ReviewerLab     string      `json:"reviewer_lab"`
-	HeadSha         string      `json:"head_sha"`
-	BaseSha         string      `json:"base_sha"`
-	Labels          []string    `json:"labels"`
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	PullRequestID      pgtype.UUID `json:"pull_request_id"`
+	IssueID            pgtype.UUID `json:"issue_id"`
+	TaskID             pgtype.UUID `json:"task_id"`
+	ReviewerAgentID    pgtype.UUID `json:"reviewer_agent_id"`
+	ReviewerLab        string      `json:"reviewer_lab"`
+	HeadSha            string      `json:"head_sha"`
+	BaseSha            string      `json:"base_sha"`
+	Labels             []string    `json:"labels"`
+	CleanSessionReason string      `json:"clean_session_reason"`
 }
 
 func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentReviewPassParams) (AgentReviewPass, error) {
@@ -124,6 +186,7 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		arg.HeadSha,
 		arg.BaseSha,
 		arg.Labels,
+		arg.CleanSessionReason,
 	)
 	var i AgentReviewPass
 	err := row.Scan(
@@ -137,6 +200,8 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		&i.BaseSha,
 		&i.Labels,
 		&i.CreatedAt,
+		&i.RetryAt,
+		&i.CleanSessionReason,
 	)
 	return i, err
 }

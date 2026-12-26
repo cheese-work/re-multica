@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
@@ -54,15 +55,20 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		HeadSHA string   `json:"head_sha"`
-		BaseSHA string   `json:"base_sha"`
-		Labels  []string `json:"labels"`
+		HeadSHA            string   `json:"head_sha"`
+		BaseSHA            string   `json:"base_sha"`
+		Labels             []string `json:"labels"`
+		CleanSessionReason string   `json:"same_lab_clean_session_reason"`
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || dec.More() || req.Labels == nil ||
 		!agentReviewSHA.MatchString(req.HeadSHA) || !agentReviewSHA.MatchString(req.BaseSHA) {
-		writeError(w, http.StatusBadRequest, "body must be exactly {head_sha, base_sha, labels}: full lowercase SHAs and a label array")
+		writeError(w, http.StatusBadRequest, "body requires head_sha, base_sha and labels; optional same_lab_clean_session_reason")
+		return
+	}
+	if req.CleanSessionReason != "" && (!task.ForceFreshSession || !task.StartedAt.Valid || strings.TrimSpace(req.CleanSessionReason) == "" || len(req.CleanSessionReason) > 500) {
+		writeError(w, http.StatusBadRequest, "same-lab review requires a started fresh-session run and a reason no other lab is available")
 		return
 	}
 	runtime, err := h.Queries.GetAgentRuntimeForWorkspace(ctx, db.GetAgentRuntimeForWorkspaceParams{ID: task.RuntimeID, WorkspaceID: issue.WorkspaceID})
@@ -72,7 +78,7 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	pass, err := h.Queries.UpsertAgentReviewPass(ctx, db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID,
-		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA, BaseSha: req.BaseSHA, Labels: req.Labels})
+		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA, BaseSha: req.BaseSHA, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to record review PASS")
 		return
@@ -102,17 +108,26 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 	head, unlinked := fallbackHead, !slices.Contains(linked, pass.IssueID)
 	switch {
 	case unlinked:
+		// Persist revocation even if GitHub rejects the status write. Relinking
+		// must require a fresh review instead of resurrecting this PASS.
+		if _, err := tx.Exec(ctx, "UPDATE agent_review_pass SET head_sha = '' WHERE workspace_id = $1 AND pull_request_id = $2", pr.WorkspaceID, pr.ID); err != nil {
+			return d, false
+		}
 		d.Description = "PASS issue unlinked from this pull request; review again"
-	case len(bound) != 1:
-		d.Description = "GitHub App bound to several workspaces; no decision"
+	case len(bound) != 1 || bound[0].WorkspaceID != pr.WorkspaceID:
+		d.Description = "GitHub App bound to several workspaces or another workspace; no decision"
 	default:
 		state, err := h.readAgentReviewPR(ctx, client, pr)
 		if err != nil {
 			slog.Warn("agent-review: read pull request failed", "pr_id", uuidToString(pr.ID), "err", err)
 			break
 		}
+		reviewer, rerr := q.GetAgent(ctx, pass.ReviewerAgentID)
+		if rerr != nil {
+			break
+		}
 		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, Labels: append([]string{}, pass.Labels...), // nil means empty
-			ReviewerLab: pass.ReviewerLab}), state.HeadSHA
+			ReviewerLab: pass.ReviewerLab, ReviewerName: reviewer.Name + " (Multica)", SameLabCleanSession: pass.CleanSessionReason != ""}), state.HeadSHA
 	}
 	if !agentReviewSHA.MatchString(head) {
 		return d, false
@@ -125,8 +140,12 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 	case err != nil:
 		slog.Warn("agent-review: post status failed", "pr_id", uuidToString(pr.ID), "err", err)
 	}
-	if unlinked && err == nil {
-		err = q.DeleteAgentReviewPass(ctx, db.DeleteAgentReviewPassParams{WorkspaceID: pr.WorkspaceID, PullRequestID: pr.ID})
+	retryAt := "infinity"
+	if err != nil || d.State == agentreview.StatePending {
+		retryAt = "now"
+	}
+	if _, uerr := tx.Exec(ctx, "UPDATE agent_review_pass SET retry_at = CASE WHEN $3 = 'now' THEN now() + interval '1 minute' ELSE 'infinity'::timestamptz END WHERE workspace_id = $1 AND pull_request_id = $2", pr.WorkspaceID, pr.ID, retryAt); uerr != nil {
+		return d, false
 	}
 	if cerr := tx.Commit(ctx); cerr != nil && err == nil {
 		slog.Warn("agent-review: save evaluation failed", "pr_id", uuidToString(pr.ID), "err", cerr)
@@ -162,7 +181,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	if err == nil {
 		err = client.GetJSON(ctx, pr.InstallationID, path, &again)
 	}
-	if err == nil && (again.Head != meta.Head || again.Base != meta.Base || !slices.Equal(again.Labels, meta.Labels)) {
+	if err == nil && ((again.Labels == nil) != (meta.Labels == nil) || again.Head != meta.Head || again.Base != meta.Base || !slices.Equal(again.Labels, meta.Labels)) {
 		err = errors.New("pull request changed while it was read")
 	}
 	if err != nil {
@@ -182,6 +201,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 	for i, c := range commits {
 		authors[i] = c.Commit.Author.Name
 	}
+	out.AuthorNames = authors
 	// "<Agent> (Multica)" authors get the labs of every runtime that agent ran on for a linked
 	// issue; an author without such a run, or any other author, is unknown ("").
 	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors})
