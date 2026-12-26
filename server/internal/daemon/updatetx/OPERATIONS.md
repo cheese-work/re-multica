@@ -2,7 +2,8 @@
 
 The helper installs a daemon release that a signed policy approves, and puts the
 previous binary back when the new one does not come up. It applies to a daemon
-that runs as a systemd user unit. It is off unless an administrator sets it up.
+that runs as a systemd user unit on Linux; other hosts and supervisors, launchd
+included, are refused. It is off unless an administrator sets it up.
 
 ## Bootstrap
 
@@ -95,9 +96,14 @@ idle, or another helper is running. Any other outcome exits non-zero and leaves
 the unit failed, including a release that was rolled back and a quarantined
 release that the policy still approves.
 
+Before it fetches anything, `run` checks the host, the unit and the daemon. A
+stopped daemon or a unit that step 4 does not describe therefore fails the run
+even when there is no new release.
+
 A stop signal (SIGINT, SIGTERM or SIGHUP) during an install puts the previous
 binary back and does not quarantine the release. If the host goes down before the
-previous daemon answers, the attempt stays open rather than blocked. If the helper
+previous daemon answers, the attempt stays open rather than blocked; the helper
+waits two seconds after a failed start for that signal. If the helper
 is killed or exits that way, or the daemon is left stopped, run `recover`.
 
 The collector receives each incident as a JSON `POST` and acknowledges it with a

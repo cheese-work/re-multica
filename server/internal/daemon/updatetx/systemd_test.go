@@ -43,7 +43,7 @@ func newUnit(t *testing.T) *unit {
 	}
 	u := &unit{}
 	u.props = map[string]string{
-		"KillMode": "control-group", "MainPID": "42", "ControlGroup": "/app.slice/multica.service",
+		"LoadState": "loaded", "KillMode": "control-group", "MainPID": "42", "ControlGroup": "/app.slice/multica.service",
 		"ExecStart":    "{ path=" + live + " ; argv[]=" + live + " daemon start --foreground ; ignore_errors=no ; pid=42 }",
 		"ExecStartPre": "{ path=" + pinned + " ; argv[]=" + pinned + " daemon update-guard --journal " + root + " --live " + live + " ; ignore_errors=no ; pid=41 }",
 	}
@@ -54,9 +54,9 @@ func newUnit(t *testing.T) *unit {
 		json.NewEncoder(w).Encode(u.health)
 	}))
 	u.Systemd = Systemd{Unit: "multica.service", Health: server.URL, Journal: root, Live: live}
-	oldCtl, oldRoot, oldPoll := systemctl, cgroupRoot, pollEvery
-	t.Cleanup(func() { server.Close(); systemctl, cgroupRoot, pollEvery = oldCtl, oldRoot, oldPoll })
-	cgroupRoot, pollEvery = root, time.Millisecond
+	oldCtl, oldRoot, oldPoll, oldOS := systemctl, cgroupRoot, pollEvery, hostOS
+	t.Cleanup(func() { server.Close(); systemctl, cgroupRoot, pollEvery, hostOS = oldCtl, oldRoot, oldPoll, oldOS })
+	cgroupRoot, pollEvery, hostOS = root, time.Millisecond, "linux"
 	systemctl = func(_ context.Context, args ...string) ([]byte, error) {
 		u.calls = append(u.calls, args[0])
 		var out strings.Builder
@@ -76,6 +76,7 @@ func TestSystemdPreflightRefusesAnUnsafeInstallation(t *testing.T) {
 		return func(u *unit) { u.props[key] = strings.Replace(u.props[key], old, new, 1) }
 	}
 	for name, breakIt := range map[string]func(*unit){
+		"no such unit":               func(u *unit) { u.props["LoadState"] = "not-found" },
 		"unit stop leaves processes": func(u *unit) { u.props["KillMode"] = "process" },
 		"no launch guard":            func(u *unit) { delete(u.props, "ExecStartPre") },
 		"guard failure ignored":      replace("ExecStartPre", "ignore_errors=no", "ignore_errors=yes"),
@@ -95,6 +96,16 @@ func TestSystemdPreflightRefusesAnUnsafeInstallation(t *testing.T) {
 		if err := u.Preflight(context.Background()); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// Only a Linux systemd user unit is supported: launchd is refused outright.
+func TestSystemdPreflightRefusesAnotherHost(t *testing.T) {
+	u := newUnit(t)
+	hostOS = "darwin"
+	err := u.Preflight(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "launchd") || len(u.calls) != 0 {
+		t.Fatalf("darwin: %v, calls %v", err, u.calls)
 	}
 }
 
