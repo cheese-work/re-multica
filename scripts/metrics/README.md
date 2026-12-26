@@ -113,3 +113,31 @@ set -a && . ~/.config/metric-points.env && set +a
 ```
 
 Rollback: `systemctl --user disable --now metric-points.timer`, then revert the PR; the table can stay.
+
+### Issue scorecard import
+
+`import_scorecard.py` reads the last fenced `json` block in a configured issue description
+using the Multica CLI. It requires `schema: scorecard/1` with `days` and `weeks` objects,
+each keyed by canonical first date and containing flat numeric or null values.
+Metric names and units are preserved verbatim. No pricing, GitHub or model calls occur.
+
+Rows use `scope_type=scorecard_days` or `scorecard_weeks`, `scope_id=workspace`, and
+`source=scorecard/1`. Both periods may start on the same date without colliding.
+Missing metrics are absent (no data); explicit null stays null and a real zero stays zero.
+A rerun updates only changed values. Removed keys are deleted only within periods present
+in the input; earlier periods and existing maker history remain intact.
+
+Configure `~/.config/scorecard-import.env` with `METRICS_LIB` (installed script directory),
+`METRICS_ISSUE_ID`, `METRICS_WORKSPACE_ID`, `METRICS_PSQL` (command accepting SQL on stdin),
+and `MULTICA_CLI_PATH`. Set `METRICS_CLI_PROFILE` to an existing authenticated host profile.
+Do not copy an agent task credential into the service. If host access is absent, stop.
+Install the script and the new `scorecard-import.service`/`.timer` user units, then enable
+`scorecard-import.timer` for 08:15 ICT. Keep the old `metric-points.timer` disabled.
+
+```sh
+python3 import_scorecard.py --issue <source issue> --workspace-id <workspace uuid> # SQL preview
+python3 import_scorecard.py --issue <source issue> --workspace-id <workspace uuid> --apply
+```
+
+Read back `/api/dashboard/metrics?since=YYYY-MM-DD&until=YYYY-MM-DD`, filtering the two
+scorecard scopes. Rollback: disable `scorecard-import.timer`; maker history is unchanged.
