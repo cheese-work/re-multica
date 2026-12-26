@@ -29,7 +29,7 @@ vi.mock("@multica/core/paths", async (original) => ({
 }));
 vi.mock("../../navigation", async (original) => ({
   ...(await original<object>()),
-  AppLink: ({ href, children }: { href: string; children?: React.ReactNode }) => <a href={href}>{children}</a>,
+  AppLink: ({ href, className, children }: { href: string; className?: string; children?: React.ReactNode }) => <a href={href} className={className}>{children}</a>,
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("./skill-add-dialog", () => ({ SkillAddDialog: ({ open }: { open: boolean }) => (open ? <p>add dialog</p> : null) }));
@@ -115,6 +115,29 @@ describe("AgentMapSection", () => {
       expect(await screen.findByText("Write the notes")).toBeInTheDocument();
       expect(screen.getByText("Open DEMO-7")).toHaveAttribute("href", "/ws/issues/DEMO-7");
       expect(screen.getByText(enAgents.run_timeline.link)).toHaveAttribute("href", `/ws/agents/a-1?run=${SECOND}&issue=issue-1`);
+    });
+
+    it("keeps a row for the running tool when eight others come first", async () => {
+      const names = Array.from({ length: 9 }, (_, index) => `tool-${index + 1}`);
+      listServers.mockResolvedValue(names.map((name) => ({ id: name, name, enabled: true })));
+      listMessages.mockImplementation(async (id: string) => id === FIRST ? [] : [
+        ...names.slice(0, 8).flatMap((name, index) => [call(SECOND, index * 2 + 1, `mcp__${name}__get`), answer(SECOND, index * 2 + 1, `mcp__${name}__get`)]),
+        call(SECOND, 17, "mcp__tool-9__get"),
+      ]);
+      const container = renderMap();
+      await screen.findByText("1 call, now");
+      expect(rows(text.tools)).toEqual([...names.slice(0, 7).map((name) => `${name}1 call`), "tool-91 call, now"]);
+      expect(container.querySelectorAll('path[stroke-dasharray="8 6"]')).toHaveLength(1);
+    });
+
+    it("gives every action a full target on a phone", async () => {
+      renderMap();
+      await screen.findByText("Write the notes");
+      const targets = [
+        ...[enAgents.run_timeline.link, "Open DEMO-7"].map((name) => screen.getByText(name).closest("a")),
+        ...[text.add_skill, text.add_tool, /: Skills$/, new RegExp(`: ${text.tools}$`)].map((name) => screen.getByRole("button", { name })),
+      ];
+      for (const target of targets) expect(target).toHaveClass("max-md:min-h-11", "max-md:min-w-11");
     });
 
     it("claims no missing use when the server withheld the details", async () => {

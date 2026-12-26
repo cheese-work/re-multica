@@ -134,11 +134,11 @@ export function AgentMapSection({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1 max-sm:-ml-2">
-            <Button size="sm" variant="ghost" render={<AppLink href={paths.agentDetail(agent.id) + runTimelineSearch(live.run)} />} nativeButton={false}>
+            <Button size="sm" variant="ghost" className={TOUCH} render={<AppLink href={paths.agentDetail(agent.id) + runTimelineSearch(live.run)} />} nativeButton={false}>
               {t(($) => $.run_timeline.link)}
             </Button>
             {live.issue && (
-              <Button size="sm" variant="outline" render={<AppLink href={paths.issueDetail(issueRouteRef(live.issue))} />} nativeButton={false}>
+              <Button size="sm" variant="outline" className={TOUCH} render={<AppLink href={paths.issueDetail(issueRouteRef(live.issue))} />} nativeButton={false}>
                 {t(($) => $.run_timeline.open_issue, { issue: live.issue.identifier })}
               </Button>
             )}
@@ -194,6 +194,9 @@ export function AgentMapSection({
   );
 }
 
+/** A small button keeps a full touch target on a phone. */
+const TOUCH = "max-md:min-h-11 max-md:min-w-11";
+
 function Setting({ label, value }: { label: string; value: string }) {
   return (
     <>
@@ -232,7 +235,10 @@ function Side({
   // The most used first, so the rows that do not fit are the least used ones.
   // Live counts keep changing, so there a row moves up once, on its first call.
   const rank = ({ uses }: Item) => (live ? Math.min(uses ?? 0, 1) : (uses ?? 0));
-  const rows = [...items].sort((a, b) => rank(b) - rank(a)).slice(0, MAX_ROWS);
+  const sorted = [...items].sort((a, b) => rank(b) - rank(a));
+  // A running call always has a row: it takes the place of the last idle one.
+  const shown = new Set([...sorted.filter(({ now }) => now), ...sorted.filter(({ now }) => !now)].slice(0, MAX_ROWS));
+  const rows = sorted.filter((item) => shown.has(item));
   const countText = ({ paused, uses, now }: Item) => {
     if (paused) return t(($) => $.agent_map.paused);
     if (uses === null) return null;
@@ -266,13 +272,13 @@ function Side({
       <Lines side={side} rows={rows} total={total} />
       <div className={cn("-ml-2 flex flex-wrap items-center gap-1 @max-2xl:mb-2 @2xl:row-start-3 @2xl:self-start", column)}>
         {onAdd && (
-          <Button size="sm" variant="ghost" onClick={onAdd}>
+          <Button size="sm" variant="ghost" className={TOUCH} onClick={onAdd}>
             <Plus />
             {add}
           </Button>
         )}
         {items.length > 0 && (
-          <Button size="sm" variant="ghost" className="text-muted-foreground" aria-label={`${t(($) => $.sections.manage)}: ${title}`} onClick={onManage}>
+          <Button size="sm" variant="ghost" className={cn("text-muted-foreground", TOUCH)} aria-label={`${t(($) => $.sections.manage)}: ${title}`} onClick={onManage}>
             {items.length > rows.length ? `${t(($) => $.sections.view_all)} (${items.length})` : t(($) => $.sections.manage)}
           </Button>
         )}
