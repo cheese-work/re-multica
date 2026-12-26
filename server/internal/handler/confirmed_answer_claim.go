@@ -23,17 +23,22 @@ type ConfirmedAnswerData struct {
 }
 
 // claimConfirmedAnswers returns the answers about files that the issue or the
-// trigger comment names, limited to repositories attached to this run. A read
-// failure only costs the block.
-func (h *Handler) claimConfirmedAnswers(ctx context.Context, issueID, workspaceID pgtype.UUID, trigger string, repos []RepoData) []ConfirmedAnswerData {
-	issue, err := h.Queries.GetIssue(ctx, issueID)
+// trigger comment names, limited to repositories attached to this run and to
+// source issues the run may see. A read failure only costs the block.
+func (h *Handler) claimConfirmedAnswers(ctx context.Context, task db.AgentTaskQueue, workspaceID pgtype.UUID, trigger string, repos []RepoData) []ConfirmedAnswerData {
+	issue, err := h.Queries.GetIssue(ctx, task.IssueID)
 	if err != nil || issue.WorkspaceID != workspaceID {
 		return nil
 	}
 	named := issue.Title + "\n" + issue.Description.String + "\n" + trigger
 	rows, err := h.Queries.ListConfirmedAnswersNamedIn(ctx, db.ListConfirmedAnswersNamedInParams{WorkspaceID: workspaceID, Named: named})
 	if err != nil {
-		slog.Warn("claim: confirmed answers unavailable", "issue_id", uuidToString(issueID), "error", err)
+		slog.Warn("claim: confirmed answers unavailable", "issue_id", uuidToString(task.IssueID), "error", err)
+		return nil
+	}
+	hidden, err := h.hiddenProjectsForAgentRun(ctx, workspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
+	if err != nil {
+		slog.Warn("claim: confirmed answers unavailable", "issue_id", uuidToString(task.IssueID), "error", err)
 		return nil
 	}
 	attached := make(map[string]string, len(repos))
@@ -43,7 +48,7 @@ func (h *Handler) claimConfirmedAnswers(ctx context.Context, issueID, workspaceI
 	var out []ConfirmedAnswerData
 	for _, row := range rows {
 		repo, ok := attached[row.ScopeRepo]
-		if ok && namesPath(named, row.ScopePath) {
+		if ok && hidden.CanSeeProject(row.ProjectID) && namesPath(named, row.ScopePath) {
 			out = append(out, ConfirmedAnswerData{Repo: repo, Path: row.ScopePath, BlobSHA: row.AnchorBlobSha,
 				Answer: row.Answer, SourceCommentID: uuidToString(row.SourceCommentID)})
 		}

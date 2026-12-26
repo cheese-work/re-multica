@@ -37,12 +37,28 @@ func (q *Queries) CreateConfirmedAnswer(ctx context.Context, arg CreateConfirmed
 	return err
 }
 
+const deleteConfirmedAnswer = `-- name: DeleteConfirmedAnswer :exec
+DELETE FROM confirmed_answer
+WHERE workspace_id = $1 AND source_comment_id = $2
+`
+
+type DeleteConfirmedAnswerParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	SourceCommentID pgtype.UUID `json:"source_comment_id"`
+}
+
+func (q *Queries) DeleteConfirmedAnswer(ctx context.Context, arg DeleteConfirmedAnswerParams) error {
+	_, err := q.db.Exec(ctx, deleteConfirmedAnswer, arg.WorkspaceID, arg.SourceCommentID)
+	return err
+}
+
 const listConfirmedAnswersNamedIn = `-- name: ListConfirmedAnswersNamedIn :many
-SELECT ca.scope_repo, ca.scope_path, ca.anchor_blob_sha, ca.source_comment_id,
+SELECT ca.scope_repo, ca.scope_path, ca.anchor_blob_sha, ca.source_comment_id, i.project_id,
     (CASE WHEN ca.revoked_at IS NULL AND c.deleted_at IS NULL AND md5(c.content) = ca.content_md5
         THEN c.content ELSE '' END)::text AS answer
 FROM confirmed_answer ca
-LEFT JOIN comment c ON c.id = ca.source_comment_id AND c.workspace_id = ca.workspace_id
+JOIN comment c ON c.id = ca.source_comment_id AND c.workspace_id = ca.workspace_id
+JOIN issue i ON i.id = c.issue_id AND i.workspace_id = ca.workspace_id
 WHERE ca.workspace_id = $1 AND strpos($2::text, ca.scope_path) > 0
 ORDER BY ca.created_at DESC
 LIMIT 50
@@ -58,10 +74,12 @@ type ListConfirmedAnswersNamedInRow struct {
 	ScopePath       string      `json:"scope_path"`
 	AnchorBlobSha   string      `json:"anchor_blob_sha"`
 	SourceCommentID pgtype.UUID `json:"source_comment_id"`
+	ProjectID       pgtype.UUID `json:"project_id"`
 	Answer          string      `json:"answer"`
 }
 
-// answer is empty once the row is revoked or its comment deleted or edited.
+// answer is empty once the row is revoked or its comment edited. project_id is
+// the source issue's, for the reader's access check.
 func (q *Queries) ListConfirmedAnswersNamedIn(ctx context.Context, arg ListConfirmedAnswersNamedInParams) ([]ListConfirmedAnswersNamedInRow, error) {
 	rows, err := q.db.Query(ctx, listConfirmedAnswersNamedIn, arg.WorkspaceID, arg.Named)
 	if err != nil {
@@ -76,6 +94,7 @@ func (q *Queries) ListConfirmedAnswersNamedIn(ctx context.Context, arg ListConfi
 			&i.ScopePath,
 			&i.AnchorBlobSha,
 			&i.SourceCommentID,
+			&i.ProjectID,
 			&i.Answer,
 		); err != nil {
 			return nil, err

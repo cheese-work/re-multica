@@ -25,12 +25,16 @@ func TestConfirmedAnswerReachesOnlyMatchingClaims(t *testing.T) {
 		_, _ = testPool.Exec(context.Background(), `DELETE FROM confirmed_answer WHERE workspace_id = $1`, testWorkspaceID)
 	})
 
+	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
 	claimed := func(trigger string, repos ...string) []ConfirmedAnswerData {
 		var data []RepoData
 		for _, url := range repos {
 			data = append(data, RepoData{URL: url})
 		}
-		return testHandler.claimConfirmedAnswers(t.Context(), parseUUID(f.issueID), parseUUID(testWorkspaceID), trigger, data)
+		return testHandler.claimConfirmedAnswers(t.Context(), task, parseUUID(testWorkspaceID), trigger, data)
 	}
 	const repo, named = "https://example.com/acme/app", "Please check server/export.go."
 	answers := []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}
@@ -65,6 +69,15 @@ func TestConfirmedAnswerReachesOnlyMatchingClaims(t *testing.T) {
 	if got := claimed(named, repo); len(got) != 1 || got[0].Answer != "" {
 		t.Fatalf("revoked answer still carries text: %+v", got)
 	}
+
+	// Deleting the answer drops the kept row with it.
+	req = newRequest(http.MethodDelete, "/api/comments/"+sourceID, nil)
+	testutil.Call(t, testHandler.DeleteComment, withURLParam(req, "commentId", sourceID)).Want(http.StatusNoContent)
+	var kept int
+	dbfx.QueryRow(t, `SELECT count(*) FROM confirmed_answer WHERE source_comment_id = $1`, sourceID).Scan(&kept)
+	if kept != 0 {
+		t.Fatalf("deleted answer left %d kept row(s)", kept)
+	}
 }
 
 func TestClaimTaskByRuntime_CarriesConfirmedAnswers(t *testing.T) {
@@ -81,11 +94,44 @@ func TestClaimTaskByRuntime_CarriesConfirmedAnswers(t *testing.T) {
 	})
 	dbfx.Exec(t, `UPDATE issue SET title = 'Change server/export.go' WHERE id = $1`, issueID)
 	dbfx.Exec(t, `INSERT INTO confirmed_answer (workspace_id, scope_repo, scope_path, anchor_blob_sha, source_comment_id, content_md5)
-		VALUES ($1, 'https://example.com/acme/app', 'server/export.go', 'abc', gen_random_uuid(), '')`, testWorkspaceID)
+		VALUES ($1, 'https://example.com/acme/app', 'server/export.go', 'abc', $2, '')`, testWorkspaceID, dbfx.Comment(t, issueID, "an answer"))
 
 	createCommentTriggeredClaimTask(t, ctx, agentID, runtimeID, issueID, nil)
 	code, task, body := claimTaskForTest(t, runtimeID)
 	if task == nil || len(task.ConfirmedAnswers) != 1 || task.ConfirmedAnswers[0].Path != "server/export.go" {
 		t.Fatalf("claim %d: %s", code, body)
+	}
+}
+
+// An answer given inside a private project stays inside it.
+func TestClaimConfirmedAnswers_RespectPrivateProjects(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	ctx := context.Background()
+	f := newPrivateProjectFixture(t)
+	runtimeID := createClaimReclaimRuntime(t, ctx, "Private answer runtime")
+	dbfx.Exec(t, `UPDATE workspace SET repos = $1 WHERE id = $2`, []byte(`[{"url":"https://example.com/acme/app"}]`), testWorkspaceID)
+	t.Cleanup(func() {
+		dbfx.Exec(t, `UPDATE workspace SET repos = '[]' WHERE id = $1`, testWorkspaceID)
+		dbfx.Exec(t, `DELETE FROM confirmed_answer WHERE workspace_id = $1`, testWorkspaceID)
+	})
+	dbfx.Exec(t, `INSERT INTO confirmed_answer (workspace_id, scope_repo, scope_path, anchor_blob_sha, source_comment_id, content_md5)
+		SELECT workspace_id, 'https://example.com/acme/app', 'server/private.go', 'abc', id, md5(content) FROM comment WHERE id = $1`, f.secretComment)
+
+	for _, tc := range []struct {
+		name, originator string
+		want             int
+	}{{"outsider", f.outsider, 0}, {"member", f.insider, 1}} {
+		agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "Private answer "+tc.name)
+		dbfx.Exec(t, `UPDATE issue SET title = 'Change server/private.go' WHERE id = $1`, issueID)
+		taskID, _ := createCommentTriggeredClaimTask(t, ctx, agentID, runtimeID, issueID, nil)
+		dbfx.Exec(t, `UPDATE agent_task_queue SET originator_user_id = $1, accountable_user_id = $1 WHERE id = $2`, tc.originator, taskID)
+
+		code, task, body := claimTaskForTest(t, runtimeID)
+		if task == nil || task.ID != taskID || len(task.ConfirmedAnswers) != tc.want {
+			t.Errorf("%s: claim %d: %s", tc.name, code, body)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed' WHERE id = $1`, taskID)
 	}
 }

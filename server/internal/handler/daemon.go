@@ -5143,7 +5143,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 
 	if task.IssueID.Valid && len(resp.Repos) > 0 {
-		resp.ConfirmedAnswers = h.claimConfirmedAnswers(r.Context(), task.IssueID, parseUUID(resp.WorkspaceID), resp.TriggerCommentContent, resp.Repos)
+		resp.ConfirmedAnswers = h.claimConfirmedAnswers(r.Context(), *task, parseUUID(resp.WorkspaceID), resp.TriggerCommentContent, resp.Repos)
 	}
 
 	// Workspace-level Context (workspace.context DB column) — the per-workspace
