@@ -32,7 +32,7 @@ Run from repo root (`make up`/`make down` manage worktree environments via `.env
 - Before every push: `make prepush` (about a minute, no database; only checks files changed since `origin/main`)
 - Frontend (web client; excludes the native desktop and mobile apps): `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm check:ui-tokens`, `pnpm check:ui-motion`
 - `.github/` or `scripts/`: `pnpm test:scripts` (plus `bash scripts/<name>.test.sh` for edited shell scripts)
-- Go backend: `make test` (or `cd server && go test ./internal/migrations ./cmd/migrate` for migrations)
+- Go backend: `make test` (or `cd server && DATABASE_URL="$TEST_DATABASE_URL" go test ./internal/migrations ./cmd/migrate` for migrations; set `TEST_DATABASE_URL` to a disposable database URL first)
   - A direct `go test` of `./cmd/server` or `./internal/handler` without `DATABASE_URL` fails before opening a connection. Set it explicitly to a disposable test database.
 - Combined: `make check`; E2E: `pnpm exec playwright test`
 - Mobile: `pnpm --filter @multica/mobile typecheck && pnpm --filter @multica/mobile lint && pnpm --filter @multica/mobile test`

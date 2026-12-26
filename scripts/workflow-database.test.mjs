@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import test from "node:test";
+import { parse } from "yaml";
+
+const workflows = new URL("../.github/workflows/", import.meta.url);
+const read = (name) => parse(readFileSync(new URL(name, workflows), "utf8"));
+
+// Regular, handler and migration groups include DB-backed suites; agent is DB-free.
+// Check the parsed environment at the call site, rather than matching nearby text.
+test("workflow Go suite calls explicitly configure DATABASE_URL", () => {
+  let calls = 0;
+  for (const name of readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name))) {
+    const workflow = read(name);
+    for (const [jobName, job] of Object.entries(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (!/\bscripts\/test-go\.sh\b/.test(step.run ?? "")) continue;
+        if (/--only\s+agent\b/.test(step.run)) continue;
+        calls++;
+        const env = { ...workflow.env, ...job.env, ...step.env };
+        assert.ok(typeof env.DATABASE_URL === "string" && env.DATABASE_URL.trim(),
+          `${name}:${jobName}:${step.name} must explicitly set DATABASE_URL`);
+      }
+    }
+  }
+  assert.ok(calls > 0, "must inspect at least one suite call");
+});
+
+test("release verification migrates its disposable Postgres before testing", () => {
+  const { jobs: { verify } } = read("release.yml");
+  const postgres = verify.services?.postgres;
+  assert.match(postgres?.image ?? "", /^pgvector\/pgvector:/);
+  assert.match(postgres.options, /pg_isready/);
+  assert.ok(postgres.ports.includes("5432:5432"));
+  const url = new URL(verify.env.DATABASE_URL);
+  assert.equal(url.hostname, "localhost");
+  assert.equal(url.port, "5432");
+  assert.equal(url.username, postgres.env.POSTGRES_USER);
+  assert.equal(url.password, postgres.env.POSTGRES_PASSWORD);
+  assert.equal(url.pathname, `/${postgres.env.POSTGRES_DB}`);
+  const migrate = verify.steps.findIndex((step) => /go run \.\/cmd\/migrate up/.test(step.run ?? ""));
+  const suite = verify.steps.findIndex((step) => /scripts\/test-go\.sh/.test(step.run ?? ""));
+  assert.ok(migrate >= 0 && migrate < suite, "migrate before the suite");
+  assert.equal(verify.steps[migrate]["working-directory"], "server");
+});
