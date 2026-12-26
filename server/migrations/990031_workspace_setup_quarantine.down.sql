@@ -6,4 +6,5 @@ DROP TRIGGER IF EXISTS guard_workspace_setup_execution ON task_token;
 DROP TRIGGER IF EXISTS guard_workspace_setup_execution ON agent_task_queue;
 DROP FUNCTION IF EXISTS guard_workspace_setup_execution();
 DROP FUNCTION IF EXISTS assert_workspace_execution_ready(uuid[]);
+DROP FUNCTION IF EXISTS workspace_execution_ready(uuid[]);
 ALTER TABLE workspace_setup DROP COLUMN IF EXISTS ready_at;

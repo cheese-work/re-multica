@@ -11,6 +11,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -184,4 +185,72 @@ func TestSetupQuarantineIssueStartServices(t *testing.T) {
 		t.Fatalf("ready assignment control: %v", err)
 	}
 	t.Cleanup(func() { testPool.Exec(t.Context(), `DELETE FROM agent_task_queue WHERE id=$1`, task.ID) })
+}
+
+// Regression for RC-803 review: staging is inert but still editable.
+func TestSetupQuarantineHumanWrites(t *testing.T) {
+	for _, action := range []string{"comment", "status", "child-close"} {
+		t.Run(action, func(t *testing.T) {
+			fx := newChildDoneFixture(t, "in_progress")
+			agent := dbfx.Agent(t, "Quarantined wake", testRuntimeID)
+			wake := dbfx.Insert(t, "issue_wakeup", testutil.Cols{"id": uuid.NewString(), "workspace_id": testWorkspaceID, "issue_id": fx.parent.ID, "agent_id": agent, "created_by": testUserID, "instruction": "Observe", "kind": "event", "mode": "once", "event_types": testutil.Raw("ARRAY['comment.created','issue.updated']")})
+			marker := quarantineWorkspace(t)
+			switch action {
+			case "comment":
+				testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest("POST", "/", map[string]any{"content": "Staging note"}), "id", fx.parent.ID)).Want(http.StatusCreated)
+			case "status":
+				updateChildStatus(t, fx.parent.ID, "todo")
+			case "child-close":
+				updateChildStatus(t, fx.child.ID, "done")
+				svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+				if err := svc.ProcessChildEvents(t.Context(), parseUUID(fx.parent.ID)); err != nil {
+					t.Fatal(err)
+				}
+				if n := unprocessedChildEvents(t, fx.parent.ID); n != 0 {
+					t.Fatalf("pending child events: %d", n)
+				}
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id=$1`, wake); n != 0 {
+				t.Fatalf("captured %d receipts", n)
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE agent_id=$1`, agent); n != 0 {
+				t.Fatalf("started %d tasks", n)
+			}
+			// Ordinary capture resumes after readiness, using the same enabled rule.
+			dbfx.Exec(t, `UPDATE workspace_setup SET ready_at=now() WHERE id=$1`, marker)
+			dbfx.Comment(t, fx.parent.ID, "Ready control")
+			if n := dbfx.Count(t, `SELECT count(*) FROM issue_wakeup_receipt WHERE wakeup_id=$1`, wake); n != 1 {
+				t.Fatalf("ready capture: %d", n)
+			}
+		})
+	}
+}
+
+func TestSetupQuarantineHTTPConflict(t *testing.T) {
+	agent := createWebhookTestAgent(t, "Quarantine conflict")
+	ap := createWebhookTestAutopilot(t, agent, "active", "run_only")
+	trigger := createWebhookTriggerViaHandler(t, ap)
+	quarantineWorkspace(t)
+	w := postWebhook(t, *trigger.WebhookToken, map[string]any{"hello": "world"}, nil)
+	if w.Code != http.StatusConflict {
+		t.Errorf("webhook: %d %s", w.Code, w.Body.String())
+	}
+	testutil.Call(t, testHandler.TriggerAutopilot, withURLParam(newRequest("POST", "/", nil), "id", ap)).Want(http.StatusConflict)
+}
+
+func TestSetupQuarantineErrorClassification(t *testing.T) {
+	for _, match := range []bool{false, true} {
+		pe := &pgconn.PgError{Code: "55000", ConstraintName: "unrelated", Message: "private database detail"}
+		if match {
+			pe.ConstraintName = "workspace_setup_not_ready"
+		}
+		w := httptest.NewRecorder()
+		got := writeSetupQuarantineError(w, fmt.Errorf("wrapped: %w", pe))
+		if got != match {
+			t.Fatalf("classified=%t, want %t", got, match)
+		}
+		if match && (w.Code != 409 || w.Body.String() != `{"code":"workspace_setup_not_ready","error":"workspace setup is not ready"}`+"\n") {
+			t.Fatalf("response %d %s", w.Code, w.Body.String())
+		}
+	}
 }

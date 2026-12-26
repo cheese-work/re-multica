@@ -3,16 +3,21 @@
 ALTER TABLE workspace_setup ADD COLUMN ready_at timestamptz;
 
 -- One server-ledger guard shared by durable execution boundaries and outbound hooks.
-CREATE FUNCTION assert_workspace_execution_ready(workspaces uuid[]) RETURNS void
+CREATE OR REPLACE FUNCTION workspace_execution_ready(workspaces uuid[]) RETURNS boolean
+LANGUAGE sql AS $$
+ SELECT NOT EXISTS (SELECT 1 FROM workspace_setup WHERE target_id = ANY(workspaces) AND ready_at IS NULL);
+$$;
+
+CREATE OR REPLACE FUNCTION assert_workspace_execution_ready(workspaces uuid[]) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
- IF EXISTS (SELECT 1 FROM workspace_setup WHERE target_id = ANY(workspaces) AND ready_at IS NULL) THEN
-  RAISE EXCEPTION 'workspace setup is not ready' USING ERRCODE = '55000';
+ IF NOT workspace_execution_ready(workspaces) THEN
+  RAISE EXCEPTION 'workspace setup is not ready' USING ERRCODE = '55000', CONSTRAINT = 'workspace_setup_not_ready';
  END IF;
 END;
 $$;
 
-CREATE FUNCTION guard_workspace_setup_execution() RETURNS trigger
+CREATE OR REPLACE FUNCTION guard_workspace_setup_execution() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE workspaces uuid[];
 BEGIN
@@ -41,6 +46,9 @@ BEGIN
   SELECT ARRAY[NEW.workspace_id,workspace_id] INTO workspaces FROM autopilot WHERE id=NEW.autopilot_id;
  WHEN 'issue_wakeup_receipt' THEN
   SELECT ARRAY[workspace_id] INTO workspaces FROM issue_wakeup WHERE id=NEW.wakeup_id;
+  -- Capture runs inside the human write's trigger. Drop its hint without
+  -- aborting the write. Direct receipt writes still reach the assertion.
+  IF TG_OP='INSERT' AND pg_trigger_depth()>1 AND NOT workspace_execution_ready(workspaces) THEN RETURN NULL; END IF;
  WHEN 'chat_wakeup' THEN
   IF NEW.last_fired_at IS NOT DISTINCT FROM OLD.last_fired_at THEN RETURN NEW; END IF;
   workspaces := ARRAY[NEW.workspace_id];
