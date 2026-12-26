@@ -1154,7 +1154,32 @@
     "failed": "无法加载使用次数。",
     "add_skill": "添加 skill",
     "add_tool": "添加工具",
-    "no_tools": "尚未分配工具"
+    "no_tools": "尚未分配工具",
+    "calls_other": "{{count}} 次调用",
+    "calls_now_other": "{{count}} 次调用，现在",
+    "not_yet": "尚未使用",
+    "live_caption": "线条粗细：本次运行中的调用次数。"
+  },
+  "run_timeline": {
+    "link": "查看时间线",
+    "open_issue": "打开 {{issue}}",
+    "this_run": "本次运行",
+    "runs_on": "运行于",
+    "ran_on": "曾运行于",
+    "so_far": "已运行 {{duration}}。",
+    "using": "正在使用 {{name}}。",
+    "drained": "{{name}}，随后腾空",
+    "current": "{{name}}，现在",
+    "now": "现在",
+    "handoff": "{{time}} 交接",
+    "no_note": "{{name}} 没有留下交接说明。",
+    "empty": "本次运行没有使用 Skill、工具或插件。",
+    "not_started": "本次运行尚未开始",
+    "not_found": "找不到这次运行",
+    "not_found_hint": "它可能已不存在，或者你无权访问它的任务。",
+    "load_failed": "无法加载这次运行",
+    "unused_other": "本次运行未使用 {{count}} 项",
+    "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "run_timeline": {
     "link": "查看时间线",

@@ -7,6 +7,9 @@ const MIN_SHARE = 0.2;
 
 const ms = (iso: string | null | undefined): number => Date.parse(iso ?? "");
 
+/** Added to the path of the run's agent, opens the timeline. */
+export const runTimelineSearch = (run: AgentTask) => `?run=${run.id}&issue=${run.issue_id}`;
+
 /** The next run was queued while this one still worked: the machine was drained. */
 export function wasHandedOver(run: AgentTask, next: AgentTask | undefined): boolean {
   return (
@@ -91,10 +94,12 @@ export interface TimelineRow {
   key: string;
   name: string;
   bars: TimelineBar[];
+  /** The call still in flight uses this one. */
+  now?: boolean;
 }
 
 /** The daemon adds "-multica" to a skill when the machine has one of that name. */
-const slugOf = (name: string) =>
+export const slugOf = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/-multica(-\d+)?$/, "");
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -145,10 +150,10 @@ export function timelineRows(
     const row = rows.get(key) ?? { key, name, bars: [] };
     rows.set(key, row);
     if (bar) row.bars.push(bar);
-    return row.name;
+    return row;
   };
 
-  let current: string | null = null;
+  let current: TimelineRow[] = [];
   let hidden = false;
   for (const segment of segments) {
     const length = segment.endMs - segment.startMs;
@@ -162,14 +167,15 @@ export function timelineRows(
       const start = at(Number.isFinite(startedMs) ? startedMs : segment.startMs);
       const end = inFlight ? segment.left + segment.width : at(startedMs + (step.durationMs ?? 0)) || start;
       const { skills: usedSkills, server } = callUses(step);
-      const names = [
+      const used = [
         ...usedSkills.map((name) => add(skills, name, { start, width: end - start })),
         add(servers, server, { start, width: end - start }),
-      ].filter((name) => name !== null);
-      if (inFlight) current = names[0] ?? null;
+      ].filter((row) => row !== null);
+      if (inFlight) current = used;
     }
   }
-  return { skills: [...skills.values()], servers: [...servers.values()], current, hidden };
+  for (const row of current) row.now = true;
+  return { skills: [...skills.values()], servers: [...servers.values()], current: current[0]?.name ?? null, hidden };
 }
 
 export interface HandoffNote {

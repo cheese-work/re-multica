@@ -122,6 +122,8 @@ describe("AgentRunTimeline", () => {
     const lane = within(screen.getByTitle("maple-01, now"));
     expect(lane.getByText("maple-01")).toHaveClass("truncate");
     expect(lane.getByText(text.now)).toHaveClass("shrink-0");
+    // Brand text on the tinted lane is under 4.5:1; it takes the colour of the name.
+    expect(lane.getByText(text.now)).not.toHaveClass("text-brand");
     for (const target of [more, screen.getByRole("button", { name: "Open ORC-118" })]) expect(target).toHaveClass("max-md:min-h-11", "max-md:min-w-11");
     expect(await within(screen.getByRole("main")).findByText("Read 14 of 31.")).toBeInTheDocument();
     fireEvent.click(more);

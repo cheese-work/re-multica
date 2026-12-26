@@ -98,11 +98,13 @@ describe("timelineRows", () => {
     expect([done!.start, done!.width]).toEqual([0.5, expect.closeTo(0.1)]);
     expect(open!.start + open!.width).toBeCloseTo(1);
     expect(current).toBe("GitHub");
+    expect(servers[0]!.now).toBe(true);
   });
 
   it("does not call an unanswered call of an ended run current", () => {
     const { servers, current } = rows([use(1, "mcp__github__a", 17)], "a");
     expect(servers[0]!.bars[0]!.width).toBe(0);
+    expect(servers[0]!.now).toBeUndefined();
     expect(current).toBeNull();
   });
 
