@@ -538,7 +538,19 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | View or update the current user's profile |
 | `auth`, `login`, `setup` | Log in, check auth status, and initialize a connection |
 | `config` | View or edit the current CLI profile's local configuration |
+| `api` | Call any API endpoint you already have access to |
 | `update`, `version` | Update the CLI or print the version |
+
+## Call the API directly [#api]
+
+`multica api <method> <path>` sends one request with the current profile, workspace, and login, and prints the response. Use it when no named command covers an action. The server applies the same access checks as usual.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+The path must start with `/api/`; redirects are not followed, a non-2xx status exits non-zero, and `DELETE` asks first unless you pass `--yes`. Send a body with `--field key=value` (strings) or `--input <file|->` (JSON). Inside an agent run only `GET` is allowed.
 
 ## IDs and output formats
 
