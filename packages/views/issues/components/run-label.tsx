@@ -45,40 +45,40 @@ export function RunLabel({ issueId, taskId }: { issueId: string; taskId: string 
   if (model) rows.push([t(($) => $.run_label.model_id), model, true]);
 
   return (
-    <Popover>
-      <PopoverTrigger
-        data-run-model-only={tier ? undefined : ""}
-        className={cn(
-          // The pseudo element gives the 22px chip a 44px press area.
-          "relative inline-flex h-[22px] min-w-0 cursor-pointer items-center gap-1 rounded-sm text-micro after:absolute after:inset-x-0 after:-inset-y-[11px] hover:ring-1 hover:ring-border focus-visible:outline-2 focus-visible:outline-ring",
-          // A bare model has no room beside the header actions on a phone, so
-          // it takes its own line there (the header rows wrap for it).
-          tier ? "bg-muted px-1.5" : "max-[760px]:order-last max-[760px]:basis-full max-[760px]:pl-8 max-[760px]:after:top-0",
-        )}
-        aria-label={t(($) => $.run_label.button, {
-          label: [tier, model && shortModel(model)].filter(Boolean).join(", "),
-        })}
-      >
-        {tier && <span className="font-medium text-foreground">{tier}</span>}
-        {tier && model && <span aria-hidden="true" className="text-muted-foreground max-[760px]:hidden">·</span>}
-        {model && (
-          <span className={cn("max-w-[220px] truncate font-mono text-muted-foreground", tier && "max-[760px]:hidden")}>
-            {shortModel(model)}
-          </span>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-[min(18.75rem,calc(100vw-2rem))] gap-2 text-caption">
-        <span className="font-semibold">{t(($) => $.run_label.title)}</span>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
-          {rows.map(([label, value, mono]) => (
-            <div key={label} className="contents">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className={cn("break-all", mono && "font-mono text-micro")}>{value}</dd>
-            </div>
-          ))}
-        </dl>
-        {!task.preset && <p className="text-muted-foreground">{t(($) => $.run_label.no_preset)}</p>}
-      </PopoverContent>
-    </Popover>
+    // On phones the label gets a line of its own, clear of the header actions.
+    <span data-run-label="" className="contents max-[760px]:order-last max-[760px]:block max-[760px]:basis-full max-[760px]:pl-8">
+      <Popover>
+        <PopoverTrigger
+          className={cn(
+            // The pseudo element gives the 22px chip a 44px press area.
+            "relative inline-flex h-[22px] min-w-0 shrink-0 cursor-pointer items-center gap-1 rounded-sm text-micro max-[760px]:after:top-0 after:absolute after:inset-x-0 after:-inset-y-[11px] hover:ring-1 hover:ring-border focus-visible:outline-2 focus-visible:outline-ring",
+            tier && "bg-muted px-1.5",
+          )}
+          aria-label={t(($) => $.run_label.button, {
+            label: [tier, model && shortModel(model)].filter(Boolean).join(", "),
+          })}
+        >
+          {tier && <span className="font-medium text-foreground">{tier}</span>}
+          {tier && model && <span aria-hidden="true" className="text-muted-foreground max-[760px]:hidden">·</span>}
+          {model && (
+            <span className={cn("max-w-[220px] truncate font-mono text-muted-foreground", tier && "max-[760px]:hidden")}>
+              {shortModel(model)}
+            </span>
+          )}
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-[min(18.75rem,calc(100vw-2rem))] gap-2 text-caption">
+          <span className="font-semibold">{t(($) => $.run_label.title)}</span>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+            {rows.map(([label, value, mono]) => (
+              <div key={label} className="contents">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className={cn("break-all", mono && "font-mono text-micro")}>{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {!task.preset && <p className="text-muted-foreground">{t(($) => $.run_label.no_preset)}</p>}
+        </PopoverContent>
+      </Popover>
+    </span>
   );
 }
