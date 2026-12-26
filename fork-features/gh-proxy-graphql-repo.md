@@ -1,8 +1,8 @@
 ### gh-proxy-graphql-repo · Use the App token for GraphQL calls that name one repository
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #224
 - **Gap:** The task `gh` proxy picks a repository from `-R`, REST paths, `GH_REPO` and the working directory, never from a GraphQL query. A `gh api graphql` call run outside a checkout falls back to the machine's own `gh` login, and fails where there is none.
 - **Reproduce:** In a bot-identity task, outside any checkout and without a local `gh` login, `gh api graphql` with `repository(owner:, name:)` for a connected repository asks for `gh auth login`.
 - **Retire when:** Upstream resolves the repository from the query, and the same tests pass against it.
