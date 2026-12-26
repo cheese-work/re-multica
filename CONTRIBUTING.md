@@ -762,6 +762,7 @@ This runs:
 
 Notes:
 
+- Database-backed Go tests require an explicit `DATABASE_URL` pointing to a disposable test database; no localhost fallback is used. `make test` loads the selected env file; for direct runs use `DATABASE_URL=postgres://test:test@localhost:15432/disposable?sslmode=disable go test ./internal/handler` from `server/`.
 - Go tests create their own fixture data
 - E2E tests create their own workspace and issue fixtures
 - the check flow starts backend/frontend only if they are not already running

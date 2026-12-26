@@ -2,10 +2,10 @@ package handler
 
 import (
 	"context"
-	"github.com/multica-ai/multica/server/internal/testutil"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 // TestMergeCommentIntoPendingTask_FailClosedKeepsOriginalSnapshot is Elon's must-fix

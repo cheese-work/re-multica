@@ -21,15 +21,11 @@ const (
 )
 
 // TestMain builds the workspace the fixture builders hang off, in the same
-// shape internal/handler's TestMain builds it. Without a database the suite
-// exits green rather than red: the same contract every other DB-backed package
-// here follows, so a laptop without Postgres still runs the rest of the tree.
+// shape internal/handler's TestMain builds it. Database access requires an
+// explicit DATABASE_URL before any fixture setup runs.
 func TestMain(m *testing.M) {
 	ctx := context.Background()
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
+	dbURL := DatabaseURL()
 
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {

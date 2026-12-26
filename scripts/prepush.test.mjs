@@ -41,3 +41,11 @@ test("database packages are reported and slow ones run only their changed tests"
   const declared = readFileSync(join(root, "server/cmd/multica/cmd_auth_test.go"), "utf8").match(/^func (Test\w+)\(t /m)[1];
   assert.ok(run.test(declared));
 });
+
+test("database URL helper callers stay out of database-free checks", () => {
+  const { checks, skipped } = selectChecks(root, [
+    "server/internal/querycancel/querycancel_test.go",
+  ], "base");
+  assert.ok(skipped.includes("internal/querycancel (needs a database)"));
+  assert.ok(!checks.some((check) => check.name === "Unit tests of changed packages"));
+});
