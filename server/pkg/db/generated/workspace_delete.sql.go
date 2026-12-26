@@ -418,6 +418,9 @@ deleted_issue_views AS (
 deleted_issue_view_preferences AS (
     DELETE FROM issue_view_preference
     WHERE issue_view_preference.workspace_id = $1
+),
+deleted_confirmed_answers AS (
+    DELETE FROM confirmed_answer WHERE confirmed_answer.workspace_id = $1
 )
 DELETE FROM quick_action WHERE quick_action.workspace_id = $1
 `
@@ -578,6 +581,9 @@ deleted_agent_config_proposals AS (
 ),
 deleted_agent_review_passes AS (
     DELETE FROM agent_review_pass WHERE workspace_id = $1
+),
+deleted_metric_points AS (
+    DELETE FROM metric_point WHERE workspace_id = $1
 ),
 deleted_agent_invocation_targets AS (
     DELETE FROM agent_invocation_target
@@ -929,6 +935,9 @@ deleted_channel_posts AS (
 ),
 deleted_channel_readers AS (
     DELETE FROM project_channel_reader WHERE project_channel_reader.workspace_id = $1
+),
+deleted_project_member_chats AS (
+    DELETE FROM project_member_chat WHERE project_member_chat.workspace_id = $1
 ),
 deleted_project_members AS (
     DELETE FROM project_member WHERE project_member.workspace_id = $1

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   Agent,
   AgentConversationStarter,
@@ -22,6 +22,7 @@ import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { cn } from "@multica/ui/lib/utils";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
+import { useSaveOnLeave } from "../../common/use-save-on-leave";
 import {
   SettingsCard,
   SettingsRow,
@@ -38,7 +39,7 @@ import { ConversationStartersEditor } from "./conversation-starters-editor";
 import { NewChatPreview } from "./new-chat-preview";
 import { useConversationStartersFocus } from "./use-conversation-starters-focus";
 import { ModelPicker } from "./inspector/model-picker";
-import { RuntimePicker } from "./inspector/runtime-picker";
+import { AgentRuntimePicker, RuntimePlaceNote } from "./agent-runtime-place";
 import { ThinkingSettingField } from "./inspector/thinking-prop-row";
 import { ServiceTierSettingField } from "./inspector/service-tier-setting-field";
 import { useExecutionControls } from "./inspector/use-execution-controls";
@@ -393,10 +394,10 @@ export function AgentDetailInspector({
                 label={t(($) => $.inspector.prop_runtime)}
                 size="select-wide"
               >
-                <RuntimePicker
+                <AgentRuntimePicker
+                  agent={agent}
                   variant="field"
                   showLabel={false}
-                  value={agent.runtime_id}
                   runtimes={runtimeOptions}
                   members={members}
                   currentUserId={currentUserId}
@@ -457,6 +458,7 @@ export function AgentDetailInspector({
                 />
               </SettingsRow>
             </SettingsCard>
+            <RuntimePlaceNote agent={agent} runtimes={runtimes} canManage={canEdit} />
           </SettingsSection>
 
           {footer}
@@ -489,6 +491,8 @@ function ConcurrencyField({
 }) {
   const { t } = useT("agents");
   const [draft, setDraft] = useState(String(value));
+  const inputRef = useRef<HTMLInputElement>(null);
+  useSaveOnLeave(() => inputRef.current?.blur());
 
   useEffect(() => setDraft(String(value)), [value]);
 
@@ -508,6 +512,7 @@ function ConcurrencyField({
   return (
     <div>
       <Input
+        ref={inputRef}
         id="agent-concurrency"
         type="number"
         name="agent-concurrency"

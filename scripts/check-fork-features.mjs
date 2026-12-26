@@ -2,15 +2,25 @@
 // Validates the fork ledger (FORK-FEATURES.md plus one file per newer change in
 // fork-features/): every fork change has a status, an Architecture C verdict and
 // the four retirement fields, and no unit is counted twice. Prints the public
-// share, which is computed so that no entry has to edit a shared total.
-// Usage: node scripts/check-fork-features.mjs [path]
+// count, which is computed so that no entry has to edit a shared total.
+// Usage: node scripts/check-fork-features.mjs [path] [--base <ref>] [--upstream <ref>]
+// With --base, an entry changed since that ref may not stay "planned" when the
+// commit that added it already shipped code. With --upstream too, a new
+// production folder that upstream does not have needs an entry naming it.
+// Each entry file added or changed, beyond its Status and PR lines, must also
+// say what upstream already has:
+//   - **Upstream checked:** <upstream main sha> <YYYY-MM-DD>; nearest: <link | none (searched: terms)>; lacks: <text>
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const STATUSES = new Set(["planned", "delivered", "retired"]);
 const FIELDS = ["Gap", "Reproduce", "Retire when", "Rollback"];
-const LIMIT = 33;
+const PRODUCTION = /^(server|apps|packages)\/.*\.(go|ts|tsx|js|mjs|sh|sql)$/;
+const TEST_FILE = /(_test\.go|\.(test|spec)\.[a-z]+)$/;
+const CHECKED = /^[0-9a-f]{40} (\d{4}-\d{2}-\d{2}); nearest: (https:\/\/\S+|none \(searched: [^)]+\)); lacks: \S.*$/;
 
 // One feature is one unit: the same name may not appear twice in or across tables.
 const unitKey = (name) => name.toLowerCase().replace(/[`*_]/g, "").replace(/[^a-z0-9@]+/g, " ").trim();
@@ -39,16 +49,107 @@ export function featureShare(text, entries = []) {
   const rows = tableAfter(text, "Ledger")?.rows ?? [];
   const verdicts = [...rows.map((r) => r[3]), ...entries.map((e) => field(e.body, "Verdict"))];
   const units = verdicts.length + (tableAfter(text, "Classified, not carried")?.rows.length ?? 0);
-  const planned = verdicts.filter((v) => v === "public").length;
-  const pct = units ? (100 * planned) / units : 0;
-  return `${planned} public / ${units} classified = ${pct.toFixed(1)}% (${pct < LIMIT ? "pass" : "revisit"})`;
+  return `${verdicts.filter((v) => v === "public").length} public / ${units} classified`;
 }
 
 function field(body, name) {
   return body.match(new RegExp(`^- \\*\\*${name}:\\*\\* *(.*)$`, "m"))?.[1].trim() ?? "";
 }
 
-export function checkLedger(text, entries = []) {
+// touchedEntries names the entry files added or changed between base and HEAD.
+export function touchedEntries(ledgerPath, base) {
+  const out = execFileSync(
+    "git",
+    ["-C", dirname(ledgerPath), "diff", "--name-only", "--relative", "--diff-filter=d", "-z", `${base}...HEAD`, "--", "fork-features"],
+    { encoding: "utf8" },
+  );
+  return new Set(out.split("\0").filter((f) => f.endsWith(".md") && !f.endsWith("/README.md")).map((f) => f.slice("fork-features/".length, -3)));
+}
+
+const gitIn = (ledgerPath, ...args) =>
+  execFileSync("git", ["-C", dirname(ledgerPath), ...args], { encoding: "utf8", maxBuffer: 64 << 20 });
+const gitLines = (ledgerPath, ...args) => gitIn(ledgerPath, ...args).split("\n").filter(Boolean);
+const entryPath = (name) => `fork-features/${name}.md`;
+// Where the branch left the base: what the base gained since is not its change.
+const forkPoint = (ledgerPath, base) => gitLines(ledgerPath, "merge-base", base, "HEAD")[0];
+// The base copy of a file, or "" when the base does not have it.
+const atBase = (ledgerPath, base, path) =>
+  gitLines(ledgerPath, "ls-tree", "--name-only", base, "--", path).length ? gitIn(ledgerPath, "show", `${base}:./${path}`) : "";
+
+// needsUpstreamCheck drops the entries whose only change is their Status or PR:
+// recording a merge is not new work.
+export function needsUpstreamCheck(ledgerPath, base) {
+  const work = (text) => text.replace(/^- \*\*(Status|PR):\*\*.*$/gm, "");
+  const from = forkPoint(ledgerPath, base);
+  return new Set(
+    [...touchedEntries(ledgerPath, base)].filter(
+      (name) => work(atBase(ledgerPath, from, entryPath(name))) !== work(readFileSync(join(dirname(ledgerPath), entryPath(name)), "utf8")),
+    ),
+  );
+}
+
+// The row and section of one ledger ID, to see whether a change touched it.
+const rowText = (text, id) =>
+  (text.split("\n").find((l) => l.startsWith(`| ${id} |`)) ?? "") + (text.split(`\n### ${id} · `)[1]?.split(/\n#{2,3} /)[0].trim() ?? "");
+
+// shipped says whether the oldest commit in the log also changed something
+// other than documents and this check.
+function shipped(ledgerPath, ...logArgs) {
+  const commit = gitLines(ledgerPath, "log", "--format=%H", ...logArgs).at(-1);
+  return Boolean(commit) && gitLines(ledgerPath, "show", "--name-only", "--format=", commit).some(
+    (f) => !/\.mdx?$/.test(f) && !f.startsWith("scripts/check-fork-features") && f !== "package.json",
+  );
+}
+
+// mergedButPlanned names the touched entries that still say "planned" although
+// the commit that added them on the base already carried their code.
+export function mergedButPlanned(ledgerPath, base) {
+  const text = readFileSync(ledgerPath, "utf8");
+  const from = forkPoint(ledgerPath, base);
+  const before = atBase(ledgerPath, from, "FORK-FEATURES.md");
+  const changed = touchedEntries(ledgerPath, base);
+  const files = readEntries(ledgerPath)
+    .filter((e) => changed.has(e.name) && field(e.body, "Status") === "planned")
+    .filter((e) => shipped(ledgerPath, "--diff-filter=A", from, "--", entryPath(e.name)))
+    .map((e) => e.name);
+  const rows = (tableAfter(text, "Ledger")?.rows ?? [])
+    .filter(([id, , status]) => status === "planned" && rowText(before, id) && rowText(before, id) !== rowText(text, id))
+    .filter(([id]) => shipped(ledgerPath, `-S### ${id} · `, from, "--", "FORK-FEATURES.md"))
+    .map(([id]) => id);
+  return [...rows, ...files].map((id) => `${id}: its code is merged, so set Status to delivered (or retired) and cite the PR`);
+}
+
+// unrecordedFolders names new production folders that upstream does not have
+// and no ledger text mentions. A recorded folder covers the folders inside it.
+export function unrecordedFolders(ledgerPath, base, upstream) {
+  const from = forkPoint(ledgerPath, base);
+  const has = (ref, dir) => gitLines(ledgerPath, "ls-tree", "-d", "--name-only", ref, "--", dir).length > 0;
+  const added = gitLines(ledgerPath, "diff", "--name-only", "--relative", "--diff-filter=AR", `${base}...HEAD`)
+    .filter((f) => PRODUCTION.test(f) && !TEST_FILE.test(f));
+  const folders = [...new Set(added.map((f) => dirname(f)))].filter((d) => !has(from, d) && !has(upstream, d)).sort();
+  const ledger = [readFileSync(ledgerPath, "utf8"), ...readEntries(ledgerPath).map((e) => e.body)].join("\n");
+  const mentions = (dir, end) => new RegExp(`${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${end}`).test(ledger);
+  const named = (dir) => mentions(dir, "(?![\\w-])");
+  // A fork-only parent counts only when named itself, not through another child.
+  const inRecorded = (dir) => {
+    for (let parent = dirname(dir); parent !== "."; parent = dirname(parent)) {
+      if (!has(upstream, parent) && mentions(parent, "(?!/?[\\w-])")) return true;
+    }
+    return false;
+  };
+  const missing = [];
+  for (const dir of folders) {
+    if (!named(dir) && !inRecorded(dir) && !folders.some((d) => dir.startsWith(`${d}/`) && (named(d) || missing.includes(d)))) missing.push(dir);
+  }
+  return missing.map((dir) => `${dir}: new fork-only folder; add fork-features/<name>.md that names it`);
+}
+
+const isChecked = (value) => {
+  const date = value.match(CHECKED)?.[1];
+  return Boolean(date) && new Date(`${date}T00:00:00Z`).toJSON()?.startsWith(date) === true;
+};
+
+export function checkLedger(text, entries = [], touched = new Set()) {
   const errors = [];
   const ledger = tableAfter(text, "Ledger");
   if (!ledger || ledger.header.join("|") !== "ID|Change|Status|Verdict|PR") {
@@ -95,6 +196,9 @@ export function checkLedger(text, entries = []) {
     const change = body.match(/^### (\S+) · (.*)$/m);
     if (change?.[1] !== name) errors.push(`fork-features/${name}.md: heading must be "### ${name} · <change>"`);
     checkRow([name, change?.[2].trim() ?? "", field(body, "Status"), field(body, "Verdict"), field(body, "PR")], body);
+    if (touched.has(name) && !isChecked(field(body, "Upstream checked"))) {
+      errors.push(`fork-features/${name}.md: needs "- **Upstream checked:** <40-char upstream sha> <YYYY-MM-DD>; nearest: <link | none (searched: terms)>; lacks: <text>"`);
+    }
   }
 
   const carried = tableAfter(text, "Classified, not carried");
@@ -107,7 +211,8 @@ export function checkLedger(text, entries = []) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const path = process.argv[2] ?? fileURLToPath(new URL("../FORK-FEATURES.md", import.meta.url));
+  const { values, positionals } = parseArgs({ options: { base: { type: "string" }, upstream: { type: "string" } }, allowPositionals: true });
+  const path = positionals[0] ?? fileURLToPath(new URL("../FORK-FEATURES.md", import.meta.url));
   let text;
   try {
     text = readFileSync(path, "utf8");
@@ -116,7 +221,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const entries = readEntries(path);
-  const errors = checkLedger(text, entries);
+  const errors = checkLedger(text, entries, values.base ? needsUpstreamCheck(path, values.base) : undefined);
+  if (values.base) errors.push(...mergedButPlanned(path, values.base));
+  if (values.base && values.upstream) errors.push(...unrecordedFolders(path, values.base, values.upstream));
   for (const e of errors) console.error(e);
   if (errors.length) process.exit(1);
   console.log(`${path}: ok, feature rows ${featureShare(text, entries)}`);

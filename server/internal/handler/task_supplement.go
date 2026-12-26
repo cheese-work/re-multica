@@ -378,9 +378,11 @@ func (h *Handler) CreateTaskSupplement(w http.ResponseWriter, r *http.Request) {
 		Content:  req.Content,
 		MaxRunes: fieldlimit.CommentContentMaxChars,
 	}, false)
+	actorSource, actorSourceLabel := commentOrigin(r, "member")
 	created, err := h.Queries.CreateTaskSupplement(r.Context(), db.CreateTaskSupplementParams{
 		TaskID: task.ID, IssueID: issue.ID, WorkspaceID: issue.WorkspaceID,
 		AuthorID: authorID, Content: scanned.Content, ClientRequestID: requestID,
+		ActorSource: actorSource, ActorSourceLabel: actorSourceLabel,
 	})
 	if isUniqueViolation(err) {
 		if existing, loadErr := h.Queries.GetTaskSupplementByRequest(r.Context(), lookup); loadErr == nil {

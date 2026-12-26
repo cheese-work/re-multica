@@ -180,6 +180,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 人の判断が必要なとき、エージェントは通常のコメントではなく `issue question ask` で質問カードを投稿します。`--file` は質問と選択肢を書いた JSON ファイル（形式は `multica issue question ask --help`）、`--content-file` はカードの上に表示する説明、`--attachment` は説明に添える画像やファイル、`--parent` は `issue comment add` と同じです。質問はそのスレッドへの返信にあたります。エージェントはこの実行で答える他のスレッドにも返信してからターンを終え、回答は返信として届いて次の実行を開始します。[エージェントの質問に答える](/comments#エージェントの質問に答える)も参照してください。
 
+`--scope-file <path>`(チェックアウト内のコミット済みファイル)を付けると、質問をそのファイルに紐づけます。メンバーの回答はファイルの現在の内容とともに保存され、`multica issue question revoke <answer-comment-id>` で取り消せます。
+
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
@@ -436,6 +438,8 @@ multica autopilot create --title "週次の売上レポート" --agent "運用�
   --mode create_issue --issue-title-template "売上レポート {{date}}"
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Tokyo
 ```
+
+`multica workspace update --ask-guard-mode block` は、エージェントが不要に人をメンションするのを止めます。エージェントの通常のコメントはメンションしたメンバーに通知されなくなり、質問カードは人の判断が必要な理由を `gate` で示す必要があります（値の一覧は `multica issue question ask --help`）。`warn` はエージェントに知らせるだけで、既定値は `off` です。
 
 `project create --workflow <id|name|default>` で作成時のワークフローを選べます。ID の接頭辞または完全一致の名前も指定できます。省略するか `default` を指定すると、ワークスペースの既定値を使います。無効または曖昧な参照ではプロジェクトを作成しません。
 

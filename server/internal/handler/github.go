@@ -839,6 +839,7 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"installations":                out,
 		"configured":                   isGitHubConfigured(),
+		"bot_login":                    displayGitHubBotLogin(r.Context()),
 		"repository_browse_configured": isGitHubRepositoryBrowseConfigured(),
 		"can_manage":                   canManage,
 	})

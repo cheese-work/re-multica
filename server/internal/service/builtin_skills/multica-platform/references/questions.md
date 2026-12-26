@@ -19,11 +19,14 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
               {"id": "all", "label": "All orders", "description": "Built in the background"}]}]}
 ```
 
-- 1–4 related questions per card, 2–6 options each; `type` is `single`
-  (default) or `multiple`; `allow_other` (default true) offers a written
-  answer. Question ids are unique on the card and option ids unique within
-  their question: 1–64 ASCII letters, digits, `_`, `.` or `-`, starting with a
-  letter or digit. `--help` has the full rules.
+- Ask only what changes the result: usually 1–4 related questions per card, and
+  up to 10 when the person asked to be interviewed or to settle many points at
+  once. Leave a question that depends on another answer for the next card.
+- 2–6 options per question; `type` is `single` (default) or `multiple`;
+  `allow_other` (default true) offers a written answer. Question ids are unique
+  on the card and option ids unique within their question: 1–64 ASCII letters,
+  digits, `_`, `.` or `-`, starting with a letter or digit. `--help` has the
+  full rules.
 - Ask under the same `--parent` your reply in that thread would use. A
   comment-triggered run asks under its trigger comment; a run that answers
   several threads asks under the `--parent` listed for that thread.
@@ -36,6 +39,13 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   `unknown flag: --attachment` predates this: post the files with
   `multica issue comment add --attachment` first, then ask under the same
   `--parent`.
+- A workspace can turn on an ask guard (`settings.ask_guard_mode`). Put a
+  top-level `"gate"` next to `"questions"` to say what needs the person:
+  `design`, `preview`, `spend`, `production_deploy`, `client_release`, `access`,
+  `permissions`, `destructive` or `product` (any other decision that is really
+  theirs). With `block`, a card without a gate is refused; with `warn`, you are
+  only told. A merge or a next step your instructions already let you take has
+  no gate: do it and say what you chose.
 - Everyone you @mention in `--content-file` gets the card in their inbox. When
   the choice belongs to a particular person, mention them, above all in a run an
   autopilot started, which has no person waiting for it. Without a mention the

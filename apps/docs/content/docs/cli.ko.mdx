@@ -180,6 +180,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 사람의 결정이 필요하면 에이전트는 일반 댓글 대신 `issue question ask`로 질문 카드를 게시합니다. `--file`은 질문과 선택지를 담은 JSON 파일이고(형식은 `multica issue question ask --help`), `--content-file`은 카드 위에 보일 설명, `--attachment`는 설명에 첨부할 이미지와 파일, `--parent`는 `issue comment add`와 같습니다. 질문은 그 스레드에 대한 답글입니다. 에이전트는 이번 실행에서 답할 다른 스레드에도 답글을 단 뒤 턴을 끝내고, 답변은 답글로 도착해 다음 실행을 시작합니다. [에이전트의 질문에 답하기](/comments#에이전트의-질문에-답하기)를 참고하세요.
 
+`--scope-file <path>`(체크아웃에 커밋된 파일)를 추가하면 질문이 해당 파일에 연결됩니다. 멤버의 답변은 파일의 현재 내용과 함께 보관되며 `multica issue question revoke <answer-comment-id>` 로 철회할 수 있습니다.
+
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
@@ -436,6 +438,8 @@ multica autopilot create --title "주간 매출 보고" --agent "운영 도우�
   --mode create_issue --issue-title-template "매출 보고 {{date}}"
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Seoul
 ```
+
+`multica workspace update --ask-guard-mode block`은 에이전트가 불필요하게 사람을 멘션하지 못하게 합니다. 에이전트의 일반 댓글은 멘션한 멤버에게 알림을 보내지 않으며, 질문 카드는 사람이 필요한 이유를 `gate`로 밝혀야 합니다(값 목록은 `multica issue question ask --help`). `warn`은 에이전트에게 알리기만 하며, 기본값은 `off`입니다.
 
 `project create --workflow <id|name|default>`로 생성 시 워크플로를 선택합니다. ID 접두사나 정확한 이름도 사용할 수 있습니다. 생략하거나 `default`를 지정하면 워크스페이스 기본값을 사용합니다. 잘못되거나 모호한 참조는 프로젝트를 만들기 전에 거부합니다.
 

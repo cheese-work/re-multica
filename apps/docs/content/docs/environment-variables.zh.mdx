@@ -187,6 +187,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）和压缩包（`.zip`、`.tar`、
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | 托管 Redis 禁止 `CLIENT SETNAME` 时设为 `true` |
 | `MULTICA_BACKEND_REPLICAS` | `1` | 本部署运行的后端进程数。大于 `1` 时，没有有效的 `REDIS_URL` 后端会拒绝启动，否则每个进程只会把实时事件发给连到自己的客户端。Helm chart 会按 `backend.replicas` 自动设置；用其他方式运行多个后端时请自行设置 |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 没人打开的运行，daemon 上报实时 transcript 的间隔；有人打开的运行和 chat 回复保持 `150ms`。需要 `REDIS_URL`；设为 `150ms` 则所有运行都保持实时 |
+| `MULTICA_COMMENT_QUIET_WINDOW` | `10s` | 由评论新建的运行在守护进程认领前等待的静默时间，使连续评论合并为一次运行。每合并一条评论重新计时，最长一分钟。紧急任务不等待；`0` 表示关闭 |
 | `RATE_LIMIT_AUTH` | `5` | 单 IP 每分钟发送验证码或发起 Google 登录的次数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 单 IP 每分钟验证验证码的次数 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 每位邀请人在 10 分钟滑动窗口内可创建的工作区邀请数；设为 `0` 可关闭此项限流 |
@@ -311,6 +312,7 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 没有输出且没有工具执行时的静默上限；`0` 表示整套 watchdog 关闭；Codex `clock.sleep`（最长 `12h`）期间的静默不计入，等 sleep 结束或过了它声明的结束时间才开始计时；Claude Code 上报会话状态时，运行中自己启动的非 ambient 后台任务（`run_in_background`、后台 agent、Monitor）还在跑或其结果尚未处理时，运行会保持进行中且没有输出，这段等待计入静默；不上报会话状态时，运行在首个结果处结束，若这类任务仍在跑则运行失败 |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `30m`，若 `MULTICA_AGENT_IDLE_WATCHDOG` 更短则取其值 | 单个工具调用持续静默的上限；只有真实构建需要更长的静默步骤时才调高，`0` 表示工具执行期间永不强制停止。Cursor 的后台 shell 在它启动的进程退出前一直算作执行中；到达这个上限时，守护进程会停止这些进程，并给 Cursor 一段新的 watchdog 预算来产出终态结果。若进程归属或清理无法验证，则回到普通的运行取消策略 |
 | `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | 仅 Linux 和 macOS。`run` 在运行结束时停止这次运行启动的所有进程；`group` 只停止运行时的进程组，与旧版本相同。见[运行启动的进程](/daemon-runtimes#run-processes) |
+| `MULTICA_AGENT_MAX_PROCESSES` | `1000` | 仅 Linux 和 macOS。单次运行的进程数超过此值时会被停止，该次运行会失败，daemon 日志会指出此限制，以避免它耗尽其他所有运行的任务数上限。每 5 秒检查一次。`0` 表示关闭 |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 专用静默阈值 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle 与 tool 预算中较大的值；守护进程的 watchdog 关闭时为 `10m` | Codex 语义静默阈值。Codex 的计时器无法判断是否正在执行工具。`MULTICA_AGENT_IDLE_WATCHDOG` 为 `0` 且未设置此变量时，Codex 使用自己的默认值 `10m`。Codex `clock.sleep`（最长 `12h`）期间会等到声明的结束时间再加最多 `1m`，且从 sleep 开始起至少等满此阈值。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | 显式覆盖 Codex 首轮无进展上限；`0` 保持默认值。实际首轮等待仍受 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 和总执行超时限制——需将 `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` 设为严格大于此值（并留出余量），否则等待会被截断至该值，且会跳过模型目录启动重试。设为相等还不够：语义计时器先启动，两者相等时仍可能丢失该重试 |
@@ -351,6 +353,9 @@ API key 与 base URL 都为空时，这一层关闭，不会发出任何上游�
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 从运行结束到守护进程清理可重新生成内容的时间。下一行的目录名规则仅作用于未关闭任务及托管工作目录未归档聊天的 `workdir/` 下。守护进程管理的 Codex 缓存也适用相同时长。设为 `0` 可保留这些缓存 |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | 按目录名匹配 `workdir/` 下可再生成内容，逗号分隔。保留被 Git 跟踪的文件、嵌套仓库与符号链接；`dist`、`build`、`out`、`target`、`venv`、`coverage` 等通用名称还需在 Git 检出内经 `.gitignore` 确认。设置后**替换**默认列表；含 `/` 或 `\` 的项会被忽略 |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | 工作区根目录的软磁盘配额上限（支持字节数或 `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超限时按安全优先级 LRU 驱逐（终态目录 → 构建产物 → 干净无改动/已合入检出 → 干净已推送检出）；`0` 表示关闭 |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 各次运行共用的 Go 构建缓存（`~/.multica` 下的 `cache/go-build`，以 `GOCACHE` 提供给运行）的容量上限。超限时从最久未使用的条目开始删除；最近 2 小时内用过的条目和有进程正在运行的可执行文件会保留。`0` 表示运行继续使用你自己的 Go 缓存，守护进程不会清理它。你自己设置的 `GOCACHE`（守护进程的环境变量、`go env -w` 或智能体的自定义环境变量）保持不变 |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | 工作区根目录所在卷的剩余空间低于该值时立即清理，不等下一轮：先清理共用的 Go 构建缓存，仍不足的部分再按 `MULTICA_GC_MAX_BYTES` 的配额优先级回收（该配额为 `0` 时跳过）。最多取卷容量的 15%，但不低于 `MULTICA_GC_DISK_CRITICAL_WATERMARK`；`0` 表示关闭 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 剩余空间低于该值时，守护进程暂停领取新任务，空间恢复后继续。运行中的任务不受影响，`multica daemon status` 会显示原因；`0` 表示关闭 |
 | `MULTICA_GC_REPO_TTL` | `30d` | 不再被引用、也没有 worktree 的裸仓库缓存，多久没有检出后删除；`0` 表示不删 |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 删掉过期的智能体分支后，是否对空闲仓库缓存运行 `git reflog expire` 和 `git gc`；设为 `false` 只关掉这一步 |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | 裸仓库维护执行 `git reflog expire` 和 `git gc --prune` 时使用的过期窗口 |

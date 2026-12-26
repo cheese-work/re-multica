@@ -353,7 +353,8 @@ func findRealGH(pathList, guardDir string) (string, error) {
 }
 
 // findRealTool returns the first executable name on PATH outside the guard
-// directory, so a shim never runs itself again.
+// directory that is not a guard shim, so a shim never runs a shim again, even
+// without guardDir.
 func findRealTool(name, pathList, guardDir string) (string, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -367,7 +368,7 @@ func findRealTool(name, pathList, guardDir string) (string, error) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode()&0o111 != 0) && !agent.IsGuardShim(path) {
 			return path, nil
 		}
 	}

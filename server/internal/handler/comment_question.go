@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -53,6 +54,10 @@ func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, 
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid question: "+err.Error())
 		return agentquestion.Payload{}, nil, false
+	}
+	// Tell the member on the card that the answer outlives this run.
+	if s := question.Scope; s != nil {
+		question.Text = strings.TrimSpace(question.Text + "\n\n_Your answer is kept for `" + s.Path + "` until the file changes._")
 	}
 	encoded, err := json.Marshal(question)
 	if err != nil {
@@ -221,6 +226,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 	// other comment write uses. When the question was answered or deleted in
 	// the meantime the update matches nothing and the insert rolls back with
 	// it.
+	actorSource, actorSourceLabel := commentOrigin(r, actorType)
 	result, err := wakeupWrite(h, r, func(q *db.Queries) (written, error) {
 		created, err := q.CreateComment(r.Context(), db.CreateCommentParams{
 			ID:             answerID,
@@ -232,6 +238,9 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 			Type:           "comment",
 			ParentID:       question.ID,
 			QuestionAnswer: scannedAnswer.QuestionAnswer,
+
+			ActorSource:      actorSource,
+			ActorSourceLabel: actorSourceLabel,
 		})
 		if err != nil {
 			return written{}, err
@@ -243,6 +252,18 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		})
 		if err != nil {
 			return written{}, err
+		}
+		if payload.Scope != nil && (len(answers) > 0 || note != "") {
+			if err := q.CreateConfirmedAnswer(r.Context(), db.CreateConfirmedAnswerParams{
+				WorkspaceID:     issue.WorkspaceID,
+				ScopeRepo:       payload.Scope.Repo,
+				ScopePath:       payload.Scope.Path,
+				AnchorBlobSha:   payload.Scope.BlobSHA,
+				SourceCommentID: answerID,
+				Content:         scannedAnswer.Content,
+			}); err != nil {
+				return written{}, err
+			}
 		}
 		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, issue, marked, true)
 		if err != nil {

@@ -23,7 +23,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
-	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -87,9 +86,10 @@ type CommentResponse struct {
 	// fallback summary is appended to Content, so clients that render the
 	// interactive action bar avoid showing the fallback twice.
 	ReplyActionsText *string `json:"reply_actions_text,omitempty"`
-	// ActorSource records an unforgeable server-stamped write origin (e.g.
-	// "mcp" for external Multica MCP writes). ActorSourceLabel snapshots the
-	// external client name at write time (e.g. "Claude Code", "Codex").
+	// ActorSource records an unforgeable server-stamped write origin: "mcp",
+	// "token" or "session" (see commentOrigin); absent means unknown.
+	// ActorSourceLabel snapshots the external MCP client name at write time
+	// (e.g. "Claude Code", "Codex").
 	ActorSource      *string              `json:"actor_source,omitempty"`
 	ActorSourceLabel *string              `json:"actor_source_label,omitempty"`
 	Reactions        []ReactionResponse   `json:"reactions"`
@@ -130,6 +130,8 @@ type CommentResponse struct {
 	// NoAgentRoute is a create-time diagnostic for delegated workers. Absence
 	// says nothing about delivery (including on an idempotent replay).
 	NoAgentRoute bool `json:"no_agent_route,omitempty"`
+	// AskGuardNotice is what the ask guard tells the agent that posted it.
+	AskGuardNotice string `json:"ask_guard_notice,omitempty"`
 	// Supplements lists every running turn this comment steered, one receipt
 	// per run. The single supplement_* fields mirror the first receipt for
 	// clients that predate multi-run steering.
@@ -1863,6 +1865,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
+	if h.refuseUngatedQuestion(w, r, issue.WorkspaceID, req.Question) {
+		return
+	}
 	var replyActionsJSON []byte
 	if len(req.ReplyActions) > 0 {
 		if authorType != "agent" {
@@ -2013,13 +2018,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var actorSource, actorSourceLabel pgtype.Text
-	if r.Header.Get("X-Actor-Source") == "mcp" {
-		actorSource = pgtype.Text{String: "mcp", Valid: true}
-		if label := strings.TrimSpace(middleware.MCPClientLabelFromContext(r.Context())); label != "" {
-			actorSourceLabel = pgtype.Text{String: label, Valid: true}
-		}
-	}
+	actorSource, actorSourceLabel := commentOrigin(r, authorType)
 
 	scanned, commentSaved := h.scanCommentWrite(r.Context(), issue.WorkspaceID, CommentWrite{
 		Content:  req.Content,
@@ -2191,6 +2190,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// success instead of a silent no-op (MUL-4525 §2).
 	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
 	resp.TriggerOutcomes = outcomes
+	resp.AskGuardNotice = h.askGuardNotice(r, issue.WorkspaceID, authorType, req.Question, comment.Content)
 	if unrouted && delegatedFromTaskID.Valid {
 		// A self-scheduled wakeup also carries a source task. Only hint
 		// when we can confirm another agent delegated this work.
@@ -2808,6 +2808,8 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		NewRuntimeMcpOverlay:    overlay,
 		NewRuntimeConnectedApps: connectedApps,
 		HeadSha:                 headSha,
+		QuietSecs:               h.TaskService.CommentQuietSecs(issue.Priority),
+		MaxQuietSecs:            service.MaxCommentQuietWait.Seconds(),
 	}
 	var row db.AgentTaskQueue
 	err = h.TaskService.WithAcceptedCommentWrite(ctx, issue, trigger.Agent, obligation, attr.UserID, attr.AccountableUserID, func(q *db.Queries, currentHead pgtype.Text) error {
@@ -2844,6 +2846,12 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 	// The run's status is unchanged, so no lifecycle event tells clients that it
 	// now answers this comment.
 	h.TaskService.BroadcastTaskCoalesced(ctx, row)
+	// The merge restarted or flushed the run's quiet window.
+	if row.NotBefore.Valid {
+		h.TaskService.WakeAfterQuietWindow(row)
+	} else {
+		h.TaskService.NotifyRuntimeMayHaveWork(row.RuntimeID)
+	}
 	return commentMergeSucceeded
 }
 
@@ -3915,6 +3923,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		// New text replaces the "don't start" choices completion replay keeps.
 		SuppressedAgentIds: suppressAgentIDs,
 	}
+	updateParams.EditActorSource, updateParams.EditActorSourceLabel = commentEditOrigin(r, existing.AuthorType)
 	if req.ContentBase != nil {
 		updateParams.ContentBase = pgtype.Text{String: *req.ContentBase, Valid: true}
 	}
@@ -3993,8 +4002,10 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil && changed > 0 && oldContent == req.Content {
 				comment, err = qtx.BumpCommentRevision(r.Context(), db.BumpCommentRevisionParams{
-					ID:          comment.ID,
-					WorkspaceID: existing.WorkspaceID,
+					ID:                   comment.ID,
+					WorkspaceID:          existing.WorkspaceID,
+					EditActorSource:      updateParams.EditActorSource,
+					EditActorSourceLabel: updateParams.EditActorSourceLabel,
 				})
 			}
 		}
@@ -4482,6 +4493,10 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		if err := guard(qtx, target); err != nil {
 			return out, err
 		}
+	}
+	// A deleted or withdrawn answer is no longer kept for its file.
+	if err := qtx.DeleteConfirmedAnswer(ctx, db.DeleteConfirmedAnswerParams{WorkspaceID: workspaceID, SourceCommentID: target.ID}); err != nil {
+		return out, err
 	}
 	if err := qtx.DeleteCommentDeliveryObligationsForComment(ctx, target.ID); err != nil {
 		return out, err

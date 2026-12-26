@@ -151,6 +151,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildJoinedWakeupsBlock(task.WakeupJoined))
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
+	b.WriteString(opts.confirmedAnswers)
 	return b.String()
 }
 
@@ -238,6 +239,7 @@ type promptOpts struct {
 	priorContext                *sessionContextSnapshot
 	forFreshFallback            bool
 	gitHubCLIAuthMode           execenv.GitHubCLIAuthMode
+	confirmedAnswers            string
 }
 
 // PromptOption tunes per-turn prompt copy with run-scoped context.
@@ -314,6 +316,11 @@ func WithFreshFallbackContext() PromptOption {
 // entrypoint wired into the child process.
 func WithGitHubCLIAuthMode(mode execenv.GitHubCLIAuthMode) PromptOption {
 	return func(o *promptOpts) { o.gitHubCLIAuthMode = mode }
+}
+
+// WithConfirmedAnswers adds the verified "# Confirmed answers" block (RC-678).
+func WithConfirmedAnswers(block string) PromptOption {
+	return func(o *promptOpts) { o.confirmedAnswers = block }
 }
 
 // buildWorktreeBranchBlock states the delivery contract of a worktree turn.
@@ -1134,7 +1141,11 @@ func buildChatPromptWithOptions(task Task, opts promptOpts) string {
 			}
 		}
 		b.WriteString("Use `multica attachment download <id>` to fetch each file locally before referring to it.\n")
-		b.WriteString("When creating an issue that should preserve one of these attachments, pass `--attachment-id <id>` to `multica issue create` in addition to keeping the attachment markdown inline.\n")
+		if task.IsProjectMainChat {
+			b.WriteString("These files are private to this chat, so `--attachment-id` cannot move them to an issue and a link to them does not open for others. When the user wants one on an issue, pass the downloaded copy with `--attachment <path>` to `multica issue create`.\n")
+		} else {
+			b.WriteString("When creating an issue that should preserve one of these attachments, pass `--attachment-id <id>` to `multica issue create` in addition to keeping the attachment markdown inline.\n")
+		}
 	}
 	// Outbound attachments: how the agent puts an image/file INTO its reply.
 	// This is the DELIVERY layer of the channel policy, and it has three

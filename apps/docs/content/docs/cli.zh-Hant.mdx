@@ -180,6 +180,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 
 智能體需要人來做決定時，用 `issue question ask` 送出一張提問卡片，而不是一般留言。`--file` 是包含問題和選項的 JSON 檔案（格式見 `multica issue question ask --help`），`--content-file` 是卡片上方的說明，`--attachment` 為說明附上圖片和檔案，`--parent` 的用法和 `issue comment add` 相同。提問只是這一輪在該討論裡的回覆：智能體回覆完這一輪要回的其他討論後再結束本輪，回答會以回覆的形式到達並啟動它的下一輪。參見[回答智能體的提問](/comments#回答智能體的提問)。
 
+加上 `--scope-file <path>`(簽出目錄中已提交的檔案)可將問題綁定到該檔案:成員的回答會連同檔案目前內容一起儲存,`multica issue question revoke <answer-comment-id>` 可撤銷。
+
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
@@ -427,6 +429,8 @@ multica autopilot create --title "每週銷售週報" --agent "運營助手" \
   --mode create_issue --issue-title-template "銷售週報 {{date}}"
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/Shanghai
 ```
+
+`multica workspace update --ask-guard-mode block` 阻止智慧體無故 @ 人：智慧體的一般留言不再通知它提及的成員，提問卡片必須用 `gate` 說明為什麼需要人來決定（可選值見 `multica issue question ask --help`）。`warn` 只提示智慧體；預設值為 `off`。
 
 `project create --workflow <id|name|default>` 在建立時選擇工作流，支援 ID 前綴或完整名稱。省略此選項或傳入 `default` 時使用工作區預設工作流。參照無效或有歧義時，不會建立專案。
 

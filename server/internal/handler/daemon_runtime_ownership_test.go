@@ -346,9 +346,17 @@ func TestDaemonRegister_LegacyMergeRequiresOwnershipOfBothRows(t *testing.T) {
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), testutil.DeleteRuntimesWhere(`workspace_id = $1 AND daemon_id = $2`), testWorkspaceID, ownerDaemon)
 	})
+	dbfx.Exec(t, `UPDATE agent_runtime SET paused_at = now(), pause_reason = 'maintenance' WHERE id = $1`, f.victimRuntime)
 	testutil.Call(t, testHandler.DaemonRegister, registerAs(testUserID, ownerDaemon, f.victimDaemon)).Want(http.StatusOK)
 	if rowExists(t, "agent_runtime", f.victimRuntime) {
 		t.Fatal("the owner's legacy runtime survived the owner's own merge")
+	}
+	// The machine was paused under its old id, so it stays paused under the new one.
+	var pauseReason string
+	dbfx.QueryRow(t, `SELECT COALESCE(max(pause_reason) FILTER (WHERE paused_at IS NOT NULL), '') FROM agent_runtime WHERE workspace_id = $1 AND daemon_id = $2`,
+		testWorkspaceID, ownerDaemon).Scan(&pauseReason)
+	if pauseReason != "maintenance" {
+		t.Fatalf("pause reason after the merge = %q, want the machine still paused", pauseReason)
 	}
 }
 

@@ -47,6 +47,7 @@ import { StarPrompt } from "@multica/views/star-prompt";
 import { WorkspaceTrialNotices } from "@multica/views/billing";
 import { DispatchPauseBanner } from "@multica/views/workspace/dispatch-pause-banner";
 import { WhatsNewDeck } from "@multica/views/whats-new";
+import { ProjectActivityProvider } from "@multica/views/projects/components/project-chat-activity";
 import { WorkspaceSlugProvider, paths, useCurrentWorkspace } from "@multica/core/paths";
 import { workspaceListOptions } from "@multica/core/workspace";
 import {
@@ -105,13 +106,12 @@ function useNativeNavigationGestures() {
 // toolbar (traffic lights, history, panel toggle) floats over the rail and
 // the start of this bar, so the tabs start past whatever the rail leaves of
 // its width.
-function MainTopBar({ railMounted }: { railMounted: boolean }) {
+function MainTopBar() {
   const { isCompact } = useSidebar();
   const { toolbarWidth, hasTitleBarOverlay } = useWindowChrome();
-  const toolbarClearance =
-    railMounted && !isCompact
-      ? Math.max(0, toolbarWidth - RAIL_WIDTH)
-      : toolbarWidth;
+  const toolbarClearance = isCompact
+    ? toolbarWidth
+    : Math.max(0, toolbarWidth - RAIL_WIDTH);
 
   return (
     <header
@@ -200,7 +200,6 @@ function MainCanvas({
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
-  const hugSidebar = railMounted && !isCompact;
 
   const content = (
     <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -214,8 +213,8 @@ function MainCanvas({
       data-mc="page"
       className={cn(
         "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
-        hugSidebar ? "ml-0" : "ml-2",
-        v1 ? "mb-2" : railMounted ? "mb-2 md:mb-0" : "mb-2",
+        isCompact ? "ml-2" : "ml-0",
+        v1 ? "mb-2" : "mb-2 md:mb-0",
       )}
     >
       {railMounted && !v1 && <SpacePanel />}
@@ -473,14 +472,7 @@ function DesktopAppMenuBridge({
           return;
         case "toggle-chat":
           if (isV1) {
-            if (!isGuest) {
-              const activeId = useChatStore.getState().activeSessionId;
-              nav.push(
-                activeId
-                  ? `${p.chat()}?session=${encodeURIComponent(activeId)}`
-                  : `${p.chat()}?new=1`,
-              );
-            }
+            if (!isGuest) nav.push(p.chat());
             return;
           }
           if (canUseFloatingChat()) {
@@ -683,6 +675,7 @@ export function DesktopShell() {
           window-level overlay (new-workspace flow) triggered by
           IndexRedirect, not a route. */}
       <WorkspaceSlugProvider slug={slug}>
+        <ProjectActivityProvider>
         <DesktopInboxBridge />
         <div className="flex h-screen">
           {/* The wrapper alone paints the frame: a second fill under it would
@@ -736,6 +729,12 @@ export function DesktopShell() {
                       ) : (
                         <>
                           {slug && <WindowToolbar />}
+                          {/* Hold the rail footprint while the workspace resolves.
+                              Otherwise the tab strip moves first and its animated
+                              toolbar inset catches up one frame later. */}
+                          {!slug && (
+                            <div aria-hidden className="hidden shrink-0 md:block" style={{ width: RAIL_WIDTH }} />
+                          )}
                           {slug && (
                             <AppRail
                               topSlot={<RailTopSpacer />}
@@ -750,7 +749,7 @@ export function DesktopShell() {
                       )}
                       {/* Right side: header (classic) + content card + bottom bar (classic) */}
                       <div className="flex min-w-0 flex-1 flex-col">
-                        {!isV1Shell ? <MainTopBar railMounted={Boolean(slug)} /> : null}
+                        {!isV1Shell ? <MainTopBar /> : null}
                         <MainCanvas
                           railMounted={Boolean(slug)}
                           showWorkspaceLoading={!slug}
@@ -795,6 +794,7 @@ export function DesktopShell() {
           onOpenChange={setDaemonLogsOpen}
         />
         <WindowOverlay />
+        </ProjectActivityProvider>
       </WorkspaceSlugProvider>
     </DesktopNavigationProvider>
   );

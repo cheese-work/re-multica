@@ -75,9 +75,9 @@ When the issue's assignee is an agent, members' comments already trigger it. A "
 ## After the wakeup fires [#after-wake]
 
 - The agent starts an ordinary run on the issue, reads the issue, comments, and wakeup instruction, and normally posts one comment. The comment carries a "Wakeup" tag with the condition, and the [execution log](/tasks) shows the same trigger.
-- When a scheduled check or repeating event rule finds nothing that needs a reply, the agent can leave a **silent check**. The note appears in the rule’s history and replaces the trigger and empty run in the timeline once the run finishes without a comment.
+- When a run that a wakeup started finds nothing to report, the agent can leave a **silent check**. The note appears in the rule’s history and replaces the trigger and empty run in the timeline once the run finishes without a comment.
 - For the same agent and rule, consecutive silent checks share one row with the latest note. **Wake now** stays separate and names the person who triggered it.
-- One-time rules, platform conditions, system rules and timeout wakes require a comment. So does a run that another wakeup joined or that received a comment via **Add to current run**.
+- Any run with nothing to report can end this way, including status-step runs. A run that a member's comment started, or that received a comment via **Add to current run**, must reply.
 - An agent's own comments and its own changes to the issue never wake it.
 - If the same agent already has a run waiting to start on the issue, the wakeup joins that run instead of starting another one.
 
@@ -125,7 +125,7 @@ To see every wakeup in the workspace, open **Auto** in the app rail and switch t
 
 When an issue has sub-issues, a chip next to its **Sub-issues** heading shows a rule marked **System**, such as "Wakes Lambda when all finish". Click it for the rule's progress, its instruction, and the switch that turns it off for this issue. Nobody needs to create it:
 
-- When every sub-issue in a stage is closed while the next stage has parked or unassigned sub-issues waiting for promotion, it wakes the parent's assignee, and it wakes them once more when every sub-issue is closed. Next-stage sub-issues already assigned in an auto-start status (such as `todo`) start automatically once earlier stages finish without waking the parent in between. Sub-issues without stages wake the parent once, when the last one closes.
+- When every sub-issue in a stage is closed while the next stage has parked or unassigned sub-issues waiting for promotion, it wakes the parent's assignee, and it wakes them once more when every sub-issue is closed. Next-stage sub-issues already assigned in an auto-start status (such as `todo`) start automatically once earlier stages finish without waking the parent in between. Without stages, the rule wakes the parent each time the last open sub-issue closes. For example, if you reopen one completed sub-issue and close it again, the parent wakes again.
 - Adding or reopening a sub-issue does not wake anyone, including a stage added after every sub-issue closed: move it out of its parked status (or assign it) to start it, or mention the assignee to organize it.
 - An agent assignee is woken; for a squad, its leader is woken; a member assignee gets an inbox notification instead. Without an assignee, nobody is woken. An agent is not woken either when the parent's creator or the agent's owner cannot see the parent's project; the issue's activity says so.
 - The agent is woken only when the person whose change finished the sub-issues is allowed to run it; see [Permissions and Access](/agents#permissions-and-access). When an agent finishes them, the person it is working for counts. Otherwise the agent stays asleep, and the person who created the issue, or the agent's owner if the creator can't run it either, gets an inbox notification and can start it themselves.
@@ -178,9 +178,17 @@ To manage existing rules:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Turn it off and withdraw runs that have not started |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Wake the agent once now |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Delete the rule and withdraw runs that have not started |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Record a silent check with a note of 1–500 characters. Only an eligible run started by this rule can check in. Replacing the rule with `update` invalidates that option for the earlier run. |
+| `multica issue wakeup checkin <issue> [wakeup-id] --note "..."` | End a run that has nothing to report without a comment, with a note of 1–500 characters. Runs that a member's comment started or added to must reply. Pass the wakeup ID when a wakeup started the run. |
 
 `list`, `get`, and `runs` print a table with `--output table`. For other commands, see [Using the CLI](/cli).
+
+## Issues that stop without a wakeup [#stopped-check]
+
+The server can check for issues in **In progress** that nothing will move: no unfinished run, no wakeup that can still fire, no open blocker, no unanswered question card, no activity for 6 hours, and no member as assignee. The check is off by default. A workspace owner or admin turns it on by setting `stopped_issue_check` to `true` in the workspace settings with `PATCH /api/workspaces/{id}`. The request replaces the whole settings object, so send the current settings with the key added.
+
+- The check first starts one run of the assigned agent or squad leader, which is told to continue, add a wakeup, ask with a question card or change the status.
+- An issue that is still stopped afterwards, or has no agent to start, gets the **Stopped (auto)** label. Board cards and list rows show it even when labels are hidden. The label is removed once the issue moves again.
+- One issue is woken at most once a day, and nobody gets an inbox notification.
 
 ## Wakeups and autopilots [#vs-autopilots]
 

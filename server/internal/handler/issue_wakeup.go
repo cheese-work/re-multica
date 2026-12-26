@@ -514,17 +514,19 @@ func (h *Handler) DeleteIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// CheckInIssueWakeup ends a scheduled check or repeating raw-event wakeup run
-// silently: the calling run, which the rule itself started, records a note
-// instead of posting a comment.
+// CheckInIssueWakeup ends a run with nothing to report silently: the run records
+// a note instead of posting a comment. The route without a wakeup id serves runs
+// that no wakeup started.
 func (h *Handler) CheckInIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
 	if !ok {
 		return
 	}
-	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "wakeupID"), "wakeup id")
-	if !ok {
-		return
+	var id pgtype.UUID
+	if raw := chi.URLParam(r, "wakeupID"); raw != "" {
+		if id, ok = parseUUIDOrBadRequest(w, raw, "wakeup id"); !ok {
+			return
+		}
 	}
 	var in struct {
 		Note string `json:"note"`
@@ -538,7 +540,7 @@ func (h *Handler) CheckInIssueWakeup(w http.ResponseWriter, r *http.Request) {
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID))
 	task := h.wakeupSourceTaskID(r)
 	if actorType != "agent" || !task.Valid {
-		writeError(w, 403, "only the run a wakeup started can check in")
+		writeError(w, 403, "only an agent run can check in")
 		return
 	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}

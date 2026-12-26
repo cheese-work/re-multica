@@ -29,10 +29,12 @@ const (
 	TypeMultiple = "multiple"
 )
 
-// Limits on a question. They keep a card small enough to answer at a glance
-// and bound what one agent turn can put in front of a person.
+// Limits on a question. They bound what one agent turn can put in front of a
+// person. MaxQuestions is a ceiling for the cards a person asked to be long,
+// such as an interview about a feature; the brief keeps an ordinary card to a
+// few questions (MUL-12155).
 const (
-	MaxQuestions              = 4
+	MaxQuestions              = 10
 	MinOptions                = 2
 	MaxOptions                = 6
 	MaxIDLen                  = 64
@@ -84,6 +86,11 @@ type Payload struct {
 	// waiting on its questions, empty when a person moved it instead. Only the
 	// server sets it (RC-424).
 	ReleasedStatus string `json:"released_status,omitempty"`
+
+	// Gate names the decision this card asks for that only a person can make.
+	Gate string `json:"gate,omitempty"`
+	// Scope, when set, keeps the member's answer for one repository file.
+	Scope *Scope `json:"scope,omitempty"`
 }
 
 // Answer is a member's answer to one question.
@@ -125,6 +132,14 @@ func Normalize(p Payload) (Payload, error) {
 		return Payload{}, fmt.Errorf("questions: at most %d questions per card; ask the rest after these are answered", MaxQuestions)
 	}
 	out := Payload{Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
+	if err := out.setGate(p.Gate); err != nil {
+		return Payload{}, err
+	}
+	scope, err := normalizeScope(p.Scope)
+	if err != nil {
+		return Payload{}, err
+	}
+	out.Scope = scope
 	if !utf8.ValidString(out.Text) {
 		return Payload{}, errors.New("text is not valid UTF-8")
 	}

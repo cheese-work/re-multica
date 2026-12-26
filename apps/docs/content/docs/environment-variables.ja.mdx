@@ -187,6 +187,7 @@ Word（`.docx`）、Excel（`.xlsx`、`.xls`）、アーカイブ（`.zip`、`.t
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | マネージド Redis が `CLIENT SETNAME` を禁止している場合に `true` を設定 |
 | `MULTICA_BACKEND_REPLICAS` | `1` | このデプロイで稼働するバックエンドプロセスの数。`1` を超える場合、有効な `REDIS_URL` がないとバックエンドは起動を拒否します。そうしないと各プロセスはリアルタイムイベントを自分に接続したクライアントにしか届けられないためです。Helm chart は `backend.replicas` から自動で設定します。それ以外の方法で複数のバックエンドを動かす場合は自分で設定してください |
 | `MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL` | `2s` | 誰も開いていない実行について、daemon がライブ transcript を報告する間隔。誰かが開いている実行と chat の返信は `150ms` のまま。`REDIS_URL` が必要で、`150ms` にするとすべての実行がライブのままになります |
+| `MULTICA_COMMENT_QUIET_WINDOW` | `10s` | コメントによる新しい実行をデーモンが取得できるまでの静止時間。連続するコメントを 1 回の実行にまとめます。統合のたびに再開し、最長 1 分です。緊急のイシューは対象外で、`0` で無効になります |
 | `RATE_LIMIT_AUTH` | `5` | 認証コード送信または Google ログイン開始の、IP あたり毎分の回数 |
 | `RATE_LIMIT_AUTH_VERIFY` | `20` | 認証コード検証の、IP あたり毎分の回数 |
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | 招待者ごとの 10 分間スライディングウィンドウ内のワークスペース招待数。`0` でこの制限を無効化 |
@@ -311,6 +312,7 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_AGENT_IDLE_WATCHDOG` | `2h` | 出力もツール実行もない状態の静穏上限。`0` で watchdog 全体を無効化。Codex の `clock.sleep`（最大 `12h`）中の静穏は数えず、sleep の終了か宣言された終了時刻を過ぎてから計測を始めます。Claude Code がセッション状態を報告する場合、実行は、自身が起動した ambient でないバックグラウンドタスク（`run_in_background`、バックグラウンドエージェント、Monitor）が動いている間、またはその結果がまだ処理されていない間は出力なしで続き、この待ち時間は静穏として数えます。セッション状態を報告しない場合、実行は最初の結果で終わり、そのようなタスクがまだ動いていれば失敗します |
 | `MULTICA_AGENT_TOOL_WATCHDOG` | `30m`（`MULTICA_AGENT_IDLE_WATCHDOG` の方が短ければその値） | 単一のツール呼び出しが静穏なままでいられる上限。実際のビルドでより長い静穏ステップが必要な場合のみ引き上げ、`0` はツール実行中に強制停止しません。Cursor のバックグラウンドシェルは、起動したプロセスが終了するまで実行中として扱われます。この上限に達すると、デーモンはそれらのプロセスを停止し、Cursor が最終結果を出すための新しい watchdog 予算を与えます。プロセスの所有権やクリーンアップを検証できない場合は、通常の実行キャンセル方針に従います |
 | `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | Linux と macOS のみ。`run` は実行の終了時にその実行が起動したすべてのプロセスを停止し、`group` は以前のバージョンと同じくランタイムのプロセスグループだけを停止します。[実行が起動したプロセス](/daemon-runtimes#run-processes)を参照 |
+| `MULTICA_AGENT_MAX_PROCESSES` | `1000` | Linux と macOS のみ。1 回の実行のプロセス数がこの値を超えると、その実行を停止し、失敗させます。制限は daemon のログに記録されます。ほかのすべての実行のタスク上限を使い切らないようにするためです。5 秒ごとに確認します。`0` で無効になります |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode 専用の静穏しきい値 |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | idle と tool の予算のうち大きい方。デーモンの watchdog が無効なら `10m` | Codex のセマンティック静穏しきい値。Codex のタイマーはツールの実行中かどうかを判別できません。`MULTICA_AGENT_IDLE_WATCHDOG` が `0` でこの変数が未設定の場合、Codex は既定値の `10m` を使います。Codex の `clock.sleep`（最大 `12h`）中は、宣言された終了時刻に最大 `1m` を足した時点まで待ち、sleep 開始から少なくともこのしきい値は待ちます。 |
 | `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Codex 初回ターンの無進捗上限を明示的に上書き；`0` はデフォルトを維持。実効の初回ターン待機は依然として `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` と全体の実行タイムアウトに制限される——`MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` をこの値より厳密に大きく（余裕を持たせて）設定すること。さもないと待機はその値で打ち切られ、モデルカタログの起動リトライがスキップされる。同値では不十分：セマンティックタイマーが先に起動するため、同値の場合でもリトライが失われることがある |
@@ -351,6 +353,9 @@ API key と base URL の両方が空の場合、このレイヤーは無効に�
 | `MULTICA_GC_ARTIFACT_TTL` | `12h` | 実行終了からデーモンが再生成できる内容を削除するまでの時間。次の行のパターンは、未完了タスクおよび管理対象の作業ディレクトリを使う未アーカイブチャットの `workdir/` 配下に適用される。デーモンが管理する Codex キャッシュにも同じ時間が適用される。`0` でこれらのキャッシュを保持する |
 | `MULTICA_GC_ARTIFACT_PATTERNS` | `node_modules,.next,.turbo,dist,build,out,.vite,.cache,.nuxt,.svelte-kit,coverage,.parcel-cache,.pnpm-store,target,.venv,venv,__pycache__,.pytest_cache,.mypy_cache,.ruff_cache,.tox,DerivedData,Pods,.gradle,.dart_tool,.build` | `workdir/` 配下で再生成できるとみなすディレクトリ名（カンマ区切り）。Git 追跡ファイル・ネストした Git リポジトリ・リンクは保護され、`dist`/`build`/`out`/`target`/`venv`/`coverage` は Git チェックアウト内で `.gitignore` の一致も必須。設定するとデフォルト一覧を**置き換える**。`/` や `\` を含む項目は無視される |
 | `MULTICA_GC_MAX_BYTES` | `50GiB` | ワークスペースルートのソフトディスク上限（バイト数または `KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`）。超過時は安全な優先順（終了済みディレクトリ → ビルド成果物 → クリーンな未変更/マージ済みチェックアウト → クリーンなプッシュ済みチェックアウト）で古い順に削除。`0` で無効 |
+| `MULTICA_GC_GO_CACHE_MAX_BYTES` | `20GiB` | 実行間で共有する Go ビルドキャッシュ（`~/.multica` の `cache/go-build`。実行には `GOCACHE` として渡されます）の容量上限。超過時は最も長く使われていないエントリから削除します。直近 2 時間以内に使われたエントリと、プロセスが実行中の実行ファイルは残します。`0` にすると実行はユーザー自身の Go キャッシュを使い、デーモンはそれを整理しません。自分で設定した `GOCACHE`（デーモンの環境変数、`go env -w`、エージェントのカスタム環境変数）はそのまま使われます |
+| `MULTICA_GC_DISK_LOW_WATERMARK` | `30GiB` | ワークスペースルートがあるボリュームの空き容量がこの値を下回ると、次回を待たずにすぐクリーンアップします。まず共有の Go ビルドキャッシュを整理し、不足分は `MULTICA_GC_MAX_BYTES` の優先順で回収します（その上限が `0` の場合は省略）。ボリューム容量の 15% が上限ですが、`MULTICA_GC_DISK_CRITICAL_WATERMARK` を下回ることはありません。`0` で無効 |
+| `MULTICA_GC_DISK_CRITICAL_WATERMARK` | `5GiB` | 空き容量がこの値を下回ると、回復するまでデーモンは新しいタスクを受け取りません。実行中のタスクは継続し、`multica daemon status` に理由が表示されます。`0` で無効 |
 | `MULTICA_GC_REPO_TTL` | `30d` | どこからも参照されず worktree も残っていないベアリポジトリキャッシュを、チェックアウトがないまま何日経ったら削除するか。`0` で削除しない |
 | `MULTICA_GC_REPO_MAINTENANCE_ENABLED` | `true` | 古いエージェントブランチを消したあと、アイドル状態のリポジトリキャッシュに `git reflog expire` と `git gc` を実行するか。`false` でこの手順だけを止める |
 | `MULTICA_GC_REPO_PRUNE_AGE` | `7d` | ベアリポジトリ保守で `git reflog expire` と `git gc --prune` に渡す期限ウィンドウ |

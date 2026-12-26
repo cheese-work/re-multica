@@ -72,8 +72,10 @@ type AgentResponse struct {
 	// timestamp, device, owner, configuration, or credential fields; clients
 	// use it only when the full runtime row is unavailable.
 	RuntimeAvailability string `json:"runtime_availability,omitempty"`
-	Name                string `json:"name"`
-	Description         string `json:"description"`
+	// RuntimeOrder is set on list reads, for people who may manage the agent.
+	RuntimeOrder *ListedRuntimeOrder `json:"runtime_order,omitempty"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description"`
 	// Instructions is what this agent's owner wrote. For a system agent it
 	// holds only the workspace's own notes — the product half lives in
 	// SystemInstructions and is never stored on the row.
@@ -653,6 +655,8 @@ type AgentTaskResponse struct {
 	// the issue has no parent or the parent cannot be read in this workspace;
 	// the daemon then renders no parent block.
 	ParentIssue *ClaimParentIssue `json:"parent_issue,omitempty"`
+	// ConfirmedAnswers are member answers about files this run names (RC-678).
+	ConfirmedAnswers []ConfirmedAnswerData `json:"confirmed_answers,omitempty"`
 	// RequestingUserName + RequestingUserProfileDescription mirror the user
 	// the agent is acting on behalf of (see daemon/types.go). v1 sources them
 	// from the runtime owner so they're populated for daemon runtimes and
@@ -1411,6 +1415,24 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent invocation targets")
 		return
 	}
+	// Who may read one agent's runtime order may see it here: a person who can
+	// manage that agent.
+	var manageable []db.Agent
+	if !actsAsAgent(r, actorType) {
+		for _, a := range agents {
+			if roleAllowed(member.Role, "owner", "admin") || uuidToString(a.OwnerID) == userID {
+				manageable = append(manageable, a)
+			}
+		}
+	}
+	var orders map[pgtype.UUID]*ListedRuntimeOrder
+	if len(manageable) > 0 {
+		if orders, err = h.listedRuntimeOrders(r.Context(), ws, manageable); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load agent runtime orders")
+			return
+		}
+	}
+
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1426,6 +1448,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		if availability, ok := runtimeAvailabilityByID[resp.RuntimeID]; ok && !a.ArchivedAt.Valid {
 			resp.RuntimeAvailability = availability
 		}
+		resp.RuntimeOrder = orders[a.ID]
 		applyInvocationTargetsToResponse(&resp, targets)
 		if skills, ok := skillMap[resp.ID]; ok {
 			resp.Skills = skills

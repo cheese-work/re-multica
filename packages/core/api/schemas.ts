@@ -388,6 +388,7 @@ export const GitHubInstallationSchema = z.object({
 
 export const ListGitHubInstallationsResponseSchema = z.object({
   installations: z.array(GitHubInstallationSchema).default([]),
+  bot_login: z.string().optional().catch(undefined),
   configured: z.boolean().optional().default(false),
   repository_browse_configured: z.boolean().optional().default(false),
   can_manage: z.boolean().optional().default(false),
@@ -2028,6 +2029,11 @@ export const IssueSchema = z.object({
   source_context: IssueSourceContextSchema.optional().catch(undefined),
   // Detail-only lightweight origin metadata for autopilot-created issues.
   autopilot_origin: IssueAutopilotOriginSchema.optional().catch(undefined),
+  // Detail reads only. A malformed hint costs reserved space, not the issue.
+  sub_issue_layout: z
+    .object({ total: z.number().int().nonnegative(), groups: z.number().int().nonnegative() })
+    .optional()
+    .catch(undefined),
 }).loose();
 
 // A list row carries no description text: GET /api/issues sends the key with
@@ -2155,6 +2161,17 @@ export const EMPTY_PROJECT: Project = {
   creator_type: null, creator_id: null, start_date: null, due_date: null,
   created_at: "", updated_at: "", issue_count: 0, done_count: 0, resource_count: 0,
 };
+
+export const ProjectChatActivitySchema = z.array(z.object({
+  project_id: z.string().min(1),
+  title: z.string().min(1),
+  session_id: z.string().min(1),
+  message_id: z.string().nullable(),
+  failed: z.boolean(),
+  unread_failure: z.boolean(),
+  archived: z.boolean(),
+}));
+export type ProjectChatActivity = z.infer<typeof ProjectChatActivitySchema>[number];
 
 export const ListProjectsResponseSchema = z.object({
   projects: z.array(ProjectSchema).default([]),
@@ -2712,6 +2729,21 @@ export const MachineShutdownStateSchema = z.object({
   elsewhere: z.boolean(),
 }).loose();
 export type MachineShutdownState = z.infer<typeof MachineShutdownStateSchema>;
+
+// `state` and `stays_reason` stay plain strings, so a newer server's value is
+// shown as a run that stays here instead of dropping the whole list.
+const MachineRunSchema = z.object({
+  task_id: z.string(),
+  agent_id: z.string(),
+  issue_id: z.string().nullable().default(null),
+  issue_number: z.number().nullable().default(null),
+  issue_title: z.string().nullable().default(null),
+  state: z.string(),
+  backup_runtime_id: z.string().nullable().default(null),
+  stays_reason: z.string().default(""),
+}).loose();
+export const MachineRunsResponseSchema = z.object({ runs: z.array(MachineRunSchema) }).loose();
+export type MachineRun = z.infer<typeof MachineRunSchema>;
 
 export const WorkspaceRuntimeRateLimitsResponseSchema = z.object({
   rate_limits: z
@@ -4170,6 +4202,7 @@ export const InboxItemListSchema = z.array(
       read: z.boolean(),
       archived: z.boolean(),
       created_at: z.string(),
+      comment_id_borrowed: z.boolean().optional().catch(undefined),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
     })

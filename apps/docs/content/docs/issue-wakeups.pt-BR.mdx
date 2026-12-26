@@ -75,9 +75,9 @@ Quando o responsável da tarefa já é um agente, comentários de membros já o 
 ## Depois que o despertar dispara [#after-wake]
 
 - O agente inicia uma execução normal na tarefa, lê a tarefa, os comentários e a instrução do despertar e normalmente publica um comentário ao terminar. O comentário traz uma marcação "Retomada" com a condição, e o [log de execução](/tasks) exibe o mesmo gatilho.
-- Quando uma verificação periódica ou uma regra de evento recorrente não encontra nada que exija resposta, o agente pode fazer uma **verificação silenciosa**. A nota fica no histórico da regra. Quando a execução termina sem comentário, a nota substitui as linhas do gatilho e da execução na linha do tempo.
+- Quando uma execução iniciada por um wakeup não tem nada a relatar, o agente pode fazer uma **verificação silenciosa**. A nota fica no histórico da regra. Quando a execução termina sem comentário, a nota substitui as linhas do gatilho e da execução na linha do tempo.
 - Verificações silenciosas automáticas consecutivas do mesmo agente e da mesma regra aparecem em uma linha com a nota mais recente. Cada verificação iniciada com **Acionar agora** aparece em uma linha separada com o nome de quem a iniciou.
-- Regras de uso único, condições da plataforma, regras do sistema e despertares por prazo expirado exigem um comentário. O agente também precisa responder se outro despertar entrar na execução ou se alguém enviar um comentário com **Adicionar à execução atual**.
+- Qualquer execução sem nada a relatar pode terminar assim, inclusive as de etapa de status. Uma execução iniciada pelo comentário de um membro, ou que receba um comentário com **Adicionar à execução atual**, precisa responder.
 - Os próprios comentários e alterações do agente na tarefa nunca o despertam.
 - Se o mesmo agente já tiver uma execução aguardando início na tarefa, o despertar se junta a essa execução em vez de criar outra.
 
@@ -125,7 +125,7 @@ Para ver todos os despertares do espaço de trabalho, abra **Auto** na barra de 
 
 Quando uma tarefa tem subtarefas, um chip ao lado do título **Subtarefas** exibe uma regra marcada como **Sistema**, como "Desperta Lambda quando todas terminarem". Clique nele para ver o progresso da regra, sua instrução e o interruptor para desativá-la nessa tarefa. Ninguém precisa criá-la:
 
-- Quando todas as subtarefas de uma etapa são fechadas enquanto a próxima etapa tem subtarefas estacionadas ou sem responsável aguardando promoção, a regra desperta o responsável da tarefa pai, e o desperta mais uma vez quando todas as subtarefas forem fechadas. Subtarefas da etapa seguinte já atribuídas em um status com início automático (como `todo`) começam automaticamente assim que as etapas anteriores terminam, sem despertar a tarefa pai no meio do caminho. Subtarefas sem etapas despertam a tarefa pai uma única vez, quando a última é fechada.
+- Quando todas as subtarefas de uma etapa são fechadas enquanto a próxima etapa tem subtarefas estacionadas ou sem responsável aguardando promoção, a regra desperta o responsável da tarefa pai, e o desperta mais uma vez quando todas as subtarefas forem fechadas. Subtarefas da etapa seguinte já atribuídas em um status com início automático (como `todo`) começam automaticamente assim que as etapas anteriores terminam, sem despertar a tarefa pai no meio do caminho. Sem etapas, a tarefa pai desperta sempre que a última subtarefa aberta é fechada. Por exemplo, se você reabrir uma subtarefa e fechá-la novamente, a tarefa pai despertará de novo.
 - Adicionar ou reabrir uma subtarefa não desperta ninguém, incluindo uma etapa adicionada depois que todas as subtarefas já tinham sido fechadas: tire-a do status estacionado (ou atribua um responsável) para iniciar, ou mencione o responsável para organizá-la.
 - Se o responsável for um agente, ele é despertado; para um squad, o líder é despertado; um membro responsável recebe uma notificação na caixa de entrada. Sem responsável, ninguém é despertado. Um agente também não é despertado quando quem criou a tarefa pai ou o proprietário do agente não consegue ver o projeto dela; a atividade da tarefa informa isso.
 - O agente só é despertado quando a pessoa cuja alteração finalizou as subtarefas tem permissão para executá-lo; consulte [Permissões e Acesso](/agents#permissions-and-access). Quando é um agente que as finaliza, vale a pessoa para quem ele está trabalhando. Caso contrário, o agente não é despertado, e a pessoa que criou a tarefa, ou o proprietário do agente se ela também não tiver permissão, recebe uma notificação na caixa de entrada e pode iniciá-lo por conta própria.
@@ -178,9 +178,17 @@ Para gerenciar regras existentes:
 | `multica issue wakeup disable <issue> <wakeup-id>` | Desliga a regra e retira execuções que ainda não começaram |
 | `multica issue wakeup trigger <issue> <wakeup-id>` | Desperta o agente uma vez agora |
 | `multica issue wakeup delete <issue> <wakeup-id>` | Exclui a regra e retira execuções que ainda não começaram |
-| `multica issue wakeup checkin <issue> <wakeup-id> --note "..."` | Registrar uma verificação silenciosa com uma nota de 1 a 500 caracteres. Só uma execução iniciada por esta regra e que atenda aos critérios acima pode fazer isso. Se `update` substituir a regra, a execução anterior precisa publicar um comentário. |
+| `multica issue wakeup checkin <issue> [wakeup-id] --note "..."` | Encerrar sem comentário uma execução que não tem nada a relatar, com uma nota de 1 a 500 caracteres. Execuções iniciadas ou complementadas pelo comentário de um membro precisam responder. Informe o ID quando um wakeup tiver iniciado a execução. |
 
 `list`, `get` e `runs` imprimem uma tabela com `--output table`. Para outros comandos, consulte [Usando a CLI](/cli).
+
+## Tarefas paradas sem despertar [#stopped-check]
+
+O servidor pode procurar tarefas **In progress** que nada vai mover: nenhuma execução inacabada, nenhum despertar que ainda possa disparar, nenhum bloqueio aberto, nenhum cartão de pergunta sem resposta, nenhuma atividade há 6 horas e nenhum membro como responsável. A verificação vem desativada. Um proprietário ou administrador do workspace a ativa definindo `stopped_issue_check` como `true` nas configurações do workspace com `PATCH /api/workspaces/{id}`. A requisição substitui todo o objeto de configurações, então envie as configurações atuais com a chave adicionada.
+
+- A verificação primeiro inicia uma execução do agente responsável ou do líder do squad, orientado a continuar, adicionar um despertar, perguntar com um cartão de pergunta ou mudar o status.
+- Uma tarefa que continua parada depois disso, ou sem agente para iniciar, recebe o label **Stopped (auto)**. Os cartões do quadro e as linhas da lista o exibem mesmo com os labels ocultos. Ele é removido quando a tarefa volta a andar.
+- Cada tarefa é despertada no máximo uma vez por dia, e ninguém recebe notificação na caixa de entrada.
 
 ## Despertares e automações [#vs-autopilots]
 

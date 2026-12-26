@@ -156,6 +156,34 @@
       "help_when": "Use antes de uma atualização ou reinicialização, ou quando precisar da máquina.",
       "help_running": "As execuções em andamento terminam normalmente. As que esperam ficam na fila e começam depois que você retomar."
     },
+    "drain": {
+      "drain": "Esvaziar",
+      "help": "Esvaziar também pausa a máquina, mas move as execuções para máquinas reserva em vez de esperar que terminem.",
+      "effect": "Esvaziar pausa a máquina e move as execuções dela para máquinas reservas. Nada é cancelado.",
+      "failed": "Não foi possível esvaziar a máquina. Tente novamente.",
+      "runs_label": "Execuções nesta máquina",
+      "runs_failed": "Não foi possível listar as execuções desta máquina.",
+      "progress": "Execuções movidas: {{moved}} de {{total}}.",
+      "running": "Em execução aqui",
+      "finishing": "Terminando aqui",
+      "backup": "Reserva: {{name}}",
+      "moving": "Movendo para {{name}}",
+      "moving_detail": "Salva o trabalho antes de terminar aqui.",
+      "moved": "Movida para {{name}}",
+      "finished": "Terminou aqui",
+      "other_machine": "outra máquina",
+      "agent": "Agente",
+      "no_issue": "Execução sem tarefa",
+      "stays_not_an_issue": "Não pertence a uma tarefa, então não pode ser movida.",
+      "stays_no_backup": "Nenhuma máquina reserva está pronta. Defina uma na página do agente.",
+      "stays_cannot_steer": "Não é possível pedir que termine antes.",
+      "stays_follow_up": "A próxima execução nesta tarefa já está na fila.",
+      "stays_no_access": "Você não pode iniciar execuções deste agente.",
+      "stays_project_folder": "Ela trabalha em uma pasta do projeto nesta máquina.",
+      "move": "Mover para {{name}}",
+      "move_effect": "Nenhuma máquina reserva está pronta. {{name}} passa a ser uma máquina reserva do agente e a execução continua lá.",
+      "move_failed": "Não foi possível mover a execução. Tente novamente."
+    },
     "shutdown": {
       "running_one": "{{count}} execução está em andamento nesta máquina.",
       "running_other": "{{count}} execuções estão em andamento nesta máquina.",
@@ -301,7 +329,9 @@
           "visibility_workspace": "Espaço de trabalho",
           "visibility_private": "Privado"
         }
-      }
+      },
+      "backup_loss": "{{names}} perderão esta máquina como reserva.",
+      "backup_loss_unseen": "Agentes que você não gerencia também podem perder uma reserva."
     },
     "toast_deleted": "Runtime excluído",
     "toast_delete_failed": "Falha ao excluir o runtime",
@@ -310,7 +340,8 @@
     "queued_chip_one": "· {{count}} na fila",
     "queued_chip_other": "· {{count}} na fila",
     "registration_error_title": "Falha ao registrar o runtime personalizado",
-    "registration_error_hint": "Verifique se o comando está instalado e no PATH usado pelo daemon desta máquina e reinicie o daemon. Se o comando estiver incorreto, um administrador do espaço de trabalho pode corrigi-lo no runtime personalizado."
+    "registration_error_hint": "Verifique se o comando está instalado e no PATH usado pelo daemon desta máquina e reinicie o daemon. Se o comando estiver incorreto, um administrador do espaço de trabalho pode corrigi-lo no runtime personalizado.",
+    "backup_title": "Reserva de"
   },
   "detail_page": {
     "not_found_title": "Runtime não encontrado",
@@ -412,7 +443,8 @@
     "pending_health_error": "Erro de registro",
     "pending_health_disabled": "Desativado",
     "pending_cli_unknown": "aguardando",
-    "col_rate_limits": "Limites"
+    "col_rate_limits": "Limites",
+    "backup_count": "+{{count}} como reserva"
   },
   "profiles": {
     "cta": "Adicionar runtime",

@@ -773,6 +773,9 @@ func runAgentCreate(cmd *cobra.Command, _ []string) error {
 	if err := client.PostJSON(ctx, "/api/agents", body, &result); err != nil {
 		return fmt.Errorf("create agent: %w", err)
 	}
+	if cmd.Flags().Changed("model") {
+		warnUnservableModel(cmd, client, result)
+	}
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
@@ -873,6 +876,9 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 	var result map[string]any
 	if err := client.PutJSON(ctx, "/api/agents/"+args[0], body, &result); err != nil {
 		return fmt.Errorf("update agent: %w", err)
+	}
+	if cmd.Flags().Changed("model") || cmd.Flags().Changed("runtime-id") || cmd.Flags().Changed("custom-args") {
+		warnUnservableModel(cmd, client, result)
 	}
 
 	output, _ := cmd.Flags().GetString("output")

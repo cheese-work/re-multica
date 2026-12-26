@@ -145,7 +145,7 @@
     "archive_failed_toast": "Falha ao arquivar agente",
     "agent_restored_toast": "Agente restaurado",
     "restore_failed_toast": "Falha ao restaurar agente",
-    "dm": "Mensagem direta",
+    "dm": "Novo chat com {{name}}",
     "dm_no_permission_toast": "Você não tem acesso para conversar com este agente.",
     "runtime_required_toast": "Vincule um runtime antes de executar este agente.",
     "assign_work": "Atribuir trabalho",
@@ -192,6 +192,14 @@
     "add": "Adicionar",
     "manage": "Gerenciar",
     "instructions_empty": "Nenhuma instrução ainda."
+  },
+  "health": {
+    "model_unknown_provider": "A lista de modelos do ambiente de execução não tem o provedor {{provider}}, então é provável que as execuções com {{model}} falhem.",
+    "model_unlisted": "{{model}} não está na lista de modelos do ambiente de execução. As execuções podem falhar.",
+    "model_unverified": "Não foi possível verificar {{model}} na lista de modelos do ambiente de execução.",
+    "check_again": "Verificar novamente",
+    "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}.",
+    "checked_on": "Verificado em {{name}}."
   },
   "panel": {
     "status": "Status",
@@ -334,7 +342,7 @@
     },
     "live_draft": "Configuração do agente",
     "live_draft_hint": "Você pode editar o rascunho diretamente.",
-    "duplicate_env_notice": "Instruções, skills e argumentos de comando são copiados. Variáveis de ambiente, servidores MCP e configurações de runtime locais da máquina não são.",
+    "duplicate_env_notice": "Instruções, skills e argumentos de comando são copiados. Variáveis de ambiente, servidores MCP e configurações de runtime locais da máquina não são. Os runtimes de reserva também não são copiados.",
     "duplicate_restricted_skills_notice_one": "{{count}} skill restrita não é copiada porque você não tem acesso a ela.",
     "duplicate_restricted_skills_notice_other": "{{count}} skills restritas não são copiadas porque você não tem acesso a elas.",
     "duplicate_runtime_reset_notice": "O runtime original está indisponível, então esta cópia executa em outro. Modelo, nível de raciocínio e velocidade foram limpos porque se aplicam apenas ao runtime em que foram escolhidos.",
@@ -1071,9 +1079,9 @@
   "toolbar": {
     "section_availability": "Disponibilidade",
     "section_access": "Acesso",
-    "section_runtime": "Runtime",
+    "section_runtime": "Em execução em",
     "section_owner": "Proprietário",
-    "section_model": "Modelo"
+    "section_model": "Modelo atual"
   },
   "intro": {
     "title": "Contrate seu primeiro colega de equipe com IA",
@@ -1176,7 +1184,36 @@
     "unconfirmed_toast": "Não foi possível confirmar o resultado. Confira as variáveis de ambiente dos agentes antes de tentar de novo.",
     "apply_failed_toast": "Falha ao atualizar as variáveis de ambiente"
   },
+  "agent_map": {
+    "title": "O que ele usa",
+    "tools": "Ferramentas e plugins",
+    "used": "{{runs}} de {{total}}",
+    "not_seen": "Uso não visto",
+    "paused": "Pausada",
+    "caption": "As contagens abrangem as últimas execuções concluídas ({{total}}).",
+    "no_runs": "As contagens aparecem após a primeira execução concluída.",
+    "failed": "Não foi possível carregar a frequência de uso.",
+    "add_skill": "Adicionar skill",
+    "add_tool": "Adicionar ferramenta",
+    "no_tools": "Nenhuma ferramenta atribuída"
+  },
   "runtime_order": {
+    "place": {
+      "moved": "Movido para cá a partir de {{from}}.",
+      "next": "Próxima reserva: {{name}}",
+      "settings": "Estas configurações são para {{name}}. Ao mover, são usadas as salvas para o outro runtime.",
+      "settings_short": "Do runtime atual",
+      "confirm_title": "Alterar o runtime manualmente?",
+      "confirm_effect": "As movimentações automáticas deste agente param até que a ordem de runtimes seja salva novamente.",
+      "confirm": "Alterar runtime",
+      "list_moved": "Movido de {{name}}",
+      "list_none": "Sem reserva",
+      "list_held": "Retido",
+      "list_off": "Reserva desativada",
+      "list_next": "Próximo: {{name}}",
+      "list_unready": "Reserva indisponível",
+      "list_backup": "Reserva: {{name}}"
+    },
     "where": {
       "title": "Onde ele roda",
       "caption": "Usa a primeira máquina que estiver pronta",

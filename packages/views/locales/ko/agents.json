@@ -137,7 +137,7 @@
     "archive_failed_toast": "에이전트를 보관하지 못했습니다",
     "agent_restored_toast": "에이전트를 복원했습니다",
     "restore_failed_toast": "에이전트를 복원하지 못했습니다",
-    "dm": "DM",
+    "dm": "{{name}}와 새 채팅",
     "dm_no_permission_toast": "이 에이전트와 채팅할 권한이 없습니다.",
     "runtime_required_toast": "이 에이전트를 실행하기 전에 런타임을 연결하세요.",
     "assign_work": "작업 할당",
@@ -181,6 +181,14 @@
     "add": "추가",
     "manage": "관리",
     "instructions_empty": "아직 지침이 없습니다."
+  },
+  "health": {
+    "model_unknown_provider": "런타임의 모델 목록에 {{provider}} 제공자가 없어 {{model}}을(를) 사용하는 실행은 실패할 가능성이 높습니다.",
+    "model_unlisted": "{{model}}은(는) 런타임의 모델 목록에 없습니다. 실행이 실패할 수 있습니다.",
+    "model_unverified": "런타임의 모델 목록에서 {{model}}을(를) 확인할 수 없습니다.",
+    "check_again": "다시 확인",
+    "runs_failing": "최근 {{runs}}회 실행이 실패했습니다: {{reason}}. 첫 실패: {{time}}.",
+    "checked_on": "{{name}}에서 확인했습니다."
   },
   "panel": {
     "status": "상태",
@@ -897,9 +905,9 @@
   "toolbar": {
     "section_availability": "가용성",
     "section_access": "접근 권한",
-    "section_runtime": "런타임",
+    "section_runtime": "실행 위치",
     "section_owner": "소유자",
-    "section_model": "모델"
+    "section_model": "현재 모델"
   },
   "creation_studio": {
     "title": "에이전트 만들기",
@@ -958,7 +966,7 @@
     },
     "live_draft": "에이전트 설정",
     "live_draft_hint": "초안을 직접 수정할 수 있습니다.",
-    "duplicate_env_notice": "지침, 스킬, 명령 인수는 복사됩니다. 환경 변수, MCP 서버, 머신 로컬 런타임 설정은 복사되지 않습니다.",
+    "duplicate_env_notice": "지침, 스킬, 명령 인수는 복사됩니다. 환경 변수, MCP 서버, 머신 로컬 런타임 설정은 복사되지 않습니다. 백업 런타임도 복사되지 않습니다.",
     "duplicate_restricted_skills_notice_other": "접근 권한이 없는 제한된 스킬 {{count}}개는 복사되지 않습니다.",
     "duplicate_runtime_reset_notice": "원래 런타임을 사용할 수 없어 이 복사본은 다른 런타임에서 실행됩니다. 모델, 추론 수준, 속도는 선택한 런타임에서만 유효하므로 초기화되었습니다.",
     "create_agent": "에이전트 만들기",
@@ -1135,7 +1143,36 @@
     "unconfirmed_toast": "결과를 확인하지 못했습니다. 다시 시도하기 전에 agent의 환경 변수를 확인하세요.",
     "apply_failed_toast": "환경 변수를 업데이트하지 못했습니다"
   },
+  "agent_map": {
+    "title": "사용하는 것",
+    "tools": "도구 및 플러그인",
+    "used": "{{total}}회 중 {{runs}}회",
+    "not_seen": "사용 기록 없음",
+    "paused": "일시 중지됨",
+    "caption": "최근 종료된 실행 {{total}}회를 기준으로 셌습니다.",
+    "no_runs": "첫 실행이 끝나면 횟수가 표시됩니다.",
+    "failed": "사용 횟수를 불러오지 못했습니다.",
+    "add_skill": "스킬 추가",
+    "add_tool": "도구 추가",
+    "no_tools": "할당된 도구가 없습니다"
+  },
   "runtime_order": {
+    "place": {
+      "moved": "{{from}}에서 여기로 이동했습니다.",
+      "next": "다음 백업: {{name}}",
+      "settings": "{{name}}용 설정입니다. 이동하면 이동한 런타임에 저장된 설정을 사용합니다.",
+      "settings_short": "현재 런타임용",
+      "confirm_title": "런타임을 직접 변경할까요?",
+      "confirm_effect": "런타임 순서를 다시 저장할 때까지 이 에이전트의 자동 이동이 중지됩니다.",
+      "confirm": "런타임 변경",
+      "list_moved": "{{name}}에서 이동됨",
+      "list_none": "백업 없음",
+      "list_held": "고정됨",
+      "list_off": "백업 꺼짐",
+      "list_next": "다음: {{name}}",
+      "list_unready": "백업 준비 안 됨",
+      "list_backup": "백업: {{name}}"
+    },
     "where": {
       "title": "실행 위치",
       "caption": "준비된 첫 번째 기기를 사용합니다",

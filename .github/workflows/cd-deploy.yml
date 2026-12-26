@@ -120,15 +120,20 @@ jobs:
   build:
     needs: [authorize, plan]
     if: ${{ needs.plan.outputs.state == 'planned' && needs.authorize.outputs.run == '' }}
+    # A called workflow gets no more than this: list all that cd-qualification.yml declares.
     permissions:
       actions: read
       contents: read
       packages: write
+      pull-requests: read
+      deployments: read
     uses: ./.github/workflows/cd-qualification.yml
     with:
       sha: ${{ needs.authorize.outputs.sha }}
 
   deploy:
+    # The changelog reads the deployed commit from this name: a deployment names the workflow's.
+    name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
     if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]

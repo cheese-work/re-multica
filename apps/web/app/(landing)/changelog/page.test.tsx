@@ -54,12 +54,34 @@ describe("build-time changelog page seam", () => {
     })) }));
     const html = await renderPage();
     expect(html).toContain("New Features");
-    expect(html).toContain("98fea19 · 2026-10-14 02:00 ICT");
+    expect(html).toContain(">98fea19</span> · 2026-10-14 02:00 ICT");
     expect(html.match(/Duplicate sentence\./g)).toHaveLength(2);
     expect(html).toContain("release-fork-2026-10-14");
     expect(html).not.toContain("vfork-");
     expect(html).not.toContain("Fork entries unavailable");
     expect(html).toContain(createLandingDict("ja").changelog.entries[0]!.title);
+  });
+
+  it("renders the Live and Previous deploy bars with the hidden count", async () => {
+    const deploy = (sha: string, version: string, deployedAt: string, hiddenCount: number) => ({ sha, version, deployedAt, hiddenCount });
+    vi.mocked(readFileSync).mockReturnValue(JSON.stringify({
+      entries: [{ id: "fork-pr-1", number: 1, date: "2026-12-24", mergedAt: "2026-12-24T01:00:00Z", section: "Bug Fixes", text: "Sample fix.", deploy: "live" }],
+      deploys: [
+        { ...deploy("c", "0.17.3-20261224-1426", "2026-12-24T07:26:00Z", 0), live: true },
+        deploy("b", "0.17.3-20261224-1100", "2026-12-24T04:00:00Z", 2),
+        deploy("a", "0.17.3-20261224-0800", "2026-12-24T01:00:00Z", 0),
+      ],
+    }));
+    const html = await renderPage();
+    expect(html).toMatch(/data-heat="live"[\s\S]*>Live<[\s\S]*Sample fix\.[\s\S]*data-heat="previous"[\s\S]*>Previous<[\s\S]*2 changes without notes[\s\S]*data-heat="earlier"[\s\S]*No user-facing changes/);
+    expect(html).toContain("0.17.3-20261224-1100 · 2026-12-24 11:00 ICT");
+  });
+
+  it("never cuts a release stamp as if it were a commit", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_COMMIT", "");
+    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "0.17.3-20261224-1426");
+    vi.mocked(readFileSync).mockReturnValue('{"entries":[]}');
+    expect(await renderPage()).toContain("0.17.3-20261224-1426");
   });
 
   it("takes a file snapshot at module load, not on each page request", async () => {

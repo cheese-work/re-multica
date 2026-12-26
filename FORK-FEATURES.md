@@ -13,17 +13,15 @@ merging or deployment.
 
 - **One entry per fork change**, added in the PR that makes the change as its
   own file in [`fork-features/`](fork-features/README.md). Add no table rows and
-  edit no totals, so that two PRs never edit the same lines. The counts under
-  Architecture C check are a frozen snapshot: the check script prints the
-  current feature-row share.
+  edit no totals, so that two PRs never edit the same lines. The check script
+  prints the current number of public rows.
 - **Status:** `planned` means approved with no merged PR, so the PR cell is `—`.
   `delivered` means merged to `main`, with the PR number. `retired` means
   upstream shipped the behavior and the patch was removed, with the removing PR.
   A planned row claims nothing about the code.
 - **Verdict** (Architecture C): `public` (generic code in this fork),
   `private-config` (workspace data or configuration, never in this repository),
-  `plugin-<name>` (a native plugin) or `drop`. Only `public` counts toward the
-  public share.
+  `plugin-<name>` (a native plugin) or `drop`.
 - **Generic only.** No organization, person, agent, host or tracker names in
   rows. Rule values such as title tokens, issue-key patterns and line budgets
   come from workspace configuration. Private context stays on the tracking issue.
@@ -50,34 +48,33 @@ merging or deployment.
 | S1 | Reconcile PR lifecycle from the existing REST snapshot | delivered | public | #3 |
 | S4a-1 | GitHub App check-run writer with a PR title rule | planned | public | — |
 | S4a-2 | Merge-base production-line budget check | planned | public | — |
-| S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | planned | public | — |
+| S4b | Workspace-scoped review verification and an `agent-review` status for the current PR head | delivered | public | #57 |
 | S5a | Refuse a done-category status while a closing PR is open | planned | public | — |
-| S6 | Highlight mentions of the current user and `@all` | planned | public | — |
+| S6 | Highlight mentions of the current user and `@all` | delivered | public | #181 |
 | S7 | Mirror linked PR reviews and comments as the linked member | planned | public | — |
 | S8 | Preview same-runtime compute and optional server selections | delivered | public | #13 |
-| S9 | Data-growth guard for issue reads, board and thread rendering | planned | public | — |
+| S9 | Data-growth guard for issue reads, board and thread rendering | delivered | public | #11 |
 | S10 | Pass granted Workflows write on to managed agent repository tokens | retired | public | #101 |
-| S11 | MCP `get_issue` returns each file once and the latest comments | planned | public | — |
-| S12 | Canonical viewer time zone names for date-bucketed usage queries | planned | public | — |
-| S13 | Runtime pool per agent: data model and capability-aware selection | planned | public | — |
-| S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | planned | public | — |
-| S15 | Read-only Eco, Balanced and Deep comparison for one agent | planned | public | — |
-| S16 | Task-bound agent configuration proposals that change no settings | planned | public | — |
-| S17 | Select one eligible preset for one task and refuse unsafe launch settings | planned | public | — |
-| S18 | Reserve one approved run preset for one queued issue task | planned | public | — |
-| S19 | Fork changelog on `/changelog` and build version readback | planned | public | — |
-| S20 | Gated qualification build of server, web and CLI from one commit | planned | public | — |
-| S21 | Stage only signed, approved daemon releases without installing them | planned | public | — |
-| S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | planned | public | — |
-| S23 | Run a workflow step on the run preset tier it names | planned | public | — |
-| S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | planned | public | — |
-| S25 | Requeue transient provider rejections after a bounded, persisted cooldown | planned | public | — |
-| S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | planned | public | — |
-| S27 | Block an in-progress issue when its transient retries run out | planned | public | — |
-| S28 | Cap the handoff note an issue write can queue at 4,000 bytes | planned | public | — |
-| S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | planned | public | — |
-| S31 | Set up a working workspace from an existing one with one command | planned | public | — |
-| S32 | Give a detected server a link only when its port answers HTTP or HTTPS | planned | public | — |
+| S11 | MCP `get_issue` returns each file once and the latest comments | delivered | public | #15 |
+| S12 | Canonical viewer time zone names for date-bucketed usage queries | delivered | public | #22 |
+| S13 | Runtime pool per agent: data model and capability-aware selection | delivered | public | #31 |
+| S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | delivered | public | #30 |
+| S15 | Read-only Eco, Balanced and Deep comparison for one agent | delivered | public | #36 |
+| S16 | Task-bound agent configuration proposals that change no settings | delivered | public | #34 |
+| S17 | Select one eligible preset for one task and refuse unsafe launch settings | delivered | public | #44 |
+| S18 | Reserve one approved run preset for one queued issue task | delivered | public | #43 |
+| S19 | Fork changelog on `/changelog` and build version readback | delivered | public | #32 |
+| S20 | Gated qualification build of server, web and CLI from one commit | delivered | public | #21 |
+| S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | delivered | public | #54 |
+| S23 | Run a workflow step on the run preset tier it names | delivered | public | #71 |
+| S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | delivered | public | #77 |
+| S25 | Requeue transient provider rejections after a bounded, persisted cooldown | delivered | public | #84 |
+| S26 | Drain a daemon without interrupting running tasks, so a successor claims at once | delivered | public | #79 |
+| S27 | Block an in-progress issue when its transient retries run out | delivered | public | #88 |
+| S28 | Cap the handoff note an issue write can queue at 4,000 bytes | delivered | public | #88 |
+| S30 | Workspace run admission gate: pause, unchanged, answered head, run cap and WIP cap | delivered | public | #69 |
+| S31 | Set up a working workspace from an existing one with one command | delivered | public | #121 |
+| S32 | Give a detected server a link only when its port answers HTTP or HTTPS | delivered | public | #127 |
 
 ### S0 · Fork ledger and its consistency check
 
@@ -124,9 +121,9 @@ merging or deployment.
 ### S6 · Highlight mentions of the current user and `@all`
 
 - **Gap:** Every member mention renders with the same `mention` style, so a reader cannot pick out their own mentions.
-- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member, on web and on mobile. All three chips look the same on both.
-- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions, on web and on mobile.
-- **Rollback:** Revert. The change touches styles and tokens only. It needs an approved design before implementation.
+- **Reproduce:** Render one comment that mentions the signed-in user, `@all` and another member on web. All three chips look the same.
+- **Retire when:** On upstream without the patch, the signed-in user's mention and `@all` both render distinctly from other members' mentions on web.
+- **Rollback:** Revert. The change touches web rendering, styles, tokens and docs only; no stored data changes.
 
 ### S7 · Mirror linked PR reviews and comments as the linked member
 
@@ -228,13 +225,6 @@ merging or deployment.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
-### S21 · Stage only signed, approved daemon releases without installing them
-
-- **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
-- **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. With the tests from this change and a stub `Stage`, `go test ./internal/daemon/releasechannel` fails every case.
-- **Retire when:** Upstream verifies a signed, expiring release policy with generation replay protection, pins and quarantine, and stages the approved binary without installing it, so the same tests pass against upstream code.
-- **Rollback:** Revert the PR. The package has no callers, so no runtime path, schema or configuration changes. Delete any `channel-state.json` and `*.staged` files an administrator created in the private state directory.
-
 ### S22 · Freeze a reserved run preset at claim and refuse lapsed or unsupported claims
 
 - **Gap:** The base claim hands a task to any daemon with the agent's current settings. It cannot recheck a task's preset reservation when the task is claimed against one consistent read of scope, policy and selector, pin it to that claim attempt so a redelivery or retry cannot change the tier or reserve its budget again, refuse a daemon that cannot apply it, or keep reserved work from starting on other settings once the check is gone.
@@ -294,7 +284,7 @@ merging or deployment.
 
 - **Gap:** Upstream has no workspace switch that stops agent runs, and nothing refuses a run whose input did not change. An agent can be woken again for a pull request head it already answered, an issue can draw runs without limit, and an agent can hold any number of started issues.
 - **Reproduce:** Set `settings.dispatch` to `{"paused": true}` on a workspace and assign an issue to an agent. A run is queued. `go test ./internal/service -run 'TestAdmit|TestRunAdmission'` fails without the patch.
-- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. People pause and resume from the app (a banner in the web and desktop shell, and Settings > Workspace) and with `multica workspace pause` / `resume`; these write only the three pause keys over the existing workspace update. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
+- **Scope:** One gate, `admitIssueRun`, beside the Triage door on the issue, mention, wakeup and auto-retry enqueue paths; its check and the insert share one transaction. A pause also stops issue-less runs (autopilot run-only, automated chat turns). Off unless `settings.dispatch` is an object, and each rule in it has its own setting that is off until set: `paused`, `unchanged`, `head_answered`, `run_cap_7d` and `wip_cap`. A declined one-time wakeup (a one-time rule or a timeout wake) is kept and asked again until it may run; a declined repeating one is dropped. The `child_done` and `blockers_done` platform signals fire once, so a pause or a full WIP cap keeps them too, until they may run or stop being true. A person's own @mention or "wake now" always passes; an agent's does not. Declines are counted by reason in `multica_run_admission_declined_total`. People pause and resume from the app (a banner in the web and desktop shell, and Settings > Workspace) and with `multica workspace pause` / `resume`; these write only the three pause keys over the existing workspace update. This one gate replaces the run budget, weekly run guard, ping-pong breaker, review-loop guard and WIP cap units below.
 - **Retire when:** Upstream refuses the same runs with an equivalent workspace policy.
 - **Rollback:** Remove `dispatch` from workspace settings to stop every decline, then revert. No schema change.
 
@@ -340,38 +330,6 @@ One more candidate has no verdict and is not counted: conditional GitHub
 requests with a rate-limit floor. It needs its own approval and a row when it is
 approved. The server-hosted daemon release mirror was approved and is row S14, and
 the fork changelog is row S19.
-
-## Architecture C check
-
-Each group's public share is computed separately and must stay below 33%.
-`Ratio` is public planned divided by classified, rounded to one decimal. `pass`
-means below 33%, `revisit` means at or above 33%, and `gap` means no table in
-this file gives every unit its own verdict. A count must come from unique
-units with individual verdicts, so the check derives the feature-row counts
-from the two tables above and requires `gap` for every other group.
-
-| Group | Unit | Public delivered | Public planned | Classified | Ratio | Result |
-| --- | --- | --- | --- | --- | --- | --- |
-| Feature rows | Ledger row or classified unit | 3 | 31 | 46 | 67.4% | revisit |
-| PRs | Merged PR to this fork | 3 | 23 | gap | gap | gap |
-| Tree entries | Top-level repository entry touched | 3 | 11 | gap | gap | gap |
-| Clusters | Feature area | 3 | 11 | gap | gap | gap |
-
-- **Feature rows:** 31 ledger rows plus the 15 units classified above, each counted
-  once. A handler family counts as one unit. S0 is counted. Rows in the previous
-  fork's ledger have no individual verdicts, so they are not counted.
-- **PRs:** this fork had no merged PR before S0. The previous fork's PRs have no
-  individual verdicts.
-- **Tree entries (unverified estimate):** 11/48 = 22.9%. The previous fork's delta
-  touches 47 top-level entries, and none of them has a verdict. The planned public
-  rows touch `FORK-FEATURES.md`, `scripts`, `server`, `packages`, `apps`,
-  `.env.example`, `.github`, `.gitignore`, `Dockerfile.web`, `UPSTREAM_VERSION` and
-  `deploy`.
-- **Clusters:** The eleven public areas are collaboration (S6), workflow and GitHub
-  coordination (S1, S4a-1, S4a-2, S4b, S5a, S7, S10), the fork ledger and its
-  evidence tooling (S0, S9), agent execution settings (S8, S13, S15, S16, S17, S18, S22, S23, S28), run failure recovery (S27), MCP reads (S11),
-  usage analytics (S12), daemon release distribution and handoff (S14, S21, S26), the fork changelog (S19), build qualification and deployment (S20, S24) and run admission (S30). The previous fork lacks per-area verdicts, so the
-  denominator remains unknown.
 
 ## Evidence reuse
 

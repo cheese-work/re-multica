@@ -50,7 +50,7 @@ Une exécution passe généralement par ces états :
 | `failed` | L'exécution a rencontré une erreur ou a été interrompue |
 | `cancelled` | L'exécution a été arrêtée manuellement |
 
-Lorsque le runtime est en ligne, une nouvelle exécution démarre généralement rapidement ; si le runtime passe hors ligne après l'entrée de l'exécution dans la file d'attente, l'exécution reste en file d'attente jusqu'à son rétablissement. Une longue attente ne fait pas expirer une exécution en file : un runtime qui continue d'envoyer ses signaux de vie (heartbeats) est occupé, pas disparu, et son arriéré peut s'écouler aussi longtemps que nécessaire. Une exécution en file d'attente n'échoue que lorsque les **deux** conditions sont réunies : son runtime est silencieux depuis plus longtemps que le délai de grâce de reconnexion, **et** l'exécution elle-même est en file d'attente depuis aussi longtemps. La seconde condition couvre le travail assigné à une machine déjà en veille : au lieu d'échouer immédiatement, l'exécution vous laisse un délai de grâce complet pour réveiller la machine.
+Lorsque le runtime est en ligne, une nouvelle exécution démarre généralement rapidement ; si le runtime passe hors ligne après l'entrée de l'exécution dans la file d'attente, l'exécution reste en file d'attente jusqu'à son rétablissement. Une longue attente ne fait pas expirer une exécution en file : un runtime qui continue d'envoyer ses signaux de vie (heartbeats) est occupé, pas disparu, et son arriéré peut s'écouler aussi longtemps que nécessaire. Une exécution en file d'attente n'échoue que lorsque les **deux** conditions sont réunies : son runtime est silencieux depuis plus longtemps que le délai de grâce de reconnexion, **et** l'exécution elle-même est en file d'attente depuis aussi longtemps. La seconde condition couvre le travail assigné à une machine déjà en veille : au lieu d'échouer immédiatement, l'exécution vous laisse un délai de grâce complet pour réveiller la machine. Tant qu'un runtime est [en pause](/daemon-runtimes), sa file attend aussi longtemps que la machine est éteinte, et la reprise ouvre un nouveau délai de grâce.
 
 <Callout type="info">
 Si le système sait déjà, avant le déclenchement, que le runtime cible est hors ligne, certaines actions immédiates indiquent que l'exécution ne peut pas démarrer pour le moment au lieu de créer une exécution que personne ne pourra prendre en charge.
@@ -72,6 +72,7 @@ Dans le journal d'exécution, vous pouvez :
 - Arrêter les exécutions en file d'attente, en démarrage, en attente d'un répertoire local ou au travail.
 - Cliquer sur **Changer d'agent** sur une exécution de tâche en état `queued` (également disponible sur la ligne d'exécution dans le fil de commentaires et dans la pastille en direct de l'en-tête) pour la confier à un autre agent éligible sans l'annuler ni publier une nouvelle `@mention`. Les agents sont classés en **Disponible maintenant**, **Occupé (restera en file)** et **Hors ligne**. Pour une exécution déclenchée par commentaire, le commentaire et l'assigné de la tâche ne changent pas ; pour une exécution issue d'une assignation directe, l'assigné de la tâche est aussi mis à jour. Si l'exécution a déjà démarré, le changement est refusé sans l'interrompre.
 - Relancer une exécution en échec ou annulée.
+- Cocher **Inclure les sous-tâches**, proposé quand la tâche a des sous-tâches, pour ajouter les exécutions de toutes ses sous-tâches, à tous les niveaux, à la liste, au nombre d'exécutions et au coût. Ce choix est mémorisé sur cet appareil pour toutes les tâches ; le modifier dans la boîte de dialogue **Exécutions** ne concerne que celle-ci.
 
 Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécution, y compris la relance après échec et l'annulation en file ou en cours. Cliquez sur un état pour inspecter ses transitions.
 
@@ -89,7 +90,7 @@ Lorsqu'un agent active **Restreindre les détails des outils** (dans **Paramètr
 
 ## Échecs et relances automatiques
 
-Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 503 ou 529 donne droit à quatre tentatives au maximum.
+Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 500, 502, 503, 504 ou 529 donne droit à quatre tentatives au maximum.
 
 Les erreurs renvoyées par l'agent lui-même ne sont généralement pas relancées automatiquement. Identifiants expirés, quota épuisé, mauvaise configuration ou modèle incapable de traiter la requête : il faut d'abord corriger la cause, puis relancer manuellement.
 
@@ -107,7 +108,7 @@ Les motifs d'échec affichés dans le journal d'exécution et dans les [Statisti
 | Motif | Signification | Que faire |
 | --- | --- | --- |
 | `runtime_offline` | Le runtime est passé hors ligne pendant l'exécution | Rétablissez le runtime et relancez ; voir [Daemon et runtimes](/daemon-runtimes) |
-| `queued_expired` | Le runtime a cessé d'envoyer des signaux de vie pendant plus longtemps que le délai de grâce de reconnexion, et l'exécution était aussi en file d'attente depuis aussi longtemps | Vérifiez que le runtime est en ligne, puis relancez |
+| `queued_expired` | Le runtime a cessé d'envoyer des signaux de vie pendant plus longtemps que le délai de grâce de reconnexion, et l'exécution était aussi en file d'attente depuis aussi longtemps, sans que le runtime soit en pause | Vérifiez que le runtime est en ligne, puis relancez |
 | `runtime_recovery` | Le daemon a récupéré une exécution interrompue après son redémarrage | Relancez directement |
 | `environment_prepare_failed` | Le daemon n'a pas pu préparer l'environnement d'exécution — son répertoire de travail, ou la configuration locale du runtime qui y est écrite | Lisez l'erreur brute pour savoir quelle étape a échoué, puis vérifiez cette machine : espace disque, permissions, répertoire encore utilisé, ou configuration locale de l'outil de codage IA |
 | `local_directory_missing` | Le dossier local lié au projet n'existe plus sur l'ordinateur qui exécute l'agent — il a été supprimé ou déplacé après avoir été lié | Restaurez le dossier au même chemin, puis réessayez. Pour utiliser un nouvel emplacement, retirez l'ancien dossier dans **Ressources** (menu **⋯** de sa ligne → **Retirer**) et liez le nouveau depuis l'application de bureau sur cet ordinateur — les navigateurs ne peuvent pas sélectionner de dossiers ; voir [Ressources du projet](/project-resources) |
@@ -213,7 +214,7 @@ La relance automatique ne couvre que les défaillances transitoires ci-dessous, 
 | Codex bloqué sans sortie utile | 2 par défaut |
 | Échec du téléchargement du bundle de skills | 2 par défaut (le processus de l'agent n'a pas encore démarré à ce stade ; les bundles déjà téléchargés proviennent du cache local) |
 | Interruption réseau de l'outil | Jusqu'à 3 ; la dernière tentative démarre après un délai d'environ 5 secondes |
-| Rejet du fournisseur avec HTTP 429, 503 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
+| Rejet du fournisseur avec HTTP 429, 500, 502, 503, 504 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
 
 Tous les autres motifs d'échec (authentification, quota, configuration, modèle, etc.) ne sont jamais relancés automatiquement ; corrigez d'abord la cause, puis relancez manuellement.
 

@@ -180,6 +180,8 @@ Se `issue comment add` der timeout ou perder a conexão, o comentário já pode 
 
 Quando um agente precisa da decisão de uma pessoa, ele publica um cartão de pergunta com `issue question ask` em vez de um comentário comum. `--file` é um arquivo JSON com as perguntas e suas opções (o formato está em `multica issue question ask --help`), `--content-file` adiciona um texto acima do cartão, `--attachment` anexa imagens e arquivos a esse texto e `--parent` funciona como em `issue comment add`. O cartão de pergunta é a resposta da execução apenas nessa discussão. O agente responde às outras discussões que a execução atende e então encerra o turno, e a próxima execução começa quando alguém responde ao cartão. Veja [Responder à pergunta de um agente](/comments#answer-an-agents-question).
 
+Adicione `--scope-file <path>` (um arquivo commitado em um checkout) para vincular a pergunta a esse arquivo: a resposta de um membro é guardada com o conteúdo atual do arquivo, e `multica issue question revoke <answer-comment-id>` a revoga.
+
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
@@ -436,6 +438,8 @@ multica autopilot create --title "Weekly sales report" --agent "Ops helper" \
   --mode create_issue --issue-title-template "Sales report {{date}}"
 multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Europe/London
 ```
+
+`multica workspace update --ask-guard-mode block` impede que agentes mencionem pessoas sem necessidade: um comentário comum de um agente deixa de notificar as pessoas citadas, e um cartão de pergunta precisa informar por que uma pessoa é necessária (`gate`; `multica issue question ask --help` lista os valores). `warn` apenas avisa o agente; o padrão é `off`.
 
 `project create --workflow <id|name|default>` define o fluxo de trabalho na criação. Aceita um prefixo de ID ou nome exato; omita a opção ou use `default` para usar o padrão do espaço de trabalho. Referências inválidas ou ambíguas são rejeitadas antes de criar o projeto.
 

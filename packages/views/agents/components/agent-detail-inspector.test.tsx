@@ -16,6 +16,7 @@ import { AgentAdvancedSettings, type AdvancedSection } from "./agent-advanced-se
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: () => ({ data: undefined, isSuccess: false }),
+  useQueryClient: () => ({ invalidateQueries: async () => {} }),
 }));
 vi.mock("../../common/avatar-upload-control", () => ({
   AvatarUploadControl: () => <div data-testid="avatar-upload" />,
@@ -124,6 +125,19 @@ describe("AgentDetailInspector profile", () => {
     await advance(1000);
 
     expect(onUpdate).toHaveBeenCalledExactlyOnceWith("agent-1", { name: "Mu" });
+  });
+
+  it("saves a concurrency limit when the page goes away", async () => {
+    const onUpdate = vi.fn(async () => {});
+    renderProfileHarness(onUpdate);
+
+    const input = screen.getByLabelText("Concurrency");
+    input.focus();
+    fireEvent.change(input, { target: { value: "3" } });
+    fireEvent(window, new Event("pagehide"));
+    await advance(0);
+
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith("agent-1", { max_concurrent_tasks: 3 });
   });
 
   it("keeps the typed name when an optimistic save is rolled back", async () => {

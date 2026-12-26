@@ -34,6 +34,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/tooloutput"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -651,6 +652,8 @@ type Daemon struct {
 	rateLimitMu         sync.Mutex
 	rateLimitLastPosted map[string]agent.RateLimitSnapshot
 
+	breaker providerBreaker // holds claims while a provider fails (RC-328)
+
 	// registerSerial holds one mutex per workspace (workspace_id ->
 	// *sync.Mutex), serializing the "send Register, record what it carried"
 	// critical section (workspaceRegisterLock). Entries are never deleted — a
@@ -821,6 +824,8 @@ type Daemon struct {
 	// former into a second handoff.
 	restartMu             sync.Mutex
 	bootID                string
+	updateGate            *updateGate // nil unless the install is managed
+	drainLock             atomic.Pointer[os.File]
 	restartPreflight      func(context.Context, string) error
 	previousRestart       *RestartHandoff
 	restartHandoff        *RestartHandoff               // guarded by restartMu
@@ -902,6 +907,12 @@ type Daemon struct {
 	deletingEnvRoots    map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
 	pendingEnvRootMarks atomic.Int64    // tasks dispatched via poller that have not yet registered their env root in activeEnvRoots
 	gcMu                sync.Mutex      // serializes background GC cycles and manual `daemon gc` runs
+	goCacheDir          string          // daemon-owned Go build cache handed to tasks as GOCACHE; empty leaves GOCACHE alone
+	// diskSpaceProbe reports free and total bytes of the volume holding a path;
+	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
+	// for lack of disk space, nil while it is not.
+	diskSpaceProbe func(path string) (free, total int64, err error)
+	diskClaimPause atomic.Pointer[string]
 
 	activeStoresMu   sync.Mutex
 	activeStoresCond *sync.Cond      // signalled when an in-flight store deletion finishes, so a blocked markActive can proceed
@@ -1037,6 +1048,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 		deletingStores:              make(map[string]bool),
 		localPathLocks:              NewLocalPathLocker(),
 		trash:                       newTrashManager(cfg.WorkspacesRoot, logger),
+		goCacheDir:                  resolveTaskGoCacheDir(cfg, logger),
 		runtimeGoneInflight:         make(map[string]struct{}),
 		pendingWorkInflight:         make(map[string]struct{}),
 		pendingWorkLastRun:          make(map[string]time.Time),
@@ -1073,6 +1085,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.executionEnvironmentCommand = defaultExecutionEnvironmentCommand
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
+	d.updateGate = newUpdateGate(cfg.UpdateJournalDir)
 	return d
 }
 
@@ -2456,6 +2469,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
+	go d.diskPressureLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)
 	go d.environments.run(ctx)
@@ -5246,7 +5260,11 @@ func (d *Daemon) heartbeatLoop(ctx context.Context) {
 		interval = 15 * time.Second
 	}
 	state := &heartbeatRoundState{interval: interval}
-	timer := time.NewTimer(time.Duration(rand.Int63n(int64(interval))))
+	first := time.Duration(rand.Int63n(int64(interval)))
+	if d.updateGate != nil && d.updateGate.boot.AttemptID != "" {
+		first = 0 // the helper's health timeout is already running
+	}
+	timer := time.NewTimer(first)
 	defer timer.Stop()
 
 	consecutiveTransientFailures := 0
@@ -5411,6 +5429,7 @@ func (d *Daemon) handleHeartbeatActions(ctx context.Context, runtimeID string, r
 	if resp == nil {
 		return
 	}
+	d.updateGate.serverAnswered(runtimeID)
 	if resp.PendingRestart != nil || resp.PendingUpdate != nil || resp.PendingModelList != nil || resp.PendingLocalSkills != nil || resp.PendingLocalSkillImport != nil {
 		d.logger.Debug("heartbeat: pending actions",
 			"runtime_id", runtimeID,
@@ -5898,6 +5917,10 @@ func (d *Daemon) handleUpdate(ctx context.Context, runtimeID string, update *Pen
 		})
 		return
 	}
+	if d.updateGate != nil {
+		d.reportUpdateResult(ctx, runtimeID, update.ID, map[string]any{"status": "failed", "error": "CLI is managed by the update helper on this machine"})
+		return
+	}
 	if update.Deferrable {
 		d.handleQueuedUpdate(ctx, runtimeID, update)
 		return
@@ -6016,7 +6039,15 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 // `updating` CAS guard and for reporting status back to the server / triggering
 // the restart — extracted so the server-triggered path (handleUpdate) and the
 // auto-update poller (autoUpdateLoop) share the exact same execution body.
-func (d *Daemon) runUpdate(targetVersion string) (string, error) {
+func (d *Daemon) runUpdate(targetVersion string) (out string, err error) {
+	_, err = updatetx.ExclusiveSelf(func() (err error) {
+		out, err = d.installUpdate(targetVersion)
+		return err
+	})
+	return out, err
+}
+
+func (d *Daemon) installUpdate(targetVersion string) (string, error) {
 	if d.updatesFromMirror() {
 		d.logger.Info("updating CLI from the server release mirror...", "target_version", targetVersion)
 		return updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
@@ -6103,11 +6134,18 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 // defer once the task is handed off.
 func (d *Daemon) tryEnterClaim() bool {
 	d.claimMu.Lock()
-	defer d.claimMu.Unlock()
 	if d.pauseClaims {
+		d.claimMu.Unlock()
 		return false
 	}
 	d.claimsInFlight++
+	d.claimMu.Unlock()
+	// Counted before the journal is read: the update helper saves the journal
+	// and then reads this count.
+	if d.updateGate.holdReason() != "" {
+		d.exitClaim()
+		return false
+	}
 	return true
 }
 
@@ -6185,6 +6223,11 @@ func (d *Daemon) scheduleRestart(target string, handoff *RestartHandoff) bool {
 }
 
 func (d *Daemon) scheduleRestartLocked(newBin string, handoff *RestartHandoff) bool {
+	// A restart in place skips the unit's launch guard.
+	if d.updateGate != nil {
+		d.logger.Warn("daemon restart refused on a managed install")
+		return false
+	}
 	d.logger.Info("scheduling daemon restart", "new_binary", newBin)
 	d.restartHandoff = handoff
 	d.restartBinary = newBin
@@ -6336,6 +6379,15 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 			continue
 		}
 
+		// A nearly full disk fails whatever starts next and can cost the tasks
+		// already running their work, so nothing is claimed until space is back.
+		if d.claimsPausedForDisk() != "" {
+			if err := sleepWithContextOrWakeup(pollerCtx, d.cfg.PollInterval, wakeup); err != nil {
+				return
+			}
+			continue
+		}
+
 		// Acquire at least one slot (blocking briefly), then grab any other free
 		// slots so a single batch claim can fill them all.
 		slotWait := d.taskSlotWait
@@ -6386,7 +6438,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 		// queued task until the TTL (#7452). Intersect with the live runtime set
 		// so a runtime deleted since it was woken (#7969) is never force-rechecked.
 		forceRecheck := d.filterLiveRuntimes(d.drainWokenRuntimes())
-		claimResult, err := d.claimTasksWSFirst(pollerCtx, d.cfg.DaemonID, runtimeIDs, len(slots), forceRecheck...)
+		claimResult, err := d.claimUnheld(pollerCtx, runtimeIDs, len(slots), forceRecheck)
 		if err != nil {
 			d.exitClaim()
 			releaseSlots(slots)
@@ -6432,6 +6484,8 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 			// Held before the next claim can run, so a recovery claim never
 			// asks the server to redeliver a task this process already has.
 			d.holdTask(t.ID)
+			scope := d.breakerKey(t.RuntimeID)
+			d.breaker.admit(scope, t.ID)
 			taskWG.Add(1)
 			d.activeTasks.Add(1)
 			// Mark this task as pending its env-root registration BEFORE
@@ -6452,6 +6506,7 @@ func (d *Daemon) runBatchPoller(pollerCtx, parentCtx context.Context, sem *taskS
 			go func(t Task, slot int) {
 				defer releasePendingEnvMark()
 				defer d.releaseHeldTask(t.ID)
+				defer d.breaker.release(scope, t.ID)
 				defer taskWG.Done()
 				defer d.finishActiveTask()
 				executionSlot := newTaskSlotLease(sem, slot, wakeup)
@@ -7018,6 +7073,8 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	if err != nil {
 		terminalSummaryPhase = "failed"
 		taskLog.Error("task failed", "error", err)
+		// Before the report: the server may queue a retry as soon as it lands.
+		d.observeProviderOutcome(task, false, taskRunFailureReason(err), err.Error())
 		// runTask may have reached worktree finalization before returning the
 		// error. Preserve any delivery metadata that defer attached to the named
 		// result, especially the actual/preserved workdir and delivered branch.
@@ -7081,6 +7138,13 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		terminalSummaryPhase = "cancelled"
 	}
 
+	if result.Status != "cancelled" {
+		reason := result.FailureReason
+		if reason == "" {
+			reason = taskfailure.Classify(result.Comment).String()
+		}
+		d.observeProviderOutcome(task, result.Status == "completed", reason, result.Comment)
+	}
 	d.reportTaskResult(ctx, task.ID, result, taskLog)
 
 	// Write GC metadata after the task finishes so the periodic GC loop
@@ -10809,6 +10873,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	if d.goCacheDir != "" {
+		// custom_env is layered on later, so an agent that sets its own
+		// GOCACHE keeps it.
+		agentEnv["GOCACHE"] = d.goCacheDir
+	}
 	// After the resume gates: PriorSessionID is now the session to continue.
 	toolOutputs, err := openToolOutputSession(d.cfg.WorkspacesRoot, provider, task)
 	if err != nil {
@@ -11091,6 +11160,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if gitHubCLIAuthMode != execenv.GitHubCLIAuthDefault {
 		promptOptions = append(promptOptions, WithGitHubCLIAuthMode(gitHubCLIAuthMode))
 	}
+	if block := d.confirmedAnswersBlock(ctx, task); block != "" {
+		promptOptions = append(promptOptions, WithConfirmedAnswers(block))
+	}
 	curContextSnap := buildSessionContextSnapshot(task, gitHubCLIAuthMode)
 	basePromptOptions := append([]PromptOption(nil), promptOptions...)
 	priorContextUsed := false
@@ -11210,6 +11282,13 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	if model == "" {
 		model = entry.Model
+	}
+	if provider == "codex" && env.CodexHome != "" {
+		var customEnv map[string]string
+		if task.Agent != nil {
+			customEnv = sanitizeAgentEnv(task.Agent.CustomEnv)
+		}
+		d.captureTurnProbe(task.RuntimeID, agent.Command{Path: entry.Path, Prefix: profileFixedArgs}, customEnv, model, env.CodexHome)
 	}
 
 	taskLog.Info("starting agent",
@@ -12681,6 +12760,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 
 		var sessionPinned atomic.Bool
+		var providerAnswered bool
 		for {
 			select {
 			case msg, ok := <-session.Messages:
@@ -12701,6 +12781,10 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 				}
 				if isTaskToolUse(msg) {
 					phaseRecorder.Mark(taskPhaseFirstToolUse)
+				}
+				if !providerAnswered && isProviderAnswer(msg) {
+					providerAnswered = true
+					d.observeProviderAnswer(taskID)
 				}
 				// Stamp activity as soon as a message lands. The idle
 				// watchdog reads this to decide whether the backend has
@@ -13108,8 +13192,11 @@ func advanceActivity(last *atomic.Int64, at time.Duration) {
 // empty — a buffered-but-undrained message means the drain loop is behind, not
 // the backend.
 //
-// Polling rate comes from idleWatchdogTickInterval, so a run is force-stopped
-// somewhere between its budget and budget + tick, never earlier.
+// Periodic polling uses idleWatchdogTickInterval so long windows stay bounded
+// and native tool activity is refreshed. Once the remaining silence is less
+// than one tick, the next wake is scheduled for that remainder, so a run is
+// force-stopped at the budget rather than waiting out another full tick
+// (GitHub #11613).
 //
 // Budgets are measured on awakeclock, so they count only time the host was
 // awake. lastActivityAt and every native tool timestamp are awakeclock
@@ -13139,13 +13226,22 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 	if toolWindow > 0 && toolWindow < tickWindow {
 		tickWindow = toolWindow
 	}
-	ticker := time.NewTicker(idleWatchdogTickInterval(tickWindow))
-	defer ticker.Stop()
+	interval := idleWatchdogTickInterval(tickWindow)
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	// reschedule arms the next wake. After receiving from timer.C the
+	// timer is already drained, so Reset is safe without Stop.
+	reschedule := func(delay time.Duration) {
+		if delay <= 0 {
+			delay = time.Nanosecond
+		}
+		timer.Reset(delay)
+	}
 	for {
 		select {
 		case <-agentCtx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			// Pick the silence budget. A tool in flight is expected to be
 			// silent (a long build/install/test emits nothing between
 			// tool_use and tool_result), so it gets the larger toolWindow;
@@ -13154,6 +13250,7 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			toolInFlight := inFlightTools() > 0
 			if toolInFlight {
 				if toolWindow <= 0 {
+					reschedule(interval)
 					continue
 				}
 				threshold = toolWindow
@@ -13162,12 +13259,14 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			last := effectiveLast(now)
 			idleFor := now - last
 			if idleFor < threshold {
+				reschedule(idleWatchdogRemainingDelay(threshold-idleFor, interval))
 				continue
 			}
 			// A buffered-but-undrained message means the drain loop is
 			// behind, not the backend. Wait one more tick rather than
 			// killing a backend that is still producing output.
 			if len(messages) > 0 {
+				reschedule(interval)
 				continue
 			}
 			// Cursor can stop its owned background tools without aborting the
@@ -13182,6 +13281,7 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			if toolInFlight && interruptBackground != nil && interruptBackground() {
 				lastActivityAt.Store(int64(awakeNow()))
 				taskLog.Info("tool watchdog stopped background tools; waiting for agent result")
+				reschedule(interval)
 				continue
 			}
 			// A natural tool completion may race the callback or the tick.
@@ -13194,6 +13294,7 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			currentActivity := effectiveLast(now)
 			if currentActivity != last ||
 				currentToolInFlight != toolInFlight || len(messages) > 0 {
+				reschedule(interval)
 				continue
 			}
 			if agentCtx.Err() != nil {
@@ -13217,6 +13318,20 @@ func (d *Daemon) runIdleWatchdogWithClock(agentCtx context.Context, window, tool
 			return
 		}
 	}
+}
+
+// idleWatchdogRemainingDelay is the wait until the next re-check when the
+// silence budget has not yet elapsed. Periodic ticks stay at interval so
+// native tool activity is still refreshed; the final wait shrinks to the
+// remainder so early activity cannot push the firing past a full extra tick.
+func idleWatchdogRemainingDelay(remaining, interval time.Duration) time.Duration {
+	if remaining <= 0 {
+		return time.Nanosecond
+	}
+	if remaining < interval {
+		return remaining
+	}
+	return interval
 }
 
 func mergeUsage(a, b map[string]agent.TokenUsage) map[string]agent.TokenUsage {

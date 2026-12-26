@@ -6,6 +6,7 @@ export * from "./manual-draft-store";
 export * from "./builder-protocol";
 export * from "./derive-presence";
 export * from "./failure-reason";
+export * from "./health";
 export * from "./effective-access";
 export * from "./queries";
 export * from "./use-agent-presence";

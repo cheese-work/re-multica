@@ -22,12 +22,18 @@ import (
 
 // HealthResponse is returned by the daemon's local health endpoint.
 type HealthResponse struct {
-	CommandFallbacks int    `json:"command_fallbacks,omitempty"`
-	Status           string `json:"status"`
-	PID              int    `json:"pid"`
+	// HeldProviders says which providers the daemon stopped claiming for, and why.
+	HeldProviders    []string `json:"held_providers,omitempty"`
+	CommandFallbacks int      `json:"command_fallbacks,omitempty"`
+	Status           string   `json:"status"`
+	PID              int      `json:"pid"`
 	// Draining marks a predecessor that stopped claiming and exits once its
 	// tasks finish; a successor may start beside it (RC-188).
 	Draining bool `json:"draining,omitempty"`
+	// UpdateAck answers the update helper while an attempt is open (RC-190).
+	UpdateAck *UpdateAck `json:"update_ack,omitempty"`
+	// UpdateReady tells the helper this daemon could acknowledge a release.
+	UpdateReady string `json:"update_ready,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -73,6 +79,7 @@ type HealthResponse struct {
 	// `multica daemon concurrency` can change without a restart.
 	MaxConcurrentTasks    int   `json:"max_concurrent_tasks"`
 	ActiveTaskCount       int64 `json:"active_task_count"`
+	ClaimsInFlight        int   `json:"claims_in_flight"` // decided to claim, not yet a task
 	RunningTaskCount      int64 `json:"running_task_count"`
 	ResourceWaitTaskCount int64 `json:"resource_wait_task_count"`
 	// Repo maintenance stays a liveness-safe background activity, so health
@@ -101,8 +108,12 @@ type HealthResponse struct {
 	// version change on disk but hasn't restarted into it yet — it was busy at
 	// the last barrier check and will retry when idle. Omitted when empty, so
 	// older consumers see no change. Diagnostic only: nothing keys off it.
-	ReloadPendingReason string            `json:"reload_pending_reason,omitempty"`
-	Workspaces          []healthWorkspace `json:"workspaces"`
+	ReloadPendingReason string `json:"reload_pending_reason,omitempty"`
+	// ClaimsPausedReason explains why the daemon is not claiming new tasks
+	// although it is running: the disk it works on is nearly full. Omitted
+	// when empty. Diagnostic only, and it names sizes, never a local path.
+	ClaimsPausedReason string            `json:"claims_paused_reason,omitempty"`
+	Workspaces         []healthWorkspace `json:"workspaces"`
 	// ActiveTasks lists sanitized metadata for in-flight tasks owned by this
 	// daemon so the Desktop menu bar can display live task details across all
 	// workspaces even when no Desktop window is open. Contains no prompts,
@@ -659,6 +670,11 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 
 		activeSummaries, recentSummaries := d.snapshotTaskSummaries()
 
+		// Read before the task count: a claim becomes a task before it ends.
+		d.claimMu.Lock()
+		claims := d.claimsInFlight
+		d.claimMu.Unlock()
+
 		resp := HealthResponse{
 			Status:                status,
 			PID:                   os.Getpid(),
@@ -675,14 +691,19 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			CodexHooksEnvOverride: d.cfg.CodexHooksEnvOverride,
 			Draining:              d.draining.Load(),
 			MaxConcurrentTasks:    d.slotLimiter().currentLimit(),
+			ClaimsInFlight:        claims,
 			ActiveTaskCount:       d.activeTasks.Load(),
 			RunningTaskCount:      d.runningTasks.Load(),
 			ResourceWaitTaskCount: d.resourceWaitTasks.Load(),
 			Agents:                agents,
 			SkippedAgents:         d.skippedAgentsSnapshot(),
 
+			HeldProviders:       d.breaker.held(),
 			CommandFallbacks:    d.fallbackCount(),
 			ReloadPendingReason: d.reloadPending(),
+			ClaimsPausedReason:  d.claimsPausedReason(),
+			UpdateAck:           d.updateGate.ack(d.allRuntimeIDs()),
+			UpdateReady:         d.updateGate.ready(d.allRuntimeIDs(), d.wsHeartbeatFreshness()),
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,

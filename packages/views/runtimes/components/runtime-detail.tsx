@@ -31,6 +31,7 @@ import {
   type AgentPresenceDetail,
   useWorkspacePresenceMap,
 } from "@multica/core/agents";
+import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -56,6 +57,7 @@ import { AppLink, useNavigation } from "../../navigation";
 import { availabilityConfig, workloadConfig } from "../../agents/presence";
 import { HealthBadge, HealthIcon, shortDaemonId, useHealthLabel } from "./shared";
 import { ProviderLogo } from "./provider-logo";
+import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { UsageSection } from "./usage-section";
 import { RateLimitSection } from "./rate-limit-section";
 import { DeleteRuntimeDialog } from "./delete-runtime-dialog";
@@ -126,7 +128,7 @@ export function RuntimeDetail({
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const { data: members = [] } = useQuery(memberListOptions(wsId));
-  const { data: agents = [] } = useQuery(agentListOptions(wsId));
+  const { data: agents = [], isLoading: agentsLoading } = useQuery(agentListOptions(wsId));
   const { data: profiles = [] } = useQuery(runtimeProfileListOptions(wsId));
   const { byAgent: presenceMap } = useWorkspacePresenceMap(wsId);
   const now = useNowTick();
@@ -148,6 +150,11 @@ export function RuntimeDetail({
   const isRuntimeOwner = user && runtime.owner_id === user.id;
   const canEditRuntime = isAdmin || isRuntimeOwner;
   const canReadRuntime = isRuntimeUsableForUser(runtime, user?.id ?? null);
+  const usage = canReadRuntime && (
+    <ObjectSection title={t(($) => $.detail.usage_title)}>
+      <UsageSection runtime={runtime} />
+    </ObjectSection>
+  );
   const runtimeProfile: RuntimeProfile | null = runtime.profile_id
     ? profiles.find((p) => p.id === runtime.profile_id) ?? null
     : null;
@@ -161,6 +168,8 @@ export function RuntimeDetail({
   const servingAgents = agents.filter(
     (a) => a.runtime_id === runtime.id && !a.archived_at,
   );
+
+  const backedUpAgents = agentsBackedUpBy(agents, runtime.id);
 
   const deleteDestination = afterDeleteHref ?? paths.runtimes();
 
@@ -284,28 +293,34 @@ export function RuntimeDetail({
             </div>
           )}
 
-          <ObjectSection
-            title={t(($) => $.page.columns.agents)}
-            count={servingAgents.length}
-          >
-            <ServingAgentList
-              agents={servingAgents}
-              presenceMap={presenceMap}
-              agentHref={(id) => paths.agentDetail(id)}
-            />
-          </ObjectSection>
-
-          {canReadRuntime && runtimeReportsRateLimits(runtime.provider) && (
-            <ObjectSection title={t(($) => $.rate_limits.title)}>
-              <RateLimitSection runtime={runtime} />
+          {agentsLoading ? (
+            <Skeleton className="h-24 w-full rounded-lg" />
+          ) : (<>
+            <ObjectSection
+              title={t(($) => $.page.columns.agents)}
+              count={servingAgents.length}
+            >
+              <ServingAgentList
+                agents={servingAgents}
+                presenceMap={presenceMap}
+                agentHref={(id) => paths.agentDetail(id)}
+              />
             </ObjectSection>
-          )}
 
-          {canReadRuntime && (
-            <ObjectSection title={t(($) => $.detail.usage_title)}>
-              <UsageSection runtime={runtime} />
-            </ObjectSection>
-          )}
+            {backedUpAgents.length > 0 && (
+              <ObjectSection title={t(($) => $.detail.backup_title)} count={backedUpAgents.length}>
+                <ServingAgentList
+                  agents={backedUpAgents}
+                  presenceMap={presenceMap}
+                  agentHref={(id) => paths.agentDetail(id)}
+                />
+              </ObjectSection>
+            )}
+
+            {canReadRuntime && runtimeReportsRateLimits(runtime.provider)
+              ? <RateLimitSection runtime={runtime}>{usage}</RateLimitSection>
+              : usage}
+          </>)}
         </div>
       </ObjectPage>
 

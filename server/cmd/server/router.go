@@ -1539,6 +1539,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						} else {
 							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
 						}
+						appsCfg.Connectors = connectedapps.ConnectorsFromEnv(os.Getenv)
 						appsSvc, aerr := connectedapps.New(appsCfg)
 						if aerr != nil {
 							slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
@@ -2091,6 +2092,15 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// account records follow the person who started a run of their own
 		// agent (RequireTrigger).
 		r.With(h.RequireSelf).Patch("/api/me", h.UpdateMe)
+		// Web Push devices belong to the person across workspaces, so only their
+		// own sign-in reaches them: no token, which may be bound to one workspace.
+		r.Route("/api/push", func(r chi.Router) {
+			r.Use(handler.RequireLoginSession)
+			r.Get("/config", h.GetPushConfig)
+			r.Get("/subscriptions", h.ListPushSubscriptions)
+			r.Post("/subscriptions", h.UpsertPushSubscription)
+			r.Delete("/subscriptions", h.DeletePushSubscription)
+		})
 		r.With(handler.RequireHumanActor).Get("/api/me/github/connect", h.MyGitHubConnect)
 		r.With(handler.RequireHumanActor).Delete("/api/me/github", h.DisconnectMyGitHub)
 		r.With(h.RequireTrigger).Patch("/api/me/onboarding", h.PatchOnboarding)
@@ -2228,6 +2238,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// steered by the content it works on.
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
+					// Drains merges stranded before or despite the delivery gate (RC-308).
+					r.With(handler.RequireHumanActor).Post("/delivery/reconcile", h.ReconcileDelivery)
 					// Who belongs to the workspace, and with what role, is decided by a
 					// human: an agent run would otherwise manage members with its
 					// runtime owner's authority.
@@ -2628,6 +2640,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Patch("/wakeups/{wakeupID}/instruction", h.EditIssueWakeupInstruction)
 					r.Delete("/wakeups/{wakeupID}", h.DeleteIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/trigger", h.TriggerIssueWakeup)
+					r.Post("/wakeups/checkin", h.CheckInIssueWakeup)
 					r.Post("/wakeups/{wakeupID}/checkin", h.CheckInIssueWakeup)
 					r.Get("/wakeups/{wakeupID}/runs", h.ListIssueWakeupRuns)
 					r.Get("/system-wakeups", h.ListIssueSystemWakeups)
@@ -2927,6 +2940,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				// ...or closes it without answering (MUL-11760).
 				r.With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
+				r.With(handler.RequireHumanActor).Delete("/confirmed-answer", h.RevokeConfirmedAnswer)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
@@ -2955,6 +2969,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Put("/apps", h.UpdateAgentApps)
 					r.With(handler.RequireHumanActor).Get("/runtime-order", h.GetAgentRuntimeOrder)
 					r.With(handler.RequireHumanActor).Put("/runtime-order", h.PutAgentRuntimeOrder)
+					r.With(handler.RequireHumanActor).Get("/tool-use", h.GetAgentToolUse)
 					r.Post("/archive", h.ArchiveAgent)
 					r.Post("/restore", h.RestoreAgent)
 					r.Post("/cancel-tasks", h.CancelAgentTasks)
@@ -3036,6 +3051,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/failures/daily", h.GetDashboardFailuresDaily)
 				r.Get("/failures/by-agent", h.GetDashboardFailuresByAgent)
 				r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
+				r.Get("/metrics", h.GetDashboardMetrics)
 			})
 
 			// Runtimes
@@ -3052,6 +3068,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/rate-limits", h.GetRuntimeRateLimits)
 					r.Get("/activity", h.GetRuntimeTaskActivity)
 					r.Get("/shutdown-state", h.GetMachineShutdownState)
+					r.Get("/machine-runs", h.GetMachineRuns)
+					r.Post("/drain", h.DrainMachine)
 					r.Get("/restart", h.RuntimeRestart)
 					r.Post("/restart", h.RuntimeRestart)
 					r.Post("/restart/{restartId}/cancel", h.RuntimeRestart)
@@ -3114,6 +3132,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Workspace-wide 30-day run counts per agent for the Agents-list RUNS column.
 			r.Get("/api/agent-run-counts", h.GetWorkspaceAgentRunCounts)
 
+			r.Get("/api/chat/project-activity", h.ProjectChatActivity)
 			r.Route("/api/chat/sessions", func(r chi.Router) {
 				r.Post("/", h.CreateChatSession)
 				r.Get("/", h.ListChatSessions)

@@ -50,7 +50,7 @@ Uma execução normalmente passa pelos seguintes estados:
 | `failed` | A execução encontrou um erro ou foi interrompida |
 | `cancelled` | A execução foi interrompida manualmente |
 
-Quando o runtime está online, uma nova execução costuma começar rapidamente; se o runtime ficar offline depois que a execução entrar na fila, ela permanece enfileirada até o runtime se recuperar. Esperar muito tempo não faz uma execução na fila expirar: um runtime que continua enviando heartbeats está ocupado, não ausente, então sua fila pode drenar pelo tempo que for necessário. Uma execução na fila só falha quando **ambas** as condições ocorrem: o runtime ficou silencioso além do prazo de tolerância de reconexão **e** a própria execução ficou na fila por esse mesmo tempo. A segunda condição cobre trabalhos atribuídos a uma máquina que já estava suspensa: em vez de falhar imediatamente, a execução recebe um prazo completo de tolerância para você acordar a máquina.
+Quando o runtime está online, uma nova execução costuma começar rapidamente; se o runtime ficar offline depois que a execução entrar na fila, ela permanece enfileirada até o runtime se recuperar. Esperar muito tempo não faz uma execução na fila expirar: um runtime que continua enviando heartbeats está ocupado, não ausente, então sua fila pode drenar pelo tempo que for necessário. Uma execução na fila só falha quando **ambas** as condições ocorrem: o runtime ficou silencioso além do prazo de tolerância de reconexão **e** a própria execução ficou na fila por esse mesmo tempo. A segunda condição cobre trabalhos atribuídos a uma máquina que já estava suspensa: em vez de falhar imediatamente, a execução recebe um prazo completo de tolerância para você acordar a máquina. Enquanto um runtime está [pausado](/daemon-runtimes), sua fila espera pelo tempo que a máquina ficar desligada, e retomá-lo inicia um novo prazo de tolerância.
 
 <Callout type="info">
 Se o sistema já souber que o runtime de destino está offline antes do disparo, algumas ações imediatas avisam que a execução não pode iniciar agora, em vez de criar uma execução que nada conseguirá assumir.
@@ -72,6 +72,7 @@ No registro de execução você pode:
 - Interromper execuções que estejam na fila, iniciando, aguardando diretório local ou trabalhando.
 - Clicar em **Trocar agente** em uma execução de tarefa no estado `queued` (também disponível na linha de execução dentro do comentário e no indicador ao vivo do cabeçalho da tarefa) para transferi-la a outro agente elegível sem cancelar e publicar uma nova `@menção`. Os agentes são agrupados em **Disponível agora**, **Ocupado (continuará na fila)** e **Offline**. Em execuções disparadas por comentário, o comentário e o responsável pela tarefa permanecem inalterados; ao trocar uma execução de atribuição direta, o responsável pela tarefa também é atualizado. Se a execução já tiver começado, a troca é recusada sem interrompê-la.
 - Tentar novamente uma execução que falhou ou foi cancelada.
+- Marcar **Incluir subtarefas**, exibido quando a tarefa tem subtarefas, para somar as execuções de todas as subtarefas, em todos os níveis, à lista, ao número de execuções e ao custo. A escolha fica salva neste dispositivo para todas as tarefas; alterá-la no diálogo **Execuções** afeta apenas esse diálogo.
 
 O diagrama abaixo mapeia todas as transições de estado no ciclo de vida de uma execução, incluindo o caminho de nova tentativa após falha e o cancelamento enquanto está na fila ou em andamento. Selecione qualquer estado para inspecionar suas transições.
 
@@ -89,7 +90,7 @@ Quando um agente tem **Restringir detalhes de ferramentas** ativado (em **Config
 
 ## Falhas e novas tentativas automáticas [#failures-and-automatic-retries]
 
-Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas. Uma rejeição do provedor com HTTP 429, 503 ou 529 recebe até quatro tentativas.
+Falhas transitórias — um runtime que fica brevemente offline, uma reinicialização do daemon, um tempo limite de execução ou uma interrupção de rede na ferramenta de código com IA — podem acionar uma nova tentativa automática. Por padrão, uma execução comum roda no máximo duas vezes; interrupções de rede da ferramenta recebem até três tentativas. Uma rejeição do provedor com HTTP 429, 500, 502, 503, 504 ou 529 recebe até quatro tentativas.
 
 Erros retornados pelo próprio agente geralmente não são repetidos automaticamente. Credenciais expiradas, cota esgotada, erro de configuração ou um modelo incapaz de atender à solicitação exigem corrigir a causa primeiro e depois acionar uma nova tentativa manual.
 
@@ -107,7 +108,7 @@ Os motivos de falha exibidos no registro de execução e em [Análises](/analyti
 | Motivo | Significado | O que fazer |
 | --- | --- | --- |
 | `runtime_offline` | O runtime ficou offline durante a execução | Restaure o runtime e tente novamente; consulte [Daemon e runtimes](/daemon-runtimes) |
-| `queued_expired` | O runtime ficou sem enviar heartbeat além do prazo de tolerância de reconexão e a execução também ficou na fila por esse mesmo tempo | Confirme que o runtime está online e tente novamente |
+| `queued_expired` | O runtime ficou sem enviar heartbeat além do prazo de tolerância de reconexão e a execução também ficou na fila por esse mesmo tempo, sem que o runtime estivesse pausado | Confirme que o runtime está online e tente novamente |
 | `runtime_recovery` | O daemon recuperou uma execução interrompida após reiniciar | Tente novamente diretamente |
 | `environment_prepare_failed` | O daemon não conseguiu preparar o ambiente de execução para esta rodada — seu diretório de trabalho ou a configuração local do runtime gravada nele | Leia o erro bruto para identificar qual etapa falhou e verifique a máquina: espaço em disco, permissões, diretório ainda em uso ou configuração local da ferramenta de código com IA |
 | `local_directory_missing` | A pasta local vinculada ao projeto não existe mais no computador que executa o agente — foi excluída ou movida depois de vinculada | Restaure a pasta no mesmo caminho e tente novamente. Para usar um novo local, remova a pasta antiga em **Recursos** (menu **⋯** → **Remover**) e vincule a nova pelo Desktop naquele computador — navegadores não conseguem selecionar pastas; consulte [Recursos do projeto](/project-resources) |
@@ -213,7 +214,7 @@ A nova tentativa automática cobre apenas as falhas transitórias abaixo e se ap
 | Codex travado sem saída útil | 2 por padrão |
 | Falha ao baixar o pacote de skill | 2 por padrão (o processo do agente ainda não começou nesse ponto; pacotes já baixados vêm do cache local) |
 | Interrupção de rede da ferramenta | Até 3; a última tentativa começa após um intervalo de cerca de 5 segundos |
-| Rejeição do provedor com HTTP 429, 503 ou 529 | Até 4 (primeira execução + 3 novas tentativas), iniciadas 30 segundos, 2 minutos e 5 minutos após cada falha |
+| Rejeição do provedor com HTTP 429, 500, 502, 503, 504 ou 529 | Até 4 (primeira execução + 3 novas tentativas), iniciadas 30 segundos, 2 minutos e 5 minutos após cada falha |
 
 Todos os demais motivos de falha (autenticação, cota, configuração, modelo e assim por diante) nunca são repetidos automaticamente; corrija a causa primeiro e tente novamente manualmente.
 

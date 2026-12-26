@@ -145,7 +145,7 @@
     "archive_failed_toast": "Failed to archive agent",
     "agent_restored_toast": "Agent restored",
     "restore_failed_toast": "Failed to restore agent",
-    "dm": "DM",
+    "dm": "New chat with {{name}}",
     "dm_no_permission_toast": "You don't have access to chat with this agent.",
     "runtime_required_toast": "Bind a runtime before running this agent.",
     "assign_work": "Assign work",
@@ -192,6 +192,14 @@
     "add": "Add",
     "manage": "Manage",
     "instructions_empty": "No instructions yet."
+  },
+  "health": {
+    "model_unknown_provider": "The runtime's model list has no provider {{provider}}, so runs with {{model}} are likely to fail.",
+    "model_unlisted": "{{model}} is not in the runtime's model list. Runs may fail.",
+    "model_unverified": "Could not check {{model}} against the runtime's model list.",
+    "check_again": "Check again",
+    "runs_failing": "The last {{runs}} runs failed: {{reason}}. First failure {{time}}.",
+    "checked_on": "Checked on {{name}}."
   },
   "panel": {
     "status": "Status",
@@ -334,7 +342,7 @@
     },
     "live_draft": "Agent configuration",
     "live_draft_hint": "You can edit the draft directly.",
-    "duplicate_env_notice": "Instructions, skills and command arguments are copied. Environment variables, MCP servers and machine-local runtime config are not.",
+    "duplicate_env_notice": "Instructions, skills and command arguments are copied. Environment variables, MCP servers and machine-local runtime config are not. Backup runtimes are not copied either.",
     "duplicate_restricted_skills_notice_one": "{{count}} restricted skill isn't copied because you don't have access to it.",
     "duplicate_restricted_skills_notice_other": "{{count}} restricted skills aren't copied because you don't have access to them.",
     "duplicate_runtime_reset_notice": "The original runtime is unavailable, so this copy runs on another one. Model, thinking level and speed were cleared because they only apply to the runtime they were chosen on.",
@@ -1071,9 +1079,9 @@
   "toolbar": {
     "section_availability": "Availability",
     "section_access": "Access",
-    "section_runtime": "Runtime",
+    "section_runtime": "Running on",
     "section_owner": "Owner",
-    "section_model": "Model"
+    "section_model": "Current model"
   },
   "intro": {
     "title": "Hire your first AI teammate",
@@ -1176,7 +1184,36 @@
     "unconfirmed_toast": "Couldn't confirm the result. Check the agents' environment variables before retrying.",
     "apply_failed_toast": "Failed to update environment variables"
   },
+  "agent_map": {
+    "title": "What it uses",
+    "tools": "Tools and plugins",
+    "used": "{{runs}} of {{total}}",
+    "not_seen": "Not seen",
+    "paused": "Paused",
+    "caption": "Counts cover the last {{total}} finished runs.",
+    "no_runs": "Counts appear after the first finished run.",
+    "failed": "Could not load how often these are used.",
+    "add_skill": "Add skill",
+    "add_tool": "Add tool",
+    "no_tools": "No tools assigned"
+  },
   "runtime_order": {
+    "place": {
+      "moved": "Moved here from {{from}}.",
+      "next": "Next backup: {{name}}",
+      "settings": "These settings are for {{name}}. A move uses the ones saved for the other runtime.",
+      "settings_short": "For the current runtime",
+      "confirm_title": "Change the runtime by hand?",
+      "confirm_effect": "Automatic moves stop for this agent until its runtime order is saved again.",
+      "confirm": "Change runtime",
+      "list_moved": "Moved from {{name}}",
+      "list_none": "No backup",
+      "list_held": "Held",
+      "list_off": "Backup off",
+      "list_next": "Next: {{name}}",
+      "list_unready": "Backup not ready",
+      "list_backup": "Backup: {{name}}"
+    },
     "where": {
       "title": "Where it runs",
       "caption": "Uses the first machine that is ready",

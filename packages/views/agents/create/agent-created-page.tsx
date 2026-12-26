@@ -19,6 +19,8 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AppLink, useNavigation } from "../../navigation";
+import type { Agent } from "@multica/core/types";
+import { useListedRuntimeNote } from "../components/agent-runtime-place";
 import { useT } from "../../i18n";
 import { CreateFlowFooter } from "./create-agent-footer";
 import { AgentCreateShell } from "./create-shell";
@@ -35,8 +37,8 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
   const squadId = navigation.searchParams.get("squad");
 
   const { data: agent, isLoading } = useQuery(agentDetailOptions(wsId, agentId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
-  const { data: squads = [] } = useQuery(squadListOptions(wsId));
+  const { data: runtimes = [], isLoading: runtimesLoading } = useQuery(runtimeListOptions(wsId));
+  const { data: squads = [], isLoading: squadsLoading } = useQuery(squadListOptions(wsId));
   const runtime = runtimes.find((item) => item.id === agent?.runtime_id) ?? null;
   const squad = squadId ? squads.find((item) => item.id === squadId) ?? null : null;
   const name = agent?.name ?? "";
@@ -71,7 +73,7 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
             {isLoading || !agent ? (
               <Skeleton className="size-14 rounded-full" />
             ) : (
-              <span className="relative">
+              <span className="relative flex">
                 <ActorAvatar
                   actorType="agent"
                   actorId={agent.id}
@@ -90,14 +92,19 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
                 ? t(($) => $.creation_studio.done.loading)
                 : t(($) => $.creation_studio.done.title, { name })}
             </h2>
-            {runtime ? (
+            {isLoading || runtimesLoading ? (
+              <Skeleton className="mt-1.5 h-5 w-36" />
+            ) : runtime ? (
               <p className="mt-1.5 text-body text-muted-foreground">
                 {t(($) => $.creation_studio.done.runs_on, {
                   runtime: runtimeDisplayLabel(runtime),
                 })}
+                {agent && <PlaceNote agent={agent} />}
               </p>
             ) : null}
-            {squad ? (
+            {squadId && squadsLoading ? (
+              <Skeleton className="mt-3 h-6 w-28 rounded-full" />
+            ) : squad ? (
               <p className="mt-3 rounded-full bg-success/10 px-2.5 py-1 text-caption text-success">
                 {t(($) => $.creation_studio.done.joined_squad, { squad: squad.name })}
               </p>
@@ -204,4 +211,10 @@ function DoneAction({
       {body}
     </button>
   );
+}
+
+/** A new agent has no order yet; one added since shows here. */
+function PlaceNote({ agent }: { agent: Agent }) {
+  const note = useListedRuntimeNote(agent);
+  return note ? <span className="block">{note}</span> : null;
 }

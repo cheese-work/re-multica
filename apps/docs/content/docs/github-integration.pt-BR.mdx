@@ -51,7 +51,7 @@ A seção **Pull requests e tarefas** de **Configurações → Código** oferece
 | Opção | Efeito |
 |---|---|
 | Barra lateral de PRs | Exibe pull requests vinculados nos detalhes da tarefa. |
-| Identidade Git dos agentes | Escolha **Identidade Bot gerenciada (`multica[bot]`)** (padrão para novos workspaces: push e PR via GitHub App no ambiente local e na nuvem, agente como autor principal e solicitante em `Co-authored-by`) ou **Identidade Git da máquina local** (padrão de compatibilidade para workspaces existentes). |
+| Identidade Git dos agentes | Escolha **Identidade Bot gerenciada** (o bot do GitHub App do servidor, `multica[bot]` no Multica Cloud; padrão para novos workspaces: push e PR via GitHub App no ambiente local e na nuvem, agente como autor principal e solicitante em `Co-authored-by`) ou **Identidade Git da máquina local** (padrão de compatibilidade para workspaces existentes). |
 | Co-authored-by | Adiciona `Co-authored-by: multica-agent <github@multica.ai>` aos commits em repositórios não gerenciados (modo de compatibilidade, repositórios não conectados ou Git auto-hospedado). No modo Bot gerenciado, repositórios GitHub conectados atribuem independentemente a identidade Git do solicitante em **Configurações → Perfil** (omitido quando não há uma pessoa que iniciou a execução ou falta a identidade Git dela). |
 | Vincular PRs automaticamente | Vincula um PR à tarefa cujo identificador aparece no nome da branch ou no título, ou logo após uma palavra-chave de fechamento no corpo. |
 | Após mesclar PRs, mover a tarefa para | Define o que acontece quando todos os PRs vinculados a uma tarefa são mesclados: mover para um status (`Done` — Concluído por padrão) ou não alterar. Consulte [Quando PRs mesclados movem uma tarefa](#when-merged-prs-move-an-issue). |
@@ -139,6 +139,8 @@ pipeline = [".github/"]
 Um PR está implantado quando seu commit de mesclagem está na última implantação `live` bem-sucedida do repositório ([como o Multica fica sabendo das implantações](/issue-wakeups)); até lá a tarefa aguarda. Se alguém mudar o status ou desativar a automação durante a espera, essa escolha prevalece.
 
 Um padrão terminado em `/` cobre tudo abaixo desse diretório, um padrão sem `/` corresponde a nomes de arquivo em qualquer diretório, e `*` não atravessa `/`. O arquivo é lido do branch padrão pelo GitHub App, que precisa de acesso de leitura a **Contents**. Um arquivo não listado e qualquer mudança em `.multica/` contam como outros arquivos. Um arquivo ausente ou inválido mantém o comportamento normal: o status escolhido, sem espera.
+
+**Issues que ficaram para trás.** Um proprietário ou administrador do workspace pode chamar `POST /api/workspaces/{id}/delivery/reconcile` (como pessoa, não a partir de uma execução de agente) para issues que continuam no status escolhido com todos os PRs vinculados mesclados e nada em espera: merge anterior à ativação, movimentação recusada ou execução que falhou ou nunca começou. Por padrão, a chamada apenas informa. Com `?dry_run=false`, uma issue totalmente `none` vai para `Done`, e uma `pipeline` ou `live` volta a esperar o deploy, então nenhuma execução começa antes dele. Issues não classificadas e movimentações recusadas são informadas e mantidas como estão. Cada chamada cobre 50 issues; devolva `next_after` em `?after=`.
 
 ## Múltiplos espaços de trabalho
 

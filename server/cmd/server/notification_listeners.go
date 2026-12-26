@@ -1295,7 +1295,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		notice := commentNotice{
 			event:   e,
 			issueID: issueID, issueTitle: issueTitle, issueStatus: issueStatus,
-			commentID: commentID, content: commentContent, mentions: parseMentions(commentContent),
+			commentID: commentID, content: commentContent, mentions: commentMentions(ctx, queries, e.WorkspaceID, commentContent, authorType, isQuestion),
 			isQuestion: isQuestion,
 		}
 		if authorType == "agent" {

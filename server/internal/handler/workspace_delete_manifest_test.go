@@ -26,6 +26,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_invocation_target":            workspaceDelete,
 	"agent_config_proposal":              workspaceDelete,
 	"agent_review_pass":                  workspaceDelete,
+	"metric_point":                       workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
 	"agent_runtime_move":                 workspaceDelete,
 	"agent_runtime_pool_member":          workspaceDelete,
@@ -67,6 +68,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"cli_login_code":                     workspaceDeleteKeep, // Account-scoped one-time login codes; account deletion removes them.
 	"client_usage_daily":                 workspaceDeleteDetach,
 	"comment":                            workspaceDelete,
+	"confirmed_answer":                   workspaceDelete,
 	"comment_idempotency_receipt":        workspaceDelete,
 	"comment_delivery_obligation":        workspaceDelete,
 	"comment_reaction":                   workspaceDelete,
@@ -132,6 +134,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"maintenance_job":                    workspaceDeleteKeep, // Global maintenance audit history, not workspace-owned.
 	"member":                             workspaceDelete,
 	"member_search_access":               workspaceDelete,
+	"push_subscription":                  workspaceDeleteKeep, // A person's browser across all workspaces, not workspace-owned.
 	"member_delegation_day":              workspaceDeleteKeep, // user-scoped telemetry ledger, no workspace_id
 	"agent_mcp_server":                   workspaceDelete,
 	"mcp_oauth_auth_code":                workspaceDelete,
@@ -159,6 +162,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"project_channel_reader":             workspaceDelete,
 	"project_folder":                     workspaceDelete,
 	"project_member":                     workspaceDelete,
+	"project_member_chat":                workspaceDelete,
 	"project_subscriber":                 workspaceDelete,
 	"project_resource":                   workspaceDelete,
 	"qoder_session_cleanup":              workspaceDelete,

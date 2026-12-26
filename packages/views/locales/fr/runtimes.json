@@ -156,6 +156,34 @@
       "help_when": "Utilisez-la avant une mise à jour ou un redémarrage, ou quand vous avez besoin de la machine.",
       "help_running": "Les exécutions en cours se terminent normalement. Celles en attente restent dans la file et démarrent après la reprise."
     },
+    "drain": {
+      "drain": "Vider",
+      "help": "Vider met aussi la machine en pause, mais déplace ses exécutions vers des machines de secours au lieu d'attendre leur fin.",
+      "effect": "Vider met la machine en pause et déplace ses exécutions vers des machines de secours. Rien n'est annulé.",
+      "failed": "Impossible de vider la machine. Réessayez.",
+      "runs_label": "Exécutions sur cette machine",
+      "runs_failed": "Impossible de lister les exécutions de cette machine.",
+      "progress": "Exécutions déplacées : {{moved}} sur {{total}}.",
+      "running": "En cours ici",
+      "finishing": "Se termine ici",
+      "backup": "Secours : {{name}}",
+      "moving": "Déplacement vers {{name}}",
+      "moving_detail": "Enregistre son travail avant de se terminer ici.",
+      "moved": "Déplacée vers {{name}}",
+      "finished": "Terminée ici",
+      "other_machine": "une autre machine",
+      "agent": "Agent",
+      "no_issue": "Exécution sans tâche",
+      "stays_not_an_issue": "Elle n'est liée à aucune tâche et ne peut pas être déplacée.",
+      "stays_no_backup": "Aucune machine de secours n'est prête. Définissez-en une sur la page de l'agent.",
+      "stays_cannot_steer": "Impossible de lui demander de s'arrêter plus tôt.",
+      "stays_follow_up": "Sa prochaine exécution sur cette tâche est déjà en attente.",
+      "stays_no_access": "Vous ne pouvez pas lancer d'exécutions pour cet agent.",
+      "stays_project_folder": "Elle travaille dans un dossier du projet sur cette machine.",
+      "move": "Déplacer vers {{name}}",
+      "move_effect": "Aucune machine de secours n'est prête. {{name}} devient une machine de secours de l'agent et l'exécution continue là-bas.",
+      "move_failed": "Impossible de déplacer l'exécution. Réessayez."
+    },
     "shutdown": {
       "running_one": "{{count}} exécution est en cours sur cette machine.",
       "running_other": "{{count}} exécutions sont en cours sur cette machine.",
@@ -301,7 +329,9 @@
           "visibility_workspace": "Espace de travail",
           "visibility_private": "Privé"
         }
-      }
+      },
+      "backup_loss": "{{names}} perdront cette machine comme secours.",
+      "backup_loss_unseen": "Des agents que vous ne pouvez pas gérer peuvent aussi perdre un secours."
     },
     "toast_deleted": "Runtime supprimé",
     "toast_delete_failed": "Échec de la suppression du runtime",
@@ -310,7 +340,8 @@
     "queued_chip_one": "· {{count}} en attente",
     "queued_chip_other": "· {{count}} en attente",
     "registration_error_title": "Échec de l'enregistrement du runtime personnalisé",
-    "registration_error_hint": "Vérifiez que la commande est installée et présente dans le PATH utilisé par le daemon de cette machine, puis redémarrez le daemon. Si la commande est incorrecte, un administrateur de l'espace de travail peut la corriger dans le runtime personnalisé."
+    "registration_error_hint": "Vérifiez que la commande est installée et présente dans le PATH utilisé par le daemon de cette machine, puis redémarrez le daemon. Si la commande est incorrecte, un administrateur de l'espace de travail peut la corriger dans le runtime personnalisé.",
+    "backup_title": "Secours pour"
   },
   "detail_page": {
     "not_found_title": "Runtime introuvable",
@@ -412,7 +443,8 @@
     "pending_health_error": "Erreur d'enregistrement",
     "pending_health_disabled": "Désactivé",
     "pending_cli_unknown": "en attente",
-    "col_rate_limits": "Limites"
+    "col_rate_limits": "Limites",
+    "backup_count": "+{{count}} en secours"
   },
   "profiles": {
     "cta": "Ajouter un runtime",
