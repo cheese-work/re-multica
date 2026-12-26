@@ -100,6 +100,9 @@ const (
 	ScopeMembersRead      = "members:read"
 	ScopeStorageUser      = "storage:user"
 	ScopeStorageWorkspace = "storage:workspace"
+	// ScopeRepositoriesRead lets a plugin's server obtain a short-lived,
+	// read-only GitHub token for repositories linked to its workspace.
+	ScopeRepositoriesRead = "repositories:read"
 
 	// ScopeNetPrefix guards outbound network access: both the iframe CSP
 	// connect-src allowlist and the hook transport host check derive from it.
@@ -128,6 +131,7 @@ var fixedScopes = map[string]bool{
 	ScopeMembersRead:      true,
 	ScopeStorageUser:      true,
 	ScopeStorageWorkspace: true,
+	ScopeRepositoriesRead: true,
 }
 
 func hasScope(scopes []string, want string) bool {

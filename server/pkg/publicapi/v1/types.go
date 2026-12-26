@@ -87,6 +87,17 @@ type CreateCommentRequest struct {
 	ParentID *string `json:"parent_id,omitempty"`
 }
 
+// RepositoryTokenRequest names the repositories one GitHub token must read.
+type RepositoryTokenRequest struct {
+	Owner        string   `json:"owner"`
+	Repositories []string `json:"repositories"`
+}
+
+type RepositoryTokenResponse struct {
+	Token     string `json:"token"`
+	ExpiresAt string `json:"expires_at"`
+}
+
 type StorageKey struct {
 	Key       string `json:"key"`
 	SizeBytes int64  `json:"size_bytes"`

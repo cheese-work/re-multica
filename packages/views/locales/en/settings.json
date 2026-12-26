@@ -825,6 +825,7 @@
       "members_read": "Read the member list",
       "storage_user": "Store data for each member individually",
       "storage_workspace": "Store data shared by the workspace",
+      "repositories_read": "Read code and pull requests from the GitHub repositories linked to this workspace",
       "net": "Send data to {{domain}}",
       "unknown": "Unrecognized access — do not install"
     },
