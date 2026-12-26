@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -41,8 +43,7 @@ type setupPlanReference struct {
 // grant. Replanning always creates a fresh revision and fresh proposed IDs.
 // No server-side ledger or reservation exists until the later apply slice.
 func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
-	manifest := h.workspaceSetupManifest(w, r)
-	if manifest == nil {
+	if h.workspaceSetupManifest(w, r) == nil {
 		return
 	}
 	var choice setupChoice
@@ -56,9 +57,20 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "expected one setup choice")
 		return
 	}
+	plan := h.buildWorkspaceSetupPlan(w, r, choice, time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond), 400)
+	if plan != nil {
+		writeJSON(w, 200, plan)
+	}
+}
+
+func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request, choice setupChoice, expires time.Time, invalidCode int) *workspaceSetupPlan {
+	manifest := h.workspaceSetupManifest(w, r)
+	if manifest == nil {
+		return nil
+	}
 	if strings.TrimSpace(choice.Target.Name) == "" || len(choice.Target.Name) > 200 || !workspaceSlugPattern.MatchString(choice.Target.Slug) || len(choice.Target.Slug) > 100 || isReservedSlug(choice.Target.Slug) || !issuePrefixPattern.MatchString(choice.Target.IssuePrefix) {
-		writeError(w, 400, "invalid target name, slug or issue prefix")
-		return
+		writeError(w, invalidCode, "invalid target name, slug or issue prefix")
+		return nil
 	}
 	items := map[string]setupManifestItem{}
 	for _, item := range manifest.Items {
@@ -71,15 +83,15 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	for _, id := range choice.Selections {
 		item, ok := items[id]
 		if !ok || item.Kind == "mcp_server" {
-			writeError(w, 400, "selection is unavailable for metadata planning")
-			return
+			writeError(w, invalidCode, "stale or unavailable selection")
+			return nil
 		}
 		selected[id] = true
 	}
 	for id, override := range choice.Overrides {
 		if !selected[id] || id == manifest.Source || strings.TrimSpace(override.Name) == "" || len(override.Name) > 200 {
-			writeError(w, 400, "invalid name override")
-			return
+			writeError(w, invalidCode, "invalid name override")
+			return nil
 		}
 	}
 	blockers := []string{}
@@ -87,7 +99,7 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspace w JOIN member m ON m.workspace_id=w.id WHERE m.user_id=$3 AND lower(trim(w.name))=lower(trim($1))), EXISTS(SELECT 1 FROM workspace WHERE slug=$2)`, choice.Target.Name, choice.Target.Slug, parseUUID(requestUserID(r))).Scan(&nameTaken, &slugTaken)
 	if err != nil {
 		writeError(w, 500, "failed to check target availability")
-		return
+		return nil
 	}
 	if nameTaken {
 		blockers = append(blockers, "target_name_taken")
@@ -115,7 +127,7 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 				name = override.Name
 			}
 			// These inventory kinds require unique names within their namespace.
-			if item.Kind == "agent" || item.Kind == "squad" || item.Kind == "skill" || item.Kind == "workflow" {
+			if item.Kind == "agent" || item.Kind == "skill" || item.Kind == "workflow" {
 				key := item.Kind + ":" + name
 				if names[key] {
 					duplicateName = true
@@ -138,7 +150,7 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(r.Context(), setupPlanReferencesSQL, parseUUID(manifest.Source))
 	if err != nil {
 		writeError(w, 500, "failed to inspect dependencies")
-		return
+		return nil
 	}
 	defer rows.Close()
 	dependencies, unresolved := []setupPlanReference{}, []setupPlanReference{}
@@ -146,7 +158,7 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 		var ref setupPlanReference
 		if err := rows.Scan(&ref.SourceID, &ref.ReferenceID); err != nil {
 			writeError(w, 500, "failed to inspect dependencies")
-			return
+			return nil
 		}
 		if !selected[ref.SourceID] {
 			continue
@@ -165,23 +177,37 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows.Err() != nil {
 		writeError(w, 500, "failed to inspect dependencies")
-		return
+		return nil
 	}
 	if len(unresolved) > 0 {
 		blockers = append(blockers, "unresolved_references")
 	}
-	writeJSON(w, 200, struct {
-		Schema       string               `json:"schema"`
-		Revision     string               `json:"revision"`
-		ExpiresAt    time.Time            `json:"expires_at"`
-		Source       *setupManifest       `json:"source"`
-		Choice       setupChoice          `json:"choice"`
-		Mapping      map[string]string    `json:"mapping"`
-		Diff         []setupPlanChange    `json:"diff"`
-		Dependencies []setupPlanReference `json:"dependencies"`
-		Unresolved   []setupPlanReference `json:"unresolved"`
-		Blockers     []string             `json:"blockers"`
-	}{"workspace-setup-plan/v1", uuid.NewString(), time.Now().UTC().Add(time.Hour), manifest, choice, mapping, diff, dependencies, unresolved, blockers})
+	// Proposed target IDs are random display data, not snapshot inputs.
+	refs := append(append([]setupPlanReference{}, dependencies...), unresolved...)
+	for i := range refs {
+		refs[i].TargetID = ""
+	}
+	revision := setupFingerprint([]any{manifest, choice, expires, refs, blockers})
+	return &workspaceSetupPlan{"workspace-setup-plan/v1", revision, expires, manifest, choice, mapping, diff, dependencies, unresolved, blockers}
+
+}
+
+type workspaceSetupPlan struct {
+	Schema       string               `json:"schema"`
+	Revision     string               `json:"revision"`
+	ExpiresAt    time.Time            `json:"expires_at"`
+	Source       *setupManifest       `json:"source"`
+	Choice       setupChoice          `json:"choice"`
+	Mapping      map[string]string    `json:"mapping"`
+	Diff         []setupPlanChange    `json:"diff"`
+	Dependencies []setupPlanReference `json:"dependencies"`
+	Unresolved   []setupPlanReference `json:"unresolved"`
+	Blockers     []string             `json:"blockers"`
+}
+
+func setupFingerprint(v any) string {
+	b, _ := json.Marshal(v)
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 const setupPlanReferencesSQL = `
