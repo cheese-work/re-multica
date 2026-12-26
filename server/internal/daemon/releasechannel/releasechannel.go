@@ -320,8 +320,10 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 	u, err := url.Parse(p.ArtifactURL)
 	urlOK := err == nil && isHTTPS(p.ArtifactURL) && "https://"+u.Host == cfg.ArtifactOrigin && u.RawQuery == "" && u.Fragment == "" &&
 		u.RawPath == "" && filepath.Clean(u.Path) == u.Path && !strings.Contains(u.Path, "..")
-	serverOK := cli.IsReleaseVersion(cfg.ServerVersion) && cli.IsReleaseVersion(p.ServerMin) && cli.IsReleaseVersion(p.ServerMax) &&
-		!cli.IsNewerVersion(p.ServerMin, cfg.ServerVersion) && !cli.IsNewerVersion(cfg.ServerVersion, p.ServerMax)
+	// The range names plain base releases, so a stamped server counts as its base.
+	server := baseVersion(cfg.ServerVersion)
+	serverOK := cli.IsReleaseVersion(server) && cli.IsReleaseVersion(p.ServerMin) && cli.IsReleaseVersion(p.ServerMax) &&
+		!cli.IsNewerVersion(p.ServerMin, server) && !cli.IsNewerVersion(server, p.ServerMax)
 	isDigest := func(s string) bool { return len(s) == 2*sha256.Size && strings.Trim(s, "0123456789abcdef") == "" }
 	err = errors.Join(
 		failIf(p.Schema != SchemaVersion, "unknown schema %d", p.Schema),
@@ -329,7 +331,7 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 		failIf(!time.Now().Before(p.ExpiresAt), "policy expired at %s", p.ExpiresAt.Format(time.RFC3339)),
 		failIf(p.OS != runtime.GOOS || p.Arch != runtime.GOARCH, "policy is for %s/%s", p.OS, p.Arch),
 		failIf(p.HelperProtocol != HelperProtocol, "unsupported helper protocol %d", p.HelperProtocol),
-		failIf(!cli.IsReleaseVersion(p.Version) || !cli.IsReleaseVersion(cfg.CurrentVersion), "version %q and installed %q must be releases", p.Version, cfg.CurrentVersion),
+		failIf(!cli.IsReleaseVersion(baseVersion(p.Version)) || !cli.IsReleaseVersion(baseVersion(cfg.CurrentVersion)), "version %q and installed %q must be releases", p.Version, cfg.CurrentVersion),
 		failIf(!serverOK, "server %q is outside %q..%q", cfg.ServerVersion, p.ServerMin, p.ServerMax),
 		failIf(!isDigest(p.ArchiveSHA256) || !isDigest(p.BinarySHA256), "policy digests must be lowercase SHA-256 hex"),
 		failIf(!urlOK, "artifact URL %q is outside the allowed origin", p.ArtifactURL),
@@ -339,13 +341,30 @@ func verifyPolicy(cfg Config, st *State, raw []byte) (*Policy, error) {
 	)
 	// A sound policy this installation has no use for is not a fault.
 	pinned := cfg.VersionPin != "" && strings.TrimPrefix(p.Version, "v") != strings.TrimPrefix(cfg.VersionPin, "v")
-	if err == nil && (pinned || !cli.IsNewerVersion(p.Version, cfg.CurrentVersion)) {
+	if err == nil && (pinned || !isNewer(p.Version, cfg.CurrentVersion)) {
 		err = fmt.Errorf("%w: %w: version %s, installed %s, pin %q", ErrRejected, ErrNoUpdate, p.Version, cfg.CurrentVersion, cfg.VersionPin)
 	}
 	if p.Channel == cfg.Channel && p.Generation > st.Generation {
 		st.Generation, st.PayloadSHA256 = p.Generation, digest
 	}
 	return &p, err
+}
+
+// baseVersion drops a valid fork build stamp (x.y.z-YYYYMMDD-HHMM). Anything
+// else comes back unchanged, for cli.IsReleaseVersion to judge.
+func baseVersion(v string) string {
+	if cli.IsMirrorVersion(v) {
+		v, _, _ = strings.Cut(v, "-")
+	}
+	return v
+}
+
+// isNewer ranks a stamp above the plain release and earlier stamps of its base.
+func isNewer(target, installed string) bool {
+	if cli.IsMirrorVersion(target) {
+		return cli.IsNewerMirrorVersion(target, installed)
+	}
+	return cli.IsNewerVersion(target, baseVersion(installed))
 }
 
 func fetch(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
