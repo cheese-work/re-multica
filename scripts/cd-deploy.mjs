@@ -133,7 +133,7 @@ const seconds = (v, d) => (/^\d+$/.test(v ?? "") ? Number(v) : d);
 // a later job checks that E5 still serves that baseline and recreates dead containers at most once.
 // `plan` (with dryRun) says before any build whether the candidate is worth one.
 export async function cutover(o, deps = {}) {
-  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log } = deps;
+  const { run = spawnSync, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, served = () => {} } = deps;
   const cfg = Object.fromEntries(readFileSync(o.config, "utf8").split("\n").map((l) => l.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map((m) => [m[1], m[2]]));
   fail(HOST_KEYS.filter((k) => !cfg[k]).map((k) => `host config lacks ${k}`));
   const podman = cfg.PODMAN || "podman";
@@ -225,6 +225,9 @@ export async function cutover(o, deps = {}) {
       const image = running(name);
       if (image && image !== m[kind]) errors.push(`${kind} ${image} is not the pinned ${m[kind]}`);
     }
+    // `served` goes to the record job: this candidate after a passed check, or the commit its
+    // rollback restored. That second case still fails, because deployments are suspended.
+    if (same(s, m) && (!errors.length || m.rolledBackFrom === o.sha)) served(m.sha);
     if (same(s, m)) return (fail(errors), "verified");
     const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s)}`;
     if (errors.length) fail([dead, ...errors, "not recreated: only a finished deployment of this candidate is"]);
@@ -301,7 +304,7 @@ export async function cutover(o, deps = {}) {
   }
   const back = await apply(previous);
   const reason = back ? `${error}; rollback to ${m.sha} failed: ${back}` : `${error}; rolled back to ${m.sha}`;
-  save({ state: "suspended", ...(back ? target : previous), reason, job, previous });
+  save({ state: "suspended", ...(back ? target : previous), reason, job, previous, ...(back ? {} : { rolledBackFrom: o.sha }) });
   fail([reason]);
 }
 
@@ -329,7 +332,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     },
     admit: async () => output(admit(JSON.parse(readFileSync(arg, "utf8")), await buildRun(env, env.QUALIFY_RUN, fetch), { sha: env.CANDIDATE_SHA, repository: env.GITHUB_REPOSITORY })),
     cutover: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, backend: env.BACKEND_REF, web: env.WEB_REF, adopt: env.ADOPT === "true", dryRun: env.DRY_RUN === "true", run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME }),
-    verify: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true }),
+    verify: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true }, { served: (sha) => output({ served: sha }) }),
   };
   try {
     if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs authorize|plan|find|admit <record>|cutover|verify");
