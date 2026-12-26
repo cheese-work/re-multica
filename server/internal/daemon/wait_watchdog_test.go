@@ -127,6 +127,57 @@ func TestWaitWatchdogStopsAPollStillRunningAfterGrace(t *testing.T) {
 	}
 }
 
+// A runtime announces a call when the model writes it, which can be before an
+// earlier call ends. A queued call has not started: no hook has seen it yet.
+func TestWaitWatchdogTimesAPollOnlyOnceEarlierCommandsEnd(t *testing.T) {
+	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
+	start := time.Hour
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "fetch", Input: map[string]any{"command": "git fetch upstream"}}, start)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "for q in a b; do gh search prs $q; sleep 0; done"}}, start+2*time.Second)
+
+	if f.w.tick(start+5*time.Minute) || len(f.stopped) != 0 {
+		t.Fatalf("stopped for a call still queued behind another: %v", f.stopped)
+	}
+	ended := start + 5*time.Minute
+	f.pollings.observe(agent.Message{Type: agent.MessageToolResult, CallID: "fetch"}, ended)
+	if f.w.tick(ended+pollingGrace-time.Second) || len(f.stopped) != 0 {
+		t.Fatalf("the grace did not restart when the poll reached the front: %v", f.stopped)
+	}
+	if !f.w.tick(ended+pollingGrace) || len(f.stopped) != 1 {
+		t.Fatalf("a poll running alone for %s was not stopped: %v", pollingGrace, f.stopped)
+	}
+}
+
+// Some runtimes report no end for a command they moved to the background, so
+// an open command must not hide the polls after it.
+func TestWaitWatchdogStopsAPollBehindACommandThatNeverReturns(t *testing.T) {
+	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
+	start := time.Hour
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "server", Input: map[string]any{"command": "pnpm dev"}}, start)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "while true; do gh pr checks 1; sleep 5; done"}}, start+time.Minute)
+	announced := start + time.Minute
+
+	if f.w.tick(announced+queuedPollingGrace-time.Second) || len(f.stopped) != 0 {
+		t.Fatalf("stopped before the queued grace ended: %v", f.stopped)
+	}
+	if !f.w.tick(announced+queuedPollingGrace) || len(f.stopped) != 1 {
+		t.Fatalf("a poll behind an open command was not stopped after %s: %v", queuedPollingGrace, f.stopped)
+	}
+}
+
+func TestWaitWatchdogKeepsOneEntryForACallAnnouncedTwice(t *testing.T) {
+	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
+	start := time.Hour
+	poll := agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "sleep 30"}}
+	f.pollings.observe(poll, start)
+	f.pollings.observe(poll, start+time.Second)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolResult, CallID: "poll"}, start+2*time.Second)
+
+	if f.w.tick(start+time.Hour) || len(f.stopped) != 0 {
+		t.Fatalf("a finished call announced twice was stopped: %v", f.stopped)
+	}
+}
+
 func TestWaitWatchdogWarnsOncePerSilenceBeforeTheStop(t *testing.T) {
 	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
 	f.last, f.tools = time.Hour, 1

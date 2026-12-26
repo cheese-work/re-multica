@@ -22,6 +22,11 @@ import (
 // stops the run. A shim or hook refusal returns well within it.
 const pollingGrace = time.Minute
 
+// queuedPollingGrace is how long a polling call may stay open behind an earlier
+// one, counted from its announcement. Some runtimes never report the end of a
+// command they moved to the background, so the earlier call may stay open.
+const queuedPollingGrace = 10 * time.Minute
+
 var (
 	// A sleep counts only where a command starts, not as another's argument.
 	psSleep  = regexp.MustCompile(`(?i)(?:^|[\n;{(|&]|\$[\w:]+[ \t]*=|\bthen\b|\belse\b)[ \t\r]*(?:start-sleep|sleep)\b([^;|}\n)]*)`)
@@ -190,15 +195,21 @@ func psSleepSeconds(args string) (seconds float64, ok bool) {
 	return n * unit, err == nil && n >= 0
 }
 
-type pollingCall struct {
-	since  time.Duration
-	reason string
+type commandCall struct {
+	id        string
+	announced time.Duration
+	oldest    time.Duration // when it became the oldest open call
+	reason    string        // why the command polls, or ""
 }
 
-// pollingCalls tracks the tool calls whose command polls until they return.
+// pollingCalls tracks the open command calls in the order they were announced.
+// A runtime announces a call when the model writes it, so a later one can still
+// be queued, unseen by the hook or shim that would refuse it. So pollingGrace
+// runs only for the oldest open call, from when it became the oldest; a call
+// behind it gets queuedPollingGrace.
 type pollingCalls struct {
 	mu   sync.Mutex
-	open map[string]pollingCall
+	open []commandCall
 }
 
 func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
@@ -206,23 +217,39 @@ func (p *pollingCalls) observe(msg agent.Message, now time.Duration) {
 	defer p.mu.Unlock()
 	switch msg.Type {
 	case agent.MessageToolUse:
-		command, _ := msg.Input["command"].(string)
-		if reason := PollingCommand(command); reason != "" && msg.CallID != "" {
-			if p.open == nil {
-				p.open = map[string]pollingCall{}
+		if command, _ := msg.Input["command"].(string); command != "" && msg.CallID != "" {
+			call := commandCall{id: msg.CallID, announced: now, oldest: now, reason: PollingCommand(command)}
+			if i := p.index(msg.CallID); i >= 0 {
+				p.open[i].reason = call.reason // announced twice
+			} else {
+				p.open = append(p.open, call)
 			}
-			p.open[msg.CallID] = pollingCall{since: now, reason: reason}
 		}
 	case agent.MessageToolResult:
-		delete(p.open, msg.CallID)
+		i := p.index(msg.CallID)
+		if i < 0 {
+			return
+		}
+		p.open = slices.Delete(p.open, i, i+1)
+		if i == 0 && len(p.open) > 0 {
+			p.open[0].oldest = now
+		}
 	}
+}
+
+func (p *pollingCalls) index(id string) int {
+	return slices.IndexFunc(p.open, func(c commandCall) bool { return c.id == id })
 }
 
 func (p *pollingCalls) overdue(now time.Duration) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, call := range p.open {
-		if now-call.since >= pollingGrace {
+	for i, call := range p.open {
+		since, grace := call.announced, queuedPollingGrace
+		if i == 0 {
+			since, grace = call.oldest, pollingGrace
+		}
+		if call.reason != "" && now-since >= grace {
 			return call.reason, true
 		}
 	}
