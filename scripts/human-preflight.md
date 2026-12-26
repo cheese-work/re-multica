@@ -40,7 +40,7 @@ Remove these standalone files to revert; there are no persistent effects.
 ## Seven-day silent trial
 
 The daemon can call an operator-installed copy of both Python scripts before
-launching a provider, using the task's credentials. Nothing is sent to the model,
+starting a provider turn, using the task's credentials. Nothing is sent to the model,
 posted as a comment or card, or used to refuse work. Enable only after review and
 the normal runtime rollout approval; merging this code does not start a trial.
 
@@ -55,7 +55,7 @@ Python 3 must be installed on that runtime. The call is bounded to 20 seconds an
 failure only logs a generic warning. Trial scope is one issue, not its family:
 only issues created during the window qualify, and only their earliest started
 task may record. The caller runs after the server marks the task started but
-before the provider process launches; it does not claim a pre-dispatch observation.
+before the provider receives the task turn; it does not claim a pre-dispatch observation.
 A previous started task, including a failed one, excludes retrospective capture.
 Retries preserve preflight_trial_v1. Reports include the task ID, observation and
 completion times and exact window; unknowns remain unknown. Metadata is written

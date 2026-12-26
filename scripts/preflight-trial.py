@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Silent first-provider-launch experiment. CLI-only metadata writes, no model."""
+"""Silent first-provider-turn experiment. CLI-only metadata writes, no model."""
 import datetime
 import importlib.util
 import json
@@ -47,7 +47,7 @@ def record(issue_id, task, start, end):
     result = preflight.report(issue_id, single=True)
     value = dict(version=1, issue=issue_id, task=task, observed_at=now,
                  completed_at=time.time(), start=start, end=end,
-                 phase="before_provider_launch", report=result)
+                 phase="before_provider_turn", report=result)
     # One write after the complete report; the daemon never sends output to a model.
     cli("issue", "metadata", "set", issue_id, "--key", KEY,
         "--type", "string", "--value", json.dumps(value))
