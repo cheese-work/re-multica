@@ -71,6 +71,19 @@ type mikaAgentResponse struct {
 	OnboardingSession *ChatSessionResponse `json:"onboarding_session,omitempty"`
 }
 
+// MarshalJSON retains the onboarding envelope instead of promoting the
+// embedded agent's identity/setup projection to the whole response.
+func (a mikaAgentResponse) MarshalJSON() ([]byte, error) {
+	if a.SetupRedacted {
+		return a.AgentResponse.MarshalJSON()
+	}
+	type response AgentResponse
+	return json.Marshal(struct {
+		response
+		OnboardingSession *ChatSessionResponse `json:"onboarding_session,omitempty"`
+	}{response: response(a.AgentResponse), OnboardingSession: a.OnboardingSession})
+}
+
 // CreateMikaAgent provisions the workspace's built-in Chief of Staff on the
 // given runtime, or returns the existing one.
 //
