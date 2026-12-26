@@ -89,6 +89,8 @@ type Payload struct {
 
 	// Gate names the decision this card asks for that only a person can make.
 	Gate string `json:"gate,omitempty"`
+	// Scope, when set, keeps the member's answer for one repository file.
+	Scope *Scope `json:"scope,omitempty"`
 }
 
 // Answer is a member's answer to one question.
@@ -133,6 +135,11 @@ func Normalize(p Payload) (Payload, error) {
 	if err := out.setGate(p.Gate); err != nil {
 		return Payload{}, err
 	}
+	scope, err := normalizeScope(p.Scope)
+	if err != nil {
+		return Payload{}, err
+	}
+	out.Scope = scope
 	if !utf8.ValidString(out.Text) {
 		return Payload{}, errors.New("text is not valid UTF-8")
 	}

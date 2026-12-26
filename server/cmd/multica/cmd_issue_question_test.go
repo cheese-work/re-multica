@@ -5,10 +5,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 )
 
 const questionFileJSON = `{
@@ -297,5 +301,36 @@ func TestRunIssueQuestionAskDetectsServerWithoutQuestions(t *testing.T) {
 	defer stderr.restore()
 	if err := runIssueQuestionAsk(cmd, []string{issueID}); err == nil || !strings.Contains(err.Error(), "does not support questions") {
 		t.Fatalf("expected an unsupported-server error, got %v", err)
+	}
+}
+
+func TestScopeFromCheckoutRecordsRepoPathAndBlob(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init")
+	git("remote", "add", "origin", "https://token@example.com/acme/app.git")
+	file := filepath.Join(dir, "sub", "a.go")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("package a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scopeFromCheckout(file); err == nil {
+		t.Fatal("an uncommitted file must be refused")
+	}
+	git("add", ".")
+	git("commit", "-m", "a")
+	got, err := scopeFromCheckout(file)
+	want := agentquestion.Scope{Repo: "https://example.com/acme/app", Path: "sub/a.go", BlobSHA: git("rev-parse", "HEAD:sub/a.go")}
+	if err != nil || *got != want {
+		t.Fatalf("scope = %+v, %v; want %+v", got, err, want)
 	}
 }

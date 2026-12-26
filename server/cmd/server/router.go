@@ -2939,6 +2939,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				// ...or closes it without answering (MUL-11760).
 				r.With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
+				r.With(handler.RequireHumanActor).Delete("/confirmed-answer", h.RevokeConfirmedAnswer)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
