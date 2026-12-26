@@ -2708,6 +2708,11 @@ type TaskUsageHourlyRollupState struct {
 	LastError         pgtype.Text        `json:"last_error"`
 }
 
+type TaskUsageRuntime struct {
+	TaskID    pgtype.UUID `json:"task_id"`
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
 type ThemeStoreDownload struct {
 	ThemeID   string             `json:"theme_id"`
 	Downloads int64              `json:"downloads"`

@@ -10,6 +10,19 @@ import (
 
 // Exercise the actual delete endpoint, then the same rollup used by the dashboard.
 func TestDeleteRuntimePreservesUsageRollups(t *testing.T) {
+	testRuntimeUsageRetention(t, "rolled-up")
+}
+
+func TestDeleteRuntimePreservesUnrolledUsage(t *testing.T) {
+	testRuntimeUsageRetention(t, "unrolled")
+}
+
+func TestDeleteRuntimePreservesQueuedUsage(t *testing.T) {
+	testRuntimeUsageRetention(t, "queued")
+}
+
+func testRuntimeUsageRetention(t *testing.T, state string) {
+	t.Helper()
 	target := createClaimReclaimRuntime(t, t.Context(), "usage-retention")
 	agent := dbfx.Agent(t, "usage-retention", target)
 	issue := dbfx.Issue(t, "usage-retention")
@@ -31,12 +44,22 @@ func TestDeleteRuntimePreservesUsageRollups(t *testing.T) {
 		t.Helper()
 		var in, out, read, write, cost, events int64
 		dbfx.QueryRow(t, `SELECT COALESCE(sum(input_tokens),0),COALESCE(sum(output_tokens),0),COALESCE(sum(cache_read_tokens),0),COALESCE(sum(cache_write_tokens),0),COALESCE(sum(cost_usd_ticks),0),COALESCE(sum(event_count),0) FROM task_usage_hourly WHERE runtime_id=$1`, target).Scan(&in, &out, &read, &write, &cost, &events)
-		if in != 700 || out != 70 || read != 300 || write != 20 || cost != 123456 || events != 1 {
+		wantInput := int64(700)
+		if state == "queued" && dbfx.Count(t, `SELECT count(*) FROM agent_runtime WHERE id=$1`, target) == 0 {
+			wantInput = 701
+		}
+		if in != wantInput || out != 70 || read != 300 || write != 20 || cost != 123456 || events != 1 {
 			t.Errorf("hourly usage changed: input=%d output=%d cache=%d/%d cost=%d events=%d", in, out, read, write, cost, events)
 		}
 	}
-	rollup()
-	assertTotals()
+	if state != "unrolled" {
+		rollup()
+		assertTotals()
+	}
+	if state == "queued" {
+		dbfx.Exec(t, `UPDATE task_usage SET input_tokens=701, updated_at=now() WHERE task_id=$1`, task)
+		dbfx.Exec(t, `INSERT INTO task_usage_hourly_dirty(bucket_hour,workspace_id,runtime_id,agent_id,project_id,squad_id,provider,model) SELECT bucket_hour,workspace_id,runtime_id,agent_id,project_id,squad_id,provider,model FROM task_usage_hourly WHERE runtime_id=$1`, target)
+	}
 	req := withURLParam(newRequest(http.MethodDelete, "/api/runtimes/"+target, nil), "runtimeId", target)
 	testutil.Call(t, testHandler.DeleteAgentRuntime, req).Want(http.StatusOK)
 	if n := dbfx.Count(t, `SELECT count(*) FROM agent_runtime WHERE id=$1`, target); n != 0 {
@@ -46,8 +69,23 @@ func TestDeleteRuntimePreservesUsageRollups(t *testing.T) {
 		t.Fatal("raw usage was deleted")
 	}
 	for i := 0; i < 2; i++ {
-		rollup()
+		if state == "queued" {
+			// Scheduler queue drain: no source-discovery window.
+			dbfx.Exec(t, `SELECT rollup_task_usage_hourly_batch(now()+interval '1 minute',now()+interval '1 minute',6)`)
+		} else {
+			dbfx.Exec(t, `SELECT rollup_task_usage_hourly_window(now()-interval '1 minute',now()+interval '1 minute')`)
+		}
 		assertTotals()
+	}
+	// Corrections and direct deletion after detach must use the retained source too.
+	dbfx.Exec(t, `DELETE FROM task_usage WHERE task_id=$1`, task)
+	rollup()
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_usage_hourly WHERE runtime_id=$1`, target); n != 0 {
+		t.Fatal("deleted detached usage remains billed")
+	}
+	dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id=$1`, task)
+	if n := dbfx.Count(t, `SELECT count(*) FROM task_usage_runtime WHERE task_id=$1`, task); n != 0 {
+		t.Fatal("deleted task retains attribution")
 	}
 }
 
