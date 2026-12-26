@@ -1,8 +1,8 @@
 ### explicit-test-database-url · Require database test opt-in
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #254
 - **Gap:** Database test setup falls back to a shared localhost database when DATABASE_URL is missing.
 - **Reproduce:** Unset DATABASE_URL and run a database-backed Go suite while the default database is reachable.
 - **Retire when:** Upstream requires an explicit database URL before database-backed test setup connects.
