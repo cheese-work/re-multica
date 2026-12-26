@@ -26,27 +26,41 @@ type setupManifestOmission struct {
 // InspectWorkspaceTemplate inventories explicit metadata fields only. Source
 // IDs and revisions are references, never activation grants or a stored plan.
 func (h *Handler) InspectWorkspaceTemplate(w http.ResponseWriter, r *http.Request) {
+	manifest := h.workspaceSetupManifest(w, r)
+	if manifest != nil {
+		writeJSON(w, http.StatusOK, manifest)
+	}
+}
+
+type setupManifest struct {
+	Schema  string                  `json:"schema"`
+	Source  string                  `json:"source_workspace_id"`
+	Items   []setupManifestItem     `json:"items"`
+	Omitted []setupManifestOmission `json:"omitted"`
+}
+
+func (h *Handler) workspaceSetupManifest(w http.ResponseWriter, r *http.Request) *setupManifest {
 	source := chi.URLParam(r, "id")
 	ctx := featureflag.WithEvalContext(r.Context(), featureflag.EvalContext{WorkspaceID: source, UserID: requestUserID(r)})
 	if !h.FeatureFlags.IsEnabled(ctx, featureflags.WorkspaceOnboarding, false) {
 		writeError(w, http.StatusNotFound, "workspace onboarding is unavailable")
-		return
+		return nil
 	}
 	ws, ok := parseUUIDOrBadRequest(w, source, "workspace_id")
 	if !ok {
-		return
+		return nil
 	}
 	if _, ok := h.requireWorkspaceRole(w, r, source, "workspace not found", "owner"); !ok {
-		return
+		return nil
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, source)
 	if !ok {
-		return
+		return nil
 	}
 	rows, err := h.DB.Query(ctx, setupManifestSQL, ws, hidden.Param())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to inspect workspace")
-		return
+		return nil
 	}
 	defer rows.Close()
 	items := []setupManifestItem{}
@@ -54,7 +68,7 @@ func (h *Handler) InspectWorkspaceTemplate(w http.ResponseWriter, r *http.Reques
 		var item setupManifestItem
 		if err := rows.Scan(&item.Kind, &item.ID, &item.Name, &item.Revision, &item.Fields); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to inspect workspace")
-			return
+			return nil
 		}
 		item.Action, item.Reason = "ask", "Select explicitly; no execution or connection is copied."
 		switch item.Kind {
@@ -67,15 +81,9 @@ func (h *Handler) InspectWorkspaceTemplate(w http.ResponseWriter, r *http.Reques
 	}
 	if rows.Err() != nil {
 		writeError(w, http.StatusInternalServerError, "failed to inspect workspace")
-		return
+		return nil
 	}
-	// Never store a manifest or seed missing defaults on this read path.
-	writeJSON(w, http.StatusOK, struct {
-		Schema  string                  `json:"schema"`
-		Source  string                  `json:"source_workspace_id"`
-		Items   []setupManifestItem     `json:"items"`
-		Omitted []setupManifestOmission `json:"omitted"`
-	}{"workspace-setup-inspect/v1", source, items, []setupManifestOmission{
+	return &setupManifest{"workspace-setup-inspect/v1", source, items, []setupManifestOmission{
 		{"docs.private", "omit", "Inspection inventories shared workspace docs only; private docs are excluded."},
 		{"context.content, docs.content", "ask", "Content requires explicit selection and preview; inventory returns titles only."},
 		{"repos, project.resources", "ask", "Connections and local paths are excluded; select allowed URLs separately."},
@@ -88,7 +96,7 @@ func (h *Handler) InspectWorkspaceTemplate(w http.ResponseWriter, r *http.Reques
 		{"issue_history, chats, private_dms, logs", "omit", "History and private conversations are outside setup scope."},
 		{"policy, rollout, enforcement, tokens, deletes", "omit", "Inspection does not change security state or mint credentials."},
 		{"unlisted_fields", "omit", "Only the explicit inventory field allowlist is returned."},
-	}})
+	}}
 }
 
 // A single SELECT snapshots the inventory without seeding defaults. Project

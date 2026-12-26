@@ -828,6 +828,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "このステップだけが待機します: {{step}}",
       "multiple_hint": "複数選択できます。",
       "other": "その他",
       "other_placeholder": "回答を入力",
