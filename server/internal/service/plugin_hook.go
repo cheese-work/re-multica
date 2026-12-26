@@ -218,6 +218,16 @@ func (s *PluginService) InvokeHook(ctx context.Context, invocation HookInvocatio
 		return result, err
 	}
 
+	// Hooks bypass the agent queue, so consult the same ledger guard before HTTP.
+	tx, err := s.TxStarter.Begin(ctx)
+	if err != nil {
+		return result, err
+	}
+	_, err = tx.Exec(ctx, `SELECT assert_workspace_execution_ready(ARRAY(SELECT workspace_id FROM plugin_installation WHERE id=$1))`, invocation.Installation.ID)
+	_ = tx.Rollback(ctx)
+	if err != nil {
+		return result, err
+	}
 	started := time.Now()
 	output, callErr := s.callHookEndpoint(ctx, invocation)
 	latency := int(time.Since(started).Milliseconds())

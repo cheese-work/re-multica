@@ -3035,6 +3035,7 @@ type WorkspaceSetup struct {
 	TargetID        pgtype.UUID        `json:"target_id"`
 	ReservedSlug    pgtype.Text        `json:"reserved_slug"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ReadyAt         pgtype.Timestamptz `json:"ready_at"`
 }
 
 type WorkspaceShareLink struct {
