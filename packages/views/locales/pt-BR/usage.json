@@ -141,5 +141,26 @@
   },
   "duration": {
     "less_than_minute": "<1m"
+  },
+  "cards": {
+    "tab": "Cartões",
+    "empty_title": "Ainda não há cartões",
+    "empty_hint": "Peça a um agente para escrevê-los com o comando multica dashboard set.",
+    "load_failed": "Não foi possível carregar os cartões",
+    "not_connected": "Não conectado",
+    "no_access": "Você não tem acesso a estes dados",
+    "unknown_query": "Consulta desconhecida",
+    "no_data": "Sem dados",
+    "unsupported": "Esta versão do app não consegue mostrar este cartão",
+    "series": "Série",
+    "value": "Valor",
+    "age": "Idade",
+    "account": "Conta {{id}}",
+    "over_pace": "Acima do ritmo",
+    "on_pace": "No ritmo",
+    "reported": "Informado",
+    "pin": "Fixar na barra lateral",
+    "unpin": "Desafixar da barra lateral",
+    "sidebar_label": "Cartões do painel"
   }
 }

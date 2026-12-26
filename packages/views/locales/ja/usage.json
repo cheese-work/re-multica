@@ -139,5 +139,26 @@
   },
   "duration": {
     "less_than_minute": "1分未満"
+  },
+  "cards": {
+    "tab": "カード",
+    "empty_title": "カードはまだありません",
+    "empty_hint": "multica dashboard set コマンドでカードを作成するようエージェントに依頼してください。",
+    "load_failed": "カードを読み込めませんでした",
+    "not_connected": "未接続",
+    "no_access": "このデータへのアクセス権がありません",
+    "unknown_query": "不明なクエリ",
+    "no_data": "データなし",
+    "unsupported": "このバージョンのアプリではこのカードを表示できません",
+    "series": "系列",
+    "value": "値",
+    "age": "経過時間",
+    "account": "アカウント {{id}}",
+    "over_pace": "ペース超過",
+    "on_pace": "ペース内",
+    "reported": "報告あり",
+    "pin": "サイドバーにピン留め",
+    "unpin": "サイドバーから外す",
+    "sidebar_label": "ダッシュボードカード"
   }
 }

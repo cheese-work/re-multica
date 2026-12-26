@@ -139,5 +139,26 @@
   },
   "duration": {
     "less_than_minute": "<1分鐘"
+  },
+  "cards": {
+    "tab": "卡片",
+    "empty_title": "尚無卡片",
+    "empty_hint": "請代理使用 multica dashboard set 指令撰寫卡片。",
+    "load_failed": "無法載入卡片",
+    "not_connected": "未連接",
+    "no_access": "你無權存取這些資料",
+    "unknown_query": "未知查詢",
+    "no_data": "沒有資料",
+    "unsupported": "此應用程式版本無法顯示這張卡片",
+    "series": "系列",
+    "value": "數值",
+    "age": "更新時間",
+    "account": "帳號 {{id}}",
+    "over_pace": "超出步調",
+    "on_pace": "步調正常",
+    "reported": "已回報",
+    "pin": "釘選到側邊欄",
+    "unpin": "從側邊欄取消釘選",
+    "sidebar_label": "儀表板卡片"
   }
 }

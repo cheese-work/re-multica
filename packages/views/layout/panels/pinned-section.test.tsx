@@ -368,4 +368,12 @@ describe("PinnedSection", () => {
     expect(projectIconSlot).toHaveTextContent("🚀");
     expect(projectIconSlot?.firstElementChild?.className).toContain("size-3.5");
   });
+
+  it("links a dashboard pin to the cards tab without loading a project", async () => {
+    state.pins = [{ ...pin(1), item_type: "dashboard", item_id: "ws-1" }];
+    state.detail = { isPending: true, isError: false, data: null, error: null };
+    renderWithI18n(<Harness pathname="/acme/issues" />);
+    const link = (await screen.findByText("Dashboard cards")).closest("a")!;
+    expect(link.getAttribute("href")).toBe("/acme/usage?tab=cards");
+  });
 });

@@ -1965,6 +1965,7 @@ function V1CollapsedPinItem({
   className: string;
 }) {
   const { t } = useT("layout");
+  const { t: tUsage } = useT("usage");
   const p = useWorkspacePaths();
   const isIssue = pin.item_type === "issue";
   const { data: issue } = useQuery({
@@ -1986,6 +1987,22 @@ function V1CollapsedPinItem({
           className={className}
         >
           <Pin aria-hidden="true" className="size-[15px]" />
+        </AppLink>
+      </TooltipHint>
+    );
+  }
+
+  if (pin.item_type === "dashboard") {
+    const label = tUsage(($) => $.cards.sidebar_label);
+    return (
+      <TooltipHint label={label} side="right">
+        <AppLink
+          href={`${p.usage()}?tab=cards`}
+          aria-label={label}
+          aria-current={active ? "page" : undefined}
+          className={className}
+        >
+          <BarChart3 aria-hidden="true" className="size-[15px]" />
         </AppLink>
       </TooltipHint>
     );

@@ -141,5 +141,26 @@
   },
   "duration": {
     "less_than_minute": "<1 min"
+  },
+  "cards": {
+    "tab": "Tarjetas",
+    "empty_title": "Todavía no hay tarjetas",
+    "empty_hint": "Pide a un agente que las escriba con el comando multica dashboard set.",
+    "load_failed": "No se pudieron cargar las tarjetas",
+    "not_connected": "Sin conexión",
+    "no_access": "No tienes acceso a estos datos",
+    "unknown_query": "Consulta desconocida",
+    "no_data": "Sin datos",
+    "unsupported": "Esta versión de la app no puede mostrar esta tarjeta",
+    "series": "Serie",
+    "value": "Valor",
+    "age": "Antigüedad",
+    "account": "Cuenta {{id}}",
+    "over_pace": "Por encima del ritmo",
+    "on_pace": "A buen ritmo",
+    "reported": "Con datos",
+    "pin": "Fijar en la barra lateral",
+    "unpin": "Quitar de la barra lateral",
+    "sidebar_label": "Tarjetas del panel"
   }
 }

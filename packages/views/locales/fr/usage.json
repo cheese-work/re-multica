@@ -141,5 +141,26 @@
   },
   "duration": {
     "less_than_minute": "<1 min"
+  },
+  "cards": {
+    "tab": "Cartes",
+    "empty_title": "Aucune carte pour l’instant",
+    "empty_hint": "Demandez à un agent de les rédiger avec la commande multica dashboard set.",
+    "load_failed": "Impossible de charger les cartes",
+    "not_connected": "Non connecté",
+    "no_access": "Vous n’avez pas accès à ces données",
+    "unknown_query": "Requête inconnue",
+    "no_data": "Aucune donnée",
+    "unsupported": "Cette version de l’application ne peut pas afficher cette carte",
+    "series": "Série",
+    "value": "Valeur",
+    "age": "Ancienneté",
+    "account": "Compte {{id}}",
+    "over_pace": "Au-dessus du rythme",
+    "on_pace": "Dans le rythme",
+    "reported": "Renseigné",
+    "pin": "Épingler à la barre latérale",
+    "unpin": "Retirer de la barre latérale",
+    "sidebar_label": "Cartes du tableau de bord"
   }
 }

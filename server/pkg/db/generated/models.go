@@ -1046,6 +1046,14 @@ type DaemonToken struct {
 	OwnerID     pgtype.UUID        `json:"owner_id"`
 }
 
+type DashboardPage struct {
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Source      string             `json:"source"`
+	Surface     []byte             `json:"surface"`
+	UpdatedBy   pgtype.UUID        `json:"updated_by"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
 type DashboardRangeView struct {
 	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
 	Day                    pgtype.Date        `json:"day"`
@@ -2002,13 +2010,14 @@ type MemberSearchAccess struct {
 }
 
 type MetricPoint struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	Metric      string        `json:"metric"`
-	ScopeType   string        `json:"scope_type"`
-	ScopeID     string        `json:"scope_id"`
-	At          pgtype.Date   `json:"at"`
-	Value       pgtype.Float8 `json:"value"`
-	Source      string        `json:"source"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	Metric      string             `json:"metric"`
+	ScopeType   string             `json:"scope_type"`
+	ScopeID     string             `json:"scope_id"`
+	At          pgtype.Date        `json:"at"`
+	Value       pgtype.Float8      `json:"value"`
+	Source      string             `json:"source"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type NotificationPreference struct {

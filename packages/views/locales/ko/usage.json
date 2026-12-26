@@ -139,5 +139,26 @@
   },
   "duration": {
     "less_than_minute": "1분 미만"
+  },
+  "cards": {
+    "tab": "카드",
+    "empty_title": "아직 카드가 없습니다",
+    "empty_hint": "에이전트에게 multica dashboard set 명령으로 카드를 작성해 달라고 요청하세요.",
+    "load_failed": "카드를 불러오지 못했습니다",
+    "not_connected": "연결되지 않음",
+    "no_access": "이 데이터에 접근할 권한이 없습니다",
+    "unknown_query": "알 수 없는 쿼리",
+    "no_data": "데이터 없음",
+    "unsupported": "이 앱 버전에서는 이 카드를 표시할 수 없습니다",
+    "series": "계열",
+    "value": "값",
+    "age": "경과 시간",
+    "account": "계정 {{id}}",
+    "over_pace": "속도 초과",
+    "on_pace": "적정 속도",
+    "reported": "보고됨",
+    "pin": "사이드바에 고정",
+    "unpin": "사이드바에서 고정 해제",
+    "sidebar_label": "대시보드 카드"
   }
 }

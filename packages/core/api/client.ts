@@ -415,6 +415,8 @@ import {
   DashboardSquadRunTimeListSchema,
   DashboardRunTimeDailyListSchema,
   DashboardDeliveryDailyListSchema,
+  DashboardPageSchema,
+  type DashboardPage,
   DashboardFailureDailyListSchema,
   DashboardFailureByAgentListSchema,
   DashboardFailureBySquadListSchema,
@@ -4011,6 +4013,16 @@ export class ApiClient {
     return parseWithFallback<T[]>(raw, schema, [], { endpoint });
   }
 
+  // Throws on an unreadable response: an empty page would claim there are no cards.
+  async getDashboardPage(): Promise<DashboardPage> {
+    const raw: unknown = await this.fetch("/api/dashboard/page");
+    const page = parseWithFallback<DashboardPage | null>(raw, DashboardPageSchema, null, {
+      endpoint: "GET /api/dashboard/page",
+    });
+    if (!page) throw new Error("unreadable dashboard page response");
+    return page;
+  }
+
   async getDashboardUsageDaily(params: DashboardRequestParams): Promise<DashboardUsageDaily[]> {
     return this.fetchDashboardRows(
       "/api/dashboard/usage/daily",
@@ -6704,7 +6716,8 @@ export class ApiClient {
     // include=view is the capability opt-in: the server withholds view pins
     // from clients that don't declare support (old builds treated any
     // non-issue pin as a project pin and auto-deleted it on 404).
-    return this.fetch("/api/pins?include=view");
+    // "dashboard" is the same opt-in for dashboard pins.
+    return this.fetch("/api/pins?include=view,dashboard");
   }
 
   async createPin(data: CreatePinRequest): Promise<PinnedItem> {

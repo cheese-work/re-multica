@@ -582,6 +582,9 @@ deleted_agent_config_proposals AS (
 deleted_agent_review_passes AS (
     DELETE FROM agent_review_pass WHERE workspace_id = $1
 ),
+deleted_dashboard_pages AS (
+    DELETE FROM dashboard_page WHERE workspace_id = $1
+),
 deleted_metric_points AS (
     DELETE FROM metric_point WHERE workspace_id = $1
 ),
