@@ -26,6 +26,8 @@ var daemonDrainCmd = &cobra.Command{
 		"Nothing is killed. Start the replacement with 'multica daemon start' afterwards; it\n" +
 		"claims at once and leaves the predecessor's slots free. If the handoff fails, run\n" +
 		"'multica daemon drain --cancel' before the replacement starts to resume claiming.\n\n" +
+		"If no replacement holds the profile lock after five minutes, claiming resumes\n" +
+		"automatically. Running tasks are kept alive even if ownership cannot be reacquired.\n\n" +
 		"A claim that is in flight or being recovered defers the drain; --wait retries it.",
 	RunE: runDaemonDrain,
 }
