@@ -537,7 +537,7 @@ multica api GET '/api/issues?limit=5'
 
 O caminho deve começar com `/api/`; redirecionamentos não são seguidos, um status fora de 2xx encerra com código diferente de zero, e todo método diferente de `GET` pede confirmação, a menos que você passe `--yes` (obrigatório quando o corpo vem da entrada padrão). Envie o corpo com `--field key=value` (strings) ou `--input <file|->` (JSON). Dentro de uma execução de agente, somente `GET` é permitido.
 
-## Ações de runtimes, agentes e automações [#more-actions]
+## Outras ações [#more-actions]
 
 Esses comandos imprimem JSON. Os que removem algo, assim como `agent cancel-tasks`, pedem confirmação; `--yes` pula. Alguns são reservados a pessoas, e o servidor os recusa para agentes.
 
@@ -555,6 +555,21 @@ multica autopilot replay-delivery <autopilot-id> <delivery-id>
 multica autopilot run-get <autopilot-id> <run-id>
 multica autopilot collaborator-add <autopilot-id> <member>
 multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
 ```
 
 ## IDs e formatos de saída

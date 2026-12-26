@@ -24,7 +24,9 @@ func runNamedAction(t *testing.T, register func(*cobra.Command), stdin string, a
 			case strings.HasSuffix(r.URL.Path, "/restart"):
 				io.WriteString(w, `{"instance":{"id":"boot"},"operation":{"id":"last"}}`)
 			case strings.HasSuffix(r.URL.Path, "/members"):
-				io.WriteString(w, `[{"user_id":"`+actionUUID2+`","name":"Ada"}]`)
+				io.WriteString(w, `[{"id":"m1","user_id":"`+actionUUID2+`","name":"Ada"}]`)
+			case r.URL.Path == "/api/agents":
+				io.WriteString(w, `[{"id":"`+actionUUID+`","name":"Bot"}]`)
 			default:
 				writes = append(writes, "GET "+r.URL.Path)
 				io.WriteString(w, `{}`)

@@ -537,7 +537,7 @@ multica api GET '/api/issues?limit=5'
 
 路径必须以 `/api/` 开头；不跟随重定向，非 2xx 状态以非零值退出，除 `GET` 以外的方法都会先询问确认，除非传入 `--yes`（从标准输入读取请求体时必须传入）。请求体用 `--field key=value`（字符串）或 `--input <file|->`（JSON）提供。在智能体运行中只允许 `GET`。
 
-## 运行时、智能体和自动化操作 [#more-actions]
+## 更多操作 [#more-actions]
 
 这些命令输出 JSON。移除内容的命令以及 `agent cancel-tasks` 会先询问确认，`--yes` 跳过。部分操作仅限真人使用，服务器会拒绝智能体。
 
@@ -555,6 +555,21 @@ multica autopilot replay-delivery <autopilot-id> <delivery-id>
 multica autopilot run-get <autopilot-id> <run-id>
 multica autopilot collaborator-add <autopilot-id> <member>
 multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
 ```
 
 ## ID 和输出格式

@@ -537,7 +537,7 @@ multica api GET '/api/issues?limit=5'
 
 パスは `/api/` で始まる必要があります。リダイレクトは追従せず、2xx 以外のステータスは非ゼロで終了し、`GET` 以外のメソッドは `--yes` を付けない限り確認を求めます（本文を標準入力から読む場合は必須です）。本文は `--field key=value`（文字列）または `--input <file|->`（JSON）で指定します。エージェントの実行内では `GET` のみ使えます。
 
-## ランタイム、エージェント、自動化の操作 [#more-actions]
+## その他の操作 [#more-actions]
 
 いずれも JSON を出力します。削除を行うコマンドと `agent cancel-tasks` は確認を求めます（`--yes` で省略）。一部は人間専用で、エージェントからの実行はサーバーが拒否します。
 
@@ -555,6 +555,21 @@ multica autopilot replay-delivery <autopilot-id> <delivery-id>
 multica autopilot run-get <autopilot-id> <run-id>
 multica autopilot collaborator-add <autopilot-id> <member>
 multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
 ```
 
 ## ID と出力形式
