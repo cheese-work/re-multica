@@ -21,6 +21,7 @@ for command; do :; done
 exec sh -c "$(printf %s "$command" | sed "s#/tmp/baseline-stack#$FAKE/stack#g")"`,
   // The connection drops while the images build, and the build fails.
   docker: `echo "$*" >> "$FAKE/docker.log"
+case " $* " in *" down "*) [ ! -e "$FAKE/down-fails" ]; exit;; esac
 case " $* " in *" up "*) [ -e "$FAKE/drop-on-build" ] && touch "$FAKE/down"; exit 1;; esac`,
   multica: `echo "$*" >> "$FAKE/multica.log"
 [ ! -e "$FAKE/multica-fails" ]`,
@@ -94,6 +95,47 @@ test("removes its own stack after a dropped connection and captures again", asyn
   assert.match(again.out, /capture failed/, "reaches a new capture");
   assert.equal(lines("docker.log").filter((l) => / up /.test(l)).length, 2);
   assert.equal(existsSync(at("stack")), false);
+});
+
+test("keeps its stack until Docker has taken it down", async (t) => {
+  const { job, at, lines, git } = await setup(t);
+  const ups = () => lines("docker.log").filter((l) => / up /.test(l)).length;
+  writeFileSync(at("drop-on-build"), "");
+  await job();
+  rmSync(at("down"));
+  rmSync(at("drop-on-build"));
+
+  writeFileSync(at("down-fails"), "");
+  for (let run = 0; run < 2; run++) {
+    const blocked = await job();
+    assert.equal(blocked.code, 1);
+    assert.match(blocked.out, /could not be removed/);
+  }
+  assert.equal(readFileSync(join(at("stack"), ".baseline-owner"), "utf8").trim(), "job");
+  assert.equal(existsSync(join(at("stack"), "stack.yml")), true);
+  assert.equal(ups(), 1, "no capture on a stack that is still there");
+  assert.deepEqual(lines("multica.log"), []);
+  assert.equal(git("ls-remote", "origin", "refs/heads/doop-baseline"), "");
+
+  rmSync(at("down-fails"));
+  assert.match((await job()).out, /capture failed/);
+  assert.equal(ups(), 2);
+  assert.equal(existsSync(at("stack")), false);
+});
+
+test("run.sh keeps the stack when its own teardown fails", async (t) => {
+  const { job, at } = await setup(t);
+  writeFileSync(at("down-fails"), "");
+  assert.match((await job()).out, /stack not removed/);
+  assert.equal(existsSync(join(at("stack"), ".baseline-owner")), true);
+});
+
+test("removes a stack that never started without asking Docker", async (t) => {
+  const { job, at } = await setup(t);
+  mkdirSync(at("stack"));
+  writeFileSync(join(at("stack"), ".baseline-owner"), "job");
+  writeFileSync(at("down-fails"), "");
+  assert.doesNotMatch((await job()).out, /could not be removed|started by hand/);
 });
 
 test("leaves a stack that a person started", async (t) => {

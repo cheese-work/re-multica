@@ -64,8 +64,12 @@ if (!ssh("true")) {
   process.exit(0);
 }
 // A run cut off by sleep or a dropped connection can leave its stack. The stack itself says on the
-// host that it is the job's, so nothing on this side can lose track of it.
-ssh('if [ "$(cat /tmp/baseline-stack/.baseline-owner 2>/dev/null)" = job ]; then cd /tmp/baseline-stack && docker compose -p baseline --env-file stack.env -f docker-compose.selfhost.yml -f stack.yml down -v --rmi local; rm -rf /tmp/baseline-stack; fi');
+// host that it is the job's, so nothing on this side can lose track of it. It stays, mark and config,
+// until Docker has taken it down. Without build.log, `up` never ran.
+if (!ssh('if [ "$(cat /tmp/baseline-stack/.baseline-owner 2>/dev/null)" = job ]; then cd /tmp/baseline-stack && { [ ! -e build.log ] || docker compose -p baseline --env-file stack.env -f docker-compose.selfhost.yml -f stack.yml down -v --rmi local; } && rm -rf /tmp/baseline-stack; fi')) {
+  say("the job's stack could not be removed; the next run tries again");
+  process.exit(1);
+}
 process.env.BASELINE_OWNER = "job"; // run.sh writes it into the stack
 if (!ssh("test ! -e /tmp/baseline-stack")) {
   say("a capture started by hand is using the Docker host");

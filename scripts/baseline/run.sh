@@ -16,7 +16,8 @@ password=$(openssl rand -hex 12)
 remote() { ssh -S "$sock" "$host" "$@"; }
 compose="cd $dir && docker compose -p baseline --env-file stack.env -f docker-compose.selfhost.yml -f stack.yml"
 cleanup() {
-  remote "$compose down -v --rmi local >/dev/null 2>&1; rm -rf $dir" || echo "stack not removed: check $host" >&2
+  # A failed teardown keeps the directory, so that it can be tried again.
+  remote "{ [ ! -e $dir/build.log ] || { $compose down -v --rmi local >/dev/null 2>&1; }; } && rm -rf $dir" || echo "stack not removed: check $host" >&2
 }
 # The SSH tunnel always closes; BASELINE_KEEP=1 leaves the stack on the host.
 stop() {
