@@ -1,6 +1,8 @@
 import importlib.util
 import pathlib
 import unittest
+import json
+import tempfile
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("trial", pathlib.Path(__file__).with_name("preflight-trial.py"))
@@ -15,8 +17,6 @@ class Trial(unittest.TestCase):
         self.assertTrue(m.eligible(issue, runs, "first", 1798761600, 1799366400, 1798761700))
         self.assertFalse(m.eligible(issue, runs, "next", 1798761600, 1799366400, 1798761800))
         self.assertFalse(m.eligible(issue, runs, "first", 1798761600, 1799366400, 1799366400))
-        issue["metadata"][m.KEY] = "immutable"
-        self.assertFalse(m.eligible(issue, runs, "first", 1798761600, 1799366400, 1798761700))
 
     def test_unknown_and_unreviewed_are_not_false_alarms(self):
         predictions = [{"issue": "a", "check": "repository_read", "status": "missing"},
@@ -41,23 +41,31 @@ class Trial(unittest.TestCase):
         labels.extend([{"issue": str(i), "check": "repository_read", "needed": True, "evidence": "card"} for i in range(10, 13)])
         self.assertEqual(m.score(p, labels, complete=True)["result"], "miss")
 
-    def test_record_once_after_complete_report(self):
+    def test_record_returns_to_daemon_without_metadata_write(self):
         start, end = "2027-01-01T00:00:00Z", "2027-01-08T00:00:00Z"
-        issue = {"created_at": start, "metadata": {}}
-        runs = [{"id": "task", "started_at": start}]
-        writes = []
         def cli(*args):
-            if args[:2] == ("issue", "get"): return issue
-            if args[:2] == ("issue", "runs"): return runs
-            writes.append(args)
-            issue["metadata"][m.KEY] = args[-1]
-            return {}
-        with patch.object(m, "cli", cli), patch.object(m.time, "time", return_value=m.stamp(start)+1), patch.object(m.preflight, "report", return_value={"observations": []}) as report:
-            m.record("issue", "task", start, end)
-            m.record("issue", "task", start, end)
-        self.assertEqual(len(writes), 1)
-        report.assert_called_once_with("issue", single=True)
-        self.assertEqual(writes[0][1:3], ("metadata", "set"))
+            if args[:2] == ("issue", "get"): return {"created_at": start}
+            if args[:2] == ("issue", "runs"): return [{"id": "task", "started_at": start}]
+            self.fail("preflight must not write issue metadata")
+        with patch.object(m, "cli", cli), patch.object(m.time, "time", return_value=m.stamp(start)+1), patch.object(m.preflight, "report", return_value={"observations": []}):
+            record = m.record("issue", "task", start, end)
+        self.assertEqual(record["issue"], "issue")
+        self.assertEqual(record["phase"], "before_provider_turn")
+
+    def test_scorer_reads_predictions_from_log(self):
+        start, end = "2027-01-01T00:00:00Z", "2027-01-08T00:00:00Z"
+        with tempfile.TemporaryDirectory() as directory:
+            for i in range(10):
+                r = dict(issue=str(i), start=start, end=end, phase="before_provider_turn",
+                         report={"observations": [{"check": "repository_read", "status": "missing"}]})
+                pathlib.Path(directory, str(i)+".json").write_text(json.dumps(r))
+            audit = dict(start=start, end=end, audit_complete=True,
+                         labels=[dict(issue=str(i), check="repository_read", needed=True, evidence="card") for i in range(10)],
+                         predictions=[])
+            result = m.score_log(directory, audit, m.stamp(end))
+        self.assertEqual(result["result"], "pass")
+        self.assertEqual(result["issues_checked"], 10)
+        self.assertEqual(result["needs_found"], 10)
 
     def test_failed_probe_never_writes_partial(self):
         def cli(*args):
