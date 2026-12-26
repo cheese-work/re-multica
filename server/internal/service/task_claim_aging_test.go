@@ -199,7 +199,8 @@ func TestClaimCandidatesReadOnlyTheirRuntimesQueue(t *testing.T) {
 		}
 	})
 	config := pool.Config().ConnConfig.Copy()
-	config.RuntimeParams["search_path"] = schema
+	// The fork's claim fences call SQL functions that live in public.
+	config.RuntimeParams["search_path"] = schema + ", public"
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
