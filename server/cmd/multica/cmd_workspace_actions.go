@@ -47,17 +47,31 @@ func addWorkspaceActions(workspace, member *cobra.Command) {
 	setRole := addAction(member, "set-role <member> <role>"+workspaceArg, "Change a member's role", 0, nil)
 	setRole.Flags().StringSlice("project-ids", nil, "Projects a guest may open (required for the guest role)")
 	add(setRole, 2, func(cmd *cobra.Command, wsID string, args []string) error {
-		body := map[string]any{"role": args[1]}
-		if ids, _ := cmd.Flags().GetStringSlice("project-ids"); len(ids) > 0 {
-			body["project_ids"] = ids
+		role := strings.TrimSpace(args[1])
+		ids, _ := cmd.Flags().GetStringSlice("project-ids")
+		withProjects := cmd.Flags().Changed("project-ids")
+		if withProjects && role != "guest" {
+			return fmt.Errorf("--project-ids applies only to the guest role")
 		}
-		return memberAction(cmd, wsID, args[0], func(s apiRun, path string) error {
+		return memberAction(cmd, wsID, args[0], func(s apiRun, path, current string) error {
+			// The role route ignores project IDs for someone who is already a
+			// guest; their grants have a route of their own.
+			if role == "guest" && current == "guest" {
+				if !withProjects {
+					return fmt.Errorf("already a guest; pass --project-ids to change their projects")
+				}
+				return sendAndPrint(s.ctx, cmd, s.client, http.MethodPut, path+"/projects", map[string]any{"project_ids": ids}, "Projects updated.")
+			}
+			body := map[string]any{"role": role}
+			if withProjects {
+				body["project_ids"] = ids
+			}
 			return sendAndPrint(s.ctx, cmd, s.client, http.MethodPatch, path, body, "Role changed.")
 		})
 	})
 	add(addRemovalAction(member, "remove <member>"+workspaceArg, "Remove a member from the workspace", 0, nil), 1,
 		func(cmd *cobra.Command, wsID string, args []string) error {
-			return memberAction(cmd, wsID, args[0], func(s apiRun, path string) error {
+			return memberAction(cmd, wsID, args[0], func(s apiRun, path, _ string) error {
 				if err := confirmRemoval(cmd, fmt.Sprintf("Remove member %s?", args[0])); err != nil {
 					return err
 				}
@@ -78,7 +92,7 @@ func addWorkspaceActions(workspace, member *cobra.Command) {
 }
 
 // memberAction finds one member by email, name, user ID or member ID.
-func memberAction(cmd *cobra.Command, wsID, ref string, run func(s apiRun, path string) error) error {
+func memberAction(cmd *cobra.Command, wsID, ref string, run func(s apiRun, path, role string) error) error {
 	// A blank name would match every member that lacks an email.
 	if ref = strings.TrimSpace(ref); ref == "" {
 		return fmt.Errorf("member is required")
@@ -92,11 +106,11 @@ func memberAction(cmd *cobra.Command, wsID, ref string, run func(s apiRun, path 
 	if err := client.GetJSON(ctx, apiPath("/api/workspaces/%s/members", wsID), &members); err != nil {
 		return fmt.Errorf("list members: %w", err)
 	}
-	var found []string
+	var found []map[string]any
 	for _, m := range members {
 		for _, key := range []string{"id", "user_id", "email", "name"} {
 			if strings.EqualFold(strVal(m, key), ref) {
-				found = append(found, strVal(m, "id"))
+				found = append(found, m)
 				break
 			}
 		}
@@ -104,5 +118,5 @@ func memberAction(cmd *cobra.Command, wsID, ref string, run func(s apiRun, path 
 	if len(found) != 1 {
 		return fmt.Errorf("%d members match %q; use the email or the ID from `multica workspace member list --output json`", len(found), ref)
 	}
-	return run(apiRun{client, ctx}, apiPath("/api/workspaces/%s/members/%s", wsID, found[0]))
+	return run(apiRun{client, ctx}, apiPath("/api/workspaces/%s/members/%s", wsID, strVal(found[0], "id")), strVal(found[0], "role"))
 }

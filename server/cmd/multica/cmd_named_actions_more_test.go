@@ -109,3 +109,42 @@ func TestBlankMemberMatchesNobody(t *testing.T) {
 		t.Fatalf("err = %v, sent %q", err, writes)
 	}
 }
+
+func TestSetRoleGuestProjects(t *testing.T) {
+	member := "PATCH /api/workspaces/" + actionUUID + "/members/m1"
+	for name, tc := range map[string]struct {
+		current string
+		args    []string
+		want    []string
+	}{
+		"new guest": {"member", []string{"guest", "--project-ids", "a"},
+			[]string{member + ` {"project_ids":["a"],"role":"guest"}`}},
+		"existing guest narrowed": {"guest", []string{"guest", "--project-ids", "a"},
+			[]string{"PUT /api/workspaces/" + actionUUID + `/members/m1/projects {"project_ids":["a"]}`}},
+		"existing guest without projects": {"guest", []string{"guest"}, nil},
+		"projects on another role":        {"guest", []string{"member", "--project-ids", "a"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var writes []string
+			apiTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					io.WriteString(w, `[{"id":"m1","name":"Ada","role":"`+tc.current+`"}]`)
+					return
+				}
+				body, _ := io.ReadAll(r.Body)
+				writes = append(writes, r.Method+" "+r.URL.Path+" "+string(body))
+				io.WriteString(w, `{}`)
+			})
+			root, members := &cobra.Command{Use: "root"}, &cobra.Command{Use: "member"}
+			root.AddCommand(members)
+			addWorkspaceActions(root, members)
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs(append(append([]string{"member", "set-role", "Ada"}, tc.args[0], actionUUID), tc.args[1:]...))
+			err := root.Execute()
+			if !slices.Equal(writes, tc.want) || (err != nil) != (tc.want == nil) {
+				t.Fatalf("err = %v, sent %q, want %q", err, writes, tc.want)
+			}
+		})
+	}
+}
