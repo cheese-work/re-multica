@@ -17,6 +17,8 @@ for (const scenario of [
   { width: 1024, name: "Captain Lead", tier: null },
   { width: 1280, name: "Captain Lead", tier: null },
   { width: 1440, name: "Captain Lead", tier: "balanced" },
+  { width: 1512, name: "Captain Lead", tier: "balanced" },
+  { width: 1200, name: "Captain Lead", tier: "balanced" },
 ]) {
   test(`run label stays contained: ${scenario.name}, ${scenario.tier}, ${scenario.width}px`, async ({ page }, testInfo) => {
     const db = new pg.Client(process.env.DATABASE_URL);
@@ -42,11 +44,17 @@ for (const scenario of [
          VALUES ($1, $2, $3, 'completed', now() - interval '14 hours', now() - interval '13 hours') RETURNING id`,
         [agent.rows[0].id, runtimeId, issue.id],
       );
-      await db.query(
+      const root = await db.query(
         `INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, source_task_id, created_at)
-         VALUES ($1, $2, 'agent', $3, 'Layout regression fixture.', $4, now() - interval '13 hours')`,
+         VALUES ($1, $2, 'agent', $3, 'Layout regression fixture.', $4, now() - interval '13 hours') RETURNING id`,
         [workspace.id, issue.id, agent.rows[0].id, task.rows[0].id],
       );
+      await db.query(
+        `INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, source_task_id, parent_id, created_at)
+         VALUES ($1, $2, 'agent', $3, 'Reply layout fixture.', $4, $5, now() - interval '12 hours')`,
+        [workspace.id, issue.id, agent.rows[0].id, task.rows[0].id, root.rows[0].id],
+      );
+      await api.createComment(issue.id, "Human layout fixture.");
       // Only the run metadata is mocked; the root header and its controls are real.
       await page.route(`**/api/issues/${issue.id}/task-runs*`, async (route) => {
         const response = await route.fetch();
@@ -62,7 +70,8 @@ for (const scenario of [
       }, api.getToken());
       await page.setViewportSize({ width: scenario.width, height: 900 });
       await page.goto(`/${workspace.slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
-      const chip = page.getByRole("button", { name: /^Run details:/ });
+      const chips = page.getByRole("button", { name: /^Run details:/ });
+      const chip = chips.first();
       await expect(chip).toBeVisible({ timeout: 45_000 });
       await page.evaluate(() => document.fonts.ready);
       const geometry = await chip.evaluate((el) => {
@@ -90,6 +99,32 @@ for (const scenario of [
       await page.screenshot({ path: testInfo.outputPath("run-label.png") });
       console.log(`${scenario.width}px / ${scenario.tier ?? "model only"}: ${JSON.stringify(geometry)}`);
       expect(geometry).toMatchObject({ textInside: true, actionsInside: true, rowOverflow: 0, pageOverflow: 0 });
+      if (scenario.width === 1512) {
+        // The issue pane clears 48rem while the card itself is narrower.
+        for (const text of ["Layout regression fixture.", "Reply layout fixture.", "Human layout fixture."]) {
+          const body = page.getByText(text, { exact: true });
+          await expect(body).toBeVisible();
+          const indent = await body.evaluate((el) => {
+            const block = el.closest("[data-comment-block]")!;
+            return el.getBoundingClientRect().left - block.getBoundingClientRect().left;
+          });
+          expect(indent, text).toBeGreaterThanOrEqual(47);
+        }
+      }
+      const replyChip = chips.last();
+      await expect(replyChip).toBeVisible();
+      const identity = await replyChip.evaluate((el) => {
+        let header = el.parentElement!;
+        while (!header.querySelector("[data-comment-actions]")) header = header.parentElement!;
+        return [...header.children].filter((child) => child.tagName === "SPAN" && !child.hasAttribute("data-run-label")).map((child) => {
+          const range = document.createRange();
+          range.selectNodeContents(child);
+          return { text: child.textContent, lines: range.getClientRects().length };
+        }).filter((item) => item.text?.trim());
+      });
+      console.log("Reply identity:", identity);
+      expect(identity.length).toBeGreaterThanOrEqual(2);
+      for (const item of identity) expect(item.lines, item.text ?? "").toBe(1);
       await chip.click();
       await expect(page.getByText("This run used", { exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
