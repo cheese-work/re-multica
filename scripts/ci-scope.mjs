@@ -10,7 +10,7 @@ export const filters = JSON.parse(
 );
 
 // Non-server paths (daemon, CLI, backfill tools, testutil) excluded from
-// PR-side browser E2E once Merge Queue guards main. Verified against
+// browser E2E for exact PR and last-green/main diffs. Verified against
 // `go list -deps ./cmd/server ./cmd/migrate` by server/internal/extension/e2e_scope_test.go.
 export const e2ePrExcludes = JSON.parse(
   readFileSync(new URL("../.github/ci-e2e-exclude.json", import.meta.url), "utf8"),
@@ -30,11 +30,11 @@ export function decideScopes(event, filtered, changedFiles = null, noBaseline = 
     }
     outputs[scope] = allScopes ? "true" : filtered[scope];
   }
-  // Narrow PR-side E2E only when we have the exact PR file list and every
+  // Narrow E2E only when we have the exact validated diff and every
   // changed file matching `e2e` lives under an excluded non-server directory.
-  // Any missing/empty list fails closed to `filtered.e2e`. Merge queue and
-  // main pushes always keep the full `e2e` filter.
-  if (event === "pull_request" && outputs.e2e === "true" && Array.isArray(changedFiles) && changedFiles.length > 0) {
+  // Any missing/empty list fails closed to `filtered.e2e`. Merge queue,
+  // scheduled/manual runs and pushes without a green baseline stay full.
+  if (!allScopes && (event === "pull_request" || event === "push") && outputs.e2e === "true" && Array.isArray(changedFiles) && changedFiles.length > 0) {
     const remaining = changedFiles.filter(
       (file) => !e2ePrExcludes.some((pattern) => matchesGlob(file, pattern)),
     );
@@ -51,9 +51,13 @@ export function decideScopes(event, filtered, changedFiles = null, noBaseline = 
   return outputs;
 }
 
-function readPullRequestChangedFiles() {
+function readChangedFiles(event) {
   try {
-    const out = execFileSync("git", ["diff", "--name-only", "HEAD^1", "HEAD"], {
+    const base = event === "pull_request" ? "HEAD^1" : process.env.PUSH_BASE_SHA;
+    if (event !== "pull_request" && (event !== "push" || !/^[a-f0-9]{40}$/.test(base ?? ""))) return null;
+    // Both sides of a rename matter: moving server code into an excluded
+    // directory must still exercise E2E for its removed server path.
+    const out = execFileSync("git", ["diff", "--name-only", "--no-renames", base, "HEAD"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -90,7 +94,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   try {
     switch (process.argv[2]) {
       case "decide": {
-        const changedFiles = process.env.EVENT_NAME === "pull_request" ? readPullRequestChangedFiles() : null;
+        const changedFiles = readChangedFiles(process.env.EVENT_NAME);
         const outputs = decideScopes(
           process.env.EVENT_NAME,
           JSON.parse(process.env.FILTER_RESULTS),
