@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/dispatch"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type fakeQuota struct {
@@ -56,4 +57,15 @@ func TestBurnGovernorTickThenAdmission(t *testing.T) {
 	f.exec(t, `UPDATE workspace SET settings = jsonb_set(settings, '{dispatch}', '{"burn_governor": false}') WHERE id = $1`, f.workspaceID)
 	f.exec(t, `UPDATE issue SET priority = 'medium' WHERE id = $1`, f.issueID)
 	wantReason(t, enqueue(), "") // switched off again
+}
+
+// A run the governor refused leaves its issue in todo; closing another issue of
+// the agent asks for it again.
+func TestBurnGovernorKeepsRefusedTodoPullable(t *testing.T) {
+	f := newAdmitFixture(t, `{"burn_governor": true}`)
+	next, err := f.svc.Queries.GetNextTodoIssueForAgent(context.Background(), db.GetNextTodoIssueForAgentParams{
+		WorkspaceID: util.MustParseUUID(f.workspaceID), AgentID: util.MustParseUUID(f.agentID)})
+	if err != nil || util.UUIDToString(next.ID) != f.issueID {
+		t.Fatalf("next todo = %s, err %v; want %s", util.UUIDToString(next.ID), err, f.issueID)
+	}
 }
