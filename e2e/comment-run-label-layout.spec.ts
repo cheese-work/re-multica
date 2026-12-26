@@ -17,14 +17,21 @@ for (const scenario of [
   { width: 1024, name: "Captain Lead", tier: null },
   { width: 1280, name: "Captain Lead", tier: null },
   { width: 1440, name: "Captain Lead", tier: "balanced" },
+  { width: 1512, name: "Captain Lead", tier: "balanced" },
+  { width: 1200, name: "Captain Lead", tier: "balanced" },
+  { width: 390, name: "Captain Lead", tier: "balanced", replyName: "Nguyen Hoang Minh Anh Nguyen" },
+  { width: 1024, name: "Captain Lead", tier: "balanced", replyName: "Nguyen Hoang Minh Anh Nguyen" },
 ]) {
-  test(`run label stays contained: ${scenario.name}, ${scenario.tier}, ${scenario.width}px`, async ({ page }, testInfo) => {
+  test(`run label stays contained: ${scenario.name}, ${scenario.tier}, ${scenario.width}px${scenario.replyName ? ", long reply name" : ""}`, async ({ page }, testInfo) => {
     const db = new pg.Client(process.env.DATABASE_URL);
     await db.connect();
     let runtimeId: string | undefined;
     try {
       const workspace = (await api.getWorkspaces())[0]!;
       const user = await db.query('SELECT id FROM "user" WHERE email = $1', [api.getEmail()]);
+      if (scenario.replyName) {
+        await db.query('UPDATE "user" SET name = $1 WHERE id = $2', [scenario.replyName, user.rows[0].id]);
+      }
       const runtime = await db.query(
         `INSERT INTO agent_runtime (workspace_id, name, runtime_mode, provider, status, owner_id)
          VALUES ($1, 'Layout fixture', 'local', 'claude', 'online', $2) RETURNING id`,
@@ -42,11 +49,17 @@ for (const scenario of [
          VALUES ($1, $2, $3, 'completed', now() - interval '14 hours', now() - interval '13 hours') RETURNING id`,
         [agent.rows[0].id, runtimeId, issue.id],
       );
-      await db.query(
+      const root = await db.query(
         `INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, source_task_id, created_at)
-         VALUES ($1, $2, 'agent', $3, 'Layout regression fixture.', $4, now() - interval '13 hours')`,
+         VALUES ($1, $2, 'agent', $3, 'Layout regression fixture.', $4, now() - interval '13 hours') RETURNING id`,
         [workspace.id, issue.id, agent.rows[0].id, task.rows[0].id],
       );
+      await db.query(
+        `INSERT INTO comment (workspace_id, issue_id, author_type, author_id, content, source_task_id, parent_id, created_at)
+         VALUES ($1, $2, $6, $3, 'Reply layout fixture.', $4, $5, now() - interval '12 hours')`,
+        [workspace.id, issue.id, scenario.replyName ? user.rows[0].id : agent.rows[0].id, scenario.replyName ? null : task.rows[0].id, root.rows[0].id, scenario.replyName ? "member" : "agent"],
+      );
+      if (!scenario.replyName) await api.createComment(issue.id, "Human layout fixture.");
       // Only the run metadata is mocked; the root header and its controls are real.
       await page.route(`**/api/issues/${issue.id}/task-runs*`, async (route) => {
         const response = await route.fetch();
@@ -62,7 +75,8 @@ for (const scenario of [
       }, api.getToken());
       await page.setViewportSize({ width: scenario.width, height: 900 });
       await page.goto(`/${workspace.slug}/issues/${issue.identifier}`, { waitUntil: "domcontentloaded" });
-      const chip = page.getByRole("button", { name: /^Run details:/ });
+      const chips = page.getByRole("button", { name: /^Run details:/ });
+      const chip = chips.first();
       await expect(chip).toBeVisible({ timeout: 45_000 });
       await page.evaluate(() => document.fonts.ready);
       const geometry = await chip.evaluate((el) => {
@@ -90,6 +104,50 @@ for (const scenario of [
       await page.screenshot({ path: testInfo.outputPath("run-label.png") });
       console.log(`${scenario.width}px / ${scenario.tier ?? "model only"}: ${JSON.stringify(geometry)}`);
       expect(geometry).toMatchObject({ textInside: true, actionsInside: true, rowOverflow: 0, pageOverflow: 0 });
+      if (scenario.width === 1512) {
+        // The issue pane clears 48rem while the card itself is narrower.
+        for (const text of ["Layout regression fixture.", "Reply layout fixture.", "Human layout fixture."]) {
+          const body = page.getByText(text, { exact: true });
+          await expect(body).toBeVisible();
+          const indent = await body.evaluate((el) => {
+            const block = el.closest("[data-comment-block]")!;
+            return el.getBoundingClientRect().left - block.getBoundingClientRect().left;
+          });
+          expect(indent, text).toBeGreaterThanOrEqual(47);
+        }
+      }
+      const replyBody = page.getByText("Reply layout fixture.", { exact: true });
+      const replyBlock = replyBody.locator("xpath=ancestor::*[@data-comment-block][1]");
+      const replyHeader = replyBlock.locator("[data-comment-actions]").locator("..");
+      await replyHeader.hover();
+      const replyGeometry = await replyHeader.evaluate((header) => {
+        const row = header.getBoundingClientRect();
+        const buttons = [...header.querySelectorAll("[data-comment-actions] button")];
+        return {
+          buttons: buttons.length,
+          actionsInside: buttons.every((button) => {
+            const box = button.getBoundingClientRect();
+            return box.left >= row.left && box.right <= row.right + 1 && box.right <= innerWidth;
+          }),
+          overflow: header.scrollWidth - header.clientWidth,
+        };
+      });
+      await page.screenshot({ path: testInfo.outputPath("reply-actions.png") });
+      console.log("Reply actions:", replyGeometry);
+      expect(replyGeometry.buttons).toBeGreaterThanOrEqual(2);
+      expect(replyGeometry).toMatchObject({ actionsInside: true, overflow: 0 });
+      const identity = await replyHeader.evaluate((header) => {
+        return [...header.children].filter((child) => child.tagName === "SPAN" && child.matches(".text-body.font-medium, .text-label")).map((child) => {
+          const range = document.createRange();
+          range.selectNodeContents(child);
+          // Ellipsis can produce two rects on the same visual line.
+          const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+          return { text: child.textContent, lines };
+        }).filter((item) => item.text?.trim());
+      });
+      console.log("Reply identity:", identity);
+      expect(identity.length).toBeGreaterThanOrEqual(2);
+      for (const item of identity) expect(item.lines, item.text ?? "").toBe(1);
       await chip.click();
       await expect(page.getByText("This run used", { exact: true })).toBeVisible();
       await page.keyboard.press("Escape");
@@ -100,6 +158,9 @@ for (const scenario of [
       if (runtimeId) {
         await db.query("DELETE FROM agent WHERE runtime_id = $1", [runtimeId]);
         await db.query("DELETE FROM agent_runtime WHERE id = $1", [runtimeId]);
+      }
+      if (scenario.replyName) {
+        await db.query('UPDATE "user" SET name = $1 WHERE email = $2', ["E2E User", api.getEmail()]);
       }
       await db.end();
     }
