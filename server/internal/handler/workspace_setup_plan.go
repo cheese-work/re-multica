@@ -84,7 +84,7 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	blockers := []string{}
 	var nameTaken, slugTaken bool
-	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspace WHERE lower(trim(name))=lower(trim($1))), EXISTS(SELECT 1 FROM workspace WHERE slug=$2)`, choice.Target.Name, choice.Target.Slug).Scan(&nameTaken, &slugTaken)
+	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspace w JOIN member m ON m.workspace_id=w.id WHERE m.user_id=$3 AND lower(trim(w.name))=lower(trim($1))), EXISTS(SELECT 1 FROM workspace WHERE slug=$2)`, choice.Target.Name, choice.Target.Slug, parseUUID(requestUserID(r))).Scan(&nameTaken, &slugTaken)
 	if err != nil {
 		writeError(w, 500, "failed to check target availability")
 		return
@@ -100,6 +100,8 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 		mapping[id] = uuid.NewString()
 	}
 	diff := []setupPlanChange{}
+	names := map[string]bool{}
+	duplicateName := false
 	for _, item := range manifest.Items {
 		if !selected[item.ID] {
 			continue
@@ -112,6 +114,14 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 			if override, ok := choice.Overrides[item.ID]; ok {
 				name = override.Name
 			}
+			// These inventory kinds require unique names within their namespace.
+			if item.Kind == "agent" || item.Kind == "squad" || item.Kind == "skill" || item.Kind == "workflow" {
+				key := item.Kind + ":" + name
+				if names[key] {
+					duplicateName = true
+				}
+				names[key] = true
+			}
 			after = struct {
 				Name   string          `json:"name"`
 				Fields json.RawMessage `json:"fields"`
@@ -119,6 +129,9 @@ func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 			}{name, item.Fields, "inert_metadata"}
 		}
 		diff = append(diff, setupPlanChange{item.ID, mapping[item.ID], item.Kind, "create", nil, after})
+	}
+	if duplicateName {
+		blockers = append(blockers, "duplicate_item_name")
 	}
 	// Only typed structural edges are read. No prose substitution, execution
 	// grants, human identities, environment or connection configuration is read.
@@ -175,6 +188,10 @@ const setupPlanReferencesSQL = `
 SELECT source_id::text, reference_id::text FROM (
  SELECT id source_id,workflow_id reference_id FROM project WHERE workspace_id=$1 AND workflow_id IS NOT NULL
  UNION
+ SELECT id,lead_id FROM project WHERE workspace_id=$1 AND lead_type='agent' AND lead_id IS NOT NULL
+ UNION
+ SELECT id,lead_agent_id FROM project WHERE workspace_id=$1 AND lead_agent_id IS NOT NULL
+ UNION
  SELECT w.id,s.id FROM issue_workflow w JOIN issue_status s ON s.workspace_id=w.workspace_id
  AND (s.key=w.initial_status_key OR EXISTS(SELECT 1 FROM jsonb_array_elements(w.steps) step WHERE step->>'status_key'=s.key))
  WHERE w.workspace_id=$1 AND s.archived_at IS NULL
@@ -182,7 +199,8 @@ SELECT source_id::text, reference_id::text FROM (
  SELECT id,leader_id FROM squad WHERE workspace_id=$1 AND archived_at IS NULL
  UNION
  SELECT s.id,m.member_id FROM squad s JOIN squad_member m ON m.squad_id=s.id
- WHERE s.workspace_id=$1 AND s.archived_at IS NULL AND m.member_type='agent'
+ JOIN agent a ON a.id=m.member_id AND a.workspace_id=s.workspace_id
+ WHERE s.workspace_id=$1 AND s.archived_at IS NULL AND m.member_type='agent' AND a.archived_at IS NULL AND a.kind='user'
  UNION
  SELECT id,assignee_id FROM autopilot WHERE workspace_id=$1 AND assignee_type IN ('agent','squad') AND assignee_id IS NOT NULL
  UNION

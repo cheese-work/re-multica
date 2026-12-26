@@ -175,3 +175,30 @@ func TestPlanWorkspaceSetup_OverridesAndSelectedReferences(t *testing.T) {
 		t.Fatalf("hidden selection: %d", w.Code)
 	}
 }
+
+func TestPlanWorkspaceSetup_NameVisibility(t *testing.T) {
+	withFeatureFlag(t, testHandler, featureflags.WorkspaceOnboarding, true)
+	name := "Foreign-" + uuid.NewString()
+	slug := "foreign-" + uuid.NewString()
+	foreign := dbfx.Workspace(t, name, slug)
+	body := strings.Replace(planChoice, `"Replica"`, `"`+strings.ToUpper(name)+`"`, 1)
+	t.Run("foreign name is not exposed", func(t *testing.T) {
+		w := planSetup(t, testUserID, body)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "target_name_taken") {
+			t.Fatalf("foreign name leaked: %d %s", w.Code, w.Body.String())
+		}
+	})
+	t.Run("global slug remains blocked", func(t *testing.T) {
+		w := planSetup(t, testUserID, strings.Replace(planChoice, "replica-plan-test", slug, 1))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "target_slug_taken") {
+			t.Fatalf("foreign slug not blocked: %d %s", w.Code, w.Body.String())
+		}
+	})
+	dbfx.Member(t, foreign, testUserID, "member")
+	t.Run("member name remains blocked", func(t *testing.T) {
+		w := planSetup(t, testUserID, body)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "target_name_taken") {
+			t.Fatalf("member name not blocked: %d %s", w.Code, w.Body.String())
+		}
+	})
+}
