@@ -1,0 +1,107 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/testutil"
+)
+
+// Author pushed on Codex, that run then failed, a later Claude run completed.
+func TestAgentReviewCountsEveryStartedAuthorRun(t *testing.T) {
+	for _, st := range []string{"completed", "failed", "cancelled"} {
+		t.Run(st, func(t *testing.T) {
+			f := newAgentReviewFixture(t, "codex")
+			rt := dbfx.Runtime(t, "probe-"+f.repo+st, testutil.Cols{"provider": "codex"})
+			dbfx.Task(t, f.authorID, testutil.Cols{"status": st, "started_at": time.Now(), "issue_id": f.issueID, "runtime_id": rt,
+				"originator_user_id": testUserID, "accountable_user_id": testUserID})
+			out := f.recordPass(t, reviewHeadH, reviewBaseB)
+			t.Logf("author codex run %s + claude completed, reviewer codex -> %s %s", st, out.State, out.Description)
+			if out.State == "success" {
+				t.Error("FALSE GREEN")
+			}
+		})
+	}
+}
+
+func TestAgentReviewDoesNotRepostUnchangedPending(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.gh.set(func(g *fakeReviewGitHub) { g.head = reviewHeadH2 })
+	f.webhook(t, "synchronize", nil)
+	before, calls := f.gh.statusPosts.Load(), f.gh.calls.Load()
+	for i := 0; i < 20; i++ {
+		dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1`, f.prID)
+		testHandler.RetryAgentReviews(context.Background())
+	}
+	if got := f.gh.statusPosts.Load() - before; got != 0 {
+		t.Fatalf("unchanged pending reposted %d times (%d API calls)", got, f.gh.calls.Load()-calls)
+	}
+}
+
+type rt func(*http.Request) (*http.Response, error)
+
+func (r rt) RoundTrip(q *http.Request) (*http.Response, error) { return r(q) }
+
+// GitHub closes the webhook connection (request ctx cancelled) while a status write hangs.
+func TestAgentReviewCancelledHoldWriteRemainsDue(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	good := testHandler.PRRefresh
+	srv := httptest.NewServer(f.gh.handler(t))
+	defer srv.Close()
+	_, key := generateTestRSAKeyPEM(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	hc := &http.Client{Transport: rt(func(q *http.Request) (*http.Response, error) {
+		if q.Method == "POST" && strings.Contains(q.URL.Path, "/statuses/") {
+			cancel()
+			return nil, context.Canceled
+		}
+		return http.DefaultTransport.RoundTrip(q)
+	})}
+	testHandler.PRRefresh = ghsnapshot.NewManager(ghsnapshot.NewClient("424242", key, srv.URL, hc), testHandler.Queries, testPool, nil)
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels = []string{"hold"} })
+	pr, err := testHandler.Queries.GetGitHubPullRequestByID(context.Background(), parseUUID(f.prID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, posted := testHandler.evaluateAgentReview(ctx, pr, reviewHeadH)
+	testHandler.PRRefresh = good
+	var retry string
+	testPool.QueryRow(context.Background(), `SELECT retry_at::text FROM agent_review_pass WHERE pull_request_id=$1`, f.prID).Scan(&retry)
+	testHandler.RetryAgentReviews(context.Background())
+	t.Logf("decision=%s posted=%v retry_at=%s; status on GitHub after sweep=%s", d.State, posted, retry, f.gh.last(t).State)
+	if f.gh.last(t).State == "success" {
+		t.Error("hold present, status still success, no retry scheduled")
+	}
+}
+
+func TestAgentReviewFailedReadsBackOffWithoutDuplicatePosts(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.gh.set(func(g *fakeReviewGitHub) { g.failFiles = true })
+	f.webhook(t, "reopened", nil)
+	before := f.gh.statusPosts.Load()
+	dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1`, f.prID)
+	testHandler.RetryAgentReviews(context.Background())
+	if f.gh.statusPosts.Load() != before {
+		t.Fatal("same unreadable status posted twice")
+	}
+	var attempts int
+	var delayed bool
+	if err := testPool.QueryRow(context.Background(), `SELECT retry_attempts, retry_at > now() + interval '100 seconds' FROM agent_review_pass WHERE pull_request_id = $1`, f.prID).Scan(&attempts, &delayed); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 2 || !delayed {
+		t.Fatalf("backoff attempts=%d delayed=%v", attempts, delayed)
+	}
+	f.gh.set(func(g *fakeReviewGitHub) { g.failFiles = false })
+	dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1`, f.prID)
+	testHandler.RetryAgentReviews(context.Background())
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+}

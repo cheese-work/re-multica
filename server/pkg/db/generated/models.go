@@ -145,6 +145,8 @@ type AgentReviewPass struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	RetryAt            pgtype.Timestamptz `json:"retry_at"`
 	CleanSessionReason string             `json:"clean_session_reason"`
+	LastStatusKey      string             `json:"last_status_key"`
+	RetryAttempts      int32              `json:"retry_attempts"`
 }
 
 type AgentRuntime struct {

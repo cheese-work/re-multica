@@ -18,7 +18,7 @@ SELECT DISTINCT (a.name || ' (Multica)')::text AS author, r.provider FROM issue_
 JOIN agent_task_queue t ON t.issue_id = l.issue_id
 JOIN agent a ON a.id = t.agent_id
 JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE t.started_at IS NOT NULL AND t.status IN ('running', 'completed') AND l.pull_request_id = $1 AND a.workspace_id = $2 AND a.name || ' (Multica)' = ANY(sqlc.arg('authors')::text[]);
+WHERE t.started_at IS NOT NULL AND l.pull_request_id = $1 AND a.workspace_id = $2 AND a.name || ' (Multica)' = ANY(sqlc.arg('authors')::text[]);
 
 -- name: ListAgentReviewRetries :many
 SELECT p.* FROM github_pull_request p
