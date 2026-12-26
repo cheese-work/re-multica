@@ -7,4 +7,4 @@
 - **Reproduce:** Open Add a machine on upstream; Computer has CLI setup but no packaged server path or runtime-package descriptor.
 - **Retire when:** Upstream provides authenticated package discovery, checksum-gated installation and a responsive server setup path with recovery guidance.
 - **Rollback:** Revert #265 and unset MULTICA_SERVER_PACKAGE; existing Computer setup continues to work.
-- **Upstream checked:** cb0260f685941dfa5aade2f653b6179b91c0cef9 2026-12-26; nearest: [#11906](https://github.com/multica-ai/multica/pull/11906), [#10622](https://github.com/multica-ai/multica/pull/10622); lacks: packaged sandboxed Linux runtime setup.
+- **Upstream checked:** cb0260f685941dfa5aade2f653b6179b91c0cef9 2026-12-26; nearest: https://github.com/multica-ai/multica/pull/11906; lacks: packaged sandboxed Linux runtime setup (also checked [#10622](https://github.com/multica-ai/multica/pull/10622)).
