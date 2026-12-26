@@ -15,7 +15,8 @@ go test ./internal/service -run '^TestRuntimeFallbackHarness$' -count=1 -v -time
 # Service DB tests can skip on an unreachable database and still exit zero.
 if grep -q -- '--- SKIP: TestRuntimeFallbackHarness' "$transcript" ||
    ! grep -q -- '--- PASS: TestRuntimeFallbackHarness ' "$transcript" ||
-   [[ $(grep -c 'hours=.*started=.*stranded=' "$transcript") != 9 ]]; then
-  echo 'Replay incomplete: require a non-skipped PASS and all nine scenario/rule summaries' >&2
+   [[ $(grep -c 'hours=.*started=.*stranded=' "$transcript") != 9 ]] ||
+   [[ $(grep -c 'started-recovery .*completed_elsewhere=.*failed_no_retry=.*stuck=.*run_twice=' "$transcript") != 3 ]]; then
+  echo 'Replay incomplete: require a non-skipped PASS, nine scenario/rule and three started-recovery summaries' >&2
   exit 1
 fi

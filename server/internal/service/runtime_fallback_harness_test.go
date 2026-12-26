@@ -40,6 +40,7 @@ type simResult struct {
 	restarts                          []time.Duration // machine loss to the next start elsewhere
 	starts, stranded, lower, unstable int
 	losses, unfinished                int
+	unfinishedRuns                    []*simClaim
 }
 
 type simClaim struct {
@@ -160,6 +161,7 @@ func simulate(t *testing.T, b simBackend, rng *rand.Rand, down [3][]simWindow) s
 	for _, r := range live {
 		if r.started {
 			res.unfinished++
+			res.unfinishedRuns = append(res.unfinishedRuns, r)
 		}
 	}
 	return res
@@ -252,6 +254,7 @@ func TestRuntimeFallbackHarness(t *testing.T) {
 	for _, sc := range scenarios {
 		for _, rule := range []string{"ordered", "none", "race"} {
 			var all simResult
+			var recovery startedRecoveryResult
 			for trial := range trials {
 				seed := int64(trial + 1)
 				at := 10*time.Minute + time.Duration(rand.New(rand.NewSource(seed)).Int63n(60))*simTick
@@ -261,6 +264,10 @@ func TestRuntimeFallbackHarness(t *testing.T) {
 					b = &simServer{f: f, ordered: rule == "ordered", base: f.now}
 				}
 				r := simulate(t, b, rand.New(rand.NewSource(seed)), sc.down(at))
+				if rule == "ordered" {
+					recovered := b.(*simServer).recoverStarted(r.unfinishedRuns, false)
+					recovery.add(recovered)
+				}
 				all.restarts = append(all.restarts, r.restarts...)
 				all.starts += r.starts
 				all.stranded += r.stranded
@@ -278,6 +285,10 @@ func TestRuntimeFallbackHarness(t *testing.T) {
 				sc.name, rule, trials, all.starts, all.stranded, median, worst, all.lower, all.unstable, all.losses, len(all.restarts), all.unfinished)
 			if rule != "ordered" {
 				continue
+			}
+			recovery.report(t, sc.name)
+			if recovery.completed != all.unfinished || recovery.failed+recovery.stuck+recovery.twice != 0 {
+				t.Errorf("started runs not recovered exactly once: unfinished=%d outcome=%+v", all.unfinished, recovery)
 			}
 			// Detection, one sweep, one poll, the prepare time, and a tick of
 			// rounding for each.

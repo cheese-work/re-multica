@@ -1644,6 +1644,8 @@ jobs:
       - uses: actions/checkout@v6.1.0
         with:
           persist-credentials: false
+      - name: Test fallback harness receipt guard
+        run: bash scripts/runtime-fallback-harness.test.sh
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22

@@ -26,6 +26,12 @@ if bash "$runner" > "$scratch/log" 2>&1; then
 fi
 sed -i '1,2d' "$scratch/output"
 echo '--- PASS: TestRuntimeFallbackHarness (1.00s)' >> "$scratch/output"
+if bash "$runner" > "$scratch/log" 2>&1; then
+  echo 'FAIL: missing started-recovery results were accepted' >&2; exit 1
+fi
+for i in {1..3}; do
+  echo "started-recovery scenario-$i completed_elsewhere=2 failed_no_retry=0 stuck=0 run_twice=0" >> "$scratch/output"
+done
 bash "$runner" > "$scratch/log" 2>&1
 if RUNTIME_FALLBACK_TRIALS=oops bash "$runner" > "$scratch/log" 2>&1; then
   echo 'FAIL: invalid trial count was accepted' >&2; exit 1
