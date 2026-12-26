@@ -95,7 +95,9 @@ func (h *Handler) PutDashboardPage(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("unknown query %q: use one of %s", name, strings.Join(slices.Sorted(maps.Keys(dashboardQueries)), ", "))
 		}
 		// Every query is a workspace total that includes private projects.
-		if !hidden.Empty() {
+		// Connector data is for owners and admins (RC-660); an agent saves
+		// with the role of the member it acts for, and gets no data back.
+		if !hidden.Empty() || dashboardQueries[name].connector != "" && !roleAllowed(member.Role, "owner", "admin") {
 			return fmt.Errorf("%w: %s", forbidden, name)
 		}
 		return nil
@@ -128,13 +130,17 @@ func (h *Handler) PutDashboardPage(w http.ResponseWriter, r *http.Request) {
 // checked against the reader's own access. surface is null before a first save.
 func (h *Handler) GetDashboardPage(w http.ResponseWriter, r *http.Request) {
 	workspaceID := h.resolveWorkspaceID(r)
-	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
+	member, ok := h.workspaceMember(w, r, workspaceID)
+	if !ok {
 		return
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
 	if !ok {
 		return
 	}
+	// As on the metrics endpoint: connector data goes to human owners and admins.
+	actor, _ := h.resolveActor(r, requestUserID(r), workspaceID)
+	connectorData := actor == "member" && roleAllowed(member.Role, "owner", "admin")
 	resp := DashboardPageResponse{Queries: map[string]DashboardQueryData{}}
 	wsUUID := parseUUID(workspaceID)
 	page, err := h.Queries.GetDashboardPage(r.Context(), wsUUID)
@@ -152,6 +158,7 @@ func (h *Handler) GetDashboardPage(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: wsUUID,
 		Since:       pgtype.Date{Time: now.AddDate(0, 0, -dashboardPageDays), Valid: true},
 		Until:       pgtype.Date{Time: now.AddDate(0, 0, 1), Valid: true},
+		AllScopes:   connectorData,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list metrics")
@@ -168,7 +175,7 @@ func (h *Handler) GetDashboardPage(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case !known:
 			data.Status = "unknown_query"
-		case !hidden.Empty():
+		case !hidden.Empty(), q.connector != "" && !connectorData:
 			data.Status = "no_access"
 		case q.connector != "" && (h.ConnectedApps == nil || !h.ConnectedApps.TeamConnected(r.Context(), wsUUID, q.connector)):
 			data.Status = "not_connected"

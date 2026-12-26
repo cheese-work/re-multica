@@ -189,7 +189,7 @@ func sub2apiKeyUsage(ctx context.Context, get Get, now time.Time) ([]Row, error)
 	return rows, nil
 }
 
-// Stored points carry numeric ids only: every member can read them.
+// Stored points carry numeric ids only: owners and admins read them.
 // The pace is used quota over elapsed window: above 1 the quota runs out early.
 func sub2apiQuotaPoints(row Row, now time.Time) []Point {
 	window := row["window"].(string)

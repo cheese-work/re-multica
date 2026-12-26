@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { forwardRef, memo, useCallback, useMemo, useState } from "react";
 import {
   ArrowUpRight,
+  ChartGantt,
   CircleHelp,
   FileText,
   Hash,
@@ -632,6 +633,24 @@ function OpenIssueIconLink({ href }: { href: string }) {
   );
 }
 
+/** Opens what the run used and when, on the page of its agent. */
+function TimelineIconLink({ task }: { task: AgentTask }) {
+  const { t } = useT("agents");
+  const paths = useWorkspacePaths();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<AppLink href={`${paths.agentDetail(task.agent_id)}?run=${task.id}&issue=${task.issue_id}`} />}
+        aria-label={t(($) => $.run_timeline.link)}
+        className={`flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground ${TOUCH_ACTION_CLASS}`}
+      >
+        <ChartGantt className="h-3.5 w-3.5" aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent>{t(($) => $.run_timeline.link)}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 // The rows are intentionally non-clickable so neither destination is
 // privileged — issue detail and transcript are equally valid follow-ups.
 // focus-within keeps the action slot reachable for keyboard users; touch
@@ -711,6 +730,7 @@ function LiveTaskRow({
         {activeTaskTimeText(task, t, timeAgo)}
       </span>
       <div className={HOVER_ACTIONS_CLASS}>
+        {hasIssue && task.started_at && <TimelineIconLink task={task} />}
         {showTranscript && (
           <TranscriptButton
             task={task}
@@ -824,6 +844,7 @@ const RecentTaskRow = memo(function RecentTaskRow({
       </span>
       <div className={HOVER_ACTIONS_CLASS}>
         {hasIssue && <OpenIssueIconLink href={issueHref} />}
+        {hasIssue && task.started_at && <TimelineIconLink task={task} />}
         <TranscriptButton
           task={task}
           agentName={agentName}
@@ -843,7 +864,7 @@ function Sep() {
   return <span className="mx-1 text-faint-foreground">·</span>;
 }
 
-function taskStatusLabel(status: AgentTask["status"], t: AgentsT): string {
+export function taskStatusLabel(status: AgentTask["status"], t: AgentsT): string {
   switch (status) {
     case "queued":
     case "deferred":

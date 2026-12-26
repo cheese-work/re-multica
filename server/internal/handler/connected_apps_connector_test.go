@@ -59,6 +59,9 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 		return out
 	}
 
+	if _, _, ok, _ := f.h.ConnectedApps.AccountQuota(ctx); ok {
+		t.Fatal("no quota is read before an admin connects")
+	}
 	f.h.ConnectedApps.CollectConnectorMetrics(ctx)
 	if got := stored(); got != "" {
 		t.Fatalf("nothing is collected before an admin connects: %s", got)
@@ -95,6 +98,12 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	f.h.AppsRemoteGateway(w, withURLParam(req, "app", "sub2api"))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"key_name":"runner"`) {
 		t.Fatalf("call: %d %s", w.Code, w.Body.String())
+	}
+
+	// The burn governor (RC-659) reads the same quota for the connected team.
+	got, rows, ok, err := f.h.ConnectedApps.AccountQuota(ctx)
+	if err != nil || !ok || uuidToString(got) != testWorkspaceID || len(rows) != 1 || rows[0]["used_percent"] != 55.0 {
+		t.Fatalf("AccountQuota = %v %v %v %v", got, rows, ok, err)
 	}
 
 	f.h.ConnectedApps.CollectConnectorMetrics(ctx)

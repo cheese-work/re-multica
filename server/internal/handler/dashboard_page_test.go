@@ -69,6 +69,30 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 		t.Fatalf("quota card = %+v", got)
 	}
 
+	// Connector data is for owners and admins (RC-660): a member sees the
+	// delivery cards only, and an agent run reads no app data.
+	member := createPlainMember(t, "rc661-member@multica.test")
+	agent := newRequest("GET", "/api/dashboard/page", nil)
+	agent.Header.Set("X-Actor-Source", "task_token")
+	agent.Header.Set("X-Agent-ID", "00000000-0000-0000-0000-000000000661")
+	for name, req := range map[string]*http.Request{
+		"member":            newRequestAs(member, "GET", "/api/dashboard/page", nil),
+		"agent of an owner": agent,
+	} {
+		w := httptest.NewRecorder()
+		testHandler.GetDashboardPage(w, req)
+		var page DashboardPageResponse
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil ||
+			page.Queries["sub2api.quota_pace_7d"].Status != "no_access" || page.Queries["delivery.usd_per_merged_pr"].Status != "ok" {
+			t.Fatalf("%s read: %d %s", name, w.Code, w.Body.String())
+		}
+	}
+	denied := httptest.NewRecorder()
+	testHandler.PutDashboardPage(denied, newRequestAs(member, "PUT", "/api/dashboard/page", map[string]string{"source": good}))
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("member save of a quota card: %d %s", denied.Code, denied.Body.String())
+	}
+
 	// A member who cannot see every project may neither save nor read the data.
 	outsider := dbfx.User(t, "rc661-outsider", "rc661-outsider@example.com")
 	dbfx.Member(t, testWorkspaceID, outsider, "member")

@@ -28,6 +28,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"agent_review_pass":                  workspaceDelete,
 	"dashboard_page":                     workspaceDelete,
 	"metric_point":                       workspaceDelete,
+	"burn_decision":                      workspaceDelete,
 	"agent_runtime":                      workspaceDelete,
 	"agent_runtime_move":                 workspaceDelete,
 	"agent_runtime_pool_member":          workspaceDelete,

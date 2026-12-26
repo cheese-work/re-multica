@@ -258,6 +258,33 @@ func (s *Service) runConnectorMetrics(ctx context.Context) {
 	}
 }
 
+// AccountQuota reads the Sub2API account quota for the burn governor. ok is
+// false when no connected team account asks for it.
+func (s *Service) AccountQuota(ctx context.Context) (pgtype.UUID, []Row, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, connectorMetricsTimeout)
+	defer cancel()
+	for _, app := range s.RemoteApps() {
+		c := app.connector
+		if c == nil || c.Slug != "sub2api" {
+			continue
+		}
+		workspace, err := util.ParseUUID(c.WorkspaceID)
+		if err != nil {
+			continue
+		}
+		if _, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam); err != nil {
+			continue
+		}
+		for _, q := range c.Queries {
+			if q.Name == "get_account_quota" {
+				rows, err := c.run(ctx, q, s.now())
+				return workspace, rows, true, err
+			}
+		}
+	}
+	return pgtype.UUID{}, nil, false, nil
+}
+
 // CollectConnectorMetrics stores what each connected connector reads today, so
 // a page can show it without a run. When a read fails, today's stored values of
 // that query become null rather than passing for current.
