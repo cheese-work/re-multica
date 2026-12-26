@@ -29,8 +29,11 @@ function options() {
 function production(path) {
   if (/^(docs|design|fork-features|scripts|\.github|\.agents|\.claude|e2e)\//.test(path) ||
       path.startsWith("apps/docs/") || path.startsWith("server/pkg/db/generated/")) return false;
-  if (/(^|\/)(__tests__|__mocks__|tests?|testdata|test[-_]?helpers?|test[-_]?utils?|test[-_]?fixtures|fixtures|mocks)(\/|[._-])/.test(path) ||
-      /(?:[._-](?:test|spec|testutil|testutils|testhelpers?))\.[^.]+$/.test(path) ||
+  // Test directory names are exact path components. Production names such as
+  // test_connection.go or openapi-spec.ts must still consume the budget.
+  if (/(^|\/)(__tests__|__mocks__|tests?|testdata|test[-_]?helpers?|test[-_]?utils?|test[-_]?fixtures|fixtures|mocks)\//.test(path) ||
+      /_test\.go$|\.(test|spec)\.[^/]+$/.test(path) ||
+      /(^|\/)(test[-_]?helpers?|test[-_]?utils?|test[-_]?fixtures)\.[^/]+$/.test(path) ||
       /(^|\/)reserved-slugs\.ts$/.test(path)) return false;
   return /\.(go|sql)$/.test(path) || /^(apps|packages)\/.*\.(ts|tsx|js|jsx|mjs|css)$/.test(path);
 }

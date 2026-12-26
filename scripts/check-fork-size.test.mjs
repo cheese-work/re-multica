@@ -104,7 +104,9 @@ test("missing refs, unrelated histories and binary production content fail close
 test("production filtering counts all supported languages and excludes tests, helpers and generated files", (t) => {
   const f = fixture(t);
   for (const path of ["server/main.go", "server/migrations/001.sql", "other/schema.sql",
-    ...["ts", "tsx", "js", "jsx", "mjs", "css"].map(ext => `apps/web/main.${ext}`), "packages/core/main.ts"]) f.put(path, 1);
+    ...["ts", "tsx", "js", "jsx", "mjs", "css"].map(ext => `apps/web/main.${ext}`), "packages/core/main.ts",
+    "server/internal/handler/test_connection.go", "packages/views/test-connection-button.tsx",
+    "server/tool_spec.go", "packages/core/openapi-spec.ts"]) f.put(path, 1);
   for (const path of ["server/main_test.go", "server/internal/testutil/db.go", "server/internal/metrics/testutil.go",
     "server/fixtures/sample.sql", "packages/core/main.test.ts", "apps/web/main.spec.tsx",
     "apps/web/test-helpers.ts", "apps/web/__tests__/main.ts", "apps/web/__mocks__/main.js",
@@ -114,7 +116,7 @@ test("production filtering counts all supported languages and excludes tests, he
   f.commit();
   const result = f.check();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /PR size: 10 /);
+  assert.match(result.stdout, /PR size: 14 /);
 });
 
 test("renames across the production boundary, unusual paths and binaries are counted safely", (t) => {
