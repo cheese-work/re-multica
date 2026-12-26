@@ -46,3 +46,16 @@ test("performance proof runner parses before it starts migrations", () => {
   const result = spawnSync("bash", ["-n", "scripts/perf/regression-guard.sh"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
 });
+
+test("resolved views perf task retains dependency cache inputs", () => {
+  const result = spawnSync("pnpm", ["exec", "turbo", "test", "--filter=@multica/views", "--dry=json"], {
+    env: { ...process.env, MULTICA_PERF_GUARD: "1" }, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const task = JSON.parse(result.stdout).tasks.find((task) => task.taskId === "@multica/views#test");
+  assert.ok(task.resolvedTaskDefinition.dependsOn.includes("^cache-inputs"), "views tests must hash dependency sources");
+  for (const dependency of ["@multica/ui#cache-inputs", "@multica/core#cache-inputs"]) {
+    assert.ok(task.dependencies.includes(dependency), `missing resolved dependency ${dependency}`);
+  }
+  assert.ok(task.environmentVariables.specified.env.includes("MULTICA_PERF_GUARD"));
+});
