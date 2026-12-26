@@ -1,11 +1,10 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { taskUsageOptions } from "@multica/core/agents";
 import { runtimeOrderOptions } from "@multica/core/agents/runtime-order";
 import { ApiError } from "@multica/core/api";
-import { taskMessagesOptions, useTaskMessages } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { issueDetailOptions, issueTasksOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { issueRouteRef, useWorkspacePaths } from "@multica/core/paths";
@@ -17,7 +16,6 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { useIsMobile } from "@multica/ui/hooks/use-mobile";
 import { AlertCircle, Clock, type IconComponent, Plug } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
-import { buildTimeline, type TimelineItem } from "../../common/task-transcript";
 import { HiddenDetailsNotice } from "../../common/task-transcript/tool-details-hidden";
 import { waterfallBarPosition } from "../../common/task-transcript/waterfall";
 import { useViewingTimezone } from "../../common/use-viewing-timezone";
@@ -27,20 +25,18 @@ import { CollectionPageState } from "../../layout/collection-page";
 import { OBJECT_PAGE_BODY, ObjectPage, ObjectPanelSection, ObjectProperty, ObjectSectionEmpty } from "../../layout/object-page";
 import { AppLink } from "../../navigation";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
-import { useMinuteTick } from "../../runtimes/components/rate-limit-section";
 import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { SkillIcon } from "../../skills/lib/skill-icon";
 import {
   handoffNotes,
   runChain,
-  runSegments,
   timeAt,
-  timelineRows,
   wasHandedOver,
   type HandoffNote,
   type RunSegment,
   type TimelineRow,
 } from "../run-timeline";
+import { useRunLog } from "../use-run-log";
 import { formatDurationMs, taskStatusLabel } from "./tabs/activity-tab";
 
 const LAYOUT_ID = "multica_agent_run_timeline_layout";
@@ -93,34 +89,15 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
   const { getActorName } = useActorName();
   const [showUnused, setShowUnused] = useState(false);
   const last = chain.at(-1)!;
-  const live = last.status === "running";
-
-  const lastLog = useTaskMessages(last, live, !last.transcript_purged_at);
-  const earlierLogs = useQueries({
-    queries: chain.slice(0, -1).map((run) => ({
-      ...taskMessagesOptions(run.id),
-      enabled: !run.transcript_purged_at,
-      // A log another view cached while the run worked can lack its end.
-      staleTime: 0,
-    })),
-  });
-  const logs = [...earlierLogs, lastLog];
   const comments = useQuery(issueTimelineOptions(issue.id));
   const { data: servers = [] } = useQuery({ ...agentMcpServersOptions(agent.id), enabled: canEdit });
-  const usage = useQuery({ ...taskUsageOptions(wsId, last.id), enabled: !live });
-  const order = useQuery({ ...runtimeOrderOptions(wsId, agent.id), enabled: canEdit && live });
-
-  const items = new Map<string, TimelineItem[]>(
-    chain.map((run, index) => [run.id, run.transcript_purged_at ? [] : buildTimeline(logs[index]?.data ?? [])]),
-  );
-  // The clock ticks once a minute; a newer message moves it on.
-  const now = Math.max(useMinuteTick(), Date.parse(items.get(last.id)?.at(-1)?.created_at ?? "") || 0);
-  const segments = runSegments(chain, now);
-  const rows = timelineRows(segments, items, {
+  const { live, now, segments, rows, durationMs, failed, loaded, retry } = useRunLog(chain, {
     skills: agent.skills.filter(({ enabled }) => enabled !== false).map(({ name }) => name),
     servers: servers.filter(({ enabled }) => enabled !== false).map(({ name }) => name),
   });
-  const duration = formatDurationMs(segments.reduce((sum, { startMs, endMs }) => sum + endMs - startMs, 0));
+  const duration = formatDurationMs(durationMs);
+  const usage = useQuery({ ...taskUsageOptions(wsId, last.id), enabled: !live });
+  const order = useQuery({ ...runtimeOrderOptions(wsId, agent.id), enabled: canEdit && live });
 
   const machines = new Map(
     buildRuntimeMachines(runtimes, { now, currentUserId }).flatMap((machine) =>
@@ -157,14 +134,13 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
     });
   // Withheld details or a cleared log: a row with no call seen may still have been used.
   const incomplete = rows.hidden || cleared.length > 0;
-  const failed = logs.find((log) => log.isError && !log.data);
 
   let chart: ReactNode;
   if (cleared.length === chain.length) {
     chart = <ObjectSectionEmpty icon={Clock} description={clearedText(last)} />;
   } else if (failed) {
-    chart = <LoadFailed onRetry={() => logs.forEach((log) => log.isError && void log.refetch())} />;
-  } else if (chain.some((run, index) => !run.transcript_purged_at && !logs[index]?.data)) {
+    chart = <LoadFailed onRetry={retry} />;
+  } else if (!loaded) {
     chart = <Skeleton className="h-40 w-full" />;
   } else {
     chart = (
@@ -292,7 +268,7 @@ function Axis({ segments, live, compact, clock, machineOf, nameOf }: {
                   compact && index === segments.length - 1 && "-mr-11")}>
                   {machine && !compact && <ProviderLogo provider={machine.provider} className="size-4 shrink-0" />}
                   <span className="truncate">{stillHere ? name : label}</span>
-                  {stillHere && <span className="shrink-0 font-medium text-brand">{t(($) => $.run_timeline.now)}</span>}
+                  {stillHere && <span className="shrink-0 font-medium">{t(($) => $.run_timeline.now)}</span>}
                 </span>
               </li>
             );

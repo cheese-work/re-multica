@@ -1,0 +1,21 @@
+---
+title: Preview interaction proofs
+---
+
+| Command | Subcommand | Purpose | Flags |
+| --- | --- | --- | --- |
+| `issue` | `preview-proof add <id>` / `preview-proof list <id>` | 프리뷰 조작 기록을 추가하고 조회 | `add`: `--pull-request`, `--head-sha`, `--preview-url`, `--steps-file`, `--attachment-id`. 첨부 파일 중 하나 이상은 동영상이어야 하며, 기록은 수정하거나 삭제할 수 없음 |
+
+The server records the writer and time. Use an issue attachment ID for each video; upload the video to the issue before recording proof.
+
+```bash
+multica issue preview-proof add RC-712 --pull-request https://github.com/example/repo/pull/1 --head-sha FULL_HEAD_SHA --preview-url https://preview.example.test --steps-file ./steps.json --attachment-id VIDEO_ATTACHMENT_ID
+multica issue preview-proof list RC-712 --output json
+```
+`steps.json` contains an array such as:
+
+```json
+[{"action":"click Save","expected":"toast","observed":"toast","passed":true}]
+```
+
+A draft counts as open. Failed steps may be recorded. With `transition_evidence_gate` enabled, a `gate2_preview` decision requires every open linked PR to have proof at its current head, with every step passed, an agent writer different from the agent moving the status, and a video still attached to the issue. The gate is off by default.

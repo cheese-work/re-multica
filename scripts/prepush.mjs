@@ -15,6 +15,7 @@ import { CHECKS, runChecks } from "./run-frontend-quality.mjs";
 // need a database, and the link of everything else the package imports.
 export const GUARDS = [
   ["internal/testutil/ddl_guard_test.go"],
+  ["internal/testutil/database_url.go", "internal/testutil/database_url_guard_test.go"],
   ["internal/agentsecret/guard_test.go", "internal/agentsecret/guard_norace_test.go"],
   ["internal/handler/workspace_write_fence_scan_test.go"],
   ["internal/handler/internal_error_boundary_test.go"],
@@ -44,7 +45,7 @@ function unitTests(root, goFiles) {
     if (tests.length === 0) continue;
     const read = (file) => readFileSync(join(root, dir, file), "utf8");
     const pkg = dir.slice("server/".length);
-    if (tests.some((file) => read(file).includes("DATABASE_URL"))) {
+    if (tests.some((file) => /DATABASE_URL|\bDatabaseURL\(/.test(read(file)))) {
       skipped.push(`${pkg} (needs a database)`);
     } else if (!SLOW_PACKAGES.has(pkg)) {
       fast.push(`./${pkg}`);

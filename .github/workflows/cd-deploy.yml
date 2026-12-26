@@ -197,6 +197,8 @@ jobs:
       group: cd-deploy-e5
       cancel-in-progress: false
     timeout-minutes: 15
+    outputs:
+      served: ${{ steps.verify.outputs.served }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
     steps:
@@ -213,9 +215,32 @@ jobs:
       - name: Check the runner platform
         run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
       - name: Check E5 still serves the deployed digests, recreating dead containers once
+        id: verify
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
         run: node scripts/cd-deploy.mjs verify
+
+  # Records what E5 serves now as a `live` GitHub deployment, which releases work waiting for a
+  # deployment: the candidate after a passed verify, or the commit a rollback restored. It checks
+  # nothing out, and only this job may write deployments.
+  record:
+    needs: verify
+    if: ${{ always() && needs.verify.outputs.served != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      deployments: write
+    steps:
+      - name: Record the live deployment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SERVED_SHA: ${{ needs.verify.outputs.served }}
+        # The default required_contexts would refuse a commit that has any check not green.
+        run: |
+          set -euo pipefail
+          id="$(jq -n --arg ref "$SERVED_SHA" '{ref: $ref, environment: "live", auto_merge: false, required_contexts: [], production_environment: true}' |
+            gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
 
   # Red here means the deploy is fine but the design canvas is behind: the run names the UI commits
   # that the Doop Baseline page does not show. See scripts/doop-baseline.mjs.

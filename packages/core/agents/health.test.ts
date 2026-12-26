@@ -7,31 +7,67 @@ import { modelWarning, providerFailureStreak } from "./health";
 // A Hermes profile that defines one named provider.
 const listed = [{ id: "custom:alpha:model-a" }, { id: "custom:alpha:model-b" }];
 
+function warn(
+  model: string,
+  models: { id: string }[] | undefined,
+  { provider = "hermes", ...agent }: Partial<Parameters<typeof modelWarning>[0]> & { provider?: string } = {},
+) {
+  return modelWarning({ custom_args: [], ...agent, model }, provider, models);
+}
+
 describe("modelWarning", () => {
   it("names a provider the runtime does not have", () => {
-    expect(modelWarning("custom:beta:model-a", listed)).toEqual({
+    expect(warn("custom:beta:model-a", listed)).toEqual({
       kind: "unknown_provider",
       provider: "custom:beta",
     });
   });
 
   it("accepts a listed model, with or without its provider", () => {
-    expect(modelWarning("custom:alpha:model-a", listed)).toBeNull();
-    expect(modelWarning("model-b", listed)).toBeNull();
-    expect(modelWarning("", listed)).toBeNull();
+    expect(warn("custom:alpha:model-a", listed)).toBeNull();
+    expect(warn("model-b", listed)).toBeNull();
+    expect(warn("", listed)).toBeNull();
   });
 
   it("does not blame the provider for an unlisted model it has", () => {
-    expect(modelWarning("custom:ALPHA:model-z", listed)).toEqual({ kind: "unlisted" });
-    expect(modelWarning("model-z", listed)).toEqual({ kind: "unlisted" });
+    expect(warn("custom:ALPHA:model-z", listed)).toEqual({ kind: "unlisted" });
+    expect(warn("model-z", listed)).toEqual({ kind: "unlisted" });
   });
 
   it("cannot judge without a list or with an agent-selected profile", () => {
-    expect(modelWarning("custom:beta:model-a", undefined)).toEqual({ kind: "unverified" });
-    expect(modelWarning("custom:beta:model-a", [])).toEqual({ kind: "unverified" });
-    expect(modelWarning("custom:beta:model-a", listed, ["--profile", "other"])).toEqual({
-      kind: "unverified",
-    });
+    const unverified = { kind: "unverified" };
+    expect(warn("custom:beta:model-a", undefined)).toEqual(unverified);
+    expect(warn("custom:beta:model-a", [])).toEqual(unverified);
+    expect(warn("custom:beta:model-a", listed, { custom_args: ["--profile", "other"] })).toEqual(unverified);
+    // HERMES_HOME selects a profile too: neither a warning nor a pass holds.
+    for (const model of ["custom:beta:model-a", "custom:alpha:model-a"]) {
+      expect(warn(model, listed, { has_custom_env: true, has_custom_hermes_home: true })).toEqual(unverified);
+    }
+  });
+
+  it("reads HERMES_HOME only where it applies", () => {
+    const unknown = { kind: "unknown_provider", provider: "custom:beta" };
+    const apiKeyOnly = { has_custom_env: true, has_custom_hermes_home: false };
+    expect(warn("custom:beta:model-a", listed, apiKeyOnly)).toEqual(unknown);
+    expect(warn("custom:beta:model-a", listed, { provider: "pi", has_custom_hermes_home: true })).toEqual(unknown);
+    // An older backend sends only has_custom_env.
+    expect(warn("custom:beta:model-a", listed, { has_custom_env: true })).toEqual({ kind: "unverified" });
+  });
+
+  it("accepts a Claude alias, which the list never names", () => {
+    const claude = [{ id: "claude-sonnet-5-6" }];
+    for (const alias of ["sonnet", "opus[1m]", "haiku", "default"]) {
+      expect(warn(alias, claude, { provider: "claude" })).toBeNull();
+    }
+    expect(warn("sonet", claude, { provider: "claude" })).toEqual({ kind: "unlisted" });
+    expect(warn("sonnet", claude)).toEqual({ kind: "unlisted" });
+  });
+
+  it("stays quiet for a runtime that publishes no list", () => {
+    for (const provider of ["amp", "qwen", "droid"]) {
+      expect(warn("model-a", [], { provider })).toBeNull();
+      expect(warn("model-a", undefined, { provider })).toEqual({ kind: "unverified" });
+    }
   });
 });
 

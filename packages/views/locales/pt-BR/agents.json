@@ -75,7 +75,9 @@
     "fallback_runtime_cloud": "Nuvem",
     "actions_aria": "Ações da linha",
     "task_count_one": "{{count}} execução",
-    "task_count_other": "{{count}} execuções"
+    "task_count_other": "{{count}} execuções",
+    "queued_count_one": "{{count}} na fila",
+    "queued_count_other": "{{count}} na fila"
   },
   "activity_tooltip": {
     "last_7_days": "Últimos 7 dias",
@@ -1195,7 +1197,36 @@
     "failed": "Não foi possível carregar a frequência de uso.",
     "add_skill": "Adicionar skill",
     "add_tool": "Adicionar ferramenta",
-    "no_tools": "Nenhuma ferramenta atribuída"
+    "no_tools": "Nenhuma ferramenta atribuída",
+    "calls_one": "{{count}} chamada",
+    "calls_other": "{{count}} chamadas",
+    "calls_now_one": "{{count}} chamada, agora",
+    "calls_now_other": "{{count}} chamadas, agora",
+    "not_yet": "Ainda não",
+    "live_caption": "Espessura da linha: chamadas nesta execução."
+  },
+  "run_timeline": {
+    "link": "Ver linha do tempo",
+    "open_issue": "Abrir {{issue}}",
+    "this_run": "Esta execução",
+    "runs_on": "Executa em",
+    "ran_on": "Executou em",
+    "so_far": "{{duration}} até agora.",
+    "using": "Usando {{name}}.",
+    "drained": "{{name}}, depois esvaziada",
+    "current": "{{name}}, agora",
+    "now": "Agora",
+    "handoff": "Passagem às {{time}}",
+    "no_note": "{{name}} não deixou nenhuma nota.",
+    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "not_started": "Esta execução ainda não começou",
+    "not_found": "Execução não encontrada",
+    "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
+    "load_failed": "Não foi possível carregar esta execução",
+    "unused_one": "{{count}} não usado nesta execução",
+    "unused_other": "{{count}} não usados nesta execução",
+    "unrecorded_one": "{{count}} sem uso registrado",
+    "unrecorded_other": "{{count}} sem uso registrado"
   },
   "run_timeline": {
     "link": "Ver linha do tempo",

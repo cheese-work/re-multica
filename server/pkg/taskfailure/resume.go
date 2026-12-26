@@ -32,6 +32,13 @@ func InvalidRequestReason(raw string) Reason {
 	return ""
 }
 
+// RefusedResume reports whether Hermes refused a resumed session's prompt
+// because the session already holds input it accepted before a daemon stop
+// (RC-726). That session takes no further prompt; only a fresh one can run.
+func RefusedResume(errText string) bool {
+	return strings.Contains(errText, "unknown_execution: do not resend")
+}
+
 // UnresumableHistory reports whether an agent error means the conversation
 // history itself can no longer be sent to the provider: a message already
 // baked into the transcript carries empty content, so every resume of that

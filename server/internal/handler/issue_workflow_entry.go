@@ -490,11 +490,23 @@ func writeTransitionGateError(w http.ResponseWriter, err error) bool {
 }
 
 // withDecisionKind puts decision_kind on r's context; an unknown kind answers 400 and returns nil.
-func withDecisionKind(w http.ResponseWriter, r *http.Request, raw string) *http.Request {
+func (h *Handler) withDecisionKind(w http.ResponseWriter, r *http.Request, raw string) *http.Request {
 	kind, err := transitiongate.ParseDecisionKind(raw)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil
 	}
-	return r.WithContext(transitiongate.WithDecisionKind(r.Context(), kind))
+	ctx := transitiongate.WithDecisionKind(r.Context(), kind)
+	if kind == "gate2_preview" {
+		actorType, actorID := h.resolveActor(r, requestUserID(r), h.resolveWorkspaceID(r))
+		if actorType == "agent" {
+			id, err := util.ParseUUID(actorID)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid moving agent")
+				return nil
+			}
+			ctx = transitiongate.WithMovingAgent(ctx, id)
+		}
+	}
+	return r.WithContext(ctx)
 }

@@ -69,29 +69,17 @@ const (
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()
-	dbURL := os.Getenv("DATABASE_URL")
-	dbConfigured := dbURL != ""
-	if !dbConfigured {
-		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
+	dbURL := testutil.DatabaseURL()
 
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
-		if dbConfigured {
-			fmt.Fprintln(os.Stderr, "Failed to configure handler test database from DATABASE_URL")
-			os.Exit(1)
-		}
-		fmt.Printf("Skipping tests: could not connect to database: %v\n", err)
-		os.Exit(0)
+		fmt.Fprintln(os.Stderr, "Failed to configure handler test database from DATABASE_URL")
+		os.Exit(1)
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		if dbConfigured {
-			fmt.Fprintln(os.Stderr, "Failed to connect to handler test database configured by DATABASE_URL")
-			os.Exit(1)
-		}
-		fmt.Printf("Skipping tests: database not reachable: %v\n", err)
-		os.Exit(0)
+		fmt.Fprintln(os.Stderr, "Failed to connect to handler test database configured by DATABASE_URL")
+		os.Exit(1)
 	}
 
 	queries := db.New(pool)

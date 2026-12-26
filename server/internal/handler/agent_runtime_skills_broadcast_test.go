@@ -45,10 +45,7 @@ func TestSetAgentRuntimeSkillEnabledBroadcastsAgentStatus(t *testing.T) {
 		if !ok {
 			return
 		}
-		agent, ok := payload["agent"].(AgentResponse)
-		if !ok {
-			return
-		}
+		agent := decodeAgentEventResponse(t, payload["agent"])
 		mu.Lock()
 		broadcasts = append(broadcasts, agent.ID)
 		mu.Unlock()

@@ -63,7 +63,7 @@ func (s *Service) TeamConnected(ctx context.Context, workspaceID pgtype.UUID, sl
 }
 
 // TeamOnly reports an app that has no personal account.
-func (a RemoteApp) TeamOnly() bool { return a.connector != nil }
+func (a RemoteApp) TeamOnly() bool { return a.connector != nil || a.guard != nil }
 
 // Query is one entry of a connector's manifest. Fields is its output schema:
 // a result with any other field, type or a missing field is refused.

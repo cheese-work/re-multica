@@ -138,9 +138,9 @@ export function AgentProfileCard({ agentId }: AgentProfileCardProps) {
         {!isArchived && canOpenProfile && (
           <RuntimePlaceNote agent={agent} runtimes={runtimes} canManage={canEdit.allowed} detail />
         )}
-        <ModelRow model={agent.model} thinkingLevel={agent.thinking_level} />
-        {agent.skills.length > 0 && (
-          <SkillsRow skills={agent.skills.map((s) => s.name)} />
+        <ModelRow model={agent.model ?? ""} thinkingLevel={agent.thinking_level} />
+        {(agent.skills?.length ?? 0) > 0 && (
+          <SkillsRow skills={(agent.skills ?? []).map((s) => s.name)} />
         )}
         {owner && <MetaRow label={t(($) => $.profile_card.owner_label)} value={owner.name} />}
       </div>

@@ -382,6 +382,7 @@ const SearchIssueResultSchema = IssueSchema.safeExtend({
 
 export const SearchIssuesResponseSchema = z.object({
   issues: z.array(SearchIssueResultSchema).default([]),
+  comments_incomplete: z.boolean().optional().catch(undefined),
 }).loose();
 
 export const EMPTY_SEARCH_ISSUES_RESPONSE: SearchIssuesResponse = {
@@ -666,6 +667,7 @@ const AgentInvocationTargetSchema: z.ZodType<AgentInvocationTarget> = z
 // name, avatar_url, and a couple of flags for the assignee picker + chat
 // header; everything else is informational and safe to default.
 export const AgentSchema: z.ZodType<Agent> = z.object({
+  setup_redacted: z.boolean().optional(),
   id: z.string(),
   workspace_id: z.string().default(""),
   runtime_id: z.string().default(""),

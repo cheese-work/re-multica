@@ -114,4 +114,28 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 	assertHookDenies(t, run(t.TempDir(), "gh -R cheese-work/re-multica pr checks 66 --watch"), true)
 	assertHookDenies(t, run(t.TempDir(), "gh -R cheese-work/re-multica pr checks 66"), false)
 	assertHookDenies(t, run("", "gh run watch 42"), false)
+	assertHookDenies(t, run(t.TempDir(), "go test ./..."), true)
+	assertHookDenies(t, run(t.TempDir(), "go test ./internal/handler -run TestX"), false)
+	assertHookDenies(t, run(t.TempDir(), "MULTICA_ALLOW_WHOLE_SUITE=1 bun run test"), false)
+	assertHookDenies(t, run("", "bun run test"), false)
+}
+
+func TestCIWaitHookWholeSuites(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	for _, tc := range []struct {
+		command string
+		deny    bool
+	}{
+		{"go test ./...", true},
+		{"go test ./internal/handler", true},
+		{"bun run test", true},
+		{"bunx vitest run", true},
+		{"go test ./internal/handler -run TestX", false},
+		{"bunx vitest run tests/a.test.ts", false},
+		{"pnpm --filter @multica/core test a.test.ts", false},
+	} {
+		t.Run(tc.command, func(t *testing.T) { assertHookDenies(t, runCIWaitHook(t, bashHookInput(tc.command)), tc.deny) })
+	}
+	t.Setenv(cli.TaskConfigRootEnv, "")
+	assertHookDenies(t, runCIWaitHook(t, bashHookInput("go test ./...")), false)
 }

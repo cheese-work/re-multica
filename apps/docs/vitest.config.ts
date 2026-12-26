@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 import path from "path";
 
@@ -6,6 +7,7 @@ export default defineConfig({
     jsx: { runtime: "automatic" },
   },
   test: {
+    maxWorkers: Math.max(1, Math.min(8, availableParallelism() - 1)),
     environment: "node",
     globals: true,
     include: ["**/*.test.{ts,tsx}"],

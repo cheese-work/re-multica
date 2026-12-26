@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { resolve } from "path";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
@@ -11,6 +12,7 @@ export default defineConfig({
     ],
   },
   test: {
+    maxWorkers: Math.max(1, Math.min(8, availableParallelism() - 1)),
     globals: true,
     include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
     environment: "jsdom",

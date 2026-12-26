@@ -64,7 +64,8 @@ func TestIssueCreateInAgentRunNeedsProjectOrParent(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runIssueCreate: %v", err)
 			}
-			if _, ok := posted["project_id"]; ok {
+			_, explicitProject := tc.flags["project"]
+			if _, ok := posted["project_id"]; ok != explicitProject {
 				t.Fatalf("project_id sent: %v", posted)
 			}
 		})

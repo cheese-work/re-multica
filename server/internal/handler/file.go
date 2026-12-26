@@ -42,6 +42,7 @@ var extContentTypes = map[string]string{
 	".mjs":  "application/javascript",
 	".json": "application/json",
 	".wasm": "application/wasm",
+	".mov":  "video/quicktime",
 }
 
 const defaultAttachmentDownloadURLTTL = 30 * time.Minute
