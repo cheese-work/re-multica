@@ -268,7 +268,7 @@ function Axis({ segments, live, compact, clock, machineOf, nameOf }: {
                   compact && index === segments.length - 1 && "-mr-11")}>
                   {machine && !compact && <ProviderLogo provider={machine.provider} className="size-4 shrink-0" />}
                   <span className="truncate">{stillHere ? name : label}</span>
-                  {stillHere && <span className="shrink-0 font-medium text-brand">{t(($) => $.run_timeline.now)}</span>}
+                  {stillHere && <span className="shrink-0 font-medium">{t(($) => $.run_timeline.now)}</span>}
                 </span>
               </li>
             );
