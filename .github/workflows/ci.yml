@@ -1104,6 +1104,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
+        id: go
         uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
@@ -1116,12 +1117,43 @@ jobs:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
 
+      # Cross-compiled objects cannot reuse the Linux race cache. Keep a
+      # separate rolling cache, with only successful main pushes publishing.
+      # Vet still executes on every run, including a cache hit.
+      - name: Resolve Darwin build cache key
+        id: gocache
+        run: echo "prefix=go-build-darwin-arm64-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Darwin build cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.gocache.outputs.prefix }}
+
+      - name: Mark Darwin build cache epoch
+        run: touch -d '-1 hour' "$RUNNER_TEMP/darwin-build-epoch"
+
       - name: Vet darwin build
         working-directory: server
         env:
           GOOS: darwin
           GOARCH: arm64
         run: go vet ./...
+
+      # As in backend-tests, discard historical objects this run did not use.
+      - name: Prune Darwin build cache
+        if: ${{ github.event_name == 'push' && steps.gocache.outcome == 'success' }}
+        run: |
+          find ~/.cache/go-build -mindepth 2 -maxdepth 2 \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/darwin-build-epoch" -exec rm -rf {} +
+
+      - name: Save Darwin build cache
+        if: ${{ github.event_name == 'push' && steps.gocache.outcome == 'success' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.prefix }}${{ github.sha }}
 
   # Preserve the existing required-check name while allowing tests, generated
   # SQL verification, and the vulnerability scan to run independently.
