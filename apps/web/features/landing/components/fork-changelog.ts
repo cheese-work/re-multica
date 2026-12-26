@@ -73,7 +73,7 @@ const ictDay = (iso: string) => new Date(Date.parse(iso) + 7 * 60 * 60 * 1000).t
 
 // Valid deploys: first is the one Live build, shas are unique, every one dated and counted.
 function validDeploys(value: unknown, entries: ForkEntry[]): ForkDeploy[] | undefined {
-  if (!Array.isArray(value) || !value.length || !entries.length) return undefined;
+  if (!Array.isArray(value) || !value.length) return undefined;
   const shas = new Set<string>();
   for (const [index, deploy] of value.entries()) {
     if (!deploy || typeof deploy.sha !== "string" || !deploy.sha || shas.has(deploy.sha) ||
@@ -148,7 +148,8 @@ export function parseForkChangelog(contents: string): ForkChangelog {
       }
       ids.add(entry.id);
     }
-    return { status: parsed.entries.length ? "populated" : "empty", releases: forkReleases(parsed.entries, validDeploys(parsed.deploys, parsed.entries)) };
+    const releases = forkReleases(parsed.entries, validDeploys(parsed.deploys, parsed.entries));
+    return { status: releases.length ? "populated" : "empty", releases };
   } catch {
     return unavailableFork;
   }
