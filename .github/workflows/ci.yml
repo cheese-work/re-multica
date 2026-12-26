@@ -71,6 +71,9 @@ jobs:
       - name: Test CI selection
         run: node --test scripts/ci-scope.test.mjs
 
+      - name: Check verification feature map
+        run: node scripts/check-verification-map.mjs
+
       - name: Find the last green main commit
         id: green
         if: github.event_name == 'push'
