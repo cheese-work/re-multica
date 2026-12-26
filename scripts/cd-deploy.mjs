@@ -55,7 +55,7 @@ export function authorize(env, mergedBy = "") {
 
 // Small fail-closed SQL allowlist. Unsupported syntax requires an allowed actor.
 export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Set()) {
-  const tokens = sql.match(/--[^\n]*(?:\n|$)|\/\*[^]*?\*\/|'(?:''|[^'\\])*'|"(?:""|[^"\\])*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+|[^]/gi) ?? [];
+  const tokens = sql.match(/--[^\r\n]*(?:[\r\n]|$)|\/\*[^]*?\*\/|'(?:''|[^'\\])*'|"(?:""|[^"\\])*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+|[^]/gi) ?? [];
   let clean = "";
   for (const t of tokens) {
     if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; continue; }
