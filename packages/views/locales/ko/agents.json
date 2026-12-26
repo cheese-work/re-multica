@@ -1177,7 +1177,8 @@
     "not_found": "실행을 찾을 수 없습니다",
     "not_found_hint": "삭제되었거나 해당 태스크에 접근 권한이 없을 수 있습니다.",
     "load_failed": "이 실행을 불러오지 못했습니다",
-    "unused_other": "이 실행에서 사용하지 않음 {{count}}개"
+    "unused_other": "이 실행에서 사용하지 않음 {{count}}개",
+    "unrecorded_other": "사용 기록 없음 {{count}}개"
   },
   "runtime_order": {
     "where": {

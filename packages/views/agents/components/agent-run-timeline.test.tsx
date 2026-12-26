@@ -146,6 +146,24 @@ describe("AgentRunTimeline", () => {
     expect(row("changelog").getByText("—")).toBeInTheDocument();
   });
 
+  it.each([
+    ["the server withheld the details", () => api.listTaskMessages.mockResolvedValue([call(SECOND, 1, "Bash", 1, { details_hidden: true })])],
+    ["an earlier log was cleared", () => api.listTasksByIssue.mockResolvedValue([takeover, { ...drained, transcript_purged_at: ago(1), transcript_purged_by: "u-2" }])],
+  ])("calls no folded row unused on a phone when %s", async (_name, arrange) => {
+    mobile.current = true;
+    arrange();
+    renderTimeline();
+    expect(await screen.findByRole("button", { name: /with no recorded use/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /not used/ })).toBeNull();
+  });
+
+  it("counts no row of a partly cleared log as zero", async () => {
+    api.listTasksByIssue.mockResolvedValue([takeover, { ...drained, transcript_purged_at: ago(1), transcript_purged_by: "u-2" }]);
+    renderTimeline();
+    expect(await screen.findByText(/Run log cleared by Sam/)).toBeInTheDocument();
+    expect(row("changelog").getByText("—")).toBeInTheDocument();
+  });
+
   it("shows nothing of a run whose issue the reader may not open", async () => {
     api.getIssue.mockRejectedValue(new ApiError("issue not found", 404, "Not Found"));
     renderTimeline();
