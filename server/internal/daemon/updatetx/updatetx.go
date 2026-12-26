@@ -267,7 +267,7 @@ func (cfg Config) block(ctx context.Context, j *journal) error {
 	return errors.Join(ErrBlocked, err)
 }
 
-// alert keeps one incident per attempt in the outbox until the collector takes it.
+// alert keeps one incident per attempt and result in the outbox until the collector takes it.
 // It reports whether the incident was recorded.
 func (cfg Config) alert(ctx context.Context, j *journal, result string) bool {
 	next := "check why the release failed before approving another"
@@ -281,7 +281,7 @@ func (cfg Config) alert(ctx context.Context, j *journal, result string) bool {
 	in := Incident{j.ID, cfg.Host, j.From, j.To, reason, result, next}
 	data, _ := json.Marshal(in)
 	fmt.Fprintf(os.Stderr, "multica update incident: %s\n", data)
-	err := writeDurable(cfg.dir().path("incident-"+j.ID+".json"), data, 0o600)
+	err := writeDurable(cfg.dir().path("incident-"+j.ID+"-"+result+".json"), data, 0o600)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "multica update incident not saved: %v\n", err)
 		return cfg.send(ctx, in) // no outbox entry to retry from

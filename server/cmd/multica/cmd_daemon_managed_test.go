@@ -45,15 +45,6 @@ func TestManagedInstallRefusesAShellStart(t *testing.T) {
 	const idle, live = "shell-start-test", "shell-restart-test"
 	home := mkProfiles(t, idle, live)
 
-	// Restart has a login and a running daemon it could stop.
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{}`)) }))
-	defer api.Close()
-	config := filepath.Join(home, ".multica", "profiles", live, "config.json")
-	if err := os.WriteFile(config, []byte(`{"token":"test","server_url":"`+api.URL+`"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	stopped := fakeRunningDaemon(t, live)
-
 	command := func(profile string) *cobra.Command {
 		cmd := &cobra.Command{}
 		cmd.Flags().String("profile", profile, "")
@@ -64,23 +55,42 @@ func TestManagedInstallRefusesAShellStart(t *testing.T) {
 	for name, run := range map[string]func() error{
 		"start":              func() error { return runDaemonBackground(command(idle)) },
 		"start --foreground": func() error { return runDaemonForeground(command(idle)) },
-		"restart":            func() error { return runDaemonRestart(command(live), nil) },
+		"autostart enable":   func() error { return runDaemonAutostartEnable(command(idle), nil) },
 	} {
 		if err := run(); err == nil || !strings.HasPrefix(err.Error(), refusal) {
 			t.Errorf("%s = %v", name, err)
 		}
 	}
-	select {
-	case <-stopped:
-		t.Error("restart stopped the running daemon")
-	default:
-	}
+
+	// Restart has a login and a running daemon it could stop. Its own subtest, so
+	// that a busy port skips only this case.
+	t.Run("restart", func(t *testing.T) {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{}`)) }))
+		defer api.Close()
+		config := filepath.Join(home, ".multica", "profiles", live, "config.json")
+		if err := os.WriteFile(config, []byte(`{"token":"test","server_url":"`+api.URL+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stopped := fakeRunningDaemon(t, live)
+		if err := runDaemonRestart(command(live), nil); err == nil || !strings.HasPrefix(err.Error(), refusal) {
+			t.Errorf("restart = %v", err)
+		}
+		select {
+		case <-stopped:
+			t.Error("restart stopped the running daemon")
+		default:
+		}
+	})
 }
 
 func TestManagedUnitMayStartItsDaemon(t *testing.T) {
 	t.Setenv("MULTICA_DAEMON_UPDATE_JOURNAL", markManaged(t))
 	if err := refuseUnguardedStart(true); err != nil {
 		t.Fatalf("the unit's own start = %v", err)
+	}
+	t.Setenv("MULTICA_DAEMON_UPDATE_JOURNAL", t.TempDir())
+	if err := refuseUnguardedStart(true); err == nil {
+		t.Fatal("a start that names another journal was allowed")
 	}
 }
 

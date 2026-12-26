@@ -5,7 +5,7 @@
 - **PR:** #216
 - **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
 - **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. `go test ./internal/daemon/releasechannel` covers the policy checks, staging and quarantine.
-- **Scope:** `server/internal/daemon/releasechannel` only. It has no caller yet: RC-190 slice 3b, the update helper command, is its consumer, so it is not unused code.
+- **Scope:** `server/internal/daemon/releasechannel` only. `Stage` and `Quarantine` share one lock, the generation of every authentic newer policy is saved even when it is refused, and `Recheck` confirms that a staged release is still approved. It has no caller yet: the RC-190 update helper command is its consumer, so it is not unused code.
 - **Upstream checked:** 8398936ae8ac2a9bde52dd9bb63392debbb6ec19 2026-12-26; nearest: none (searched: signed release policy daemon update; daemon update signature verification ed25519; staged daemon release channel quarantine); lacks: a signed, expiring release approval with replay protection, and staging that leaves the live binary alone
 - **Retire when:** Upstream verifies a signed, expiring release policy with generation replay protection, pins and quarantine, and stages the approved binary without installing it, so the same tests pass against upstream code.
 - **Rollback:** Revert the PR. Delete any `channel-state.json` and `*.staged` files an administrator created in the private state directory.

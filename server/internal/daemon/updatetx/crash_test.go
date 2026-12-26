@@ -329,7 +329,7 @@ func TestFailedQuarantineStillRestores(t *testing.T) {
 func TestAlertIsSentWhenTheIncidentCannotBeSaved(t *testing.T) {
 	s, a := newInstall(t, deadImage)
 	// A directory where the incident file goes makes the write fail.
-	if err := os.Mkdir(s.file("state/incident-a1.json"), 0o700); err != nil {
+	if err := os.Mkdir(s.file("state/incident-a1-rolled_back.json"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := Run(context.Background(), s.config(), a); !errors.Is(err, ErrRolledBack) {
