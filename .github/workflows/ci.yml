@@ -51,7 +51,6 @@ jobs:
       images: ${{ steps.decide.outputs.images }}
       e2e: ${{ steps.decide.outputs.e2e }}
       full: ${{ steps.decide.outputs.full }}
-      go_base: ${{ steps.green.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
@@ -777,12 +776,11 @@ jobs:
           bash scripts/test-go.test.sh
           node --test scripts/go-affected-packages.test.mjs scripts/test-go-handler-shard.test.mjs
 
-      # PRs use their merge base; main uses the last green CI tree, retaining
-      # any earlier unvalidated changes. Unknown diffs and full runs use ALL.
+      # Only PRs use affected packages. Main must run the full suite because
+      # tests also depend on CLI builds and source scans outside import edges.
       - name: Resolve affected Go packages
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PUSH_BASE_SHA: ${{ needs.changes.outputs.go_base }}
         run: node scripts/go-test-scope.mjs > "$RUNNER_TEMP/affected-go-packages.txt"
 
       - name: Test
@@ -871,7 +869,6 @@ jobs:
       - name: Resolve affected Go packages
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PUSH_BASE_SHA: ${{ needs.changes.outputs.go_base }}
         run: node scripts/go-test-scope.mjs > "$RUNNER_TEMP/affected-go-packages.txt"
 
       - name: Test agent package
@@ -968,7 +965,6 @@ jobs:
       - name: Resolve affected Go packages
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PUSH_BASE_SHA: ${{ needs.changes.outputs.go_base }}
         run: node scripts/go-test-scope.mjs > "$RUNNER_TEMP/affected-go-packages.txt"
 
       - name: Run migrations
@@ -1062,7 +1058,6 @@ jobs:
       - name: Resolve affected Go packages
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PUSH_BASE_SHA: ${{ needs.changes.outputs.go_base }}
         run: node scripts/go-test-scope.mjs > "$RUNNER_TEMP/affected-go-packages.txt"
 
       - name: Test migrate package

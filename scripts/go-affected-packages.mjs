@@ -4,8 +4,8 @@
 //
 // Fail-closed contract: any non-.go change, out-of-server change, missing git
 // base, deleted/unlisted package, or error prints `ALL` so scripts/test-go.sh
-// runs the full suite. PRs and main pushes use this through go-test-scope.mjs;
-// merge_group and scheduled/manual full runs never narrow Go tests.
+// runs the full suite. Only PRs use this through go-test-scope.mjs;
+// main, merge_group and scheduled/manual full runs never narrow Go tests.
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
