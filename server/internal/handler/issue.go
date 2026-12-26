@@ -3745,7 +3745,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Title = ""
 	}
-	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
+	if r = h.withDecisionKind(w, r, req.DecisionKind); r == nil {
 		return
 	}
 
@@ -4574,7 +4574,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
-	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
+	if r = h.withDecisionKind(w, r, req.DecisionKind); r == nil {
 		return
 	}
 
@@ -5565,7 +5565,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
-	if r = withDecisionKind(w, r, req.Updates.DecisionKind); r == nil {
+	if r = h.withDecisionKind(w, r, req.Updates.DecisionKind); r == nil {
 		return
 	}
 
