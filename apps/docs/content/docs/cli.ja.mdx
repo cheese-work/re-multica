@@ -591,7 +591,6 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `pull-requests <id>` | 関連付けられた PR を一覧 | |
 | | `pull-requests link <id> <pr-url>` | タイトルとブランチにタスクキーがない同期済み PR を関連付け | `unlink` で外した PR の復元にも使えます |
 | | `pull-requests unlink <id> <pr>` | 関連付けた PR を外し、以後自動で関連付けない | `<pr>` は PR の URL、番号、または id |
-| | `preview-proof add <id>` / `preview-proof list <id>` | プレビュー操作の記録を追加・一覧表示 | `add`: `--pull-request`, `--head-sha`, `--preview-url`, `--steps-file`, `--attachment-id`. 添付の少なくとも 1 つは動画。記録は編集・削除できない |
 | | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`: タスクのコメントをピン留めまたは解除 |
 | | `question ask <issue-id>` | エージェントの次の実行が待つ質問カードを投稿；[エージェントの質問に答える](/comments#エージェントの質問に答える)を参照 | `--file`（必須、JSON の質問）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | アクティビティ記録とコメントを時系列で表示 | `--action`（繰り返し可）、`--activity-only`、`--since`、`--tail` |
