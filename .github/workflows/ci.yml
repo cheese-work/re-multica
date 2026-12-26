@@ -97,6 +97,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           NO_BASELINE: ${{ github.event_name == 'push' && steps.green.outputs.sha == '' }}
+          PUSH_BASE_SHA: ${{ steps.green.outputs.sha }}
           FILTER_RESULTS: ${{ toJSON(steps.filter.outputs) }}
         run: node scripts/ci-scope.mjs decide
 

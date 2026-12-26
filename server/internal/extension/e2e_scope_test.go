@@ -13,10 +13,10 @@ import (
 const serverModulePrefix = "github.com/multica-ai/multica/"
 
 // TestE2EExcludedPathsNotImportedByServer guarantees that every server path
-// excluded from PR-side browser E2E in .github/ci-e2e-exclude.json stays
+// excluded from PR/push browser E2E in .github/ci-e2e-exclude.json stays
 // unreachable from cmd/server and cmd/migrate. If either binary ever imports an
 // excluded package, this test fails so the exclusion is removed before E2E
-// silently skips a real server dependency on PRs.
+// silently skips a real server dependency.
 func TestE2EExcludedPathsNotImportedByServer(t *testing.T) {
 	t.Parallel()
 
