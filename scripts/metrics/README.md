@@ -65,7 +65,7 @@ The snapshot keeps ids, identifiers, statuses, timestamps, model names and token
 
 ## Daily delivery metrics (RC-663)
 
-`metric_points.py` turns a scorecard snapshot into `metric_point` rows: one per metric, maker and ICT day, upserted, so a re-run never duplicates. Read them with `GET /api/dashboard/metrics?since=2026-12-19&until=2026-12-26`. `value: null` means "no data", never 0.
+`metric_points.py` turns a scorecard snapshot into `metric_point` rows: one per metric, maker and ICT day, upserted, so a re-run never duplicates. Read them with `GET /api/dashboard/metrics?since=2026-12-19&until=2026-12-26`. `value: null` means "no data", never 0. Members get delivery totals (`maker`) only; other scopes need an owner or admin.
 
 | Metric | Meaning (over the day's default-branch merges) |
 |---|---|

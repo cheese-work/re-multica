@@ -189,7 +189,7 @@ func sub2apiKeyUsage(ctx context.Context, get Get, now time.Time) ([]Row, error)
 	return rows, nil
 }
 
-// Stored points carry numeric ids only: every member can read them.
+// Stored points carry numeric ids only: owners and admins read them.
 func sub2apiQuotaPoints(row Row, now time.Time) []Point {
 	p := Point{Metric: "sub2api_quota_used_percent_" + row["window"].(string), ScopeType: "sub2api_account",
 		ScopeID: strconv.FormatInt(row["account_id"].(int64), 10), Day: now.In(ictZone)}
