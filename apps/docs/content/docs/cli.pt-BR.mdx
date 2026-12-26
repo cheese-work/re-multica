@@ -535,7 +535,7 @@ multica api GET /api/runtimes
 multica api GET '/api/issues?limit=5'
 ```
 
-O caminho deve começar com `/api/`; redirecionamentos não são seguidos, um status fora de 2xx encerra com código diferente de zero, e `DELETE` pede confirmação, a menos que você passe `--yes`. Envie o corpo com `--field key=value` (strings) ou `--input <file|->` (JSON). Dentro de uma execução de agente, somente `GET` é permitido.
+O caminho deve começar com `/api/`; redirecionamentos não são seguidos, um status fora de 2xx encerra com código diferente de zero, e todo método diferente de `GET` pede confirmação, a menos que você passe `--yes` (obrigatório quando o corpo vem da entrada padrão). Envie o corpo com `--field key=value` (strings) ou `--input <file|->` (JSON). Dentro de uma execução de agente, somente `GET` é permitido.
 
 ## IDs e formatos de saída
 

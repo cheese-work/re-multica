@@ -526,7 +526,7 @@ multica api GET /api/runtimes
 multica api GET '/api/issues?limit=5'
 ```
 
-路徑必須以 `/api/` 開頭；不跟隨重新導向，非 2xx 狀態以非零值結束，`DELETE` 會先詢問確認，除非傳入 `--yes`。請求內容用 `--field key=value`（字串）或 `--input <file|->`（JSON）提供。在代理執行中只允許 `GET`。
+路徑必須以 `/api/` 開頭；不跟隨重新導向，非 2xx 狀態以非零值結束，除 `GET` 以外的方法都會先詢問確認，除非傳入 `--yes`（從標準輸入讀取請求內容時必須傳入）。請求內容用 `--field key=value`（字串）或 `--input <file|->`（JSON）提供。在代理執行中只允許 `GET`。
 
 ## ID 和輸出格式
 

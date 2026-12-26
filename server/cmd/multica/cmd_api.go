@@ -26,13 +26,15 @@ workspace and token, and print the response.
 
 The server applies the same access checks as for any other client. The path
 must start with /api/ and may carry a query string. Redirects are not followed.
+Every method other than GET asks first, because some POST routes delete data;
+pass --yes to skip the prompt (required when the body comes from stdin).
 Inside an agent run only GET is allowed; use the named commands to make changes.
 
 Prefer a named command when one exists.`,
 	Example: `  $ multica api GET /api/runtimes
   $ multica api GET '/api/issues?limit=5'
-  $ multica api PATCH /api/issues/<id> --field title='New title'
-  $ echo '{"enabled":false}' | multica api PUT <path> --input -`,
+  $ multica api PATCH /api/issues/<id> --field title='New title' --yes
+  $ echo '{"enabled":false}' | multica api PUT <path> --input - --yes`,
 	Args: exactArgs(2),
 	RunE: runAPI,
 }
@@ -42,7 +44,7 @@ func init() { addAPIFlags(apiCmd) }
 func addAPIFlags(cmd *cobra.Command) {
 	cmd.Flags().String("input", "", "Read the JSON request body from a file, or - for stdin")
 	cmd.Flags().StringArray("field", nil, "Add a string field to the JSON request body as key=value (repeatable; use --input for other types)")
-	cmd.Flags().BoolP("yes", "y", false, "Send a DELETE without asking")
+	cmd.Flags().BoolP("yes", "y", false, "Send a write request without asking")
 }
 
 // apiPathPattern is deliberately narrow: no percent escapes, backslashes or
@@ -88,8 +90,8 @@ func runAPI(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if yes, _ := cmd.Flags().GetBool("yes"); method == http.MethodDelete && !yes {
-		fmt.Fprintf(os.Stderr, "Send DELETE %s? [y/N] ", path)
+	if yes, _ := cmd.Flags().GetBool("yes"); method != http.MethodGet && !yes {
+		fmt.Fprintf(os.Stderr, "Send %s %s? [y/N] ", method, path)
 		var answer string
 		fmt.Fscanln(cmd.InOrStdin(), &answer)
 		if answer = strings.ToLower(answer); answer != "y" && answer != "yes" {

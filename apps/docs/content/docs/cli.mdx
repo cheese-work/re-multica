@@ -550,7 +550,7 @@ multica api GET /api/runtimes
 multica api GET '/api/issues?limit=5'
 ```
 
-The path must start with `/api/`; redirects are not followed, a non-2xx status exits non-zero, and `DELETE` asks first unless you pass `--yes`. Send a body with `--field key=value` (strings) or `--input <file|->` (JSON). Inside an agent run only `GET` is allowed.
+The path must start with `/api/`; redirects are not followed, a non-2xx status exits non-zero, and every method other than `GET` asks first unless you pass `--yes` (required when the body comes from stdin). Send a body with `--field key=value` (strings) or `--input <file|->` (JSON). Inside an agent run only `GET` is allowed.
 
 ## IDs and output formats
 

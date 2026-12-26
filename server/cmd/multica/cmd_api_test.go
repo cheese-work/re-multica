@@ -91,8 +91,8 @@ func TestAPISendsBody(t *testing.T) {
 		args  []string
 		want  string
 	}{
-		{"", []string{"POST", "/api/x", "--field", "a=1,2", "--field", "b=c=d"}, `POST application/json {"a":"1,2","b":"c=d"}`},
-		{`{"n":1}`, []string{"PUT", "/api/x", "--input", "-"}, `PUT application/json {"n":1}`},
+		{"", []string{"POST", "/api/x", "--field", "a=1,2", "--field", "b=c=d", "--yes"}, `POST application/json {"a":"1,2","b":"c=d"}`},
+		{`{"n":1}`, []string{"PUT", "/api/x", "--input", "-", "--yes"}, `PUT application/json {"n":1}`},
 		{"y\n", []string{"DELETE", "/api/x"}, "DELETE  "},
 		{"", []string{"DELETE", "/api/x", "--yes"}, "DELETE  "},
 	} {
@@ -108,15 +108,21 @@ func TestAPIRefusesBeforeSending(t *testing.T) {
 	for _, args := range [][]string{
 		{"HEAD", "/api/x"},
 		{"DELETE", "/api/x"}, // no confirmation
+		{"POST", "/api/issues/batch-delete"},
+		{"PUT", "/api/x"},
+		{"PATCH", "/api/x"},
 		{"GET", "/api/x", "--field", "a=b"},
-		{"POST", "/api/x", "--field", "a"},
-		{"POST", "/api/x", "--field", "a=1", "--field", "a=2"},
-		{"POST", "/api/x", "--field", "a=1", "--input", "-"},
-		{"POST", "/api/x", "--input", "-"}, // empty, not JSON
+		{"POST", "/api/x", "--yes", "--field", "a"},
+		{"POST", "/api/x", "--yes", "--field", "a=1", "--field", "a=2"},
+		{"POST", "/api/x", "--yes", "--field", "a=1", "--input", "-"},
+		{"POST", "/api/x", "--yes", "--input", "-"}, // empty, not JSON
 	} {
 		if _, err := runAPITest(t, "", args...); err == nil {
 			t.Errorf("%v: want error", args)
 		}
+	}
+	if _, err := runAPITest(t, "n\n", "POST", "/api/issues/batch-delete"); err == nil {
+		t.Error("declined POST: want error")
 	}
 	if n := hits.Load(); n != 0 {
 		t.Fatalf("server received %d requests, want 0", n)
@@ -176,7 +182,7 @@ func TestAPIDoesNotFollowRedirects(t *testing.T) {
 			hits := apiTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, target, status)
 			})
-			_, err := runAPITest(t, "", "POST", "/api/x", "--field", "a=b")
+			_, err := runAPITest(t, "", "POST", "/api/x", "--field", "a=b", "--yes")
 			if err == nil || !strings.Contains(err.Error(), "redirects are not followed") {
 				t.Errorf("%d %s: err = %v", status, target, err)
 			}
