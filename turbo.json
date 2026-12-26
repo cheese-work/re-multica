@@ -98,6 +98,9 @@
     // closes that without side effects: `^typecheck` would also work but drags
     // three real `tsc --noEmit` runs (~223 CPU-seconds) into the test job, and
     // `^test` would serialise the suites behind each other.
+    "@multica/views#test": {
+      "env": ["MULTICA_PERF_GUARD"]
+    },
     "test": {
       "dependsOn": ["^cache-inputs"]
     },

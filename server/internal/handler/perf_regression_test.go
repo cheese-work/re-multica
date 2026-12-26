@@ -30,7 +30,7 @@ import (
 // any machine, because statement counts do not depend on clock noise. Timing,
 // allocations and plans go to an optional report for relative comparison.
 //
-// The guard is opt-in so the shared handler suite does not pay for it:
+// CI enables the guard in the required handler job; local runs can opt in:
 //
 //	MULTICA_PERF_GUARD=1 go test ./internal/handler -run TestPerfRegressionGuard -count=1
 //
@@ -596,6 +596,7 @@ func TestPerfRegressionGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("daemon_claim", testPerfDaemonClaim)
 	for _, failure := range perfGuardFailures(smallRuns, largeRuns) {
 		t.Error(failure)
 	}
@@ -640,5 +641,63 @@ func BenchmarkPerfRegression(b *testing.B) {
 				b.ReportMetric(float64(len(stmts)), "queries/op")
 			})
 		}
+	}
+}
+
+// testPerfDaemonClaim measures the actual mutating sqlc claim, then explains it
+// in a rolled-back transaction so the plan check cannot dispatch another task.
+func testPerfDaemonClaim(t *testing.T) {
+	for _, size := range []int{perfSmallIssues, perfLargeIssues} {
+		t.Run(fmt.Sprintf("queue=%d", size), func(t *testing.T) {
+			ctx := t.Context()
+			runtimeID := dbfx.Runtime(t, "perf claim runtime")
+			agentID := dbfx.Agent(t, "perf claim agent", runtimeID)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("agent_id = $1"), agentID)
+			dbfx.Exec(t, `INSERT INTO agent_task_queue (agent_id, runtime_id, status, priority, created_at)
+  SELECT $1, $2, 'queued', 0, TIMESTAMPTZ '2026-01-01' + n * INTERVAL '1 second'
+  FROM generate_series(1, $3::int) n`, agentID, runtimeID, size)
+			dbfx.Exec(t, "ANALYZE agent_task_queue")
+			var first string
+			dbfx.QueryRow(t, `SELECT id FROM agent_task_queue WHERE agent_id = $1 ORDER BY created_at, id LIMIT 1`, agentID).Scan(&first)
+			h, recorder := newPerfRecordingHandler(t)
+			recorder.take()
+			start := time.Now()
+			claimed, err := h.Queries.ClaimAgentTask(ctx, db.ClaimAgentTaskParams{
+				AgentID: parseUUID(agentID), RuntimeID: parseUUID(runtimeID), PrepareLeaseSecs: 60,
+			})
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if uuidToString(claimed.ID) != first || claimed.Status != "dispatched" {
+				t.Fatalf("claim returned %s (%s), want oldest task %s dispatched", uuidToString(claimed.ID), claimed.Status, first)
+			}
+			stmts := recorder.take()
+			if len(stmts) != 1 || perfQueryName(stmts[0].SQL) != "ClaimAgentTask" {
+				t.Fatalf("claim must use one statement: %v", stmts)
+			}
+			dbfx.Exec(t, "UPDATE agent_task_queue SET status = 'queued', dispatched_at = NULL WHERE id = $1", first)
+			tx, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			var raw []byte
+			if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+stmts[0].SQL, stmts[0].Args...).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			var plans []struct{ Plan map[string]any }
+			if err := json.Unmarshal(raw, &plans); err != nil || len(plans) != 1 {
+				t.Fatalf("invalid claim plan: %s (%v)", raw, err)
+			}
+			if size == perfLargeIssues {
+				perfWalkPlan(plans[0].Plan, func(node map[string]any) {
+					if node["Node Type"] == "Seq Scan" && node["Relation Name"] == "agent_task_queue" {
+						t.Errorf("daemon_claim: sequential scan of agent_task_queue at %d tasks: %s", size, raw)
+					}
+				})
+			}
+			t.Logf("daemon_claim queue=%d statements=1 duration=%v", size, elapsed)
+		})
 	}
 }
