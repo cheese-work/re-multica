@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily issue-estimate catch-up. Single writer; no model calls.
-Preview: issue-estimate-batch.py PROJECT
-Apply:   issue-estimate-batch.py PROJECT --write
+Preview: issue-estimate-batch.py PROJECT --rollout-start RFC3339
+Apply:   issue-estimate-batch.py PROJECT --rollout-start RFC3339 --write
 All reads and validation finish before writes. Each issue is one complete KV
 write; a write failure exits nonzero with completed IDs for safe retry.
 """
@@ -31,7 +31,7 @@ def decode(metadata):
     return copy.deepcopy(value)
 
 
-def plan(source, now):
+def plan(source, now, rollout_start):
     rows, stored = [], {}
     for raw in source:
         old = decode(raw.get("metadata") or {})
@@ -60,22 +60,23 @@ def plan(source, now):
             value["done"] = row["done"]
         if value != old:
             changes.append((row["id"], value))
-        # Never score newly backfilled forecasts as out-of-sample evidence.
-        if (value.get("recorded_at") is not None and row["done"] is not None
-                and value["recorded_at"] < row["done"]):
+        # First-run reconstruction uses only history before first_run. Include
+        # fast issues completed between daily collections; exclude pre-rollout work.
+        if row["done"] is not None and row["first"] >= rollout_start:
             pred = {m: value["forecast"].get(m, {}) for m in e.METRICS}
             outcomes.append((row, pred))
             week = dt.datetime.fromtimestamp(row["done"], dt.timezone.utc).strftime("%G-W%V")
             weeks.setdefault(week, []).append((row, pred))
     result = dict(agent_hours=e.summary(outcomes)["agent_hours"],
                   weekly={k: e.summary(v)["agent_hours"] for k, v in weeks.items()},
-                  started=len(rows), selected=len(changes), backfill_excluded=True)
+                  started=len(rows), selected=len(changes), rollout_start=rollout_start,
+                  pre_rollout_excluded=True)
     return changes, result
 
 
-def run(projects, write=False):
+def run(projects, rollout_start, write=False):
     source = e.collect(projects, metadata=True)
-    changes, report = plan(source, time.time())
+    changes, report = plan(source, time.time(), rollout_start)
     # Validate every encoded value before the first request can mutate anything.
     encoded = [(i, json.dumps(v, allow_nan=False)) for i, v in changes]
     completed = []
@@ -90,12 +91,21 @@ def run(projects, write=False):
     return dict(status="applied" if write else "preview", issues=completed, **report)
 
 
+def rollout_stamp(value):
+    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise argparse.ArgumentTypeError("rollout start requires an explicit timezone")
+    return parsed.timestamp()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("projects", nargs="+")
     parser.add_argument("--write", action="store_true")
+    parser.add_argument("--rollout-start", required=True, type=rollout_stamp,
+                        help="Fixed first-run cohort cutoff (RFC3339); reuse on every run")
     args = parser.parse_args()
-    print(json.dumps(run(args.projects, args.write), indent=2, allow_nan=False))
+    print(json.dumps(run(args.projects, args.rollout_start, args.write), indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

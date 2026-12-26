@@ -51,8 +51,8 @@ data out of Git; use synthetic fixtures in tests. Run the guard with
 ## Scheduled catch-up
 
 ```sh
-python3 scripts/issue-estimate-batch.py PROJECT_UUID         # preview
-python3 scripts/issue-estimate-batch.py PROJECT_UUID --write # single writer
+python3 scripts/issue-estimate-batch.py PROJECT_UUID --rollout-start 2026-01-01T00:00:00Z         # preview
+python3 scripts/issue-estimate-batch.py PROJECT_UUID --rollout-start 2026-01-01T00:00:00Z --write # single writer
 ```
 
 This collects started issues, freezes missing forecasts and fills missing actuals
@@ -64,8 +64,13 @@ Do not run overlapping writers; the metadata CLI has no compare-and-set operatio
 A timed-out write has an unknown outcome; retry reads metadata again.
 
 The batch output includes UTC weekly agent-time P80 coverage and median miss.
-It scores stored forecasts only when their recording timestamp precedes completion;
-new backfills and legacy forecasts without recording time are excluded.
+Choose one fixed rollout cutoff before the first scheduled run and keep it unchanged.
+The example date above is illustrative; use your deployment's cutoff. Scoring uses
+first-run time at or after that cutoff, including issues started and completed
+between daily collections. Reconstruction uses only completions before first run.
+Pre-rollout issues remain excluded even if recorded before completion; recording
+time never decides eligibility. Stored forecasts remain immutable on retry.
+The output echoes the cutoff so callers can verify they used the same cohort.
 Fewer than 20 scored issues is insufficient evidence, not a passing gate.
 Elapsed stays locked and no price or promised completion date is introduced.
 
