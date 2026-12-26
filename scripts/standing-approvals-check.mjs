@@ -13,7 +13,7 @@ export function checkLine(line, member, comment) {
  if (!quote.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !link.includes('#comment-'+comment.id)) throw Error('Invalid source');
  const text = (quote+' '+(comment.content || '')).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
  if (/permission|access|secret|token|password|credential|api.?key|spend|budget|payment|cost|irreversible|migration|\bhold\b|quyen|bi mat|chi tieu|chi phi|ngan sach|kinh phi|thanh toan|khong.*(dao|hoan).*tac|di (tru|doi)|giu lai|tam dung|mat khau|khoa bi mat/.test(text)) throw Error('Excluded approval');
- if (comment.author_type !== 'member' || comment.author_id !== member || /mcp|token/i.test(comment.actor_source || '') || !comment.content?.includes(quote)) throw Error('Not an owner-authored quote');
+ if (comment.author_type !== 'member' || comment.author_id !== member || /mcp|token/i.test(comment.actor_source || '') || comment.content?.trim() !== quote.trim()) throw Error('Not an owner-authored quote');
  if (comment.created_at.slice(0,10) !== date) throw Error('Source date differs (UTC)');
  return true;
 }

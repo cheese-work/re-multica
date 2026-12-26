@@ -13,7 +13,7 @@ A question payload may set `holds_step` (up to 300 characters). The card names
 that step and leaves the issue status alone. Evidence checks still apply.
 Without this field, question parking and release behave as before.
 Continue independent work; move to `cheese_decision` yourself only when none remains.
-Answering a scoped card after a manual move releases that wait to `in_progress`.
+Closing a scoped card never changes status. On resume, check remaining gates and set status yourself.
 
 Standing approvals live in a Workspace Doc per repository, outside this public
 repository. Each non-heading line is `quote · YYYY-MM-DD · comment URL`; dates
@@ -24,7 +24,7 @@ node scripts/standing-approvals-check.mjs "$DOC_ID" "$OWNER_MEMBER_ID"
 ```
 
 The read-only check resolves each source through the managed CLI, requires the
-owner's exact native comment and refuses excluded grants. Empty Docs grant nothing.
+owner's whole native comment (outer whitespace ignored) and refuses excluded grants. Empty Docs grant nothing.
 A reading rule is sufficient: the server cannot decide whether a card is covered.
 
 ```sh
@@ -42,5 +42,5 @@ history fails the run. Save the baseline on the private issue, never in this rep
 After rollout, rerun with the actual rollout timestamp once seven days have elapsed.
 
 No server notification change or deployment is included. The existing morning
-brief consumes `night` output; its owner applies the paragraph in the PR body.
+brief consumes `night` output for the most recent completed 00:00–06:00 ICT window; its owner applies the paragraph in the PR body.
 Rollback: omit `holds_step` for old parking behavior, or revert this change.

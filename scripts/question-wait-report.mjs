@@ -5,8 +5,12 @@ const ms = x => Date.parse(x);
 const day=86400000;
 export const isNight = x => (new Date(ms(x)+7*3600000)).getUTCHours()<6;
 const cards = issue => issue.timeline.filter(c=>c.question);
-export function night(issues) {
- return issues.flatMap(i=>i.priority==='urgent'?[]:cards(i).filter(c=>!c.question_answered_at && !c.question_dismissed && isNight(c.created_at)).map(c=>`${i.identifier} #comment-${c.id} · ${c.created_at} · ${c.question.questions.map(q=>q.title.replace(/[\r\n]/g,' ')).join('; ')}`));
+export function night(issues,now=Date.now()) {
+ const hour=3600000;
+ let start=Math.floor((now+7*hour)/day)*day-7*hour;
+ if(now<start+6*hour)start-=day;
+ const end=start+6*hour;
+ return issues.flatMap(i=>i.priority==='urgent'?[]:cards(i).filter(c=>!c.question_answered_at && !c.question_dismissed && ms(c.created_at)>=start && ms(c.created_at)<end).map(c=>`${i.identifier} #comment-${c.id} · ${c.created_at} · ${c.question.questions.map(q=>q.title.replace(/[\r\n]/g,' ')).join('; ')}`));
 }
 const median = a => { a.sort((x,y)=>x-y); return a.length ? (a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2 : null; };
 export function measure(issues,start,end,now=Date.now()) {

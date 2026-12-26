@@ -738,4 +738,4 @@ It runs entirely through your authenticated CLI and grants no access of its own 
 - [Troubleshooting](/troubleshooting) — diagnosing command errors and runs that never start.
 - [Create and configure an agent](/agents-create) — the full semantics of every `agent create` field.
 
-When a card sets `holds_step`, it shows “Only this step waits” and keeps other work moving. Only that step waits for the answer; the agent moves the issue to `cheese_decision` itself when no independent work remains. Without this field, the existing whole-issue wait applies.
+When a card sets `holds_step`, it shows “Only this step waits” and keeps other work moving. Only that step waits for the answer; the agent moves the issue to `cheese_decision` itself when no independent work remains. Without this field, the existing whole-issue wait applies. Closing a scoped card never changes the issue status. On resume, the agent checks remaining gates and sets status itself.

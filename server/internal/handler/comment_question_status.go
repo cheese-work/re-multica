@@ -125,7 +125,7 @@ func restoreIssueAfterAnswer(ctx context.Context, q *db.Queries, issue db.Issue,
 	}
 	var card agentquestion.Payload
 	_ = json.Unmarshal(question.Question, &card)
-	if card.HoldsStep != "" && current.Status != cheeseDecisionStatus {
+	if card.HoldsStep != "" {
 		return current, false, nil
 	}
 	record := func(status string) error {

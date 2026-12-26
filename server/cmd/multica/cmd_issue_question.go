@@ -40,7 +40,7 @@ var issueQuestionAskCmd = &cobra.Command{
 		"and submit the whole card at once. Their answer is posted as a reply under the question and starts your next run, " +
 		"naming each question and the chosen option ids. They may leave questions unanswered: go with your recommended option " +
 		"or your own judgment on those and say what you chose, but an unanswered question is not approval.\n\n" +
-		"Set top-level holds_step to the step that needs the answer; continue other work, and set cheese_decision yourself only when nothing else is left. Without it, the card parks the issue as before.\n\n" +
+		"Set top-level holds_step to the step that needs the answer; continue other work, and set cheese_decision yourself only when nothing else is left. Without it, the card parks the issue as before. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status.\n\n" +
 		"A posted question without holds_step is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
 		"threads, once every thread has its reply. Do not post another comment in that thread, change the issue status, " +
 		"wait for the answer, or continue on a guessed answer.\n\n" +
@@ -224,7 +224,7 @@ func finishIssueQuestionAsk(cmd *cobra.Command, issueDisplay string, result map[
 	raw, _ := json.Marshal(result["question"])
 	_ = json.Unmarshal(raw, &card)
 	if card.HoldsStep != "" {
-		nextStep = "Continue other work; set cheese_decision yourself only when nothing else is left."
+		nextStep = "Continue other work; set cheese_decision yourself only when nothing else is left. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status."
 		nextAction = "continue_other_work"
 	}
 	fmt.Fprintln(os.Stderr, nextStep)

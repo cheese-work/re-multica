@@ -70,13 +70,51 @@ func TestQuestionStepAnswer(t *testing.T) {
 			}
 			dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", f.taskID)
 			answerExportQuestion(t, step.ID).Want(http.StatusCreated)
-			if issueStatusOf(t, f.issueID) != "in_progress" {
-				t.Fatal("step answer did not leave independent work runnable")
+			want := "in_progress"
+			if manual {
+				want = "cheese_decision"
+			}
+			if got := issueStatusOf(t, f.issueID); got != want {
+				t.Fatalf("status=%s want %s", got, want)
 			}
 			var recorded bool
-			dbfx.QueryRow(t, "SELECT question ? 'released_status' FROM comment WHERE id=$1", step.ID).Scan(&recorded)
+			dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM comment WHERE id=$1 AND question ? 'released_status')", step.ID).Scan(&recorded)
 			if recorded {
 				t.Fatal("step answer recorded released_status")
+			}
+		})
+	}
+}
+
+func TestQuestionStepClosingPreservesUnrelatedWait(t *testing.T) {
+	for _, action := range []string{"answer", "dismiss", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			defineCheeseDecision(t)
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", f.issueID)
+			dbfx.Exec(t, "UPDATE issue SET status='in_progress' WHERE id=$1", f.issueID)
+			body := exportQuestionBody(f.triggerID)
+			body["question"].(map[string]any)["holds_step"] = "preview"
+			step := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
+			dbfx.Exec(t, "UPDATE issue SET status='cheese_decision' WHERE id=$1", f.issueID)
+			switch action {
+			case "answer":
+				dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed',completed_at=now() WHERE id=$1", f.taskID)
+				answerExportQuestion(t, step.ID).Want(http.StatusCreated)
+			case "dismiss":
+				req := newRequest(http.MethodPost, "/api/comments/"+step.ID+"/question/dismiss?workspace_id="+testWorkspaceID, nil)
+				testutil.Call(t, testHandler.DismissCommentQuestion, withURLParam(req, "commentId", step.ID)).Want(http.StatusOK)
+			case "delete":
+				req := newRequest(http.MethodDelete, "/api/comments/"+step.ID+"?workspace_id="+testWorkspaceID, nil)
+				testutil.Call(t, testHandler.DeleteComment, withURLParam(req, "commentId", step.ID)).Want(http.StatusNoContent)
+			}
+			if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
+				t.Fatalf("%s released unrelated wait: %s", action, got)
+			}
+			var recorded bool
+			dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM comment WHERE id=$1 AND question ? 'released_status')", step.ID).Scan(&recorded)
+			if recorded {
+				t.Fatal("scoped card acquired release bookkeeping")
 			}
 		})
 	}
