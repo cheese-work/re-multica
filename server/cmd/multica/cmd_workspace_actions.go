@@ -79,6 +79,10 @@ func addWorkspaceActions(workspace, member *cobra.Command) {
 
 // memberAction finds one member by email, name, user ID or member ID.
 func memberAction(cmd *cobra.Command, wsID, ref string, run func(s apiRun, path string) error) error {
+	// A blank name would match every member that lacks an email.
+	if ref = strings.TrimSpace(ref); ref == "" {
+		return fmt.Errorf("member is required")
+	}
 	client, ctx, cancel, err := apiSession(cmd)
 	if err != nil {
 		return err
@@ -91,7 +95,7 @@ func memberAction(cmd *cobra.Command, wsID, ref string, run func(s apiRun, path 
 	var found []string
 	for _, m := range members {
 		for _, key := range []string{"id", "user_id", "email", "name"} {
-			if strings.EqualFold(strVal(m, key), strings.TrimSpace(ref)) {
+			if strings.EqualFold(strVal(m, key), ref) {
 				found = append(found, strVal(m, "id"))
 				break
 			}

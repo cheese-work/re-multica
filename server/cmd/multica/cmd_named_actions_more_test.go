@@ -97,3 +97,15 @@ func TestDocAndSkillActions(t *testing.T) {
 		{args: []string{"version", "restore", "s1", "2"}, want: "POST /api/skills/s1/versions/2/restore"},
 	})
 }
+
+func TestBlankMemberMatchesNobody(t *testing.T) {
+	register := func(root *cobra.Command) {
+		member := &cobra.Command{Use: "member"}
+		root.AddCommand(member)
+		addWorkspaceActions(root, member)
+	}
+	writes, err := runNamedAction(t, register, "", "member", "remove", " ", actionUUID, "--yes")
+	if err == nil || len(writes) != 0 {
+		t.Fatalf("err = %v, sent %q", err, writes)
+	}
+}
