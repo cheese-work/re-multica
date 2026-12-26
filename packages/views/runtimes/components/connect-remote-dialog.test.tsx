@@ -494,16 +494,14 @@ describe("ConnectRemoteDialog", () => {
     expect(screen.queryByText("Machine connected")).not.toBeInTheDocument();
   });
 
-  it("renders the complete server path and expandable installer recovery", async () => {
+  it("renders unavailable server setup without installer recovery", async () => {
     await renderListeningDialog();
     await userEvent.click(screen.getByRole("tab", { name: "Linux server" }));
     expect(await screen.findByText(/Server package unavailable/)).toBeVisible();
     expect(screen.getByText(/Ubuntu 24.04, x86-64/)).toBeVisible();
     expect(screen.getByText(/You can still use the Computer tab/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Installer stopped?" }));
-    expect(screen.getByText(/Fix the step that failed in the terminal/)).toBeVisible();
-    expect(screen.getByText(/Do not share model keys or tokens/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Installer stopped?" })).not.toBeInTheDocument();
   });
 
   it.each(["Computer", "Linux server"])(

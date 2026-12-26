@@ -63,10 +63,10 @@ export function ServerPackageInstructions() {
           {userId && <Button variant="outline" onClick={() => void query.refetch()}>{t(($) => $.server.retry)}</Button>}
         </div>
       )}
-      <Collapsible>
+      {command && <Collapsible>
         <CollapsibleTrigger className="text-caption underline focus-visible:outline-2 focus-visible:outline-ring">{t(($) => $.server.stopped)}</CollapsibleTrigger>
         <CollapsibleContent><p className="py-3 text-caption text-muted-foreground">{t(($) => $.server.recovery)}</p></CollapsibleContent>
-      </Collapsible>
+      </Collapsible>}
     </div>
   );
 }
