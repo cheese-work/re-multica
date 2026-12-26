@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Silent first-provider-turn experiment. CLI-only metadata writes, no model."""
+"""Silent first-provider-turn experiment. Operator-only host logs, no model."""
 import datetime
 import importlib.util
 import json
 import os
 import pathlib
 import subprocess
+import socket
 import sys
 import time
 
 spec = importlib.util.spec_from_file_location("preflight", pathlib.Path(__file__).with_name("human-preflight.py"))
 preflight = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preflight)
-KEY = "preflight_trial_v1"
 ACCESS = {"repository_read", "github_permissions", "hosts_secrets"}
 
 
@@ -23,7 +23,7 @@ def stamp(value):
 def eligible(issue, runs, task, start, end, now):
     if not start <= now < end or end-start != 7*86400:
         return False
-    if stamp(issue["created_at"]) < start or KEY in (issue.get("metadata") or {}):
+    if stamp(issue["created_at"]) < start:
         return False
     started = sorted((r for r in runs if r.get("started_at")),
                      key=lambda r: (stamp(r["started_at"]), r["id"]))
@@ -46,11 +46,10 @@ def record(issue_id, task, start, end):
         return
     result = preflight.report(issue_id, single=True)
     value = dict(version=1, issue=issue_id, task=task, observed_at=now,
+                 daemon_host=socket.gethostname(), agent_id=os.environ.get("MULTICA_AGENT_ID"),
                  completed_at=time.time(), start=start, end=end,
                  phase="before_provider_turn", report=result)
-    # One write after the complete report; the daemon never sends output to a model.
-    cli("issue", "metadata", "set", issue_id, "--key", KEY,
-        "--type", "string", "--value", json.dumps(value))
+    return value
 
 
 def score(predictions, labels, complete=False):
@@ -77,16 +76,36 @@ def score(predictions, labels, complete=False):
                 recall=recall, false_alarm_rate=false_rate, result=state)
 
 
+def score_log(directory, audit, now):
+    predictions, issues = [], set()
+    for path in sorted(pathlib.Path(directory).glob("*.json")):
+        record = json.loads(path.read_text())
+        # A directory is dedicated to one window/project. Reject mixed trials.
+        if (record["start"], record["end"], record["phase"]) != (audit["start"], audit["end"], "before_provider_turn"):
+            raise ValueError("Log window or phase does not match the audit")
+        if record["issue"] in issues:
+            raise ValueError("Duplicate issue in trial log")
+        issues.add(record["issue"])
+        predictions.extend(dict(issue=record["issue"], check=r["check"], status=r["status"])
+                           for r in record["report"].get("observations", []))
+    complete = (audit.get("audit_complete") is True and
+                stamp(audit["end"])-stamp(audit["start"]) == 7*86400 and now >= stamp(audit["end"]))
+    result = score(predictions, audit["labels"], complete=complete)
+    result["issues_checked"] = len(issues)
+    return result
+
+
 if __name__ == "__main__":
     try:
         if len(sys.argv) == 6 and sys.argv[1] == "record":
-            record(*sys.argv[2:])
-        elif len(sys.argv) == 3 and sys.argv[1] == "score":
-            data = json.loads(pathlib.Path(sys.argv[2]).read_text())
-            print(json.dumps(score(data["predictions"], data["labels"],
-                                   complete=data.get("audit_complete") is True and stamp(data["end"])-stamp(data["start"]) == 7*86400 and time.time() >= stamp(data["end"])), indent=2))
+            value = record(*sys.argv[2:])
+            if value is not None:
+                print(json.dumps(value))
+        elif len(sys.argv) == 4 and sys.argv[1] == "score":
+            audit = json.loads(pathlib.Path(sys.argv[3]).read_text())
+            print(json.dumps(score_log(sys.argv[2], audit, time.time()), indent=2))
         else:
-            sys.exit("Usage: preflight-trial.py record ISSUE TASK START END | score AUDITED.json")
+            sys.exit("Usage: preflight-trial.py record ISSUE TASK START END | score LOG_DIRECTORY AUDITED.json")
     except Exception:
         # Never echo subprocess output: credentials and issue text may be in it.
         sys.exit("preflight trial failed; no clearance or completed observation is implied")

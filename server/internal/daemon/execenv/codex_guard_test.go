@@ -1,6 +1,8 @@
 package execenv
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,5 +78,63 @@ trusted_hash = "user-hash"
 	}
 	if strings.Contains(string(data), "ci-wait-hook") {
 		t.Fatal("guard escaped task home")
+	}
+}
+
+func TestCodexTaskGuardUnappendableConfig(t *testing.T) {
+	for _, config := range []string{"hooks = {}\n", "[hooks]\nPreToolUse = []\n"} {
+		t.Run(strings.TrimSpace(config), func(t *testing.T) {
+			shared, home := hookTestHome(t), hookTestHome(t)
+			t.Setenv("CODEX_HOME", shared)
+			path := filepath.Join(shared, "config.toml")
+			if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, inherit := range []bool{false, true, false} {
+				var logs bytes.Buffer
+				logger := slog.New(slog.NewTextHandler(&logs, nil))
+				if err := prepareCodexHomeWithOpts(home, CodexHomeOptions{InheritUserHooks: inherit}, logger); err != nil {
+					t.Fatalf("task setup must survive optional guard failure: %v", err)
+				}
+				if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "skipping Codex command guard") {
+					t.Fatalf("missing warning: %s", logs.String())
+				}
+				data, err := os.ReadFile(filepath.Join(home, "config.toml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(data), "ci-wait-hook") || strings.Contains(string(data), "trusted_hash") {
+					t.Fatal("partial guard or trust survived failed append")
+				}
+				var parsed map[string]any
+				if err := toml.Unmarshal(data, &parsed); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(data), config) {
+					t.Fatal("original hook configuration changed")
+				}
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != config {
+				t.Fatal("shared configuration changed")
+			}
+			// A later compatible source config must install the guard on the same home.
+			if err := os.WriteFile(path, []byte("# compatible config\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := prepareCodexHomeWithOpts(home, CodexHomeOptions{}, testLogger()); err != nil {
+				t.Fatal(err)
+			}
+			data, err = os.ReadFile(filepath.Join(home, "config.toml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "ci-wait-hook") {
+				t.Fatal("guard did not recover")
+			}
+		})
 	}
 }
