@@ -1,8 +1,8 @@
 ### vitest-worker-cap · A vitest run cannot fill a large host
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #237
 - **Gap:** vitest starts one worker per CPU thread minus one. On a host with many threads, one run of the `vmThreads` suite takes tens of GB of memory.
 - **Reproduce:** At the pin `scripts/vitest-worker-cap.test.mjs` fails: no vitest config sets `maxWorkers`.
 - **Scope:** `maxWorkers` in each workspace `vitest.config.ts` and `scripts/vitest-worker-cap.test.mjs`.
