@@ -12,14 +12,14 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon"
 )
 
-// ciWaitHookCmd is the Claude Code PreToolUse hook the daemon installs in task
+// ciWaitHookCmd is the Claude Code and Codex PreToolUse hook installed in task
 // settings. It denies Bash calls that wait on CI or repeat whole test suites, only in daemon task runs
 // (MULTICA_TASK_CONFIG_ROOT set), and allows anything it cannot read. It
 // matches what the daemon's watchdog matches, so a Bash poll is refused as one
 // call here instead of ending the run there.
 var ciWaitHookCmd = &cobra.Command{
 	Use:    "ci-wait-hook",
-	Short:  "Answer a Claude Code PreToolUse hook in daemon task runs",
+	Short:  "Answer a PreToolUse hook in daemon task runs",
 	Hidden: true,
 	Args:   cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {

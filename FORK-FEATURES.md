@@ -343,3 +343,12 @@ runs the read, board and thread checks on those fixtures, and
 `scripts/perf/compare-reports.mjs` compares a head report with its base. S0 adds this file and
 `scripts/check-fork-features*.mjs` only. No base measurement exists to cite yet,
 so its performance and access-control evidence is partial.
+
+### Task command guard (RC-749)
+
+Claude Code and Codex task runs use `multica ci-wait-hook` to refuse CI polling
+and broad test commands as one tool call. Codex receives an inline hook in its
+isolated task home, with trust for that exact declaration only; inherited hook
+indices and trust remain unchanged. No system configuration or hook-trust bypass
+is used. Named tests still run locally; `MULTICA_ALLOW_WHOLE_SUITE=1` on the same
+command retains the existing exception for repositories whose CI runs no tests.
