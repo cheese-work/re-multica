@@ -54,3 +54,34 @@ func TestSelfIsResolvedWithTheFallback(t *testing.T) {
 		t.Fatal("resolveSelf is not selfexec.Resolve")
 	}
 }
+
+// A stop signal during recovery must not turn a healthy baseline into a block.
+func TestRecoverIgnoresCancellation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := journalDir(dir).save(&journal{ID: "a1", PriorSHA: "prior", SHA: "next"}, phaseBaseline); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := Recover(ctx, Config{
+		Dir: dir, Supervisor: ackingSupervisor{Ack{"a1", "prior"}},
+		Approve:    func() error { return nil },
+		Alert:      func(context.Context, Incident) error { return nil },
+		Quarantine: func(string) error { return nil },
+	})
+	if !errors.Is(err, ErrRolledBack) {
+		t.Fatalf("Recover = %v", err)
+	}
+}
+
+type ackingSupervisor struct{ ack Ack }
+
+func (ackingSupervisor) Preflight(context.Context) error { return nil }
+func (ackingSupervisor) Stop(context.Context) error      { return nil }
+func (ackingSupervisor) Start(context.Context) error     { return nil }
+func (s ackingSupervisor) Healthy(ctx context.Context, _ string) (Ack, error) {
+	return s.ack, ctx.Err()
+}

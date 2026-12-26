@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,6 +40,7 @@ type helperHost struct {
 	incidents           []updatetx.Incident
 	collectorStatus     int
 	onStop              func()
+	onTrial             func(context.Context) // runs while the new release is being verified
 	unhealthy           bool
 }
 
@@ -51,8 +54,14 @@ func (h *helperHost) Stop(context.Context) error {
 	return nil
 }
 
-func (h *helperHost) Healthy(_ context.Context, id string) (updatetx.Ack, error) {
+func (h *helperHost) Healthy(ctx context.Context, id string) (updatetx.Ack, error) {
 	data, err := os.ReadFile(h.live)
+	if h.onTrial != nil && string(data) == helperNew {
+		h.onTrial(ctx)
+		if ctx.Err() != nil {
+			return updatetx.Ack{}, ctx.Err()
+		}
+	}
 	if h.unhealthy && string(data) == helperNew {
 		return updatetx.Ack{}, errors.New("no acknowledgement")
 	}
@@ -233,9 +242,21 @@ func TestUpdateHelperQuarantinesAFailedRelease(t *testing.T) {
 
 func TestUpdateHelperRefusesAnUnsafeConfig(t *testing.T) {
 	h := newHelperHost(t)
+	valid := h.settings
+	full, _ := json.Marshal(valid)
+	write := func(data string) error { return os.WriteFile(h.config, []byte(data), 0o600) }
+	without := func(change func()) error {
+		h.settings = valid
+		change()
+		h.save(t)
+		return nil
+	}
 	for name, change := range map[string]func() error{
-		"mistyped key": func() error { return os.WriteFile(h.config, []byte(`{"frozzen":true}`), 0o600) },
-		"missing keys": func() error { return os.WriteFile(h.config, []byte(`{}`), 0o600) },
+		"mistyped key":           func() error { return write(strings.Replace(string(full), "{", `{"frozzen":true,`, 1)) },
+		"missing key":            func() error { return without(func() { h.settings.Host = "" }) },
+		"trailing data":          func() error { return write(string(full) + "{}") },
+		"relative journal":       func() error { return without(func() { h.settings.JournalDir = "journal" }) },
+		"relative daemon config": func() error { return without(func() { h.settings.DaemonConfig = "daemon.json" }) },
 		"writable by others": func() error {
 			h.save(t)
 			return os.Chmod(h.config, 0o620)
@@ -247,6 +268,147 @@ func TestUpdateHelperRefusesAnUnsafeConfig(t *testing.T) {
 		if err := runUpdateHelper(context.Background(), h.config, true); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+		if err := os.Chmod(h.config, 0o600); err != nil {
+			t.Fatal(err)
+		}
 		h.assertLive(t, helperOld)
+	}
+}
+
+func TestUpdateHelperRunsOneAtATime(t *testing.T) {
+	h := newHelperHost(t)
+	var second error
+	h.onTrial = func(ctx context.Context) { second = runUpdateHelper(ctx, h.config, true) }
+	if err := runUpdateHelper(context.Background(), h.config, true); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(second, updatetx.ErrBusy) || !nothingToDo(second) {
+		t.Fatalf("overlapping run = %v", second)
+	}
+	h.assertLive(t, helperNew)
+}
+
+func TestUpdateHelperHoldsItsLockWhileStaging(t *testing.T) {
+	h := newHelperHost(t)
+	next := helperTransport
+	var second error
+	var once sync.Once
+	helperTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		once.Do(func() { second = runUpdateHelper(r.Context(), h.config, true) })
+		return next.RoundTrip(r)
+	})
+	if err := runUpdateHelper(context.Background(), h.config, true); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(second, updatetx.ErrBusy) {
+		t.Fatalf("overlapping run = %v", second)
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestUpdateHelperGivesTheInstallItsOwnDeadline(t *testing.T) {
+	h := newHelperHost(t)
+	oldStage, oldInstall := stageTimeout, installTimeout
+	t.Cleanup(func() { stageTimeout, installTimeout = oldStage, oldInstall })
+	stageTimeout, installTimeout = 2*time.Second, 2*time.Second
+	next := helperTransport
+	helperTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, ".tar.gz") {
+			time.Sleep(1200 * time.Millisecond) // a slow download
+		}
+		return next.RoundTrip(r)
+	})
+	h.onTrial = func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(1200 * time.Millisecond): // a slow start
+		}
+	}
+	if err := runUpdateHelper(context.Background(), h.config, true); err != nil {
+		t.Fatal(err)
+	}
+	h.assertLive(t, helperNew)
+}
+
+// An interrupted install puts the daemon back and leaves the release usable.
+func TestUpdateHelperCommandRollsBackOnAStopSignal(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			h := newHelperHost(t)
+			h.onTrial = func(ctx context.Context) {
+				if err := syscall.Kill(os.Getpid(), sig); err != nil {
+					t.Error(err)
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(5 * time.Second):
+					t.Error("the signal did not cancel the install")
+				}
+			}
+			if err := executeHelper(t, h.config, "run"); !errors.Is(err, updatetx.ErrRolledBack) {
+				t.Fatalf("run = %v", err)
+			}
+			h.assertLive(t, helperOld)
+			if len(h.incidents) != 1 || h.incidents[0].Reason != "install interrupted" {
+				t.Fatalf("incidents = %+v", h.incidents)
+			}
+			h.onTrial = nil
+			if err := executeHelper(t, h.config, "run"); err != nil {
+				t.Fatalf("next run = %v", err)
+			}
+			h.assertLive(t, helperNew)
+		})
+	}
+}
+
+func executeHelper(t *testing.T, config, sub string) error {
+	t.Helper()
+	rootCmd.SetArgs([]string{"daemon", "update-helper", sub, "--config", config})
+	defer rootCmd.SetArgs(nil)
+	return rootCmd.ExecuteContext(context.Background())
+}
+
+// The command's error is its exit code, which the timer's unit reports.
+func TestUpdateHelperCommandSeparatesNothingToDoFromFailure(t *testing.T) {
+	h := newHelperHost(t)
+	h.unhealthy = true
+	if err := executeHelper(t, h.config, "run"); !errors.Is(err, updatetx.ErrRolledBack) {
+		t.Fatalf("failed release = %v", err)
+	}
+	if err := executeHelper(t, h.config, "run"); err == nil {
+		t.Fatal("a quarantined release still approved is not a success")
+	}
+	for name, change := range map[string]func(){
+		"frozen":   func() { h.settings.Frozen = true },
+		"disabled": func() { h.settings.Enabled = false },
+		"pinned":   func() { h.settings.VersionPin = "1.2.0" },
+	} {
+		h = newHelperHost(t)
+		change()
+		h.save(t)
+		if err := executeHelper(t, h.config, "run"); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		h.assertLive(t, helperOld)
+	}
+	h = newHelperHost(t)
+	for attempt := range 2 { // the second finds the release installed
+		if err := executeHelper(t, h.config, "run"); err != nil {
+			t.Fatalf("attempt %d: %v", attempt+1, err)
+		}
+	}
+	if !nothingToDo(fmt.Errorf("update: installation not ready: %w", updatetx.ErrNotIdle)) {
+		t.Error("a busy daemon is not a failure")
+	}
+}
+
+// Without its own copy as the required guard, an older guard would be accepted.
+func TestUpdateHelperSupervisorRequiresTheHelpersGuard(t *testing.T) {
+	got, ok := helperSupervisor(helperConfig{Unit: "multica.service"}, "/opt/helper").(updatetx.Systemd)
+	if !ok || got.Guard != "/opt/helper" {
+		t.Fatalf("supervisor = %+v", got)
 	}
 }

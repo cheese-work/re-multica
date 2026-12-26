@@ -64,16 +64,22 @@ func (cfg Config) owned(fn func() error) error {
 var (
 	ErrPending    = errors.New("update: an earlier attempt still needs recovery")
 	ErrRolledBack = errors.New("update: previous installation restored")
+	ErrNotIdle    = errors.New("update: the daemon is not idle")
 )
 
 // Run stops the drained service, swaps in the candidate and starts it once.
-// Any failure, including cancellation, restores the previous installation.
+// Any failure, including cancellation, restores the previous installation. A
+// cancelled attempt says nothing about the release, so it is not quarantined.
 func Run(ctx context.Context, cfg Config, a Attempt) error {
 	return cfg.owned(func() error {
 		if _, err := os.Lstat(cfg.dir().path(journalFile)); !errors.Is(err, fs.ErrNotExist) {
 			return errors.Join(ErrPending, err)
 		}
-		if err := errors.Join(mark(cfg.Dir, cfg.Live), cfg.Supervisor.Preflight(ctx)); err != nil {
+		err := mark(cfg.Dir, cfg.Live) // alone, so that ErrNotIdle never covers a fault
+		if err == nil {
+			err = cfg.Supervisor.Preflight(ctx)
+		}
+		if err != nil {
 			return fmt.Errorf("update: installation not ready: %w", err)
 		}
 		prior, err := hashFile(cfg.Live)
@@ -110,6 +116,9 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		}
 		crashPoint("swapped")
 		if err := cfg.launch(ctx, j, phaseTrial, a.SHA256); err != nil {
+			if ctx.Err() != nil {
+				return cfg.restore(ctx, j, "install interrupted")
+			}
 			j.Quarantine = true
 			return cfg.restore(ctx, j, "new daemon failed its health check")
 		}
@@ -121,8 +130,10 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 }
 
 // Recover finishes an interrupted attempt and resends unacknowledged alerts.
-// The helper calls it on every start, before anything else.
+// The helper calls it on every start, before anything else. Cancellation does not
+// stop it, because each of its steps has its own timeout.
 func Recover(ctx context.Context, cfg Config) error {
+	ctx = context.WithoutCancel(ctx)
 	return cfg.owned(func() error {
 		defer cfg.flush(ctx)
 		j, err := cfg.dir().load()
@@ -308,7 +319,11 @@ func (cfg Config) flush(ctx context.Context) {
 func (cfg Config) send(ctx context.Context, in Incident) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return cfg.Alert(ctx, in) == nil
+	err := cfg.Alert(ctx, in)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "multica update incident not acknowledged: %v\n", err)
+	}
+	return err == nil
 }
 
 // restoreConfig puts the old config back but keeps a token refreshed since then.
