@@ -76,6 +76,7 @@ func (h *Handler) InspectWorkspaceTemplate(w http.ResponseWriter, r *http.Reques
 		Items   []setupManifestItem     `json:"items"`
 		Omitted []setupManifestOmission `json:"omitted"`
 	}{"workspace-setup-inspect/v1", source, items, []setupManifestOmission{
+		{"docs.private", "omit", "Inspection inventories shared workspace docs only; private docs are excluded."},
 		{"context.content, docs.content", "ask", "Content requires explicit selection and preview; inventory returns titles only."},
 		{"repos, project.resources", "ask", "Connections and local paths are excluded; select allowed URLs separately."},
 		{"skills.content, skills.config, skills.files", "ask", "Stage selected skills separately; assignment and executable hooks need approval."},
@@ -114,13 +115,13 @@ SELECT kind, id::text, name, revision, fields FROM (
  FROM project WHERE workspace_id=$1 AND archived_at IS NULL
  AND ($2::uuid[] IS NULL OR NOT(id=ANY($2::uuid[])))
  UNION ALL
- SELECT 'agent',id,name,updated_at::text,'{}'::jsonb FROM agent WHERE workspace_id=$1 AND archived_at IS NULL
+ SELECT 'agent',id,name,updated_at::text,'{}'::jsonb FROM agent WHERE workspace_id=$1 AND archived_at IS NULL AND kind='user'
  UNION ALL
  SELECT 'squad',id,name,updated_at::text,'{}'::jsonb FROM squad WHERE workspace_id=$1 AND archived_at IS NULL
  UNION ALL
  SELECT 'skill',id,name,revision::text,'{}'::jsonb FROM skill WHERE workspace_id=$1
  UNION ALL
- SELECT 'doc',id,title,revision::text,'{}'::jsonb FROM doc WHERE workspace_id=$1
+ SELECT 'doc',id,title,revision::text,'{}'::jsonb FROM doc WHERE workspace_id=$1 AND visibility='workspace'
  UNION ALL
  SELECT 'autopilot',id,title,updated_at::text,'{}'::jsonb FROM autopilot WHERE workspace_id=$1
  AND ($2::uuid[] IS NULL OR NOT(COALESCE(project_id,'00000000-0000-0000-0000-000000000000'::uuid)=ANY($2::uuid[])))
