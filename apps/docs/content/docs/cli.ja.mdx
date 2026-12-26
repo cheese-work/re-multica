@@ -537,6 +537,25 @@ multica api GET '/api/issues?limit=5'
 
 パスは `/api/` で始まる必要があります。リダイレクトは追従せず、2xx 以外のステータスは非ゼロで終了し、`GET` 以外のメソッドは `--yes` を付けない限り確認を求めます（本文を標準入力から読む場合は必須です）。本文は `--field key=value`（文字列）または `--input <file|->`（JSON）で指定します。エージェントの実行内では `GET` のみ使えます。
 
+## ランタイム、エージェント、自動化の操作 [#more-actions]
+
+いずれも JSON を出力します。キャンセルや削除を行うコマンドは確認を求めます（`--yes` で省略）。一部は人間専用で、エージェントからの実行はサーバーが拒否します。
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+```
+
 ## ID と出力形式
 
 タスクには `MUL-123` のようなキーまたは完全な UUID を使います。UUID の短いプレフィックスは受け付けません。
