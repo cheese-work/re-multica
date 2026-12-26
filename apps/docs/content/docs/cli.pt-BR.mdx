@@ -722,3 +722,5 @@ Ela executa inteiramente pela sua CLI autenticada e não concede nenhum acesso p
 - [Autenticação e tokens](/auth-tokens) — criação, renovação e revogação de PATs.
 - [Solução de problemas](/troubleshooting) — diagnóstico de erros de comando e execuções que não iniciam.
 - [Criar e configurar um agente](/agents-create) — a semântica completa de cada campo de `agent create`.
+
+Com `holds_step`, apenas a etapa indicada aguarda a resposta. O agente continua o restante e muda para `cheese_decision` somente quando não há trabalho independente. Sem o campo, toda a tarefa aguarda.

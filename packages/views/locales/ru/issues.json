@@ -914,6 +914,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "Ожидает только этот шаг: {{step}}",
       "multiple_hint": "Можно выбрать несколько.",
       "other": "Другое",
       "other_placeholder": "Напишите свой ответ",

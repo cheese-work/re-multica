@@ -15,6 +15,9 @@ func VisitPayloadTexts(raw []byte, fn func(text string)) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return
 	}
+	if p.HoldsStep != "" {
+		fn(p.HoldsStep)
+	}
 	if p.Text != "" {
 		fn(p.Text)
 	}
@@ -68,6 +71,7 @@ func rewritePayloadStruct(p *Payload, fn func(text string, maxRunes int) string)
 			changed = true
 		}
 	}
+	apply(&p.HoldsStep, MaxTitleRunes)
 	apply(&p.Text, 0)
 	for i := range p.Questions {
 		apply(&p.Questions[i].Title, MaxTitleRunes)

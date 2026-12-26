@@ -911,7 +911,8 @@ UPDATE comment
 SET question = jsonb_set(question, '{released_status}', to_jsonb(@status::text))
 WHERE issue_id = @issue_id
   AND workspace_id = @workspace_id
-  AND question IS NOT NULL;
+  AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = '';
 
 -- name: BumpCommentRevision :one
 -- An edit of the attachments alone. It takes the editor's origin like a text
@@ -1299,6 +1300,7 @@ SELECT count(*) FROM comment
 WHERE issue_id = @issue_id
   AND workspace_id = @workspace_id
   AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = ''
   AND question_answered_at IS NULL
   AND deleted_at IS NULL;
 
@@ -1309,6 +1311,7 @@ SELECT question FROM comment
 WHERE issue_id = @issue_id
   AND workspace_id = @workspace_id
   AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = ''
   AND question_answered_at IS NULL
   AND deleted_at IS NULL
 ORDER BY created_at, id

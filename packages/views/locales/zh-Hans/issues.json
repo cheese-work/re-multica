@@ -828,6 +828,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "仅此步骤等待：{{step}}",
       "multiple_hint": "可多选。",
       "other": "其他",
       "other_placeholder": "写下你的回答",

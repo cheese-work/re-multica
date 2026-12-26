@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -15,6 +16,9 @@ func TestQuestionEvidenceGate(t *testing.T) {
 		name, kind, code string
 		enabled, proof   bool
 	}{
+		{"step missing kind", "", "decision_kind_required", true, false},
+		{"step preview", "gate2_preview", "preview_proof_required", true, false},
+		{"step off", "", "", false, false},
 		{"missing kind", "", "decision_kind_required", true, false},
 		{"missing preview", "gate2_preview", "preview_proof_required", true, false},
 		{"same agent", "gate2_preview", "preview_proof_required", true, true},
@@ -48,6 +52,9 @@ func TestQuestionEvidenceGate(t *testing.T) {
 			}
 			body := exportQuestionBody(f.triggerID)
 			body["question"].(map[string]any)["decision_kind"] = tc.kind
+			if strings.HasPrefix(tc.name, "step ") {
+				body["question"].(map[string]any)["holds_step"] = "preview"
+			}
 			if tc.name == "attachment refusal" {
 				body["attachment_ids"] = []string{proofAttachmentForTest(t, f.issueID, "video/webm")}
 			}
@@ -78,7 +85,11 @@ func TestQuestionEvidenceGate(t *testing.T) {
 				}
 			} else {
 				resp.Want(http.StatusCreated)
-				if issueStatusOf(t, f.issueID) != "cheese_decision" {
+				want := "cheese_decision"
+				if tc.name == "step off" {
+					want = "in_progress"
+				}
+				if issueStatusOf(t, f.issueID) != want {
 					t.Fatal("card did not park issue")
 				}
 			}

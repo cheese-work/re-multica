@@ -100,6 +100,7 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
  * the Markdown copy in `content`.
  */
 export function AgentQuestionBody({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
+  const { t } = useT("issues");
   const closed = Boolean(entry.question_dismissed || entry.question_answered_at);
   const draftKey = questionDraftKey(issueId, entry.id);
   const qc = useQueryClient();
@@ -119,6 +120,7 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
 
   return (
     <>
+      {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
       {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
       {entry.question_dismissed
         ? <DismissedQuestion question={question} />
