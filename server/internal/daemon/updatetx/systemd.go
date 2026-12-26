@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -46,8 +47,8 @@ type health struct {
 	Ack    *Ack   `json:"update_ack"`
 }
 
-func (s Systemd) health(ctx context.Context) (h health, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Health, nil)
+func readHealth(ctx context.Context, url string) (h health, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return h, err
 	}
@@ -85,9 +86,9 @@ func (s Systemd) Preflight(ctx context.Context) error {
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return fmt.Errorf("update: unified cgroups are required: %w", err)
 	}
-	live, err := os.Lstat(s.Live)
-	if err != nil || !live.Mode().IsRegular() || !filepath.IsAbs(s.Live) || !filepath.IsAbs(s.Journal) {
-		return fmt.Errorf("update: live binary and journal must be absolute paths, the binary a regular file: %w", err)
+	live, err := checkPaths(s.Live, s.Journal)
+	if err != nil {
+		return err
 	}
 	props, err := s.show(ctx, "LoadState,KillMode,ExecStart,ExecStartPre,MainPID")
 	if err != nil {
@@ -115,7 +116,22 @@ func (s Systemd) Preflight(ctx context.Context) error {
 	if !guarded {
 		return fmt.Errorf("update: %s has no launch guard run by a pinned copy", s.Unit)
 	}
-	h, err := s.health(ctx)
+	pid, _ := strconv.Atoi(strings.TrimSpace(props["MainPID"]))
+	return checkDaemon(ctx, s.Health, s.Journal, s.Unit, pid)
+}
+
+func checkPaths(live, journal string) (os.FileInfo, error) {
+	info, err := os.Lstat(live)
+	if err != nil || !info.Mode().IsRegular() || !filepath.IsAbs(live) || !filepath.IsAbs(journal) {
+		return nil, fmt.Errorf("update: live binary and journal must be absolute paths, the binary a regular file: %w", err)
+	}
+	return info, nil
+}
+
+// checkDaemon refuses a daemon other than the supervised one, one that could not
+// acknowledge a release, and one with work.
+func checkDaemon(ctx context.Context, url, journal, unit string, pid int) error {
+	h, err := readHealth(ctx, url)
 	// A claim in flight can still become a task.
 wait:
 	for err == nil && h.Claims != 0 && h.Tasks == 0 {
@@ -123,15 +139,15 @@ wait:
 		case <-ctx.Done():
 			break wait
 		case <-time.After(pollEvery):
-			h, err = s.health(ctx)
+			h, err = readHealth(ctx, url)
 		}
 	}
 	switch {
 	case err != nil:
 		return fmt.Errorf("update: the daemon does not answer: %w", err)
-	case fmt.Sprintln(h.PID) != props["MainPID"]:
-		return fmt.Errorf("update: the daemon on %s is not the one %s runs", s.Health, s.Unit)
-	case h.Status != "running" || h.Ready != s.Journal:
+	case pid == 0 || h.PID != pid:
+		return fmt.Errorf("update: the daemon on %s is not the one %s runs", url, unit)
+	case h.Status != "running" || h.Ready != journal:
 		return errors.New("update: the daemon cannot acknowledge a release: it needs this journal, a runtime, and a recent server answer for each")
 	case h.Tasks != 0 || h.Claims != 0:
 		return ErrNotIdle
@@ -174,8 +190,12 @@ func (s Systemd) Start(ctx context.Context) error {
 
 // Healthy waits for the daemon's acknowledgement of this attempt.
 func (s Systemd) Healthy(ctx context.Context, attemptID string) (Ack, error) {
+	return awaitAck(ctx, s.Health, attemptID)
+}
+
+func awaitAck(ctx context.Context, url, attemptID string) (Ack, error) {
 	for {
-		h, err := s.health(ctx)
+		h, err := readHealth(ctx, url)
 		if err == nil && h.Ack != nil && h.Ack.AttemptID == attemptID {
 			return *h.Ack, nil
 		}

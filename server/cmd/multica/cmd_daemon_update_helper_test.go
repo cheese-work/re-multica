@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -436,8 +437,56 @@ func TestUpdateHelperRefusesTheInstallationBeforeDownloading(t *testing.T) {
 
 // Without its own copy as the required guard, an older guard would be accepted.
 func TestUpdateHelperSupervisorRequiresTheHelpersGuard(t *testing.T) {
-	got, ok := helperSupervisor(helperConfig{Unit: "multica.service"}, "/opt/helper").(updatetx.Systemd)
-	if !ok || got.Guard != "/opt/helper" {
+	var guard string
+	switch s := helperSupervisor(helperConfig{Unit: "multica.service"}, "/opt/helper").(type) {
+	case updatetx.Systemd:
+		if runtime.GOOS != "darwin" {
+			guard = s.Guard
+		}
+	case updatetx.Launchd:
+		if runtime.GOOS == "darwin" {
+			guard = s.Guard
+		}
+	}
+	if guard != "/opt/helper" {
+		t.Fatalf("guard of the supervisor for %s = %q", runtime.GOOS, guard)
+	}
+}
+
+func TestUpdateHelperUsesLaunchdOnMacOS(t *testing.T) {
+	t.Setenv("HOME", "/Users/someone")
+	got, ok := platformSupervisor("darwin", helperConfig{Unit: "ai.example.daemon"}, "/opt/helper").(updatetx.Launchd)
+	if !ok || got.Guard != "/opt/helper" || got.Plist != "/Users/someone/Library/LaunchAgents/ai.example.daemon.plist" {
 		t.Fatalf("supervisor = %+v", got)
+	}
+}
+
+func TestUpdateGuardBecomesOnlyTheBinaryItChecked(t *testing.T) {
+	dir, live := t.TempDir(), filepath.Join(t.TempDir(), "multica")
+	if err := os.WriteFile(live, []byte("x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	old := execImage
+	t.Cleanup(func() { execImage = old })
+	execImage = func(path string, argv, _ []string) error {
+		ran = append([]string{path}, argv...)
+		return nil
+	}
+	if err := guardStart(dir, live, []string{"/usr/bin/other"}); err == nil || ran != nil {
+		t.Fatalf("another binary: %v, ran %v", err, ran)
+	}
+	if err := guardStart(dir, live, nil); err != nil || ran != nil {
+		t.Fatalf("check only: %v, ran %v", err, ran)
+	}
+	if err := guardStart(dir, live, []string{live, "daemon", "start"}); err != nil || !slices.Equal(ran, []string{live, live, "daemon", "start"}) {
+		t.Fatalf("start: %v, ran %v", err, ran)
+	}
+	ran = nil
+	if err := os.WriteFile(filepath.Join(dir, "journal.json"), []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := guardStart(dir, live, []string{live}); !errors.Is(err, updatetx.ErrBlocked) || ran != nil {
+		t.Fatalf("blocked: %v, ran %v", err, ran)
 	}
 }

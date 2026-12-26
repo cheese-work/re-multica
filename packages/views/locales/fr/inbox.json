@@ -128,6 +128,7 @@
     "project_owner_joined": "Le propriétaire a rejoint le projet",
     "autopilot_quota_exceeded": "Limite d'exécutions d'automatisation atteinte",
     "app_tool_calls_quota_exceeded": "Limite d'appels d'apps atteinte",
+    "agent_cache_alarm": "Cache de prompt perdu",
     "app_action_requested": "Confirmation requise",
     "agent_question": "Attend votre réponse",
     "question_follow_up": "À suivre",
