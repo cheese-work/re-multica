@@ -155,6 +155,8 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
       name: getActorName("member", run.transcript_purged_by ?? ""),
       time: clock(run.transcript_purged_at!),
     });
+  // Withheld details or a cleared log: a row with no call seen may still have been used.
+  const incomplete = rows.hidden || cleared.length > 0;
   const failed = logs.find((log) => log.isError && !log.data);
 
   let chart: ReactNode;
@@ -173,16 +175,16 @@ function LoadedTimeline({ agent, runtimes, currentUserId, canEdit, issue, chain 
             <Dividers segments={segments} live={live} />
             {groups.map(({ rows: groupRows, ...group }) => {
               const shown = onlyUsed ? groupRows.filter(({ bars }) => bars.length > 0) : groupRows;
-              return shown.length > 0 && <RowGroup key={group.title} {...group} rows={shown} live={live} hidden={rows.hidden} />;
+              return shown.length > 0 && <RowGroup key={group.title} {...group} rows={shown} live={live} incomplete={incomplete} />;
             })}
             {isMobile && unused > 0 && (
               <Button variant="link" size="sm" className="relative ml-7 bg-background px-0 text-muted-foreground underline" aria-expanded={showUnused} onClick={() => setShowUnused(!showUnused)}>
-                {t(($) => $.run_timeline.unused, { count: unused })}
+                {t(($) => (incomplete ? $.run_timeline.unrecorded : $.run_timeline.unused), { count: unused })}
               </Button>
             )}
           </div>
         </div>
-        {all.length === 0 && !rows.hidden && <ObjectSectionEmpty icon={Plug} description={t(($) => $.run_timeline.empty)} />}
+        {all.length === 0 && !incomplete && <ObjectSectionEmpty icon={Plug} description={t(($) => $.run_timeline.empty)} />}
         {rows.hidden && <HiddenDetailsNotice />}
         {cleared.map((run) => <p key={run.id} className="text-caption text-muted-foreground">{clearedText(run)}</p>)}
       </>
@@ -310,12 +312,12 @@ function Dividers({ segments, live }: { segments: RunSegment[]; live: boolean })
   );
 }
 
-function RowGroup({ title, icon: Icon, rows, live, hidden }: {
+function RowGroup({ title, icon: Icon, rows, live, incomplete }: {
   title: string;
   icon: IconComponent;
   rows: TimelineRow[];
   live: boolean;
-  hidden: boolean;
+  incomplete: boolean;
 }) {
   return (
     <section aria-label={title}>
@@ -336,7 +338,7 @@ function RowGroup({ title, icon: Icon, rows, live, hidden }: {
               ))}
             </div>
             <span className="col-start-4 text-right text-caption tabular-nums text-muted-foreground">
-              {bars.length === 0 && hidden ? "—" : bars.length}
+              {bars.length === 0 && incomplete ? "—" : bars.length}
             </span>
           </li>
         ))}

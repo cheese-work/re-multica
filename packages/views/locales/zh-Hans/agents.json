@@ -1173,7 +1173,8 @@
     "not_found": "找不到这次运行",
     "not_found_hint": "它可能已不存在，或者你无权访问它的任务。",
     "load_failed": "无法加载这次运行",
-    "unused_other": "本次运行未使用 {{count}} 项"
+    "unused_other": "本次运行未使用 {{count}} 项",
+    "unrecorded_other": "无使用记录 {{count}} 项"
   },
   "runtime_order": {
     "where": {

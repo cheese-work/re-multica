@@ -1215,7 +1215,9 @@
     "not_found_hint": "Puede que ya no exista o que no tengas acceso a su tarea.",
     "load_failed": "No se pudo cargar esta ejecución",
     "unused_one": "{{count}} sin usar en esta ejecución",
-    "unused_other": "{{count}} sin usar en esta ejecución"
+    "unused_other": "{{count}} sin usar en esta ejecución",
+    "unrecorded_one": "{{count}} sin uso registrado",
+    "unrecorded_other": "{{count}} sin uso registrado"
   },
   "runtime_order": {
     "where": {

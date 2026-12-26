@@ -1173,7 +1173,8 @@
     "not_found": "実行が見つかりません",
     "not_found_hint": "削除されたか、タスクへのアクセス権がない可能性があります。",
     "load_failed": "この実行を読み込めませんでした",
-    "unused_other": "この実行で未使用 {{count}} 件"
+    "unused_other": "この実行で未使用 {{count}} 件",
+    "unrecorded_other": "使用記録なし {{count}} 件"
   },
   "runtime_order": {
     "where": {

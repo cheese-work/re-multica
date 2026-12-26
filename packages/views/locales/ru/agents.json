@@ -1299,7 +1299,11 @@
     "unused_one": "{{count}} не использован в этом запуске",
     "unused_few": "{{count}} не использованы в этом запуске",
     "unused_many": "{{count}} не использовано в этом запуске",
-    "unused_other": "{{count}} не использовано в этом запуске"
+    "unused_other": "{{count}} не использовано в этом запуске",
+    "unrecorded_one": "Без записей об использовании: {{count}}",
+    "unrecorded_few": "Без записей об использовании: {{count}}",
+    "unrecorded_many": "Без записей об использовании: {{count}}",
+    "unrecorded_other": "Без записей об использовании: {{count}}"
   },
   "runtime_order": {
     "where": {
