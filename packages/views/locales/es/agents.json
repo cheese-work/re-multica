@@ -1197,6 +1197,29 @@
     "add_tool": "Añadir herramienta",
     "no_tools": "Sin herramientas asignadas"
   },
+  "run_timeline": {
+    "link": "Ver cronología",
+    "open_issue": "Abrir {{issue}}",
+    "this_run": "Esta ejecución",
+    "runs_on": "Se ejecuta en",
+    "ran_on": "Se ejecutó en",
+    "so_far": "{{duration}} hasta ahora.",
+    "using": "Usando {{name}}.",
+    "drained": "{{name}}, luego vaciada",
+    "current": "{{name}}, ahora",
+    "now": "Ahora",
+    "handoff": "Relevo a las {{time}}",
+    "no_note": "{{name}} no dejó ninguna nota.",
+    "empty": "Esta ejecución no usó skills, herramientas ni plugins.",
+    "not_started": "Esta ejecución aún no ha empezado",
+    "not_found": "Ejecución no encontrada",
+    "not_found_hint": "Puede que ya no exista o que no tengas acceso a su tarea.",
+    "load_failed": "No se pudo cargar esta ejecución",
+    "unused_one": "{{count}} sin usar en esta ejecución",
+    "unused_other": "{{count}} sin usar en esta ejecución",
+    "unrecorded_one": "{{count}} sin uso registrado",
+    "unrecorded_other": "{{count}} sin uso registrado"
+  },
   "runtime_order": {
     "place": {
       "moved": "Se movió aquí desde {{from}}.",
