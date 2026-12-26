@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -1772,12 +1774,31 @@ func syncIsolatedCheckoutRefsContext(ctx context.Context, barePath, checkoutPath
 		"+refs/remotes/origin/*:refs/remotes/origin/*",
 		"+refs/tags/*:refs/tags/*",
 	}
-	args := []string{"-C", checkoutPath, "fetch", "--force", "--no-tags", barePath}
-	args = append(args, refspecs...)
+	fetchArgs := []string{"-C", checkoutPath}
+	remote := barePath
+	if isPartialCloneContext(ctx, barePath) {
+		// A cache cannot serve blobs it never downloaded. Enable filtering on
+		// upload-pack for this invocation, without mutating the shared cache.
+		// Supply the filter through a process-only named remote: --filter with
+		// a path URL would persist remote.<path>.promisor/partialclonefilter,
+		// leaving an invalid absolute-path promisor remote in the checkout.
+		remote = "multica-cache-" + uuid.NewString()
+		fetchArgs = append(fetchArgs,
+			"-c", "remote."+remote+".url="+barePath,
+			"-c", "remote."+remote+".promisor=true",
+			"-c", "remote."+remote+".partialclonefilter="+partialCloneFilter,
+		)
+	}
+	fetchArgs = append(fetchArgs, "fetch", "--force", "--no-tags")
+	if remote != barePath {
+		fetchArgs = append(fetchArgs, "--upload-pack=git -c uploadpack.allowFilter=true upload-pack")
+	}
+	fetchArgs = append(fetchArgs, remote)
+	args := append(append([]string(nil), fetchArgs...), refspecs...)
 	if out, err := runGitCombinedOutputContext(ctx, args...); err != nil {
 		return fmt.Errorf("sync cache refs: %s: %w", strings.TrimSpace(string(out)), err)
 	}
-	if out, err := runGitCombinedOutputContext(ctx, "-C", checkoutPath, "fetch", "--force", "--no-tags", barePath, baseRef); err != nil {
+	if out, err := runGitCombinedOutputContext(ctx, append(fetchArgs, baseRef)...); err != nil {
 		return fmt.Errorf("fetch checkout base: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
