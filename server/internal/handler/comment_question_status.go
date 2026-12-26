@@ -83,6 +83,13 @@ func parkForQuestion(ctx context.Context, q *db.Queries, issue db.Issue, payload
 			}
 		}
 	case questionParksIssue(ctx, q, locked):
+		var card agentquestion.Payload
+		if err = json.Unmarshal(payload, &card); err != nil {
+			return out, err
+		}
+		if err = transitiongate.Check(ctx, q, locked.WorkspaceID, locked.ID, locked.Status, cheeseDecisionStatus, card.DecisionKind); err != nil {
+			return out, err
+		}
 		out.payload = withQuestionPriorStatus(payload, locked.Status)
 		out.parked, err = moveIssueStatus(ctx, q, locked, cheeseDecisionStatus, source)
 		out.moved = err == nil
@@ -173,8 +180,8 @@ func reparkForReopenedQuestion(ctx context.Context, q *db.Queries, question db.C
 	if err != nil || current.Status != p.ReleasedStatus || !questionParksIssue(ctx, q, current) {
 		return parkedAgain{}, "", err
 	}
-	moved, err := moveIssueStatus(ctx, q, current, cheeseDecisionStatus, pgtype.UUID{})
-	return parkedAgain{issue: moved, moved: err == nil}, current.Status, err
+	again, err := checkedQuestionRepark(transitiongate.WithMovingAgent(ctx, question.AuthorID), q, current, question.Question)
+	return again, current.Status, err
 }
 
 // publishQuestionStatus tells clients the question or its answer moved the
@@ -204,14 +211,36 @@ type parkedAgain struct {
 // before the delete bumps the revision, so a status or revision that differs
 // means a person changed the issue since, and that change stands.
 func reparkGuard(ctx context.Context, issue db.Issue, out *parkedAgain) commentDeleteGuard {
-	return func(qtx *db.Queries, _ db.Comment) error {
+	return func(qtx *db.Queries, answer db.Comment) error {
 		*out = parkedAgain{}
 		current, err := qtx.LockIssueForQuestionStatus(ctx, db.LockIssueForQuestionStatusParams{ID: issue.ID, WorkspaceID: issue.WorkspaceID})
 		if err != nil || current.Status != issue.Status || current.Revision != issue.Revision {
 			return err
 		}
-		moved, err := moveIssueStatus(ctx, qtx, current, cheeseDecisionStatus, pgtype.UUID{})
-		*out = parkedAgain{issue: moved, moved: err == nil}
+		question, err := qtx.GetComment(ctx, answer.ParentID)
+		if err != nil {
+			return err
+		}
+		*out, err = checkedQuestionRepark(transitiongate.WithMovingAgent(ctx, question.AuthorID), qtx, current, question.Question)
 		return err
 	}
+}
+
+// A stale record must not trap an existing card closed. Reopen the card but
+// leave its issue in the released status when the transition gate refuses.
+func checkedQuestionRepark(ctx context.Context, q *db.Queries, current db.Issue, payload []byte) (parkedAgain, error) {
+	var card agentquestion.Payload
+	if err := json.Unmarshal(payload, &card); err != nil {
+		return parkedAgain{}, err
+	}
+	err := transitiongate.Check(ctx, q, current.WorkspaceID, current.ID, current.Status, cheeseDecisionStatus, card.DecisionKind)
+	var refused *transitiongate.Rejection
+	if errors.As(err, &refused) {
+		return parkedAgain{}, nil
+	}
+	if err != nil {
+		return parkedAgain{}, err
+	}
+	moved, err := moveIssueStatus(ctx, q, current, cheeseDecisionStatus, pgtype.UUID{})
+	return parkedAgain{issue: moved, moved: err == nil}, err
 }

@@ -29,6 +29,7 @@ const questionFileJSON = `{
 func newIssueQuestionAskTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ask"}
 	cmd.Flags().String("file", "", "")
+	cmd.Flags().String("decision-kind", "", "")
 	cmd.Flags().String("content", "", "")
 	cmd.Flags().Bool("content-stdin", false, "")
 	cmd.Flags().String("content-file", "", "")
@@ -81,6 +82,7 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		_ = cmd.Flags().Set("file", "questions.json")
 		_ = cmd.Flags().Set("content-file", "why.md")
 		_ = cmd.Flags().Set("parent", parentID)
+		_ = cmd.Flags().Set("decision-kind", "gate2_preview")
 		_ = cmd.Flags().Set("output", output)
 		stderr := captureStderr(t)
 		stdout, err := captureStdout(t, func() error { return runIssueQuestionAsk(cmd, []string{issueID}) })
@@ -105,6 +107,9 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		t.Fatalf("unexpected body: %+v", gotBody)
 	}
 	question, _ := gotBody["question"].(map[string]any)
+	if question["decision_kind"] != "gate2_preview" {
+		t.Fatalf("decision kind lost: %v", question)
+	}
 	questions, _ := question["questions"].([]any)
 	if len(questions) != 1 {
 		t.Fatalf("question not sent: %+v", gotBody["question"])
