@@ -57,6 +57,9 @@ class Estimates(unittest.TestCase):
         self.assertEqual(result["forecast"]["agent_hours"]["p50"], 42)
         self.assertEqual(result["actual"]["agent_hours"], 1)
         self.assertIn("set", calls[-1])
+        rows[-1].update(done=None, agent_hours=None, elapsed_hours=None)
+        with patch.object(e, "cli", return_value={e.KEY: json.dumps(result)}):
+            self.assertEqual(e.record(rows, "69", False)["actual"]["agent_hours"], 1)
         with patch.object(e, "cli", side_effect=ValueError("denied")):
             with self.assertRaisesRegex(ValueError, "denied"):
                 e.record(rows, "69", True)

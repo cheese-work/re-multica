@@ -173,8 +173,12 @@ def record(rows, issue, write):
                 estimate[metric] = dict(status="replay gate failed")
         old = dict(version=1, first_run=target["first"], reconstructed=True,
                    forecast=estimate, price="no price data")
-    old["actual"] = {m: target[m] for m in METRICS}
-    old["done"] = target["done"]
+    actual = old.setdefault("actual", {})
+    for metric in METRICS:
+        if actual.get(metric) is None:
+            actual[metric] = target[metric]
+    if old.get("done") is None:
+        old["done"] = target["done"]
     if write:
         cli("issue", "metadata", "set", issue, "--key", KEY, "--value", json.dumps(old))
     return old
