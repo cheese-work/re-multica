@@ -126,12 +126,12 @@ const commentActionClassName =
   "text-muted-foreground aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
 
 /** Container- and density-responsive horizontal padding for comment card chrome. */
-const COMMENT_CARD_PX = "px-3 @[48rem]:px-[var(--comment-card-padding-x,1rem)]";
+const COMMENT_CARD_PX = "px-3 @[48rem]/issue-pane:px-[var(--comment-card-padding-x,1rem)]";
 /** Root comment body indent: flush under avatar on narrow panes (<48rem) or compact density. */
-const ROOT_BODY_INDENT = "pl-0 @[48rem]:pl-[var(--comment-body-indent,2rem)]";
+const ROOT_BODY_INDENT = "pl-0 @[48rem]/issue-pane:pl-[var(--comment-body-indent,2rem)]";
 /** Reply body horizontal inset: flush under avatar on narrow panes (<48rem) or compact density. */
 const REPLY_BODY_INSET =
-  "px-3 @[48rem]:pl-[calc(var(--comment-card-padding-x,1rem)+var(--comment-body-indent,2rem))] @[48rem]:pr-[var(--comment-card-padding-x,1rem)]";
+  "px-3 @[48rem]/issue-pane:pl-[calc(var(--comment-card-padding-x,1rem)+var(--comment-body-indent,2rem))] @[48rem]/issue-pane:pr-[var(--comment-card-padding-x,1rem)]";
 
 const stickyHeaderFadeClass =
   "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-1 after:bg-[inherit] after:[mask-image:linear-gradient(to_bottom,#000,transparent)] after:[-webkit-mask-image:linear-gradient(to_bottom,#000,transparent)]";
@@ -1232,7 +1232,7 @@ function CommentRowImpl({
           enableHoverCard
           showStatusDot
         />
-        <span className="cursor-pointer text-body font-medium">
+        <span className="shrink-0 cursor-pointer text-body font-medium">
           {entry.actor_name || getActorName(entry.actor_type, entry.actor_id)}
         </span>
         <CommentMcpBadge entry={entry} currentUserId={currentUserId} />
@@ -1246,7 +1246,7 @@ function CommentRowImpl({
           <Tooltip>
             <TooltipTrigger
               render={
-                <span className="text-label text-muted-foreground cursor-default">
+                <span className="shrink-0 text-label text-muted-foreground cursor-default">
                   {timeAgo(entry.created_at)}
                 </span>
               }
