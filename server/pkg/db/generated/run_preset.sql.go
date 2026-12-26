@@ -361,6 +361,41 @@ func (q *Queries) GetRunPresetClaimSnapshot(ctx context.Context, taskID pgtype.U
 	return i, err
 }
 
+const listLatestRunPresetAttemptsByTaskIDs = `-- name: ListLatestRunPresetAttemptsByTaskIDs :many
+SELECT DISTINCT ON (task_id) task_id, tier, effort
+FROM agent_task_run_preset_attempt
+WHERE task_id = ANY($1::uuid[])
+ORDER BY task_id, dispatched_at DESC
+`
+
+type ListLatestRunPresetAttemptsByTaskIDsRow struct {
+	TaskID pgtype.UUID `json:"task_id"`
+	Tier   string      `json:"tier"`
+	Effort string      `json:"effort"`
+}
+
+// The preset each task's latest claim ran on, for the comment header label.
+// Only called with task IDs the caller already read through an authorized scope.
+func (q *Queries) ListLatestRunPresetAttemptsByTaskIDs(ctx context.Context, taskIds []pgtype.UUID) ([]ListLatestRunPresetAttemptsByTaskIDsRow, error) {
+	rows, err := q.db.Query(ctx, listLatestRunPresetAttemptsByTaskIDs, taskIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLatestRunPresetAttemptsByTaskIDsRow{}
+	for rows.Next() {
+		var i ListLatestRunPresetAttemptsByTaskIDsRow
+		if err := rows.Scan(&i.TaskID, &i.Tier, &i.Effort); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAgentTaskForRunPreset = `-- name: LockAgentTaskForRunPreset :one
 SELECT q.id, q.agent_id, q.issue_id, q.status, q.priority, q.dispatched_at, q.started_at, q.completed_at, q.result, q.error, q.created_at, q.context, q.runtime_id, q.session_id, q.work_dir, q.trigger_comment_id, q.chat_session_id, q.autopilot_run_id, q.attempt, q.max_attempts, q.parent_task_id, q.failure_reason, q.trigger_summary, q.force_fresh_session, q.is_leader_task, q.wait_reason, q.initiator_user_id, q.handoff_note, q.prepare_lease_expires_at, q.squad_id, q.runtime_mcp_overlay, q.escalation_for_task_id, q.fire_at, q.originator_user_id, q.runtime_connected_apps, q.coalesced_comment_ids, q.delivered_comment_ids, q.chat_input_task_id, q.chat_finalize_deferred_at, q.originator_source, q.delegated_from_task_id, q.retry_of_task_id, q.rerun_of_task_id, q.rule_version_id, q.trigger_evidence_kind, q.trigger_evidence_ref_id, q.accountable_user_id, q.session_rollout_missing, q.retired_session_id, q.quick_actions_disabled, q.regenerate_quick_actions_for, q.branch_name, q.durable_work_dir, q.channel_context_revision, q.comment_thread_id, q.cancelled_by_type, q.cancelled_by_id, q.cancelled_by_name, q.issue_snapshot, q.workflow_step, q.usage_squad_id, q.doc_id, q.doc_thread_id, q.doc_comment_id, q.transcript_purged_at, q.transcript_purged_by, q.first_dispatched_at, q.not_before, a.id, a.workspace_id, a.name, a.avatar_url, a.runtime_mode, a.runtime_config, a.visibility, a.status, a.max_concurrent_tasks, a.owner_id, a.created_at, a.updated_at, a.description, a.runtime_id, a.instructions, a.archived_at, a.archived_by, a.custom_env, a.custom_args, a.mcp_config, a.model, a.thinking_level, a.composio_toolkit_allowlist, a.permission_mode, a.kind, a.system_key, a.disabled_runtime_skills, a.service_tier, a.conversation_starters, a.custom_env_sealed, a.custom_args_sealed, a.mcp_config_sealed, a.tool_details_visibility, i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at
 FROM agent_task_queue q

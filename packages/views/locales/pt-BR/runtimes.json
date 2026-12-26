@@ -821,5 +821,26 @@
     "stale_hint": "A build instalada é mais antiga que a versão fixada no servidor. Esta tela só mostra o status da versão.",
     "unavailable_hint": "Nenhuma versão pode ser confirmada. Verifique novamente ou fale com quem opera o servidor.",
     "check_again": "Verificar novamente"
+  },
+  "server": {
+    "kind": "Tipo de máquina",
+    "computer": "Computador",
+    "tab": "Servidor Linux",
+    "requirements": "Ubuntu 24.04, x86-64. Conecte primeiro este servidor à tailnet do workspace.",
+    "signin": "O terminal pede sudo, uma chave de modelo com entrada oculta e um login. Nunca cole uma chave aqui.",
+    "loading": "Carregando pacote do servidor",
+    "copy": "Copiar comando",
+    "copied": "Copiado",
+    "copy_failed": "Não foi possível copiar. Selecione o comando acima e copie manualmente.",
+    "offline": "Não foi possível carregar o pacote do servidor. Verifique a conexão ou peça ao administrador para verificar a configuração do pacote e tente novamente.",
+    "unavailable": "Pacote do servidor indisponível. Peça ao administrador para configurá-lo e tente novamente.",
+    "retry": "Tentar novamente",
+    "footer": "Nenhum agente existente é movido para este servidor. A sandbox é verificada antes de ficar pronta. Ferramentas de compilação podem ser adicionadas após a configuração.",
+    "connected": "Máquina conectada. Para um servidor com pacote, aguarde DONE no terminal antes de atribuir trabalho.",
+    "description": "Execute um comando no terminal do servidor. Vamos detectá-lo quando o serviço estiver online.",
+    "run": "Executar no terminal do servidor",
+    "stopped": "O instalador parou?",
+    "recovery": "Esta máquina não está pronta. Corrija a etapa que falhou no terminal e execute o mesmo comando novamente. Guarde a saída do terminal. Não compartilhe chaves de modelo nem tokens.",
+    "use_computer": "Você ainda pode usar a aba Computador."
   }
 }

@@ -507,6 +507,10 @@ export interface AgentTask {
    * reporting was not free, we just don't know what it cost.
    */
   usage?: TaskUsage[];
+  /** The run preset the latest claim ran on; absent for runs without one. */
+  preset?: { tier: string; effort: string };
+  /** A run in a project the viewer cannot see: the row is redacted. */
+  restricted?: boolean;
 }
 
 /**

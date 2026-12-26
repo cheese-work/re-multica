@@ -51,6 +51,14 @@ WHERE p.task_id = @task_id
 ON CONFLICT DO NOTHING
 RETURNING *;
 
+-- name: ListLatestRunPresetAttemptsByTaskIDs :many
+-- The preset each task's latest claim ran on, for the comment header label.
+-- Only called with task IDs the caller already read through an authorized scope.
+SELECT DISTINCT ON (task_id) task_id, tier, effort
+FROM agent_task_run_preset_attempt
+WHERE task_id = ANY(sqlc.arg(task_ids)::uuid[])
+ORDER BY task_id, dispatched_at DESC;
+
 -- name: GetRunPresetClaimSnapshot :one
 -- One statement, so the reservation and its scope, the task, agent and issue,
 -- the workspace policy and the selector's role come from a single snapshot: a

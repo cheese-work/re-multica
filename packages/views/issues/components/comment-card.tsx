@@ -98,6 +98,7 @@ import { useAttachmentVersions } from "./deliverables/attachment-versions";
 import { VersionBadge } from "./deliverables/version-badge";
 import { useRunCommentMotion } from "./use-run-comment-motion";
 import { WakeupSourceChip } from "./wakeup-source-chip";
+import { RunLabel } from "./run-label";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentOriginBadge } from "./comment-origin-badge";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
@@ -1209,7 +1210,7 @@ function CommentRowImpl({
       ref={attachRowRef}
       data-comment-block
       data-optimistic-status={entry.optimistic_status}
-      className={cn("pb-[var(--comment-card-padding-y,0.75rem)]", isPendingEntry && "opacity-70")}
+      className={cn("@container/comment pb-[var(--comment-card-padding-y,0.75rem)]", isPendingEntry && "opacity-70")}
       onContextMenu={(e) => {
         if (editing || isOptimisticEntry || !shouldOpenRowMenu(e, { deferToContent: true })) return;
         rowMenu.openAtPointer(e);
@@ -1219,7 +1220,7 @@ function CommentRowImpl({
           row box, so a LONG reply keeps its author + actions visible while you
           scroll its body, then releases once this reply ends. */}
       <StickyHeaderShell
-        className={cn("flex items-center gap-2 pt-[var(--comment-card-padding-y,0.75rem)] pb-1", COMMENT_CARD_PX)}
+        className={cn("flex items-center gap-2 pt-[var(--comment-card-padding-y,0.75rem)] pb-1 @max-[480px]/comment:has-[[data-run-label]]:flex-wrap", COMMENT_CARD_PX)}
       >
         <ActorAvatar
           actorType={entry.actor_type}
@@ -1254,6 +1255,9 @@ function CommentRowImpl({
               {new Date(entry.created_at).toLocaleString(locale)}
             </TooltipContent>
           </Tooltip>
+        )}
+        {entry.actor_type === "agent" && entry.source_task_id && (
+          <RunLabel issueId={issueId} taskId={entry.source_task_id} />
         )}
         <PinnedMarker entry={entry} />
         <SecretBadge issueId={issueId} commentId={entry.id} />
@@ -2014,10 +2018,10 @@ function CommentCardImpl({
           ref={rootScopeRef}
           data-comment-block
           data-comment-highlighted={isHighlighted && !highlightWholeCard ? "true" : undefined}
-          className={commentHighlightBlockClass({
+          className={cn("@container/comment", commentHighlightBlockClass({
             topEdge: !onCollapseResolved,
             bottomEdge: !open || (isOptimisticEntry && !isPendingEntry),
-          })}
+          }))}
           // Same right-click as a reply's; only while the thread is open, since
           // the menu lives in the open header.
           onContextMenu={(e) => {
@@ -2037,7 +2041,7 @@ function CommentCardImpl({
                   : "pt-[var(--comment-card-padding-y,0.75rem)] pb-2",
             )}
           >
-            <div className="flex min-h-7 items-center gap-2">
+            <div className="flex min-h-7 items-center gap-2 @max-[480px]/comment:has-[[data-run-label]]:flex-wrap">
               {deleted ? (
                 // The thread's root was deleted; its replies still hang off it.
                 <span className="min-w-0 truncate text-body italic text-muted-foreground">
@@ -2078,6 +2082,9 @@ function CommentCardImpl({
                         {new Date(entry.created_at).toLocaleString(locale)}
                       </TooltipContent>
                     </Tooltip>
+                  )}
+                  {entry.actor_type === "agent" && entry.source_task_id && (
+                    <RunLabel issueId={issueId} taskId={entry.source_task_id} />
                   )}
                   <PinnedMarker entry={entry} />
                   <SecretBadge issueId={issueId} commentId={entry.id} />
