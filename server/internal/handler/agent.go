@@ -105,6 +105,11 @@ type AgentResponse struct {
 	// same path. agent-actor tokens are denied there. See MUL-2600.
 	HasCustomEnv      bool `json:"has_custom_env"`
 	CustomEnvKeyCount int  `json:"custom_env_key_count"`
+
+	// HasCustomHermesHome: custom_env sets HERMES_HOME, so a run can use a
+	// Hermes profile that model discovery never reads.
+	HasCustomHermesHome bool `json:"has_custom_hermes_home"`
+
 	McpConfigRedacted bool `json:"mcp_config_redacted"`
 	// CustomArgsRedacted reports that credential values in custom_args were
 	// replaced by "****" for this caller (same gate as mcp_config).
@@ -181,9 +186,10 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 	// workspace owner/admin, audited).
 	// A sealed value that cannot be opened renders as absent (already logged
 	// without its contents) rather than failing every list that includes it.
-	envKeyCount := 0
+	envKeyCount, hasHermesHome := 0, false
 	if customEnv, err := h.agentCustomEnv(a); err == nil {
 		envKeyCount = len(customEnv)
+		hasHermesHome = strings.TrimSpace(customEnv["HERMES_HOME"]) != ""
 	}
 	customArgs, err := h.agentCustomArgs(a)
 	if err != nil {
@@ -226,6 +232,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		McpConfig:                mcpConfig,
 		HasCustomEnv:             envKeyCount > 0,
 		CustomEnvKeyCount:        envKeyCount,
+		HasCustomHermesHome:      hasHermesHome,
 		Visibility:               a.Visibility,
 		PermissionMode:           a.PermissionMode,
 		InvocationTargets:        []AgentInvocationTargetDTO{},
