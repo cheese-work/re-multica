@@ -28,6 +28,9 @@ func (h *Handler) requirePluginsV1(w http.ResponseWriter, r *http.Request) bool 
 // writePluginError maps a service error onto a status. Kinds exist so the
 // handler never has to string-match a message to pick a status code.
 func writePluginError(w http.ResponseWriter, err error, fallback string) {
+	if writeSetupQuarantineError(w, err) {
+		return
+	}
 	var pluginErr *service.PluginError
 	if !errors.As(err, &pluginErr) {
 		writeError(w, http.StatusInternalServerError, fallback)
