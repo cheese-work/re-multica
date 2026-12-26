@@ -208,6 +208,10 @@ func recoverAndInstall(ctx context.Context, path string, c helperConfig, install
 	if c.Frozen {
 		return releasechannel.ErrFrozen
 	}
+	// Refuse an unsupported or unready installation before anything is fetched.
+	if err := tx.Supervisor.Preflight(ctx); err != nil {
+		return fmt.Errorf("update: installation not ready: %w", err)
+	}
 	stageCtx, cancel := context.WithTimeout(ctx, stageTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(stageCtx, c.Live, "--version").Output()

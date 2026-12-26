@@ -42,9 +42,10 @@ type helperHost struct {
 	onStop              func()
 	onTrial             func(context.Context) // runs while the new release is being verified
 	unhealthy           bool
+	refusal             error // what Preflight answers
 }
 
-func (h *helperHost) Preflight(context.Context) error { return nil }
+func (h *helperHost) Preflight(context.Context) error { return h.refusal }
 func (h *helperHost) Start(context.Context) error     { return nil }
 
 func (h *helperHost) Stop(context.Context) error {
@@ -409,6 +410,27 @@ func TestUpdateHelperCommandSeparatesNothingToDoFromFailure(t *testing.T) {
 	}
 	if !nothingToDo(fmt.Errorf("update: installation not ready: %w", updatetx.ErrNotIdle)) {
 		t.Error("a busy daemon is not a failure")
+	}
+}
+
+// An installation that cannot be updated is refused before anything is fetched.
+func TestUpdateHelperRefusesTheInstallationBeforeDownloading(t *testing.T) {
+	unsupported := errors.New("unsupported supervisor")
+	for _, refusal := range []error{unsupported, updatetx.ErrNotIdle} {
+		h := newHelperHost(t)
+		h.refusal = refusal
+		channel, requests := helperTransport, 0
+		helperTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
+			requests++
+			return channel.RoundTrip(r)
+		})
+		if err := runUpdateHelper(context.Background(), h.config, true); !errors.Is(err, refusal) || requests != 0 {
+			t.Errorf("%v: run = %v after %d channel requests", refusal, err, requests)
+		}
+		if err := runUpdateHelper(context.Background(), h.config, false); err != nil {
+			t.Errorf("%v: recover = %v", refusal, err)
+		}
+		h.assertLive(t, helperOld)
 	}
 }
 

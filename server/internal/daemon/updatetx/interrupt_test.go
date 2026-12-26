@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // hostGoingDown is a unit on which the candidate never acknowledges and, until
@@ -56,11 +57,17 @@ func (h *hostGoingDown) Healthy(_ context.Context, id string) (Ack, error) {
 	return Ack{id, sha}, err
 }
 
+// signalAfter cancels the way a shutdown does when it fails a start job first:
+// the failure is seen before the helper's own signal arrives.
+func signalAfter(cancel context.CancelFunc) context.CancelFunc {
+	return func() { time.AfterFunc(50*time.Millisecond, cancel) }
+}
+
 // An interrupted rollback must leave an attempt that the next boot and recover
 // can finish, whether or not the prior daemon had used up its start.
 func TestInterruptedRollbackIsNotBlocked(t *testing.T) {
 	for name, consume := range map[string]bool{"start refused": false, "start consumed": true} {
-		for _, during := range []string{"run", "recover"} {
+		for _, during := range []string{"run", "recover", "run, signal late", "recover, signal late"} {
 			t.Run(name+" during "+during, func(t *testing.T) {
 				root := t.TempDir()
 				path := func(p string) string { return filepath.Join(root, p) }
@@ -79,6 +86,9 @@ func TestInterruptedRollbackIsNotBlocked(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				h := &hostGoingDown{dir: path("journal"), live: path("live"), prior: "old", stop: cancel, consume: consume}
+				if strings.HasSuffix(during, "late") {
+					h.stop = signalAfter(cancel)
+				}
 				var incidents []Incident
 				cfg := Config{
 					Dir: h.dir, Live: h.live, ConfigFile: path("config"), Supervisor: h,
@@ -87,7 +97,7 @@ func TestInterruptedRollbackIsNotBlocked(t *testing.T) {
 					Quarantine: func(string) error { return nil },
 				}
 				attempt := Attempt{ID: "a1", Staged: path("staged"), SHA256: sha}
-				if during == "run" {
+				if strings.HasPrefix(during, "run") {
 					err = Run(ctx, cfg, attempt)
 				} else { // a killed helper left the trial for recover to roll back
 					prior, _ := hashFile(h.live)
@@ -110,6 +120,84 @@ func TestInterruptedRollbackIsNotBlocked(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// dyingCandidate fails to start the new binary just before the helper is signalled.
+type dyingCandidate struct{ *hostGoingDown }
+
+func (h dyingCandidate) Start(ctx context.Context) error {
+	if data, err := os.ReadFile(h.live); err != nil || string(data) != h.prior {
+		h.stop()
+		return errors.New("start failed")
+	}
+	return h.hostGoingDown.Start(ctx)
+}
+
+// A shutdown says nothing about the release, even when the start fails first.
+func TestCandidateStartCutOffByAShutdownIsNotQuarantined(t *testing.T) {
+	root := t.TempDir()
+	path := func(p string) string { return filepath.Join(root, p) }
+	if err := os.Mkdir(path("journal"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for file, body := range map[string]string{"live": "old", "staged": "new", "config": "{}"} {
+		if err := os.WriteFile(path(file), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sha, err := hashFile(path("staged"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := &hostGoingDown{dir: path("journal"), live: path("live"), prior: "old", stop: signalAfter(cancel), back: true}
+	var quarantined []string
+	err = Run(ctx, Config{
+		Dir: h.dir, Live: h.live, ConfigFile: path("config"), Supervisor: dyingCandidate{h},
+		Approve:    func() error { return nil },
+		Alert:      func(context.Context, Incident) error { return nil },
+		Quarantine: func(sha string) error { quarantined = append(quarantined, sha); return nil },
+	}, Attempt{ID: "a1", Staged: path("staged"), SHA256: sha})
+	if !errors.Is(err, ErrRolledBack) || len(quarantined) != 0 {
+		t.Fatalf("Run = %v, quarantined %v", err, quarantined)
+	}
+}
+
+// Recover only verifies a consumed baseline start. A stop signal keeps that
+// failure open; running out of time does not.
+func TestUnprovenBaselineBlocksUnlessSignalled(t *testing.T) {
+	for name, signalled := range map[string]bool{"signal": true, "deadline": false} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			j := &journal{ID: "a1", PriorSHA: "prior", SHA: "next"}
+			if err := journalDir(dir).save(j, phaseBaseline); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			if signalled {
+				ctx, cancel = context.WithCancel(context.Background())
+				cancel()
+			}
+			defer cancel()
+			err := Recover(ctx, Config{
+				Dir: dir, Supervisor: ackingSupervisor{Ack{"a1", "another image"}},
+				Approve:    func() error { return nil },
+				Alert:      func(context.Context, Incident) error { return nil },
+				Quarantine: func(string) error { return nil },
+			})
+			grant, _ := os.ReadFile(journalDir(dir).path(grantFile))
+			if signalled && (!errors.Is(err, ErrPending) || errors.Is(err, ErrBlocked) || string(grant) != "prior") {
+				t.Fatalf("signalled: %v, grant %q", err, grant)
+			}
+			if !signalled && (!errors.Is(err, ErrBlocked) || len(grant) != 0) {
+				t.Fatalf("out of time: %v, grant %q", err, grant)
+			}
+		})
 	}
 }
 

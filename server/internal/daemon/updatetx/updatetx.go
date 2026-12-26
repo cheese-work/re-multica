@@ -119,7 +119,7 @@ func Run(ctx context.Context, cfg Config, a Attempt) error {
 		}
 		crashPoint("swapped")
 		if err := cfg.launch(ctx, j, phaseTrial, a.SHA256); err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || stopped(ctx) {
 				return cfg.restore(ctx, j, "install interrupted")
 			}
 			j.Quarantine = true
@@ -237,10 +237,23 @@ func (cfg Config) restore(parent context.Context, j *journal, reason string) err
 // cannot tell a broken install from a host going down, so it grants the start of
 // the prior binary again and leaves the baseline phase for the next Recover.
 func (cfg Config) unproven(ctx context.Context, j *journal, cause error) error {
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if stopped(ctx) {
 		return errors.Join(ErrPending, cause, writeDurable(cfg.dir().path(grantFile), []byte(j.PriorSHA), 0o600))
 	}
 	return errors.Join(cfg.block(context.WithoutCancel(ctx), j), cause)
+}
+
+// stopGrace is how long a failed start waits for the stop signal that caused it.
+const stopGrace = 2 * time.Second
+
+// stopped reports whether the helper was told to stop. A shutdown can fail a
+// start job before its signal reaches the helper, so it waits briefly first.
+func stopped(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+	case <-time.After(stopGrace):
+	}
+	return errors.Is(ctx.Err(), context.Canceled)
 }
 
 func (cfg Config) launch(ctx context.Context, j *journal, phase, sha string) error {

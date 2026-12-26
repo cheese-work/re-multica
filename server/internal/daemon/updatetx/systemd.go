@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +34,7 @@ var (
 	}
 	cgroupRoot = "/sys/fs/cgroup"
 	pollEvery  = 200 * time.Millisecond
+	hostOS     = runtime.GOOS
 )
 
 type health struct {
@@ -77,6 +79,9 @@ func (s Systemd) show(ctx context.Context, names string) (map[string]string, err
 func (s Systemd) Preflight(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if hostOS != "linux" {
+		return fmt.Errorf("update: unsupported host %s: only a systemd user unit on Linux is supported, launchd is not yet", hostOS)
+	}
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return fmt.Errorf("update: unified cgroups are required: %w", err)
 	}
@@ -84,9 +89,12 @@ func (s Systemd) Preflight(ctx context.Context) error {
 	if err != nil || !live.Mode().IsRegular() || !filepath.IsAbs(s.Live) || !filepath.IsAbs(s.Journal) {
 		return fmt.Errorf("update: live binary and journal must be absolute paths, the binary a regular file: %w", err)
 	}
-	props, err := s.show(ctx, "KillMode,ExecStart,ExecStartPre,MainPID")
+	props, err := s.show(ctx, "LoadState,KillMode,ExecStart,ExecStartPre,MainPID")
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(props["LoadState"]) != "loaded" {
+		return fmt.Errorf("update: %s is not a loaded systemd user unit", s.Unit)
 	}
 	if mode := strings.TrimSpace(props["KillMode"]); mode != "control-group" && mode != "mixed" {
 		return fmt.Errorf("update: %s has KillMode=%s; a stop must leave no process", s.Unit, mode)
