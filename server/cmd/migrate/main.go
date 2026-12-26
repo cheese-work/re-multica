@@ -176,6 +176,7 @@ var concurrentIndexCleanups = map[string]string{
 	"990018_push_subscription_user_idx":                         "push_subscription_user_idx",
 	"990019_push_subscription_session_idx":                      "push_subscription_session_idx",
 	"990026_preview_proof_issue_index":                          "idx_preview_proof_issue",
+	"990032_workspace_setup_target_index":                       "workspace_setup_target_idx",
 	"990030_workspace_setup_source_index":                       "workspace_setup_source_idx",
 	"990027_preview_proof_workspace_index":                      "idx_preview_proof_workspace",
 	"990003_agent_task_run_preset_issue_idx":                    "agent_task_run_preset_issue_idx",

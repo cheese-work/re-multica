@@ -530,7 +530,7 @@ multica api GET '/api/issues?limit=5'
 
 ## 更多操作 [#more-actions]
 
-這些指令輸出 JSON。取消或移除內容的指令會先詢問確認，`--yes` 略過。部分操作僅限真人使用，伺服器會拒絕代理。
+這些指令輸出 JSON。移除內容的指令以及 `agent cancel-tasks` 會先詢問確認，`--yes` 略過。部分操作僅限真人使用，伺服器會拒絕代理。
 
 ```bash
 multica runtime restart <runtime-id>
@@ -539,6 +539,7 @@ multica runtime cancel-update <runtime-id> <update-id>
 multica runtime rate-limits [runtime-id]
 multica agent runtime-order get <agent-id>
 multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
 multica agent cancel-tasks <agent-id>
 multica agent skills enable|disable <agent-id> <skill-id>
 multica autopilot replay-delivery <autopilot-id> <delivery-id>
