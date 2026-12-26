@@ -319,6 +319,12 @@ export interface TaskAttribution {
   delegated_from_task_id?: string;
   retry_of_task_id?: string;
   rerun_of_task_id?: string;
+  /**
+   * When the viewer asked for the work an agent handoff, an automatic retry or
+   * a wakeup now continues. Only on their own active runs in the workspace task snapshot;
+   * older servers never send it.
+   */
+  requested_at?: string;
 }
 
 /** Point-in-time identity of the actor that cancelled a run. */
@@ -661,6 +667,8 @@ export interface Agent {
    * alongside `has_custom_env`. Treat `undefined` as zero. MUL-2600.
    */
   custom_env_key_count?: number;
+  /** custom_env sets HERMES_HOME. Omitted by older backends. */
+  has_custom_hermes_home?: boolean;
   /**
    * MCP server configuration forwarded to runtimes that consume
    * `agent.mcp_config` (see providerSupportsMcpConfig). Each backend

@@ -105,6 +105,11 @@ type AgentResponse struct {
 	// same path. agent-actor tokens are denied there. See MUL-2600.
 	HasCustomEnv      bool `json:"has_custom_env"`
 	CustomEnvKeyCount int  `json:"custom_env_key_count"`
+
+	// HasCustomHermesHome: custom_env sets HERMES_HOME, so a run can use a
+	// Hermes profile that model discovery never reads.
+	HasCustomHermesHome bool `json:"has_custom_hermes_home"`
+
 	McpConfigRedacted bool `json:"mcp_config_redacted"`
 	// CustomArgsRedacted reports that credential values in custom_args were
 	// replaced by "****" for this caller (same gate as mcp_config).
@@ -181,9 +186,10 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 	// workspace owner/admin, audited).
 	// A sealed value that cannot be opened renders as absent (already logged
 	// without its contents) rather than failing every list that includes it.
-	envKeyCount := 0
+	envKeyCount, hasHermesHome := 0, false
 	if customEnv, err := h.agentCustomEnv(a); err == nil {
 		envKeyCount = len(customEnv)
+		hasHermesHome = strings.TrimSpace(customEnv["HERMES_HOME"]) != ""
 	}
 	customArgs, err := h.agentCustomArgs(a)
 	if err != nil {
@@ -226,6 +232,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		McpConfig:                mcpConfig,
 		HasCustomEnv:             envKeyCount > 0,
 		CustomEnvKeyCount:        envKeyCount,
+		HasCustomHermesHome:      hasHermesHome,
 		Visibility:               a.Visibility,
 		PermissionMode:           a.PermissionMode,
 		InvocationTargets:        []AgentInvocationTargetDTO{},
@@ -573,6 +580,11 @@ type AgentTaskResponse struct {
 
 	ProcessCleanupCapability string `json:"process_cleanup_capability,omitempty"`
 
+	// StartProgressPublished is set only on the start response. It tells the
+	// daemon that the server published the run's start milestone, so the daemon
+	// must not report it. Absent on older servers, which rely on that report.
+	StartProgressPublished bool `json:"start_progress_published,omitempty"`
+
 	// MUL-8218: set only when the trigger comment was edited AFTER the run
 	// whose session this claim resumes had started, so that session's history
 	// may still hold an earlier version of the text. EditedAt is RFC3339;
@@ -743,6 +755,10 @@ type TaskAttribution struct {
 	DelegatedFromTaskID string        `json:"delegated_from_task_id,omitempty"`
 	RetryOfTaskID       string        `json:"retry_of_task_id,omitempty"`
 	RerunOfTaskID       string        `json:"rerun_of_task_id,omitempty"`
+	// RequestedAt is when the caller asked for the work an agent handoff, an
+	// automatic retry or a wakeup now continues. Only the workspace task snapshot sets it, on the
+	// caller's own active runs.
+	RequestedAt string `json:"requested_at,omitempty"`
 }
 
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
@@ -3868,8 +3884,44 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	}
 	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
+	h.hydrateSnapshotRequestTimes(r.Context(), h.privateViewerID(r), kept, resp)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateSnapshotRequestTimes sets Attribution.RequestedAt on the viewer's own
+// active issue runs that they did not start themselves: an agent, a wakeup or
+// an automatic retry (which copies direct_human) did. The Inbox compares it
+// with a notification's time to tell whether the viewer asked for more work
+// after it. Limited to those runs because every client reads the snapshot often.
+// Best-effort: without it, the Inbox keeps the issue in Needs me.
+func (h *Handler) hydrateSnapshotRequestTimes(ctx context.Context, viewerID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	if viewerID == "" {
+		return
+	}
+	byID := make(map[string]*TaskAttribution)
+	var ids []pgtype.UUID
+	for i, t := range tasks {
+		if resp[i].Restricted || resp[i].Attribution == nil || !t.IssueID.Valid ||
+			t.Status == "completed" || t.Status == "failed" ||
+			(t.OriginatorSource.String == attribution.SourceDirectHuman.String() && !t.RetryOfTaskID.Valid) ||
+			uuidToString(t.OriginatorUserID) != viewerID {
+			continue
+		}
+		byID[uuidToString(t.ID)] = resp[i].Attribution
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListTaskRequestTimes(ctx, ids)
+	if err != nil {
+		slog.Warn("agent task snapshot: resolve request times failed", "error", err)
+		return
+	}
+	for _, row := range rows {
+		byID[uuidToString(row.TaskID)].RequestedAt = timestampToString(row.RequestedAt)
+	}
 }
 
 // hydrateSnapshotIssueMetadata populates issue_identifier and issue_title on

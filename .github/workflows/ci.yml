@@ -1107,6 +1107,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
+        id: go
         uses: actions/setup-go@v5.6.0
         with:
           go-version: "~1.27.4"
@@ -1119,12 +1120,34 @@ jobs:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}
 
+      # Keep one immutable compiler cache per toolchain/dependency set, as in
+      # windows-execenv. A rolling SHA cache would churn large Darwin objects
+      # on every merge. Go invalidates changed source objects itself; vet still
+      # executes on every run, including an exact cache hit.
+      - name: Resolve Darwin build cache key
+        id: gocache
+        run: echo "key=go-build-darwin-arm64-${{ runner.os }}-${{ runner.arch }}-$ImageOS-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Darwin build cache
+        id: darwincache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.key }}
+
       - name: Vet darwin build
         working-directory: server
         env:
           GOOS: darwin
           GOARCH: arm64
         run: go vet ./...
+
+      - name: Save Darwin build cache
+        if: ${{ github.event_name == 'push' && steps.gocache.outcome == 'success' && steps.darwincache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.gocache.outputs.key }}
 
   # Preserve the existing required-check name while allowing tests, generated
   # SQL verification, and the vulnerability scan to run independently.
@@ -1624,6 +1647,8 @@ jobs:
       - uses: actions/checkout@v6.1.0
         with:
           persist-credentials: false
+      - name: Test fallback harness receipt guard
+        run: bash scripts/runtime-fallback-harness.test.sh
       - uses: actions/setup-node@v6.5.0
         with:
           node-version: 22

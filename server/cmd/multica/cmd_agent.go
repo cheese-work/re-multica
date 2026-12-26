@@ -777,7 +777,8 @@ func runAgentCreate(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("create agent: %w", err)
 	}
 	if cmd.Flags().Changed("model") {
-		warnUnservableModel(cmd, client, result)
+		// Deferred: the save is printed first, the check can take a while.
+		defer warnUnservableModel(cmd, client, result)
 	}
 
 	output, _ := cmd.Flags().GetString("output")
@@ -881,7 +882,8 @@ func runAgentUpdate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("update agent: %w", err)
 	}
 	if cmd.Flags().Changed("model") || cmd.Flags().Changed("runtime-id") || cmd.Flags().Changed("custom-args") {
-		warnUnservableModel(cmd, client, result)
+		// Deferred: the save is printed first, the check can take a while.
+		defer warnUnservableModel(cmd, client, result)
 	}
 
 	output, _ := cmd.Flags().GetString("output")

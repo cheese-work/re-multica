@@ -98,6 +98,8 @@ Static MCP tokens are shown only once. Never commit them to repositories or shar
 
 Read tools (`mcp:read`): `list_workspaces`, `search`, `get_project_context`, `list_issues`, `get_issue`, `list_docs`, `get_doc`, `list_agents_and_squads`, `list_members`, `list_runs`.
 
+`search` returns `comments_incomplete: true` when issue comments could not all be searched in time. `issues` then holds title and description matches only, so an issue that matches in a comment may be missing.
+
 `list_members` finds visible workspace members by name or email (`query`) and returns `current_user_id`. Use a member's `user_id` as `assignee_id` with `assignee_type: member` when creating or updating an issue, or when filtering issues. Membership row IDs are not assignee IDs.
 
 `list_runs` lists the agent runs of one issue (`issue`) or one agent (`agent_id`), newest first: status, start and end times, failure reason, and input, output, cache read, and cache write tokens per provider and model. It returns no prompts, messages, or error text. Pass `next_cursor` back as `cursor` for older runs; a page holds 20 runs by default and 50 at most.

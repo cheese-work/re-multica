@@ -1,0 +1,21 @@
+---
+title: Preview interaction proofs
+---
+
+| Command | Subcommand | Purpose | Flags |
+| --- | --- | --- | --- |
+| `issue` | `preview-proof add <id>` / `preview-proof list <id>` | Registrar e listar provas de interação com o preview | `add`: `--pull-request`, `--head-sha`, `--preview-url`, `--steps-file`, `--attachment-id`. Pelo menos um anexo precisa ser vídeo; os registros não podem ser editados nem excluídos |
+
+The server records the writer and time. Use an issue attachment ID for each video; upload the video to the issue before recording proof.
+
+```bash
+multica issue preview-proof add RC-712 --pull-request https://github.com/example/repo/pull/1 --head-sha FULL_HEAD_SHA --preview-url https://preview.example.test --steps-file ./steps.json --attachment-id VIDEO_ATTACHMENT_ID
+multica issue preview-proof list RC-712 --output json
+```
+`steps.json` contains an array such as:
+
+```json
+[{"action":"click Save","expected":"toast","observed":"toast","passed":true}]
+```
+
+A draft counts as open. Failed steps may be recorded. This command records evidence; it does not enforce an acceptance gate.
