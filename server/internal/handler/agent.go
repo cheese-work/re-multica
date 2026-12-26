@@ -161,15 +161,6 @@ type AgentResponse struct {
 	ArchivedBy            *string                `json:"archived_by"`
 }
 
-// MarshalJSON keeps restricted replies visibly partial and excludes setup keys.
-func (a AgentResponse) MarshalJSON() ([]byte, error) {
-	if a.SetupRedacted {
-		return json.Marshal(map[string]any{"id": a.ID, "workspace_id": a.WorkspaceID, "name": a.Name, "avatar_url": a.AvatarURL, "status": a.Status, "setup_redacted": true})
-	}
-	type full AgentResponse
-	return json.Marshal(full(a))
-}
-
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
 // any non-empty `runtime_config.gateway.token` (openclaw gateway mode, issue
 // #3260). The token is a bearer credential; surfacing the real value through
@@ -1450,6 +1441,21 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Resolve one setup reader for the list and reuse batch-loaded targets.
+	setupUser, setupRole, setupAll := actorID, member.Role, false
+	if actorType == "agent" {
+		setupUser, setupRole = "", ""
+		if task, ok := h.taskFromRequestHeader(r); ok && uuidToString(task.AgentID) == actorID {
+			if !task.OriginatorUserID.Valid {
+				setupAll = true
+			} else {
+				setupUser = uuidToString(task.OriginatorUserID)
+				if reader, err := h.getWorkspaceMember(r.Context(), setupUser, workspaceID); err == nil {
+					setupRole = reader.Role
+				}
+			}
+		}
+	}
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1458,7 +1464,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if !h.canReadAgentSetup(r, a, actorType, actorID, workspaceID) {
+		if !setupAll && (setupRole == "" || setupRole == "guest" || !memberAllowedToViewAgent(a, targets, setupUser, setupRole)) {
 			visible = append(visible, guestAgentView(h.agentToResponse(a)))
 			continue
 		}
@@ -1593,6 +1599,12 @@ func (h *Handler) redactAgentSecretsForViewer(r *http.Request, agent db.Agent, a
 // still apply. The mutation has already committed, so a failed workspace
 // lookup redacts everything instead of failing the request.
 func (h *Handler) redactAgentMutationResponse(r *http.Request, agent db.Agent, actorType, userID string, resp *AgentResponse) {
+	_, actorID := h.resolveActor(r, userID, uuidToString(agent.WorkspaceID))
+	if !h.canReadAgentSetup(r, agent, actorType, actorID, uuidToString(agent.WorkspaceID)) {
+		*resp = guestAgentView(*resp)
+		return
+	}
+
 	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, resp); err != nil {
 		slog.Warn("agent response: redact check failed; redacting secrets", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		redactMcpConfig(resp)
@@ -2153,11 +2165,12 @@ func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool 
 
 // broadcastAgentResponse publishes identity only. Subscribers refetch setup
 // through the role-aware REST endpoint instead of merging a stripped resource.
-func broadcastAgentResponse(resp AgentResponse) AgentResponse {
-	out := guestAgentView(resp)
-	out.McpConfigRedacted = true
-	out.ComposioToolkitAllowlistRedacted = true
-	return out
+func broadcastAgentResponse(resp AgentResponse) map[string]any {
+	return map[string]any{
+		"id": resp.ID, "workspace_id": resp.WorkspaceID, "name": resp.Name,
+		"avatar_url": resp.AvatarURL, "status": resp.Status, "archived_at": resp.ArchivedAt,
+		"setup_redacted": true, "mcp_config_redacted": true, "composio_toolkit_allowlist_redacted": true,
+	}
 }
 
 // maskedCustomArgsError rejects a custom_args list that still carries the mask

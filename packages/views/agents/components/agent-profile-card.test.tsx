@@ -229,6 +229,13 @@ describe("AgentProfileCard — Settings", () => {
     expect(seenQueryOptions.runtimesEnabled).toBe(false);
   });
 
+  it("renders a partial guest agent reply", () => {
+    mockViewer.role = "guest";
+    mockAgents.current = [{ id: "agent-1", workspace_id: "w", name: "Lambda", avatar_url: null, status: "idle", setup_redacted: true } as never];
+    renderCard();
+    expect(screen.getByText("Lambda")).toBeInTheDocument();
+  });
+
   it("stays fail-closed while viewer role is unresolved and enables links once member role resolves", () => {
     mockViewer.role = null;
     const { rerender } = renderCard();

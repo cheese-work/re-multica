@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -124,10 +125,93 @@ func TestAgentEditEventOmitsSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "EventCanary751") || strings.Contains(string(raw), `"instructions"`) {
+	if strings.Contains(string(raw), "EventCanary751") || strings.Contains(string(raw), `"instructions"`) || strings.Contains(string(raw), `"runtime_config"`) {
 		t.Fatal("event contains setup")
 	}
 	if !strings.Contains(string(raw), `"setup_redacted":true`) {
 		t.Fatal("event missing partial signal")
 	}
+}
+
+func TestGuestAgentReplyPreservesCardFields(t *testing.T) {
+	f := newGuestFixture(t)
+	a := dbfx.Agent(t, "Archived projection", "", testutil.Cols{"archived_at": time.Now()})
+	dbfx.Comment(t, f.sharedIssue, "x", testutil.Cols{"author_type": "agent", "author_id": a})
+	rec := guestRequest(t, testHandler.ListAgents, f.guest, "GET", "/api/agents?include_archived=true", nil).Want(200)
+	t.Log(rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `"skills":[]`) || !strings.Contains(rec.Body.String(), `"archived_at":"`) {
+		t.Fatal("guest row lost skills/archived_at")
+	}
+}
+
+func agentMutationRequest(t *testing.T, m, path, id, agent, task string, body any) *http.Request {
+	req := asUser(newRequest(m, path, body), testUserID)
+	if id != "" {
+		req = withURLParams(req, "id", id)
+	}
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	req.Header.Set("X-Actor-Source", "task_token")
+	req.Header.Set("X-Agent-ID", agent)
+	req.Header.Set("X-Task-ID", task)
+	return req
+}
+
+func TestAgentMutationReplyProjection(t *testing.T) {
+	f := newGuestFixture(t)
+	member := createPlainMember(t, f.marker+"-projection@multica.test")
+	const marker = "MutationProjectionCanary"
+	private := dbfx.Agent(t, "Private projection", testRuntimeID, testutil.Cols{"instructions": marker, "permission_mode": "private"})
+	shared := dbfx.Agent(t, "Shared projection", testRuntimeID, testutil.Cols{"permission_mode": "public_to"})
+	dbfx.Insert(t, "agent_invocation_target", testutil.Cols{"agent_id": shared, "target_type": "workspace", "target_id": testWorkspaceID})
+	task := dbfx.Task(t, shared, testutil.Cols{"originator_user_id": member, "accountable_user_id": member, "status": "running", "runtime_id": testRuntimeID})
+	t.Run("list", func(t *testing.T) {
+		rec := testutil.Call(t, inboxWorkspaceHandler(testHandler.ListAgents), agentMutationRequest(t, "GET", "/api/agents", "", shared, task, nil))
+		if rec.Code != 200 || strings.Contains(rec.Body.String(), marker) || !strings.Contains(rec.Body.String(), private) {
+			t.Fatalf("%d %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("put", func(t *testing.T) {
+		rec := testutil.Call(t, inboxWorkspaceHandler(testHandler.UpdateAgent), agentMutationRequest(t, "PUT", "/api/agents/"+private, private, shared, task, map[string]any{}))
+		rec.Want(http.StatusOK)
+		if !strings.Contains(rec.Body.String(), `"setup_redacted":true`) {
+			t.Fatal("missing partial signal")
+		}
+		if strings.Contains(rec.Body.String(), marker) {
+			t.Fatalf("PUT %d returned marker", rec.Code)
+		}
+		t.Log(rec.Code, rec.Body.String())
+	})
+	for _, mutation := range []struct {
+		name, method, path string
+		handler            http.HandlerFunc
+	}{
+		{"archive", "POST", "/api/agents/" + private + "/archive", testHandler.ArchiveAgent},
+		{"restore", "POST", "/api/agents/" + private + "/restore", testHandler.RestoreAgent},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			rec := testutil.Call(t, inboxWorkspaceHandler(mutation.handler), agentMutationRequest(t, mutation.method, mutation.path, private, shared, task, map[string]any{}))
+			rec.Want(http.StatusOK)
+			if strings.Contains(rec.Body.String(), marker) || !strings.Contains(rec.Body.String(), `"setup_redacted":true`) {
+				t.Fatalf("unexpected response: %s", rec.Body.String())
+			}
+		})
+	}
+	owner := testutil.Call(t, testHandler.UpdateAgent, withURLParams(newRequest("PUT", "/api/agents/"+private, map[string]any{}), "id", private)).Want(http.StatusOK)
+	if !strings.Contains(owner.Body.String(), marker) {
+		t.Fatal("owner response missing setup")
+	}
+}
+
+// Decode the wire payload so broadcast assertions do not depend on its Go type.
+func decodeAgentEventResponse(t *testing.T, payload any) AgentResponse {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var agent AgentResponse
+	if err := json.Unmarshal(raw, &agent); err != nil {
+		t.Fatal(err)
+	}
+	return agent
 }

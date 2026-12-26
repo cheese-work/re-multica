@@ -1819,7 +1819,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 // Front-end branches on `code`. The caller picks which code to send; this
 // helper just normalises the agent serialisation and the error string.
 func (h *Handler) runtimeHasActiveAgentsResponse(agents []db.Agent) map[string]any {
-	resp := make([]AgentResponse, len(agents))
+	resp := make([]map[string]any, len(agents))
 	for i, a := range agents {
 		// Owning a runtime does not grant access to a teammate's agent
 		// secrets; the dialog only needs the agents' identity.

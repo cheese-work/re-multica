@@ -85,6 +85,10 @@ export function cacheAgentResponse(
   agent: AgentDetail,
   options: { insertIntoList?: boolean } = {},
 ) {
+  if (agent.setup_redacted) {
+    void queryClient.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
+    return;
+  }
   queryClient.setQueryData(workspaceKeys.agent(wsId, agent.id), agent);
   queryClient.setQueryData<Agent[]>(workspaceKeys.agents(wsId), (current) => {
     if (!current) return current;

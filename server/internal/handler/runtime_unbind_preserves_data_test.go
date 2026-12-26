@@ -321,8 +321,8 @@ func TestUnbindAgentsAndDeleteRuntime_RedactsAgentBroadcast(t *testing.T) {
 		if !ok {
 			return
 		}
-		agent, ok := payload["agent"].(AgentResponse)
-		if !ok || agent.ID != agentID {
+		agent := decodeAgentEventResponse(t, payload["agent"])
+		if agent.ID != agentID {
 			return
 		}
 		broadcast = &agent

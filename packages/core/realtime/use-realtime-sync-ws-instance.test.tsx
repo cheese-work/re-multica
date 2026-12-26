@@ -20,7 +20,7 @@ import { inboxKeys } from "../inbox/queries";
 import { autopilotKeys } from "../autopilots/queries";
 import { runtimeKeys, runtimeListOptions } from "../runtimes/queries";
 import { agentActivityKeys, agentRunCountsKeys, agentTaskSnapshotKeys, agentTaskSnapshotOptions, agentTasksOptions, taskUsageKeys, workspaceWorkingAgentsKeys, workspaceWorkingAgentsOptions } from "../agents/queries";
-import { agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
+import { cacheAgentResponse, agentListOptions, myInvitationListOptions, workspaceKeys } from "../workspace/queries";
 import { issueStatusKeys } from "../issue-statuses/queries";
 import { issueWorkflowKeys } from "../issue-workflows/queries";
 import { issueViewKeys } from "../issue-views/queries";
@@ -408,6 +408,7 @@ describe("useRealtimeSync — ws instance change", () => {
       const onAny = vi.mocked(ws.onAny).mock.calls[0]![0];
       onAny({ type: "agent:status", payload: { agent: { id: "agent-1", name: "Changed", setup_redacted: true } } } as never);
       await vi.advanceTimersByTimeAsync(COALESCED_REFRESH_WINDOW_MS);
+      cacheAgentResponse(qc, "ws-1", { id: "agent-1", setup_redacted: true, instructions: "" } as never);
       expect(qc.getQueryData(key)).toEqual(full);
       expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     } finally {
