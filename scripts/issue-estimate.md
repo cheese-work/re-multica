@@ -26,7 +26,8 @@ Fewer than 20 comparable completions yields `not enough data`.
 
 Comparable means same current project, with first completion strictly before the
 first started run. Use the last 40 completions and, once 20 are available, the
-last 40 matured forecast-to-actual ratios. All parameters were fixed before the
+last 40 matured actual / raw-median ratios. Each forecast retains its raw
+median as `base`, so calibration never feeds its own corrected line back in. All parameters were fixed before the
 first replay. Weekly UTC summaries report both quantile coverages, median
 multiplicative miss and absolute error. Only metrics with at least 20 scores and
 70–90% P80 coverage pass; ties count as under the line.

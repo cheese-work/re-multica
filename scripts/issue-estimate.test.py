@@ -28,12 +28,23 @@ class Estimates(unittest.TestCase):
     def test_only_matured_misses_calibrate(self):
         past = [row(i) for i in range(40)]
         target = row(100, start=500)
-        scored = [(row(i, value=3), {m: {"p50": 1, "p80": 1} for m in e.METRICS})
+        scored = [(row(i, value=3), {m: {"base": 1, "p50": 1, "p80": 1} for m in e.METRICS})
                   for i in range(20)]
         a = e.forecast(target, past, scored)
         self.assertEqual(a["agent_hours"]["p80"], 3)
         scored.append((row(90, done=501, value=10000), scored[0][1]))
         self.assertEqual(a, e.forecast(target, past, scored))
+
+    def test_correct_calibration_does_not_undo_itself(self):
+        past = [row(i) for i in range(40)]
+        target = row(100, start=500)
+        scored = [(row(i, value=3), {m: {"base": 1, "p50": 3, "p80": 3}
+                                   for m in e.METRICS}) for i in range(20)]
+        result = e.forecast(target, past, scored)
+        for metric in e.METRICS:
+            self.assertEqual(result[metric]["p50"], 3)
+            self.assertEqual(result[metric]["p80"], 3)
+            self.assertEqual(result[metric]["base"], 1)
 
     def test_interval_union_and_clip(self):
         raw = dict(id="x", project_id="a", events=[dict(at="2026-01-01T03:00:00Z", to="done")],

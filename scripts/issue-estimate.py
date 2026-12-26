@@ -78,13 +78,13 @@ def forecast(target, rows, scored):
         misses = sorted(((r, p) for r, p in scored if r["done"] is not None
                          and r["done"] < target["first"]
                          and r["project_id"] == target["project_id"]
-                         and r[metric] is not None and p[metric].get("p50", 0) > 0),
+                         and r[metric] is not None and p[metric].get("base", 0) > 0),
                         key=lambda pair: (pair[0]["done"], pair[0]["id"]))[-40:]
-        ratios = [r[metric]/p[metric]["p50"] for r, p in misses]
+        ratios = [r[metric]/p[metric]["base"] for r, p in misses]
         p50, p80 = median, quantile(values, .8)
         if len(ratios) >= 20:
             p50, p80 = median*quantile(ratios, .5), median*quantile(ratios, .8)
-        result[metric] = dict(status="estimated", n=len(past), p50=p50,
+        result[metric] = dict(status="estimated", n=len(past), base=median, p50=p50,
                               p80=max(p50, p80), unit="hours")
     return result
 
