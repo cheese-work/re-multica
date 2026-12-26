@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: replace REPO, HOST, LIVE_URL, CHROMIUM and HOME (see README.md). StartInterval also
+     fires once after the Mac wakes from sleep. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>work.cheese.doop-baseline</string>
+  <key>ProgramArguments</key>
+  <array><string>/usr/bin/caffeinate</string><string>-i</string><string>/opt/homebrew/bin/node</string><string>REPO/scripts/baseline/auto.mjs</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
+    <key>BASELINE_HOST</key><string>HOST</string>
+    <key>BASELINE_LIVE</key><string>LIVE_URL</string>
+    <key>BASELINE_CHROMIUM</key><string>CHROMIUM</string>
+  </dict>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>HOME/Library/Logs/doop-baseline.log</string>
+  <key>StandardErrorPath</key><string>HOME/Library/Logs/doop-baseline.log</string>
+</dict>
+</plist>
