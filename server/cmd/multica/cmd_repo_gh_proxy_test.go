@@ -348,7 +348,11 @@ func TestHelperProcessGHProxy(t *testing.T) {
 	os.Setenv("MULTICA_DAEMON_PORT", os.Getenv("TEST_GH_PROXY_DAEMON_PORT"))
 	os.Setenv("MULTICA_TOKEN", os.Getenv("TEST_GH_PROXY_TOKEN"))
 	os.Setenv("MULTICA_REAL_GH_PATH", os.Getenv("TEST_GH_PROXY_REAL_GH"))
-	if err := runRepoGHProxy(nil, []string{"pr", "list"}); err != nil {
+	args := []string{"pr", "list"}
+	if os.Getenv("TEST_GH_PROXY_CREATE") == "1" {
+		args = []string{"pr", "create", "--title", "fix(x): y (RC-770) [squash]", "--body", "Summary"}
+	}
+	if err := runRepoGHProxy(nil, args); err != nil {
 		os.Exit(2)
 	}
 	os.Exit(0)
@@ -398,4 +402,24 @@ func envSliceToMap(env []string) map[string]string {
 		m[k] = v
 	}
 	return m
+}
+
+func TestGHProxyDefaultIntentCleanupOnAuthFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	tmp := t.TempDir()
+	fake := filepath.Join(tmp, "gh")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 3\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcessGHProxy$")
+	cmd.Env = append(os.Environ(), "GO_WANT_GH_PROXY_HELPER=1", "TEST_GH_PROXY_CREATE=1", "MULTICA_ISSUE_IDENTIFIER=RC-770", "TEST_GH_PROXY_REAL_GH="+fake, "TEST_GH_PROXY_DAEMON_PORT=", "TEST_GH_PROXY_TOKEN=", "MULTICA_GH_PROXY=1", "TMPDIR="+tmp)
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("auth failure expected: %s", out)
+	}
+	files, err := filepath.Glob(filepath.Join(tmp, "multica-pr-body-*.md"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("temporary bodies leaked: %v %v", files, err)
+	}
 }

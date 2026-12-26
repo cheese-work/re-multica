@@ -2069,6 +2069,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes", h.ListStoreThemes)
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
+		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
@@ -2172,6 +2173,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
+					r.Get("/setup-manifest", h.InspectWorkspaceTemplate)
+					r.Post("/setup-plans", h.PlanWorkspaceSetup)
 					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
 					// Paid-feature states for read-only and upgrade UI; the
@@ -2567,6 +2570,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// A person's attestation that a commit is deployed (RC-308).
+			r.Get("/api/deployments", h.ListDeployments)
 			r.With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
 
 			// Issues

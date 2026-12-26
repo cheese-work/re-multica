@@ -164,6 +164,83 @@ func (q *Queries) ListDeployedDeliveryWaits(ctx context.Context, arg ListDeploye
 	return items, nil
 }
 
+const listLiveDeployments = `-- name: ListLiveDeployments :many
+WITH repos AS (
+ SELECT repo_owner, repo_name FROM github_deployment_state WHERE workspace_id = $1 AND environment = 'live'
+ UNION
+ SELECT lower(pr.repo_owner), lower(pr.repo_name) FROM github_pull_request pr
+ JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+ JOIN issue_wakeup w ON w.issue_id = ipr.issue_id
+ WHERE pr.workspace_id = $1 AND w.enabled AND w.condition ->> 'type' = 'deployed'
+ AND w.condition ->> 'environment' = 'live'
+)
+SELECT r.repo_owner, r.repo_name, st.sha, st.deployed_at,
+ CASE WHEN st.sha IS NULL THEN 'unknown' WHEN st.status_id = -1 THEN 'server'
+ WHEN st.status_id = 0 THEN 'manual' ELSE 'webhook' END::text AS source
+FROM repos r LEFT JOIN github_deployment_state st ON st.workspace_id = $1
+ AND st.repo_owner = r.repo_owner AND st.repo_name = r.repo_name AND st.environment = 'live'
+ORDER BY r.repo_owner, r.repo_name
+`
+
+type ListLiveDeploymentsRow struct {
+	RepoOwner  string             `json:"repo_owner"`
+	RepoName   string             `json:"repo_name"`
+	Sha        pgtype.Text        `json:"sha"`
+	DeployedAt pgtype.Timestamptz `json:"deployed_at"`
+	Source     string             `json:"source"`
+}
+
+// Include repositories whose delivery waits have never received a deployment.
+func (q *Queries) ListLiveDeployments(ctx context.Context, workspaceID pgtype.UUID) ([]ListLiveDeploymentsRow, error) {
+	rows, err := q.db.Query(ctx, listLiveDeployments, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLiveDeploymentsRow{}
+	for rows.Next() {
+		var i ListLiveDeploymentsRow
+		if err := rows.Scan(
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.Sha,
+			&i.DeployedAt,
+			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServerDeploymentWorkspaces = `-- name: ListServerDeploymentWorkspaces :many
+SELECT DISTINCT workspace_id FROM github_installation WHERE lower(account_login) = 'cheese-work'
+`
+
+func (q *Queries) ListServerDeploymentWorkspaces(ctx context.Context) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listServerDeploymentWorkspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var workspace_id pgtype.UUID
+		if err := rows.Scan(&workspace_id); err != nil {
+			return nil, err
+		}
+		items = append(items, workspace_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStaleDeploymentChecks = `-- name: ListStaleDeploymentChecks :many
 SELECT id, installation_id, repo_owner, repo_name, pr_number, environment, sha, checked_at FROM (
     SELECT DISTINCT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,

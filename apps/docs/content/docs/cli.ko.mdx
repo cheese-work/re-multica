@@ -695,6 +695,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `autostart enable/disable/status` | 현재 profile의 로그인 시 자동 시작 등록 또는 해제 | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | 런타임 확인 및 관리 | `usage`: `--days`(기본값 90, 최대 365). `update`: `--target-version`(필수), `--wait`. `delete`: `--cascade`는 에이전트의 연결을 해제하고 데이터를 보존하며 실행을 취소합니다. 기존 커스텀 프로필의 인스턴스에는 사용할 수 없습니다. |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | 어느 머신에서든 런타임을 담당하는 데몬의 최대 동시 작업 수(1–100)를 재시작 없이 변경하며, 데몬이 프로필에 저장합니다. 해당 머신의 모든 런타임에 적용됩니다. 직접 로그인한 런타임 소유자만 사용할 수 있으며(워크스페이스 관리자는 불가), 데몬이 온라인이어야 합니다 | `--output` |
+| | `pause/resume/drain <runtime-id>` | 런타임이 속한 머신 전체를 일시 중지하거나(`--reason`으로 메모 추가), 다시 실행을 받게 하거나, 끄기 전에 실행을 예비 머신으로 옮깁니다. [머신 일시중지와 드레인](/fork-runtimes#pause-and-drain) 참고 | `--output` |
 | | `profile list/create/update/delete` | 사용자 지정 런타임 profile 관리 | `create`: `--display-name`, `--command-name`(모두 필수), `--runtime-type`(또는 예전 `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args`(JSON 배열). `update`: `--daemon-id`, `--enabled`, `--fixed-args`(`'[]'`로 지움) |
 | | `profile set-path/unset-path <profile-id>` | 로컬 실행 파일 경로 고정(로컬에만 적용되고 서버에 업로드되지 않음) | `set-path`는 `--path`에 절대 경로 필수 |
 | `env` | `start <name>` / `stop <name>` / `list` | 이 태스크의 선언된 환경을 시작, 중지, 나열. 에이전트의 실행 안에서만 사용할 수 있습니다. [환경](/environments) 참고 | `start`: `--wait`(기본값 `true`). 모두: `--output`(`table` 또는 `json`) |
@@ -726,3 +727,5 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 - [인증과 토큰](/auth-tokens) — PAT 생성, 갱신, 취소를 알아봅니다.
 - [문제 해결](/troubleshooting) — 명령 오류와 실행이 시작되지 않는 문제를 해결합니다.
 - [에이전트 생성 및 설정](/agents-create) — `agent create` 각 필드의 전체 의미를 알아봅니다.
+
+`holds_step`을 지정하면 해당 단계만 답변을 기다립니다. 에이전트는 다른 작업을 계속하고 독립적인 작업이 없을 때만 `cheese_decision`으로 전환합니다. 생략하면 기존처럼 이슈 전체가 대기합니다. 단계 카드가 닫혀도 이슈 상태는 바뀌지 않습니다. 재개 시 에이전트가 남은 승인을 확인하고 상태를 설정합니다.

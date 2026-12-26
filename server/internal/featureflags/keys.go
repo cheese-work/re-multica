@@ -7,6 +7,8 @@ import (
 )
 
 const (
+	// WorkspaceOnboarding gates read-only setup inspection; off unless explicitly enabled.
+	WorkspaceOnboarding = "workspace_onboarding"
 	// BillingWorkspaceSubscriptions gates the workspace-scoped entitlement,
 	// Stripe Checkout, seat reconcile, and Billing Portal proxy surface. It is
 	// deliberately off by default so the main repository can ship before the

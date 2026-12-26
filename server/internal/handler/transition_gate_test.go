@@ -346,7 +346,9 @@ func TestTransitionGateCoversQuestionRestore(t *testing.T) {
 			dbfx.Exec(t, `UPDATE issue SET status = 'pilot_accept' WHERE id = $1`, f.issueID)
 			linkVCSCandidateForTest(t, f.issueID, gateTestHead, "passed")
 
-			question := askExportQuestion(t, f)
+			body := exportQuestionBody(f.triggerID)
+			body["question"].(map[string]any)["decision_kind"] = "risk"
+			question := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
 			if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
 				t.Fatalf("after the question the issue is %q, want cheese_decision", got)
 			}

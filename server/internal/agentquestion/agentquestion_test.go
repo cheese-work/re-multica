@@ -440,3 +440,24 @@ func TestRewriteAnswerCommentCoversAnnotations(t *testing.T) {
 		t.Fatalf("annotations not redacted (changed=%v ok=%v):\n%s\n%s", changed, ok, content, next)
 	}
 }
+
+func TestQuestionDecisionKind(t *testing.T) {
+	for _, kind := range []string{"", "gate1_design", "gate2_preview", "risk", "unknown"} {
+		t.Run(kind, func(t *testing.T) {
+			var input Payload
+			if err := json.Unmarshal([]byte(`{"decision_kind":"`+kind+`","questions":[{"id":"q","title":"Proceed?","options":[{"id":"yes","label":"Yes"},{"id":"no","label":"No"}]}]}`), &input); err != nil {
+				t.Fatal(err)
+			}
+			normalized, err := Normalize(input)
+			if kind == "unknown" {
+				if err == nil {
+					t.Fatal("unknown decision kind accepted")
+				}
+				return
+			}
+			if err != nil || normalized.DecisionKind != input.DecisionKind {
+				t.Fatalf("kind lost: %v %v", normalized, err)
+			}
+		})
+	}
+}

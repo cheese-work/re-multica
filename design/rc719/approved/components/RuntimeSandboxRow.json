@@ -1,0 +1,94 @@
+{
+  "id": "coxmm4lnfn",
+  "name": "RuntimeSandboxRow",
+  "signature": "RuntimeSandboxRow(machine: text, metadata: text, availability: text) slots: reading",
+  "description": "RC-719 A · Runtimes list machine row; sandbox report remains visible with no assigned agents. Availability is independent. reading slot uses SandboxReading.",
+  "usage": "<doop-use component=\"RuntimeSandboxRow\" machine=\"…\" metadata=\"…\" availability=\"…\"><template slot=\"reading\">…</template></doop-use>",
+  "instances": 20,
+  "rev": 1,
+  "props": [
+    {
+      "name": "machine",
+      "type": "text"
+    },
+    {
+      "name": "metadata",
+      "type": "text"
+    },
+    {
+      "name": "availability",
+      "type": "text"
+    }
+  ],
+  "slots": [
+    {
+      "name": "reading",
+      "suggested": []
+    }
+  ],
+  "template": "<div class=\"runtime-sandbox-row\" data-doop-part=\"kaef\"><div class=\"runtime-sandbox-identity\" data-doop-part=\"ywlh\"><strong data-doop-prop=\"machine\" data-doop-part=\"nvmd\">Birch</strong><span data-doop-prop=\"metadata\" data-doop-part=\"cgne\">Linux x86_64 / 0 agents</span><div data-doop-slot=\"reading\" data-doop-part=\"vwdk\"></div></div><span data-doop-prop=\"availability\" data-doop-part=\"pbzz\">Online</span></div>",
+  "css": ".runtime-sandbox-row {display:flex;align-items:center;justify-content:space-between;gap:var(--block);padding:var(--block) var(--pad);min-height:var(--hit);border-bottom:1px solid var(--appHair);font:400 var(--body)/20px var(--ui);color:var(--appText)}\n.runtime-sandbox-identity {display:grid;gap:var(--xsGap);min-width:0}\n.runtime-sandbox-identity > span {color:var(--appMuted);font-size:var(--sm)}\n.runtime-sandbox-identity strong {font-size:var(--md);font-weight:600}",
+  "parts": [
+    {
+      "key": "kaef",
+      "tag": "div",
+      "class": "runtime-sandbox-row"
+    },
+    {
+      "key": "pbzz",
+      "tag": "span",
+      "text_prop": "availability"
+    },
+    {
+      "key": "ywlh",
+      "tag": "div",
+      "class": "runtime-sandbox-identity"
+    },
+    {
+      "key": "vwdk",
+      "tag": "div",
+      "slot": "reading"
+    },
+    {
+      "key": "cgne",
+      "tag": "span",
+      "text_prop": "metadata"
+    },
+    {
+      "key": "nvmd",
+      "tag": "strong",
+      "text_prop": "machine"
+    }
+  ],
+  "main_frame_id": "q-Xk53W6A8",
+  "main_image_url": "/i/q-Xk53W6A8.png?scale=2",
+  "usage_by_frame": [
+    {
+      "id": "VU5hcIPT1o",
+      "name": "RC-719 · A · Runtimes · 1440 light",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "MknWjEbZmT",
+      "name": "RC-719 · A · Runtimes · 390 light",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "iDart16XhP",
+      "name": "RC-719 · A · Runtimes · 1440 dark",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "M6JzdN1-yR",
+      "name": "RC-719 · A · Runtimes · 390 dark",
+      "instances": 5,
+      "approved": false
+    }
+  ],
+  "versions": [],
+  "updated_by": "Designer",
+  "updated_at": "2026-12-26T15:09:29.525Z"
+}

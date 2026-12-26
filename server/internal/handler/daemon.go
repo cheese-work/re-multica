@@ -7703,6 +7703,7 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.hydrateTaskUsage(r.Context(), issue.ID, resp)
 		}
+		h.hydrateTaskPresets(r.Context(), tasks, resp)
 	}
 
 	if scope == "subtree" {
@@ -7752,6 +7753,31 @@ func issueTimelineTaskResponse(task AgentTaskResponse) AgentTaskResponse {
 		task.Result = map[string]any{"comment": comment}
 	}
 	return task
+}
+
+// hydrateTaskPresets attaches the run preset each row's latest claim ran on.
+// Display metadata like usage: a failed read leaves the rows without it. It
+// runs before redaction, whose allowlist drops the field on restricted rows.
+func (h *Handler) hydrateTaskPresets(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	if len(tasks) == 0 {
+		return
+	}
+	ids := make([]pgtype.UUID, len(tasks))
+	for i, t := range tasks {
+		ids[i] = t.ID
+	}
+	rows, err := h.Queries.ListLatestRunPresetAttemptsByTaskIDs(ctx, ids)
+	if err != nil {
+		slog.Warn("list task run presets failed", "error", err)
+		return
+	}
+	byTask := make(map[string]*TaskPresetData, len(rows))
+	for _, row := range rows {
+		byTask[uuidToString(row.TaskID)] = &TaskPresetData{Tier: row.Tier, Effort: row.Effort}
+	}
+	for i := range resp {
+		resp[i].Preset = byTask[resp[i].ID]
+	}
 }
 
 // hydrateTaskUsage attaches each run's own token usage to the execution-log
