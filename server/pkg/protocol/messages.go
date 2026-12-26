@@ -132,6 +132,8 @@ const (
 	// read and comment scan (MUL-11514). The server only reads and renders the
 	// issue for daemons that say so; an older one would drop it unread.
 	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
+	// V2 carries discussion, stored work state and read-policy metadata.
+	DaemonCapabilityFirstTurnIssueV2 = "first-turn-issue-v2"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"

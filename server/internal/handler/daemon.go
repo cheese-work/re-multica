@@ -4518,7 +4518,12 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// nothing opens with those reads.
 		if claimNeedsFirstTurnIssue(r, task, &resp) {
 			var handed db.Issue
-			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue)
+			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue, func() *resumedRunAnchor {
+				if resp.PriorSessionResumeUnavailable {
+					return nil
+				}
+				return resumeAnchor
+			}())
 			// The record may carry a description flushed from the live
 			// session after the snapshot above was taken; the snapshot must
 			// describe what this run was handed.
