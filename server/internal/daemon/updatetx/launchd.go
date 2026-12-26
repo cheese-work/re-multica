@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"slices"
@@ -40,6 +41,10 @@ var (
 	}
 	groupAlive = func(pgid int) bool { return !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) }
 )
+
+// groupFile, in the journal directory, holds the process groups a stop has yet
+// to see empty. launchd forgets an unloaded job, so a retry could not ask it.
+const groupFile = "launchd.groups"
 
 func (l Launchd) domain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
 func (l Launchd) target() string { return l.domain() + "/" + l.Label }
@@ -112,10 +117,39 @@ func (l Launchd) Preflight(ctx context.Context) error {
 	return checkDaemon(ctx, l.Health, l.Journal, l.Label, pid)
 }
 
-// Stop unloads the job and returns once its process group is empty. Without
-// cgroups, a child that left the group is not seen.
+// groups returns pid's process group and any an unproven stop left behind, and
+// records them all.
+func (l Launchd) groups(pid int) ([]int, error) {
+	path := journalDir(l.Journal).path(groupFile)
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var groups []int
+	for _, field := range strings.Fields(string(data)) {
+		pgid, err := strconv.Atoi(field)
+		if err != nil || pgid <= 1 {
+			return nil, fmt.Errorf("update: unreadable process group record %s", path)
+		}
+		groups = append(groups, pgid)
+	}
+	if pid <= 0 || slices.Contains(groups, pid) {
+		return groups, nil
+	}
+	groups = append(groups, pid)
+	return groups, writeDurable(path, []byte(strings.Trim(fmt.Sprint(groups), "[]")), 0o600)
+}
+
+// Stop unloads the job and returns once its process group, and that of every
+// stop before it that failed, is empty. Without cgroups, a child that left the
+// group is not seen.
 func (l Launchd) Stop(ctx context.Context) error {
 	_, pid, loaded, err := l.job(ctx)
+	if err != nil {
+		return err
+	}
+	// Recorded before the bootout, which makes launchd forget the job.
+	groups, err := l.groups(pid)
 	if err != nil {
 		return err
 	}
@@ -125,7 +159,10 @@ func (l Launchd) Stop(ctx context.Context) error {
 	}
 	for {
 		_, _, loaded, perr := l.job(ctx)
-		if perr == nil && !loaded && (pid == 0 || !groupAlive(pid)) {
+		if perr == nil && !loaded && !slices.ContainsFunc(groups, groupAlive) {
+			if err := os.Remove(journalDir(l.Journal).path(groupFile)); !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 			return nil
 		}
 		select {

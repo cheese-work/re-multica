@@ -187,7 +187,10 @@ Load each with `launchctl bootstrap gui/$(id -u) <plist>`, and boot the daemon
 job out and in again after editing its file. The jobs run only while the user is
 logged in. A guard that refuses a start is retried by launchd and refused again.
 Without cgroups, a stop confirms only that the job and its process group are
-gone, not a child that left the group.
+gone, not a child that left the group. A group a stop could not see empty stays
+in `<journal>/launchd.groups`, and every later stop waits for it. After a restart
+of the Mac another program can hold that number: check with `ps -g <number>` that
+it is not the daemon's, then remove the file.
 
 In the sections below, use these in place of `systemctl --user`:
 `launchctl bootout gui/$(id -u)/<label>` to stop or disable a job,
