@@ -174,7 +174,7 @@ type AppRequestResponse struct {
 }
 
 func (h *Handler) appsReady(w http.ResponseWriter, r *http.Request) bool {
-	if h.Composio == nil || h.ConnectedApps == nil || !h.composioMCPAppsEnabled(r.Context()) {
+	if h.ConnectedApps == nil || !h.composioMCPAppsEnabled(r.Context()) {
 		writeFeatureDisabled(w, "apps_not_configured", "connected apps are not configured")
 		return false
 	}
@@ -377,11 +377,14 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	viewAll := isAdmin && r.URL.Query().Get("view") == "all"
-	toolkits, err := h.Composio.ListToolkits(r.Context())
-	if err != nil {
-		slog.Warn("apps catalog failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusBadGateway, "failed to load apps")
-		return
+	var toolkits []composio.ToolkitView
+	if h.Composio != nil {
+		var err error
+		if toolkits, err = h.Composio.ListToolkits(r.Context()); err != nil {
+			slog.Warn("apps catalog failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusBadGateway, "failed to load apps")
+			return
+		}
 	}
 	catalog := h.ConnectedApps.Catalog(r.Context(), workspaceID)
 	remoteApps := h.ConnectedApps.RemoteApps()
@@ -467,7 +470,16 @@ func (h *Handler) decodeAppSlug(w http.ResponseWriter, r *http.Request, workspac
 	return req, true
 }
 
+// writeComposioOff answers a Composio-backed app on a server without a key.
+func writeComposioOff(w http.ResponseWriter) {
+	writeFeatureDisabled(w, "apps_not_configured", "this app is not configured on this server")
+}
+
 func writeConnectError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, composio.ErrNotConfigured) {
+		writeComposioOff(w)
+		return
+	}
 	if errors.Is(err, composio.ErrToolkitNotSupported) {
 		writeError(w, http.StatusBadRequest, "app not supported")
 		return
@@ -592,7 +604,7 @@ func (h *Handler) DisconnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	}
 	slug := ""
 	row, err := h.Composio.DisconnectTeam(r.Context(), workspaceID, id)
-	if errors.Is(err, composio.ErrConnectionNotFound) {
+	if errors.Is(err, composio.ErrConnectionNotFound) || errors.Is(err, composio.ErrNotConfigured) {
 		var remoteRow db.RemoteAppConnection
 		remoteRow, err = h.ConnectedApps.DisconnectRemote(r.Context(), id, connectedapps.ScopeTeam, workspaceID)
 		slug = remoteRow.AppSlug
@@ -1050,6 +1062,10 @@ func (h *Handler) ListAppTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tools, err := h.Composio.ListToolkitTools(r.Context(), slug)
+	if errors.Is(err, composio.ErrNotConfigured) {
+		writeComposioOff(w)
+		return
+	}
 	if err != nil {
 		slog.Warn("apps tools failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusBadGateway, "failed to load tools")

@@ -817,6 +817,7 @@
       "members_read": "读取成员列表",
       "storage_user": "为每位成员单独存储数据",
       "storage_workspace": "存储工作区共享数据",
+      "repositories_read": "读取此工作区关联的 GitHub 仓库中的代码和拉取请求",
       "net": "向 {{domain}} 发送数据",
       "unknown": "无法识别的权限 — 请勿安装"
     },

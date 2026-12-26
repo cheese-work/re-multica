@@ -17,6 +17,8 @@ const (
 	PathTaskMessages  = "/tasks/{task_id}/messages"
 	PathStorageScope  = "/storage/{scope}"
 	PathStorageValue  = "/storage/{scope}/{key}"
+
+	PathRepositoryToken = "/github/repository-token"
 )
 
 type ContractKind string
@@ -66,4 +68,5 @@ var Operations = []Operation{
 	{Method: http.MethodGet, Path: PathStorageValue, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: pluginCredentials, Risk: RiskRead, Audit: AuditNotRequired, RateLimits: pluginRateLimits}},
 	{Method: http.MethodPut, Path: PathStorageValue, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: pluginCredentials, Risk: RiskContentWrite, Audit: AuditPlanned, RateLimits: pluginRateLimits}},
 	{Method: http.MethodDelete, Path: PathStorageValue, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: pluginCredentials, Risk: RiskContentWrite, Audit: AuditPlanned, RateLimits: pluginRateLimits}},
+	{Method: http.MethodPost, Path: PathRepositoryToken, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: []CredentialKind{CredentialPluginInstall}, Scope: "repositories:read", Risk: RiskHigh, Audit: AuditEnforced, RateLimits: pluginRateLimits}},
 }

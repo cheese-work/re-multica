@@ -148,6 +148,7 @@ func newSecretBox(envVar string, key []byte) (*secretbox.Box, error) {
 
 func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
 	r.Get(publicapiv1.PathContext, h.GetPluginContext)
+	r.Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
 	r.Get(publicapiv1.PathIssue, h.GetPluginIssue)
 	r.Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
 	r.Get(publicapiv1.PathIssueComments, h.ListPluginComments)
@@ -1462,10 +1463,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	}
 
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
-	// composio_mcp_apps feature flag. The env var is the project-scoped key the
+	// composio_mcp_apps feature flag, which also gates Connected Apps as a whole:
+	// those run without a Composio key when MULTICA_APPS_SECRET_KEY is set. The env var is the project-scoped key the
 	// standalone SDK authenticates Composio with (sent as x-api-key; the project
 	// is resolved from the key, so NO project id is configured). When unset or
-	// flag-disabled the whole block is skipped and the composio HTTP handlers
+	// flag-disabled the composio HTTP handlers
 	// return 503; existing deployments are unaffected. An operator opts in by
 	// setting COMPOSIO_API_KEY plus a callback base
 	// (COMPOSIO_CALLBACK_BASE_URL, falling back to MULTICA_PUBLIC_URL). The
@@ -1475,10 +1477,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// COMPOSIO_STATE_SECRET, or a key derived from JWT_SECRET when that is unset.
 	// COMPOSIO_BASE_URL replaces the Composio API root; local environments set
 	// it to scripts/fake-composio.mjs. Unset means the real Composio API.
-	if composioAPIKey := strings.TrimSpace(os.Getenv("COMPOSIO_API_KEY")); composioAPIKey != "" {
-		if !featureflags.ComposioMCPAppsEnabled(context.Background(), opts.FeatureFlags) {
-			slog.Info("composio integration disabled (feature flag off)")
-		} else {
+	if !featureflags.ComposioMCPAppsEnabled(context.Background(), opts.FeatureFlags) {
+		slog.Info("composio integration disabled (feature flag off)")
+	} else {
+		if composioAPIKey := strings.TrimSpace(os.Getenv("COMPOSIO_API_KEY")); composioAPIKey != "" {
 			composioBaseURL := strings.TrimSpace(os.Getenv("COMPOSIO_BASE_URL"))
 			if composioBaseURL != "" {
 				slog.Warn("composio: COMPOSIO_BASE_URL overrides the Composio API", "base_url", composioBaseURL)
@@ -1507,65 +1509,69 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						// Team Apps accounts are a paid feature (MUL-9491): the
 						// callback re-checks it right before writing an account.
 						svc.SetTeamConnectGate(h.TeamAppConnectGate)
-						// Connected Apps v2 (MUL-8516): runs reach their apps
-						// through the Multica gateway, which holds the Composio
-						// key and applies account rules and confirmations.
-						appsCfg := connectedapps.Config{
-							Queries:       queries,
-							TxStarter:     pool,
-							Composio:      svc,
-							TokenSecret:   connectedapps.DeriveTokenSecret(stateSecret),
-							PublicBaseURL: callbackBase,
-							Bus:           bus,
-						}
-						// Monthly app calls (MUL-10047) are metered only
-						// while Multica Cloud is connected.
-						if h.Entitlements != nil {
-							appsCfg.CallQuota = service.AppToolCallQuota{
-								Queries: queries, Entitlements: h.Entitlements, TxStarter: pool, Bus: bus,
-							}
-						}
-						// Remote MCP apps (MUL-9792) and native Feishu / Lark
-						// CLI app (MUL-11014) store OAuth tokens and app
-						// credentials at rest, so they share
-						// MULTICA_APPS_SECRET_KEY; without it both stay off
-						// and Composio apps work as before.
-						if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
-							if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
-								appsCfg.SecretBox, appsCfg.DB = box, pool
-							} else {
-								slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
-							}
-						} else {
-							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
-						}
-						appsCfg.Connectors = connectedapps.ConnectorsFromEnv(os.Getenv)
-						appsSvc, aerr := connectedapps.New(appsCfg)
-						if aerr != nil {
-							slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
-						} else {
-							appsSvc.SetResumer(h)
-							appsSvc.SetTeamConnectGate(h.TeamAppConnectGate)
-							h.ConnectedApps = appsSvc
-						}
-						// Stage 3 (MUL-3721) hook: feed the per-task MCP
-						// overlay builder into TaskService so every Enqueue*
-						// path attaches the initiator user's Composio session
-						// URL to the task row before the daemon claims it.
-						// taskSvc already exists by this point — it was
-						// constructed inside NewHandler — and exposes its
-						// Composio field for exactly this kind of late wiring,
-						// so no Handler-level mutation is needed.
-						if h.TaskService != nil && h.ConnectedApps != nil {
-							h.TaskService.Composio = h.ConnectedApps
-						}
 						slog.Info("composio integration enabled")
 					}
 				}
 			}
+		} else {
+			slog.Info("composio integration disabled (COMPOSIO_API_KEY not set)")
 		}
-	} else {
-		slog.Info("composio integration disabled (COMPOSIO_API_KEY not set)")
+
+		// Connected Apps v2 (MUL-8516): runs reach their apps
+		// through the Multica gateway, which holds the Composio
+		// key and applies account rules and confirmations.
+		appsCfg := connectedapps.Config{
+			Queries:         queries,
+			TxStarter:       pool,
+			Composio:        h.Composio,
+			TokenSecret:     connectedapps.DeriveTokenSecret(composioStateSecret()),
+			PublicBaseURL:   composioCallbackBaseURL(signupConfig.PublicURL),
+			FrontendBaseURL: appURLFromEnv(),
+			Bus:             bus,
+		}
+		// Monthly app calls (MUL-10047) are metered only
+		// while Multica Cloud is connected.
+		if h.Entitlements != nil {
+			appsCfg.CallQuota = service.AppToolCallQuota{
+				Queries: queries, Entitlements: h.Entitlements, TxStarter: pool, Bus: bus,
+			}
+		}
+		// Remote MCP apps (MUL-9792) and native Feishu / Lark
+		// CLI app (MUL-11014) store OAuth tokens and app
+		// credentials at rest, so they share
+		// MULTICA_APPS_SECRET_KEY; without it both stay off
+		// and Composio apps work as before. Without a
+		// Composio key these are the only apps there are.
+		if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
+			if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
+				appsCfg.SecretBox, appsCfg.DB = box, pool
+			} else {
+				slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
+			}
+		} else {
+			logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
+		}
+		appsCfg.Connectors = connectedapps.ConnectorsFromEnv(os.Getenv)
+		if appsCfg.Composio == nil && appsCfg.SecretBox == nil {
+			slog.Info("connected apps disabled (neither Composio nor MULTICA_APPS_SECRET_KEY)")
+		} else if appsSvc, aerr := connectedapps.New(appsCfg); aerr != nil {
+			slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
+		} else {
+			appsSvc.SetResumer(h)
+			appsSvc.SetTeamConnectGate(h.TeamAppConnectGate)
+			h.ConnectedApps = appsSvc
+		}
+		// Stage 3 (MUL-3721) hook: feed the per-task MCP
+		// overlay builder into TaskService so every Enqueue*
+		// path attaches the initiator user's Composio session
+		// URL to the task row before the daemon claims it.
+		// taskSvc already exists by this point — it was
+		// constructed inside NewHandler — and exposes its
+		// Composio field for exactly this kind of late wiring,
+		// so no Handler-level mutation is needed.
+		if h.TaskService != nil && h.ConnectedApps != nil {
+			h.TaskService.Composio = h.ConnectedApps
+		}
 	}
 
 	// VCS at-rest encryption: the box encrypts per-workspace access tokens and

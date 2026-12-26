@@ -934,11 +934,20 @@ func createRepositoriesInstallationToken(ctx context.Context, appJWT string, ins
 		return createRepositoryInstallationToken(ctx, appJWT, installationID, owner, repos[0], optional)
 	}
 	return mintWithGrantedPermissions(ctx, appJWT, installationID, optional, func(permissions map[string]string) (string, error) {
-		return requestRepositoriesInstallationToken(ctx, appJWT, installationID, owner, repos, permissions)
+		grant, err := requestRepositoriesInstallationToken(ctx, appJWT, installationID, owner, repos, permissions)
+		return grant.Token, err
 	})
 }
 
-func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (string, error) {
+// repositoriesInstallationToken is what GitHub answered for a multi-repository
+// token request.
+type repositoriesInstallationToken struct {
+	Token       string
+	ExpiresAt   time.Time
+	Permissions map[string]string
+}
+
+func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (repositoriesInstallationToken, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
 	body, err := json.Marshal(map[string]any{
@@ -946,18 +955,18 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 		"permissions":  permissions,
 	})
 	if err != nil {
-		return "", err
+		return repositoriesInstallationToken{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return repositoriesInstallationToken{}, err
 	}
 	setGitHubAPIHeaders(req, appJWT)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(req)
 	if err != nil {
 		slog.WarnContext(ctx, "github: create multi-repo installation token request failed", "error", err)
-		return "", errors.New("cannot reach GitHub to create a repository installation token")
+		return repositoriesInstallationToken{}, errors.New("cannot reach GitHub to create a repository installation token")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusCreated {
@@ -967,14 +976,16 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 				Message string `json:"message"`
 			}
 			if json.Unmarshal(raw, &refusal) == nil && strings.Contains(strings.ToLower(refusal.Message), "permissions requested are not granted") {
-				return "", errGitHubAppPermissionsNotGranted
+				return repositoriesInstallationToken{}, errGitHubAppPermissionsNotGranted
 			}
-			return "", errGitHubRepositoryNotCovered
+			return repositoriesInstallationToken{}, errGitHubRepositoryNotCovered
 		}
-		return "", fmt.Errorf("create multi-repo installation token: github status %d", res.StatusCode)
+		return repositoriesInstallationToken{}, fmt.Errorf("create multi-repo installation token: github status %d", res.StatusCode)
 	}
 	var payload struct {
-		Token        string `json:"token"`
+		Token        string            `json:"token"`
+		ExpiresAt    time.Time         `json:"expires_at"`
+		Permissions  map[string]string `json:"permissions"`
 		Repositories []struct {
 			Name  string `json:"name"`
 			Owner struct {
@@ -983,27 +994,27 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 		} `json:"repositories"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, githubAPIResponseLimit)).Decode(&payload); err != nil {
-		return "", fmt.Errorf("decode repository installation token: %w", err)
+		return repositoriesInstallationToken{}, fmt.Errorf("decode repository installation token: %w", err)
 	}
 	if payload.Token == "" {
-		return "", errors.New("github returned an empty repository installation token")
+		return repositoriesInstallationToken{}, errors.New("github returned an empty repository installation token")
 	}
 	allowed := make(map[string]struct{}, len(repos))
 	for _, r := range repos {
 		allowed[strings.ToLower(r)] = struct{}{}
 	}
 	if len(payload.Repositories) == 0 || len(payload.Repositories) > len(allowed) {
-		return "", fmt.Errorf("repository installation token scope mismatch for owner %s", owner)
+		return repositoriesInstallationToken{}, fmt.Errorf("repository installation token scope mismatch for owner %s", owner)
 	}
 	for _, granted := range payload.Repositories {
 		if !strings.EqualFold(granted.Owner.Login, owner) {
-			return "", fmt.Errorf("repository installation token owner mismatch for %s", owner)
+			return repositoriesInstallationToken{}, fmt.Errorf("repository installation token owner mismatch for %s", owner)
 		}
 		if _, ok := allowed[strings.ToLower(granted.Name)]; !ok {
-			return "", fmt.Errorf("repository installation token included unrequested repo %s/%s", granted.Owner.Login, granted.Name)
+			return repositoriesInstallationToken{}, fmt.Errorf("repository installation token included unrequested repo %s/%s", granted.Owner.Login, granted.Name)
 		}
 	}
-	return payload.Token, nil
+	return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions}, nil
 }
 
 func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string) (string, error) {
