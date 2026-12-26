@@ -1,0 +1,190 @@
+package handler
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type setupTarget struct {
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	IssuePrefix string `json:"issue_prefix"`
+}
+type setupChoice struct {
+	Target     setupTarget `json:"target"`
+	Selections []string    `json:"selections"`
+	Overrides  map[string]struct {
+		Name string `json:"name"`
+	} `json:"overrides"`
+}
+type setupPlanChange struct {
+	SourceID  string `json:"source_id"`
+	TargetID  string `json:"target_id"`
+	Kind      string `json:"kind"`
+	Operation string `json:"operation"`
+	Before    any    `json:"before"`
+	After     any    `json:"after"`
+}
+type setupPlanReference struct {
+	SourceID    string `json:"source_id"`
+	ReferenceID string `json:"reference_id"`
+	TargetID    string `json:"target_id,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// PlanWorkspaceSetup returns a self-contained immutable snapshot, not an apply
+// grant. Replanning always creates a fresh revision and fresh proposed IDs.
+// No server-side ledger or reservation exists until the later apply slice.
+func (h *Handler) PlanWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
+	manifest := h.workspaceSetupManifest(w, r)
+	if manifest == nil {
+		return
+	}
+	var choice setupChoice
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&choice); err != nil {
+		writeError(w, 400, "invalid setup choice")
+		return
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		writeError(w, 400, "expected one setup choice")
+		return
+	}
+	if strings.TrimSpace(choice.Target.Name) == "" || len(choice.Target.Name) > 200 || !workspaceSlugPattern.MatchString(choice.Target.Slug) || len(choice.Target.Slug) > 100 || isReservedSlug(choice.Target.Slug) || !issuePrefixPattern.MatchString(choice.Target.IssuePrefix) {
+		writeError(w, 400, "invalid target name, slug or issue prefix")
+		return
+	}
+	items := map[string]setupManifestItem{}
+	for _, item := range manifest.Items {
+		items[item.ID] = item
+		if item.Kind == "workspace" {
+			manifest.Source = item.ID
+		}
+	}
+	selected := map[string]bool{manifest.Source: true}
+	for _, id := range choice.Selections {
+		item, ok := items[id]
+		if !ok || item.Kind == "mcp_server" {
+			writeError(w, 400, "selection is unavailable for metadata planning")
+			return
+		}
+		selected[id] = true
+	}
+	for id, override := range choice.Overrides {
+		if !selected[id] || id == manifest.Source || strings.TrimSpace(override.Name) == "" || len(override.Name) > 200 {
+			writeError(w, 400, "invalid name override")
+			return
+		}
+	}
+	blockers := []string{}
+	var nameTaken, slugTaken bool
+	err := h.DB.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM workspace WHERE lower(trim(name))=lower(trim($1))), EXISTS(SELECT 1 FROM workspace WHERE slug=$2)`, choice.Target.Name, choice.Target.Slug).Scan(&nameTaken, &slugTaken)
+	if err != nil {
+		writeError(w, 500, "failed to check target availability")
+		return
+	}
+	if nameTaken {
+		blockers = append(blockers, "target_name_taken")
+	}
+	if slugTaken {
+		blockers = append(blockers, "target_slug_taken")
+	}
+	mapping := map[string]string{}
+	for id := range selected {
+		mapping[id] = uuid.NewString()
+	}
+	diff := []setupPlanChange{}
+	for _, item := range manifest.Items {
+		if !selected[item.ID] {
+			continue
+		}
+		var after any
+		if item.Kind == "workspace" {
+			after = choice.Target
+		} else {
+			name := item.Name
+			if override, ok := choice.Overrides[item.ID]; ok {
+				name = override.Name
+			}
+			after = struct {
+				Name   string          `json:"name"`
+				Fields json.RawMessage `json:"fields"`
+				State  string          `json:"state"`
+			}{name, item.Fields, "inert_metadata"}
+		}
+		diff = append(diff, setupPlanChange{item.ID, mapping[item.ID], item.Kind, "create", nil, after})
+	}
+	// Only typed structural edges are read. No prose substitution, execution
+	// grants, human identities, environment or connection configuration is read.
+	rows, err := h.DB.Query(r.Context(), setupPlanReferencesSQL, parseUUID(manifest.Source))
+	if err != nil {
+		writeError(w, 500, "failed to inspect dependencies")
+		return
+	}
+	defer rows.Close()
+	dependencies, unresolved := []setupPlanReference{}, []setupPlanReference{}
+	for rows.Next() {
+		var ref setupPlanReference
+		if err := rows.Scan(&ref.SourceID, &ref.ReferenceID); err != nil {
+			writeError(w, 500, "failed to inspect dependencies")
+			return
+		}
+		if !selected[ref.SourceID] {
+			continue
+		}
+		// Do not reveal identifiers of hidden or excluded entities.
+		if _, visible := items[ref.ReferenceID]; !visible {
+			ref.ReferenceID = ""
+		}
+		if target, ok := mapping[ref.ReferenceID]; ok {
+			ref.TargetID = target
+			dependencies = append(dependencies, ref)
+		} else {
+			ref.Reason = "Reference is unselected or unavailable; no source link or execution is inherited."
+			unresolved = append(unresolved, ref)
+		}
+	}
+	if rows.Err() != nil {
+		writeError(w, 500, "failed to inspect dependencies")
+		return
+	}
+	if len(unresolved) > 0 {
+		blockers = append(blockers, "unresolved_references")
+	}
+	writeJSON(w, 200, struct {
+		Schema       string               `json:"schema"`
+		Revision     string               `json:"revision"`
+		ExpiresAt    time.Time            `json:"expires_at"`
+		Source       *setupManifest       `json:"source"`
+		Choice       setupChoice          `json:"choice"`
+		Mapping      map[string]string    `json:"mapping"`
+		Diff         []setupPlanChange    `json:"diff"`
+		Dependencies []setupPlanReference `json:"dependencies"`
+		Unresolved   []setupPlanReference `json:"unresolved"`
+		Blockers     []string             `json:"blockers"`
+	}{"workspace-setup-plan/v1", uuid.NewString(), time.Now().UTC().Add(time.Hour), manifest, choice, mapping, diff, dependencies, unresolved, blockers})
+}
+
+const setupPlanReferencesSQL = `
+SELECT source_id::text, reference_id::text FROM (
+ SELECT id source_id,workflow_id reference_id FROM project WHERE workspace_id=$1 AND workflow_id IS NOT NULL
+ UNION
+ SELECT w.id,s.id FROM issue_workflow w JOIN issue_status s ON s.workspace_id=w.workspace_id
+ AND (s.key=w.initial_status_key OR EXISTS(SELECT 1 FROM jsonb_array_elements(w.steps) step WHERE step->>'status_key'=s.key))
+ WHERE w.workspace_id=$1 AND s.archived_at IS NULL
+ UNION
+ SELECT id,leader_id FROM squad WHERE workspace_id=$1 AND archived_at IS NULL
+ UNION
+ SELECT s.id,m.member_id FROM squad s JOIN squad_member m ON m.squad_id=s.id
+ WHERE s.workspace_id=$1 AND s.archived_at IS NULL AND m.member_type='agent'
+ UNION
+ SELECT id,assignee_id FROM autopilot WHERE workspace_id=$1 AND assignee_type IN ('agent','squad') AND assignee_id IS NOT NULL
+ UNION
+ SELECT id,project_id FROM autopilot WHERE workspace_id=$1 AND project_id IS NOT NULL
+) refs ORDER BY source_id,reference_id`
