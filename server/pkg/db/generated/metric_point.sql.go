@@ -33,6 +33,8 @@ FROM metric_point
 WHERE workspace_id = $1 AND at >= $2 AND at <= $3
   -- Per-agent rows are job state (RC-703); the endpoint has no agent visibility check.
   AND scope_type <> 'agent'
+  -- Members read delivery totals only; any other scope is owner/admin until listed here (RC-660).
+  AND ($4::bool OR scope_type = 'maker')
 ORDER BY at, metric, scope_type, scope_id
 `
 
@@ -40,6 +42,7 @@ type ListMetricPointsParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	Since       pgtype.Date `json:"since"`
 	Until       pgtype.Date `json:"until"`
+	AllScopes   bool        `json:"all_scopes"`
 }
 
 type ListMetricPointsRow struct {
@@ -52,7 +55,12 @@ type ListMetricPointsRow struct {
 }
 
 func (q *Queries) ListMetricPoints(ctx context.Context, arg ListMetricPointsParams) ([]ListMetricPointsRow, error) {
-	rows, err := q.db.Query(ctx, listMetricPoints, arg.WorkspaceID, arg.Since, arg.Until)
+	rows, err := q.db.Query(ctx, listMetricPoints,
+		arg.WorkspaceID,
+		arg.Since,
+		arg.Until,
+		arg.AllScopes,
+	)
 	if err != nil {
 		return nil, err
 	}

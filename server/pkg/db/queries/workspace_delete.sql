@@ -486,6 +486,9 @@ deleted_agent_review_passes AS (
 deleted_metric_points AS (
     DELETE FROM metric_point WHERE workspace_id = $1
 ),
+deleted_burn_decisions AS (
+    DELETE FROM burn_decision WHERE workspace_id = $1
+),
 deleted_agent_invocation_targets AS (
     DELETE FROM agent_invocation_target
     WHERE agent_id IN (SELECT id FROM ws_agents)

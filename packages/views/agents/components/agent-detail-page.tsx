@@ -95,6 +95,7 @@ import { AgentAppsSection } from "./agent-apps-section";
 import { AgentInstructionsSection } from "./agent-instructions-section";
 import { AgentMapSection, hasAgentMap, SkillsSectionWithoutMap as AgentSkillsSection } from "./agent-map-section";
 import { AgentPropertiesPanel } from "./agent-properties-panel";
+import { AgentRunTimeline } from "./agent-run-timeline";
 import { describeCancelImpact } from "./agent-row-actions";
 import { AgentChannelLinks, AgentChannelsSection } from "./agent-channels-section";
 import { AgentWhereItRunsSection } from "./agent-where-it-runs-section";
@@ -449,6 +450,21 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     ? members.find((m) => m.user_id === agent.owner_id) ?? null
     : null;
   const currentUserId = currentUser?.id ?? null;
+
+  const runId = navigation.searchParams.get("run");
+  if (runId) {
+    return (
+      <AgentRunTimeline
+        key={runId}
+        agent={agent}
+        runtimes={runtimes}
+        currentUserId={currentUserId}
+        canEdit={canEdit.allowed}
+        runId={runId}
+        issueRef={navigation.searchParams.get("issue") ?? ""}
+      />
+    );
+  }
   const runningCount = presence?.runningCount ?? 0;
   const queuedCount = presence?.queuedCount ?? 0;
   const hasActiveWork = runningCount + queuedCount > 0;

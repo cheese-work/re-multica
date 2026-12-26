@@ -1199,6 +1199,29 @@
     "add_tool": "Add tool",
     "no_tools": "No tools assigned"
   },
+  "run_timeline": {
+    "link": "View timeline",
+    "open_issue": "Open {{issue}}",
+    "this_run": "This run",
+    "runs_on": "Runs on",
+    "ran_on": "Ran on",
+    "so_far": "{{duration}} so far.",
+    "using": "Using {{name}}.",
+    "drained": "{{name}}, then drained",
+    "current": "{{name}}, now",
+    "now": "Now",
+    "handoff": "Handoff at {{time}}",
+    "no_note": "{{name}} left no note.",
+    "empty": "This run used no skills, tools or plugins.",
+    "not_started": "This run has not started yet",
+    "not_found": "Run not found",
+    "not_found_hint": "It may be gone, or you may not have access to its issue.",
+    "load_failed": "Could not load this run",
+    "unused_one": "{{count}} not used in this run",
+    "unused_other": "{{count}} not used in this run",
+    "unrecorded_one": "{{count}} with no recorded use",
+    "unrecorded_other": "{{count}} with no recorded use"
+  },
   "runtime_order": {
     "place": {
       "moved": "Moved here from {{from}}.",
