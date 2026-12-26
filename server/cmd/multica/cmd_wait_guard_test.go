@@ -72,6 +72,12 @@ func TestWaitGuardRefusesLongSleepsWatchAndPollLoops(t *testing.T) {
 		}
 	}
 
+	// A zero-only loop must reach the real tool without stopping its shell.
+	pzero := &fakeWaitParent{command: "/bin/bash -c for item in a b; do sleep 0; done"}
+	if code, stdout, _ := pzero.guard(t, env, "--", "sleep", "0"); code != 4 || stdout != "real-sleep 0\n" || pzero.killed != 0 {
+		t.Errorf("zero sleep: code=%d stdout=%q killed=%d; want pass-through", code, stdout, pzero.killed)
+	}
+
 	// A timeout around ordinary work runs the real timeout.
 	if code, stdout, _ := (&fakeWaitParent{}).guard(t, env, "--", "timeout", "600", "go", "test"); code != 0 || stdout != "real-timeout 600 go test\n" {
 		t.Errorf("timeout around a build: code=%d stdout=%q; want the real timeout", code, stdout)

@@ -26,6 +26,8 @@ var (
 	shellWord       = regexp.MustCompile(`(?:^|[\s|;&(/])(?:(?:ba|z|da|k)?sh|pwsh|powershell|ssh)(?:\.exe)?(?:$|[\s|;&)<])`)
 	shells          = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
 	waitWords       = map[string]bool{"wait": true, "--wait": true, "--watch": true, "--follow": true}
+	zeroSleep       = regexp.MustCompile(`^\+?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?[0-9]+)?[smhd]?$`)
+	sleepRedirect   = regexp.MustCompile(`^\d*(?:>>?|<)`)
 	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 	commandPrefixes = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
 )
@@ -59,7 +61,8 @@ func ShellLoopSleeps(code string) bool {
 	}
 	depth, slept := 0, false
 	for _, piece := range strings.FieldsFunc(code, func(r rune) bool { return strings.ContainsRune(";&|\n(){}`", r) }) {
-		for _, word := range strings.Fields(piece) {
+		words := strings.Fields(piece)
+		for i, word := range words {
 			word = strings.Trim(word, `"'`)
 			switch {
 			case word == "do":
@@ -70,7 +73,7 @@ func ShellLoopSleeps(code string) bool {
 					return true
 				}
 			case filepath.Base(word) == "sleep" && depth > 0:
-				slept = true
+				slept = slept || sleepMayWait(words[i+1:])
 			case commandPrefixes[word] || assignment.MatchString(word):
 				continue
 			}
@@ -78,6 +81,30 @@ func ShellLoopSleeps(code string) bool {
 		}
 	}
 	return false
+}
+
+// sleepMayWait exempts only literal zero operands. Unknown durations still
+// count as waits; checking the spelling avoids rounding tiny positive values
+// down to zero. Redirections are not duration operands.
+func sleepMayWait(args []string) bool {
+	operands := 0
+	for i := 0; i < len(args); i++ {
+		arg := strings.Trim(args[i], `"'`)
+		if redirect := sleepRedirect.FindString(arg); redirect != "" {
+			if arg == redirect {
+				i++ // the redirection target is the next word
+			}
+			continue
+		}
+		if i == 0 && arg == "--" {
+			continue
+		}
+		if !zeroSleep.MatchString(arg) {
+			return true
+		}
+		operands++
+	}
+	return operands == 0
 }
 
 // CheckArgs is CheckCommand for a PATH shim's argv; it splits only a timeout's.
@@ -133,7 +160,7 @@ func findWait(command string, timeout float64) string {
 			loops = max(loops-1, 0)
 			continue
 		}
-		if loops > 0 && len(words) > 0 && filepath.Base(words[0]) == "sleep" {
+		if loops > 0 && len(words) > 0 && filepath.Base(words[0]) == "sleep" && sleepMayWait(words[1:]) {
 			return "a shell loop that sleeps between checks"
 		}
 		if wait := waitIn(words); wait != "" {
