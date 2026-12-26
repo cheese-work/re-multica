@@ -25,7 +25,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/selfexec"
 )
 
-const approvalTimeout = 10 * time.Second // the daemon is stopped while this runs
+var approvalTimeout = 10 * time.Second // the daemon is stopped while this runs; a variable only for tests
 
 // helperConfig is the administrator's file. See updatetx/OPERATIONS.md.
 type helperConfig struct {

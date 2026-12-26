@@ -32,10 +32,16 @@ func (s deadCandidate) Healthy(_ context.Context, id string) (updatetx.Ack, erro
 }
 
 // The daemon is stopped while a rollback quarantines the release, so another
-// process stalled in a download must not delay it.
-func TestRollbackCompletesWhileAStageDownloadIsStalled(t *testing.T) {
+// process stalled anywhere in Stage must not delay it.
+func TestRollbackCompletesWhileAStageIsStalled(t *testing.T) {
+	for _, point := range releasechannel.StallPoints {
+		t.Run(point, func(t *testing.T) { rollbackDuringStall(t, point) })
+	}
+}
+
+func rollbackDuringStall(t *testing.T, point string) {
 	cfg, candidate := releasechannel.StalledFixture(t)
-	release, result := releasechannel.StallDownload(t, &cfg)
+	release, result := releasechannel.Stall(t, cfg, point)
 
 	dir := t.TempDir()
 	path := func(name string) string { return filepath.Join(dir, name) }
@@ -70,7 +76,7 @@ func TestRollbackCompletesWhileAStageDownloadIsStalled(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		release()
 		<-done
-		t.Fatal("rollback waited for the stalled download")
+		t.Fatal("rollback waited for the stalled Stage")
 	}
 	if got, err := os.ReadFile(cfg.LiveExecutable); err != nil || string(got) != string(prior) {
 		t.Fatalf("live = %q, %v", got, err)

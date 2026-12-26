@@ -175,6 +175,33 @@ func TestUpdateHelperRechecksApprovalAfterTheStop(t *testing.T) {
 	}
 }
 
+// The daemon is stopped during the recheck, so a silent channel must not keep it down.
+func TestUpdateHelperBoundsTheRecheck(t *testing.T) {
+	h := newHelperHost(t)
+	old := approvalTimeout
+	t.Cleanup(func() { approvalTimeout = old })
+	approvalTimeout = 200 * time.Millisecond
+	h.onStop = func() { helperTransport = silentTransport{} }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := runUpdateHelper(ctx, h.config, true); !errors.Is(err, updatetx.ErrRolledBack) {
+		t.Fatalf("run = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("recheck was not bounded: took %s", elapsed)
+	}
+	h.assertLive(t, helperOld)
+}
+
+// silentTransport never answers.
+type silentTransport struct{}
+
+func (silentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
 func TestUpdateHelperQuarantinesAFailedRelease(t *testing.T) {
 	h := newHelperHost(t)
 	h.unhealthy, h.collectorStatus = true, http.StatusFound

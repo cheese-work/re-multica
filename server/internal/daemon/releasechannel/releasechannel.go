@@ -35,6 +35,7 @@ const (
 	maxPolicyBytes, maxProbeOutput = 64 << 10, 4 << 10
 	stateFileName                  = "channel-state.json"
 	lockFileName                   = "channel-state.lock"
+	stagingLockName                = "channel-staging.lock" // one Stage at a time; Quarantine never takes it
 )
 
 var (
@@ -86,6 +87,11 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 	if err != nil {
 		return "", nil, err
 	}
+	unlock, err := lock(ctx, cfg.StateDir, stagingLockName)
+	if err != nil {
+		return "", nil, err
+	}
+	defer unlock()
 	var archive, bin []byte
 	do := func(step func() error) {
 		if err == nil {
@@ -106,6 +112,7 @@ func Stage(ctx context.Context, cfg Config) (staged string, p *Policy, err error
 		os.Remove(staged)
 		return "", nil, err
 	}
+	removeOtherStaged(cfg.StateDir, filepath.Base(staged))
 	return staged, p, nil
 }
 
@@ -125,6 +132,18 @@ func Recheck(ctx context.Context, cfg Config, staged string, p *Policy) error {
 		"the approval no longer covers the staged release"))
 }
 
+// removeOtherStaged drops the files earlier calls left behind. Their releases
+// are no longer the current approval, and a failure here only costs disk space.
+func removeOtherStaged(stateDir, keep string) {
+	entries, _ := os.ReadDir(stateDir)
+	for _, e := range entries {
+		name := e.Name()
+		if name != keep && e.Type().IsRegular() && strings.HasPrefix(name, "multica-") && strings.HasSuffix(name, ".staged") {
+			os.Remove(filepath.Join(stateDir, name))
+		}
+	}
+}
+
 // open refuses a disabled or frozen channel, and unreadable state before anything is fetched.
 func open(cfg *Config) (*http.Client, error) {
 	if !cfg.Enabled {
@@ -140,11 +159,11 @@ func open(cfg *Config) (*http.Client, error) {
 	return &http.Client{Transport: cfg.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, err
 }
 
-// lockState makes one caller at a time read and rewrite the channel state. It is
-// never held across network or probe work: a rollback waits for it in Quarantine
-// while the daemon is stopped.
-func lockState(ctx context.Context, stateDir string) (func(), error) {
-	f, err := os.OpenFile(filepath.Join(stateDir, lockFileName), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+// lock waits until ctx is done for exclusive use of a lock file. lockFileName
+// guards the channel state and is never held across network or probe work: a
+// rollback waits for it in Quarantine while the daemon is stopped.
+func lock(ctx context.Context, stateDir, name string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(stateDir, name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +193,7 @@ func approve(ctx context.Context, client *http.Client, cfg Config) (*Policy, err
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := lockState(ctx, cfg.StateDir)
+	unlock, err := lock(ctx, cfg.StateDir, lockFileName)
 	if err != nil {
 		return nil, err
 	}
@@ -186,14 +205,14 @@ func approve(ctx context.Context, client *http.Client, cfg Config) (*Policy, err
 	seen := st.Generation
 	p, err := verifyPolicy(cfg, &st, raw)
 	if st.Generation != seen {
-		err = errors.Join(err, saveState(cfg.StateDir, st))
+		return p, errors.Join(err, saveState(cfg.StateDir, st))
 	}
-	return p, err
+	return p, errors.Join(err, syncDir(cfg.StateDir)) // an earlier save may not have synced
 }
 
 // stillApproved rechecks what may have been saved while Stage ran unlocked.
 func stillApproved(ctx context.Context, stateDir string, p *Policy) error {
-	unlock, err := lockState(ctx, stateDir)
+	unlock, err := lock(ctx, stateDir, lockFileName)
 	if err != nil {
 		return err
 	}
@@ -242,7 +261,7 @@ func loadState(stateDir string, st *State) error {
 
 // Quarantine makes later Stage and Recheck calls refuse the binary with this digest.
 func Quarantine(stateDir, binarySHA256 string) error {
-	unlock, err := lockState(context.Background(), stateDir)
+	unlock, err := lock(context.Background(), stateDir, lockFileName)
 	if err != nil {
 		return err
 	}
