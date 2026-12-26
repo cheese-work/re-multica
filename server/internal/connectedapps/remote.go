@@ -33,11 +33,13 @@ type RemoteApp struct {
 	Category string
 	// connector is set for an app Multica serves itself; see Connector.
 	connector *Connector
+	guard     *apifyGuard
 }
 
 // BuiltinRemoteApps are the remote MCP apps every deployment offers when
 // remote apps are configured.
 var BuiltinRemoteApps = []RemoteApp{
+	{Slug: "apify", Name: "Apify", Endpoint: "https://mcp.apify.com", Category: "data", guard: newApifyGuard()},
 	{Slug: "mobbin", Name: "Mobbin", Endpoint: "https://api.mobbin.com/mcp", Category: "design"},
 }
 
@@ -269,6 +271,9 @@ func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, wo
 	if !ok {
 		return "", composiointeg.ErrToolkitNotSupported
 	}
+	if app.TeamOnly() && scope != ScopeTeam {
+		return "", composiointeg.ErrToolkitNotSupported
+	}
 	if !ValidScope(scope) || !owner.Valid || !actor.Valid || !workspaceID.Valid {
 		return "", errors.New("connectedapps: invalid remote connect owner")
 	}
@@ -324,7 +329,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	actor, err2 := util.ParseUUID(st.Actor)
 	clientID, err3 := util.ParseUUID(st.Client)
 	app, ok := s.RemoteApp(st.App)
-	if err1 != nil || err2 != nil || err3 != nil || !ok || !ValidScope(st.Scope) {
+	if err1 != nil || err2 != nil || err3 != nil || !ok || !ValidScope(st.Scope) || (app.TeamOnly() && st.Scope != ScopeTeam) {
 		return RemoteConnectResult{}, ErrRemoteState
 	}
 	workspace := owner
@@ -631,6 +636,15 @@ func (s *Service) remoteTools(ctx context.Context, app RemoteApp, acct account) 
 		if json.Unmarshal(raw, &t) != nil || strings.TrimSpace(t.Name) == "" {
 			continue
 		}
+		if app.guard != nil && !apifyTool(t.Name) {
+			continue
+		}
+		if app.guard != nil {
+			var descriptor map[string]any
+			_ = json.Unmarshal(raw, &descriptor)
+			descriptor["description"] = "Bounded public-data access. call-actor permits only automation-lab/google-play-app-catalog-details (maxItems), webdatalabs/google-play-reviews-scraper (maxReviews, includeAuthorNames=false), apify/facebook-ads-scraper (resultsLimit), lexis-solutions/google-ads-scraper (maxItems). Supply one public startUrls entry, an integer limit 1..100, and callOptions with maxItems 1..100 and maxTotalChargeUsd >0 and <=0.1. get-dataset-items requires limit 1..100 and a datasetId returned by an allowed call in this account within one hour. Other inputs and tools are refused. Free-form output is omitted."
+			raw, _ = json.Marshal(descriptor)
+		}
 		tool := RemoteTool{Name: t.Name, Description: t.Description, Raw: raw}
 		if t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint {
 			tool.Tags = append(tool.Tags, "readOnlyHint")
@@ -712,6 +726,9 @@ func (s *Service) classifyRemote(ctx context.Context, workspaceID pgtype.UUID, s
 	})
 	if err == nil {
 		return class
+	}
+	if app, ok := s.RemoteApp(slug); ok && app.guard != nil && apifyTool(tool.Name) {
+		return ClassRead
 	}
 	return Classify(slug, tool.Name, tool.Tags)
 }
