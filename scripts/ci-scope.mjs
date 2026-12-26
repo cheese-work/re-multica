@@ -57,11 +57,11 @@ function readChangedFiles(event) {
     if (event !== "pull_request" && (event !== "push" || !/^[a-f0-9]{40}$/.test(base ?? ""))) return null;
     // Both sides of a rename matter: moving server code into an excluded
     // directory must still exercise E2E for its removed server path.
-    const out = execFileSync("git", ["diff", "--name-only", "--no-renames", base, "HEAD"], {
+    const out = execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", base, "HEAD"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const files = out.split("\n").map((line) => line.trim()).filter(Boolean);
+    const files = out.split("\0").filter(Boolean);
     return files.length > 0 ? files : null;
   } catch {
     return null;

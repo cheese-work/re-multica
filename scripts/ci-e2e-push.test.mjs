@@ -59,4 +59,8 @@ test("push CLI compares the last green tree, includes rename sources, and fails 
   commit();
   assert.equal(run(broken), "false");
   assert.equal(run(green), "true", "a later daemon edit cannot erase the unvalidated server change");
+  const beforeUnicodePath = git("rev-parse", "HEAD");
+  put("server/internal/handler/é.go", "covered server path\n");
+  commit();
+  assert.equal(run(beforeUnicodePath), "true", "Git quoting must not hide a covered path");
 });
