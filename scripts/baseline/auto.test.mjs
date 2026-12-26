@@ -78,7 +78,7 @@ async function setup(t) {
     );
   const at = (name) => join(fake, name);
   const lines = (name) => (existsSync(at(name)) ? readFileSync(at(name), "utf8").trim().split("\n") : []);
-  return { job, at, lines, git, sha };
+  return { job, at, lines, git, sha, state: join(root, "state") };
 }
 
 test("removes its own stack after a dropped connection and captures again", async (t) => {
@@ -128,6 +128,51 @@ test("run.sh keeps the stack when its own teardown fails", async (t) => {
   writeFileSync(at("down-fails"), "");
   assert.match((await job()).out, /stack not removed/);
   assert.equal(existsSync(join(at("stack"), ".baseline-owner")), true);
+});
+
+for (const delivered of [true, false]) {
+  test(`cleans a failed commit's stack before ${delivered ? "skipping" : "retrying"} its report`, async (t) => {
+    const { job, at, lines, sha, state, git } = await setup(t);
+    writeFileSync(at("down-fails"), "");
+    if (!delivered) writeFileSync(at("multica-fails"), "");
+    assert.equal((await job()).code, 1);
+    const failed = join(state, `failed-${sha}`);
+    const reported = join(state, `reported-${sha}`);
+    const failure = readFileSync(failed, "utf8");
+    assert.equal(existsSync(reported), delivered);
+    assert.equal(existsSync(at("stack")), true);
+
+    rmSync(at("down-fails"));
+    if (!delivered) rmSync(at("multica-fails"));
+    const result = await job();
+    assert.equal(result.code, 1);
+    assert.match(result.out, /already failed/);
+    assert.equal(existsSync(at("stack")), false, "retry removes the old stack");
+    assert.equal(readFileSync(failed, "utf8"), failure);
+    assert.equal(existsSync(reported), true);
+    assert.equal(lines("docker.log").filter((l) => / up /.test(l)).length, 1, "no second capture");
+    assert.equal(lines("multica.log").length, delivered ? 1 : 2);
+    assert.equal(git("ls-remote", "origin", "refs/heads/doop-baseline"), "", "no publish or record");
+  });
+}
+
+test("cleans a job-owned stack even when the commit is recorded", async (t) => {
+  const { job, at, lines, git, sha } = await setup(t);
+  git("push", "-q", "origin", `${sha}:refs/heads/doop-baseline`);
+  mkdirSync(at("stack"));
+  writeFileSync(join(at("stack"), ".baseline-owner"), "job");
+  writeFileSync(join(at("stack"), "build.log"), "built");
+  writeFileSync(at("down-fails"), "");
+  assert.equal((await job()).code, 1);
+  assert.equal(existsSync(at("stack")), true, "failed cleanup preserves ownership");
+  rmSync(at("down-fails"));
+  const result = await job();
+  assert.equal(result.code, 0);
+  assert.match(result.out, /nothing to do/);
+  assert.equal(existsSync(at("stack")), false);
+  assert.equal(lines("docker.log").length, 2, "only the two teardown attempts");
+  assert.deepEqual(lines("multica.log"), []);
+  assert.equal(git("ls-remote", "origin", "refs/heads/doop-baseline").split(/\s/)[0], sha);
 });
 
 test("removes a stack that never started without asking Docker", async (t) => {
