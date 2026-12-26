@@ -1,0 +1,56 @@
+---
+name: verify-re-multica
+description: Launch the local web app, drive a changed feature, and collect reproducible browser proof before review.
+---
+
+# Verify re-multica
+
+## Launch
+Work from the repository root. Use synthetic data and an isolated development database;
+the E2E login fixture writes verification rows. Never point it at a shared or production database.
+Read `CONTRIBUTING.md` for prerequisites (Node 22+, pnpm, Go, PostgreSQL).
+Record `git rev-parse HEAD` and `git status --short` before testing.
+Inside a Multica run, list environments with `"$MULTICA_CLI_PATH" env list --output json`,
+then start `"$MULTICA_CLI_PATH" env start web` from this checkout if none belongs to it.
+Outside Multica, use `make up C=api,collab,web`. Note what you started for cleanup.
+Missing tools or a failed start is a blocker: preserve the first error; never use the live app instead.
+
+## Doctor
+Run `make status` and read `.env.worktree` (or `.env`) locally without publishing secrets.
+Use its real frontend URL for `PLAYWRIGHT_BASE_URL`; the daemon URL is a redirect.
+Check `curl -fsS "$PLAYWRIGHT_BASE_URL/login" -o /dev/null` and
+`curl -fsS "$NEXT_PUBLIC_API_URL/health"`. Verify the configured database is reachable.
+The daemon's ready signal alone is insufficient (it accepts redirects and 404s).
+Run `pnpm exec playwright --version`; install Chromium with `pnpm exec playwright install chromium` if needed.
+Keep API, frontend and database from the same checkout; do not silently switch builds.
+
+## Drive
+Read [feature-map.md](feature-map.md): routes/spec references are generated, entry paths and selectors are curated.
+Run `node scripts/check-verification-map.mjs`; after a route/spec change, update
+`features.json`, run the checker with `--write`, and inspect the diff.
+Start with `pnpm exec playwright test --config=.claude/skills/verify-re-multica/playwright.config.ts`.
+This opens Issues, Agents and Settings at 1440px and 390px, saving six screenshots.
+Set `VERIFY_CHROME=1` to use an installed Chrome instead of Playwright Chromium.
+For the changed behavior, reuse `e2e/helpers.ts` and `e2e/fixtures.ts` in a focused spec;
+run `pnpm exec playwright test e2e/<spec>.spec.ts --trace on --screenshot on`.
+Check the spec's viewport: many explicitly override it, so a CLI default does not prove mobile.
+Exercise an action, failure and retry where applicable, then reload to check persistence.
+Use real clicks without `force`: visible controls can still be covered by transparent overlays.
+For a past CHANGES replay, use the review's exact failing scenario on its original revision
+and the fixed revision; report both SHAs and observed assertions, not a hypothetical claim.
+
+## Evidence
+Keep screenshots and traces in ignored `test-results/`. The smoke suite fails on page errors,
+console errors and failed API responses; diagnose any failure before claiming PASS.
+Record command, source SHA, dirty diff, frontend/API origin, viewport, action and visible result.
+Three loaded pages are smoke coverage; run the feature's regression spec before review.
+Inspect every screenshot and trace for synthetic-only data and secrets before sharing;
+traces may contain authentication headers. Attach sanitized proof to the issue/PR using its upload tool.
+Report PASS, PARTIAL or NOT-RUN per check. A missing browser or unhealthy API is never PASS.
+
+## Cleanup
+The smoke suite calls `api.cleanup()` and `api.deleteWorkspace()` even after failure.
+Stop only the environment you started: `"$MULTICA_CLI_PATH" env stop web`, or `make down`
+outside Multica. Do not stop a borrowed environment or delete a shared database.
+Run `make status` and the environment list again, and record the stopped/borrowed receipt.
+Keep evidence until attached; leave no browser or test-owned service running.

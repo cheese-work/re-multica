@@ -1,0 +1,17 @@
+[
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/issues/page.tsx","enter":"Work → Issues","selector":"getByRole('button', { name: 'New Issue', exact: true }).first()","specs":["issues.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/agents/page.tsx","enter":"Team → Agents","selector":"getByRole('button', { name: 'Search agents', exact: true })","specs":["agents-search-narrow.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/apps/page.tsx","enter":"Team → Apps","selector":"getByRole('tab', { name: /All apps/ })","specs":["settings.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/chat/page.tsx","enter":"Chat in app rail","selector":"getByRole('navigation', { name: 'App navigation' }).getByRole('link', { name: 'Chat' })","specs":["chat-attachments.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/inbox/page.tsx","enter":"Work → Inbox; seed a notification","selector":"locator('[data-mc=inbox-item]').first()","specs":["inbox-delete.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/projects/page.tsx","enter":"Work → Projects","selector":"getByRole('link', { name: 'Projects', exact: true }).first()","specs":["project-creator-deletion.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/docs/page.tsx","enter":"Work → Docs; create and open a doc with TestApiClient","selector":"getByRole('textbox', { name: 'Title', exact: true })","specs":["docs.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/skills/page.tsx","enter":"Team → Skills; empty workspace","selector":"getByRole('region', { name: 'Turn how your team works into skills' })","specs":["skills-intro.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/settings/page.tsx","enter":"Settings in app rail","selector":"getByRole('link', { name: 'General', exact: true })","specs":["navigation.spec.ts","settings.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/usage/page.tsx","enter":"Settings → Usage","selector":"getByRole('tab', { name: 'Errors', exact: true })","specs":["navigation.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/views/page.tsx","enter":"Work → Views; seed Project review view","selector":"getByRole('row').filter({ hasText: 'Project review' })","specs":["issue-view-sharing.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/runtimes/page.tsx","enter":"Team → Runtimes; use runtime-sharing fixture","selector":"getByRole('row', { name: /Studio Mac Built-in/ })","specs":["runtime-sharing.spec.ts"]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/squads/page.tsx","enter":"Team → Squads","selector":"getByRole('heading', { name: 'Squads', exact: true })","specs":[]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/autopilots/page.tsx","enter":"Autopilots in app rail","selector":"getByRole('heading', { name: 'Autopilots', exact: true })","specs":[]},
+  {"page":"apps/web/app/[workspaceSlug]/(dashboard)/my-issues/page.tsx","enter":"Work → My issues","selector":"getByRole('button', { name: 'New Issue', exact: true }).first()","specs":[]}
+]
