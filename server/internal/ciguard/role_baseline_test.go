@@ -48,6 +48,14 @@ func roleLines(data string) map[string]int {
 	return out
 }
 
+// Baseline maintenance after merging current main:
+//  1. Review the source diff for every reported path, including deleted lines.
+//  2. Remove only deleted fingerprints/counts from role_baseline.json. Never
+//     regenerate the entire file or accept a new role check to make CI green.
+//  3. Bind moved checks to their new source in capability/server_checks_test.json,
+//     including a migration-backed function; preserve actor/resource invariants.
+//  4. New permission decisions use capability.Can on the server (clients mirror
+//     server decisions). Run both packages before pushing, then role-guard CI.
 func TestRoleBaseline(t *testing.T) {
 	raw, err := os.ReadFile("role_baseline.json")
 	if err != nil {
@@ -104,7 +112,7 @@ func TestRoleBaseline(t *testing.T) {
 	for path, lines := range actual {
 		for hash, count := range lines {
 			if count > baseline[path][hash] {
-				t.Errorf("new role-dependent source in %s; use capability.Can", path)
+				t.Errorf("new role-dependent source in %s (%s); review the diff and use server capability.Can; clients mirror server decisions. See TestRoleBaseline maintenance steps", path, hash)
 			}
 		}
 	}
@@ -112,7 +120,7 @@ func TestRoleBaseline(t *testing.T) {
 	for path, lines := range baseline {
 		for hash, count := range lines {
 			if count > actual[path][hash] {
-				t.Errorf("shrink stale role baseline in %s", path)
+				t.Errorf("shrink stale role baseline in %s (%s): remove only deleted fingerprints/counts from role_baseline.json; map moved checks in capability/server_checks_test.json; run go test -count=1 ./internal/capability ./internal/ciguard from server. See TestRoleBaseline maintenance steps", path, hash)
 			}
 		}
 	}
