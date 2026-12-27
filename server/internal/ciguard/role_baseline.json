@@ -2994,9 +2994,6 @@
     "7c002f910cc2f6261cc7464340fc439231a56a518150a64b7eabe39dabe932fb": 1,
     "dd5b5a2dd29cad48bab5d942172ec32c8d1eee8620a7f316d23fd1b0d26b1e01": 1
   },
-  "server/internal/service/cache_alarm.go": {
-    "62b91234c6d6961805ebf119c1e4cc7b2f70bddf0ab52f24c9a5d19c60c0bcb2": 1
-  },
   "server/internal/service/chat_quick_actions_generate.go": {
     "0a3fbd6edae55461f9b5c92e77973c5c9082c784d5e9e9222da1a3d714746d2d": 1,
     "3481e9e81112a62e7463cfcef80ff05fca051ceb56e1d8038e8b085b54085aa2": 1,
@@ -3194,9 +3191,6 @@
     "540badc525614a200c4c8182ff8cdfb4165338928e589e87ecf9220e5095f038": 1,
     "8af86462404f2ba9e2bd78a8354fdb5bea967461dcdc3b943246343f043e50d5": 1,
     "c776002a53e76293762e372e25eae0df5efdae7f1e0df087640f324d6ec85455": 1
-  },
-  "server/pkg/db/queries/cache_alarm.sql": {
-    "d3d60183ba848f27e2da3fa4953c034eb3789dc63be6373fd54fdecb9bccc922": 1
   },
   "server/pkg/db/queries/chat.sql": {
     "198666d9d506a163a2a75973f1b2370996a541535d56db2baa7a885e47ff5375": 3,
