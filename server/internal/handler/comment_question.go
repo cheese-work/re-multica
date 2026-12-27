@@ -404,7 +404,13 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 // questionDismissed reports a question a member closed without answering
 // (MUL-11760): closed like an answered one, but with no answer comment.
 func questionDismissed(c db.Comment) bool {
-	return c.Question != nil && c.QuestionAnsweredAt.Valid && !c.QuestionAnswerCommentID.Valid
+	return c.Question != nil && c.QuestionAnsweredAt.Valid && !c.QuestionAnswerCommentID.Valid && !questionClosedByIssue(c)
+}
+
+// questionClosedByIssue never represents a human answer or dismissal.
+func questionClosedByIssue(c db.Comment) bool {
+	var p agentquestion.Payload
+	return c.QuestionAnsweredAt.Valid && !c.QuestionAnswerCommentID.Valid && json.Unmarshal(c.Question, &p) == nil && p.ClosedByIssue
 }
 
 // DismissCommentQuestion closes an open agent question without answering it

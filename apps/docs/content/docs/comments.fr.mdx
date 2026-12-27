@@ -203,3 +203,5 @@ La suppression d'un commentaire est irréversible. Seul ce commentaire est suppr
 - [Assigner des tâches aux agents](/assigning-issues) — faites d'un agent l'assigné de la tâche.
 
 Avec `holds_step`, seule l’étape indiquée attend la réponse. L’agent poursuit le reste et passe à `cheese_decision` uniquement quand aucun travail indépendant ne reste. Sans ce champ, toute la tâche attend. Fermer une carte limitée ne change jamais le statut. À la reprise, l’agent vérifie les autres validations et définit lui-même le statut.
+
+Fermer ou annuler un ticket ferme aussi ses questions d’agent ouvertes, avec une mention indiquant que le ticket est fermé. Aucune réponse ni approbation n’est enregistrée et aucun agent ne démarre. Rouvrir le ticket ne rouvre que ces questions fermées automatiquement ; celles auxquelles une personne a répondu ou qu’elle a ignorées restent fermées. Les tickets déjà fermés ne sont pas modifiés.

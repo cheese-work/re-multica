@@ -492,17 +492,7 @@ func (q *Queries) DeleteReplylessCommentTombstone(ctx context.Context, arg Delet
 }
 
 const dismissCommentQuestion = `-- name: DismissCommentQuestion :one
-UPDATE comment
-SET question_answered_at = now(),
-    question_answer_comment_id = NULL,
-    revision = revision + 1,
-    updated_at = now()
-WHERE id = $1
-  AND workspace_id = $2
-  AND question IS NOT NULL
-  AND question_answered_at IS NULL
-  AND deleted_at IS NULL
-RETURNING id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions
+SELECT id, issue_id, author_type, author_id, content, type, created_at, updated_at, parent_id, workspace_id, resolved_at, resolved_by_type, resolved_by_id, source_task_id, quick_action_id, via_plugin_id, revision, recovery_settled_at, deleted_at, suppressed_agent_ids, pinned_at, pinned_by_type, pinned_by_id, actor_source, actor_source_label, question, question_answer, question_answered_at, question_answer_comment_id, reply_actions FROM dismiss_comment_question($1::uuid, $2::uuid)
 `
 
 type DismissCommentQuestionParams struct {

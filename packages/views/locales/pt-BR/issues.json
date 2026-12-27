@@ -888,6 +888,7 @@
       "dismiss": "Dispensar pergunta",
       "dismiss_all": "Dispensar tudo",
       "dismiss_hint": "{{name}} não será iniciado e não será possível responder depois",
+      "closed_by_issue": "Fechada porque a issue foi encerrada",
       "dismissed": "Dispensada",
       "dismiss_failed": "Não foi possível dispensar a pergunta. Tente novamente.",
       "dismiss_not_allowed": "Você não pode iniciar {{name}}, então não pode dispensar esta pergunta. Peça a alguém que possa.",
