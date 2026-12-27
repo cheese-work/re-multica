@@ -6639,6 +6639,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 // that did download is already cached on disk — a retry resumes from there
 // instead of re-fetching the whole set (MUL-5370).
 var retryableReasons = map[string]bool{
+	string(taskfailure.ReasonManagedMCPUnavailable):  true,
 	string(taskfailure.ReasonRuntimeOffline):         true,
 	string(taskfailure.ReasonRuntimeRecovery):        true,
 	string(taskfailure.ReasonTimeout):                true,
@@ -6722,6 +6723,9 @@ func retryAttemptCeiling(reason string, taskMaxAttempts int32) int32 {
 // the child is created 'queued', claimable at once). Callers pass the returned
 // delay to CreateRetryTask via fire_at.
 func retryDelayForAttempt(reason string, failedAttempt int32) time.Duration {
+	if reason == string(taskfailure.ReasonManagedMCPUnavailable) {
+		return 5 * time.Second
+	}
 	if reason == string(taskfailure.ReasonRuntimeOffline) {
 		return runtimeOfflineRetryDeferral
 	}

@@ -12180,6 +12180,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 //     attempts, so a retry after real work re-plans on top of its own
 //     half-finished commits.
 func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, tools int32, provider string) bool {
+	// A managed MCP connection outage needs the persisted delayed retry budget,
+	// not an immediate fresh-session attempt against the same unavailable server.
+	if provider == "hermes" && taskfailure.Classify(result.Error) == taskfailure.ReasonManagedMCPUnavailable {
+		return false
+	}
 	if result.Status != "failed" || priorSessionID == "" || tools > 0 {
 		return false
 	}
