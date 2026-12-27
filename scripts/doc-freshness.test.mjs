@@ -37,6 +37,8 @@ test('source history flags changes but ignores unrelated commits', () => {
     assert.match(result.stdout, /doc.md.*src.*source changed/);
     assert.ok(result.stdout.includes(changed));
     assert.equal(run(doc(changed)).status, 0);
+    assert.equal(run(doc(changed, 'src/')).status, 0);
+    assert.equal(run(doc(sha, 'src/')).status, 1);
     assert.match(run(doc('0'.repeat(40))).stdout, /unknown/);
     assert.match(run(doc(changed, 'missing')).stdout, /missing/);
     assert.match(run('## Nguồn\nĐã kiểm: yesterday\n- ' + tick + 'src' + tick).stdout, /malformed/);
@@ -54,6 +56,13 @@ test('source history flags changes but ignores unrelated commits', () => {
     git('checkout', '-b', 'feature');
     writeFileSync(join(dir, 'src/source.txt'), 'feature only'); commit('feature');
     assert.equal(run(doc(literalSha)).status, 0);
+    const featureSha = git('rev-parse', 'HEAD');
+    const featureDoc = run(doc(featureSha, 'src/source.txt'));
+    assert.equal(featureDoc.status, 1, featureDoc.stdout);
+    assert.match(featureDoc.stdout, /source changed/);
+    assert.ok(featureDoc.stdout.includes(changed));
+    // A branch-only commit with identical listed content is still clean.
+    assert.equal(run(doc(featureSha, 'src/[abc].txt')).status, 0);
     git('checkout', 'main');
     // Reverted changes still mean the source was edited since review.
     writeFileSync(join(dir, 'src/source.txt'), 'original'); commit('source reverted');

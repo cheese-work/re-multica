@@ -1,8 +1,8 @@
 ### doc-freshness · Flag documentation after its source changes
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #360
 - **Gap:** Project source references have no history-based freshness check.
 - **Reproduce:** Change a listed source file after the document's recorded commit.
 - **Retire when:** Upstream supplies a source-history checker for documents.

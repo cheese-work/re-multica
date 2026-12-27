@@ -67,7 +67,7 @@ function main(args) {
     const head = target();
     let known = true;
     try { git("cat-file", "-e", sha + "^{commit}"); } catch { known = false; }
-    for (const path of paths) {
+    for (const path of paths.map(path => path.replace(/\/$/, ""))) {
       if (path.startsWith("/") || path.split("/").some(p => p === ".." || p === "") || path.includes("\0")) {
         flag(name, path, "", "invalid path"); continue;
       }
@@ -77,7 +77,9 @@ function main(args) {
       if (!git("ls-tree", "--name-only", head, "--", literal)) {
         flag(name, path, newest, "missing path"); continue;
       }
-      if (git("log", "-1", "--format=%H", sha + ".." + head, "--", literal)) {
+      // History alone misses content recorded on an unmerged branch.
+      if (git("diff", "--name-only", sha, head, "--", literal) ||
+          git("log", "-1", "--format=%H", sha + ".." + head, "--", literal)) {
         flag(name, path, newest, "source changed");
       }
     }
