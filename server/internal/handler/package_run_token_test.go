@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/multica-ai/multica/server/internal/testutil"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestPackageRunToken(t *testing.T) {
@@ -26,6 +28,10 @@ func TestPackageRunToken(t *testing.T) {
 	agent := dbfx.Agent(t, "package agent", rt)
 	issue := dbfx.Issue(t, "package issue", testutil.Cols{"project_id": project})
 	task := dbfx.Task(t, agent, testutil.Cols{"runtime_id": rt, "issue_id": issue, "status": "running", "started_at": testutil.Raw("now()")})
+	var logs bytes.Buffer
+	logger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(logger) })
 	call := func(body string, status int) string {
 		var input any
 		if err := json.Unmarshal([]byte(body), &input); err != nil {
@@ -70,6 +76,34 @@ func TestPackageRunToken(t *testing.T) {
 	}
 	t.Setenv("GITHUB_PACKAGE_RUN_SECRET", "")
 	call(body, 503)
+	if strings.Contains(logs.String(), fakeRepositoryToken) {
+		t.Fatal("credential appeared in audit logs")
+	}
+	var issued, refused bool
+	decoder := json.NewDecoder(&logs)
+	for decoder.More() {
+		var record struct {
+			Purpose, Result string
+			UserID          string `json:"user_id"`
+			TaskID          string `json:"task_id"`
+			RuntimeID       string `json:"runtime_id"`
+			Repositories    []string
+			Permissions     map[string]string
+		}
+		if err := decoder.Decode(&record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Purpose != "package-run" || record.UserID != testUserID || record.TaskID != task ||
+			record.RuntimeID != rt || len(record.Repositories) != 1 {
+			continue
+		}
+		issued = issued || (record.Result == "issued" && record.Repositories[0] == "tevo-studio/allowed" &&
+			len(record.Permissions) == 1 && record.Permissions["metadata"] == "read")
+		refused = refused || (record.Result == "refused" && record.Repositories[0] == "tevo-studio/other")
+	}
+	if !issued || !refused {
+		t.Fatalf("missing complete package-run audit record: issued=%v, refused=%v", issued, refused)
+	}
 }
 
 // Optional contract replay against the gate's own worker and test suite.

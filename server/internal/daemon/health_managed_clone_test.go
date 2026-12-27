@@ -65,6 +65,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	t.Cleanup(func() { managedGitHubRemoteBase = prevBase })
 
 	var tokenMints atomic.Int32
+	var denyMint atomic.Bool
 	var expectedTask atomic.Value
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -88,6 +89,10 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 			if want := expectedTask.Load(); body.TaskID != want {
 				t.Errorf("checkout credential request task_id = %q, want %q", body.TaskID, want)
 			}
+			if denyMint.Load() {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			tokenMints.Add(1)
 			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
 				Managed:  true,
@@ -110,7 +115,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	d.repoCache = cache
 	d.workspaces["ws-1"] = newWorkspaceState("ws-1", nil, "v1", nil, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
 
-	checkout := func(taskID, mode string) repocache.WorktreeResult {
+	checkout := func(taskID, mode string, wantStatus int) repocache.WorktreeResult {
 		t.Helper()
 		workDir := t.TempDir()
 		expectedTask.Store(taskID)
@@ -129,8 +134,11 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 		req.Header.Set("Authorization", "Bearer "+tokenName)
 		rec := httptest.NewRecorder()
 		d.repoCheckoutHandler().ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("checkout status = %d, want 200; body = %s", rec.Code, rec.Body.String())
+		if rec.Code != wantStatus {
+			t.Fatalf("checkout status = %d, want %d; body = %s", rec.Code, wantStatus, rec.Body.String())
+		}
+		if wantStatus != http.StatusOK {
+			return repocache.WorktreeResult{}
 		}
 		var result repocache.WorktreeResult
 		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
@@ -150,7 +158,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 
 	// Empty cache: the initial partial bare clone and the linked worktree's
 	// on-demand blob fetch must both authenticate with the App token.
-	first := checkout("11111111-1111-1111-1111-111111111111", "")
+	first := checkout("11111111-1111-1111-1111-111111111111", "", http.StatusOK)
 	if first.FetchError != "" {
 		t.Fatalf("unexpected fetch error on first checkout: %s", first.FetchError)
 	}
@@ -172,7 +180,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 		version := []string{"second", "third"}[i]
 		commitFile(t, seed, "README.md", version+" version\n", version)
 		mustGit(t, "-C", seed, "push", "-q", servedRepo, "main")
-		res := checkout(taskID, mode)
+		res := checkout(taskID, mode, http.StatusOK)
 		if res.FetchError != "" {
 			t.Fatalf("mode %q: cache refresh fetch failed: %s", mode, res.FetchError)
 		}
@@ -198,6 +206,13 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 			}
 			return nil
 		})
+	}
+
+	previousAttempts := unauthenticated.Load()
+	denyMint.Store(true)
+	checkout("99999999-9999-9999-9999-999999999999", "", http.StatusBadGateway)
+	if got := unauthenticated.Load(); got != previousAttempts {
+		t.Fatal("refused checkout attempted to use host Git credentials")
 	}
 }
 

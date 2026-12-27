@@ -22,6 +22,8 @@ const (
 	GroupUpdates       = "updates"
 	GroupAgentActivity = "agent_activity"
 	GroupNewIssues     = "new_issues"
+
+	TypeManagedGitHubRevocationFailed = "managed_github_revocation_failed"
 )
 
 // typeGroups is every inbox type the server writes, mapped to the preference
@@ -59,7 +61,8 @@ var typeGroups = map[string]string{
 	"autopilot_paused":         "",
 	"autopilot_quota_exceeded": "",
 	// The workspace used its monthly app calls (MUL-10047); owners and admins.
-	"app_tool_calls_quota_exceeded": "",
+	"app_tool_calls_quota_exceeded":   "",
+	TypeManagedGitHubRevocationFailed: "",
 	// An agent stopped getting prompt cache hits (RC-703); sent once per drop.
 	"agent_cache_alarm":    "",
 	"children_done":        "",

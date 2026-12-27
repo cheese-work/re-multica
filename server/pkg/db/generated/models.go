@@ -1932,6 +1932,21 @@ type MaintenanceJob struct {
 	CompletedAt    pgtype.Timestamptz `json:"completed_at"`
 }
 
+type ManagedGithubGrant struct {
+	ID                 pgtype.UUID        `json:"id"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	ProjectID          pgtype.UUID        `json:"project_id"`
+	RuntimeID          pgtype.UUID        `json:"runtime_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	Principals         []pgtype.UUID      `json:"principals"`
+	SealedToken        []byte             `json:"sealed_token"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	PendingRevoke      bool               `json:"pending_revoke"`
+	RevocationNotified bool               `json:"revocation_notified"`
+	NextAttemptAt      pgtype.Timestamptz `json:"next_attempt_at"`
+}
+
 type McpCallLog struct {
 	ID              pgtype.UUID        `json:"id"`
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
