@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -104,4 +105,68 @@ func TestAgentReviewFailedReadsBackOffWithoutDuplicatePosts(t *testing.T) {
 	dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1`, f.prID)
 	testHandler.RetryAgentReviews(context.Background())
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+}
+
+// GitHub accepts "success" but the reply is lost; the hold that follows must still be written.
+func TestAgentReviewLostReplyDoesNotHideLaterHold(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels = []string{"hold"} })
+	f.webhook(t, "labeled", nil)
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels, g.loseReply = []string{}, true })
+	f.webhook(t, "unlabeled", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels, g.loseReply = []string{"hold"}, false })
+	f.webhook(t, "labeled", nil)
+	if got := f.gh.last(t); got.State != "failure" {
+		t.Fatalf("hold present, GitHub still shows %s", got.State)
+	}
+}
+
+// A hold event gives up while another evaluation is still writing "success".
+func TestAgentReviewHoldDuringSlowWriteRemainsDue(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	pr, err := testHandler.Queries.GetGitHubPullRequestByID(t.Context(), parseUUID(f.prID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `UPDATE agent_review_pass SET last_status_key = '' WHERE pull_request_id = $1`, f.prID)
+	stall := make(chan struct{})
+	f.gh.set(func(g *fakeReviewGitHub) { g.stallPost = stall })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		testHandler.evaluateAgentReview(context.Background(), pr, reviewHeadH)
+	}()
+	<-stall
+	f.gh.set(func(g *fakeReviewGitHub) { g.labels = []string{"hold"} })
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	testHandler.evaluateAgentReview(ctx, pr, reviewHeadH)
+	close(stall)
+	<-done
+	testHandler.RetryAgentReviews(t.Context())
+	if got := f.gh.last(t); got.State != "failure" {
+		t.Fatalf("hold present, GitHub still shows %s", got.State)
+	}
+}
+
+func TestAgentReviewNewPassIsPostedAgain(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	before := f.gh.statusPosts.Load()
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	if f.gh.statusPosts.Load() != before+1 {
+		t.Fatal("a new PASS posted no status")
+	}
+}
+
+func TestAgentReviewDeletedRuntimeIsUnknownLab(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	dbfx.Task(t, f.authorID, testutil.Cols{"status": "completed", "started_at": time.Now(), "issue_id": f.issueID, "runtime_id": uuid.NewString(),
+		"originator_user_id": testUserID, "accountable_user_id": testUserID})
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State == "success" {
+		t.Fatalf("author run with a deleted runtime approved: %s", out.Description)
+	}
 }

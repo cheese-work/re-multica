@@ -88,14 +88,19 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"reviewer_lab": pass.ReviewerLab, "state": d.State, "description": d.Description, "posted": posted})
 }
 
-// evaluateAgentReview posts the agent-review status on the head of a PR with a PASS, one PR at a time; callers check
-// the flag. An unlinked PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending until the next event.
+// evaluateAgentReview handles a new event: it saves the retry intent, then posts the status; callers check the flag.
 func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullRequest, fallbackHead string) (agentreview.Decision, bool) {
 	// Commit recovery intent before any forge I/O. A cancelled request or an
-	// expired evaluation can roll back its result without losing this retry.
+	// expired evaluation cannot lose this retry.
 	if !h.queueAgentReviewRetry(ctx, pr) {
 		return agentreview.Decision{State: agentreview.StatePending, Description: "Review retry could not be saved"}, false
 	}
+	return h.postAgentReview(ctx, pr, fallbackHead)
+}
+
+// postAgentReview posts the agent-review status on the head of a PR with a PASS, one PR at a time. An unlinked
+// PASS turns pending and is dropped; an unreadable PR turns fallbackHead pending until the next event.
+func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, fallbackHead string) (agentreview.Decision, bool) {
 	d := agentreview.Decision{State: agentreview.StatePending, Description: "Pull request state unreadable; no decision"}
 	client := h.PRRefresh.Client()
 	tx, err := h.TxStarter.Begin(ctx)
@@ -117,7 +122,7 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 	case unlinked:
 		// Persist revocation even if GitHub rejects the status write. Relinking
 		// must require a fresh review instead of resurrecting this PASS.
-		if _, err := tx.Exec(ctx, "UPDATE agent_review_pass SET head_sha = '' WHERE workspace_id = $1 AND pull_request_id = $2", pr.WorkspaceID, pr.ID); err != nil {
+		if _, err := h.DB.Exec(ctx, "UPDATE agent_review_pass SET head_sha = '' WHERE workspace_id = $1 AND pull_request_id = $2", pr.WorkspaceID, pr.ID); err != nil {
 			return d, false
 		}
 		d.Description = "PASS issue unlinked from this pull request; review again"
@@ -144,7 +149,14 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 	path := fmt.Sprintf("/repos/%s/%s/statuses/%s", url.PathEscape(pr.RepoOwner), url.PathEscape(pr.RepoName), head)
 	key := head + " " + d.State + " " + desc
 	posted := false
-	if key != pass.LastStatusKey {
+	lastKey := pass.LastStatusKey
+	if key != lastKey {
+		// GitHub may accept a write whose response is lost, so forget the saved
+		// status first; only a confirmed write saves a new one.
+		if _, uerr := h.DB.Exec(ctx, "UPDATE agent_review_pass SET last_status_key = '' WHERE workspace_id = $1 AND pull_request_id = $2", pr.WorkspaceID, pr.ID); uerr != nil {
+			return d, false
+		}
+		lastKey = ""
 		err = client.PostCommitStatus(ctx, pr.InstallationID, path, d.State, agentreview.Context, desc)
 		posted = err == nil
 		if errors.Is(err, ghsnapshot.ErrStatusesNotWritable) {
@@ -153,38 +165,32 @@ func (h *Handler) evaluateAgentReview(ctx context.Context, pr db.GithubPullReque
 			slog.Warn("agent-review: post status failed", "pr_id", uuidToString(pr.ID), "err", err)
 		}
 	}
-	lastKey := pass.LastStatusKey
 	if posted {
 		lastKey = key
 	}
 	// Only I/O failures need a sweep. A stale but readable PASS waits for a
 	// real event or a new review. Identical successful posts are never repeated.
-	if _, uerr := tx.Exec(ctx, `UPDATE agent_review_pass SET last_status_key = $3,
- retry_at = CASE WHEN $4 THEN now() + least(3600, 60 * power(2, least(retry_attempts, 6))) * interval '1 second' ELSE 'infinity'::timestamptz END,
- retry_attempts = CASE WHEN $4 THEN least(retry_attempts + 1, 6) ELSE 0 END
- WHERE workspace_id = $1 AND pull_request_id = $2`, pr.WorkspaceID, pr.ID, lastKey, err != nil || readFailed); uerr != nil {
+	// An event that arrived meanwhile moved the generation: its retry stays due.
+	if _, uerr := h.DB.Exec(ctx, `UPDATE agent_review_pass SET last_status_key = $3,
+ retry_at = CASE WHEN generation <> $5 THEN retry_at WHEN $4 THEN now() + least(3600, 60 * power(2, least(retry_attempts, 6))) * interval '1 second' ELSE 'infinity'::timestamptz END,
+ retry_attempts = CASE WHEN generation <> $5 THEN retry_attempts WHEN $4 THEN least(retry_attempts + 1, 6) ELSE 0 END
+ WHERE workspace_id = $1 AND pull_request_id = $2`, pr.WorkspaceID, pr.ID, lastKey, err != nil || readFailed, pass.Generation); uerr != nil {
+		slog.Warn("agent-review: save evaluation failed", "pr_id", uuidToString(pr.ID), "err", uerr)
 		return d, false
-	}
-	if cerr := tx.Commit(ctx); cerr != nil && err == nil {
-		slog.Warn("agent-review: save evaluation failed", "pr_id", uuidToString(pr.ID), "err", cerr)
 	}
 	return d, posted && err == nil
 }
 
-// queueAgentReviewRetry uses a short detached transaction so cancellation of
-// the webhook cannot erase the only recovery signal for an old green status.
+// queueAgentReviewRetry marks the PASS due on a detached context without the
+// evaluation lock, which is held during GitHub calls: an event is never dropped.
 func (h *Handler) queueAgentReviewRetry(ctx context.Context, pr db.GithubPullRequest) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	tx, err := h.TxStarter.Begin(ctx)
+	_, err := h.DB.Exec(ctx, "UPDATE agent_review_pass SET retry_at = now(), retry_attempts = 0, generation = generation + 1 WHERE workspace_id = $1 AND pull_request_id = $2", pr.WorkspaceID, pr.ID)
 	if err != nil {
-		return false
+		slog.Warn("agent-review: save retry failed", "pr_id", uuidToString(pr.ID), "err", err)
 	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('agent-review:' || $1::text, 0))", pr.ID); err == nil {
-		_, err = tx.Exec(ctx, "UPDATE agent_review_pass SET retry_at = now() WHERE workspace_id = $1 AND pull_request_id = $2", pr.WorkspaceID, pr.ID)
-	}
-	return err == nil && tx.Commit(ctx) == nil
+	return err == nil
 }
 
 // readAgentReviewPR reads head, base, labels (null stays unknown), every changed path and author labs;

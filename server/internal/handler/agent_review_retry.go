@@ -25,7 +25,7 @@ func (h *Handler) RetryAgentReviews(ctx context.Context) {
 		if batch.Err() != nil {
 			return
 		}
-		h.evaluateAgentReview(batch, pr, pr.HeadSha)
+		h.postAgentReview(batch, pr, pr.HeadSha) // not a new event: keeps the backoff
 	}
 }
 

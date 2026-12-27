@@ -147,6 +147,7 @@ type AgentReviewPass struct {
 	CleanSessionReason string             `json:"clean_session_reason"`
 	LastStatusKey      string             `json:"last_status_key"`
 	RetryAttempts      int32              `json:"retry_attempts"`
+	Generation         int64              `json:"generation"`
 }
 
 type AgentRuntime struct {

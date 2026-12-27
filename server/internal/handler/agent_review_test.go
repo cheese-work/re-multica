@@ -57,7 +57,9 @@ type fakeReviewGitHub struct {
 	labelLater   bool // the next PR read returns the labels, later reads add tier-2
 	nullOnReread bool
 	failStatus   bool
-	nullLabels   bool // the PR read returns "labels": null
+	loseReply    bool          // accept status writes but answer 502
+	stallPost    chan struct{} // the next status write waits for a receive, then a close
+	nullLabels   bool          // the PR read returns "labels": null
 	posted       []postedReviewStatus
 	statusPosts  atomic.Int32
 	calls        atomic.Int32 // every request, token mints included
@@ -148,6 +150,14 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		g.mu.Lock()
+		stall := g.stallPost
+		g.stallPost = nil
+		g.mu.Unlock()
+		if stall != nil {
+			stall <- struct{}{}
+			<-stall
+		}
+		g.mu.Lock()
 		g.statusPosts.Add(1)
 		if g.failStatus {
 			g.mu.Unlock()
@@ -155,7 +165,12 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 			return
 		}
 		g.posted = append(g.posted, postedReviewStatus{SHA: r.PathValue("sha"), State: body["state"], Context: body["context"], Description: body["description"]})
+		lost := g.loseReply
 		g.mu.Unlock()
+		if lost {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		write(w, map[string]string{"state": body["state"]})
 	})
