@@ -422,6 +422,9 @@ deleted_issue_view_preferences AS (
 deleted_confirmed_answers AS (
     DELETE FROM confirmed_answer WHERE confirmed_answer.workspace_id = $1
 ),
+deleted_question_refusals AS (
+    DELETE FROM question_refusal WHERE question_refusal.workspace_id = $1
+),
 deleted_preview_proofs AS (
     DELETE FROM preview_proof WHERE preview_proof.workspace_id = $1
 )

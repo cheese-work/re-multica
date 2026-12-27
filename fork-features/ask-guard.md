@@ -18,9 +18,9 @@ ignored. The observation is stored in the existing comment JSON, with its commen
 issue, author and creation time; no new database or logs containing question text.
 This audit is always log-only. It does not turn on the legacy `ask_guard_mode=block`
 (which continues to require a gate independently). A workspace in block mode
-rejects ungated cards before they can enter this stored-card audit. Plan the
-48-hour trial with that coverage limit explicit; changing a live guard setting
-requires separate approval. Gates now also accept `secrets` and `unclear_request`.
+keeps each rejected card in `question_refusal` before returning 422. Audit-write
+failure returns 503 and still refuses the card. This does not create comments,
+inbox items or timeline activity, and never relaxes the configured guard. Gates now also accept `secrets` and `unclear_request`.
 
 After an approved deployment, record its SHA and UTC start/end (48 hours) on the rollout issue.
 Read question comments in that interval through `multica issue comment list`;
@@ -35,3 +35,14 @@ serializes that default. Select cases by original comment creation time within
 the verified deployment window, not by the presence or value of this field. Compare `cards_per_landed` with the workspace scorecard baseline and target. Ask on the rollout issue before adding enforcement; deployment starts the trial,
 merging alone does not. Roll back the binary to stop new observations; existing
 cards and answers remain valid.
+
+Read rejected attempts with `multica issue question refusals <issue-id> --output json`.
+The issue's existing visibility checks apply. Pages contain at most 100 records;
+pass the last `id` as `--after <id>` until the page is empty. Each attempt retains
+its database timestamp, issue, agent, available task ID and full normalized card
+(including the server-computed `review_candidate`). Retries are separate attempts.
+Issue/workspace deletion removes this evidence; task completion and deployments do not.
+Count `review_candidate=true` separately from refusals made only by the stricter
+legacy rule. Review posted cards alongside rejected ones for the same time window.
+Rollback: revert the writer/reader before rolling back the additive table migration;
+previous binaries do not reference this table.

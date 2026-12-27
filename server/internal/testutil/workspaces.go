@@ -71,6 +71,7 @@ deleted_chat_message AS (
     WHERE chat_session_id IN (SELECT id FROM chat_session WHERE workspace_id IN (SELECT id FROM doomed))
 ),
 deleted_chat_session AS (DELETE FROM chat_session WHERE workspace_id IN (SELECT id FROM doomed)),
+deleted_question_refusal AS (DELETE FROM question_refusal WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_comment AS (DELETE FROM comment WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_comment_reaction AS (DELETE FROM comment_reaction WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_daemon_connection AS (DELETE FROM daemon_connection WHERE agent_id IN (SELECT id FROM doomed_agents)),

@@ -559,6 +559,9 @@ detached_trigger_comments AS (
 deleted_attachments AS (
     DELETE FROM attachment WHERE issue_id IN (SELECT target.id FROM target)
 ),
+deleted_question_refusals AS (
+    DELETE FROM question_refusal WHERE workspace_id = $2 AND issue_id IN (SELECT target.id FROM target)
+),
 deleted_preview_proofs AS (
     DELETE FROM preview_proof WHERE issue_id IN (SELECT target.id FROM target)
 ),

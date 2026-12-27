@@ -108,6 +108,9 @@ deleted_activity_log AS (
 deleted_attachments AS (
     DELETE FROM attachment WHERE issue_id IN (SELECT id FROM doomed_issues)
 ),
+deleted_question_refusals AS (
+    DELETE FROM question_refusal WHERE issue_id IN (SELECT id FROM doomed_issues)
+),
 deleted_comments AS (
     DELETE FROM comment WHERE issue_id IN (SELECT id FROM doomed_issues)
 ),

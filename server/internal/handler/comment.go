@@ -2221,6 +2221,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		questionJSON = encoded
+		req.Question = &question
 		req.Content = agentquestion.RenderQuestion(question)
 		if req.Type != "" && req.Type != "comment" {
 			writeError(w, http.StatusBadRequest, "a question must be a comment")
@@ -2283,7 +2284,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "only an agent run can ask a question")
 		return
 	}
-	if h.refuseUngatedQuestion(w, r, issue.WorkspaceID, req.Question) {
+	if h.refuseUngatedQuestion(w, r, issue, authorID, req.Question) {
 		return
 	}
 	var replyActionsJSON []byte

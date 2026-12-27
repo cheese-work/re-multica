@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 	"net/http"
 	"strings"
 
@@ -8,6 +11,8 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/dbid"
 )
 
 const (
@@ -29,11 +34,24 @@ func (h *Handler) askGuardMode(r *http.Request, workspaceID pgtype.UUID) string 
 	return util.AskGuardMode(ws.Settings)
 }
 
-func (h *Handler) refuseUngatedQuestion(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, q *agentquestion.Payload) bool {
-	if q == nil || strings.TrimSpace(q.Gate) != "" || h.askGuardMode(r, workspaceID) != util.AskGuardBlock {
+func (h *Handler) refuseUngatedQuestion(w http.ResponseWriter, r *http.Request, issue db.Issue, agentID string, q *agentquestion.Payload) bool {
+	if q == nil || strings.TrimSpace(q.Gate) != "" || h.askGuardMode(r, issue.WorkspaceID) != util.AskGuardBlock {
 		return false
 	}
-	writeError(w, http.StatusUnprocessableEntity, ungatedQuestionNotice)
+	encoded, err := json.Marshal(q)
+	if err == nil {
+		var n int64
+		n, err = h.Queries.CreateQuestionRefusal(r.Context(), db.CreateQuestionRefusalParams{
+			ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, IssueID: issue.ID,
+			AgentID: parseUUID(agentID), TaskID: h.commentSourceTaskID(r), Question: encoded,
+		})
+		if err == nil && n == 1 {
+			writeError(w, http.StatusUnprocessableEntity, ungatedQuestionNotice)
+			return true
+		}
+	}
+	// Fail closed: a missing/deleted issue or failed audit must never admit the card.
+	writeError(w, http.StatusServiceUnavailable, "question refused; failed to record refusal")
 	return true
 }
 
