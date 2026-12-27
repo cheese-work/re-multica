@@ -104,7 +104,7 @@ func (h *Handler) workspaceSetupManifest(w http.ResponseWriter, r *http.Request)
 const setupManifestSQL = `
 SELECT kind, id::text, name, revision, fields FROM (
  SELECT 'workspace' kind, id, name, updated_at::text revision,
-  jsonb_build_object('slug',slug,'issue_prefix',issue_prefix) fields FROM workspace WHERE id=$1
+  jsonb_build_object('slug',slug,'issue_prefix',issue_prefix,'context_revision',md5(COALESCE(context,''))) fields FROM workspace WHERE id=$1
  UNION ALL
  SELECT 'status',id,name,updated_at::text,
   jsonb_build_object('key',key,'category',category,'color',color,'position',position)
