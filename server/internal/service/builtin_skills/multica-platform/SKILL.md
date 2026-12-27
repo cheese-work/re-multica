@@ -1,6 +1,6 @@
 ---
 name: multica-platform
-description: "Use for Multica actions the brief does not fully cover: issue/PR contracts, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes. Not for product code you edit."
+description: "Multica actions beyond the runtime brief: issue/PR contracts, agent review, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes. Not for product code you edit."
 user-invocable: false
 allowed-tools: Bash(multica *), Bash(git *), Bash(gh *)
 ---
