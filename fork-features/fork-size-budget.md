@@ -11,3 +11,5 @@
 - **Retire when:** The fork has no production delta or upstream ships an equivalent size budget.
 - **Rollback:** Revert this change to remove the size step, script, tests and entry.
 - **Upstream checked:** cb0260f685941dfa5aade2f653b6179b91c0cef9 2026-12-27; nearest: none (searched: check-fork-size, fork size budget); lacks: a net production-line PR budget.
+
+- **One-time RC-762 grant:** owner answer `01a2b7d5-336a-74b1-aded-c572c7b22951` approves PR #333 only, with a maximum of 207 net production lines. The exact new receipt `fork-features/size-exemptions/rc-762-package-run-token.json` and approval ID are required; the grant cannot be reused after that receipt reaches main. Features otherwise remain subject to zero growth while above the ceiling. No production removal is committed; repay by upstream adoption/removal of this delta or equivalent production deletions. This does not change the ceiling or create a general owner-ordered exemption class. CI continues to run main's policy, so the new check must be present on main before the live PR budget check can accept this receipt.
