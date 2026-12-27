@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -88,6 +91,7 @@ func writeAgentQuestionCards(ctx context.Context, pool *pgxpool.Pool, bus *event
 	delivered := map[string]bool{}
 	var announce inbox.Deferred
 	for _, card := range cards {
+		card.Params.Details = agentQuestionPreviewDetails(card.Params.Details, question.Question)
 		if question.QuestionAnswerCommentID.Valid {
 			card.Params.Details = withDetail(card.Params.Details, inbox.ClosedByAnswerDetail, util.UUIDToString(question.QuestionAnswerCommentID))
 		}
@@ -206,4 +210,21 @@ func archiveAnsweredQuestionInbox(ctx context.Context, queries *db.Queries, bus 
 		recipients[i] = inboxArchivedRecipient{Type: row.RecipientType, ID: row.RecipientID}
 	}
 	publishInboxBatchArchived(bus, workspaceID, issueID, "actor_acted", recipients)
+}
+
+// Enrich only newly delivered cards from the locked question; old rows stay unchanged.
+func agentQuestionPreviewDetails(details, raw []byte) []byte {
+	var payload agentquestion.Payload
+	if json.Unmarshal(raw, &payload) != nil || len(payload.Questions) == 0 {
+		return details
+	}
+	first := payload.Questions[0]
+	details = withDetail(details, "question_title", first.Title)
+	details = withDetail(details, "question_count", strconv.Itoa(len(payload.Questions)))
+	for _, option := range first.Options {
+		if option.Recommended {
+			return withDetail(details, "question_recommendation", option.Label)
+		}
+	}
+	return details
 }

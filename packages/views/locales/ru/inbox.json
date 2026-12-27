@@ -146,6 +146,7 @@
     "issue_snoozed": "Отложенное напоминание"
   },
   "labels": {
+    "question_suggested": "Рекомендация: {{option}}",
     "set_status_to": "Установлен статус",
     "set_priority_to": "Установлен приоритет",
     "assigned_to": "Назначено {{name}}",

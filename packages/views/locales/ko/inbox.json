@@ -140,6 +140,7 @@
     "issue_snoozed": "다시 알림"
   },
   "labels": {
+    "question_suggested": "추천: {{option}}",
     "set_status_to": "상태 변경:",
     "set_priority_to": "우선순위 변경:",
     "assigned_to": "{{name}}님에게 할당",
