@@ -921,7 +921,7 @@
     "f02eb3d3711cf571b93ed49ba2bda8e497f88a6df006506ebeb859cd7c0ca702": 1
   },
   "packages/views/inbox/components/inbox-detail-label.tsx": {
-    "008218fc4e9b222cd9b70c469344f1032a95d395edb8448f2e86f29260b2a7dc": 2
+    "008218fc4e9b222cd9b70c469344f1032a95d395edb8448f2e86f29260b2a7dc": 1
   },
   "packages/views/inbox/components/inbox-filter-menu.tsx": {
     "6812293ed2e548d3c4fe6548b313bf7e95314b72c636c8c15f5709412c42a46b": 1
@@ -2375,9 +2375,6 @@
     "483a3762531469977b9e7702f2f70616f0b3aac56995d3233a3280da16d773d0": 1,
     "cc65ae89a41e8e5dfa35be65b5093fa96e42945dd593aec768f90ef3069ad8ec": 1
   },
-  "server/internal/handler/issue_delete_permissions.go": {
-    "ac59e91f5c6130622d00cabfeac0d90c55b7b99df19f1d549c483b39c3887645": 1
-  },
   "server/internal/handler/issue_description_collab.go": {
     "06f2140e005e59bd06985edfe946100d7484350e909a1de8171ea2126bdc3a76": 1
   },
@@ -2508,9 +2505,6 @@
   "server/internal/handler/project_access.go": {
     "4bca5f794b415a6737dae8b9716ab3907df23c186af14e58602ca3100b3be0e9": 1,
     "99f51e8095e135bd2518bb0589bac612559bd4ebd79b9a2473dd55b9f7f2aadf": 1
-  },
-  "server/internal/handler/project_delete_permissions.go": {
-    "ac59e91f5c6130622d00cabfeac0d90c55b7b99df19f1d549c483b39c3887645": 1
   },
   "server/internal/handler/project_member.go": {
     "95d40bc293546804215db7cc0394eddaf328b23acf11c3de570efe64c27bd929": 1,
