@@ -1,8 +1,10 @@
--- old-version-safe: Adds a trusted index operator extension and an unused function; existing queries and stored text are unchanged.
+-- old-version-safe: Adds a trusted index operator extension and an unused function via a session-local helper; existing queries and stored text are unchanged.
 -- Keep the extension dictionary fixed while the expression index exists; rebuild the index after rule changes.
 CREATE EXTENSION IF NOT EXISTS btree_gin;
 
-DO $migration$
+-- Resolve the extension once at install time, without changing the runtime function.
+CREATE FUNCTION pg_temp.install_search_fold() RETURNS void
+LANGUAGE plpgsql AS $migration$
 DECLARE extension_schema name;
 BEGIN
     SELECT n.nspname INTO STRICT extension_schema
@@ -16,3 +18,6 @@ BEGIN
     );
 END
 $migration$;
+
+SELECT pg_temp.install_search_fold();
+DROP FUNCTION pg_temp.install_search_fold();

@@ -864,6 +864,7 @@
       "iteration_limit": "반복 횟수 제한에 도달함",
       "agent_blocked": "사용자 입력 대기 중",
       "api_invalid_request": "모델 API에서 요청을 거부함",
+      "managed_mcp_unavailable": "필수 MCP 도구를 사용할 수 없음",
       "skill_bundle_unavailable": "에이전트 스킬을 다운로드할 수 없음",
       "runtime_cli_timeout": "로컬 런타임 CLI 시간 초과",
       "environment_prepare_failed": "실행 환경을 준비하지 못함",

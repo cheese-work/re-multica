@@ -80,6 +80,39 @@ class Checks(unittest.TestCase):
             self.assertEqual({k: v["status"] for k,v in facts.items() if k != "runtime_reviewer"}, {k: state for k in facts if k != "runtime_reviewer"})
             self.assertEqual(facts["runtime_reviewer"]["status"], "unknown")
 
+    def test_reviewer_role_survives_display_name_changes(self):
+        class Fake:
+            def command(self, args): return None, "unknown"
+
+        for name, eligible in [
+            ("ReviewMan", True), ("Judge-ernaut (ReviewMan)", True),
+            ("Captain Lead", True), ("Nick Query (Captain Lead)", True),
+            ("ReviewMan 2", False), ("Judge (ReviewMan) 2", False),
+            ("Judge (ReviewMan 2)", False), ("Judge (Designer)", False),
+            ("", False), (None, False),
+        ]:
+            for status in ["online", "offline"]:
+                with self.subTest(name=name, status=status):
+                    agents = [
+                        {"id": "author", "model": "gpt-6", "runtime_id": "author-runtime"},
+                        {"id": "reviewer", "name": name, "model": "claude",
+                         "runtime_id": "reviewer-runtime"},
+                    ]
+                    runtimes = [
+                        {"id": "author-runtime", "status": "online"},
+                        {"id": "reviewer-runtime", "status": status},
+                    ]
+                    facts = m.collect(Fake(), {"assignee_id": "author"}, [], agents, runtimes)
+                    result = facts["runtime_reviewer"]
+                    self.assertEqual(result["status"],
+                                     "missing" if eligible and status == "offline" else "unknown")
+                    self.assertEqual("runtime unavailable" in result["reason"],
+                                     eligible and status == "offline")
+                    self.assertEqual("unreported availability/quota" in result["reason"],
+                                     eligible and status == "online")
+                    self.assertEqual("No eligible reviewer runtime receipt" in result["reason"],
+                                     not eligible)
+
     def test_parent_aggregation_and_unstaged_children(self):
         class Fake:
             deadline = m.time.monotonic() + 9

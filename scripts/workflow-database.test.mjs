@@ -84,3 +84,14 @@ test("scheduled policy renewal keeps host access without recording a deployment"
   assert.equal(step.env.HOST_CONFIG, jobs.plan.steps.find(s => s.id === "plan").env.HOST_CONFIG);
   assert.equal(step.run, 'node scripts/daemon-release.mjs "$HOST_CONFIG" --renew');
 });
+
+// Adoption can continue into a real cutover; only dry runs must suppress deployment records.
+test("E5 dry runs suppress deployment records while real deploys including adoption retain them", () => {
+  const { jobs } = read("cd-deploy.yml");
+  for (const id of ["deploy", "verify"]) {
+    const environment = jobs[id].environment;
+    assert.equal(typeof environment === "string" ? environment : environment?.name, "e5-production", `${id} retains environment secrets and variables`);
+    assert.equal(environment.deployment, "${{ !inputs.dry_run }}",
+      `${id} must suppress dry runs, including dry-run adoption, but record real adopt cutovers`);
+  }
+});
