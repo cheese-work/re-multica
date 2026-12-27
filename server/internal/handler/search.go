@@ -176,6 +176,11 @@ func runSearchQueryWithTimeout(
 			return fmt.Errorf("set search work_mem: %w", err)
 		}
 	}
+	// LIKE selectivity depends on the search text; a generic prepared plan
+	// can scan every long comment. The fuzzy index must use the score threshold.
+	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL pg_trgm.word_similarity_threshold = 0.4"); err != nil {
+		return fmt.Errorf("set search planner settings: %w", err)
+	}
 	// The read-only mode is applied here rather than via TxOptions so we
 	// keep the txStarter interface signature (Begin only) intact. It's
 	// belt-and-suspenders — the search queries only SELECT anyway.

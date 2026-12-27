@@ -1053,14 +1053,10 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), foldSQL("lowered"),
 		foldSQL("lowered"), titleMatchExpr, issueWhere)
 
-	// Comments are also scanned once, workspace-first. This intentionally avoids
-	// the legacy planner choice between global content GIN postings and repeated
-	// correlated/hashed subplans (MUL-4059); idx_comment_workspace bounds the
-	// candidate scan instead. Aggregation retains only per-issue flags plus the
-	// latest matching comment ID, and content is fetched by primary key after the
-	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
-	// where terms may be spread across comments, while comment_all_terms keeps
-	// ranking/snippet tied to one comment.
+	// Aggregate matching comments once per workspace, retaining per-term flags
+	// so terms may span comments. Fetch snippet content only after pagination.
+	// A normalized GIN predicate outside the projection fence prunes bodies
+	// that cannot contribute to any flag.
 	//
 	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
 	// issue_id, id, created_at, and booleans reach the aggregation, and rows
@@ -1120,7 +1116,14 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		commentSnippetPredicate,
 	))
 
-	commentWhere := "c.workspace_id = " + wsParam
+	// Keep an indexable predicate outside the projection fence. OR retains
+	// terms split across different comments and matches the aggregation below.
+	commentPatterns := append([]string{phraseContainsParam}, termContainsParams...)
+	commentCandidates := make([]string, 0, len(commentPatterns))
+	for _, pattern := range commentPatterns {
+		commentCandidates = append(commentCandidates, foldSQL("LOWER(c.content)")+" LIKE "+foldParam(pattern))
+	}
+	commentWhere := "(" + strings.Join(commentCandidates, " OR ") + ") AND c.workspace_id = " + wsParam
 	if terminalStatusesParam != "" || projectParam != "" {
 		// Prune comments for ineligible issues before LOWER(c.content) and
 		// aggregation. Repeating the workspace predicate lets the planner drive

@@ -9,14 +9,14 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// foldSQL removes diacritics (đ included); naming the dictionary skips a lookup per row.
+// foldSQL uses the fixed-dictionary wrapper shared with the comment index.
 func foldSQL(expr string) string {
-	return "unaccent('unaccent'::regdictionary, " + expr + ")"
+	return "public.search_fold(" + expr + ")"
 }
 
-// foldParam folds a query parameter once per statement instead of once per row.
+// foldParam is constant-folded by the custom plan, preserving index selectivity.
 func foldParam(expr string) string {
-	return "(SELECT " + foldSQL(expr) + ")"
+	return foldSQL(expr)
 }
 
 // escapeFolded escapes what unaccent later turns into a LIKE wildcard or escape.
