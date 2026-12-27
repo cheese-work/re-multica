@@ -8,3 +8,5 @@
 - **Scope:** Off unless the workspace setting `stopped_issue_check` is `true`. A scheduler job starts one run of the responsible agent, then attaches the `Stopped (auto)` label, which board cards and list rows show even with labels hidden. No model call, no inbox notice, no schema change.
 - **Retire when:** Upstream detects stopped in-progress issues and shows them on the board.
 - **Rollback:** Turn the setting off so the next pass removes the label, then revert the PR.
+
+Completed runs use the same opt-in immediately: an atomic receipt allows one recovery per source run, guards durable waits and open children, and prevents recovery loops. The periodic check remains the fallback. Long CLI timers advise existing condition flags without changing the schedule (RC-357).
