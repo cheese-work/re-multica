@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/multica-ai/multica/server/internal/cli"
-	"github.com/spf13/cobra"
 	"net/url"
 	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/multica-ai/multica/server/internal/cli"
 )
 
 func init() {

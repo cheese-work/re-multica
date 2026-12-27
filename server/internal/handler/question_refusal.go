@@ -2,9 +2,11 @@ package handler
 
 import (
 	"encoding/json"
-	"github.com/go-chi/chi/v5"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // ListQuestionRefusals reads only evidence for an issue the caller can currently see.
