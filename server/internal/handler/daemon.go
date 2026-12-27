@@ -5874,6 +5874,17 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("start task failed", "task_id", taskID, "error", err)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if !startTask.StartedAt.Valid {
+				cacheHeld, checkErr := h.Queries.RuntimeCacheHeld(r.Context(), db.RuntimeCacheHeldParams{ID: startTask.RuntimeID})
+				if checkErr == nil && cacheHeld {
+					if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+						writeError(w, http.StatusInternalServerError, "failed to requeue task during prompt cache hold")
+						return
+					}
+					writeError(w, http.StatusConflict, "runtime prompt cache is low; task was requeued")
+					return
+				}
+			}
 			status := http.StatusConflict
 			if legacy {
 				status = http.StatusBadRequest

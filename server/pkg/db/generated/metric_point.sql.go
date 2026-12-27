@@ -32,7 +32,7 @@ SELECT metric, scope_type, scope_id, at, value, source
 FROM metric_point
 WHERE workspace_id = $1 AND at >= $2 AND at <= $3
   -- Per-agent rows are job state (RC-703); the endpoint has no agent visibility check.
-  AND scope_type <> 'agent'
+  AND scope_type <> 'agent' AND metric <> 'runtime_cache_observation_start'
   -- Members read delivery totals only; any other scope is owner/admin until listed here (RC-660).
   AND ($4::bool OR scope_type = 'maker')
 ORDER BY at, metric, scope_type, scope_id

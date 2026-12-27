@@ -279,7 +279,8 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
        EXISTS (SELECT 1 FROM exhausted x
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
        COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
-                < $1::timestamptz - interval '60 seconds', false)::bool AS provider_held,
+                < $1::timestamptz - interval '60 seconds'
+                OR runtime_prompt_cache_held(rt.id, p.workspace_id, $1::timestamptz), false)::bool AS provider_held,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
                WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,

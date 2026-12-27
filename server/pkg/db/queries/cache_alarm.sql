@@ -1,44 +1,30 @@
--- The daily prompt-cache alarm (RC-703). A day is the ICT day metric_point
--- uses. Callers pass its bounds as timestamps.
+-- name: RuntimeCacheHeld :one
+SELECT runtime_prompt_cache_held(id, workspace_id, COALESCE(sqlc.narg('at_time')::timestamptz, statement_timestamp()))::bool
+FROM agent_runtime WHERE id = @id;
 
--- name: ListCacheAlarmUsage :many
-SELECT h.workspace_id, h.agent_id, a.name AS agent_name, a.owner_id,
-       sum(h.cache_read_tokens)::bigint AS cached_tokens,
-       sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens)::bigint AS input_tokens
-FROM task_usage_hourly h
-JOIN agent a ON a.id = h.agent_id AND a.workspace_id = h.workspace_id AND a.archived_at IS NULL
-WHERE h.bucket_hour >= @since::timestamptz AND h.bucket_hour < @until::timestamptz
-GROUP BY h.workspace_id, h.agent_id, a.name, a.owner_id
-HAVING sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens) >= @min_tokens::bigint;
+-- name: ListRuntimeCacheAlarms :many
+SELECT r.id, r.provider, runtime_prompt_cache_held(r.id, r.workspace_id, @at_time::timestamptz)::bool AS held
+FROM agent_runtime r
+WHERE runtime_cache_alarm_seen(r.id, @at_time::timestamptz);
 
--- name: CacheAlarmDropIsOpen :one
--- True while the last alarm has had no healthy day after it, so the
--- same drop is not reported again.
-SELECT EXISTS (
-    SELECT 1
-    FROM (
-        SELECT max(m.at) AS at FROM metric_point m
-        WHERE m.workspace_id = @workspace_id AND m.metric = @metric
-          AND m.scope_type = 'agent' AND m.scope_id = CAST(@agent_id::uuid AS text)
-    ) last_alarm
-    WHERE last_alarm.at IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM task_usage_hourly h
-        WHERE h.workspace_id = @workspace_id AND h.agent_id = @agent_id::uuid
-          AND h.bucket_hour >= ((last_alarm.at + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-          AND h.bucket_hour < @until::timestamptz
-        GROUP BY (h.bucket_hour AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-        HAVING sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens) >= @min_tokens::bigint
-           AND sum(h.cache_read_tokens) * 100 >= sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens) * @min_percent::bigint
-    )
-);
+-- name: StartRuntimeCacheObservation :exec
+WITH observation AS (SELECT @at_time::timestamptz AS started_at)
+INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
+SELECT w.id, 'runtime_cache_observation_start', 'workspace', 'workspace',
+       (o.started_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
+       extract(epoch FROM o.started_at), 'cache-alarm'
+FROM workspace w CROSS JOIN observation o
+WHERE w.settings->>'runtime_fallback_enabled' = 'true'
+  AND NOT EXISTS (SELECT 1 FROM metric_point m WHERE m.workspace_id = w.id
+                  AND m.metric = 'runtime_cache_observation_start' AND m.scope_type = 'workspace'
+                  AND m.scope_id = 'workspace')
+ON CONFLICT DO NOTHING;
 
--- name: ListCacheAlarmRecipients :many
--- The agent owner, or the workspace owners and admins when that person is not a member.
-SELECT m.user_id FROM member m
-WHERE m.workspace_id = @workspace_id AND (
-    m.user_id = @agent_owner_id::uuid
-    OR (m.role IN ('owner', 'admin') AND NOT EXISTS (
-        SELECT 1 FROM member o
-        WHERE o.workspace_id = @workspace_id AND o.user_id = @agent_owner_id::uuid
-    ))
-);
+-- name: ListRuntimeCacheAlarmCostUsage :many
+SELECT r.workspace_id, r.id AS runtime_id, r.provider, COALESCE(u.model, '')::text AS model,
+       COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens, COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+       COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens, COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens
+FROM runtime_cache_samples(@since::timestamptz, @until_at::timestamptz, NULL::uuid) sample
+JOIN agent_runtime r ON r.id = sample.runtime_id
+LEFT JOIN task_usage u ON u.task_id = sample.task_id AND sample.low_hit
+GROUP BY r.workspace_id, r.id, r.provider, u.model;

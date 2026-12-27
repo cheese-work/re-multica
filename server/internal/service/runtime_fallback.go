@@ -206,7 +206,11 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 			if rt.Status != "online" || rt.PausedAt.Valid || !fallbackAccessAllowed(to, rt) {
 				return errFallbackStale
 			}
-			return nil
+			held, err := qtx.RuntimeCacheHeld(ctx, db.RuntimeCacheHeldParams{ID: rt.ID, AtTime: pgtype.Timestamptz{Time: s.now(), Valid: true}})
+			if held {
+				return errFallbackStale
+			}
+			return err
 		})
 		if err != nil {
 			return err

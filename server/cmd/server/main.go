@@ -1051,10 +1051,7 @@ func main() {
 	})); err != nil {
 		slog.Error("scheduler: register delegated failure recovery", "error", err)
 	}
-	// RC-703: once a day, tell a person which agents lost their prompt cache.
-	if err := schedulerMgr.Register(scheduler.CacheAlarmJob((&service.CacheAlarmService{
-		Queries: queries, TxStarter: pool, Bus: bus,
-	}).Check)); err != nil {
+	if err := schedulerMgr.Register(scheduler.CacheAlarmJob(taskSvc.CheckRuntimeCache)); err != nil {
 		slog.Error("scheduler: register prompt cache alarm", "error", err)
 	}
 	go func() {

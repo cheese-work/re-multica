@@ -11,133 +11,50 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const cacheAlarmDropIsOpen = `-- name: CacheAlarmDropIsOpen :one
-SELECT EXISTS (
-    SELECT 1
-    FROM (
-        SELECT max(m.at) AS at FROM metric_point m
-        WHERE m.workspace_id = $1 AND m.metric = $2
-          AND m.scope_type = 'agent' AND m.scope_id = CAST($3::uuid AS text)
-    ) last_alarm
-    WHERE last_alarm.at IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM task_usage_hourly h
-        WHERE h.workspace_id = $1 AND h.agent_id = $3::uuid
-          AND h.bucket_hour >= ((last_alarm.at + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')
-          AND h.bucket_hour < $4::timestamptz
-        GROUP BY (h.bucket_hour AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
-        HAVING sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens) >= $5::bigint
-           AND sum(h.cache_read_tokens) * 100 >= sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens) * $6::bigint
-    )
-)
+const listRuntimeCacheAlarmCostUsage = `-- name: ListRuntimeCacheAlarmCostUsage :many
+SELECT r.workspace_id, r.id AS runtime_id, r.provider, COALESCE(u.model, '')::text AS model,
+       COALESCE(sum(u.input_tokens), 0)::bigint AS input_tokens, COALESCE(sum(u.output_tokens), 0)::bigint AS output_tokens,
+       COALESCE(sum(u.cache_read_tokens), 0)::bigint AS cache_read_tokens, COALESCE(sum(u.cache_write_tokens), 0)::bigint AS cache_write_tokens
+FROM runtime_cache_samples($1::timestamptz, $2::timestamptz, NULL::uuid) sample
+JOIN agent_runtime r ON r.id = sample.runtime_id
+LEFT JOIN task_usage u ON u.task_id = sample.task_id AND sample.low_hit
+GROUP BY r.workspace_id, r.id, r.provider, u.model
 `
 
-type CacheAlarmDropIsOpenParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Metric      string             `json:"metric"`
-	AgentID     pgtype.UUID        `json:"agent_id"`
-	Until       pgtype.Timestamptz `json:"until"`
-	MinTokens   int64              `json:"min_tokens"`
-	MinPercent  int64              `json:"min_percent"`
+type ListRuntimeCacheAlarmCostUsageParams struct {
+	Since   pgtype.Timestamptz `json:"since"`
+	UntilAt pgtype.Timestamptz `json:"until_at"`
 }
 
-// True while the last alarm has had no healthy day after it, so the
-// same drop is not reported again.
-func (q *Queries) CacheAlarmDropIsOpen(ctx context.Context, arg CacheAlarmDropIsOpenParams) (bool, error) {
-	row := q.db.QueryRow(ctx, cacheAlarmDropIsOpen,
-		arg.WorkspaceID,
-		arg.Metric,
-		arg.AgentID,
-		arg.Until,
-		arg.MinTokens,
-		arg.MinPercent,
-	)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+type ListRuntimeCacheAlarmCostUsageRow struct {
+	WorkspaceID      pgtype.UUID `json:"workspace_id"`
+	RuntimeID        pgtype.UUID `json:"runtime_id"`
+	Provider         string      `json:"provider"`
+	Model            string      `json:"model"`
+	InputTokens      int64       `json:"input_tokens"`
+	OutputTokens     int64       `json:"output_tokens"`
+	CacheReadTokens  int64       `json:"cache_read_tokens"`
+	CacheWriteTokens int64       `json:"cache_write_tokens"`
 }
 
-const listCacheAlarmRecipients = `-- name: ListCacheAlarmRecipients :many
-SELECT m.user_id FROM member m
-WHERE m.workspace_id = $1 AND (
-    m.user_id = $2::uuid
-    OR (m.role IN ('owner', 'admin') AND NOT EXISTS (
-        SELECT 1 FROM member o
-        WHERE o.workspace_id = $1 AND o.user_id = $2::uuid
-    ))
-)
-`
-
-type ListCacheAlarmRecipientsParams struct {
-	WorkspaceID  pgtype.UUID `json:"workspace_id"`
-	AgentOwnerID pgtype.UUID `json:"agent_owner_id"`
-}
-
-// The agent owner, or the workspace owners and admins when that person is not a member.
-func (q *Queries) ListCacheAlarmRecipients(ctx context.Context, arg ListCacheAlarmRecipientsParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listCacheAlarmRecipients, arg.WorkspaceID, arg.AgentOwnerID)
+func (q *Queries) ListRuntimeCacheAlarmCostUsage(ctx context.Context, arg ListRuntimeCacheAlarmCostUsageParams) ([]ListRuntimeCacheAlarmCostUsageRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeCacheAlarmCostUsage, arg.Since, arg.UntilAt)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []pgtype.UUID{}
+	items := []ListRuntimeCacheAlarmCostUsageRow{}
 	for rows.Next() {
-		var user_id pgtype.UUID
-		if err := rows.Scan(&user_id); err != nil {
-			return nil, err
-		}
-		items = append(items, user_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCacheAlarmUsage = `-- name: ListCacheAlarmUsage :many
-
-SELECT h.workspace_id, h.agent_id, a.name AS agent_name, a.owner_id,
-       sum(h.cache_read_tokens)::bigint AS cached_tokens,
-       sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens)::bigint AS input_tokens
-FROM task_usage_hourly h
-JOIN agent a ON a.id = h.agent_id AND a.workspace_id = h.workspace_id AND a.archived_at IS NULL
-WHERE h.bucket_hour >= $1::timestamptz AND h.bucket_hour < $2::timestamptz
-GROUP BY h.workspace_id, h.agent_id, a.name, a.owner_id
-HAVING sum(h.input_tokens + h.cache_read_tokens + h.cache_write_tokens) >= $3::bigint
-`
-
-type ListCacheAlarmUsageParams struct {
-	Since     pgtype.Timestamptz `json:"since"`
-	Until     pgtype.Timestamptz `json:"until"`
-	MinTokens int64              `json:"min_tokens"`
-}
-
-type ListCacheAlarmUsageRow struct {
-	WorkspaceID  pgtype.UUID `json:"workspace_id"`
-	AgentID      pgtype.UUID `json:"agent_id"`
-	AgentName    string      `json:"agent_name"`
-	OwnerID      pgtype.UUID `json:"owner_id"`
-	CachedTokens int64       `json:"cached_tokens"`
-	InputTokens  int64       `json:"input_tokens"`
-}
-
-// The daily prompt-cache alarm (RC-703). A day is the ICT day metric_point
-// uses. Callers pass its bounds as timestamps.
-func (q *Queries) ListCacheAlarmUsage(ctx context.Context, arg ListCacheAlarmUsageParams) ([]ListCacheAlarmUsageRow, error) {
-	rows, err := q.db.Query(ctx, listCacheAlarmUsage, arg.Since, arg.Until, arg.MinTokens)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListCacheAlarmUsageRow{}
-	for rows.Next() {
-		var i ListCacheAlarmUsageRow
+		var i ListRuntimeCacheAlarmCostUsageRow
 		if err := rows.Scan(
 			&i.WorkspaceID,
-			&i.AgentID,
-			&i.AgentName,
-			&i.OwnerID,
-			&i.CachedTokens,
+			&i.RuntimeID,
+			&i.Provider,
+			&i.Model,
 			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -147,4 +64,72 @@ func (q *Queries) ListCacheAlarmUsage(ctx context.Context, arg ListCacheAlarmUsa
 		return nil, err
 	}
 	return items, nil
+}
+
+const listRuntimeCacheAlarms = `-- name: ListRuntimeCacheAlarms :many
+SELECT r.id, r.provider, runtime_prompt_cache_held(r.id, r.workspace_id, $1::timestamptz)::bool AS held
+FROM agent_runtime r
+WHERE runtime_cache_alarm_seen(r.id, $1::timestamptz)
+`
+
+type ListRuntimeCacheAlarmsRow struct {
+	ID       pgtype.UUID `json:"id"`
+	Provider string      `json:"provider"`
+	Held     bool        `json:"held"`
+}
+
+func (q *Queries) ListRuntimeCacheAlarms(ctx context.Context, atTime pgtype.Timestamptz) ([]ListRuntimeCacheAlarmsRow, error) {
+	rows, err := q.db.Query(ctx, listRuntimeCacheAlarms, atTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRuntimeCacheAlarmsRow{}
+	for rows.Next() {
+		var i ListRuntimeCacheAlarmsRow
+		if err := rows.Scan(&i.ID, &i.Provider, &i.Held); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const runtimeCacheHeld = `-- name: RuntimeCacheHeld :one
+SELECT runtime_prompt_cache_held(id, workspace_id, COALESCE($1::timestamptz, statement_timestamp()))::bool
+FROM agent_runtime WHERE id = $2
+`
+
+type RuntimeCacheHeldParams struct {
+	AtTime pgtype.Timestamptz `json:"at_time"`
+	ID     pgtype.UUID        `json:"id"`
+}
+
+func (q *Queries) RuntimeCacheHeld(ctx context.Context, arg RuntimeCacheHeldParams) (bool, error) {
+	row := q.db.QueryRow(ctx, runtimeCacheHeld, arg.AtTime, arg.ID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const startRuntimeCacheObservation = `-- name: StartRuntimeCacheObservation :exec
+WITH observation AS (SELECT $1::timestamptz AS started_at)
+INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
+SELECT w.id, 'runtime_cache_observation_start', 'workspace', 'workspace',
+       (o.started_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
+       extract(epoch FROM o.started_at), 'cache-alarm'
+FROM workspace w CROSS JOIN observation o
+WHERE w.settings->>'runtime_fallback_enabled' = 'true'
+  AND NOT EXISTS (SELECT 1 FROM metric_point m WHERE m.workspace_id = w.id
+                  AND m.metric = 'runtime_cache_observation_start' AND m.scope_type = 'workspace'
+                  AND m.scope_id = 'workspace')
+ON CONFLICT DO NOTHING
+`
+
+func (q *Queries) StartRuntimeCacheObservation(ctx context.Context, atTime pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, startRuntimeCacheObservation, atTime)
+	return err
 }
