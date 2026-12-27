@@ -400,7 +400,8 @@ func TestValidateScope(t *testing.T) {
 		ScopeIssuesRead, ScopeIssuesWrite, ScopeCommentsRead, ScopeCommentsWrite,
 		ScopeTasksRead, ScopeTasksWrite, ScopeAgentsRead, ScopeMembersRead,
 		ScopeStorageUser, ScopeStorageWorkspace,
-		"net:example.com", "net:api.example.co.uk",
+		"net:example.com", "net:api.example.co.uk", "docs:read",
+		"docs:read:11111111-1111-4111-8111-111111111111", "projects:read:11111111-1111-4111-8111-111111111111",
 	}
 	for _, scope := range valid {
 		if err := ValidateScope(scope); err != nil {
@@ -408,7 +409,7 @@ func TestValidateScope(t *testing.T) {
 		}
 	}
 	invalid := []string{
-		"", "issues", "issues:delete", "storage:global", "net:", "net:localhost",
+		"", "docs:read:bad", "docs:read:extra:11111111-1111-4111-8111-111111111111", "projects:read:*", "issues", "issues:delete", "storage:global", "net:", "net:localhost",
 		"net:EXAMPLE.com", "net:example.com/path", "net:*.example.com", "NET:example.com",
 	}
 	for _, scope := range invalid {

@@ -64,8 +64,10 @@ class ImportScorecardTest(unittest.TestCase):
                 im.points(doc)
 
     def test_transaction_is_scoped_and_avoids_unchanged_updates(self):
-        rows, periods = im.points(self.document({"2001-01-01": {"usd": None}}))
+        rows, periods = im.points(self.document({"2001-01-01": {"usd": None, "zero": 0}}))
         sql = im.sql("00000000-0000-0000-0000-000000000001", rows, periods)
+        self.assertIn("'usd','scorecard_days','workspace','2001-01-01',NULL,'scorecard/1')", sql)
+        self.assertIn("'zero','scorecard_days','workspace','2001-01-01',0.0,'scorecard/1')", sql)
         self.assertTrue(sql.startswith("\\set ON_ERROR_STOP on\nBEGIN;"))
         self.assertIn("IS DISTINCT FROM", sql)
         self.assertIn("p.source = 'scorecard/1'", sql)

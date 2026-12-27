@@ -40,6 +40,7 @@ export interface AgentQuestionItem {
  * card; `text` is the agent's own text shown above it.
  */
 export interface AgentQuestion {
+  holds_step?: string;
   text?: string;
   questions: AgentQuestionItem[];
 }

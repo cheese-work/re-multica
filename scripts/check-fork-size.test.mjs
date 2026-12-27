@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+const script = fileURLToPath(new URL("./check-fork-size.mjs", import.meta.url));
+function fixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), "fork-size-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid",
+    GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid", PR_BODY: "" });
+  const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const put = (path, lines) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), "line\n".repeat(lines));
+  };
+  const commit = () => { git("add", "."); git("commit", "--allow-empty", "-m", "fixture"); return git("rev-parse", "HEAD"); };
+  git("init", "-b", "main");
+  const ceiling = n => { mkdirSync(join(cwd, "scripts"), { recursive: true }); writeFileSync(join(cwd, "scripts/check-fork-size.mjs"), readFileSync(script, "utf8").replace(/^const FORK_TOTAL_CEILING = \d+;$/m, `const FORK_TOTAL_CEILING = ${n};`)); };
+  ceiling(32640);
+  commit();
+  git("update-ref", "refs/remotes/upstream/main", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const check = (args = [], body = "") => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
+    cwd, env: { ...env, PR_BODY: body }, encoding: "utf8",
+  });
+  const workflow = readFileSync(new URL("../.github/workflows/upstream-conflicts.yml", import.meta.url), "utf8");
+  const block = workflow.split("      - name: Check fork size")[1].split("      - name: Check fork entries")[0]
+    .split("        run: |\n")[1].split("\n").map(line => line.replace(/^          /, "")).join("\n");
+  const workflowCheck = () => spawnSync("bash", ["-e", "-c", block], { cwd, env: { ...env,
+    BASE_SHA: git("rev-parse", "origin/main"), HEAD_SHA: git("rev-parse", "HEAD") }, encoding: "utf8" });
+  return { git, put, commit, check, ceiling, workflowCheck };
+}
+
+test("300 production lines pass and 301 fail, with all three counts printed", (t) => {
+  const f = fixture(t);
+  f.put("server/feature.go", 300); f.ceiling(300); f.commit();
+  const pass = f.check();
+  assert.equal(pass.status, 0, pass.stderr);
+  assert.match(pass.stdout, /PR size: 300/);
+  assert.match(pass.stdout, /Fork total: 300/);
+  assert.match(pass.stdout, /Change against main: 300/);
+  f.put("server/feature.go", 301); f.commit();
+  const fail = f.check();
+  assert.equal(fail.status, 1, fail.stderr);
+  assert.match(fail.stderr, /300/);
+  assert.match(fail.stdout, /PR size: 301/);
+});
+
+test("301 needs a nonempty exemption on its own line", (t) => {
+  const f = fixture(t); f.put("apps/web/feature.tsx", 301); f.ceiling(301); f.commit();
+  for (const body of ["", "Fork size exemption:", "Fork size exemption:\nNo reason on the line", "text Fork size exemption: reason"]) {
+    assert.equal(f.check([], body).status, 1, body);
+  }
+  assert.equal(f.check([], "Summary\nFork size exemption: compatibility adapter cannot be split\n").status, 0);
+});
+
+test("a sync merge alone costs zero even while upstream advances", (t) => {
+  const f = fixture(t);
+  f.git("branch", "upstream-work");
+  f.put("server/fork.go", 100); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("checkout", "upstream-work");
+  f.put("server/upstream.go", 900); f.commit();
+  f.git("update-ref", "refs/remotes/upstream/main", "HEAD");
+  f.git("checkout", "main"); f.git("merge", "--no-ff", "upstream-work", "-m", "sync");
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PR size: 0/);
+  assert.match(result.stdout, /Fork total: 100/);
+});
+
+test("deleting production code produces a negative size", (t) => {
+  const f = fixture(t); f.put("server/fork.go", 400); f.ceiling(400); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/fork.go", 50); f.ceiling(50); f.commit();
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PR size: -350/);
+});
+
+test("stacked PRs exclude their own base and report the full change against main", (t) => {
+  const f = fixture(t); f.put("server/lower.go", 301); const base = f.commit();
+  f.put("packages/core/top.ts", 300); f.ceiling(300); const head = f.commit();
+  // Move the worktree away from head to prove --head measures commits, not files.
+  f.git("checkout", "--detach", "origin/main");
+  const result = f.check(["--base", base, "--head", head]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PR size: 300/);
+  assert.match(result.stdout, /Fork total: 601/);
+  assert.match(result.stdout, /Change against main: 601/);
+});
+
+test("missing refs, unrelated histories and binary production content fail closed", (t) => {
+  const f = fixture(t);
+  for (const key of ["base", "head", "main", "upstream"]) {
+    const result = f.check([`--${key}`, "missing-ref"], "Fork size exemption: reason");
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`missing or invalid ${key} ref`));
+  }
+  assert.equal(f.check(["--unknown", "HEAD"]).status, 1);
+  f.git("checkout", "--orphan", "unrelated"); f.put("unrelated.txt", 1); f.commit();
+  assert.equal(f.check().status, 1);
+});
+
+test("production filtering counts all supported languages and excludes tests, helpers and generated files", (t) => {
+  const f = fixture(t);
+  for (const path of ["server/main.go", "server/migrations/001.sql", "other/schema.sql",
+    ...["ts", "tsx", "js", "jsx", "mjs", "css"].map(ext => `apps/web/main.${ext}`), "packages/core/main.ts",
+    "server/internal/handler/test_connection.go", "packages/views/test-connection-button.tsx",
+    "server/tool_spec.go", "packages/core/openapi-spec.ts"]) f.put(path, 1);
+  for (const path of ["server/main_test.go", "server/internal/testutil/db.go", "server/internal/metrics/testutil.go",
+    "server/fixtures/sample.sql", "packages/core/main.test.ts", "apps/web/main.spec.tsx",
+    "apps/web/test-helpers.ts", "apps/web/__tests__/main.ts", "apps/web/__mocks__/main.js",
+    "server/pkg/db/generated/db.go", "packages/core/paths/reserved-slugs.ts", "apps/docs/example.ts",
+    "docs/example.go", "design/schema.sql", "fork-features/sample.go", "scripts/sample.go",
+    ".github/sample.sql", ".agents/sample.go", ".claude/sample.sql", "e2e/sample.go", "root.ts"]) f.put(path, 1000);
+  f.ceiling(14); f.commit();
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PR size: 14 /);
+});
+
+test("renames across the production boundary, unusual paths and binaries are counted safely", (t) => {
+  const f = fixture(t); f.put("docs/example.go", 301); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("mv", "docs/example.go", "production.go"); f.commit();
+  assert.equal(f.check().status, 1);
+  f.git("mv", "production.go", "docs/example.go"); f.commit();
+  f.put("server/tab\tand\nnewline.go", 1); f.ceiling(1); f.commit();
+  assert.match(f.check().stdout, /PR size: 1 /);
+  f.put("server/binary.go", 1);
+  writeFileSync(join(f.git("rev-parse", "--show-toplevel"), "server/binary.go"), Buffer.from([0, 1, 2]));
+  f.commit();
+  const binary = f.check([], "Fork size exemption: reason");
+  assert.equal(binary.status, 1);
+  assert.match(binary.stderr, /cannot count binary production file/);
+});
+
+
+test("total ceiling blocks incremental growth, permits a reviewed exemption, and cannot rise", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 32640); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/small.go", 1); f.commit();
+  assert.equal(f.check().status, 1);
+  assert.match(f.check().stderr, /ceiling/);
+  assert.equal(f.check([], "Fork size exemption: owner ordered the feature").status, 0);
+  f.ceiling(32641); f.commit();
+  assert.equal(f.check([], "Fork size exemption: owner ordered the feature").status, 1);
+});
+
+test("every reduction ratchets the ceiling to the reached total", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 100); f.commit();
+  assert.equal(f.check().status, 1);
+  assert.match(f.check().stderr, /lower.*100/);
+  f.ceiling(100); f.commit();
+  assert.equal(f.check().status, 0, f.check().stderr);
+  f.ceiling(99); f.commit();
+  assert.equal(f.check().status, 1);
+});
+
+
+for (const legacy of ["absent", "old"]) {
+  test(`workflow checks a stale head with ${legacy} size script against main's budget`, (t) => {
+    const f = fixture(t);
+    f.put("server/existing.go", 100);
+    if (legacy === "absent") f.git("rm", "-f", "scripts/check-fork-size.mjs");
+    else writeFileSync(join(f.git("rev-parse", "--show-toplevel"), "scripts/check-fork-size.mjs"), 'console.log("old size check");\n');
+    f.commit(); f.git("branch", "stale");
+    f.ceiling(100); f.commit();
+    f.put("server/existing.go", 50); f.ceiling(50); f.commit();
+    f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+    f.git("checkout", "stale");
+    f.put("docs/note.md", 1); f.commit();
+    const docs = f.workflowCheck();
+    assert.equal(docs.status, 0, docs.stderr);
+    assert.match(docs.stdout, /Projected fork total: 50 /);
+    // Restore the legacy tree after the workflow checked out main's script.
+    if (legacy === "absent") f.git("rm", "-f", "scripts/check-fork-size.mjs");
+    else writeFileSync(join(f.git("rev-parse", "--show-toplevel"), "scripts/check-fork-size.mjs"), 'console.log("old size check");\n');
+    f.put("server/new.go", 1); f.commit();
+    const growth = f.workflowCheck();
+    assert.equal(growth.status, 1, growth.stdout);
+    assert.match(growth.stderr, /ceiling/);
+    assert.match(growth.stdout, /Projected fork total: 51 /);
+  });
+}
+
+test("an unchanged stale ceiling uses main's lowered ceiling for a docs PR", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 100); f.ceiling(100); f.commit(); f.git("branch", "stale");
+  f.put("server/existing.go", 50); f.ceiling(50); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("checkout", "stale"); f.put("docs/note.md", 1); f.commit();
+  assert.equal(f.check().status, 0, f.check().stderr);
+  f.ceiling(101); f.commit();
+  assert.equal(f.check([], "Fork size exemption: owner ordered feature").status, 1);
+});
+
+
+test("deletions recover an exempted main above its ceiling without another exemption", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 200); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/existing.go", 190); f.commit();
+  const deletion = f.check();
+  assert.equal(deletion.status, 0, deletion.stderr);
+  assert.match(deletion.stdout, /PR size: -10 /);
+  assert.match(deletion.stdout, /Projected fork total: 190 /);
+  f.put("server/new.go", 11); f.commit();
+  assert.equal(f.check().status, 1); // a net addition still needs an exemption
+  f.put("server/new.go", 0); f.put("server/existing.go", 90); f.commit();
+  assert.equal(f.check().status, 1); // reaching below the ceiling must ratchet it
+  assert.match(f.check().stderr, /lower.*90/);
+  f.ceiling(90); f.commit();
+  assert.equal(f.check().status, 0, f.check().stderr);
+});

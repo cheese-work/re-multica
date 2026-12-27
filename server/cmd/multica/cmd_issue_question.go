@@ -20,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 )
 
 // Agent questions (MUL-7067). `issue question ask` posts a comment that the
@@ -39,7 +40,8 @@ var issueQuestionAskCmd = &cobra.Command{
 		"and submit the whole card at once. Their answer is posted as a reply under the question and starts your next run, " +
 		"naming each question and the chosen option ids. They may leave questions unanswered: go with your recommended option " +
 		"or your own judgment on those and say what you chose, but an unanswered question is not approval.\n\n" +
-		"A posted question is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
+		"Set top-level holds_step to the step that needs the answer; continue other work, and set cheese_decision yourself only when nothing else is left. Without it, the card parks the issue as before. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status.\n\n" +
+		"A posted question without holds_step is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
 		"threads, once every thread has its reply. Do not post another comment in that thread, change the issue status, " +
 		"wait for the answer, or continue on a guessed answer.\n\n" +
 		"--file is a UTF-8 JSON file inside the current working directory:\n\n" +
@@ -78,6 +80,7 @@ func init() {
 	issueQuestionCmd.AddCommand(issueQuestionRevokeCmd)
 
 	f := issueQuestionAskCmd.Flags()
+	f.String("decision-kind", "", "Decision route: gate1_design, gate2_preview or risk (required when parking under the evidence gate)")
 	f.String("file", "", "UTF-8 JSON file with the questions (see the format above). The path must be inside the current working directory unless --allow-external-file is set.")
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
@@ -104,6 +107,14 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	payload.Text = text
+	if cmd.Flags().Changed("decision-kind") {
+		raw, _ := cmd.Flags().GetString("decision-kind")
+		kind, err := transitiongate.ParseDecisionKind(raw)
+		if err != nil {
+			return err
+		}
+		payload.DecisionKind = kind
+	}
 	if file, _ := cmd.Flags().GetString("scope-file"); file != "" {
 		if payload.Scope, err = scopeFromCheckout(file); err != nil {
 			return fmt.Errorf("--scope-file: %w", err)
@@ -168,9 +179,10 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	body := map[string]any{
 		"content": content,
 		"question": agentquestion.Payload{
-			Gate:      normalized.Gate,
-			Scope:     normalized.Scope,
-			Questions: normalized.Questions,
+			DecisionKind: normalized.DecisionKind,
+			Gate:         normalized.Gate,
+			Scope:        normalized.Scope,
+			Questions:    normalized.Questions,
 		},
 	}
 	if parentID != "" {
@@ -207,9 +219,17 @@ func finishIssueQuestionAsk(cmd *cobra.Command, issueDisplay string, result map[
 		fmt.Fprintf(os.Stderr, "Question posted to issue %s.\n", issueDisplay)
 	}
 	reportAskGuardNotice(os.Stderr, result)
-	fmt.Fprintln(os.Stderr, questionPostedNextStep)
+	nextStep, nextAction := questionPostedNextStep, questionNextAction
+	var card agentquestion.Payload
+	raw, _ := json.Marshal(result["question"])
+	_ = json.Unmarshal(raw, &card)
+	if card.HoldsStep != "" {
+		nextStep = "Continue other work; set cheese_decision yourself only when nothing else is left. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status."
+		nextAction = "continue_other_work"
+	}
+	fmt.Fprintln(os.Stderr, nextStep)
 	// Agents read stdout; the instruction rides along with the result.
-	result["next_action"] = questionNextAction
+	result["next_action"] = nextAction
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {

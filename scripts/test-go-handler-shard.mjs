@@ -141,9 +141,11 @@ function main(argv) {
   if (opts.packagesFile && !isPackageAllowed(opts.packagesFile)) {
     if (opts.shardIndex === 1) {
       console.log(
-        `[handler-shard ${opts.shard}] internal/handler unaffected by this PR; running repo-wide SQL fence guard only (full suite runs in Merge Queue).`,
+        `[handler-shard ${opts.shard}] internal/handler unaffected by this PR; running repo-wide SQL fence and enabled performance guards (full suite runs in Merge Queue).`,
       );
-      const goArgs = ["test", ...(opts.race ? ["-race"] : []), "-run", REPO_WIDE_SQL_FENCE_TEST, opts.pkgRel];
+      const goArgs = ["test", ...(opts.race ? ["-race"] : []), "-run", env.MULTICA_PERF_GUARD
+        ? "^(TestWorkspaceScopedTablesHaveNoRawInserts|TestPerfRegressionGuard)$"
+        : REPO_WIDE_SQL_FENCE_TEST, opts.pkgRel];
       runInherited(guardScript, ["--", "go", ...goArgs], { cwd: serverDir, env });
     } else {
       console.log(

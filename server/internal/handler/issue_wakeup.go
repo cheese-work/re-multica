@@ -107,6 +107,9 @@ func (h *Handler) ListWorkspaceWakeups(w http.ResponseWriter, r *http.Request) {
 }
 
 func wakeupError(w http.ResponseWriter, err error) {
+	if writeSetupQuarantineError(w, err) {
+		return
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {
 		writeErrorCode(w, 400, "wakeup_capacity_exceeded", pgErr.Message)

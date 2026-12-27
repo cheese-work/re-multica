@@ -6,6 +6,7 @@ name: Upstream conflicts
 # stacked PRs are checked against their own base.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -15,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  fork-size:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,13 +28,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch upstream main
+        run: git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+
+      - name: Check fork size
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Branches predating the ceiling must use the check shipped on main.
+          grep -q '^const FORK_TOTAL_CEILING = ' scripts/check-fork-size.mjs 2>/dev/null || git checkout origin/main -- scripts/check-fork-size.mjs
+          node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+
       - name: Check fork entries
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # A branch opened before the check landed carries the old script.
           grep -q unrecordedFolders scripts/check-fork-features.mjs || git checkout origin/main -- scripts/check-fork-features.mjs
-          git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
           node scripts/check-fork-features.mjs --base "$BASE_SHA" --upstream upstream/main
 
       - name: Compare with upstream main

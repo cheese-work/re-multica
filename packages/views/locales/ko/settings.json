@@ -818,6 +818,9 @@
       "secret_set": "저장됨 — 새 값을 입력하면 교체됩니다"
     },
     "scopes": {
+      "docs_read": "워크스페이스 문서 읽기",
+      "private_doc_read": "비공개 문서 {{id}} 읽기",
+      "private_project_read": "비공개 프로젝트 {{id}}의 이슈 읽기",
       "issues_read": "태스크 읽기",
       "issues_write": "태스크 생성 및 수정",
       "comments_read": "댓글 읽기",

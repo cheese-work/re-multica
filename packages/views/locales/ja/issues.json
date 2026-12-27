@@ -828,6 +828,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "このステップだけが待機します: {{step}}",
       "multiple_hint": "複数選択できます。",
       "other": "その他",
       "other_placeholder": "回答を入力",
@@ -1088,6 +1089,16 @@
     "fallback_name": "エージェント",
     "stop_tooltip": "エージェントを停止",
     "cancel_failed": "実行の停止に失敗しました"
+  },
+  "run_label": {
+    "button": "実行の詳細: {{label}}",
+    "title": "この実行で使用",
+    "preset": "プリセット",
+    "model": "モデル",
+    "also": "その他",
+    "effort": "推論レベル",
+    "model_id": "モデル ID",
+    "no_preset": "実行プリセットはありません。推論レベルは記録されていません。"
   },
   "execution_log": {
     "latest": "最新",

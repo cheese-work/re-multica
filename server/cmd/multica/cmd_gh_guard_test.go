@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/multica-ai/multica/server/internal/prtitle"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -338,7 +339,7 @@ func TestGHGuardRequiresCloseIntent(t *testing.T) {
 		{"body from stdin cannot be read twice", "", create(keyed, "--body-file", "-"), "RC-315"},
 		{"body from a device", "", create(keyed, "--body-file", os.DevNull), "RC-315"},
 		{"body from commits", "", create(keyed, "--fill"), "RC-315"},
-		{"run issue without a title key", "RC-315", create(plain, "--body", "x"), "RC-315"},
+		{"run issue without a title key", "RC-315", create(plain, "--body", "x"), ""},
 		{"run issue closed", "RC-315", create(plain, "--body", "Closes RC-315"), ""},
 		{"run issue and no title", "RC-315", []string{"pr", "create", "--fill"}, "RC-315"},
 		{"not an issue PR", "", create(plain, "--body", "x"), ""},
@@ -521,5 +522,87 @@ func TestGHGuardUsesGHDefaultHost(t *testing.T) {
 	t.Setenv("MULTICA_HOST_GH_CONFIG_DIR", both)
 	if err := runRepoGHProxy(nil, args); err == nil {
 		t.Fatal("gh-proxy with two hosts: want the refusal")
+	}
+}
+
+func TestGHGuardDefaultsPartialIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name, issue, title, body string
+		want                     bool
+	}{
+		{"single run issue", "RC-770", "fix(x): y (RC-770) [squash]", "Summary", true},
+		{"explicit preserved", "RC-770", "fix(x): y [squash]", "Closes RC-770", false},
+		{"ambiguous", "RC-770", "fix(x): y (RC-771) [squash]", "Summary", false},
+		{"no run identity", "", "fix(x): y (RC-770) [squash]", "Summary", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"pr", "create", "--title", tc.title, "--body", tc.body}
+			var note strings.Builder
+			got, cleanup, err := defaultPartialIntent(args, mapEnv(map[string]string{"MULTICA_ISSUE_IDENTIFIER": tc.issue}), &note)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanup()
+			c, _ := prtitle.ParseGH(got)
+			body, err := prBody(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.want {
+				if body != tc.body+"\n\nPart of RC-770\n" || !strings.Contains(note.String(), "Part of RC-770") {
+					t.Fatalf("body=%q note=%q", body, note.String())
+				}
+			} else if body != tc.body || note.Len() != 0 {
+				t.Fatalf("unexpected rewrite %q", body)
+			}
+		})
+	}
+}
+
+func TestGHGuardPartialIntentRealInvocation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake gh")
+	}
+	root := t.TempDir()
+	realDir := filepath.Join(root, "bin")
+	repo := filepath.Join(root, "repo")
+	for _, dir := range []string{realDir, repo} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeGHFixture(t, filepath.Join(realDir, "gh"), "#!/bin/sh\nfor arg do last=\"$arg\"; done\ncat \"$last\"\n")
+	newProductRepo(t, repo)
+	t.Chdir(repo)
+	bodyFile := filepath.Join(root, "body.md")
+	if err := os.WriteFile(bodyFile, []byte("Summary"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{{"--body", "Summary"}, {"--body-file", bodyFile}} {
+		var out, note strings.Builder
+		code, err := ghGuard(append([]string{"pr", "create", "--title", "fix(x): y (RC-770) [squash]"}, flags...), mapEnv(map[string]string{"PATH": realDir + string(os.PathListSeparator) + os.Getenv("PATH"), "MULTICA_ISSUE_IDENTIFIER": "RC-770"}), nil, &out, &note)
+		if err != nil || code != 0 || out.String() != "Summary\n\nPart of RC-770\n" {
+			t.Fatalf("code=%d err=%v body=%q", code, err, out.String())
+		}
+	}
+	original, _ := os.ReadFile(bodyFile)
+	if string(original) != "Summary" {
+		t.Fatal("caller body file changed")
+	}
+}
+
+func TestGHGuardAutofillIntentStillRefused(t *testing.T) {
+	for _, flag := range []string{"--fill", "--fill-first", "--fill-verbose"} {
+		args := []string{"pr", "create", "--title", "fix(x): y (RC-770) [squash]", flag}
+		var note strings.Builder
+		got, cleanup, err := defaultPartialIntent(args, mapEnv(map[string]string{"MULTICA_ISSUE_IDENTIFIER": "RC-770"}), &note)
+		defer cleanup()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _ := prtitle.ParseGH(got)
+		if checkCloseIntent(c, mapEnv(map[string]string{"MULTICA_ISSUE_IDENTIFIER": "RC-770"})) == nil || note.Len() != 0 {
+			t.Fatalf("%s must preserve refusal", flag)
+		}
 	}
 }

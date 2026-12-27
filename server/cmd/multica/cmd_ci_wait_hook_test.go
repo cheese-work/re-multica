@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/pelletier/go-toml/v2"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +53,8 @@ func assertHookDenies(t *testing.T, out string, deny bool) {
 }
 
 func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
+	dir, _, _ := secretRepo(t)
+	t.Chdir(dir)
 	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
 	for _, tc := range []struct {
 		stdin string
@@ -73,7 +78,7 @@ func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
 		{`{"tool_name":"Bash","tool_input":{"command":60}}`, false},
 		{`not json`, false},
 	} {
-		assertHookDenies(t, runCIWaitHook(t, tc.stdin), tc.deny)
+		t.Run(tc.stdin, func(t *testing.T) { assertHookDenies(t, runCIWaitHook(t, tc.stdin), tc.deny) })
 	}
 	// An interactive session has no task config root: the hook stays out.
 	t.Setenv(cli.TaskConfigRootEnv, "")
@@ -83,32 +88,42 @@ func TestCIWaitHookDeniesOnlyInTaskRuns(t *testing.T) {
 // The daemon runs the hook as `"$MULTICA_CLI_PATH" ci-wait-hook`; exercise the
 // built binary the same way.
 func TestCIWaitHookBuiltBinary(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // no login hook scripts or config
+	dir, _, stage := secretRepo(t)
+	stage(syntheticToken())
 	bin := filepath.Join(t.TempDir(), "multica")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
 	// Build from this package's directory: other tests here change the working directory.
 	_, file, _, _ := runtime.Caller(0)
-	build := exec.Command("go", "build", "-o", bin, ".")
+	args := append([]string{"build"}, cliFixtureBuildFlags...)
+	build := cliFixtureGoCommand(append(args, "-o", bin, ".")...)
 	build.Dir = filepath.Dir(file)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	assertCLIFixtureBuildMode(t, bin)
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no POSIX shell to run the hook command the way Claude Code does")
 	}
 	// Run the exact command string the managed settings file registers, through
 	// a shell, with MULTICA_CLI_PATH pointing at the built binary.
+	hookCommand := `"$MULTICA_CLI_PATH" ci-wait-hook`
 	run := func(taskRoot, command string) string {
-		cmd := exec.Command(sh, "-c", `"$MULTICA_CLI_PATH" ci-wait-hook`)
+		cmd := exec.Command(sh, "-c", hookCommand)
 		cmd.Env = append(os.Environ(), "MULTICA_CLI_PATH="+bin, cli.TaskConfigRootEnv+"="+taskRoot)
-		cmd.Stdin = strings.NewReader(bashHookInput(command))
+		cmd.Stdin = strings.NewReader(secretInput(dir, command))
 		out, err := cmd.Output()
 		if err != nil {
 			t.Fatalf("hook command exited with %v", err)
 		}
 		return string(out)
+	}
+	out := run(t.TempDir(), "git commit -qm fixture")
+	if !strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, "github-token") || strings.Contains(out, syntheticToken()) {
+		t.Fatal("built hook secret decision failed")
 	}
 	assertHookDenies(t, run(t.TempDir(), "gh run watch 42"), true)
 	assertHookDenies(t, run(t.TempDir(), "gh -R cheese-work/re-multica pr checks 66 --watch"), true)
@@ -118,6 +133,47 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 	assertHookDenies(t, run(t.TempDir(), "go test ./internal/handler -run TestX"), false)
 	assertHookDenies(t, run(t.TempDir(), "MULTICA_ALLOW_WHOLE_SUITE=1 bun run test"), false)
 	assertHookDenies(t, run("", "bun run test"), false)
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) {
+			t.Setenv("CODEX_HOME", t.TempDir())
+			env, err := execenv.Prepare(execenv.PrepareParams{WorkspacesRoot: t.TempDir(), WorkspaceID: "fixture-workspace", TaskID: "fixture-" + provider, Provider: provider}, slog.Default())
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := env.ClaudeSettingsPath
+			if provider == "codex" {
+				path = filepath.Join(env.CodexHome, "config.toml")
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Hooks struct {
+					PreToolUse []struct{ Hooks []struct{ Command string } }
+				}
+			}
+			if provider == "codex" {
+				err = toml.Unmarshal(data, &cfg)
+			} else {
+				err = json.Unmarshal(data, &cfg)
+			}
+			if err != nil || len(cfg.Hooks.PreToolUse) == 0 {
+				t.Fatal("generated guard missing")
+			}
+			hookCommand = cfg.Hooks.PreToolUse[0].Hooks[0].Command
+			wrapped := run(t.TempDir(), "bash -lc 'git commit --no-edit'")
+			if !strings.Contains(wrapped, "github-token") || strings.Contains(wrapped, syntheticToken()) {
+				t.Fatal("generated payload skipped shell flag group")
+			}
+
+			out := run(t.TempDir(), "git commit -qm generated")
+			if !strings.Contains(out, "github-token") || strings.Contains(out, syntheticToken()) {
+				t.Fatal("generated payload did not invoke embedded scanner")
+			}
+		})
+	}
+
 }
 
 func TestCIWaitHookWholeSuites(t *testing.T) {

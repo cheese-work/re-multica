@@ -376,6 +376,10 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-args` est un tableau JSON placé à la fin des arguments de lancement. Choisissez le modèle avec `--model` ; certains outils refusent un `--model` dans les arguments personnalisés.
 - `--permission-mode` détermine qui peut invoquer l'agent : `private` pour le propriétaire seul, ou `public_to` avec `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` est l'ancienne forme, convertie en `--permission-mode` ; si les deux sont fournis, `--permission-mode` l'emporte. Sur Multica Cloud, `--public-to-member` nécessite le forfait Business ou Scale ; voir [Forfaits et facturation](/billing#business-features).
 
+Dans le JSON `--runtime-config` d’un agent, définissez `"issue_session_policy": "fresh"` pour démarrer chaque exécution de tâche sans reprendre la session ni le répertoire de travail géré de l’exécution précédente. Cette option s’applique aussi aux relances. Conservez les autres clés quand vous modifiez un agent existant. Supprimez cette clé pour rétablir la reprise de session par défaut.
+
+Pour un dossier local lié, `in_place` utilise toujours le dossier configuré et `worktree` peut reprendre une branche existante pour la même tâche et le même agent.
+
 ### Historique d'exécution d'un agent
 
 `multica agent tasks <agent-id> --limit 200` renvoie la page d'exécutions la plus récente. La taille de page par défaut et maximale est 200. S'il existe d'autres exécutions, stderr affiche un curseur ; passez-le tel quel avec `--before '<cursor>'` pour lire la page suivante. `--output json` conserve le format tableau JSON et inclut uniquement l'utilisation de cette page. Le champ `result` de chaque ligne vaut toujours `null` : l'historique ne renvoie pas la sortie finale d'une exécution. Pour une exécution liée à une tâche à laquelle vous avez accès, listez les exécutions de cette tâche avec `multica issue runs <issue-id> --output json`. Une exécution sans tâche, par exemple lancée depuis un chat, n'a aucune commande qui renvoie son `result` ; `multica issue run-messages <run-id>` prend l'UUID complet de l'exécution et renvoie ses messages.
@@ -523,7 +527,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | Consulter ou mettre à jour le profil de l'utilisateur actuel |
 | `auth`, `login`, `setup` | Se connecter, vérifier l'état de l'authentification et initialiser une connexion |
 | `config` | Consulter ou modifier la configuration locale du profil CLI actuel |
+| `api` | Appeler tout point d'accès de l'API auquel vous avez déjà accès |
 | `update`, `version` | Mettre à jour le CLI ou afficher la version |
+
+## Appeler l'API directement [#api]
+
+`multica api <method> <path>` envoie une requête avec le profil, l'espace de travail et la connexion en cours, puis affiche la réponse. Utilisez-la quand aucune commande dédiée ne couvre l'action. Le serveur applique les mêmes contrôles d'accès que d'habitude.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+Le chemin doit commencer par `/api/` ; les redirections ne sont pas suivies, un statut hors 2xx donne un code de sortie non nul, et toute méthode autre que `GET` demande confirmation sauf avec `--yes` (obligatoire quand le corps vient de l'entrée standard). Le corps se passe avec `--field key=value` (chaînes) ou `--input <file|->` (JSON). Dans une exécution d'agent, seul `GET` est autorisé.
+
+## Autres actions [#more-actions]
+
+Ces commandes affichent du JSON. Celles qui retirent quelque chose, ainsi que `agent cancel-tasks`, demandent confirmation ; `--yes` l'évite. Certaines sont réservées aux personnes et le serveur les refuse aux agents.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## ID et formats de sortie
 
@@ -691,6 +742,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `autostart enable/disable/status` | Enregistrer ou retirer le démarrage à l'ouverture de session pour le profil courant | `status` : `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | Consulter et gérer les runtimes | `usage` : `--days` (90 par défaut, 365 au maximum) ; `update` : `--target-version` (obligatoire), `--wait` ; `delete` : `--cascade` dissocie les agents, préserve leurs données et annule leurs exécutions. Cette option est indisponible pour les instances d’un profil personnalisé existant. |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | Modifier sans redémarrage le nombre maximal de tâches simultanées (1–100) du daemon d'un runtime, sur n'importe quelle machine ; le daemon l'enregistre dans son profil. La valeur s'applique à tous les runtimes de cette machine. Réservé au propriétaire du runtime, connecté en tant que personne (les administrateurs de l'espace de travail ne le peuvent pas), et le daemon doit être en ligne | `--output` |
+| | `pause/resume/drain <runtime-id>` | Mettre en pause toute la machine d'un runtime (`--reason` ajoute une note), la laisser reprendre des exécutions, ou déplacer ses exécutions vers des machines de secours avant de l'éteindre. Voir [Mettre une machine en pause ou la vidanger](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | Gérer les profils de runtime personnalisés | `create` : `--display-name`, `--command-name` (tous deux obligatoires), `--runtime-type` (ou l'ancien `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (tableau JSON) ; `update` : `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` les efface) |
 | | `profile set-path/unset-path <profile-id>` | Fixer le chemin d'un exécutable local (local uniquement, jamais envoyé au serveur) | `set-path` exige un chemin absolu avec `--path` |
 | `env` | `start <name>` / `stop <name>` / `list` | Démarrer, arrêter ou lister les environnements déclarés de cette tâche ; uniquement pendant l'exécution d'un agent. Voir [Environnements](/environments) | `start` : `--wait` (`true` par défaut) ; toutes : `--output` (`table` ou `json`) |
@@ -722,3 +774,5 @@ Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui l
 - [Authentification et jetons](/auth-tokens) — créer, renouveler et révoquer des PAT.
 - [Dépannage](/troubleshooting) — diagnostiquer les erreurs de commande et les exécutions qui ne démarrent jamais.
 - [Créer et configurer un agent](/agents-create) — la sémantique complète de chaque champ de `agent create`.
+
+Avec `holds_step`, seule l’étape indiquée attend la réponse. L’agent poursuit le reste et passe à `cheese_decision` uniquement quand aucun travail indépendant ne reste. Sans ce champ, toute la tâche attend. Fermer une carte limitée ne change jamais le statut. À la reprise, l’agent vérifie les autres validations et définit lui-même le statut.

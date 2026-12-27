@@ -826,6 +826,9 @@
       "secret_set": "Salvo — digite um novo valor para substituir"
     },
     "scopes": {
+      "docs_read": "Ler Docs do espaço de trabalho",
+      "private_doc_read": "Ler o Doc privado {{id}}",
+      "private_project_read": "Ler tarefas do projeto privado {{id}}",
       "issues_read": "Ler tarefas",
       "issues_write": "Criar e editar tarefas",
       "comments_read": "Ler comentários",
