@@ -7,8 +7,9 @@ The deploy host needs Node 22, GNU tar, flock and Podman.
 
 ## Private host setup
 
-An administrator must provision these values in the existing private host config
-before enabling this workflow revision. Keep actual paths and tailnet names
+To enable publication, an administrator provisions all four values in the existing
+private host config. With all four absent, the workflow skips with a notice;
+a partial configuration fails. Keep actual paths and tailnet names
 in private operations records, outside the repository.
 
 - `RELEASE_ROOT`: dedicated static directory containing only policy and archives.
@@ -41,14 +42,17 @@ Keep the helper disabled until its separate activation gate passes.
 
 ## Failure, rollback and rotation
 
-Policies expire after 24 hours; normal deploy cadence refreshes them.
-If deploys stop, an administrator republishes the verified served baseline with
+Policies expire after 24 hours. Scheduled runs also renew the served policy when
+less than twelve hours remain, even when no image changes. Authentic current
+policies are left alone; unchanged runs do not copy or archive the binary.
+If scheduling stops, an administrator republishes the verified served baseline with
 `node scripts/daemon-release.mjs <host-config> <served-full-sha>` before expiry.
 The command locks persistent state. Archive bytes are synced before the signed
 policy is atomically replaced. An interrupted attempt may burn a generation;
 retrying is safe. Never reset or restore the counter backwards, including during
 server rollback or key rotation. Preserve state and key separately from CD marker
-backups. Retain old archives through policy expiry plus in-flight staging.
+backups. Successful publication removes regular publisher archives older than 48 hours;
+that exceeds policy expiry plus in-flight staging. Other files are left alone.
 
 A server rollback publishes its older version at a newer generation. Hosts that
 already upgraded stay on the newer daemon: the verifier refuses downgrades.

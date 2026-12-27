@@ -231,6 +231,28 @@ jobs:
           SERVED_SHA: ${{ steps.verify.outputs.served }}
         run: node scripts/daemon-release.mjs "$HOST_CONFIG" "$SERVED_SHA"
 
+  # Renewal must also run when an unchanged commit makes authorize skip the deploy.
+  renew-policy:
+    needs: [authorize, deploy, verify]
+    if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    environment: e5-production
+    concurrency:
+      group: cd-deploy-e5
+      cancel-in-progress: false
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Renew the served daemon approval when less than twelve hours remain
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+        run: node scripts/daemon-release.mjs "$HOST_CONFIG" --renew
+
   # Records what E5 serves now as a `live` GitHub deployment, which releases work waiting for a
   # deployment: the candidate after a passed verify, or the commit a rollback restored. It checks
   # nothing out, and only this job may write deployments.
