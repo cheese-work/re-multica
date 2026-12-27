@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mattn/go-shellwords"
+
 	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
@@ -46,11 +48,15 @@ func launchedScript(command string) string {
 	if m == nil {
 		return command
 	}
-	script, closed := strings.CutSuffix(trimmed[len(m[0]):], m[1])
-	if !closed || strings.Contains(script, m[1]) {
+	// Decode concatenated quotes and escapes without expanding variables or
+	// running substitutions. A separator means there are more commands: retain
+	// the original text so a trailing wait is still checked.
+	parser := &shellwords.Parser{}
+	args, err := parser.Parse(trimmed)
+	if err != nil || parser.Position >= 0 || len(args) != 3 {
 		return command
 	}
-	return script
+	return args[2]
 }
 
 // A separator or block inside quoted text, as in a commit message or a search
