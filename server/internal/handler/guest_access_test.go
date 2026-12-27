@@ -189,6 +189,8 @@ func TestGuestProjectGrantsFollowTheViewersProjects(t *testing.T) {
 func TestDemotedGuestCannotReadProjectlessNotifications(t *testing.T) {
 	f := newGuestFixture(t)
 	user := createPlainMember(t, f.marker+"-demoted@multica.test")
+	// Document notices need a live target; missing documents stay hidden even from members.
+	docID := dbfx.Insert(t, "doc", testutil.Cols{"workspace_id": testWorkspaceID, "title": f.marker + " doc", "visibility": "workspace", "created_by_type": "member", "created_by_id": user, "updated_by_type": "member", "updated_by_id": user})
 	notify := func(issueID, title string, archived, read bool) string {
 		cols := testutil.Cols{
 			"workspace_id": testWorkspaceID, "recipient_type": "member", "recipient_id": user,
@@ -198,6 +200,8 @@ func TestDemotedGuestCannotReadProjectlessNotifications(t *testing.T) {
 		if issueID != "" {
 			cols["issue_id"] = issueID
 			cols["type"] = "mentioned"
+		} else {
+			cols["details"] = map[string]any{"doc_id": docID}
 		}
 		return dbfx.Insert(t, "inbox_item", cols)
 	}
