@@ -39,6 +39,9 @@ multica issue question ask <issue-id> --file questions.json --content-file why.m
   `unknown flag: --attachment` predates this: post the files with
   `multica issue comment add --attachment` first, then ask under the same
   `--parent`.
+- When the recommended option can be undone, add a line `Undo: <how>` to the
+  card text (`--content-file`); leave it out when it cannot. Nobody acts on it
+  automatically.
 - A workspace can turn on an ask guard (`settings.ask_guard_mode`). Put a
   top-level `"gate"` next to `"questions"` to say what needs the person:
   `design`, `preview`, `spend`, `production_deploy`, `client_release`, `access`,
