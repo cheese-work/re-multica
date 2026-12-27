@@ -1610,6 +1610,8 @@ func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*Wo
 
 // GitHubRepoTokenResponse mirrors POST /api/daemon/workspaces/{workspaceId}/github/repo-token.
 type GitHubRepoTokenResponse struct {
+	Attestation        string `json:"attestation,omitempty"`
+	ExpiresAt          string `json:"expires_at,omitempty"`
 	Managed            bool   `json:"managed"`
 	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
 	Token              string `json:"token,omitempty"`
@@ -2053,4 +2055,16 @@ func (c *Client) InvokeAgentPluginHook(ctx context.Context, daemonToken, taskID,
 		return nil, errors.New("the plugin hook did not succeed")
 	}
 	return response.Output, nil
+}
+
+// IssuePackageRunToken requests only the default-off metadata purpose. Unlike
+// managed Git tokens, missing support is an error, never a wider fallback.
+func (c *Client) IssuePackageRunToken(ctx context.Context, workspaceID, taskID, repoURL string) (*GitHubRepoTokenResponse, error) {
+	var response GitHubRepoTokenResponse
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-token", workspaceID),
+		map[string]string{"purpose": "package-run", "task_id": taskID, "repo_url": repoURL}, &response)
+	if err != nil {
+		return nil, err
+	}
+	return &response, nil
 }

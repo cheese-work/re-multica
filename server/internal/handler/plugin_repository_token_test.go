@@ -57,7 +57,7 @@ func newFakeRepositoryGitHub(t *testing.T, owner string) *fakeRepositoryGitHub {
 		repositories := []map[string]any{}
 		names, _ := body["repositories"].([]any)
 		for _, name := range names {
-			repositories = append(repositories, map[string]any{"name": name, "owner": map[string]any{"login": owner}})
+			repositories = append(repositories, map[string]any{"name": name, "owner": map[string]any{"login": owner, "id": 12345, "type": "Organization"}})
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
