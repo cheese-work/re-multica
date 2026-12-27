@@ -55,7 +55,7 @@ func TestCollabListenersRevalidateOnRevocation(t *testing.T) {
 	}
 
 	publish(protocol.EventProjectMembersChanged, map[string]any{"project_id": "p-1"})
-	if req := next(); req.WorkspaceID != "ws-1" || req.Type != "issue" || req.Actor != nil {
+	if req := next(); req.WorkspaceID != "ws-1" || req.Type != "" || req.Actor != nil {
 		t.Fatalf("project members changed: %+v", req)
 	}
 

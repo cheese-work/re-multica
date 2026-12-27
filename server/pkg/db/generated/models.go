@@ -1132,6 +1132,13 @@ type Doc struct {
 	Position      pgtype.Float8      `json:"position"`
 	Visibility    string             `json:"visibility"`
 	OwnerID       pgtype.UUID        `json:"owner_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
+}
+
+type DocAttachment struct {
+	DocID        pgtype.UUID `json:"doc_id"`
+	AttachmentID pgtype.UUID `json:"attachment_id"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
 }
 
 type DocCollabState struct {
@@ -1173,6 +1180,7 @@ type DocFolder struct {
 	Position      pgtype.Float8      `json:"position"`
 	Visibility    string             `json:"visibility"`
 	OwnerID       pgtype.UUID        `json:"owner_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
 }
 
 type DocRevision struct {

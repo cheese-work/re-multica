@@ -10,6 +10,7 @@ SELECT * FROM doc_folder
 WHERE workspace_id = @workspace_id
   AND (
     (@scope::text IN ('all', 'workspace') AND visibility = 'workspace')
+    OR (@scope::text IN ('all', 'project') AND visibility = 'project' AND project_id = ANY(@project_ids::uuid[]))
     OR (@scope::text IN ('all', 'private') AND visibility = 'private' AND owner_id = sqlc.narg('owner_id')::uuid)
   )
 ORDER BY position ASC NULLS LAST, lower(title), created_at;
@@ -24,8 +25,8 @@ SELECT * FROM doc_folder
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: CreateDocFolder :one
-INSERT INTO doc_folder (workspace_id, parent_id, title, visibility, owner_id, created_by_type, created_by_id)
-VALUES (@workspace_id, sqlc.narg('parent_id'), @title, @visibility, sqlc.narg('owner_id'), @created_by_type, @created_by_id)
+INSERT INTO doc_folder (workspace_id, parent_id, title, visibility, owner_id, project_id, created_by_type, created_by_id)
+VALUES (@workspace_id, sqlc.narg('parent_id'), @title, @visibility, sqlc.narg('owner_id'), sqlc.narg('project_id'), @created_by_type, @created_by_id)
 RETURNING *;
 
 -- name: RenameDocFolder :one
@@ -37,7 +38,7 @@ RETURNING *;
 UPDATE doc_folder
 SET parent_id = sqlc.narg('parent_id'),
     visibility = @visibility,
-    owner_id = sqlc.narg('owner_id'),
+    owner_id = sqlc.narg('owner_id'), project_id = sqlc.narg('project_id'),
     position = NULL,
     updated_at = now()
 WHERE id = @id AND workspace_id = @workspace_id
@@ -73,7 +74,7 @@ WITH RECURSIVE subtree AS (
     SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = @workspace_id
 )
 UPDATE doc_folder df
-SET visibility = @visibility, owner_id = sqlc.narg('owner_id'), updated_at = now()
+SET visibility = @visibility, owner_id = sqlc.narg('owner_id'), project_id = sqlc.narg('project_id'), updated_at = now()
 WHERE df.workspace_id = @workspace_id AND df.id IN (SELECT s.id FROM subtree s);
 
 -- name: UpdateDocFolderSubtreeDocsVisibility :many
@@ -83,7 +84,7 @@ WITH RECURSIVE subtree AS (
     SELECT f.id FROM doc_folder f JOIN subtree s ON f.parent_id = s.id WHERE f.workspace_id = @workspace_id
 )
 UPDATE doc d
-SET visibility = @visibility, owner_id = sqlc.narg('owner_id')
+SET visibility = @visibility, owner_id = sqlc.narg('owner_id'), project_id = sqlc.narg('project_id')
 WHERE d.workspace_id = @workspace_id AND d.folder_id IN (SELECT s.id FROM subtree s)
 RETURNING d.id;
 
@@ -94,6 +95,7 @@ WHERE workspace_id = @workspace_id
   AND parent_id IS NOT DISTINCT FROM sqlc.narg('parent_id')
   AND visibility = @visibility
   AND owner_id IS NOT DISTINCT FROM sqlc.narg('owner_id')
+  AND project_id IS NOT DISTINCT FROM sqlc.narg('project_id')
   AND position IS NOT NULL
   AND NOT (id = ANY(@ids::uuid[]));
 
@@ -119,18 +121,19 @@ DELETE FROM doc_folder WHERE id = $1 AND workspace_id = $2;
 
 -- name: ListVisibleDocs :many
 SELECT id, workspace_id, folder_id, title, position, revision, version_count,
-visibility, owner_id,
+visibility, owner_id, project_id,
 created_by_type, created_by_id, updated_by_type, updated_by_id, created_at, updated_at
 FROM doc
 WHERE workspace_id = @workspace_id
   AND (
     (@scope::text IN ('all', 'workspace') AND visibility = 'workspace')
+    OR (@scope::text IN ('all', 'project') AND visibility = 'project' AND project_id = ANY(@project_ids::uuid[]))
     OR (@scope::text IN ('all', 'private') AND visibility = 'private' AND owner_id = sqlc.narg('owner_id')::uuid)
   )
 ORDER BY position ASC NULLS LAST, lower(title), created_at;
 
 -- name: ListDocsByIDs :many
-SELECT id, folder_id, visibility, owner_id
+SELECT id, folder_id, visibility, owner_id, project_id
 FROM doc
 WHERE workspace_id = @workspace_id AND id = ANY(@ids::uuid[]);
 
@@ -139,7 +142,7 @@ SELECT * FROM doc
 WHERE id = $1 AND workspace_id = $2;
 
 -- name: ListDocVisibilityByIDs :many
-SELECT id, visibility, owner_id
+SELECT id, visibility, owner_id, project_id
 FROM doc
 WHERE workspace_id = @workspace_id
   AND id = ANY(@ids::uuid[]);
@@ -151,10 +154,10 @@ FOR UPDATE;
 
 -- name: CreateDoc :one
 INSERT INTO doc (
-    workspace_id, folder_id, title, content, visibility, owner_id,
+    workspace_id, folder_id, title, content, visibility, owner_id, project_id,
     created_by_type, created_by_id, updated_by_type, updated_by_id
 ) VALUES (
-    @workspace_id, sqlc.narg('folder_id'), @title, @content, @visibility, sqlc.narg('owner_id'),
+    @workspace_id, sqlc.narg('folder_id'), @title, @content, @visibility, sqlc.narg('owner_id'), sqlc.narg('project_id'),
     @author_type, @author_id, @author_type, @author_id
 )
 RETURNING *;
@@ -177,7 +180,7 @@ RETURNING *;
 UPDATE doc
 SET folder_id = sqlc.narg('folder_id'),
     visibility = @visibility,
-    owner_id = sqlc.narg('owner_id'),
+    owner_id = sqlc.narg('owner_id'), project_id = sqlc.narg('project_id'),
     position = NULL
 WHERE id = @id AND workspace_id = @workspace_id
 RETURNING *;
@@ -189,6 +192,7 @@ WHERE workspace_id = @workspace_id
   AND folder_id IS NOT DISTINCT FROM sqlc.narg('folder_id')
   AND visibility = @visibility
   AND owner_id IS NOT DISTINCT FROM sqlc.narg('owner_id')
+  AND project_id IS NOT DISTINCT FROM sqlc.narg('project_id')
   AND position IS NOT NULL
   AND NOT (id = ANY(@ids::uuid[]));
 
@@ -374,3 +378,21 @@ WHERE doc_id = @doc_id
   AND author_type = 'member'
   AND task_id IS NULL
   AND created_at > now() - interval '30 minutes';
+
+-- name: ListDocProjectIDs :many
+SELECT id, project_id FROM doc WHERE id = ANY(@ids::uuid[]);
+
+-- name: ProjectHasDocs :one
+SELECT (EXISTS (SELECT 1 FROM doc d WHERE d.workspace_id = @workspace_id AND d.project_id = @project_id)
+ OR EXISTS (SELECT 1 FROM doc_folder f WHERE f.workspace_id = @workspace_id AND f.project_id = @project_id))::boolean AS has_docs;
+
+-- name: BindDocAttachments :exec
+INSERT INTO doc_attachment (doc_id, attachment_id, workspace_id)
+SELECT @doc_id::uuid, a.id, a.workspace_id FROM attachment a
+WHERE a.workspace_id = @workspace_id AND a.id = ANY(@ids::uuid[])
+ON CONFLICT DO NOTHING;
+
+-- name: ListAttachmentDocScopes :many
+SELECT ref.workspace_id, COALESCE(d.visibility, 'missing')::text AS visibility, d.owner_id, d.project_id
+FROM doc_attachment ref LEFT JOIN doc d ON d.id = ref.doc_id AND d.workspace_id = ref.workspace_id
+WHERE ref.attachment_id = @attachment_id;

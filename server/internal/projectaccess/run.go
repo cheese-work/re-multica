@@ -2,6 +2,7 @@ package projectaccess
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -46,6 +47,25 @@ func RunMayRead(ctx context.Context, q RunQuerier, workspaceID pgtype.UUID, read
 // run always passes: the claim drops a project its people lost and still
 // answers the chat.
 func TaskMayBeDelivered(ctx context.Context, q RunQuerier, task db.AgentTaskQueue, agent db.Agent, preparedProjectID pgtype.UUID) (bool, error) {
+	if task.DocID.Valid {
+		docQueries, ok := q.(*db.Queries)
+		if !ok {
+			return false, errors.New("doc access queries unavailable")
+		}
+		doc, err := docQueries.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: agent.WorkspaceID})
+		if err != nil {
+			return false, err
+		}
+		privateViewer := task.OriginatorUserID
+		if agent.OwnerID.Valid && agent.OwnerID != privateViewer {
+			privateViewer = pgtype.UUID{}
+		}
+		allowed, err := DocMayRead(ctx, docQueries, doc, privateViewer, RunPrincipals(task, agent.OwnerID)...)
+		if err != nil || !allowed || !preparedProjectID.Valid {
+			return allowed, err
+		}
+		return RunMayRead(ctx, q, agent.WorkspaceID, RunReads{ProjectIDs: []pgtype.UUID{preparedProjectID}}, RunPrincipals(task, agent.OwnerID)...)
+	}
 	if task.ChatSessionID.Valid && !task.IssueID.Valid {
 		return true, nil
 	}

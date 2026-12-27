@@ -205,7 +205,7 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 	if !params.ParentID.Valid {
 		root = comment
 	}
-	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(comment.ID),
 	})
 	service.NotifyDocComment(r.Context(), h.Queries, h.Bus, doc, root, comment, actorType, actorID)
@@ -273,7 +273,7 @@ func (h *Handler) setDocCommentResolution(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
 	}
-	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(updated.ID),
 	})
 	writeJSON(w, http.StatusOK, docCommentToResponse(updated))
@@ -334,7 +334,7 @@ func (h *Handler) DeleteDocComment(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("delete doc discussion: cancel runs failed", "doc_id", uuidToString(doc.ID), "thread_id", uuidToString(comment.ID), "error", err)
 		}
 	}
-	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
+	h.publishDocEvent(protocol.EventDocCommentChanged, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{
 		"doc_id": uuidToString(doc.ID), "comment_id": uuidToString(comment.ID),
 	})
 	w.WriteHeader(http.StatusNoContent)

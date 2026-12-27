@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -22,7 +23,7 @@ const (
 )
 
 func validDocVisibility(v string) bool {
-	return v == docVisibilityWorkspace || v == docVisibilityPrivate
+	return v == docVisibilityWorkspace || v == docVisibilityPrivate || v == "project"
 }
 
 // parseDocScope reads the optional ?scope= parameter for list and search.
@@ -32,6 +33,9 @@ func validDocVisibility(v string) bool {
 // --scope private or --scope all when acting for the user.
 func parseDocScope(r *http.Request) (string, bool) {
 	scope := r.URL.Query().Get("scope")
+	if r.URL.Query().Get("project_id") != "" {
+		return "project", true
+	}
 	if scope == "" {
 		if isTaskTokenRequest(r) {
 			return docScopeWorkspace, true
@@ -39,7 +43,7 @@ func parseDocScope(r *http.Request) (string, bool) {
 		return docScopeAll, true
 	}
 	switch scope {
-	case docScopeAll, docScopeWorkspace, docScopePrivate:
+	case docScopeAll, docScopeWorkspace, docScopePrivate, "project":
 		return scope, true
 	default:
 		return "", false
@@ -89,8 +93,11 @@ func (h *Handler) defaultCreateDocVisibility(ctx context.Context, q *db.Queries,
 }
 
 func canAccessDoc(visibility string, ownerID, viewerID pgtype.UUID) bool {
-	if visibility != docVisibilityPrivate {
+	if visibility == docVisibilityWorkspace {
 		return true
+	}
+	if visibility != docVisibilityPrivate {
+		return false
 	}
 	return viewerID.Valid && ownerID.Valid && ownerID == viewerID
 }
@@ -98,7 +105,21 @@ func canAccessDoc(visibility string, ownerID, viewerID pgtype.UUID) bool {
 // publishDocEvent publishes a doc or folder event, routing private items
 // strictly to their owner's workspace-member scope so private metadata never
 // enters workspace fanout.
-func (h *Handler) publishDocEvent(eventType, workspaceID, actorType, actorID, visibility string, ownerID pgtype.UUID, payload any) {
+func (h *Handler) publishDocEvent(eventType, workspaceID, actorType, actorID, visibility string, ownerID, projectID pgtype.UUID, payload any) {
+	if visibility == "project" {
+		ws := parseUUIDOrInvalid(workspaceID)
+		readers, err := projectaccess.DocReaders(context.Background(), h.Queries, db.Doc{WorkspaceID: ws, Visibility: visibility, ProjectID: projectID})
+		if err != nil {
+			return
+		}
+		for _, id := range readers {
+			h.Bus.Publish(events.Event{Type: eventType, WorkspaceID: workspaceID, ActorType: actorType, ActorID: actorID, Payload: payload, MemberPrivateUserID: id})
+		}
+		return
+	}
+	if visibility != "workspace" && visibility != "private" {
+		return
+	}
 	e := events.Event{
 		Type:        eventType,
 		WorkspaceID: workspaceID,
@@ -153,7 +174,7 @@ func (h *Handler) requireDocVisibilityChange(
 		writeError(w, http.StatusForbidden, "only humans can change "+noun+" visibility")
 		return pgtype.UUID{}, false
 	}
-	if toVis == docVisibilityWorkspace {
+	if toVis == docVisibilityWorkspace || toVis == "project" {
 		return pgtype.UUID{}, true
 	}
 	member, ok := h.workspaceMember(w, r, workspaceID)
@@ -206,12 +227,116 @@ func (h *Handler) redactHiddenDocTasks(ctx context.Context, workspaceID pgtype.U
 			resp[i] = restrictedTaskResponse(resp[i])
 			continue
 		}
-		if row.Visibility == docVisibilityPrivate {
-			if viewerID != "" && row.OwnerID.Valid && uuidToString(row.OwnerID) == viewerID {
-				continue
-			}
+		viewer := parseUUIDOrInvalid(viewerID)
+		allowed, err := projectaccess.DocMayRead(ctx, h.Queries, db.Doc{WorkspaceID: workspaceID, Visibility: row.Visibility, OwnerID: row.OwnerID, ProjectID: row.ProjectID}, viewer, viewer)
+		if err != nil || !allowed {
 			resp[i] = restrictedTaskResponse(resp[i])
 		}
 	}
 	return nil
+}
+
+// docPrincipals never substitutes a runtime owner for the agent owner.
+func (h *Handler) docPrincipals(r *http.Request, ws pgtype.UUID) []pgtype.UUID {
+	if !isTaskTokenRequest(r) {
+		return []pgtype.UUID{parseUUIDOrInvalid(requestUserID(r))}
+	}
+	task, err := h.Queries.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
+	if err != nil {
+		return nil
+	}
+	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
+	if err != nil || agent.WorkspaceID != ws {
+		return nil
+	}
+	return projectaccess.RunPrincipals(task, agent.OwnerID)
+}
+
+func (h *Handler) canReadScopedDoc(r *http.Request, ws pgtype.UUID, visibility string, owner, project pgtype.UUID) bool {
+	if visibility != "project" {
+		return canAccessDoc(visibility, owner, h.docViewerID(r))
+	}
+	allowed, err := projectaccess.DocMayRead(r.Context(), h.Queries, db.Doc{WorkspaceID: ws, Visibility: visibility, OwnerID: owner, ProjectID: project}, pgtype.UUID{}, h.docPrincipals(r, ws)...)
+	return err == nil && allowed
+}
+
+// resolveDocScope validates identity, destination access and the project write fence.
+func (h *Handler) resolveDocScope(w http.ResponseWriter, r *http.Request, q *db.Queries, ws, viewer pgtype.UUID, visibility string, project pgtype.UUID, projectID *string, parent *db.DocFolder) (string, pgtype.UUID, pgtype.UUID, bool) {
+	var owner pgtype.UUID
+	if parent != nil {
+		if visibility != "" && visibility != parent.Visibility {
+			writeError(w, 400, "visibility does not match destination folder")
+			return "", owner, project, false
+		}
+		visibility, owner, project = parent.Visibility, parent.OwnerID, parent.ProjectID
+	}
+	if projectID != nil {
+		id, ok := parseUUIDOrBadRequest(w, *projectID, "project_id")
+		if !ok {
+			return "", owner, project, false
+		}
+		if parent != nil && id != project {
+			writeError(w, 400, "project does not match destination folder")
+			return "", owner, project, false
+		}
+		project = id
+	}
+	if visibility == "project" {
+		if !project.Valid || !h.canReadScopedDoc(r, ws, visibility, owner, project) {
+			writeError(w, 404, "project not found")
+			return "", owner, project, false
+		}
+		if _, err := q.LockProjectForChatSessionCreate(r.Context(), db.LockProjectForChatSessionCreateParams{ID: project, WorkspaceID: ws}); err != nil {
+			writeError(w, 404, "project not found")
+			return "", owner, project, false
+		}
+		return visibility, pgtype.UUID{}, project, true
+	}
+	if projectID != nil {
+		writeError(w, 400, "project_id requires project visibility")
+		return "", owner, project, false
+	}
+	project = pgtype.UUID{}
+	if parent == nil && visibility == "" {
+		visibility, owner = h.defaultCreateDocVisibility(r.Context(), q, r, ws, viewer)
+	}
+	if visibility == "private" && parent == nil {
+		if !viewer.Valid {
+			writeError(w, 403, "private docs can only be created by a member or their own agent")
+			return "", owner, project, false
+		}
+		owner = viewer
+	}
+	return visibility, owner, project, true
+}
+
+func (h *Handler) visibleDocProjects(w http.ResponseWriter, r *http.Request, ws pgtype.UUID) ([]pgtype.UUID, bool) {
+	rows, err := h.Queries.ListProjects(r.Context(), db.ListProjectsParams{WorkspaceID: ws, IncludeArchived: true})
+	if err != nil {
+		writeError(w, 500, "failed to resolve doc projects")
+		return nil, false
+	}
+	ids := []pgtype.UUID{}
+	filter := r.URL.Query().Get("project_id")
+	for _, p := range rows {
+		if filter != "" && filter != uuidToString(p.ID) {
+			continue
+		}
+		if h.canReadScopedDoc(r, ws, "project", pgtype.UUID{}, p.ID) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids, true
+}
+
+// Project task access must be checked even when the workspace has no private projects.
+func (h *Handler) canReadDocTask(r *http.Request, ws pgtype.UUID, task db.AgentTaskQueue) bool {
+	if !task.DocID.Valid {
+		return true
+	}
+	doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{ID: task.DocID, WorkspaceID: ws})
+	if err != nil {
+		return task.OriginatorUserID.Valid && uuidToString(task.OriginatorUserID) == requestUserID(r)
+	}
+	return h.canReadScopedDoc(r, ws, doc.Visibility, doc.OwnerID, doc.ProjectID)
 }
