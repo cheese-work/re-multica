@@ -1,0 +1,4 @@
+{
+  "lines": 50,
+  "repayment": "RC-938: fixes the missing agent_question detail-label case. No production removal is claimed. Repay these 50 production lines through upstream adoption and removal of the question preview delta or equivalent production deletions."
+}
