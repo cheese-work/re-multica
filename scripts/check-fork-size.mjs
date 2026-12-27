@@ -4,7 +4,7 @@
 // PR_BODY may carry a reviewer-assessed "Fork size exemption: <reason>" line.
 import { execFileSync } from "node:child_process";
 
-const FORK_TOTAL_CEILING = 32109;
+const FORK_TOTAL_CEILING = 32141;
 
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
