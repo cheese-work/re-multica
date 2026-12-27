@@ -37,8 +37,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          # Older branches can use the check already shipped on main.
-          [ -f scripts/check-fork-size.mjs ] || git checkout origin/main -- scripts/check-fork-size.mjs
+          # Branches predating the ceiling must use the check shipped on main.
+          grep -q '^const FORK_TOTAL_CEILING = ' scripts/check-fork-size.mjs 2>/dev/null || git checkout origin/main -- scripts/check-fork-size.mjs
           node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
 
       - name: Check fork entries
