@@ -23,7 +23,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 // Files every change touches in passing, so sharing one says nothing.
-const NOISE = /_test\.go$|\.(test|spec)\.|__tests__|testdata|fixtures|\.sql\.go$|(^|\/)(generated|locales|i18n|migrations)\/|\.(mdx?|lock|snap|sum)$|(^|\/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/;
+export const NOISE = /_test\.go$|\.(test|spec)\.|__tests__|testdata|fixtures|\.sql\.go$|(^|\/)(generated|locales|i18n|migrations)\/|\.(mdx?|lock|snap|sum)$|(^|\/)(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml)$/;
 const STOP = new Set(
   ("a an and as at be before after by can do does for from has have in into is it its no not of off on one only or so " +
     "than that the their them then this to up use uses via when which with without you your me my " +
