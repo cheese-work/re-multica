@@ -1,8 +1,8 @@
 ### scoped-question-waits · Keep a question scoped to its waiting step
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #276
 - **Gap:** Every question parks the entire issue; independent work needs a scoped wait.
 - **Reproduce:** Ask a card with `holds_step` before this change; the issue still parks.
 - **Retire when:** Upstream supports scoped question waits and repository approval checks.

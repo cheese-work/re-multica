@@ -1253,6 +1253,7 @@
     "in_use": "使用中",
     "ready": "就緒",
     "blocked": {
+      "provider_held": "提供者已暫停",
       "offline": "離線",
       "paused": "已暫停",
       "removed": "已移除",
@@ -1267,6 +1268,7 @@
     "last_move": "上次移動：從 {{from}} 到 {{to}}。",
     "last_move_logged": "本應從 {{from}} 移到 {{to}}。",
     "reason": {
+      "provider_held": "{{from}} 的守護程序已暫停該提供者。",
       "offline": "{{from}} 當時離線。",
       "paused": "{{from}} 當時已暫停。",
       "removed": "{{from}} 已被移除。",

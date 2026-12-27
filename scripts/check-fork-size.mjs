@@ -4,7 +4,7 @@
 // PR_BODY may carry a reviewer-assessed "Fork size exemption: <reason>" line.
 import { execFileSync } from "node:child_process";
 
-const FORK_TOTAL_CEILING = 32640;
+const FORK_TOTAL_CEILING = 32141;
 
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
@@ -66,6 +66,19 @@ function ceiling(commit) {
   return match ? Number(match[1]) : null;
 }
 
+// One immutable receipt per exemption avoids a shared counter edited by every PR.
+function debtReceipts(commit) {
+  const paths = git("ls-tree", "-r", "--name-only", commit, "--", "fork-features/size-exemptions");
+  return new Map(paths.split("\n").filter(Boolean).map(path => {
+    if (!/^fork-features\/size-exemptions\/[a-z0-9-]+\.json$/.test(path)) throw new Error("invalid debt receipt path");
+    const source = git("show", `${commit}:${path}`);
+    const receipt = JSON.parse(source);
+    if (!Number.isSafeInteger(receipt.lines) || receipt.lines <= 0 ||
+        typeof receipt.repayment !== "string" || !receipt.repayment.trim()) throw new Error(`invalid debt receipt: ${path}`);
+    return [path, { ...receipt, source }];
+  }));
+}
+
 try {
   const { head, base, upstream, main } = options();
   const total = fork(head, upstream);
@@ -88,13 +101,36 @@ try {
     throw new Error(`fork total ceiling cannot rise above ${Math.min(original ?? previous, previous)}`);
   }
   if (projected < limit) throw new Error(`lower the fork total ceiling to ${projected}`);
-  if (size > 300 || projected > limit) {
+  const mergedDebt = Math.max(0, mainTotal - previous);
+  const projectedDebt = Math.max(0, projected - limit);
+  console.log(`Merged exemption debt: ${mergedDebt} production lines`);
+  console.log(`Projected exemption debt: ${projectedDebt} production lines`);
+  const mergedReceipts = debtReceipts(main);
+  const originalReceipts = debtReceipts(ancestor);
+  const receipts = debtReceipts(head);
+  for (const [path, receipt] of originalReceipts) {
+    if (receipts.get(path)?.source !== receipt.source) throw new Error(`debt receipt is immutable: ${path}`);
+  }
+  let addedDebt = 0;
+  for (const [path, receipt] of receipts) {
+    if (originalReceipts.has(path)) continue;
+    if (mergedReceipts.has(path)) throw new Error(`debt receipt already exists on main: ${path}`);
+    // Bootstrap only the debt already merged before receipt enforcement.
+    if (path === "fork-features/size-exemptions/initial.json" && mergedReceipts.size === 0 && receipt.lines === mergedDebt) continue;
+    addedDebt += receipt.lines;
+  }
+  const debtIncrease = Math.max(0, projectedDebt - mergedDebt);
+  const reportReceipts = new Map([...mergedReceipts, ...receipts]);
+  for (const [path, receipt] of reportReceipts) console.log(`Debt repayment (${path}, ${receipt.lines} lines granted): ${receipt.repayment}`);
+
+  if (size > 300 || (size > 0 && projected > limit)) {
     if (/^[ \t]*Fork size exemption:[ \t]*\S[^\r\n]*$/im.test(process.env.PR_BODY ?? "")) {
       console.log("PR description carries an exemption; independent review must assess the reason.");
     } else {
       throw new Error("PR exceeds 300 production lines or the fork total ceiling. Split it, use a plugin, or add Fork size exemption: <what leaves in return, or owner ordered feature> to the PR body.");
     }
   }
+  if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
 } catch (error) {
   console.error(`Fork size check failed: ${error.message}`);
   process.exitCode = 1;

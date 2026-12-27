@@ -354,10 +354,16 @@ func (h *Handler) groupAttachments(r *http.Request, commentIDs []pgtype.UUID) ma
 	if len(commentIDs) == 0 {
 		return nil
 	}
-	workspaceID := h.resolveWorkspaceID(r)
+	return h.groupAttachmentsForWorkspace(r, commentIDs, parseUUID(h.resolveWorkspaceID(r)))
+}
+
+func (h *Handler) groupAttachmentsForWorkspace(r *http.Request, commentIDs []pgtype.UUID, workspaceID pgtype.UUID) map[string][]AttachmentResponse {
+	if len(commentIDs) == 0 {
+		return nil
+	}
 	attachments, err := h.Queries.ListAttachmentsByCommentIDs(r.Context(), db.ListAttachmentsByCommentIDsParams{
 		Column1:     commentIDs,
-		WorkspaceID: parseUUID(workspaceID),
+		WorkspaceID: workspaceID,
 	})
 	if err != nil {
 		slog.Error("failed to load attachments for comments", "error", err)

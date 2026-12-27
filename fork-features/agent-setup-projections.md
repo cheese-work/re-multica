@@ -1,8 +1,8 @@
 ### agent-setup-projections · Role-aware setup replies
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #256
 - **Gap:** Workflow and agent read projections need consistent role filtering and explicitly partial realtime payloads.
 - **Reproduce:** Run the setup marker and redacted-save regression tests in `server/internal/handler/agent_setup_access_test.go`.
 - **Scope:** Agent and workflow response projections, partial-reply signal, and client cache regression tests.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
@@ -219,4 +220,39 @@ func cxtBackground() context.Context { return context.Background() }
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+func TestACPManagedTerminalSecretGuard(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal("fixture git failed")
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	key := "-----BEGIN " + "PRIVATE KEY-----"
+	cmd := exec.Command("git", "-C", dir, "hash-object", "-w", "--stdin")
+	cmd.Stdin = strings.NewReader(key)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal("fixture failed")
+	}
+	git("update-index", "--add", "--cacheinfo", "100644", strings.TrimSpace(string(out)), "key.txt")
+	c := &hermesClient{terminalCwd: dir, terminalCtx: context.Background()}
+	for _, payload := range []string{`{"command":"git commit -qm fixture"}`, `{"command":"git","args":["commit","-qm","fixture"]}`, `{"command":"bash","args":["-c","git commit -qm fixture"]}`, `{"command":"bash","args":["-lc","git commit -qm fixture"]}`, `{"command":"bash","args":["-c","-l","git commit -qm fixture"]}`, `{"command":"bash","args":["-c","--","git commit -qm fixture"]}`, `{"command":"bash -lc 'git commit -qm fixture'"}`} {
+		_, err := c.acpTerminalCreate(json.RawMessage(payload))
+		if err == nil || !strings.Contains(err.Error(), "private-key") {
+			t.Fatal("terminal secret was not denied")
+		}
+		if strings.Contains(err.Error(), key) {
+			t.Fatal("terminal leaked matched text")
+		}
+	}
+	if len(c.terminals) != 0 {
+		t.Fatal("guard started a process")
+	}
 }

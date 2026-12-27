@@ -1301,6 +1301,7 @@
     "in_use": "In use",
     "ready": "Ready",
     "blocked": {
+      "provider_held": "Provider held",
       "offline": "Offline",
       "paused": "Paused",
       "removed": "Removed",
@@ -1315,6 +1316,7 @@
     "last_move": "Last move: from {{from}} to {{to}}.",
     "last_move_logged": "Would have moved from {{from}} to {{to}}.",
     "reason": {
+      "provider_held": "{{from}} was held by its daemon.",
       "offline": "{{from}} was offline.",
       "paused": "{{from}} was paused.",
       "removed": "{{from}} was removed.",

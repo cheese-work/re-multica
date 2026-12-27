@@ -2179,6 +2179,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/setup-manifest", h.InspectWorkspaceTemplate)
 					r.Post("/setup-plans", h.PlanWorkspaceSetup)
 					r.With(h.RequireSelf).Post("/setups", h.ApplyWorkspaceSetup)
+					r.With(h.RequireSelf).Post("/setups/{setupID}/stage", h.StageWorkspaceSetup)
 					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)

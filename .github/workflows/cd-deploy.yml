@@ -294,3 +294,32 @@ jobs:
         env:
           CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
         run: node scripts/doop-baseline.mjs "$CANDIDATE_SHA"
+
+  # Independent of cutover/verify/record: red is an alert, never a rollback gate.
+  daemon-pin-grace:
+    needs: verify
+    if: ${{ always() && needs.verify.result == 'success' && needs.verify.outputs.served != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Allow idle-only updates without occupying the deploy runner
+        run: sleep 1800
+
+  daemon-pin:
+    needs: [verify, daemon-pin-grace]
+    if: ${{ always() && needs.verify.result == 'success' && needs.daemon-pin-grace.result == 'success' }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Observe daemon pin and release mirror (30 minute idle-only grace)
+        env:
+          CANDIDATE_SHA: ${{ needs.verify.outputs.served }}
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+        run: node scripts/cd-daemon-check.mjs

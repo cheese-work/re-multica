@@ -3,6 +3,7 @@ import reactPlugin from "eslint-plugin-react";
 import reactHooksPlugin from "eslint-plugin-react-hooks";
 import a11yPlugin from "./icon-button-name.js";
 import imePlugin from "./ime-composition-guard.js";
+import tailwindPlugin from "./container-query-variant.js";
 
 /** @type {import("eslint").Linter.Config[]} */
 export default [
@@ -29,6 +30,12 @@ export default [
     rules: {
       "multica-ime/composition-guard": "error",
     },
+  },
+  // Class strings also live in plain .ts modules (cva, constants).
+  {
+    files: ["**/*.{ts,tsx,js,jsx}"],
+    plugins: { "multica-tailwind": tailwindPlugin },
+    rules: { "multica-tailwind/container-query-variant": "error" },
   },
   // React Hooks rules apply to .ts files too — hooks (useEffect, useCallback,
   // useMemo) can live in plain .ts modules and we want exhaustive-deps to
