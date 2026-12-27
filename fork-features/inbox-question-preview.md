@@ -2,7 +2,7 @@
 
 - **Status:** delivered
 - **Verdict:** public
-- **PR:** RC-938
+- **PR:** #358
 - **Gap:** Agent question notifications fall through to a generic label, hiding the question despite structured question content being available.
 - **Reproduce:** Post an agent question, then inspect its inbox row: it only says Waiting for your answer.
 - **Retire when:** Upstream shows the first question, optional recommendation and additional-question count in the existing row.
