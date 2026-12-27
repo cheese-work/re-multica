@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -1601,6 +1602,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 // not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
 // only counted, and daemons that predate it omit it.
 type DaemonHeartbeatRequest struct {
+	ProviderHolds map[string]protocol.ProviderHoldReport `json:"provider_holds,omitempty"`
 	protocol.DaemonHeartbeatRequestPayload
 	RuntimeIDs []string `json:"runtime_ids"`
 	Reason     string   `json:"reason"`
@@ -1938,6 +1940,10 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 			slog.Warn("heartbeat batch: record liveness failed", "runtime_id", entry.canonicalID, "error", err)
 			continue
 		}
+		payload.ProviderHold = nil
+		if report, ok := req.ProviderHolds[entry.sentID]; ok {
+			payload.ProviderHold = &report
+		}
 		payload.RuntimeID = entry.canonicalID
 		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
 		if err != nil || ack == nil {
@@ -2212,6 +2218,19 @@ type heartbeatMetrics struct {
 // in turn under heartbeatHasPendingTimeout.
 func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req protocol.DaemonHeartbeatRequestPayload, redisRound *heartbeatRedisRound) (*protocol.DaemonHeartbeatAckPayload, heartbeatMetrics, error) {
 	var m heartbeatMetrics
+
+	// All transports reach here only after runtime authorization.
+	if req.ProviderHold != nil {
+		var since pgtype.Timestamptz
+		if at := req.ProviderHold.Since; at != nil && !at.IsZero() {
+			since = pgtype.Timestamptz{Time: *at, Valid: true}
+		}
+		if err := h.Queries.SetRuntimeProviderHold(ctx, db.SetRuntimeProviderHoldParams{
+			ID: parseUUID(runtimeID), Since: since,
+		}); err != nil {
+			return nil, m, fmt.Errorf("record provider hold: %w", err)
+		}
+	}
 
 	slog.Debug("daemon heartbeat", "runtime_id", runtimeID)
 
@@ -4513,9 +4532,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// record with the claim, in place of its opening reads (MUL-11514).
 		// Decided after the resume source, since only a run that resumes
 		// nothing opens with those reads.
-		if claimNeedsFirstTurnIssue(r, task, &resp) {
+		needsPack := claimNeedsFirstTurnIssue(r, task, &resp)
+		if !featureflags.IssueStartPackEnabled(r.Context(), h.FeatureFlags) {
+			needsPack = legacyClaimNeedsFirstTurnIssue(r, task, &resp)
+		}
+		if needsPack {
 			var handed db.Issue
-			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue)
+			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue, func() *resumedRunAnchor {
+				if resp.PriorSessionResumeUnavailable {
+					return nil
+				}
+				return resumeAnchor
+			}())
 			// The record may carry a description flushed from the live
 			// session after the snapshot above was taken; the snapshot must
 			// describe what this run was handed.

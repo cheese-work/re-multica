@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 const (
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
@@ -127,6 +130,8 @@ const (
 	// read and comment scan (MUL-11514). The server only reads and renders the
 	// issue for daemons that say so; an older one would drop it unread.
 	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
+	// V2 carries discussion, stored work state and read-policy metadata.
+	DaemonCapabilityFirstTurnIssueV2 = "first-turn-issue-v2"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -660,14 +665,21 @@ type ChatSessionUpdatedPayload struct {
 	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
+// ProviderHoldReport is an explicit breaker snapshot. An empty report clears a
+// hold; an absent report is an old daemon and leaves the heartbeat path alone.
+type ProviderHoldReport struct {
+	Since *time.Time `json:"since,omitempty"`
+}
+
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket
 // to update last_seen_at and pull pending actions for a single runtime.
 // Mirrors the body of POST /api/daemon/heartbeat so both transports share
 // identical semantics.
 type DaemonHeartbeatRequestPayload struct {
-	RestartInstance     *RestartInstance `json:"restart_instance,omitempty"`
-	RuntimeID           string           `json:"runtime_id"`
-	SupportsBatchImport bool             `json:"supports_batch_import,omitempty"`
+	ProviderHold        *ProviderHoldReport `json:"provider_hold,omitempty"`
+	RestartInstance     *RestartInstance    `json:"restart_instance,omitempty"`
+	RuntimeID           string              `json:"runtime_id"`
+	SupportsBatchImport bool                `json:"supports_batch_import,omitempty"`
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
@@ -744,12 +756,13 @@ const DaemonHeartbeatMaxBatchRuntimes = 200
 // predates it answers 400 "runtime_id is required", and the daemon then falls
 // back to the single-runtime form.
 type DaemonHeartbeatBatchRequest struct {
-	RestartInstance      *RestartInstance `json:"restart_instance,omitempty"`
-	RuntimeIDs           []string         `json:"runtime_ids"`
-	Reason               string           `json:"reason,omitempty"`
-	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
-	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
-	Resources            Resources        `json:"resources,omitempty"`
+	ProviderHolds        map[string]ProviderHoldReport `json:"provider_holds,omitempty"`
+	RestartInstance      *RestartInstance              `json:"restart_instance,omitempty"`
+	RuntimeIDs           []string                      `json:"runtime_ids"`
+	Reason               string                        `json:"reason,omitempty"`
+	SupportsBatchImport  bool                          `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool                          `json:"supports_queued_update,omitempty"`
+	Resources            Resources                     `json:"resources,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

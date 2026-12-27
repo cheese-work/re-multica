@@ -1253,6 +1253,7 @@
     "in_use": "사용 중",
     "ready": "준비됨",
     "blocked": {
+      "provider_held": "공급자 일시 중지",
       "offline": "오프라인",
       "paused": "일시 중지됨",
       "removed": "삭제됨",
@@ -1267,6 +1268,7 @@
     "last_move": "마지막 이동: {{from}}에서 {{to}}(으)로.",
     "last_move_logged": "{{from}}에서 {{to}}(으)로 이동했을 것입니다.",
     "reason": {
+      "provider_held": "{{from}}의 데몬이 공급자를 일시 중지했습니다.",
       "offline": "{{from}} 런타임이 오프라인이었습니다.",
       "paused": "{{from}} 런타임이 일시 중지되어 있었습니다.",
       "removed": "{{from}} 런타임이 삭제되었습니다.",

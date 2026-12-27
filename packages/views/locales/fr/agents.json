@@ -1301,6 +1301,7 @@
     "in_use": "Utilisé",
     "ready": "Prêt",
     "blocked": {
+      "provider_held": "Fournisseur suspendu",
       "offline": "Hors ligne",
       "paused": "En pause",
       "removed": "Supprimé",
@@ -1315,6 +1316,7 @@
     "last_move": "Dernier changement : de {{from}} à {{to}}.",
     "last_move_logged": "Serait passé de {{from}} à {{to}}.",
     "reason": {
+      "provider_held": "Le daemon de {{from}} a suspendu le fournisseur.",
       "offline": "{{from}} était hors ligne.",
       "paused": "{{from}} était en pause.",
       "removed": "{{from}} a été supprimé.",

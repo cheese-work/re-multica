@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 )
 
@@ -271,8 +270,7 @@ func newTrashEntryName(base string) string {
 	return fmt.Sprintf("%s%d-%s-%s", gcTrashEntryPrefix, time.Now().UnixNano(), hex.EncodeToString(buf[:]), sanitized)
 }
 
-// removeTreeLinkSafe unlinks any nested symlinks or Windows directory junctions
-// before calling os.RemoveAll so link targets outside root can never be touched.
+// removeTreeLinkSafe makes real dirs writable and unlinks links within os.Root.
 func removeTreeLinkSafe(root string) error {
 	info, err := os.Lstat(root)
 	if err != nil {
@@ -285,23 +283,25 @@ func removeTreeLinkSafe(root string) error {
 		return os.Remove(root)
 	}
 	if info.IsDir() {
-		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || p == root {
+		tree, err := os.OpenRoot(root)
+		if err != nil {
+			return err
+		}
+		_ = fs.WalkDir(tree.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
 				return nil
 			}
 			if d.Type()&linkedDirModes != 0 {
-				_ = os.Remove(p)
+				_ = tree.Remove(p)
 				if d.IsDir() {
 					return filepath.SkipDir
 				}
+			} else if d.IsDir() {
+				_ = tree.Chmod(p, 0o700)
 			}
 			return nil
 		})
-		// A daemon killed mid-task never purged its task cache, and RemoveAll
-		// cannot unlink files under a Go module cache's read-only dirs. Not
-		// gated on the isolation flag, which may be off again by now. RemoveAll
-		// below reports anything the purge could not clear.
-		_, _ = execenv.PurgeTaskCacheDir(filepath.Join(root, execenv.TaskCacheDirName))
+		tree.Close()
 	}
 	return os.RemoveAll(root)
 }

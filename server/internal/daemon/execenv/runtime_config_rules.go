@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -317,7 +316,7 @@ func splitBriefSections(text string) []string {
 // The override replaces whatever core.excludesFile the user configured, so the
 // new file, written under envRoot, starts with that file's patterns.
 func ExcludeRuntimeFilesFromGit(agentEnv map[string]string, workDir, envRoot string, patterns ...string) error {
-	env := os.Environ()
+	var env []string
 	for k, v := range agentEnv {
 		env = append(env, k+"="+v)
 	}
@@ -353,12 +352,10 @@ func ExcludeRuntimeFilesFromGit(agentEnv map[string]string, workDir, envRoot str
 }
 
 // userGitExcludesFile returns the excludes file git would use in workDir
-// under env: core.excludesFile, else git's XDG default.
-func userGitExcludesFile(workDir string, env []string) string {
-	cmd := exec.Command("git", "-C", workDir, "config", "--get", "core.excludesFile")
-	cmd.Env = env
-	if out, err := cmd.Output(); err == nil {
-		if path := strings.TrimSpace(string(out)); path != "" {
+// under extraEnv: core.excludesFile, else git's XDG default.
+func userGitExcludesFile(workDir string, extraEnv []string) string {
+	if out, err := gitConfigValue(workDir, extraEnv, "core.excludesFile"); err == nil {
+		if path := strings.TrimSpace(out); path != "" {
 			return expandHome(path)
 		}
 	}

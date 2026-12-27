@@ -242,3 +242,135 @@ func TestCIWaitHookSecretReviewDelta(t *testing.T) {
 	stage("++ " + key)
 	check("git commit -m plus", true)
 }
+
+func followupCheck(t *testing.T, dir, command string, deny bool) {
+	t.Helper()
+	out := runCIWaitHook(t, secretInput(dir, command))
+	if strings.Contains(out, `"permissionDecision":"deny"`) != deny || (deny && !strings.Contains(out, "rule=")) {
+		t.Errorf("unexpected guard decision for %q", command)
+	}
+	if strings.Contains(out, syntheticToken()) || strings.Contains(out, "-----BEGIN "+"PRIVATE KEY-----") {
+		t.Fatal("matched text leaked")
+	}
+}
+
+// RC-841 review 8112547883: moving published content adds no new secret.
+func TestCIWaitHookSecretRename(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	for _, kind := range []string{"key", "token"} {
+		for _, added := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/added=%t", kind, added), func(t *testing.T) {
+				dir, git, stage := secretRepo(t)
+				secret := syntheticToken()
+				if kind == "key" {
+					secret = "-----BEGIN " + "PRIVATE KEY-----"
+				}
+				content := secret + "\n" + strings.Repeat("unchanged fixture content\n", 20)
+				stage(content)
+				git("commit", "-qm", "published fixture")
+				git("update-ref", "refs/remotes/origin/main", "HEAD")
+				git("checkout-index", "-f", "-a")
+				git("mv", "sample.txt", "moved.txt")
+				if added {
+					if err := os.WriteFile(filepath.Join(dir, "moved.txt"), []byte(content+syntheticToken()+"\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					git("add", "moved.txt")
+				}
+				followupCheck(t, dir, "git commit -m move", added)
+				git("commit", "-qm", "move fixture")
+				followupCheck(t, dir, "git push origin HEAD:main", added)
+			})
+		}
+	}
+}
+
+// Producto follow-up to review 8111856256: actual pre-tool boundary controls.
+func TestCIWaitHookFollowupOptions(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	dir, _, stage := secretRepo(t)
+	commands := []string{"git commit --no-verify -m x", "git commit -n -m x", "git commit -S -m x", "git commit -qSfixture -m x", "git commit --gpg-sign=fixture -m x", "bash -c -l 'git commit -m x'", "bash -c -e 'git commit -m x'", "bash -c -- 'git commit -m x'"}
+	for _, c := range commands {
+		followupCheck(t, dir, c, false)
+	}
+	stage(syntheticToken())
+	for _, c := range commands {
+		followupCheck(t, dir, c, true)
+	}
+}
+
+func TestCIWaitHookFollowupMergeCommit(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	dir, git, stage := secretRepo(t)
+	commit := func(message string, parents ...string) string {
+		args := []string{"commit-tree", git("write-tree"), "-m", message}
+		for _, parent := range parents {
+			args = append(args, "-p", parent)
+		}
+		return git(args...)
+	}
+	stage("base")
+	base := commit("base", git("rev-parse", "HEAD"))
+	stage("left")
+	left := commit("left", base)
+	key := "-----BEGIN " + "PRIVATE KEY-----"
+	stage(key)
+	right := commit("right", base)
+	git("update-ref", "refs/remotes/origin/main", right)
+	git("reset", "--hard", left)
+	c := exec.Command("git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "merge", "--no-commit", right)
+	// A real unresolved merge leaves MERGE_HEAD; never print conflict contents.
+	if c.Run() == nil {
+		t.Fatal("expected fixture conflict")
+	}
+	git("rev-parse", "--verify", "MERGE_HEAD")
+	git("read-tree", right)
+	followupCheck(t, dir, "git commit --no-edit", false)
+	stage("new resolution\n" + syntheticToken() + "\n")
+	followupCheck(t, dir, "git commit --no-edit", true)
+	// Same rule and line in another file must not suppress a new finding.
+	git("read-tree", right)
+	git("update-index", "--add", "--cacheinfo", "100644", git("rev-parse", ":sample.txt"), "other.txt")
+	followupCheck(t, dir, "git commit --no-edit", true)
+}
+
+func TestCIWaitHookFollowupTagBatch(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	dir, git, stage := secretRepo(t)
+	var refs strings.Builder
+	head := gitHead(t, dir)
+	for i := range 1000 {
+		fmt.Fprintf(&refs, "create refs/tags/fixture-%04d %s\n", i, head)
+	}
+	c := exec.Command("git", "-C", dir, "update-ref", "--stdin")
+	c.Stdin = strings.NewReader(refs.String())
+	if c.Run() != nil {
+		t.Fatal("fixture refs failed")
+	}
+	followupCheck(t, dir, "git push --tags origin", false) // 1000 commit tags alone must fit the scan budget.
+	stage("clean")
+	tree := git("write-tree")
+	blob := git("rev-parse", ":sample.txt")
+	git("tag", "clean-tree", tree)
+	git("tag", "clean-blob", blob)
+	followupCheck(t, dir, "git push --tags origin", false)
+	stage(syntheticToken())
+	git("tag", "secret-tree", git("write-tree"))
+	followupCheck(t, dir, "git push --tags origin", true)
+	git("tag", "-d", "secret-tree")
+	git("tag", "secret-blob", git("rev-parse", ":sample.txt"))
+	followupCheck(t, dir, "git push --tags origin", true)
+	// A blob already reachable from the remote is unchanged published history.
+	old := git("commit-tree", git("write-tree"), "-p", gitHead(t, dir), "-m", "published")
+	git("update-ref", "refs/remotes/origin/main", old)
+	followupCheck(t, dir, "git push --tags origin", false)
+}
+
+func gitHead(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal("fixture HEAD failed")
+	}
+	return strings.TrimSpace(string(out))
+}

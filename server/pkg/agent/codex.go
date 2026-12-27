@@ -1521,7 +1521,8 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 					"version": "0.2.0",
 				},
 				"capabilities": map[string]any{
-					"experimentalApi": true,
+					"experimentalApi":           true,
+					"optOutNotificationMethods": []string{"turn/diff/updated"},
 				},
 			})
 			if err != nil {

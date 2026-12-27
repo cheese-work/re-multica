@@ -13,7 +13,7 @@ function fixture(t) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid",
-    GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid", PR_BODY: "" });
+    GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid", PR_BODY: "", PR_TITLE: "fix: repair regression" });
   const git = (...args) => execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   const put = (path, lines) => {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
@@ -26,15 +26,19 @@ function fixture(t) {
   commit();
   git("update-ref", "refs/remotes/upstream/main", "HEAD");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const check = (args = [], body = "") => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
-    cwd, env: { ...env, PR_BODY: body }, encoding: "utf8",
+  const check = (args = [], body = "", title = "fix: repair regression") => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
+    cwd, env: { ...env, PR_BODY: body, PR_TITLE: title }, encoding: "utf8",
   });
   const workflow = readFileSync(new URL("../.github/workflows/upstream-conflicts.yml", import.meta.url), "utf8");
   const block = workflow.split("      - name: Check fork size")[1].split("      - name: Check fork entries")[0]
     .split("        run: |\n")[1].split("\n").map(line => line.replace(/^          /, "")).join("\n");
-  const workflowCheck = () => spawnSync("bash", ["-e", "-c", block], { cwd, env: { ...env,
-    BASE_SHA: git("rev-parse", "origin/main"), HEAD_SHA: git("rev-parse", "HEAD") }, encoding: "utf8" });
-  return { git, put, commit, check, ceiling, workflowCheck };
+  const workflowCheck = (body = "", title = "fix: repair regression") => spawnSync("bash", ["-e", "-o", "pipefail", "-c", block], { cwd, env: { ...env,
+    PR_BODY: body, PR_TITLE: title, GITHUB_STEP_SUMMARY: join(cwd, "summary.md"), BASE_SHA: git("rev-parse", "origin/main"), HEAD_SHA: git("rev-parse", "HEAD") }, encoding: "utf8" });
+  const receipt = (lines) => {
+    mkdirSync(join(cwd, "fork-features/size-exemptions"), { recursive: true });
+    writeFileSync(join(cwd, "fork-features/size-exemptions/test.json"), JSON.stringify({ lines, repayment: "Remove adapter after upstream acceptance" }));
+  };
+  return { git, put, commit, check, ceiling, workflowCheck, receipt };
 }
 
 test("300 production lines pass and 301 fail, with all three counts printed", (t) => {
@@ -57,7 +61,7 @@ test("301 needs a nonempty exemption on its own line", (t) => {
   for (const body of ["", "Fork size exemption:", "Fork size exemption:\nNo reason on the line", "text Fork size exemption: reason"]) {
     assert.equal(f.check([], body).status, 1, body);
   }
-  assert.equal(f.check([], "Summary\nFork size exemption: compatibility adapter cannot be split\n").status, 0);
+  assert.equal(f.check([], "Summary\nFork size exemption: security - compatibility adapter exposes credentials\n").status, 0);
 });
 
 test("a sync merge alone costs zero even while upstream advances", (t) => {
@@ -150,9 +154,10 @@ test("total ceiling blocks incremental growth, permits a reviewed exemption, and
   f.put("server/small.go", 1); f.commit();
   assert.equal(f.check().status, 1);
   assert.match(f.check().stderr, /ceiling/);
-  assert.equal(f.check([], "Fork size exemption: owner ordered the feature").status, 0);
+  f.receipt(1); f.commit();
+  assert.equal(f.check([], "Fork size exemption: fix - broken retry").status, 0);
   f.ceiling(32641); f.commit();
-  assert.equal(f.check([], "Fork size exemption: owner ordered the feature").status, 1);
+  assert.equal(f.check([], "Fork size exemption: fix - broken retry").status, 1);
 });
 
 test("every reduction ratchets the ceiling to the reached total", (t) => {
@@ -201,7 +206,7 @@ test("an unchanged stale ceiling uses main's lowered ceiling for a docs PR", (t)
   f.git("checkout", "stale"); f.put("docs/note.md", 1); f.commit();
   assert.equal(f.check().status, 0, f.check().stderr);
   f.ceiling(101); f.commit();
-  assert.equal(f.check([], "Fork size exemption: owner ordered feature").status, 1);
+  assert.equal(f.check([], "Fork size exemption: fix - broken retry").status, 1);
 });
 
 
@@ -221,4 +226,165 @@ test("deletions recover an exempted main above its ceiling without another exemp
   assert.match(f.check().stderr, /lower.*90/);
   f.ceiling(90); f.commit();
   assert.equal(f.check().status, 0, f.check().stderr);
+});
+
+
+test("exemptions require a per-PR debt receipt and include existing merged debt", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 32640); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/new.go", 20); f.commit();
+  const body = "Fork size exemption: fix - broken retry";
+  const missing = f.check([], body);
+  assert.equal(missing.status, 1, missing.stdout);
+  assert.match(missing.stderr, /debt receipt/);
+  const receipt = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/new.json");
+  mkdirSync(dirname(receipt), { recursive: true });
+  writeFileSync(receipt, JSON.stringify({ lines: 20, repayment: "Remove the compatibility adapter when upstream ships it" }));
+  f.commit();
+  const accepted = f.check([], body);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /Projected exemption debt: 20/);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const merged = f.check();
+  assert.equal(merged.status, 0, merged.stderr);
+  assert.match(merged.stdout, /Merged exemption debt: 20/);
+  assert.match(merged.stdout, /Remove the compatibility adapter/);
+  f.put("server/new.go", 10); f.commit();
+  const repayment = f.check();
+  assert.equal(repayment.status, 0, repayment.stderr);
+  assert.match(repayment.stdout, /Projected exemption debt: 10/);
+});
+
+
+test("debt receipts reject wrong amounts, blank plans and edits to merged grants", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 32640); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/new.go", 20); f.receipt(19); f.commit();
+  const body = "Fork size exemption: fix - broken retry";
+  assert.match(f.check([], body).stderr, /debt receipt must record 20/);
+  const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/test.json");
+  writeFileSync(path, JSON.stringify({ lines: 20, repayment: " " })); f.commit();
+  assert.match(f.check([], body).stderr, /invalid debt receipt/);
+  f.receipt(20); f.commit();
+  assert.equal(f.check([], body).status, 0);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.receipt(21); f.commit();
+  assert.match(f.check().stderr, /debt receipt is immutable/);
+});
+
+test("concurrent exempted branches add their own receipts against updated main", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 32640); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("branch", "parallel");
+  f.put("server/first.go", 20); f.receipt(20); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("checkout", "parallel");
+  f.put("server/second.go", 30); f.receipt(30);
+  f.git("add", ".");
+  f.git("mv", "fork-features/size-exemptions/test.json", "fork-features/size-exemptions/second.json"); f.commit();
+  const result = f.check([], "Fork size exemption: fix - broken retry");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Merged exemption debt: 20/);
+  assert.match(result.stdout, /Projected exemption debt: 50/);
+});
+
+
+test("initial receipt bootstraps exactly the 602 already-merged lines", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 33242); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/initial.json");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ lines: 602, repayment: "No committed removal yet" })); f.commit();
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Merged exemption debt: 602/);
+  assert.match(result.stdout, /Projected exemption debt: 602/);
+  f.put("server/new.go", 1); f.commit();
+  assert.match(f.check([], "Fork size exemption: fix - broken retry").stderr, /debt receipt must record 1/);
+});
+
+
+test("only classified fixes and security may grow above the ceiling", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/new.go", 1); f.receipt(1); f.commit();
+  for (const [body, title] of [
+    ["", "feat: new feature"],
+    ["Fork size exemption: owner ordered feature", "feat: new feature"],
+    ["Fork size exemption: fix - broken retry", "feat: new feature"],
+    ["Fork size exemption: fix - ", "fix: retry"],
+    ["Fork size exemption: security -", "security: guard"],
+    ["Fork size exemption: feature - requested", "fix: feature"],
+  ]) {
+    const result = f.check([], body, title);
+    assert.equal(result.status, 1, body + result.stdout);
+    assert.match(result.stderr, /remove as many net production lines as the PR adds, in the same PR/);
+  }
+  for (const [body, title] of [
+    ["Fork size exemption: fix - broken retry", "fix: retry"],
+    ["Fork size exemption: fix - broken retry", "fix(cli)!: retry [squash]"],
+    ["Fork size exemption: security - exposed credential", "ci: guard"],
+  ]) {
+    const result = f.check([], body, title);
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
+
+test("plain git revert repays an exempted grant and removes its receipt", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/new.go", 20); f.receipt(20); const grant = f.commit();
+  const accepted = f.check([], "Fork size exemption: fix - broken retry");
+  assert.equal(accepted.status, 0, accepted.stderr);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("revert", "--no-edit", grant);
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Projected exemption debt: 10/);
+});
+
+test("receipts cannot be deleted without enough production repayment", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.receipt(10); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("rm", "fork-features/size-exemptions/test.json"); f.commit();
+  assert.equal(f.check().status, 1);
+  f.put("server/existing.go", 109); f.commit();
+  assert.equal(f.check().status, 1);
+});
+
+test("a zero-growth feature above the ceiling needs no exemption", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/existing.go", 100); f.put("server/feature.go", 10); f.commit();
+  const result = f.check([], "", "feat: replacement");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PR size: 0 /);
+});
+
+
+test("workflow applies main policy to a receipt-aware stale head and passes metadata", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  writeFileSync(join(cwd, "scripts/check-fork-size.mjs"), 'function debtReceipts() {}\nconsole.log("old permissive check");\n');
+  f.put("server/new.go", 1); f.receipt(1); f.commit();
+  const denied = f.workflowCheck("Fork size exemption: owner ordered feature", "feat: addition");
+  assert.equal(denied.status, 1, denied.stdout);
+  assert.match(denied.stderr, /remove as many net production lines/);
+  assert.equal(f.workflowCheck("Fork size exemption: fix - broken retry", "feat: addition").status, 1);
+  const accepted = f.workflowCheck("Fork size exemption: fix - broken retry", "fix(cli): retry");
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const workflow = readFileSync(new URL("../.github/workflows/upstream-conflicts.yml", import.meta.url), "utf8");
+  assert.match(workflow, /PR_TITLE: \$\{\{ github.event.pull_request.title \}\}/);
+  assert.match(workflow, /types: \[[^\]]*edited[^\]]*\]/);
 });
