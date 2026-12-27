@@ -255,7 +255,7 @@ func scanSecretPush(ctx context.Context, cwd string, args []string) string {
 		}
 	}
 	if len(commits) > 0 {
-		patch, err := secretGitInput(ctx, cwd, strings.Join(commits, "\n")+"\n", "log", "--stdin", "--format=", "-p", "--diff-merges=remerge", "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=0", "--no-renames", "--not", "--remotes="+remote)
+		patch, err := secretGitInput(ctx, cwd, strings.Join(commits, "\n")+"\n", "log", "--stdin", "--format=", "-p", "--diff-merges=remerge", "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=0", "--find-renames", "--not", "--remotes="+remote)
 		if err != nil {
 			return scanUnavailable
 		}
@@ -363,7 +363,7 @@ func scanSecretCommit(ctx context.Context, cwd string, all bool) string {
 		} else if parent != "HEAD" || len(parents) > 1 {
 			args = append(args, parent)
 		}
-		patch, err := secretGit(ctx, cwd, append(args, "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", "--")...)
+		patch, err := secretGit(ctx, cwd, append(args, "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=0", "--")...)
 		if err != nil {
 			return scanUnavailable
 		}

@@ -254,6 +254,37 @@ func followupCheck(t *testing.T, dir, command string, deny bool) {
 	}
 }
 
+// RC-841 review 8112547883: moving published content adds no new secret.
+func TestCIWaitHookSecretRename(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	for _, kind := range []string{"key", "token"} {
+		for _, added := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/added=%t", kind, added), func(t *testing.T) {
+				dir, git, stage := secretRepo(t)
+				secret := syntheticToken()
+				if kind == "key" {
+					secret = "-----BEGIN " + "PRIVATE KEY-----"
+				}
+				content := secret + "\n" + strings.Repeat("unchanged fixture content\n", 20)
+				stage(content)
+				git("commit", "-qm", "published fixture")
+				git("update-ref", "refs/remotes/origin/main", "HEAD")
+				git("checkout-index", "-f", "-a")
+				git("mv", "sample.txt", "moved.txt")
+				if added {
+					if err := os.WriteFile(filepath.Join(dir, "moved.txt"), []byte(content+syntheticToken()+"\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					git("add", "moved.txt")
+				}
+				followupCheck(t, dir, "git commit -m move", added)
+				git("commit", "-qm", "move fixture")
+				followupCheck(t, dir, "git push origin HEAD:main", added)
+			})
+		}
+	}
+}
+
 // Producto follow-up to review 8111856256: actual pre-tool boundary controls.
 func TestCIWaitHookFollowupOptions(t *testing.T) {
 	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
