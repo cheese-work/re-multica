@@ -290,3 +290,19 @@ test("concurrent exempted branches add their own receipts against updated main",
   assert.match(result.stdout, /Merged exemption debt: 20/);
   assert.match(result.stdout, /Projected exemption debt: 50/);
 });
+
+
+test("initial receipt bootstraps exactly the 602 already-merged lines", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 33242); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/initial.json");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ lines: 602, repayment: "No committed removal yet" })); f.commit();
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Merged exemption debt: 602/);
+  assert.match(result.stdout, /Projected exemption debt: 602/);
+  f.put("server/new.go", 1); f.commit();
+  assert.match(f.check([], "Fork size exemption: owner ordered feature").stderr, /debt receipt must record 1/);
+});
