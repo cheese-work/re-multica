@@ -4,9 +4,11 @@ package daemon
 
 import (
 	"context"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +93,63 @@ func TestHermesManagedMcpGuardRetriesOnceInFreshSession(t *testing.T) {
 			}
 			if shouldRetryWithFreshSession(first, "ses_old", 0, "hermes") {
 				t.Fatal("no retry without the opt-in")
+			}
+		})
+	}
+}
+
+// A connection outage takes the server's delayed retry path even on resume;
+// a fresh session cannot repair an unavailable endpoint.
+func TestHermesManagedMcpConnectionOutage(t *testing.T) {
+	script := strings.ReplaceAll(fakeHermesDeadLoopOnResume,
+		"Editor MCP server 'doop' drift check failed: MCP event loop is not running",
+		"MCP server 'doop' connected successfully")
+	// Emit before either session RPC responds, mirroring Hermes startup discovery.
+	script = strings.ReplaceAll(script, "printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"sessionId\"",
+		"[ -z \"$HERMES_TEST_UNAVAILABLE\" ] || printf \"Failed to connect to MCP server 'doop': connection refused\\n\" >&2\n      printf '{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"sessionId\"")
+	fakePath := filepath.Join(t.TempDir(), "hermes")
+	writeTestExecutable(t, fakePath, []byte(script))
+	run := func(resume string, unavailable bool) agent.Result {
+		env := map[string]string{"HERMES_HOME": t.TempDir(), "HERMES_MCP_LOAD_GUARD": "1"}
+		if unavailable {
+			env["HERMES_TEST_UNAVAILABLE"] = "1"
+		}
+		backend, err := agent.New("hermes", agent.Config{ExecutablePath: fakePath, Env: env, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		session, err := backend.Execute(ctx, "use required tools", agent.ExecOptions{
+			Timeout: 10 * time.Second, ResumeSessionID: resume, ResumeExpected: resume != "",
+			McpConfig: []byte(`{"mcpServers":{"doop":{"type":"http","url":"https://doop.example.test/mcp"}}}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range session.Messages {
+		}
+		return <-session.Result
+	}
+	for _, resume := range []string{"", "ses_old"} {
+		t.Run("resume="+resume, func(t *testing.T) {
+			failed := run(resume, true)
+			if failed.Status != "failed" || failed.SessionID != "" {
+				t.Fatalf("outage must fail closed: %+v", failed)
+			}
+			if got := taskfailure.Classify(failed.Error); got != taskfailure.ReasonManagedMCPUnavailable {
+				t.Fatalf("reason = %q: %+v", got, failed)
+			}
+			if shouldRetryWithFreshSession(failed, resume, 0, "hermes") {
+				t.Fatal("outage must wait for delayed server retry")
+			}
+			recovered := run("", false)
+			if recovered.Status != "completed" {
+				t.Fatalf("healthy retry: %+v", recovered)
+			}
+			exhausted := run("", true)
+			if exhausted.Status != "failed" {
+				t.Fatalf("persistent outage must stay failed: %+v", exhausted)
 			}
 		})
 	}

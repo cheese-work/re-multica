@@ -139,7 +139,10 @@ def collect(probes, issue, repos, agents, runtimes):
         for a in agents:
             if not author_lab or not lab(a.get("model")) or lab(a.get("model")) == author_lab:
                 continue
-            if a.get("name") not in ("ReviewMan", "Captain Lead"):
+            # Display names may change; roles remain bare or in trailing parentheses.
+            name = a.get("name") or ""
+            role = re.search(r"\(([^()]+)\)\Z", name)
+            if (role[1] if role else name) not in ("ReviewMan", "Captain Lead"):
                 continue
             runtime = next((r for r in runtimes if r.get("id") == a.get("runtime_id")), {})
             if runtime.get("status") == "offline" or runtime.get("paused_at"):
