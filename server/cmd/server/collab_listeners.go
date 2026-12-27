@@ -65,11 +65,10 @@ func registerCollabListeners(bus *events.Bus, client collabRevalidator) {
 		}
 	})
 
-	// A project's visibility or members decide who sees its issues. Docs do
-	// not depend on projects.
+	// Project access changes invalidate both issue and document tickets.
 	for _, eventType := range []string{protocol.EventProjectUpdated, protocol.EventProjectMembersChanged, protocol.EventProjectDeleted} {
 		bus.Subscribe(eventType, func(e events.Event) {
-			revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID, Type: "issue"})
+			revalidate(collab.RevalidateRequest{WorkspaceID: e.WorkspaceID})
 		})
 	}
 

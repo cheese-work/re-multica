@@ -40,6 +40,7 @@ type DocSummaryResponse struct {
 	Revision      int64    `json:"revision"`
 	VersionCount  int32    `json:"version_count"`
 	Visibility    string   `json:"visibility"`
+	ProjectID     *string  `json:"project_id,omitempty"`
 	OwnerID       *string  `json:"owner_id"`
 	CreatedByType string   `json:"created_by_type"`
 	CreatedByID   string   `json:"created_by_id"`
@@ -61,6 +62,7 @@ type DocFolderResponse struct {
 	Title         string   `json:"title"`
 	Position      *float64 `json:"position"`
 	Visibility    string   `json:"visibility"`
+	ProjectID     *string  `json:"project_id,omitempty"`
 	OwnerID       *string  `json:"owner_id"`
 	CreatedByType string   `json:"created_by_type"`
 	CreatedByID   string   `json:"created_by_id"`
@@ -110,6 +112,7 @@ func docToSummary(d db.Doc) DocSummaryResponse {
 		Revision:      d.Revision,
 		VersionCount:  d.VersionCount,
 		Visibility:    d.Visibility,
+		ProjectID:     uuidToPtr(d.ProjectID),
 		OwnerID:       uuidToPtr(d.OwnerID),
 		CreatedByType: d.CreatedByType,
 		CreatedByID:   uuidToString(d.CreatedByID),
@@ -130,6 +133,7 @@ func docListRowToSummary(d db.ListVisibleDocsRow) DocSummaryResponse {
 		Revision:      d.Revision,
 		VersionCount:  d.VersionCount,
 		Visibility:    d.Visibility,
+		ProjectID:     uuidToPtr(d.ProjectID),
 		OwnerID:       uuidToPtr(d.OwnerID),
 		CreatedByType: d.CreatedByType,
 		CreatedByID:   uuidToString(d.CreatedByID),
@@ -148,6 +152,7 @@ func docFolderToResponse(f db.DocFolder) DocFolderResponse {
 		Title:         f.Title,
 		Position:      float8ToPtr(f.Position),
 		Visibility:    f.Visibility,
+		ProjectID:     uuidToPtr(f.ProjectID),
 		OwnerID:       uuidToPtr(f.OwnerID),
 		CreatedByType: f.CreatedByType,
 		CreatedByID:   uuidToString(f.CreatedByID),
@@ -273,7 +278,7 @@ func (h *Handler) loadDoc(w http.ResponseWriter, r *http.Request, wsUUID pgtype.
 		}
 		return db.Doc{}, false
 	}
-	if !canAccessDoc(doc.Visibility, doc.OwnerID, h.docViewerID(r)) {
+	if !h.canReadScopedDoc(r, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return db.Doc{}, false
 	}
@@ -303,7 +308,7 @@ func (h *Handler) lockDocForWrite(w http.ResponseWriter, r *http.Request, q *db.
 		}
 		return db.Doc{}, false
 	}
-	if !canAccessDoc(doc.Visibility, doc.OwnerID, viewer) {
+	if !canReadScopedDocOn(r, q, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return db.Doc{}, false
 	}
@@ -312,7 +317,8 @@ func (h *Handler) lockDocForWrite(w http.ResponseWriter, r *http.Request, q *db.
 
 // requireDocFolder checks that a target folder exists in the workspace and is
 // visible to viewer. A nil or empty id means root (returns nil folder).
-func requireDocFolder(ctx context.Context, w http.ResponseWriter, q *db.Queries, wsUUID pgtype.UUID, viewer pgtype.UUID, id *string, field string) (pgtype.UUID, *db.DocFolder, bool) {
+func (h *Handler) requireDocFolder(r *http.Request, w http.ResponseWriter, q *db.Queries, wsUUID pgtype.UUID, viewer pgtype.UUID, id *string, field string) (pgtype.UUID, *db.DocFolder, bool) {
+	ctx := r.Context()
 	if id == nil || *id == "" {
 		return pgtype.UUID{}, nil, true
 	}
@@ -329,7 +335,7 @@ func requireDocFolder(ctx context.Context, w http.ResponseWriter, q *db.Queries,
 		}
 		return pgtype.UUID{}, nil, false
 	}
-	if !canAccessDoc(folder.Visibility, folder.OwnerID, viewer) {
+	if !canReadScopedDocOn(r, q, wsUUID, folder.Visibility, folder.OwnerID, folder.ProjectID, viewer) {
 		writeError(w, http.StatusBadRequest, "folder not found")
 		return pgtype.UUID{}, nil, false
 	}
@@ -345,7 +351,7 @@ func (h *Handler) ListDocTree(w http.ResponseWriter, r *http.Request) {
 	}
 	scope, ok := parseDocScope(r)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "scope must be all, workspace, or private")
+		writeError(w, http.StatusBadRequest, "scope must be all, workspace, private or project")
 		return
 	}
 	viewer := h.docViewerID(r)
@@ -353,9 +359,14 @@ func (h *Handler) ListDocTree(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"folders": []DocFolderResponse{}, "docs": []DocSummaryResponse{}})
 		return
 	}
+	projects, ok := h.visibleDocProjects(w, r, wsUUID)
+	if !ok {
+		return
+	}
 	folders, err := h.Queries.ListVisibleDocFolders(r.Context(), db.ListVisibleDocFoldersParams{
 		WorkspaceID: wsUUID,
 		Scope:       scope,
+		ProjectIds:  projects,
 		OwnerID:     viewer,
 	})
 	if err != nil {
@@ -365,6 +376,7 @@ func (h *Handler) ListDocTree(w http.ResponseWriter, r *http.Request) {
 	docs, err := h.Queries.ListVisibleDocs(r.Context(), db.ListVisibleDocsParams{
 		WorkspaceID: wsUUID,
 		Scope:       scope,
+		ProjectIds:  projects,
 		OwnerID:     viewer,
 	})
 	if err != nil {
@@ -411,6 +423,7 @@ type CreateDocRequest struct {
 	Content    string  `json:"content"`
 	FolderID   *string `json:"folder_id"`
 	Visibility string  `json:"visibility"`
+	ProjectID  *string `json:"project_id,omitempty"`
 	Message    string  `json:"message"`
 }
 
@@ -433,7 +446,7 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Visibility != "" && !validDocVisibility(req.Visibility) {
-		writeError(w, http.StatusBadRequest, "visibility must be workspace or private")
+		writeError(w, http.StatusBadRequest, "visibility must be workspace, private or project")
 		return
 	}
 	if writeIfFieldTooLong(w, fieldlimit.CheckDocContent(req.Content, "")) {
@@ -456,29 +469,15 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create doc")
 		return
 	}
-	folderUUID, parentFolder, ok := requireDocFolder(ctx, w, qtx, wsUUID, viewer, req.FolderID, "folder_id")
+	folderUUID, parentFolder, ok := h.requireDocFolder(r, w, qtx, wsUUID, viewer, req.FolderID, "folder_id")
 	if !ok {
 		return
 	}
-	visibility := docVisibilityWorkspace
-	var ownerID pgtype.UUID
-	if parentFolder != nil {
-		if req.Visibility != "" && req.Visibility != parentFolder.Visibility {
-			writeError(w, http.StatusBadRequest, "visibility does not match destination folder")
-			return
-		}
-		visibility = parentFolder.Visibility
-		ownerID = parentFolder.OwnerID
-	} else if req.Visibility == docVisibilityPrivate {
-		if !viewer.Valid {
-			writeError(w, http.StatusForbidden, "private docs can only be created by a member or their own agent")
-			return
-		}
-		visibility = docVisibilityPrivate
-		ownerID = viewer
-	} else if req.Visibility == "" {
-		visibility, ownerID = h.defaultCreateDocVisibility(ctx, qtx, r, wsUUID, viewer)
+	visibility, ownerID, projectID, ok := h.resolveDocScope(w, r, qtx, wsUUID, viewer, req.Visibility, pgtype.UUID{}, req.ProjectID, parentFolder)
+	if !ok {
+		return
 	}
+
 	doc, err := qtx.CreateDoc(ctx, db.CreateDocParams{
 		WorkspaceID: wsUUID,
 		FolderID:    folderUUID,
@@ -486,6 +485,7 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 		Content:     req.Content,
 		Visibility:  visibility,
 		OwnerID:     ownerID,
+		ProjectID:   projectID,
 		AuthorType:  actorType,
 		AuthorID:    parseUUID(actorID),
 	})
@@ -519,7 +519,7 @@ func (h *Handler) CreateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.publishDocEvent(protocol.EventDocCreated, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{"doc": docToSummary(doc)})
+	h.publishDocEvent(protocol.EventDocCreated, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{"doc": docToSummary(doc)})
 	writeJSON(w, http.StatusCreated, DocResponse{DocSummaryResponse: docToSummary(doc), Content: doc.Content})
 }
 
@@ -596,6 +596,7 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, docDirectWriteTimeout)
 		defer cancel()
 	}
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update doc")
@@ -613,7 +614,7 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !canAccessDoc(doc.Visibility, doc.OwnerID, h.docViewerID(r)) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return
 	}
@@ -665,7 +666,7 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, updated.Visibility, updated.OwnerID, map[string]any{
+	h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, updated.Visibility, updated.OwnerID, updated.ProjectID, map[string]any{
 		"doc":     docToSummary(updated),
 		"version": number,
 	})
@@ -675,6 +676,7 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 type MoveDocRequest struct {
 	FolderID   *string `json:"folder_id"`
 	Visibility *string `json:"visibility"`
+	ProjectID  *string `json:"project_id,omitempty"`
 }
 
 func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
@@ -693,7 +695,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Visibility != nil && !validDocVisibility(*req.Visibility) {
-		writeError(w, http.StatusBadRequest, "visibility must be workspace or private")
+		writeError(w, http.StatusBadRequest, "visibility must be workspace, private or project")
 		return
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
@@ -720,17 +722,18 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !canAccessDoc(existing.Visibility, existing.OwnerID, viewer) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return
 	}
-	folderUUID, destFolder, ok := requireDocFolder(ctx, w, qtx, wsUUID, viewer, req.FolderID, "folder_id")
+	folderUUID, destFolder, ok := h.requireDocFolder(r, w, qtx, wsUUID, viewer, req.FolderID, "folder_id")
 	if !ok {
 		return
 	}
 
 	destVis := existing.Visibility
 	destOwner := existing.OwnerID
+	destProject := existing.ProjectID
 	if destFolder != nil {
 		if req.Visibility != nil && *req.Visibility != destFolder.Visibility {
 			writeError(w, http.StatusBadRequest, "visibility does not match destination folder")
@@ -742,14 +745,19 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		destVis = destFolder.Visibility
 		destOwner = destFolder.OwnerID
+		destProject = destFolder.ProjectID
 	} else if req.Visibility != nil {
 		destVis = *req.Visibility
 	}
 
-	visibilityChanged := destVis != existing.Visibility
+	_, _, destProject, ok = h.resolveDocScope(w, r, qtx, wsUUID, viewer, destVis, destProject, req.ProjectID, destFolder)
+	if !ok {
+		return
+	}
+	visibilityChanged := destVis != existing.Visibility || destProject != existing.ProjectID
 	if visibilityChanged {
-		newOwner, ok := h.requireDocVisibilityChange(w, r, workspaceID, destVis, "doc", func(aid string, member db.Member) bool {
-			return h.canReclaimDocItem(r, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
+		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, destProject, "doc", func(aid string, member db.Member) bool {
+			return h.canReclaimDocItem(r, qtx, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
 		})
 		if !ok {
 			return
@@ -761,6 +769,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		FolderID:    folderUUID,
 		Visibility:  destVis,
 		OwnerID:     destOwner,
+		ProjectID:   destProject,
 		ID:          docUUID,
 		WorkspaceID: wsUUID,
 	})
@@ -772,24 +781,28 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: doc.ID, WorkspaceID: wsUUID}); err != nil {
+		writeError(w, 500, "failed to bind doc attachments")
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to move doc")
 		return
 	}
 
 	summary := docToSummary(doc)
-	if visibilityChanged && doc.Visibility == docVisibilityPrivate {
+	if visibilityChanged && doc.Visibility != docVisibilityWorkspace {
 		// Cancel active runs on this doc originated by other members now that it is private.
 		if err := h.TaskService.CancelTasksForDocExceptOriginator(ctx, doc.ID, doc.OwnerID); err != nil {
 			slog.Warn("reclaim doc: cancel non-owner runs failed", "doc_id", uuidToString(doc.ID), "error", err)
 		}
 		// Workspace broadcast carries only the doc_id so former viewers drop it
 		// from cache and collab revalidates live editors without leaking private metadata.
-		h.publish(protocol.EventDocUpdated, workspaceID, actorType, actorID, map[string]any{
+		h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, existing.Visibility, existing.OwnerID, existing.ProjectID, map[string]any{
 			"doc_id":             uuidToString(doc.ID),
 			"visibility_changed": true,
 		})
-		h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{
+		h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{
 			"doc": summary,
 		})
 	} else if visibilityChanged {
@@ -798,7 +811,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 			"visibility_changed": true,
 		})
 	} else {
-		h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{"doc": summary})
+		h.publishDocEvent(protocol.EventDocUpdated, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{"doc": summary})
 	}
 	writeJSON(w, http.StatusOK, summary)
 }
@@ -814,6 +827,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, 500, "failed to delete doc")
@@ -830,7 +844,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !canAccessDoc(doc.Visibility, doc.OwnerID, h.docViewerID(r)) {
+	if !canReadScopedDocOn(r, q, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID, viewer) {
 		writeError(w, 404, "doc not found")
 		return
 	}
@@ -849,7 +863,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 	if err := h.TaskService.CancelTasksForDoc(ctx, id); err != nil {
 		slog.Warn("delete doc: cancel doc runs failed", "doc_id", uuidToString(id), "error", err)
 	}
-	h.publishDocEvent(protocol.EventDocDeleted, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, map[string]any{"doc_id": uuidToString(id)})
+	h.publishDocEvent(protocol.EventDocDeleted, workspaceID, actorType, actorID, doc.Visibility, doc.OwnerID, doc.ProjectID, map[string]any{"doc_id": uuidToString(id)})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -944,6 +958,7 @@ type CreateDocFolderRequest struct {
 	Title      string  `json:"title"`
 	ParentID   *string `json:"parent_id"`
 	Visibility string  `json:"visibility"`
+	ProjectID  *string `json:"project_id,omitempty"`
 }
 
 func validateDocFolderTitle(w http.ResponseWriter, title string) bool {
@@ -970,7 +985,7 @@ func (h *Handler) CreateDocFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Visibility != "" && !validDocVisibility(req.Visibility) {
-		writeError(w, http.StatusBadRequest, "visibility must be workspace or private")
+		writeError(w, http.StatusBadRequest, "visibility must be workspace, private or project")
 		return
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
@@ -988,35 +1003,22 @@ func (h *Handler) CreateDocFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create folder")
 		return
 	}
-	parentUUID, parentFolder, ok := requireDocFolder(ctx, w, qtx, wsUUID, viewer, req.ParentID, "parent_id")
+	parentUUID, parentFolder, ok := h.requireDocFolder(r, w, qtx, wsUUID, viewer, req.ParentID, "parent_id")
 	if !ok {
 		return
 	}
-	visibility := docVisibilityWorkspace
-	var ownerID pgtype.UUID
-	if parentFolder != nil {
-		if req.Visibility != "" && req.Visibility != parentFolder.Visibility {
-			writeError(w, http.StatusBadRequest, "visibility does not match parent folder")
-			return
-		}
-		visibility = parentFolder.Visibility
-		ownerID = parentFolder.OwnerID
-	} else if req.Visibility == docVisibilityPrivate {
-		if !viewer.Valid {
-			writeError(w, http.StatusForbidden, "private folders can only be created by a member or their own agent")
-			return
-		}
-		visibility = docVisibilityPrivate
-		ownerID = viewer
-	} else if req.Visibility == "" {
-		visibility, ownerID = h.defaultCreateDocVisibility(ctx, qtx, r, wsUUID, viewer)
+	visibility, ownerID, projectID, ok := h.resolveDocScope(w, r, qtx, wsUUID, viewer, req.Visibility, pgtype.UUID{}, req.ProjectID, parentFolder)
+	if !ok {
+		return
 	}
+
 	folder, err := qtx.CreateDocFolder(ctx, db.CreateDocFolderParams{
 		WorkspaceID:   wsUUID,
 		ParentID:      parentUUID,
 		Title:         req.Title,
 		Visibility:    visibility,
 		OwnerID:       ownerID,
+		ProjectID:     projectID,
 		CreatedByType: actorType,
 		CreatedByID:   parseUUID(actorID),
 	})
@@ -1029,7 +1031,7 @@ func (h *Handler) CreateDocFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := docFolderToResponse(folder)
-	h.publishDocEvent(protocol.EventDocFolderCreated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, map[string]any{"folder": resp})
+	h.publishDocEvent(protocol.EventDocFolderCreated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, folder.ProjectID, map[string]any{"folder": resp})
 	writeJSON(w, http.StatusCreated, resp)
 }
 
@@ -1061,8 +1063,8 @@ func (h *Handler) UpdateDocFolder(w http.ResponseWriter, r *http.Request) {
 	// private between the check and the write cannot be renamed by a former
 	// viewer, and the event below uses the visibility the write saw. The
 	// viewer is resolved before the lock is held (see lockDocForWrite).
-	viewer := h.docViewerID(r)
 	ctx := r.Context()
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to rename folder")
@@ -1083,7 +1085,7 @@ func (h *Handler) UpdateDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !canAccessDoc(existing.Visibility, existing.OwnerID, viewer) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
@@ -1102,13 +1104,14 @@ func (h *Handler) UpdateDocFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	resp := docFolderToResponse(folder)
-	h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, map[string]any{"folder": resp})
+	h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, folder.ProjectID, map[string]any{"folder": resp})
 	writeJSON(w, http.StatusOK, resp)
 }
 
 type MoveDocFolderRequest struct {
 	ParentID   *string `json:"parent_id"`
 	Visibility *string `json:"visibility"`
+	ProjectID  *string `json:"project_id,omitempty"`
 }
 
 // docFolderCreatesCycle reports whether putting folder under newParent would
@@ -1147,7 +1150,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Visibility != nil && !validDocVisibility(*req.Visibility) {
-		writeError(w, http.StatusBadRequest, "visibility must be workspace or private")
+		writeError(w, http.StatusBadRequest, "visibility must be workspace, private or project")
 		return
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
@@ -1174,11 +1177,11 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !canAccessDoc(existing.Visibility, existing.OwnerID, viewer) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
-	parentUUID, destParent, ok := requireDocFolder(ctx, w, qtx, wsUUID, viewer, req.ParentID, "parent_id")
+	parentUUID, destParent, ok := h.requireDocFolder(r, w, qtx, wsUUID, viewer, req.ParentID, "parent_id")
 	if !ok {
 		return
 	}
@@ -1194,6 +1197,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 
 	destVis := existing.Visibility
 	destOwner := existing.OwnerID
+	destProject := existing.ProjectID
 	if destParent != nil {
 		if req.Visibility != nil && *req.Visibility != destParent.Visibility {
 			writeError(w, http.StatusBadRequest, "visibility does not match destination folder")
@@ -1205,15 +1209,20 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		destVis = destParent.Visibility
 		destOwner = destParent.OwnerID
+		destProject = destParent.ProjectID
 	} else if req.Visibility != nil {
 		destVis = *req.Visibility
 	}
 
-	visibilityChanged := destVis != existing.Visibility
+	_, _, destProject, ok = h.resolveDocScope(w, r, qtx, wsUUID, viewer, destVis, destProject, req.ProjectID, destParent)
+	if !ok {
+		return
+	}
+	visibilityChanged := destVis != existing.Visibility || destProject != existing.ProjectID
 	if visibilityChanged {
 		var subtreeFolders []db.ListDocFolderSubtreeFoldersRow
 		var subtreeDocs []db.ListDocFolderSubtreeDocsRow
-		if destVis == docVisibilityPrivate {
+		if destVis != docVisibilityWorkspace {
 			subtreeFolders, err = qtx.ListDocFolderSubtreeFolders(ctx, db.ListDocFolderSubtreeFoldersParams{
 				FolderID: folderUUID, WorkspaceID: wsUUID,
 			})
@@ -1229,17 +1238,17 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		newOwner, ok := h.requireDocVisibilityChange(w, r, workspaceID, destVis, "folder", func(aid string, member db.Member) bool {
+		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, destProject, "folder", func(aid string, member db.Member) bool {
 			if roleAllowed(member.Role, "owner", "admin") {
 				return true
 			}
 			for _, sf := range subtreeFolders {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
+				if !h.canReclaimDocItem(r, qtx, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
 					return false
 				}
 			}
 			for _, sd := range subtreeDocs {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
+				if !h.canReclaimDocItem(r, qtx, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
 					return false
 				}
 			}
@@ -1255,6 +1264,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 		ParentID:    parentUUID,
 		Visibility:  destVis,
 		OwnerID:     destOwner,
+		ProjectID:   destProject,
 		ID:          folderUUID,
 		WorkspaceID: wsUUID,
 	})
@@ -1273,6 +1283,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 			WorkspaceID: wsUUID,
 			Visibility:  destVis,
 			OwnerID:     destOwner,
+			ProjectID:   destProject,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to move folder")
 			return
@@ -1282,9 +1293,16 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 			WorkspaceID: wsUUID,
 			Visibility:  destVis,
 			OwnerID:     destOwner,
+			ProjectID:   destProject,
 		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to move folder")
+			return
+		}
+	}
+	for _, id := range affectedDocUUIDs {
+		if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: id, WorkspaceID: wsUUID}); err != nil {
+			writeError(w, 500, "failed to bind doc attachments")
 			return
 		}
 	}
@@ -1294,7 +1312,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := docFolderToResponse(folder)
-	if visibilityChanged && folder.Visibility == docVisibilityPrivate {
+	if visibilityChanged && folder.Visibility != docVisibilityWorkspace {
 		affectedDocIDs := make([]string, len(affectedDocUUIDs))
 		for i, id := range affectedDocUUIDs {
 			affectedDocIDs[i] = uuidToString(id)
@@ -1302,12 +1320,12 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 				slog.Warn("reclaim folder: cancel non-owner runs failed", "doc_id", affectedDocIDs[i], "error", err)
 			}
 		}
-		h.publish(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, map[string]any{
+		h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, existing.Visibility, existing.OwnerID, existing.ProjectID, map[string]any{
 			"folder_id":          uuidToString(folder.ID),
 			"doc_ids":            affectedDocIDs,
 			"visibility_changed": true,
 		})
-		h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, map[string]any{
+		h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, folder.ProjectID, map[string]any{
 			"folder": resp,
 		})
 	} else if visibilityChanged {
@@ -1316,7 +1334,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 			"visibility_changed": true,
 		})
 	} else {
-		h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, map[string]any{"folder": resp})
+		h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, folder.ProjectID, map[string]any{"folder": resp})
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1333,6 +1351,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete folder")
@@ -1353,7 +1372,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !canAccessDoc(folder.Visibility, folder.OwnerID, h.docViewerID(r)) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, folder.Visibility, folder.OwnerID, folder.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
@@ -1378,7 +1397,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	h.publishDocEvent(protocol.EventDocFolderDeleted, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, map[string]any{"folder_id": uuidToString(folderUUID)})
+	h.publishDocEvent(protocol.EventDocFolderDeleted, workspaceID, actorType, actorID, folder.Visibility, folder.OwnerID, folder.ProjectID, map[string]any{"folder_id": uuidToString(folderUUID)})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1388,6 +1407,7 @@ type ReorderDocTreeRequest struct {
 	Kind       string   `json:"kind"`
 	ParentID   *string  `json:"parent_id"`
 	Visibility string   `json:"visibility"`
+	ProjectID  *string  `json:"project_id,omitempty"`
 	OrderedIDs []string `json:"ordered_ids"`
 }
 
@@ -1409,7 +1429,7 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Visibility != "" && !validDocVisibility(req.Visibility) {
-		writeError(w, http.StatusBadRequest, "visibility must be workspace or private")
+		writeError(w, http.StatusBadRequest, "visibility must be workspace, private or project")
 		return
 	}
 	if len(req.OrderedIDs) == 0 || len(req.OrderedIDs) > maxDocReorderBatch {
@@ -1445,10 +1465,11 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to reorder docs")
 		return
 	}
-	parentUUID, parentFolder, ok := requireDocFolder(ctx, w, qtx, wsUUID, viewer, req.ParentID, "parent_id")
+	parentUUID, parentFolder, ok := h.requireDocFolder(r, w, qtx, wsUUID, viewer, req.ParentID, "parent_id")
 	if !ok {
 		return
 	}
+	targetProject := pgtype.UUID{}
 	targetVis := docVisibilityWorkspace
 	var targetOwner pgtype.UUID
 	if parentFolder != nil {
@@ -1458,6 +1479,7 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		}
 		targetVis = parentFolder.Visibility
 		targetOwner = parentFolder.OwnerID
+		targetProject = parentFolder.ProjectID
 	} else if req.Visibility == docVisibilityPrivate {
 		if !viewer.Valid {
 			writeError(w, http.StatusForbidden, "private docs can only be reordered by their owner")
@@ -1467,6 +1489,13 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		targetOwner = viewer
 	}
 
+	if req.Visibility == "project" && parentFolder == nil {
+		_, targetOwner, targetProject, ok = h.resolveDocScope(w, r, qtx, wsUUID, viewer, req.Visibility, pgtype.UUID{}, req.ProjectID, nil)
+		if !ok {
+			return
+		}
+		targetVis = "project"
+	}
 	offset := float64(len(ids)) + 1
 	if req.Kind == "folder" {
 		folders, err := qtx.ListDocFolders(ctx, wsUUID)
@@ -1480,11 +1509,11 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, id := range ids {
 			f, exists := existing[id]
-			if !exists || !canAccessDoc(f.Visibility, f.OwnerID, viewer) {
+			if !exists || !canReadScopedDocOn(r, qtx, wsUUID, f.Visibility, f.OwnerID, f.ProjectID, viewer) {
 				writeError(w, http.StatusNotFound, "folder not found")
 				return
 			}
-			if f.Visibility != targetVis || f.OwnerID != targetOwner {
+			if f.Visibility != targetVis || f.OwnerID != targetOwner || f.ProjectID != targetProject {
 				writeErrorCode(w, http.StatusBadRequest, "visibility_change_required", "cannot reorder folders across workspace and private scopes")
 				return
 			}
@@ -1499,6 +1528,7 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 			ParentID:    parentUUID,
 			Visibility:  targetVis,
 			OwnerID:     targetOwner,
+			ProjectID:   targetProject,
 			Ids:         ids,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to reorder folders")
@@ -1529,11 +1559,11 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, id := range ids {
 			d, exists := existing[id]
-			if !exists || !canAccessDoc(d.Visibility, d.OwnerID, viewer) {
+			if !exists || !canReadScopedDocOn(r, qtx, wsUUID, d.Visibility, d.OwnerID, d.ProjectID, viewer) {
 				writeError(w, http.StatusNotFound, "doc not found")
 				return
 			}
-			if d.Visibility != targetVis || d.OwnerID != targetOwner {
+			if d.Visibility != targetVis || d.OwnerID != targetOwner || d.ProjectID != targetProject {
 				writeErrorCode(w, http.StatusBadRequest, "visibility_change_required", "cannot reorder docs across workspace and private scopes")
 				return
 			}
@@ -1544,6 +1574,7 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 			FolderID:    parentUUID,
 			Visibility:  targetVis,
 			OwnerID:     targetOwner,
+			ProjectID:   targetProject,
 			Ids:         ids,
 		}); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to reorder docs")
@@ -1569,7 +1600,7 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Existing and new clients both invalidate the doc tree query on doc_folder:updated.
-	h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, targetVis, targetOwner, map[string]any{
+	h.publishDocEvent(protocol.EventDocFolderUpdated, workspaceID, actorType, actorID, targetVis, targetOwner, targetProject, map[string]any{
 		"kind":      req.Kind,
 		"parent_id": req.ParentID,
 	})

@@ -205,6 +205,9 @@ var docFolderMoveCmd = &cobra.Command{
 }
 
 func init() {
+	for _, cmd := range []*cobra.Command{docListCmd, docSearchCmd, docCreateCmd, docMoveCmd, docFolderListCmd, docFolderCreateCmd, docFolderMoveCmd} {
+		cmd.Flags().String("project", "", "Project id, title or unique prefix for project-scoped docs")
+	}
 	docCmd.AddCommand(docListCmd, docSearchCmd, docGetCmd, docCreateCmd, docUpdateCmd, docEditCmd, docMoveCmd,
 		docHistoryCmd, docRestoreCmd, docCommentCmd, docFolderCmd)
 	docFolderCmd.AddCommand(docFolderListCmd, docFolderCreateCmd, docFolderUpdateCmd, docFolderMoveCmd)
@@ -224,11 +227,11 @@ func init() {
 	docCommentListCmd.Flags().Bool("include-resolved", false, "Include resolved threads")
 	docCommentListCmd.Flags().String("output", "table", "Output format: table or json")
 	docMoveCmd.Flags().String("folder", "", "Destination folder id or unique prefix, or \"root\" for the top level (required)")
-	docMoveCmd.Flags().String("visibility", "", "Change visibility when moving across scopes: workspace or private (human-only)")
+	docMoveCmd.Flags().String("visibility", "", "Change visibility when moving across scopes: workspace, private or project (human-only)")
 	docMoveCmd.Flags().String("output", "json", "Output format: table or json")
-	docListCmd.Flags().String("scope", "", "Filter by scope: workspace, private, or all (agent runs default to workspace; humans default to all)")
+	docListCmd.Flags().String("scope", "", "Filter by scope: workspace, private, project or all (agent runs default to workspace; humans default to all)")
 	docListCmd.Flags().String("output", "table", "Output format: table or json")
-	docSearchCmd.Flags().String("scope", "", "Filter by scope: workspace, private, or all (agent runs default to workspace; humans default to all)")
+	docSearchCmd.Flags().String("scope", "", "Filter by scope: workspace, private, project or all (agent runs default to workspace; humans default to all)")
 	docSearchCmd.Flags().Int("limit", 20, "Maximum results (at most 50)")
 	docSearchCmd.Flags().String("output", "table", "Output format: table or json")
 	docGetCmd.Flags().String("output", "json", "Output format: json or content")
@@ -241,7 +244,7 @@ func init() {
 		cmd.Flags().String("output", "json", "Output format: table or json")
 	}
 	docCreateCmd.Flags().String("folder", "", "Folder id (default: root)")
-	docCreateCmd.Flags().String("visibility", "", "Document visibility: workspace or private (inherits parent folder when --folder is set; defaults to private in 1-on-1 chats and private doc discussions, workspace otherwise)")
+	docCreateCmd.Flags().String("visibility", "", "Document visibility: workspace, private or project (inherits parent folder when --folder is set; defaults to private in 1-on-1 chats and private doc discussions, workspace otherwise)")
 	docUpdateCmd.Flags().Int64("base-revision", 0, "Revision from doc get (required)")
 	docEditCmd.Flags().String("old", "", "Exact text to replace (this or --old-file is required)")
 	docEditCmd.Flags().String("old-file", "", "Read the text to replace from a UTF-8 file")
@@ -250,16 +253,16 @@ func init() {
 	docEditCmd.Flags().Bool("replace-all", false, "Replace every occurrence of --old")
 	docEditCmd.Flags().String("message", "", "Change summary for history")
 	docEditCmd.Flags().String("output", "json", "Output format: table or json")
-	docFolderListCmd.Flags().String("scope", "", "Filter by scope: workspace, private, or all (agent runs default to workspace; humans default to all)")
+	docFolderListCmd.Flags().String("scope", "", "Filter by scope: workspace, private, project or all (agent runs default to workspace; humans default to all)")
 	docFolderListCmd.Flags().String("output", "table", "Output format: table or json")
 	docFolderCreateCmd.Flags().String("title", "", "Folder title (required)")
 	docFolderCreateCmd.Flags().String("parent", "", "Parent folder id or unique prefix, or \"root\" for the top level (default: root)")
-	docFolderCreateCmd.Flags().String("visibility", "", "Folder visibility: workspace or private (inherits parent folder when --parent is set; defaults to private in 1-on-1 chats and private doc discussions, workspace otherwise)")
+	docFolderCreateCmd.Flags().String("visibility", "", "Folder visibility: workspace, private or project (inherits parent folder when --parent is set; defaults to private in 1-on-1 chats and private doc discussions, workspace otherwise)")
 	docFolderCreateCmd.Flags().String("output", "json", "Output format: table or json")
 	docFolderUpdateCmd.Flags().String("title", "", "Folder title (required)")
 	docFolderUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 	docFolderMoveCmd.Flags().String("parent", "", "Destination parent folder id or unique prefix, or \"root\" for the top level (required)")
-	docFolderMoveCmd.Flags().String("visibility", "", "Change visibility when moving across scopes: workspace or private (human-only)")
+	docFolderMoveCmd.Flags().String("visibility", "", "Change visibility when moving across scopes: workspace, private or project (human-only)")
 	docFolderMoveCmd.Flags().String("output", "json", "Output format: table or json")
 }
 
@@ -268,14 +271,17 @@ type docTree struct {
 	Docs    []map[string]any `json:"docs"`
 }
 
-func fetchDocTree(ctx context.Context, client *cli.APIClient, scope string) (docTree, error) {
+func fetchDocTree(ctx context.Context, client *cli.APIClient, scope string, project ...string) (docTree, error) {
 	var tree docTree
 	path := "/api/docs"
+	params := url.Values{}
 	if scope != "" {
-		params := url.Values{}
 		params.Set("scope", scope)
-		path += "?" + params.Encode()
 	}
+	if len(project) > 0 && project[0] != "" {
+		params.Set("project_id", project[0])
+	}
+	path += "?" + params.Encode()
 	if err := client.GetJSON(ctx, path, &tree); err != nil {
 		return tree, fmt.Errorf("list docs: %w", err)
 	}
@@ -399,7 +405,11 @@ func runDocList(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	scope, _ := cmd.Flags().GetString("scope")
-	tree, err := fetchDocTree(ctx, client, scope)
+	project, err := docProjectFlag(ctx, cmd, client)
+	if err != nil {
+		return err
+	}
+	tree, err := fetchDocTree(ctx, client, scope, project)
 	if err != nil {
 		return err
 	}
@@ -452,6 +462,13 @@ func runDocSearch(cmd *cobra.Command, args []string) error {
 
 	params := url.Values{}
 	params.Set("q", args[0])
+	project, err := docProjectFlag(ctx, cmd, client)
+	if err != nil {
+		return err
+	}
+	if project != "" {
+		params.Set("project_id", project)
+	}
 	if scope, _ := cmd.Flags().GetString("scope"); scope != "" {
 		params.Set("scope", scope)
 	}
@@ -517,6 +534,16 @@ func runDocMove(cmd *cobra.Command, args []string) error {
 	if vis, _ := cmd.Flags().GetString("visibility"); vis != "" {
 		body["visibility"] = vis
 	}
+	project, err := docProjectFlag(ctx, cmd, client)
+	if err != nil {
+		return err
+	}
+	if project != "" {
+		body["project_id"] = project
+		if _, explicit := body["visibility"]; !explicit {
+			body["visibility"] = "project"
+		}
+	}
 	var doc map[string]any
 	if err := client.PostJSON(ctx, "/api/docs/"+id+"/move", body, &doc); err != nil {
 		return fmt.Errorf("move doc: %w", err)
@@ -578,6 +605,16 @@ func runDocCreate(cmd *cobra.Command, _ []string) error {
 	}
 	if v, _ := cmd.Flags().GetString("visibility"); v != "" {
 		body["visibility"] = v
+	}
+	project, err := docProjectFlag(ctx, cmd, client)
+	if err != nil {
+		return err
+	}
+	if project != "" {
+		body["project_id"] = project
+		if _, explicit := body["visibility"]; !explicit {
+			body["visibility"] = "project"
+		}
 	}
 	var doc map[string]any
 	if err := client.PostJSON(ctx, "/api/docs", body, &doc); err != nil {
@@ -931,7 +968,11 @@ func runDocFolderList(cmd *cobra.Command, _ []string) error {
 	defer cancel()
 
 	scope, _ := cmd.Flags().GetString("scope")
-	tree, err := fetchDocTree(ctx, client, scope)
+	project, err := docProjectFlag(ctx, cmd, client)
+	if err != nil {
+		return err
+	}
+	tree, err := fetchDocTree(ctx, client, scope, project)
 	if err != nil {
 		return err
 	}
@@ -992,6 +1033,16 @@ func runDocFolderCreate(cmd *cobra.Command, _ []string) error {
 	if v, _ := cmd.Flags().GetString("visibility"); v != "" {
 		body["visibility"] = v
 	}
+	project, err := docProjectFlag(ctx, cmd, client)
+	if err != nil {
+		return err
+	}
+	if project != "" {
+		body["project_id"] = project
+		if _, explicit := body["visibility"]; !explicit {
+			body["visibility"] = "project"
+		}
+	}
 	var folder map[string]any
 	if err := client.PostJSON(ctx, "/api/doc-folders", body, &folder); err != nil {
 		return fmt.Errorf("create doc folder: %w", err)
@@ -1050,10 +1101,29 @@ func runDocFolderMove(cmd *cobra.Command, args []string) error {
 	if vis, _ := cmd.Flags().GetString("visibility"); vis != "" {
 		body["visibility"] = vis
 	}
+	project, err := docProjectFlag(ctx, cmd, client)
+	if err != nil {
+		return err
+	}
+	if project != "" {
+		body["project_id"] = project
+		if _, explicit := body["visibility"]; !explicit {
+			body["visibility"] = "project"
+		}
+	}
 	var folder map[string]any
 	if err := client.PostJSON(ctx, "/api/doc-folders/"+id+"/move", body, &folder); err != nil {
 		return fmt.Errorf("move doc folder: %w", err)
 	}
 	output, _ := cmd.Flags().GetString("output")
 	return printDocFolderSummary(folder, output)
+}
+
+func docProjectFlag(ctx context.Context, cmd *cobra.Command, client *cli.APIClient) (string, error) {
+	ref, _ := cmd.Flags().GetString("project")
+	if ref == "" {
+		return "", nil
+	}
+	id, err := resolveProjectID(ctx, client, ref)
+	return id.ID, err
 }

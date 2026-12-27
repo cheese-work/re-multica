@@ -13,12 +13,12 @@ import (
 
 const listPluginActionDocs = `-- name: ListPluginActionDocs :many
 WITH visible AS (
- SELECT d.id, d.workspace_id, d.folder_id, d.title, d.content, d.revision, d.version_count, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.created_at, d.updated_at, d.position, d.visibility, d.owner_id FROM doc d WHERE d.workspace_id = $3::uuid
- AND (d.visibility = 'workspace' OR (d.visibility = 'private' AND
-   (d.id = ANY($4::uuid[]) OR d.owner_id = $5::uuid)))
- AND ($6::uuid IS NULL OR d.id = $6::uuid)
+ SELECT d.id, d.workspace_id, d.folder_id, d.title, d.content, d.revision, d.version_count, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.created_at, d.updated_at, d.position, d.visibility, d.owner_id, d.project_id FROM doc d WHERE d.workspace_id = $3::uuid
+ AND (d.visibility = 'workspace' OR (d.visibility = 'project' AND d.project_id = ANY($4::uuid[])) OR (d.visibility = 'private' AND
+   (d.id = ANY($5::uuid[]) OR d.owner_id = $6::uuid)))
+ AND ($7::uuid IS NULL OR d.id = $7::uuid)
 )
-SELECT d.id, d.workspace_id, d.folder_id, d.title, d.content, d.revision, d.version_count, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.created_at, d.updated_at, d.position, d.visibility, d.owner_id, (SELECT count(*) FROM visible)::bigint AS total
+SELECT d.id, d.workspace_id, d.folder_id, d.title, d.content, d.revision, d.version_count, d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.created_at, d.updated_at, d.position, d.visibility, d.owner_id, d.project_id, (SELECT count(*) FROM visible)::bigint AS total
 FROM visible v JOIN doc d ON d.id = v.id
 WHERE ($1::uuid IS NULL OR d.id > $1::uuid)
 ORDER BY d.id LIMIT $2::int
@@ -28,6 +28,7 @@ type ListPluginActionDocsParams struct {
 	CursorID      pgtype.UUID   `json:"cursor_id"`
 	Limit         int32         `json:"limit"`
 	WorkspaceID   pgtype.UUID   `json:"workspace_id"`
+	ProjectIds    []pgtype.UUID `json:"project_ids"`
 	GrantedDocIds []pgtype.UUID `json:"granted_doc_ids"`
 	OwnerID       pgtype.UUID   `json:"owner_id"`
 	DocID         pgtype.UUID   `json:"doc_id"`
@@ -43,6 +44,7 @@ func (q *Queries) ListPluginActionDocs(ctx context.Context, arg ListPluginAction
 		arg.CursorID,
 		arg.Limit,
 		arg.WorkspaceID,
+		arg.ProjectIds,
 		arg.GrantedDocIds,
 		arg.OwnerID,
 		arg.DocID,
@@ -71,6 +73,7 @@ func (q *Queries) ListPluginActionDocs(ctx context.Context, arg ListPluginAction
 			&i.Doc.Position,
 			&i.Doc.Visibility,
 			&i.Doc.OwnerID,
+			&i.Doc.ProjectID,
 			&i.Total,
 		); err != nil {
 			return nil, err

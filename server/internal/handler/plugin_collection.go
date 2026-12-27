@@ -190,6 +190,24 @@ func (h *Handler) ListPluginDocs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params := db.ListPluginActionDocsParams{WorkspaceID: caller.WorkspaceID, GrantedDocIds: []pgtype.UUID{}, Limit: publicapiv1.DefaultPageSize + 1}
+	params.ProjectIds = []pgtype.UUID{}
+	if actor.isMember() {
+		projects, err := h.Queries.ListProjects(r.Context(), db.ListProjectsParams{WorkspaceID: caller.WorkspaceID, IncludeArchived: true})
+		if err != nil {
+			publicapiv1.WriteProblem(w, r, 500, "internal_error", "failed to resolve doc projects")
+			return
+		}
+		for _, p := range projects {
+			allowed, err := projectaccess.DocMayRead(r.Context(), h.Queries, db.Doc{WorkspaceID: caller.WorkspaceID, Visibility: "project", ProjectID: p.ID}, actor.Member.UserID, actor.Member.UserID)
+			if err != nil {
+				publicapiv1.WriteProblem(w, r, 500, "internal_error", "failed to resolve doc access")
+				return
+			}
+			if allowed {
+				params.ProjectIds = append(params.ProjectIds, p.ID)
+			}
+		}
+	}
 	if actor.isMember() {
 		params.OwnerID = actor.Member.UserID
 	}

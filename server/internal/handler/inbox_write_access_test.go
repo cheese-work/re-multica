@@ -93,7 +93,7 @@ func (f inboxWriteFixture) taskToken(t *testing.T, originator any) string {
 }
 
 func serveInboxEndpoint(handler func(*Handler, http.ResponseWriter, *http.Request)) http.HandlerFunc {
-	return middleware.Auth(testHandler.Queries, nil,nil)(
+	return middleware.Auth(testHandler.Queries, nil, nil)(
 		middleware.RequireWorkspaceMember(testHandler.Queries)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			handler(testHandler, w, r)
 		})),
@@ -269,6 +269,8 @@ func TestUnreadInboxSummaryTaskCredentialStaysInBoundWorkspace(t *testing.T) {
 	other := newInboxWriteFixture(t)
 	f.item(t)
 	other.item(t)
+	// A retained notification for a missing doc must use the primary and stay hidden.
+	dbfx.Insert(t, "inbox_item", testutil.Cols{"workspace_id": f.workspaceID, "recipient_type": "member", "recipient_id": testUserID, "type": "doc_comment", "severity": "info", "title": "Missing doc", "details": map[string]any{"doc_id": uuid.NewString()}})
 	token := f.taskToken(t, testUserID)
 
 	for _, agentFirst := range []bool{true, false} {
@@ -278,7 +280,7 @@ func TestUnreadInboxSummaryTaskCredentialStaysInBoundWorkspace(t *testing.T) {
 			h := *testHandler
 			h.InboxReads = inboxread.New(inboxread.Config{Concurrency: 2})
 			h.TxStarter = starter
-			asAgent := middleware.Auth(h.Queries, nil,nil)(
+			asAgent := middleware.Auth(h.Queries, nil, nil)(
 				middleware.RequireWorkspaceMember(h.Queries)(http.HandlerFunc(h.UnreadInboxSummary)))
 			asOwner := middleware.RequireWorkspaceMember(h.Queries)(http.HandlerFunc(h.UnreadInboxSummary))
 			agentRequest := func() *http.Request {
@@ -302,9 +304,9 @@ func TestUnreadInboxSummaryTaskCredentialStaysInBoundWorkspace(t *testing.T) {
 			joined := func(n int) {
 				t.Helper()
 				deadline := time.Now().Add(2 * time.Second)
-				for h.InboxReads.PendingSummaryCallers(testUserID) != n {
+				for h.InboxReads.PendingSummaryCallers(testUserID+":primary") != n {
 					if time.Now().After(deadline) {
-						t.Fatalf("pending summary callers = %d, want %d", h.InboxReads.PendingSummaryCallers(testUserID), n)
+						t.Fatalf("pending summary callers = %d, want %d", h.InboxReads.PendingSummaryCallers(testUserID+":primary"), n)
 					}
 					time.Sleep(time.Millisecond)
 				}

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -155,6 +156,10 @@ func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, 
 // issue (a run-only autopilot, a quick-create) still reads a project, so its
 // visibility comes from projectaccess.TaskProjects rather than its issue id.
 func (h *Handler) requireTaskVisible(w http.ResponseWriter, r *http.Request, workspaceID string, task db.AgentTaskQueue, status int, notFoundMsg string) bool {
+	if task.DocID.Valid && !h.canReadDocTask(r, parseUUIDOrInvalid(workspaceID), task) {
+		writeError(w, status, notFoundMsg)
+		return false
+	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
 	if !ok {
 		return false
@@ -222,7 +227,7 @@ func (h *Handler) issueInHiddenProject(r *http.Request, workspaceID string, issu
 // from projectaccess.TaskProjects as in requireTaskVisible.
 func (h *Handler) taskInHiddenProject(r *http.Request, workspaceID, taskID pgtype.UUID) (bool, error) {
 	hidden, err := h.hiddenProjects(r, uuidToString(workspaceID))
-	if err != nil || hidden.Empty() {
+	if err != nil {
 		return false, err
 	}
 	task, err := h.Queries.GetAgentTaskInWorkspace(r.Context(), db.GetAgentTaskInWorkspaceParams{ID: taskID, WorkspaceID: workspaceID})
@@ -231,6 +236,9 @@ func (h *Handler) taskInHiddenProject(r *http.Request, workspaceID, taskID pgtyp
 	}
 	if err != nil {
 		return false, err
+	}
+	if task.DocID.Valid && !h.canReadDocTask(r, workspaceID, task) {
+		return true, nil
 	}
 	projects, err := projectaccess.TaskProjects(r.Context(), h.Queries, task)
 	if err != nil {
@@ -323,6 +331,29 @@ func (h *Handler) attachmentInHiddenProject(ctx context.Context, hidden projecta
 // requireAttachmentVisible 404s an attachment on an issue (or a comment on an
 // issue) in a project the caller cannot see.
 func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Request, workspaceID string, att db.Attachment) bool {
+	refs, err := h.Queries.ListAttachmentDocScopes(r.Context(), att.ID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "attachment not found")
+		return false
+	}
+	for _, ref := range refs {
+		principals := docPrincipals(r, h.Queries, ref.WorkspaceID)
+		if len(principals) == 0 {
+			writeError(w, 404, "attachment not found")
+			return false
+		}
+		for _, user := range principals {
+			member, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ref.WorkspaceID, UserID: user})
+			if err != nil || !capability.Can(member.Role, capability.DocRead, capability.Resource{Visible: true, Listed: true}) {
+				writeError(w, 404, "attachment not found")
+				return false
+			}
+		}
+		if !h.canReadScopedDoc(r, ref.WorkspaceID, ref.Visibility, ref.OwnerID, ref.ProjectID) {
+			writeError(w, http.StatusNotFound, "attachment not found")
+			return false
+		}
+	}
 	if !att.IssueID.Valid && !att.CommentID.Valid {
 		if ok, err := h.canReadProjectChatAttachment(r, att); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to resolve chat access")

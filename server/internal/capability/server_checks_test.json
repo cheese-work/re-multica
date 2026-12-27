@@ -208,5 +208,6 @@
   {"path":"server/migrations/699_member_guest_role.down.sql","source":"CHECK (role IN ('admin', 'member')) NOT VALID;","invariant":"Historical schema constraint or ownership backfill; not a caller capability grant.","occurrence":1},
   {"path":"server/migrations/699_member_guest_role.down.sql","source":"CHECK (role IN ('owner', 'admin', 'member')) NOT VALID;","invariant":"Historical schema constraint or ownership backfill; not a caller capability grant.","occurrence":1},
   {"path":"server/migrations/699_member_guest_role.up.sql","source":"CHECK (role IN ('owner', 'admin', 'member', 'guest')) NOT VALID;","invariant":"Historical schema constraint or ownership backfill; not a caller capability grant.","occurrence":1},
-  {"path":"server/migrations/699_member_guest_role.up.sql","source":"CHECK (role IN ('admin', 'member', 'guest')) NOT VALID;","invariant":"Historical schema constraint or ownership backfill; not a caller capability grant.","occurrence":1}
+  {"path":"server/migrations/699_member_guest_role.up.sql","source":"CHECK (role IN ('admin', 'member', 'guest')) NOT VALID;","invariant":"Historical schema constraint or ownership backfill; not a caller capability grant.","occurrence":1},
+  {"path":"server/migrations/990045_doc_inbox_reader.up.sql","source":"OR (d.visibility = 'project' AND m.role <> 'guest' AND EXISTS (","capability":"doc.read","roles":"OAM","occurrence":1}
 ]

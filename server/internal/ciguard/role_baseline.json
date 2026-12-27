@@ -931,9 +931,6 @@
     "75ee1df815a3b895d21288df2ae4e2cc0ff39fe5f4535a62b93267ff84721a9c": 1,
     "dd719934be428f3ac725037b3fc0b6e2e382cd83a1fc3f73f035b56739736a62": 1
   },
-  "packages/views/inbox/components/use-unsubscribe-archive.ts": {
-    "f58185c4834ffc7fff423b8b42bd3febd007eadf84facc620ecf67c29417797c": 1
-  },
   "packages/views/invitations/invitations-page.tsx": {
     "267e9529bdbfb5cb5f634d645b5406236a23525ed447b026a4d5a3636337a24e": 1,
     "33a4fd3a845dd8b48b353a9032849b1720a93a8e777b5c1af8ca1cb6d427f464": 1,
@@ -1965,7 +1962,6 @@
   },
   "server/internal/connectedapps/requests.go": {
     "057288e1401fb55ee04fd2b8330aff65e3e99a3f9e5eee1207233bbda3a07836": 1,
-    "a26b62d52be72dcf5dd53aa46d9b89298b97e5892cf79ae23be55a4f4ec7b1d3": 1,
     "c613b95947e98d9c2bd0e9da7291b153723f722bb827260e4ec9eacbf351d41a": 1
   },
   "server/internal/daemon/execenv/execenv.go": {
@@ -2195,9 +2191,7 @@
   },
   "server/internal/handler/comment_question.go": {
     "35b0735f1a944a634177d291dc6cf6008d2812edd116167ebfb26d5983dda899": 1,
-    "39c459120ba4a4cc3eb008d8939028b246c7b91398b226771ae7a6bc04a3cc5e": 1,
-    "9d0c830ad61a1196f620869946790ffa2f3fbb3eef1e3e2c3743844198dee516": 1,
-    "c51211c0504f890dae56a46b0cba4a8d34e916f81a9bd4e8a9b818575a805bda": 1
+    "9d0c830ad61a1196f620869946790ffa2f3fbb3eef1e3e2c3743844198dee516": 1
   },
   "server/internal/handler/connected_apps.go": {
     "4c12a4d6cc4cde8b2b6e1f580766db11fa0f0c94a3545be6993143034ee22413": 1,
@@ -2328,7 +2322,6 @@
     "9653133776d384c140adddc0b6df4af384099cf82be6eed698527276fe81d912": 1,
     "a1b3fce8fcef410b935ffc9dbcf1e967a2611c36ffa5006e5112988ea658bad6": 6,
     "cc65ae89a41e8e5dfa35be65b5093fa96e42945dd593aec768f90ef3069ad8ec": 1,
-    "d1037e71b60f5c65b1a32d1d2898eeb06eb69da2aab39fdb7998590a3f62809f": 1,
     "d64382b6043b77347b56d0eb1ed6dc953e10b5bcf7f409ee71a577e2e8df8c26": 1,
     "e538f7ff210600722ca00d94182c6f295f010cdba9403821b3bce239285f60c4": 1
   },
@@ -2810,9 +2803,6 @@
   "server/internal/inbox/auto_archive.go": {
     "057288e1401fb55ee04fd2b8330aff65e3e99a3f9e5eee1207233bbda3a07836": 1
   },
-  "server/internal/inbox/deliver.go": {
-    "ce4d6e1378d0ccc9cac7671d247a3556df16572f135aec43597f6a8be5424b71": 1
-  },
   "server/internal/inbox/settle.go": {
     "057288e1401fb55ee04fd2b8330aff65e3e99a3f9e5eee1207233bbda3a07836": 1
   },
@@ -2823,8 +2813,7 @@
     "cc65ae89a41e8e5dfa35be65b5093fa96e42945dd593aec768f90ef3069ad8ec": 1
   },
   "server/internal/inbox/trim.go": {
-    "3e87917d6f86af83ce99e23b8960ef3fdb3bee4cbdd3d34dff0276ed8e65c653": 1,
-    "78c6b39e375ce898adcaebce2302415169df776301071c1920cbb8dbe21a349e": 2
+    "3e87917d6f86af83ce99e23b8960ef3fdb3bee4cbdd3d34dff0276ed8e65c653": 1
   },
   "server/internal/integrations/channel/engine/router.go": {
     "cc6dc2f5517624f2bfbd601a7520f72695252566092bc77f5e4741bde09b6eca": 1
@@ -3096,8 +3085,7 @@
     "bfeef1bf6db6d02d1f85452f71987415df9e90dfbe2bde52133109930ec4437e": 1
   },
   "server/internal/service/project_checkin.go": {
-    "1c0e17276f054da7d9deb0b7f967deaceb0c7b0b2336e5a52f4cf8b1f7789140": 1,
-    "be13e9cbeffc3c7c492541f7ac1f89bb1b7294c937806a3eb10499240b0c3189": 2
+    "1c0e17276f054da7d9deb0b7f967deaceb0c7b0b2336e5a52f4cf8b1f7789140": 1
   },
   "server/internal/service/source_context.go": {
     "27689df8f38c50fcc72b9ef3f5fe54230ef75350936b917b88303dd545ea9e95": 1,
@@ -3188,7 +3176,6 @@
     "12f77909e095d0bf1ef952b1ec716123e9d7d985b0df0a2eeacef9a27256311e": 1,
     "1d55b8c6eb0750ac61cece11c957dcfc43c5cfc79f6cebbf6db5bf8b6aca4eef": 1,
     "3866f188ec3dac4cba3edb7567b11f967157cc5a76f0319dd2028c499945a0ca": 1,
-    "39b8f307563034ef4230d59db8ec763bd95719bbf9e89a891c9abecd06011650": 1,
     "5f14803fabc94cb0f1c324f058300306801dd8dcbab4d6900bfa39e35fc2db37": 1,
     "c5df23e55c190fe491208173ab408618496a13afe1924af3b1f1623ef39e6713": 1
   },
@@ -3239,9 +3226,7 @@
     "183cc6558cd44923829b901f6c293dec6bad75fd932ae876d4a035f0d01b101d": 1
   },
   "server/pkg/db/queries/connected_apps.sql": {
-    "702ba8bdd17593d4655201129dc0c062fcb1a9671de99d4e51531c06d3b6026b": 1,
-    "bccbfc7db3d7731dd7f44ca0740ce05be8b7ecc3ef45b3d3acd224df267f33ed": 1,
-    "f443c6f20d50200f674167fb2453df104952975337611eb5f68d0805195a0af2": 1
+    "702ba8bdd17593d4655201129dc0c062fcb1a9671de99d4e51531c06d3b6026b": 1
   },
   "server/pkg/db/queries/doc_task.sql": {
     "cddba9daed94b0a0c775e6bef2fdd9f2c9b73281ea3c6277262fc23278c5bee2": 1
@@ -3255,36 +3240,20 @@
   },
   "server/pkg/db/queries/inbox.sql": {
     "0eebc68a7fd9f74b4ea8bdc83b65c682dbfd4a570f684cacdf154b6926179e4c": 1,
-    "189c78012936e3ba7d96681e4242fccfb2268adabc9230ffab0c9a378a10bc1d": 1,
     "232b28367bafb4e017cdcc05bc70e12aa88b9eb196d631d0e9fd6eb6bd3c19de": 1,
     "2918c9a6baa88ac731e785ac6a432d314bb3b704fe65da89d875bfe8a475be8a": 1,
     "2d2f780e6f37caae34742e380339496e6bdd0cb40a4bd311dc93ace38e096f18": 1,
-    "2d77e7ea34ce5c97ffeda063cb972ec99c9de62f38094403e8bca586ed8dcbaf": 1,
     "327f6747fa7e4889f5ac9d8bb33ea8a053a893c24fa24917c629316e9a18b4cd": 1,
     "3a21abbabd5eb9665a480e0365ceffd2158d1b472eed4f03a013e036610e1947": 1,
-    "3fb6dee09ad2a36896fd55c94168db43a20f453d0b7d4c71763f3a62b4774422": 1,
     "48faffff9f444d8ec4f247437032c8b65ed057db77c4f9579dead5703895804c": 1,
-    "5cbc6b0459bd697cca1a8517126c4a3c8be94df7663fa82e06b9c27897649a3f": 1,
     "60a67a8c67802749f78fb7e1443cd5ee934414e3c2592eb044aad8c47ffba2c3": 1,
-    "7ee628971e3818374e5bd2c8eeef7909fb8927ba3e1e0546ada6d23d19f5e3b5": 2,
-    "8479cd2386fc5b1feef3f11fc544d44cd8c9a74567da65af0b8b917308e34e72": 1,
-    "882c2b398c5af08a0853a991a8127d4e6a5988b0430d60643bb027f14b2bac88": 1,
-    "94f9a24d335434c53b84f759b9ddde32e661a946e24d9446f32695f9bf54cea0": 1,
-    "acf93446e1aa0abb1f176cac53c05c999d558870b001d59bdb2f2363a1884567": 1,
-    "ed50ef8cbf753c080670b14af99e849b32515e0c4eb776b7996a31084887f5c1": 3
-  },
-  "server/pkg/db/queries/inbox_archive.sql": {
-    "3fb6dee09ad2a36896fd55c94168db43a20f453d0b7d4c71763f3a62b4774422": 2,
-    "ed50ef8cbf753c080670b14af99e849b32515e0c4eb776b7996a31084887f5c1": 2
+    "8479cd2386fc5b1feef3f11fc544d44cd8c9a74567da65af0b8b917308e34e72": 1
   },
   "server/pkg/db/queries/invitation.sql": {
     "a4db3a637424b0b58292a2ea8233c176c982d6c3f78650c5454938d46780ca16": 1
   },
   "server/pkg/db/queries/issue.sql": {
     "9b3e462d0082e84cf92b666b83aa823223e0c3fb37f092d66867f44e004d25de": 2
-  },
-  "server/pkg/db/queries/issue_notify_cursor.sql": {
-    "f443c6f20d50200f674167fb2453df104952975337611eb5f68d0805195a0af2": 2
   },
   "server/pkg/db/queries/issue_unread.sql": {
     "3fe96c5fa4edc8ca965b84a15e7595ae0fc9a07ab3db2a51e4c0ce32927740f8": 2

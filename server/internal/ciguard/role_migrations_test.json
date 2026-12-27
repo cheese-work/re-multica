@@ -134,11 +134,7 @@
     "88df80463ef4a8e7589824295f85b484c0f66df241d4570dfc8f62db6987bf3a": 1,
     "a401bd09786889c3b97320ab909ceb67d7a8bc5f25ff11ef250277faadd41bc7": 1
   },
-  "server/migrations/718_auto_archive_prompt.up.sql": {
-    "ed50ef8cbf753c080670b14af99e849b32515e0c4eb776b7996a31084887f5c1": 1
-  },
-  "server/migrations/990037_issue_question_lifecycle.up.sql": {
-    "8c303b7529367d061fc54d368d6c2fcf702ca562502622209ac6dd408271a994": 1,
-    "12b41b8e67de79829291f48a5ca087681761b2595e3f365cfb2e4d15762e4f6d": 1
+  "server/migrations/990045_doc_inbox_reader.up.sql": {
+    "e9944e431b304c4e940cd63f390b023a347f071f02507a8665c11fc33af53c91": 1
   }
 }

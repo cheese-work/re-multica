@@ -95,8 +95,10 @@ type projectCacheKey struct {
 }
 
 type taskProjects struct {
-	loadedAt   time.Time
-	projectIDs []string
+	task         *db.AgentTaskQueue
+	taskLoadedAt time.Time
+	loadedAt     time.Time
+	projectIDs   []string
 }
 
 type workspaceAudience struct {
@@ -141,6 +143,25 @@ var workspaceVisibleTaskEvents = map[string]bool{
 func (a *dbPrivateProjectAudience) Audience(ctx context.Context, e *outboundEvent) ([]string, bool, error) {
 	if e.WorkspaceID == "" {
 		return nil, false, nil
+	}
+	// Document runs never use the issue audience cache or workspace status fanout.
+	if e.TaskID != "" {
+		task, err := a.task(ctx, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, true, err
+		}
+		if task.DocID.Valid {
+			q, ok := a.q.(*db.Queries)
+			if !ok {
+				return nil, true, errors.New("doc audience unavailable")
+			}
+			doc, err := q.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: parseAudienceUUID(e.WorkspaceID)})
+			if err != nil {
+				return nil, true, err
+			}
+			readers, err := projectaccess.DocReaders(ctx, q, doc)
+			return readers, true, err
+		}
 	}
 	a.invalidateTaskProjects(e.Event)
 	if workspaceVisibleTaskEvents[e.Type] {
@@ -330,7 +351,7 @@ func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.
 		if err != nil {
 			return nil, nil
 		}
-		task, err := a.q.GetAgentTask(ctx, taskUUID)
+		task, err := a.task(ctx, projectCacheKey{workspaceID: e.WorkspaceID, id: util.UUIDToString(taskUUID)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -347,6 +368,29 @@ func (a *dbPrivateProjectAudience) taskProjectIDs(ctx context.Context, e events.
 		}
 		return ids, nil
 	})
+}
+
+// Cache the immutable task source, never a document's scope or its readers.
+func (a *dbPrivateProjectAudience) task(ctx context.Context, key projectCacheKey) (db.AgentTaskQueue, error) {
+	a.mu.Lock()
+	cached := a.tasks[key]
+	a.mu.Unlock()
+	if cached.task != nil && a.now().Sub(cached.taskLoadedAt) < a.ttl {
+		return *cached.task, nil
+	}
+	task, err := a.q.GetAgentTask(ctx, parseAudienceUUID(key.id))
+	if err != nil {
+		return task, err
+	}
+	a.mu.Lock()
+	if len(a.tasks) >= maxTaskProjectCache {
+		clear(a.tasks)
+	}
+	cached = a.tasks[key]
+	cached.task, cached.taskLoadedAt = &task, a.now()
+	a.tasks[key] = cached
+	a.mu.Unlock()
+	return task, nil
 }
 
 // cachedProjects answers key's projects from cache, loading and storing them
@@ -369,7 +413,9 @@ func (a *dbPrivateProjectAudience) cachedProjects(ctx context.Context, key proje
 	if len(a.tasks) >= maxTaskProjectCache {
 		clear(a.tasks)
 	}
-	a.tasks[key] = taskProjects{loadedAt: a.now(), projectIDs: ids}
+	cached = a.tasks[key]
+	cached.loadedAt, cached.projectIDs = a.now(), ids
+	a.tasks[key] = cached
 	a.mu.Unlock()
 	return ids, nil
 }
@@ -486,3 +532,5 @@ func logAudienceFailure(e events.Event, err error) {
 	slog.Warn("realtime: dropping event, private project audience unresolved",
 		"event_type", e.Type, "workspace_id", e.WorkspaceID, "task_id", e.TaskID, "error", err)
 }
+
+func parseAudienceUUID(s string) pgtype.UUID { id, _ := util.ParseUUID(s); return id }

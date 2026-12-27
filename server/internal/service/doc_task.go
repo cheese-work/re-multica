@@ -12,6 +12,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/attribution"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -65,6 +66,10 @@ func (s *TaskService) EnqueueDocCommentTask(ctx context.Context, agent db.Agent,
 	attr, err = s.applyAttributionFallback(ctx, attr, agent)
 	if err != nil {
 		return db.AgentTaskQueue{}, false, err
+	}
+	allowed, err := projectaccess.DocMayRead(ctx, s.Queries, doc, attr.UserID, attr.UserID, agent.OwnerID)
+	if err != nil || !allowed {
+		return db.AgentTaskQueue{}, false, fmt.Errorf("doc not found")
 	}
 	attrSource, attrDelegatedFrom, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
 	contextJSON, err := json.Marshal(DocCommentContext{Type: DocCommentContextType, WorkspaceID: util.UUIDToString(doc.WorkspaceID)})
@@ -227,8 +232,11 @@ func (s *TaskService) cancelDocTasks(ctx context.Context, cancel func(*db.Querie
 // an agent nobody else owns, the same runs a reclaim leaves running
 // (CancelAgentTasksByDocExceptOriginator).
 func docRunMayPostOn(doc db.Doc, task db.AgentTaskQueue, agent db.Agent) bool {
-	if doc.Visibility != "private" {
+	if doc.Visibility == "workspace" {
 		return true
+	}
+	if doc.Visibility != "private" {
+		return false
 	}
 	if !doc.OwnerID.Valid || task.OriginatorUserID != doc.OwnerID {
 		return false
@@ -280,7 +288,12 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 		if err != nil {
 			return nil
 		}
-		if !docRunMayPostOn(d, task, agent) {
+		if d.Visibility == "project" {
+			allowed, err := projectaccess.DocMayRead(ctx, qtx, d, pgtype.UUID{}, projectaccess.RunPrincipals(task, agent.OwnerID)...)
+			if err != nil || !allowed {
+				return fmt.Errorf("doc not found")
+			}
+		} else if !docRunMayPostOn(d, task, agent) {
 			return nil
 		}
 		replied, err := qtx.HasDocTaskReply(ctx, db.HasDocTaskReplyParams{
@@ -304,6 +317,9 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 			SourceTaskID: task.ID,
 		})
 		if err != nil {
+			return err
+		}
+		if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: d.ID, WorkspaceID: wsUUID}); err != nil {
 			return err
 		}
 		doc, root, comment, posted = d, r, c, true
@@ -332,7 +348,15 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 			event.MemberPrivateUserID = util.UUIDToString(doc.OwnerID)
 			s.Bus.Publish(event)
 		}
-	} else {
+	} else if doc.Visibility == "project" {
+		readers, err := projectaccess.DocReaders(ctx, s.Queries, doc)
+		if err == nil {
+			for _, id := range readers {
+				event.MemberPrivateUserID = id
+				s.Bus.Publish(event)
+			}
+		}
+	} else if doc.Visibility == "workspace" {
 		s.Bus.Publish(event)
 	}
 	NotifyDocComment(ctx, s.Queries, s.Bus, doc, root, comment, "agent", util.UUIDToString(task.AgentID))
