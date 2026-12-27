@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 "use client";
 
 import { subIssueCreateDefaults } from "@multica/core/issues";
@@ -517,7 +518,6 @@ export function groupSubIssuesByStage(
   return groups;
 }
 
-const EMPTY_COLLAPSED_IDS: string[] = [];
 
 // Flat per-item shape consumed by <Virtuoso>. Virtuoso needs a flat array
 // where each entry is one rendered row; we keep the grouping logic from
@@ -2464,11 +2464,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // the whole history to search its DOM blocked the page for seconds.
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
-  const collapseState = useCommentCollapseStore();
-  const collapsedThreadIds = useMemo(() => [...new Set([
-    ...(collapseState.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS),
-    ...(collapseState.defaultsByIssue[id] ?? EMPTY_COLLAPSED_IDS),
-  ])].filter((commentId) => collapseState.isCollapsed(id, commentId)), [collapseState, id]);
+  const collapsedThreadIds = useCommentCollapseStore(useShallow((s) => [...new Set([
+    ...Object.keys(s.overridesByIssue[id] ?? {}), ...(s.defaultsByIssue[id] ?? []),
+  ])].filter((commentId) => s.isCollapsed(id, commentId))));
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
     const folds = {

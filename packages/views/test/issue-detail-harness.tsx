@@ -693,7 +693,7 @@ beforeEach(() => {
   // useState); reset so one test's expansions can't leak into the next.
   useResolvedExpandStore.setState({ expandedByIssue: {} });
   useHandoffExpandStore.setState({ expandedByIssue: {} });
-  useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {}, defaultsByIssue: {} });
+  useCommentCollapseStore.setState({ overridesByIssue: {}, defaultsByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
   for (const field of ["title", "description"] as const) setUnsavedIssueText(issueTextKey("test", "issue-1", field), null);
   useCommentComposerStore.setState({ autoFoldLongComments: false, autoFoldAgentHandoffs: true });

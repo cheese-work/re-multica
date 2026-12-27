@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import {
   TEST_RESOURCES,
   contentEditorMounts,
@@ -1021,7 +1022,7 @@ describe("IssueDetail (comment navigation)", () => {
     // "Show in comments" for a file shares the rail's path, so a file posted
     // in a reply is reachable whatever hides that reply (MUL-7649).
     it("reopens a collapsed thread when a file's reply is located from the overview", async () => {
-      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": ["comment-1"] } });
+      useCommentCollapseStore.setState({ overridesByIssue: { "issue-1": { "comment-1": true } } });
       const csv: Attachment = {
         id: "csv",
         workspace_id: "ws-1",
@@ -1118,7 +1119,7 @@ describe("IssueDetail (comment navigation)", () => {
     });
 
     it("reopens a thread the reader collapsed before landing on its reply", async () => {
-      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": ["comment-1"] } });
+      useCommentCollapseStore.setState({ overridesByIssue: { "issue-1": { "comment-1": true } } });
       mockApiObj.listTimeline.mockResolvedValue([
         ...mockTimeline,
         {
@@ -1389,7 +1390,7 @@ describe("IssueDetail (comment navigation)", () => {
     mockApiObj.listTimeline.mockResolvedValue([humanRoot, dispatchTop, laterReport]);
     mockApiObj.listTasksByIssue.mockResolvedValue([activeRunC]);
 
-    useCommentCollapseStore.setState({ expandedByIssue: { "issue-1": [dispatchTop.id] } });
+    useCommentCollapseStore.setState({ overridesByIssue: { "issue-1": { [dispatchTop.id]: false } } });
     const { container } = renderIssueDetail();
     await screen.findByText(/run integration checks/);
     await waitFor(() => {
@@ -1654,7 +1655,7 @@ describe("IssueDetail (comment navigation)", () => {
   });
 
   it("expands a collapsed thread and aligns directly to a nested reply question card when clicking the dock pill", async () => {
-    useCommentCollapseStore.setState({ collapsedByIssue: { "issue-question-nested": ["comment-1"] } });
+    useCommentCollapseStore.setState({ overridesByIssue: { "issue-question-nested": { "comment-1": true } } });
     const nestedQuestion: TimelineEntry = {
       type: "comment",
       id: "q-nested",
@@ -1981,4 +1982,21 @@ describe("agent-only thread defaults", () => {
     await waitFor(() => expect(screen.getByText("Linked agent reply")).toBeVisible());
     expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "agent-root")).toBe(false);
   });
+});
+
+
+it("does not commit when another issue changes fold choices", async () => {
+  resetIssueDetailTestState();
+  const commits = vi.fn();
+  render(<I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <QueryClientProvider client={createTestQueryClient()}>
+      <Profiler id="issue" onRender={commits}><IssueDetail issueId="issue-1" /></Profiler>
+    </QueryClientProvider>
+  </I18nProvider>);
+  await screen.findByText("I can help with this");
+  const before = commits.mock.calls.length;
+  act(() => useCommentCollapseStore.getState().toggle("other-issue", "other-comment"));
+  expect(commits).toHaveBeenCalledTimes(before);
+  act(() => useCommentCollapseStore.getState().toggle("issue-1", "comment-1"));
+  expect(commits.mock.calls.length).toBeGreaterThan(before);
 });

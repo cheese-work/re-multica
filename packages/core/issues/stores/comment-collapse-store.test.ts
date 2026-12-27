@@ -24,7 +24,7 @@ beforeAll(() => {
 
 describe("comment collapse store", () => {
   beforeEach(() => {
-    useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {}, defaultsByIssue: {} });
+    useCommentCollapseStore.setState({ overridesByIssue: {}, defaultsByIssue: {} });
   });
 
   it("toggle collapses and expands a single comment", () => {
@@ -36,7 +36,7 @@ describe("comment collapse store", () => {
 
     toggle("issue-1", "c1");
     expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "c1")).toBe(false);
-    expect(useCommentCollapseStore.getState().collapsedByIssue).toEqual({});
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "c1")).toBe(false);
   });
 
   it("collapseAll replaces the issue's collapsed set and dedupes ids", () => {
@@ -47,7 +47,8 @@ describe("comment collapse store", () => {
     collapseAll("issue-1", ["c1", "c2", "c1"]);
 
     const state = useCommentCollapseStore.getState();
-    expect(state.collapsedByIssue["issue-1"]).toEqual(["c1", "c2"]);
+    expect(state.isCollapsed("issue-1", "c1")).toBe(true);
+    expect(state.isCollapsed("issue-1", "c2")).toBe(true);
     expect(state.isCollapsed("issue-1", "stale")).toBe(false);
     expect(state.isCollapsed("issue-2", "kept")).toBe(true);
   });
@@ -57,11 +58,10 @@ describe("comment collapse store", () => {
     collapseAll("issue-1", ["c1"]);
 
     collapseAll("issue-1", []);
-    expect(useCommentCollapseStore.getState().collapsedByIssue).toEqual({});
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "c1")).toBe(false);
 
-    const before = useCommentCollapseStore.getState().collapsedByIssue;
     collapseAll("issue-1", []);
-    expect(useCommentCollapseStore.getState().collapsedByIssue).toBe(before);
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "c1")).toBe(false);
   });
 
   it("expandAll clears one issue without touching others", () => {
@@ -72,12 +72,12 @@ describe("comment collapse store", () => {
     expandAll("issue-1");
 
     const state = useCommentCollapseStore.getState();
-    expect(state.collapsedByIssue["issue-1"]).toBeUndefined();
-    expect(state.collapsedByIssue["issue-2"]).toEqual(["c9"]);
+    expect(state.isCollapsed("issue-1", "c1")).toBe(false);
+    expect(state.isCollapsed("issue-1", "c2")).toBe(false);
+    expect(state.isCollapsed("issue-2", "c9")).toBe(true);
 
-    const before = state.collapsedByIssue;
     expandAll("issue-1");
-    expect(useCommentCollapseStore.getState().collapsedByIssue).toBe(before);
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "c1")).toBe(false);
   });
 });
 
@@ -86,7 +86,7 @@ describe("automatic thread defaults", () => {
   beforeEach(async () => {
     setCurrentWorkspace("collapse-test", "workspace-test");
     await Promise.resolve();
-    useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {}, defaultsByIssue: {} });
+    useCommentCollapseStore.setState({ overridesByIssue: {}, defaultsByIssue: {} });
   });
 
   it("allows an explicit expansion to survive rehydration and new defaults", async () => {
@@ -96,7 +96,7 @@ describe("automatic thread defaults", () => {
     store.toggle("issue", "agent");
     expect(store.isCollapsed("issue", "agent")).toBe(false);
     const persisted = await useCommentCollapseStore.persist.getOptions().storage?.getItem("multica_comment_collapse");
-    expect(persisted?.state).toMatchObject({ expandedByIssue: { issue: ["agent"] } });
+    expect(persisted?.state).toMatchObject({ overridesByIssue: { issue: { agent: false } } });
     expect(persisted?.state).not.toHaveProperty("defaultsByIssue");
     await useCommentCollapseStore.persist.rehydrate();
     store.setDefaults("issue", ["agent", "new"]);
@@ -121,4 +121,19 @@ describe("automatic thread defaults", () => {
     store.setDefaults("issue", ["agent", "new"]);
     expect(store.isCollapsed("issue", "new")).toBe(true);
   });
+});
+
+
+it("reads legacy saved collapsed IDs and writes explicit choices on the next toggle", async () => {
+  setCurrentWorkspace("collapse-legacy", "workspace-legacy");
+  await Promise.resolve();
+  localStorage.setItem("multica_comment_collapse:collapse-legacy", JSON.stringify({
+    state: { collapsedByIssue: { legacy: ["saved"] } }, version: 0,
+  }));
+  await useCommentCollapseStore.persist.rehydrate();
+  expect(useCommentCollapseStore.getState().isCollapsed("legacy", "saved")).toBe(true);
+  expect(useCommentCollapseStore.getState().isCollapsed("legacy", "new")).toBe(false);
+  useCommentCollapseStore.getState().toggle("legacy", "saved");
+  await useCommentCollapseStore.persist.rehydrate();
+  expect(useCommentCollapseStore.getState().isCollapsed("legacy", "saved")).toBe(false);
 });

@@ -1101,7 +1101,7 @@ describe("IssueDetail (inbox and activity)", () => {
     it("opens a root the reader collapsed", async () => {
       const root = { ...mockTimeline[0]!, ...pin };
       mockApiObj.listTimeline.mockResolvedValue([root, mockTimeline[1]!]);
-      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": [root.id] } });
+      useCommentCollapseStore.setState({ overridesByIssue: { "issue-1": { [root.id]: true } } });
       renderIssueDetail();
 
       const pinned = await screen.findByRole("region", { name: "Pinned comments" });
