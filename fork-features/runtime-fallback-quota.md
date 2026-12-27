@@ -20,7 +20,8 @@ profile or machine on the same provider is not blocked by this signal.
 A lifted hold clears on the next heartbeat. The existing 10-minute
 `runtimeFallbackStable` interval still gates return to a preferred runtime.
 The timestamp is stored in runtime metadata; no migration is needed. Missing
-reports from old daemons mean no hold and clear any previously reported hold.
+reports from old daemons add no database query and do not introduce holds.
+An explicit empty report from a current daemon clears its previous hold.
 Automatic moves still require `runtime_fallback_enabled`; otherwise the
 existing planner only records what it would do.
 
@@ -28,4 +29,9 @@ existing planner only records what it would do.
 scope isolation, stable return and disabled flag. `TestProviderHoldHeartbeats`
 and `TestProviderHoldHeartbeatStorage` cover all three transports and recovery.
 Roll back with the existing flag or by reverting this follow-up; the extra
-metadata key is inert without the query and is cleared by an old daemon's beat.
+metadata key is inert without the query and is cleared by a current daemon's empty report.
+
+A provider with its own turn probe continues probing when fallback has emptied
+its queue, so recovery can clear the hold. For providers tested by queued tasks,
+a due probe stops blocking the server's fallback planner; the existing stable
+interval still gates return, and the daemon admits only one probe task.

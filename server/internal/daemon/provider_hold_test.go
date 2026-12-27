@@ -19,6 +19,8 @@ func TestProviderHoldHeartbeats(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
+		single = protocol.DaemonHeartbeatRequestPayload{}
+		batch = protocol.DaemonHeartbeatBatchRequest{}
 		if err := json.Unmarshal(body, &single); err != nil {
 			t.Error(err)
 		}
@@ -53,16 +55,17 @@ func TestProviderHoldHeartbeats(t *testing.T) {
 		if _, err := d.client.SendHeartbeat(t.Context(), id, ""); err != nil {
 			t.Fatal(err)
 		}
-		check(id, single.ProviderHoldSince, id == "held" || id == "shared")
+		check(id, single.ProviderHold.Since, id == "held" || id == "shared")
 	}
 	if _, err := d.client.SendHeartbeatBatch(t.Context(), ids, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range ids {
-		var since *time.Time
-		if v, ok := batch.ProviderHolds[id]; ok {
-			since = &v
+		report, ok := batch.ProviderHolds[id]
+		if !ok {
+			t.Fatalf("no report for %s", id)
 		}
+		since := report.Since
 		check(id, since, id == "held" || id == "shared")
 	}
 	writes := make(chan *wsOutbound, len(ids))
@@ -76,7 +79,7 @@ func TestProviderHoldHeartbeats(t *testing.T) {
 		if err := json.Unmarshal(msg.Payload, &beat); err != nil {
 			t.Fatal(err)
 		}
-		check(id, beat.ProviderHoldSince, id == "held" || id == "shared")
+		check(id, beat.ProviderHold.Since, id == "held" || id == "shared")
 	}
 	d.breaker.admit("codex/", "recovery")
 	d.breaker.answered("recovery")
@@ -84,7 +87,7 @@ func TestProviderHoldHeartbeats(t *testing.T) {
 	if _, err := d.client.SendHeartbeat(t.Context(), "held", ""); err != nil {
 		t.Fatal(err)
 	}
-	check("recovered HTTP", single.ProviderHoldSince, false)
+	check("recovered HTTP", single.ProviderHold.Since, false)
 	d.breaker.failed("codex/", "failure", "no answer", now.Add(2*time.Minute), time.Time{})
 	if since := d.providerHoldSince("held"); since == nil || !since.Equal(now.Add(2*time.Minute)) {
 		t.Fatalf("reopened hold = %v", since)

@@ -665,17 +665,21 @@ type ChatSessionUpdatedPayload struct {
 	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
+// ProviderHoldReport is an explicit breaker snapshot. An empty report clears a
+// hold; an absent report is an old daemon and leaves the heartbeat path alone.
+type ProviderHoldReport struct {
+	Since *time.Time `json:"since,omitempty"`
+}
+
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket
 // to update last_seen_at and pull pending actions for a single runtime.
 // Mirrors the body of POST /api/daemon/heartbeat so both transports share
 // identical semantics.
 type DaemonHeartbeatRequestPayload struct {
-	// ProviderHoldSince is the opening of the daemon's provider/profile breaker.
-	// Missing or null means no hold, including daemons that predate this field.
-	ProviderHoldSince   *time.Time       `json:"provider_hold_since,omitempty"`
-	RestartInstance     *RestartInstance `json:"restart_instance,omitempty"`
-	RuntimeID           string           `json:"runtime_id"`
-	SupportsBatchImport bool             `json:"supports_batch_import,omitempty"`
+	ProviderHold        *ProviderHoldReport `json:"provider_hold,omitempty"`
+	RestartInstance     *RestartInstance    `json:"restart_instance,omitempty"`
+	RuntimeID           string              `json:"runtime_id"`
+	SupportsBatchImport bool                `json:"supports_batch_import,omitempty"`
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
@@ -752,13 +756,13 @@ const DaemonHeartbeatMaxBatchRuntimes = 200
 // predates it answers 400 "runtime_id is required", and the daemon then falls
 // back to the single-runtime form.
 type DaemonHeartbeatBatchRequest struct {
-	ProviderHolds        map[string]time.Time `json:"provider_holds,omitempty"`
-	RestartInstance      *RestartInstance     `json:"restart_instance,omitempty"`
-	RuntimeIDs           []string             `json:"runtime_ids"`
-	Reason               string               `json:"reason,omitempty"`
-	SupportsBatchImport  bool                 `json:"supports_batch_import,omitempty"`
-	SupportsQueuedUpdate bool                 `json:"supports_queued_update,omitempty"`
-	Resources            Resources            `json:"resources,omitempty"`
+	ProviderHolds        map[string]ProviderHoldReport `json:"provider_holds,omitempty"`
+	RestartInstance      *RestartInstance              `json:"restart_instance,omitempty"`
+	RuntimeIDs           []string                      `json:"runtime_ids"`
+	Reason               string                        `json:"reason,omitempty"`
+	SupportsBatchImport  bool                          `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool                          `json:"supports_queued_update,omitempty"`
+	Resources            Resources                     `json:"resources,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

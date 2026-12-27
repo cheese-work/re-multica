@@ -1036,7 +1036,7 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 		"supports_queued_update": true,
 	}
 	if c.holdSince != nil {
-		body["provider_hold_since"] = c.holdSince(runtimeID)
+		body["provider_hold"] = protocol.ProviderHoldReport{Since: c.holdSince(runtimeID)}
 	}
 	if inst := c.heartbeatInstance(); inst != nil {
 		body["restart_instance"] = inst
@@ -1061,12 +1061,10 @@ var errHeartbeatBatchUnsupported = errors.New("server does not accept batch hear
 // runtime_id and answers 400 "runtime_id is required", which a current server
 // never does for a non-empty batch.
 func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
-	holds := map[string]time.Time{}
+	holds := map[string]protocol.ProviderHoldReport{}
 	if c.holdSince != nil {
 		for _, id := range runtimeIDs {
-			if since := c.holdSince(id); since != nil {
-				holds[id] = *since
-			}
+			holds[id] = protocol.ProviderHoldReport{Since: c.holdSince(id)}
 		}
 	}
 	var resp HeartbeatBatchResponse

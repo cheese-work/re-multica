@@ -319,7 +319,7 @@ func (d *Daemon) sendWSHeartbeats(ctx context.Context, runtimeIDs []string, writ
 		}
 		frame, err := json.Marshal(protocol.Message{
 			Type:    protocol.EventDaemonHeartbeat,
-			Payload: marshalRaw(protocol.DaemonHeartbeatRequestPayload{RestartInstance: d.restartInstance(), RuntimeID: rid, ProviderHoldSince: d.providerHoldSince(rid), SupportsBatchImport: true, SupportsQueuedUpdate: true, Resources: d.client.takeResources()}),
+			Payload: marshalRaw(protocol.DaemonHeartbeatRequestPayload{RestartInstance: d.restartInstance(), RuntimeID: rid, ProviderHold: &protocol.ProviderHoldReport{Since: d.providerHoldSince(rid)}, SupportsBatchImport: true, SupportsQueuedUpdate: true, Resources: d.client.takeResources()}),
 		})
 		if err != nil {
 			d.logger.Debug("ws heartbeat marshal failed", "error", err, "runtime_id", rid)

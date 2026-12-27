@@ -31,28 +31,30 @@ func TestProviderHoldHeartbeatStorage(t *testing.T) {
 			t.Fatalf("hold not cleared: %v", got)
 		}
 	}
-	post(map[string]any{"runtime_id": own, "provider_hold_since": since}, http.StatusOK)
+	post(map[string]any{"runtime_id": own, "provider_hold": protocol.ProviderHoldReport{Since: &since}}, http.StatusOK)
 	want(own, true)
-	post(map[string]any{"runtime_id": own}, http.StatusOK) // old daemon clears stale state
+	post(map[string]any{"runtime_id": own}, http.StatusOK) // old daemon adds no hold query
+	want(own, true)
+	post(map[string]any{"runtime_id": own, "provider_hold": protocol.ProviderHoldReport{}}, http.StatusOK)
 	want(own, false)
-	post(map[string]any{"runtime_ids": []string{other, own}, "provider_holds": map[string]time.Time{own: since, other: since}}, http.StatusOK)
+	post(map[string]any{"runtime_ids": []string{other, own}, "provider_holds": map[string]protocol.ProviderHoldReport{own: {Since: &since}, other: {Since: &since}}}, http.StatusOK)
 	want(own, true)
 	want(other, false)
-	post(map[string]any{"runtime_ids": []string{own}}, http.StatusOK)
+	post(map[string]any{"runtime_ids": []string{own}, "provider_holds": map[string]protocol.ProviderHoldReport{own: {}}}, http.StatusOK)
 	want(own, false)
 	lease := daemonws.NewRuntimeLease(testWorkspaceID, "online", time.Now(), true)
 	identity := daemonws.ClientIdentity{WorkspaceIDs: []string{testWorkspaceID}, RuntimeLeases: map[string]*daemonws.RuntimeLease{own: lease}}
 	for _, held := range []bool{true, false} {
-		beat := protocol.DaemonHeartbeatRequestPayload{}
+		beat := protocol.DaemonHeartbeatRequestPayload{ProviderHold: &protocol.ProviderHoldReport{}}
 		if held {
-			beat.ProviderHoldSince = &since
+			beat.ProviderHold.Since = &since
 		}
 		if _, err := testHandler.HandleDaemonWSHeartbeat(t.Context(), identity, own, beat); err != nil {
 			t.Fatal(err)
 		}
 		want(own, held)
 	}
-	post(map[string]any{"runtime_id": own, "provider_hold_since": "invalid"}, http.StatusBadRequest)
+	post(map[string]any{"runtime_id": own, "provider_hold": map[string]any{"since": "invalid"}}, http.StatusBadRequest)
 	want(own, false)
 	var unrelated string
 	if err := testPool.QueryRow(t.Context(), `SELECT metadata->>'unrelated' FROM agent_runtime WHERE id=$1`, own).Scan(&unrelated); err != nil || unrelated != "keep" {

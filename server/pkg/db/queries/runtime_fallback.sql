@@ -178,7 +178,7 @@ SELECT EXISTS (
 
 -- name: SetRuntimeProviderHold :exec
 -- Only change this metadata key; repeated heartbeats do not rewrite the row.
--- A missing timestamp clears it, so old daemons keep their existing behavior.
+-- An explicit report with no timestamp clears a previous hold.
 UPDATE agent_runtime
 SET metadata = CASE WHEN sqlc.narg('since')::timestamptz IS NULL
     THEN COALESCE(metadata, '{}'::jsonb) - 'provider_hold_since'

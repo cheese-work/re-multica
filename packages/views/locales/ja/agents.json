@@ -1253,6 +1253,7 @@
     "in_use": "使用中",
     "ready": "準備完了",
     "blocked": {
+      "provider_held": "プロバイダーを一時停止中",
       "offline": "オフライン",
       "paused": "一時停止中",
       "removed": "削除済み",
@@ -1267,6 +1268,7 @@
     "last_move": "最後の移動: {{from}} から {{to}}。",
     "last_move_logged": "{{from}} から {{to}} へ移動するはずでした。",
     "reason": {
+      "provider_held": "{{from}} のデーモンがプロバイダーを一時停止しました。",
       "offline": "{{from}} がオフラインでした。",
       "paused": "{{from}} が一時停止中でした。",
       "removed": "{{from}} が削除されました。",

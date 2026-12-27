@@ -126,8 +126,8 @@ func TestProviderBreakerReplaysOutage(t *testing.T) {
 	}
 }
 
-// With a daemon probe no task is claimed while held, the probe needs a queued
-// task, and one real task goes first after it succeeds.
+// A due daemon probe runs even when fallback has moved the queue away;
+// one real task goes first after it succeeds.
 func TestTurnProbeHoldsTasksAndDrains(t *testing.T) {
 	var queued atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +145,7 @@ func TestTurnProbeHoldsTasksAndDrains(t *testing.T) {
 		d.breaker.failed("codex/", "old", "x", time.Now().Add(-time.Hour), time.Time{})
 	}
 	probe := func() {
-		d.maybeProbe(context.Background(), "codex/", []string{"a"})
+		d.maybeProbe(context.Background(), "codex/")
 		deadline := time.Now().Add(10 * time.Second)
 		for {
 			d.breaker.mu.Lock()
@@ -161,8 +161,8 @@ func TestTurnProbeHoldsTasksAndDrains(t *testing.T) {
 		t.Fatalf("a task may be claimed while held: %d", n)
 	}
 	probe()
-	if probes.Load() != 0 {
-		t.Fatal("probed with nothing queued")
+	if probes.Load() != 1 {
+		t.Fatal("did not probe with nothing queued")
 	}
 	queued.Store(true)
 	probe()
@@ -273,7 +273,7 @@ func TestProbeThatNeverReturnsStillAdmitsATask(t *testing.T) {
 		d.breaker.mu.Lock()
 		d.breaker.scopes["codex/"].nextProbe = time.Time{}
 		d.breaker.mu.Unlock()
-		d.maybeProbe(context.Background(), "codex/", []string{"a"})
+		d.maybeProbe(context.Background(), "codex/")
 		time.Sleep(time.Millisecond)
 	}
 }

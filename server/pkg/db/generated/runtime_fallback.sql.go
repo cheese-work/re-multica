@@ -553,7 +553,7 @@ type SetRuntimeProviderHoldParams struct {
 }
 
 // Only change this metadata key; repeated heartbeats do not rewrite the row.
-// A missing timestamp clears it, so old daemons keep their existing behavior.
+// An explicit report with no timestamp clears a previous hold.
 func (q *Queries) SetRuntimeProviderHold(ctx context.Context, arg SetRuntimeProviderHoldParams) error {
 	_, err := q.db.Exec(ctx, setRuntimeProviderHold, arg.Since, arg.ID)
 	return err
