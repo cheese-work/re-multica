@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -35,14 +36,10 @@ import (
 // owners/admins change it. Which workflow a project uses is open to
 // owners/admins and to the project's lead.
 
-func isWorkspaceAdmin(member db.Member) bool {
-	return roleAllowed(member.Role, "owner", "admin")
-}
-
 // canEditIssueWorkflow reports whether member may edit or delete workflow:
 // workspace owners and admins, and the member who owns it.
 func (h *Handler) canEditIssueWorkflow(r *http.Request, member db.Member, workflow db.IssueWorkflow) bool {
-	if isWorkspaceAdmin(member) {
+	if capability.Can(member.Role, capability.WorkflowManage, capability.Resource{Visible: true}) {
 		return true
 	}
 	return workflow.OwnerID == member.UserID && h.requestIsUser(r, workflow.OwnerID)
@@ -51,7 +48,7 @@ func (h *Handler) canEditIssueWorkflow(r *http.Request, member db.Member, workfl
 // canManageProjectWorkflow reports whether member may change a project's own
 // workflow settings: owners and admins, and the member who leads the project.
 func (h *Handler) canManageProjectWorkflow(r *http.Request, member db.Member, project db.Project) bool {
-	if isWorkspaceAdmin(member) {
+	if capability.Can(member.Role, capability.WorkflowManage, capability.Resource{Visible: true}) {
 		return true
 	}
 	return project.LeadType.Valid && project.LeadType.String == "member" && project.LeadID == member.UserID && h.requestIsUser(r, project.LeadID)
@@ -600,7 +597,7 @@ func (h *Handler) CreateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to save workflow")
 		return
 	}
-	steps, createdStatuses, msg, err := resolveStepInputs(ctx, qtx, wsUUID, inputs, isWorkspaceAdmin(member), nil)
+	steps, createdStatuses, msg, err := resolveStepInputs(ctx, qtx, wsUUID, inputs, capability.Can(member.Role, capability.StatusManage, capability.Resource{Visible: true}), nil)
 	if msg != "" {
 		writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", msg)
 		return
@@ -806,7 +803,7 @@ func (h *Handler) UpdateIssueWorkflow(w http.ResponseWriter, r *http.Request) {
 	var createdStatuses []db.IssueStatus
 	if req.Steps != nil {
 		var msg string
-		steps, createdStatuses, msg, err = resolveStepInputs(ctx, qtx, wsUUID, *req.Steps, isWorkspaceAdmin(member), currentSteps)
+		steps, createdStatuses, msg, err = resolveStepInputs(ctx, qtx, wsUUID, *req.Steps, capability.Can(member.Role, capability.StatusManage, capability.Resource{Visible: true}), currentSteps)
 		if msg != "" {
 			writeErrorCode(w, http.StatusBadRequest, "invalid_workflow", msg)
 			return
