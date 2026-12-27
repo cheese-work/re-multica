@@ -25,34 +25,37 @@ var (
 // inCacheRoot reports whether path is a repository, or a place for one, below
 // a cache root. A path inside a repository does not count: runs can write parts
 // of a clone, so whatever claims to be a repository there may be planted.
+//
+// Directories are compared by identity, not by name: Windows has short names
+// and ignores case.
 func inCacheRoot(path string) bool {
-	resolve := func(p string) string {
-		if abs, err := filepath.Abs(p); err == nil {
-			p = abs
-		}
-		if resolved, err := util.ResolveSymlinksBestEffort(p); err == nil {
-			p = resolved
-		}
-		return p
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return false
 	}
-	path = resolve(path)
-	found := false
-	cacheRoots.Range(func(value, _ any) bool {
-		root := resolve(value.(string))
-		rel, err := filepath.Rel(root, path)
-		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+	if path, err = util.ResolveSymlinksBestEffort(path); err != nil {
+		return false
+	}
+	var roots []os.FileInfo
+	cacheRoots.Range(func(root, _ any) bool {
+		if info, err := os.Stat(root.(string)); err == nil {
+			roots = append(roots, info)
+		}
+		return true
+	})
+	for path != filepath.Dir(path) {
+		path = filepath.Dir(path)
+		if info, err := os.Stat(path); err == nil && slices.ContainsFunc(roots, func(root os.FileInfo) bool {
+			return os.SameFile(root, info)
+		}) {
 			return true
 		}
-		found = true
-		for dir := filepath.Dir(path); dir != root; dir = filepath.Dir(dir) {
-			// The sandbox keeps a clone's own HEAD read-only.
-			if _, err := os.Lstat(filepath.Join(dir, "HEAD")); err == nil {
-				found = false
-			}
+		// The sandbox keeps a clone's own HEAD read-only.
+		if _, err := os.Lstat(filepath.Join(path, "HEAD")); err == nil {
+			return false
 		}
-		return !found
-	})
-	return found
+	}
+	return false
 }
 
 func guardOptions(ctx context.Context) gitguard.Options {
