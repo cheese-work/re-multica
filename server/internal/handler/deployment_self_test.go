@@ -3,10 +3,11 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"github.com/multica-ai/multica/server/internal/testutil"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
 func TestServerDeploymentObservation(t *testing.T) {
@@ -23,7 +24,7 @@ func TestServerDeploymentObservation(t *testing.T) {
 	}
 	for _, unknown := range []string{"", "dev", "0123456", string(make([]byte, 40))} {
 		testHandler.ServerCommit = unknown
-		testHandler.ServerStartedAt = time.Now()
+		testHandler.ServerStartedAt = time.Now().Add(-time.Hour)
 		if err := testHandler.recordServerDeployment(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -31,12 +32,34 @@ func TestServerDeploymentObservation(t *testing.T) {
 			t.Fatal("unknown commit stored")
 		}
 	}
-	at := time.Now().UTC().Truncate(time.Second)
-	testHandler.ServerCommit, testHandler.ServerStartedAt = deploySHANew, at
-	for range 2 {
+	// A process that is still in the deploy verification window must not
+	// release delivery waits, even though its build commit is known.
+	for _, start := range []time.Time{time.Time{}, time.Now().Add(time.Minute), time.Now(), time.Now().Add(-19 * time.Minute)} {
+		testHandler.ServerCommit, testHandler.ServerStartedAt = deploySHANew, start
 		if err := testHandler.recordServerDeployment(ctx); err != nil {
 			t.Fatal(err)
 		}
+		if count() != 0 {
+			t.Fatal("server reported live before the grace period")
+		}
+	}
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	testHandler.ServerCommit, testHandler.ServerStartedAt = deploySHANew, at
+	if err := testHandler.recordServerDeployment(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var recordedAt time.Time
+	var firstWrite, retryWrite string
+	dbfx.QueryRow(t, `SELECT deployed_at, xmin::text FROM github_deployment_state WHERE workspace_id=$1 AND repo_owner='cheese-work' AND repo_name='re-multica'`, testWorkspaceID).Scan(&recordedAt, &firstWrite)
+	if !recordedAt.Equal(at) {
+		t.Fatal("self report did not retain process start time")
+	}
+	if err := testHandler.recordServerDeployment(ctx); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.QueryRow(t, `SELECT xmin::text FROM github_deployment_state WHERE workspace_id=$1 AND repo_owner='cheese-work' AND repo_name='re-multica'`, testWorkspaceID).Scan(&retryWrite)
+	if retryWrite != firstWrite {
+		t.Fatal("repeated sweep rewrote the deployment")
 	}
 	if count() != 1 {
 		t.Fatal("self report not stored once")
@@ -58,7 +81,25 @@ func TestServerDeploymentObservation(t *testing.T) {
 	if read() != deploySHANew {
 		t.Fatal("older fact overwrote latest")
 	}
-	testHandler.ServerCommit, testHandler.ServerStartedAt = deploySHAOld, at.Add(time.Second)
+	// A delayed self-report must not overwrite a newer successful webhook.
+	testHandler.ServerStartedAt = at.Add(-time.Second)
+	if err := testHandler.recordServerDeployment(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var statusID int64
+	dbfx.QueryRow(t, `SELECT status_id FROM github_deployment_state WHERE workspace_id=$1 AND repo_owner='cheese-work' AND repo_name='re-multica'`, testWorkspaceID).Scan(&statusID)
+	if statusID != 794 {
+		t.Fatal("older self report replaced newer webhook")
+	}
+	// A rollback process also waits for the grace period.
+	testHandler.ServerCommit, testHandler.ServerStartedAt = deploySHAOld, time.Now()
+	if err := testHandler.recordServerDeployment(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if read() != deploySHANew {
+		t.Fatal("rollback reported before the grace period")
+	}
+	testHandler.ServerStartedAt = at.Add(time.Second)
 	if err := testHandler.recordServerDeployment(ctx); err != nil {
 		t.Fatal(err)
 	}
