@@ -8,7 +8,7 @@
 - **Scope:** Additive nullable project IDs, project access through the shared project policy, inherited folder scope, API and CLI, task principals, collaboration, events, plugin reads and document-owned attachments. No UI picker in this slice.
 - **Retire when:** Upstream provides equivalent project document access on all read and write paths, with compatible API and CLI behavior.
 - **Rollback:** Disable new project writes; move project documents and folders to private. Retain document attachment access checks until those files are deleted or safely rehomed: an older server does not understand their owner. Do not revert attachment protection merely because document rows are private.
-- **Upstream checked:** eec63d913dfb7a1232e48b514c738de6f8ec41e1 2026-12-27; nearest: https://github.com/multica-ai/multica/pull/12025 (open, attachment lifecycle only); lacks: project visibility and project principals across document paths
+- **Upstream checked:** eec63d913dfb7a1232e48b514c738de6f8ec41e1 2026-12-27; nearest: https://github.com/multica-ai/multica/pull/12025; lacks: project visibility and project principals across document paths
 
 Server writes are gated by the default-off `docs_project_scope` flag. Enable only after every serving replica understands the new scope. Private proxy storage is required: public object URLs and already-issued external storage signatures cannot be revoked by a document access check. Before enabling after a storage-mode change, make objects private and invalidate or expire external signed URLs. Reads of existing project rows stay protected with the flag off.
 
