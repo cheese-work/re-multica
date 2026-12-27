@@ -47,8 +47,11 @@ func TestRoleBaseline(t *testing.T) {
 				return err
 			}
 			if d.IsDir() {
+				if path == filepath.Join(root, "server/internal/capability") {
+					return filepath.SkipDir
+				}
 				switch d.Name() {
-				case "node_modules", ".next", "generated", "migrations", "capability", "ciguard":
+				case "node_modules", ".next", "generated", "migrations":
 					return filepath.SkipDir
 				}
 				return nil
