@@ -135,6 +135,10 @@ const (
 	// taskRunFailureReason in daemon/daemon.go.
 	ReasonSkillBundleUnavailable Reason = "skill_bundle_unavailable"
 
+	// ReasonManagedMCPUnavailable: Hermes stopped because a required managed MCP
+	// server could not connect or discover tools. Retry after a short delay.
+	ReasonManagedMCPUnavailable Reason = "managed_mcp_unavailable"
+
 	// ReasonRuntimeCLITimeout: a local runtime CLI the daemon must call
 	// during task preparation did not answer within its deadline — today
 	// that is OpenClaw config discovery (`openclaw config file`), which on
@@ -329,6 +333,7 @@ var allReasons = []Reason{
 	ReasonAgentBlocked,
 	ReasonAPIInvalidRequest,
 	ReasonSkillBundleUnavailable,
+	ReasonManagedMCPUnavailable,
 	ReasonRuntimeCLITimeout,
 	ReasonEnvironmentPrepareFailed,
 	ReasonLocalDirectoryMissing,
