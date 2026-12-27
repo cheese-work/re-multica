@@ -101,6 +101,7 @@ func isRuntimeNotFoundError(err error) bool {
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
 	restartInstance func() *protocol.RestartInstance
+	holdSince       func(string) *time.Time
 	resources       atomic.Pointer[protocol.Resources]
 	baseURL         string
 	token           string
@@ -1034,6 +1035,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
 	}
+	if c.holdSince != nil {
+		body["provider_hold"] = protocol.ProviderHoldReport{Since: c.holdSince(runtimeID)}
+	}
 	if inst := c.heartbeatInstance(); inst != nil {
 		body["restart_instance"] = inst
 	}
@@ -1057,10 +1061,17 @@ var errHeartbeatBatchUnsupported = errors.New("server does not accept batch hear
 // runtime_id and answers 400 "runtime_id is required", which a current server
 // never does for a non-empty batch.
 func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
+	holds := map[string]protocol.ProviderHoldReport{}
+	if c.holdSince != nil {
+		for _, id := range runtimeIDs {
+			holds[id] = protocol.ProviderHoldReport{Since: c.holdSince(id)}
+		}
+	}
 	var resp HeartbeatBatchResponse
 	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
 		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
+		ProviderHolds:        holds,
 		Reason:               reason,
 		SupportsBatchImport:  true,
 		SupportsQueuedUpdate: true,

@@ -1095,6 +1095,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
 	d.updateGate = newUpdateGate(cfg.UpdateJournalDir)
+	client.holdSince = d.providerHoldSince
 	return d
 }
 
