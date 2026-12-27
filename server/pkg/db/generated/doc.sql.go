@@ -977,9 +977,39 @@ func (q *Queries) ListDocProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]L
 	return items, nil
 }
 
+const listDocReadableProjectIDs = `-- name: ListDocReadableProjectIDs :many
+SELECT id FROM project WHERE workspace_id = $1
+ AND ($2::uuid[] IS NULL OR NOT (id = ANY($2::uuid[])))
+`
+
+type ListDocReadableProjectIDsParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+func (q *Queries) ListDocReadableProjectIDs(ctx context.Context, arg ListDocReadableProjectIDsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listDocReadableProjectIDs, arg.WorkspaceID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDocReaders = `-- name: ListDocReaders :many
-SELECT m.user_id::text FROM member m
-WHERE m.workspace_id = $1 AND m.role <> 'guest'
+SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.user_id::text AS reader_id FROM member m
+WHERE m.workspace_id = $1
   AND ($2::text = 'workspace' OR ($2::text = 'private' AND m.user_id = $3::uuid)
     OR ($2::text = 'project' AND EXISTS (
       SELECT 1 FROM project p WHERE p.id = $4::uuid AND p.workspace_id = m.workspace_id
@@ -994,7 +1024,17 @@ type ListDocReadersParams struct {
 	ProjectID   pgtype.UUID `json:"project_id"`
 }
 
-func (q *Queries) ListDocReaders(ctx context.Context, arg ListDocReadersParams) ([]string, error) {
+type ListDocReadersRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	Role        string             `json:"role"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	PinnedAt    pgtype.Timestamptz `json:"pinned_at"`
+	ReaderID    string             `json:"reader_id"`
+}
+
+func (q *Queries) ListDocReaders(ctx context.Context, arg ListDocReadersParams) ([]ListDocReadersRow, error) {
 	rows, err := q.db.Query(ctx, listDocReaders,
 		arg.WorkspaceID,
 		arg.Visibility,
@@ -1005,13 +1045,21 @@ func (q *Queries) ListDocReaders(ctx context.Context, arg ListDocReadersParams) 
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListDocReadersRow{}
 	for rows.Next() {
-		var m_user_id string
-		if err := rows.Scan(&m_user_id); err != nil {
+		var i ListDocReadersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.UserID,
+			&i.Role,
+			&i.CreatedAt,
+			&i.PinnedAt,
+			&i.ReaderID,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, m_user_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

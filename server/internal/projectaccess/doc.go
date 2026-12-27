@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -33,26 +34,26 @@ func DocMayRead(ctx context.Context, q *db.Queries, doc db.Doc, privateViewer pg
 
 // DocReaders resolves the current audience without retaining positive access decisions.
 func DocReaders(ctx context.Context, q *db.Queries, doc db.Doc) ([]string, error) {
-	return q.ListDocReaders(ctx, db.ListDocReadersParams{WorkspaceID: doc.WorkspaceID, Visibility: doc.Visibility, OwnerID: doc.OwnerID, ProjectID: doc.ProjectID})
+	members, err := q.ListDocReaders(ctx, db.ListDocReadersParams{WorkspaceID: doc.WorkspaceID, Visibility: doc.Visibility, OwnerID: doc.OwnerID, ProjectID: doc.ProjectID})
+	if err != nil {
+		return nil, err
+	}
+	readers := []string{}
+	for _, m := range members {
+		if capability.Can(m.Role, capability.DocRead, capability.Resource{Visible: true, Listed: true}) {
+			readers = append(readers, m.ReaderID)
+		}
+	}
+	return readers, nil
 }
 
 // Resolve list access once per request, rather than once for every project.
 func DocProjects(ctx context.Context, q *db.Queries, workspace pgtype.UUID, principals ...pgtype.UUID) ([]pgtype.UUID, error) {
-	ids := []pgtype.UUID{}
 	hidden, ok, err := docProjectAccess(ctx, q, workspace, principals)
 	if err != nil || !ok {
-		return ids, err
+		return []pgtype.UUID{}, err
 	}
-	rows, err := q.ListProjects(ctx, db.ListProjectsParams{WorkspaceID: workspace, IncludeArchived: true})
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range rows {
-		if hidden.CanSeeProject(p.ID) {
-			ids = append(ids, p.ID)
-		}
-	}
-	return ids, nil
+	return q.ListDocReadableProjectIDs(ctx, db.ListDocReadableProjectIDsParams{WorkspaceID: workspace, HiddenProjectIds: hidden.Param()})
 }
 
 func docProjectAccess(ctx context.Context, q *db.Queries, workspace pgtype.UUID, principals []pgtype.UUID) (Hidden, bool, error) {
@@ -60,18 +61,12 @@ func docProjectAccess(ctx context.Context, q *db.Queries, workspace pgtype.UUID,
 		return Hidden{}, false, nil
 	}
 	for _, userID := range principals {
-		if !userID.Valid {
-			return Hidden{}, false, nil
-		}
 		member, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userID, WorkspaceID: workspace})
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !capability.Can(member.Role, capability.DocRead, capability.Resource{Visible: true, Listed: true})) {
 			return Hidden{}, false, nil
 		}
 		if err != nil {
 			return Hidden{}, false, err
-		}
-		if IsGuestRole(member.Role) {
-			return Hidden{}, false, nil
 		}
 	}
 	hidden, err := ForPrincipals(ctx, q, workspace, principals...)

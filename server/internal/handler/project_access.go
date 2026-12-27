@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -343,7 +344,7 @@ func (h *Handler) requireAttachmentVisible(w http.ResponseWriter, r *http.Reques
 		}
 		for _, user := range principals {
 			member, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{WorkspaceID: ref.WorkspaceID, UserID: user})
-			if err != nil || projectaccess.IsGuestRole(member.Role) {
+			if err != nil || !capability.Can(member.Role, capability.DocRead, capability.Resource{Visible: true, Listed: true}) {
 				writeError(w, 404, "attachment not found")
 				return false
 			}

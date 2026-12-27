@@ -416,10 +416,14 @@ FROM attachment a LEFT JOIN doc d ON d.id = a.doc_id AND d.workspace_id = a.work
 WHERE a.id = @attachment_id AND a.doc_id IS NOT NULL;
 
 -- name: ListDocReaders :many
-SELECT m.user_id::text FROM member m
-WHERE m.workspace_id = @workspace_id AND m.role <> 'guest'
+SELECT m.*, m.user_id::text AS reader_id FROM member m
+WHERE m.workspace_id = @workspace_id
   AND (@visibility::text = 'workspace' OR (@visibility::text = 'private' AND m.user_id = sqlc.narg('owner_id')::uuid)
     OR (@visibility::text = 'project' AND EXISTS (
       SELECT 1 FROM project p WHERE p.id = sqlc.narg('project_id')::uuid AND p.workspace_id = m.workspace_id
         AND (p.visibility = 'workspace' OR (p.visibility = 'private' AND EXISTS (
           SELECT 1 FROM project_member pm WHERE pm.project_id = p.id AND pm.workspace_id = p.workspace_id AND pm.user_id = m.user_id))))));
+
+-- name: ListDocReadableProjectIDs :many
+SELECT id FROM project WHERE workspace_id = @workspace_id
+ AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (id = ANY(sqlc.narg('hidden_project_ids')::uuid[])));
