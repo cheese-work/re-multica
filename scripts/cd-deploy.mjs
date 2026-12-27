@@ -53,6 +53,16 @@ export function authorize(env, mergedBy = "") {
   return { sha, deploy: notice ? "false" : "true", notice };
 }
 
+// Only a single, explicit old FK declaration proves a constraint drop safe.
+function knownForeignKeys(history) {
+  const foreignKeys = new Set();
+  for (const match of history.matchAll(/(?:^|;)\s*ALTER TABLE\s+([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)?)\s+ADD CONSTRAINT\s+([a-z_][a-z_0-9]*)\s+FOREIGN KEY\b/gi)) {
+    const occurrences = history.match(new RegExp("\\bconstraint\\s+" + match[2] + "\\b", "gi")) ?? [];
+    if (occurrences.length === 1) foreignKeys.add((match[1] + "." + match[2]).toLowerCase());
+  }
+  return foreignKeys;
+}
+
 // The marker is a review attestation, not an SQL safety inference.
 function reviewedSQL(sql) {
   if (!/^-- old-version-safe:[^\S\r\n]*\S[^\r\n]*$/.test(sql.split(/\r?\n/, 1)[0])) return false;
@@ -70,8 +80,9 @@ function reviewedSQL(sql) {
     } else if (t === "\\" || t === "&") return false;
     else clean += t.toLowerCase();
   }
+  clean = clean.replace(/\s+/g, " ");
   if (/(?:^|;)\s*do\b/.test(clean)) return false;
-  return !/\b(?:drop\s+(?:table|column)|truncate|rename)\b|\balter\s+(?:column\s+)?\w+\s+(?:set\s+data\s+)?type\b|\balter\s+table\b[^;]*\bdrop\s+(?!constraint\b)/i.test(clean);
+  return !/\b(?:drop\s+(?:table|column)|truncate|rename)\b|\balter\s+(?:column\s+)?\w+\s+(?:set\s+data\s+)?type\b|\balter\s+table\b[^;]*\bdrop\s+(?!(?:constraint|default|not null)\b)/i.test(clean);
 }
 
 // Small fail-closed SQL allowlist. Unsupported syntax requires an allowed actor.
@@ -341,15 +352,12 @@ export async function cutover(o, deps = {}) {
   const migrations = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=A", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter((f) => f.endsWith(".up.sql"));
   const changed = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=MDT", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter(f => f.endsWith(".up.sql"));
   const sql = migrations.map(f => exec("git", ["show", o.sha + ":" + f], false));
-  const foreignKeys = new Set();
+  let foreignKeys = new Set();
   // Only recognize an explicitly named FK whose single declaration in the old SQL is
   // unambiguous. Implicit names, redeclarations and procedural SQL remain manual-only.
   if (sql.some(s => /\bdrop\s+constraint\b/i.test(s))) {
     const history = exec("git", ["grep", "-h", "-e", "", m.sha, "--", ":(glob)server/migrations/*.up.sql"]);
-    for (const match of history.matchAll(/(?:^|;)\s*ALTER TABLE\s+([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)?)\s+ADD CONSTRAINT\s+([a-z_][a-z_0-9]*)\s+FOREIGN KEY\b/gi)) {
-      const occurrences = history.match(new RegExp("\\bconstraint\\s+" + match[2] + "\\b", "gi")) ?? [];
-      if (occurrences.length === 1) foreignKeys.add((match[1] + "." + match[2]).toLowerCase());
-    }
+    foreignKeys = knownForeignKeys(history);
   }
   const createdTables = new Set();
   const compatible = !changed.length && sql.every(s => additiveSQL(s, foreignKeys, createdTables));
@@ -420,8 +428,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         return r.stdout;
       };
       const files = git("diff", "--name-only", "--no-renames", "--diff-filter=A", arg, "HEAD", "--", "server/migrations").trim().split("\n").filter(f => f.endsWith(".up.sql"));
+      const sql = files.map(f => git("show", "HEAD:" + f));
+      const foreignKeys = sql.some(s => /\bdrop\s+constraint\b/i.test(s)) ? knownForeignKeys(git("grep", "-h", "-e", "", arg, "--", ":(glob)server/migrations/*.up.sql")) : new Set();
       const created = new Set();
-      const unsafe = files.filter(f => !additiveSQL(git("show", "HEAD:" + f), new Set(), created));
+      const unsafe = files.filter((f, i) => !additiveSQL(sql[i], foreignKeys, created));
       if (unsafe.length) console.log("::notice::Scheduled deploy needs approval for migrations: " + unsafe.join(", "));
       return "migration notice checked";
     },

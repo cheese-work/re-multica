@@ -923,3 +923,22 @@ for (const sql of ["DO 'BEGIN ALTER TABLE x DROP COLUMN y; END';", "DO LANGUAGE 
 test("review P1: marked ON CONFLICT DO NOTHING stays safe", () => {
   assert.equal(mod.additiveSQL("-- old-version-safe: old inserts retain their values\nINSERT INTO x (id) VALUES (1) ON CONFLICT DO NOTHING;"), true);
 });
+
+
+test("review P2: marked constraint relaxation remains compatible across whitespace", () => {
+  const mark = "-- old-version-safe: old code does not depend on this constraint\n";
+  for (const ddl of ["ALTER TABLE x ALTER COLUMN y DROP DEFAULT;", "ALTER TABLE x ALTER COLUMN y DROP NOT NULL;", "ALTER TABLE x DROP  CONSTRAINT x_check;", "ALTER TABLE x DROP\nCONSTRAINT x_check;"])
+    assert.equal(mod.additiveSQL(mark + ddl), true, ddl);
+  assert.equal(mod.additiveSQL(mark + "ALTER TABLE x DROP  COLUMN y;"), false);
+});
+
+test("review P2: migration notice uses the same known foreign keys as slot planning", () => {
+  const h = history();
+  git(h.dir, "checkout", "-q", h.fkDrop);
+  const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
+  assert.doesNotMatch(notice(), /::notice::/);
+  writeFileSync(join(h.dir, "server/migrations/990501_unknown_fk.up.sql"), "ALTER TABLE y DROP CONSTRAINT unknown_fk;");
+  git(h.dir, "add", ".");
+  git(h.dir, "commit", "-qm", "unknown constraint drop");
+  assert.match(notice(), /::notice::.*990501_unknown_fk.up.sql/);
+});
