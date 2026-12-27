@@ -280,7 +280,10 @@ jobs:
   baseline:
     needs: [authorize, verify]
     if: ${{ always() && needs.verify.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    concurrency:
+      group: doop-baseline-chore
+      cancel-in-progress: false
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6.1.0
@@ -292,7 +295,9 @@ jobs:
           node-version: 22
       - name: Compare the Doop Baseline with the deployed commit
         env:
-          CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
+          CANDIDATE_SHA: ${{ needs.verify.outputs.served }}
+          BASELINE_CREATE_CHORE: 'true'
+          MULTICA_CLI_PATH: ${{ vars.DOOP_BASELINE_CLI }}
         run: node scripts/doop-baseline.mjs "$CANDIDATE_SHA"
 
   # Independent of cutover/verify/record: red is an alert, never a rollback gate.

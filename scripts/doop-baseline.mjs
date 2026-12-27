@@ -20,7 +20,7 @@ export function check(deployed, recorded = "origin/doop-baseline", cwd = process
   const to = resolve(deployed);
   const from = resolve(recorded);
   if (!to) return { ok: false, report: `Deployed commit ${deployed || "(empty)"} is not in this checkout.` };
-  if (!from) return { ok: false, title: "Doop Baseline branch is missing", report: `No Baseline is recorded: the branch ${recorded} does not exist.\nFix: publish the Baseline for ${to.slice(0, 9)}, then run\ngit push origin ${to}:refs/heads/doop-baseline` };
+  if (!from) return { ok: false, from, to, title: "Doop Baseline branch is missing", report: `No Baseline is recorded: the branch ${recorded} does not exist.\nFix: publish the Baseline for ${to.slice(0, 9)}, then run\ngit push origin ${to}:refs/heads/doop-baseline` };
   const short = (sha) => sha.slice(0, 9);
   // A rollback leaves the Baseline ahead of what runs, which is stale too.
   const lines = (range) => git("log", "--no-merges", "--format=%h %s", range, "--", ...UI).split("\n").filter(Boolean);
@@ -35,6 +35,8 @@ export function check(deployed, recorded = "origin/doop-baseline", cwd = process
       : [];
   return {
     ok: false,
+    from, to,
+    files: git("diff", "--name-only", from, to, "--", ...UI).split("\n").filter(Boolean),
     title: "Doop Baseline is behind",
     report: [
       `Doop Baseline is behind: it records ${short(from)}, the deploy is ${short(to)}.`,
@@ -48,10 +50,23 @@ export function check(deployed, recorded = "origin/doop-baseline", cwd = process
 
 // Compare both real paths: Node may or may not resolve symlinks in import.meta.url and argv[1].
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const { ok, title = "Doop Baseline check failed", report } = check(process.argv[2], process.argv[3]);
+  const receipt = check(process.argv[2], process.argv[3]);
+  const { ok, title = "Doop Baseline check failed", report } = receipt;
   console.log(report);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Doop Baseline\n\n${report}\n`);
   if (!ok) {
+    if (process.env.BASELINE_CREATE_CHORE === "true" && receipt.to) {
+      let result;
+      try {
+        const { ensureChore } = await import("./doop-baseline-chore.mjs");
+        result = ensureChore(receipt, `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`);
+      } catch (error) {
+        result = `FAILED to create/update Baseline chore: ${error.message}`;
+        console.error(result);
+      }
+      console.log(result);
+      if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${result}\n`);
+    }
     if (process.env.GITHUB_ACTIONS) console.log(`::error title=${title}::${report.split("\n")[0]}`);
     process.exitCode = 1;
   }

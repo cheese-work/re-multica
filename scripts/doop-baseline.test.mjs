@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -39,4 +39,13 @@ test("reports shipped UI changes the Baseline does not show", (t) => {
   assert.equal(check(ui, "origin/doop-baseline", cwd).title, "Doop Baseline branch is missing");
   assert.match(check(ui, "origin/doop-baseline", cwd).report, /No Baseline is recorded/);
   assert.match(check("", recorded, cwd).report, /not in this checkout/);
+
+  const summary = join(cwd, "summary.md");
+  const run = (to) => spawnSync(process.execPath, [new URL("./doop-baseline.mjs", import.meta.url).pathname, to, recorded], {
+    cwd, encoding: "utf8", env: { ...process.env, BASELINE_CREATE_CHORE: "true", MULTICA_CLI_PATH: "/missing-service-cli",
+      GITHUB_STEP_SUMMARY: summary, GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "cheese-work/re-multica", GITHUB_RUN_ID: "1" },
+  });
+  assert.equal(run(ui).status, 1, "creation failure never hides the stale result");
+  assert.match(readFileSync(summary, "utf8"), /FAILED to create\/update Baseline chore/);
+  assert.equal(run(tested).status, 0, "up-to-date UI does not require service access");
 });
