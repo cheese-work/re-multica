@@ -351,8 +351,10 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # Keep the root Turbo CLI and the complete views dependency closure;
+      # native apps/docs postinstalls do not contribute to these five shards.
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile --filter '@multica/views...' --filter multica
 
       - name: Resolve runtime for cache key
         id: runtime
