@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ func TestPackageRunTokenBindsLocalRun(t *testing.T) {
 			t.Errorf("wrong endpoint")
 		}
 		json.NewDecoder(r.Body).Decode(&seen)
-		json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "synthetic", Attestation: "proof"})
+		json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "synthetic", Attestation: "proof", ExpiresAt: "2030-01-02T03:04:05Z"})
 	}))
 	defer server.Close()
 	d := newTestDaemonForHealth(t, server.URL)
@@ -41,4 +42,25 @@ func TestPackageRunTokenBindsLocalRun(t *testing.T) {
 	call("run-token", `{"repo_url":"url","permissions":{"contents":"write"}}`, 400)
 	d.clearActiveRepoCheckoutTask("run-token")
 	call("run-token", body, 401)
+}
+
+// A rolling upgrade or rollback can ignore purpose and return a write token.
+func TestPackageRunTokenRefusesUnattestedServer(t *testing.T) {
+	for _, response := range []GitHubRepoTokenResponse{
+		{Managed: true, Token: "synthetic-write-token"},
+		{Managed: true, Token: "synthetic-write-token", ExpiresAt: "2030-01-02T03:04:05Z"},
+		{Managed: true, Token: "synthetic-write-token", Attestation: "proof"},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(response) }))
+		d := newTestDaemonForHealth(t, server.URL)
+		d.registerActiveRepoCheckoutTask("run-token", activeRepoCheckoutTask{WorkspaceID: "ws-package", TaskID: "task-package", RuntimeMode: "local", RuntimeOwnerID: "u1", InitiatorID: "u1"})
+		r := httptest.NewRequest("POST", "/repo/package-token", strings.NewReader(`{"repo_url":"https://github.com/tevo-studio/allowed"}`))
+		r.Header.Set("Authorization", "Bearer run-token")
+		w := httptest.NewRecorder()
+		d.packageRunTokenHandler()(w, r)
+		server.Close()
+		if w.Code != 502 || strings.Contains(w.Body.String(), "synthetic-write-token") {
+			t.Fatalf("unattested server response leaked or accepted (status %d)", w.Code)
+		}
+	}
 }

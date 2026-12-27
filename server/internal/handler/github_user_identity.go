@@ -949,6 +949,7 @@ type repositoriesInstallationToken struct {
 	Permissions map[string]string
 	OwnerID     int64
 	OwnerType   string
+	Repository  string
 }
 
 func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (repositoriesInstallationToken, error) {
@@ -1020,7 +1021,7 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 			return repositoriesInstallationToken{}, fmt.Errorf("repository installation token included unrequested repo %s/%s", granted.Owner.Login, granted.Name)
 		}
 	}
-	return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions, OwnerID: payload.Repositories[0].Owner.ID, OwnerType: payload.Repositories[0].Owner.Type}, nil
+	return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions, OwnerID: payload.Repositories[0].Owner.ID, OwnerType: payload.Repositories[0].Owner.Type, Repository: payload.Repositories[0].Owner.Login + "/" + payload.Repositories[0].Name}, nil
 }
 
 func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string) (string, error) {

@@ -2066,5 +2066,9 @@ func (c *Client) IssuePackageRunToken(ctx context.Context, workspaceID, taskID, 
 	if err != nil {
 		return nil, err
 	}
+	expiry, err := time.Parse(time.RFC3339, response.ExpiresAt)
+	if !response.Managed || response.Token == "" || response.Attestation == "" || err != nil || !expiry.After(time.Now()) {
+		return nil, errors.New("server did not return a valid package-run proof and expiry")
+	}
 	return &response, nil
 }

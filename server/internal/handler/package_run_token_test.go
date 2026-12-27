@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 func TestPackageRunToken(t *testing.T) {
 	fake := newFakeRepositoryGitHub(t, "tevo-studio")
+	fake.repositoryName = "AlLoWeD"
 	t.Setenv("GITHUB_PACKAGE_RUN_SECRET", "synthetic-broker-secret")
 	linkGitHubInstallation(t, testWorkspaceID, "tevo-studio")
 	setHandlerTestWorkspaceRepos(t, []map[string]string{{"url": "https://github.com/tevo-studio/allowed"}, {"url": "https://github.com/tevo-studio/other"}})
@@ -42,6 +44,17 @@ func TestPackageRunToken(t *testing.T) {
 	if response["attestation"] == "" || response["attestation"] == nil {
 		t.Fatal("missing attestation")
 	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(response["attestation"].(string), ".")[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(raw, &claims); err != nil {
+		t.Fatal(err)
+	}
+	if claims["repo"] != "tevo-studio/AlLoWeD" {
+		t.Fatalf("attested repository %v, want GitHub canonical tevo-studio/AlLoWeD", claims["repo"])
+	}
 	for _, status := range []string{"completed", "cancelled"} {
 		dbfx.Exec(t, "UPDATE agent_task_queue SET status=$1 WHERE id=$2", status, task)
 		call(body, 403)
@@ -66,8 +79,8 @@ func TestPackageRunGateContract(t *testing.T) {
 		t.Skip("set PACKAGE_GATE_SOURCE to the package-gate checkout")
 	}
 	now := time.Now()
-	grant := repositoriesInstallationToken{Token: "synthetic", OwnerID: 99, ExpiresAt: now.Add(time.Hour)}
-	proof := signPackageRun("local-only-broker-secret", "7", "tevo-studio/demo", grant, now)
+	grant := repositoriesInstallationToken{Token: "synthetic", OwnerID: 99, Repository: "tevo-studio/DeMo", ExpiresAt: now.Add(time.Hour)}
+	proof := signPackageRun("local-only-broker-secret", "7", grant, now)
 	input, _ := json.Marshal(map[string]any{"proof": proof, "now": now.UnixMilli()})
 	script := `
  import {gate} from './package-gate/worker.ts';
@@ -75,7 +88,7 @@ func TestPackageRunGateContract(t *testing.T) {
  let data=''; for await (const x of process.stdin) data+=x;
  const {proof,now}=JSON.parse(data);
  const env={KEY_SECRET:'local-only-key-secret',RUN_SECRET:'local-only-broker-secret',MULTICA_APP_ID:'7',ORG_ID:'99',TENANT:'42'};
- const http=async()=>Response.json({total_count:1,repositories:[{full_name:'tevo-studio/demo',owner:{id:99}}]});
+ const http=async()=>Response.json({total_count:1,repositories:[{full_name:'tevo-studio/DeMo',owner:{id:99}}]});
  const run=async(t,token='synthetic')=>gate(new Request('https://gate/exchange',{method:'POST',body:JSON.stringify({kind:'run',token,attestation:proof})}),env,{now:()=>t,http});
  assert.equal((await run(now)).status,200);
  assert.equal((await run(now+60001)).status,403);

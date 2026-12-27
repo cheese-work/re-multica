@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -85,6 +86,7 @@ func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, w
 		permissions := map[string]string{"metadata": "read"}
 		grant, err := requestRepositoriesInstallationToken(r.Context(), appJWT, installation.InstallationID, owner, []string{repo}, permissions)
 		if err != nil {
+			slog.WarnContext(r.Context(), "package-run metadata mint failed", "error", err)
 			writeError(w, 502, "failed to mint metadata token")
 			return
 		}
@@ -102,7 +104,7 @@ func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, w
 			writeError(w, 403, "run is no longer active")
 			return
 		}
-		attestation := signPackageRun(secret, os.Getenv("GITHUB_APP_ID"), owner+"/"+repo, grant, now)
+		attestation := signPackageRun(secret, os.Getenv("GITHUB_APP_ID"), grant, now)
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, map[string]any{"managed": true, "token": grant.Token, "attestation": attestation, "expires_at": grant.ExpiresAt.UTC().Format(time.RFC3339)})
 		return
@@ -112,13 +114,13 @@ func (h *Handler) issuePackageRunToken(w http.ResponseWriter, r *http.Request, w
 
 // signPackageRun mirrors the gate's purpose-separated HMAC envelope. Both
 // expiries are bounded by 60 seconds and the GitHub token's actual expiry.
-func signPackageRun(secret, app, repo string, grant repositoriesInstallationToken, now time.Time) string {
+func signPackageRun(secret, app string, grant repositoriesInstallationToken, now time.Time) string {
 	expiry := now.Add(60 * time.Second)
 	if grant.ExpiresAt.Before(expiry) {
 		expiry = grant.ExpiresAt
 	}
 	digest := sha256.Sum256([]byte(grant.Token))
-	payload, _ := json.Marshal(map[string]any{"app": app, "org_id": strconv.FormatInt(grant.OwnerID, 10), "repo": repo, "hash": hex.EncodeToString(digest[:]), "permissions": "metadata:read", "exp": expiry.UnixMilli()})
+	payload, _ := json.Marshal(map[string]any{"app": app, "org_id": strconv.FormatInt(grant.OwnerID, 10), "repo": grant.Repository, "hash": hex.EncodeToString(digest[:]), "permissions": "metadata:read", "exp": expiry.UnixMilli()})
 	body := base64.RawURLEncoding.EncodeToString(payload) + "." + strconv.FormatInt(expiry.Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(secret))
 	fmt.Fprint(mac, "package-run:"+body)
