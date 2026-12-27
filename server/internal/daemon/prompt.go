@@ -523,7 +523,6 @@ func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) str
 		} else {
 			fmt.Fprintf(&b, "Read the issue with `multica issue get %s --compact --output json` and scan comment threads with `multica issue comment list %s --roots-only --summary --compact --output json` in the same turn (workflow step 2). Decide whether the instruction's goal is met; the trigger reports a fact, not business completion. This is an ordinary run with normal result delivery, except where the [WAKEUP] block offers a check-in.\n", task.IssueID, task.IssueID)
 		}
-		b.WriteString("Decide whether the wakeup goal is met; the trigger reports a fact, not business completion.\n")
 		if task.WakeupSystemRule != "" {
 			// Platform rules belong to the issue, not to a run; members manage them.
 			fmt.Fprintf(&b, "This wakeup is the platform's sub-issue rule for this issue. Do not try to change or disable it; members manage it on the issue.\n")
@@ -1373,12 +1372,22 @@ const editedCommentGuidance = "The text quoted in this prompt is the current ver
 
 // One renderer replaces the same board reads for assignments, comments and wakeups.
 func firstTurnPackPrompt(task Task) string {
+	if !isExpandedFirstTurnPack(task) {
+		return fmt.Sprintf("The server read this issue when it handed you this run, which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get %s --compact --output json` prints it:\n\n```json\n%s\n```\n\nDo NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.\n", task.IssueID, task.FirstTurnIssue)
+	}
+
 	return "The server assembled this issue start pack at claim time. It answers workflow steps 1 and 2 for the included content.\n\n```json\n" + string(task.FirstTurnIssue) + "\n```\n\nStart at step 3. Do not repeat issue, comment, PR-list, wakeup-list or active-run reads unless new activity arrives or dropped_comments is nonzero and the omitted discussion is needed. PR snapshots are observations, not merge authorization: verify the live head, labels, checks and exact-head review before any PR mutation. Unknown snapshot fields are not PASS.\n"
 }
 
 // A delta is only complete together with the adopted provider conversation.
 func usableFirstTurnPack(task Task, opts promptOpts) bool {
-	if opts.forFreshFallback || len(task.FirstTurnIssue) == 0 {
+	if len(task.FirstTurnIssue) == 0 {
+		return false
+	}
+	if !isExpandedFirstTurnPack(task) {
+		return true
+	}
+	if opts.forFreshFallback {
 		return false
 	}
 	var p struct {
@@ -1388,4 +1397,11 @@ func usableFirstTurnPack(task Task, opts promptOpts) bool {
 		return false
 	}
 	return p.CommentsSince == "" || (task.PriorSessionID != "" && !task.PriorSessionResumeUnavailable)
+}
+
+func isExpandedFirstTurnPack(task Task) bool {
+	var p struct {
+		Issue json.RawMessage `json:"issue"`
+	}
+	return json.Unmarshal(task.FirstTurnIssue, &p) == nil && len(p.Issue) > 0
 }

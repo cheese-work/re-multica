@@ -16,11 +16,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -33,7 +35,7 @@ type firstTurnClaim struct {
 func firstTurnClaimRequest(runtimeID string, capable bool) *http.Request {
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
 	if capable {
-		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
+		req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
 	}
 	return withURLParam(req, "runtimeId", runtimeID)
 }
@@ -78,6 +80,7 @@ func readIssueAsRun(t *testing.T, token, issueID string) map[string]any {
 // budget intact.
 func withFirstTurnBudget(t *testing.T, d time.Duration) {
 	t.Helper()
+	withFeatureFlag(t, testHandler, featureflags.IssueStartPack, true)
 	prev := firstTurnIssueBudget
 	firstTurnIssueBudget = d
 	t.Cleanup(func() { firstTurnIssueBudget = prev })
@@ -237,7 +240,7 @@ func TestClaimFirstTurnIssueSnapshotsTheFlushedDescription(t *testing.T) {
 		t.Skip("database not available")
 	}
 	withFirstTurnBudget(t, 30*time.Second)
-	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	withStartPackLive(t)
 	ctx := context.Background()
 	runtimeID := createClaimReclaimRuntime(t, ctx, "First turn live runtime")
 	agentID, issueID := createClaimReclaimAgentAndIssue(t, ctx, runtimeID, "First turn live agent")
@@ -314,7 +317,7 @@ func TestClaimFirstTurnIssueFailsClosedOnFlushChangesAndErrors(t *testing.T) {
 		t.Skip("database not available")
 	}
 	withFirstTurnBudget(t, 30*time.Second)
-	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	withStartPackLive(t)
 	ctx := context.Background()
 
 	// Exercise preparation and final delivery independently. A cancelled
@@ -481,7 +484,7 @@ func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
-	withFeatureFlag(t, testHandler, featureflags.IssueDescriptionLive, true)
+	withStartPackLive(t)
 	ctx := context.Background()
 	marker := fmt.Sprintf("ftbatch%d", time.Now().UnixNano())
 	daemonID := "daemon-" + marker
@@ -524,7 +527,7 @@ func TestClaimTasksBatchSharedFirstTurnBudgetProtectsBatchThroughput(t *testing.
 		"runtime_ids": runtimeIDs,
 		"max_tasks":   3,
 	})
-	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
 
 	var resp struct {
 		Tasks []firstTurnClaim `json:"tasks"`
@@ -600,7 +603,7 @@ func TestClaimFirstTurnIssueIgnoresPriorQuickCreateSession(t *testing.T) {
 	})
 
 	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil)
-	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
+	req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityCoalescedCommentsV1+","+protocol.DaemonCapabilityFirstTurnIssueV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
 	req = withURLParam(req, "runtimeId", runtimeID)
 	var resp struct {
 		Task *struct {
@@ -721,5 +724,114 @@ func TestStartPackResumedCarriesOldPinnedDecision(t *testing.T) {
 	got := claimFirstTurn(t, rt, true)
 	if !strings.Contains(string(got.FirstTurnIssue), "old pinned decision") {
 		t.Fatalf("pack lost pinned decision: %s", got.FirstTurnIssue)
+	}
+}
+
+func TestStartPackPinnedRealRPC(t *testing.T) {
+	withFirstTurnBudget(t, 30*time.Second)
+	ctx := context.Background()
+	rt := createClaimReclaimRuntime(t, ctx, "pinned RPC")
+	a, i := createClaimReclaimAgentAndIssue(t, ctx, rt, "pinned RPC")
+	pin := dbfx.Comment(t, i, "RPC pinned decision", testutil.Cols{"pinned_at": testutil.Raw("now()"), "pinned_by_type": "member", "pinned_by_id": testUserID})
+	dbfx.Insert(t, "attachment", testutil.Cols{"id": testutil.Raw("gen_random_uuid()"), "workspace_id": testWorkspaceID, "issue_id": i, "comment_id": pin, "uploader_type": "member", "uploader_id": testUserID, "filename": "pin-proof.txt", "url": "https://files.example.test/pin-proof.txt", "content_type": "text/plain", "size_bytes": 1})
+	dbfx.Task(t, a, testutil.Cols{"runtime_id": rt, "issue_id": i})
+	body, _ := json.Marshal(map[string]any{"daemon_id": "ws-daemon", "runtime_ids": []string{rt}, "max_tasks": 1})
+	identity := daemonws.ClientIdentity{UserID: testUserID, WorkspaceID: testWorkspaceID, WorkspaceIDs: []string{testWorkspaceID}, RuntimeIDs: []string{rt}, Capabilities: protocol.DaemonCapabilityFirstTurnIssueV2}
+	status, raw, err := testHandler.DaemonRPCHandler(ctx, identity, "tasks.claim", body)
+	if err != nil || status != http.StatusOK || (!strings.Contains(string(raw), "RPC pinned decision") || !strings.Contains(string(raw), "pin-proof.txt")) {
+		t.Fatalf("RPC claim: %d %s %v", status, raw, err)
+	}
+}
+func TestFirstTurnPackLargeHistoryBudget(t *testing.T) {
+	p := firstTurnPack{Issue: json.RawMessage(`{"id":"i"}`)}
+	for n := 0; n < 1100; n++ {
+		p.Comments = append(p.Comments, json.RawMessage(`{"content":"`+strings.Repeat("x", 2048)+`"}`))
+		p.protected = append(p.protected, false)
+	}
+	start := time.Now()
+	got := fitFirstTurnPack(p)
+	if elapsed := time.Since(start); elapsed > 250*time.Millisecond {
+		t.Fatalf("trim exceeded 250 ms: %v", elapsed)
+	}
+	if len(got) == 0 || len(got) > maxFirstTurnIssueBytes {
+		t.Fatalf("invalid pack size: %d", len(got))
+	}
+}
+
+func TestStartPackFlagOffLegacyClaims(t *testing.T) {
+	withFirstTurnBudget(t, 30*time.Second)
+	prev := testHandler.FeatureFlags
+	testHandler.FeatureFlags = nil
+	t.Cleanup(func() { testHandler.FeatureFlags = prev })
+	for _, comments := range []bool{false, true} {
+		t.Run(fmt.Sprint(comments), func(t *testing.T) {
+			ctx := context.Background()
+			rt := createClaimReclaimRuntime(t, ctx, "legacy")
+			a, i := createClaimReclaimAgentAndIssue(t, ctx, rt, "legacy")
+			if comments {
+				dbfx.Comment(t, i, "read through CLI")
+			}
+			dbfx.Task(t, a, testutil.Cols{"runtime_id": rt, "issue_id": i})
+			req := firstTurnClaimRequest(rt, true)
+			req.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityFirstTurnIssueV1+","+protocol.DaemonCapabilityFirstTurnIssueV2)
+			var resp struct {
+				Task *firstTurnClaim `json:"task"`
+			}
+			testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&resp)
+			if resp.Task == nil {
+				t.Fatal("no claim")
+			}
+			if comments {
+				if len(resp.Task.FirstTurnIssue) > 0 {
+					t.Fatal("legacy claim with comments must omit record")
+				}
+				return
+			}
+			var got map[string]any
+			if err := json.Unmarshal(resp.Task.FirstTurnIssue, &got); err != nil {
+				t.Fatal(err)
+			}
+			want := readIssueAsRun(t, resp.Task.AuthToken, i)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("default-off payload differs from main: got %v want %v", got, want)
+			}
+		})
+	}
+}
+
+func withStartPackLive(t *testing.T) {
+	prev := testHandler.FeatureFlags
+	p := featureflag.NewStaticProvider()
+	p.Set(featureflags.IssueDescriptionLive, featureflag.Rule{Default: true})
+	p.Set(featureflags.IssueStartPack, featureflag.Rule{Default: true})
+	testHandler.FeatureFlags = featureflag.NewService(p)
+	t.Cleanup(func() { testHandler.FeatureFlags = prev })
+}
+func TestFirstTurnPackExpiredBudget(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := fitFirstTurnPackContext(ctx, firstTurnPack{Issue: json.RawMessage(`{"id":"i"}`)}); got != nil {
+		t.Fatal("expired budget must fall back")
+	}
+}
+
+type firstTurnMarshalCounter struct{ calls int }
+
+func (c *firstTurnMarshalCounter) MarshalJSON() ([]byte, error) {
+	c.calls++
+	return []byte(`"control"`), nil
+}
+func TestFirstTurnPackMarshalsHistoryOnce(t *testing.T) {
+	counter := &firstTurnMarshalCounter{}
+	p := firstTurnPack{Issue: json.RawMessage(`{"id":"i"}`), PullRequests: []map[string]any{{"control": counter}}}
+	for i := 0; i < 300; i++ {
+		p.Comments = append(p.Comments, json.RawMessage(`{"content":"`+strings.Repeat("x", 2048)+`"}`))
+		p.protected = append(p.protected, false)
+	}
+	if got := fitFirstTurnPack(p); len(got) == 0 {
+		t.Fatal("no pack")
+	}
+	if counter.calls > 2 {
+		t.Fatalf("metadata marshaled %d times, want at most metadata + final pack", counter.calls)
 	}
 }

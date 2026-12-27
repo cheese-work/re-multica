@@ -6,8 +6,10 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -84,6 +86,19 @@ func claimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *Ag
 		task.IssueID.Valid && !task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && !task.DocID.Valid
 }
 
+// Preserve the main-branch eligibility and payload when rollout is off.
+func legacyClaimNeedsFirstTurnIssue(r *http.Request, task *db.AgentTaskQueue, resp *AgentTaskResponse) bool {
+	return requestHasClientCapability(r, protocol.DaemonCapabilityFirstTurnIssueV1) &&
+		task.IssueID.Valid && !task.TriggerCommentID.Valid && len(task.CoalescedCommentIds) == 0 &&
+		!task.ChatSessionID.Valid && !task.AutopilotRunID.Valid && !task.DocID.Valid &&
+		resp.WakeupID == "" && resp.PriorSessionID == "" && resp.PriorWorkDir == "" && !resp.PriorSessionResumeUnavailable
+}
+
+func (h *Handler) firstTurnHasComments(ctx context.Context, issue db.Issue) bool {
+	comments, err := h.Queries.ListCommentsForIssue(ctx, db.ListCommentsForIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID, Limit: 1})
+	return err != nil || len(comments) > 0
+}
+
 // firstTurnIssue uses the run's visibility and the existing detail renderer.
 // Any unavailable read or exhausted budget falls back to the ordinary CLI reads.
 func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origIssue db.Issue, anchor *resumedRunAnchor) (json.RawMessage, db.Issue) {
@@ -92,6 +107,10 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 		return nil, origIssue
 	}
 	defer cancel()
+	expanded := featureflags.IssueStartPackEnabled(r.Context(), h.FeatureFlags)
+	if !expanded && h.firstTurnHasComments(budgetCtx, origIssue) {
+		return nil, origIssue
+	}
 
 	hidden, err := h.hiddenProjectsForAgentRun(budgetCtx, origIssue.WorkspaceID, uuidToString(task.AgentID), uuidToString(task.ID))
 	if err != nil || !hidden.CanSeeProject(origIssue.ProjectID) {
@@ -112,6 +131,9 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 			return nil, origIssue
 		}
 
+		if !expanded && h.firstTurnHasComments(budgetCtx, issue) {
+			return nil, origIssue
+		}
 	}
 
 	// The claim request is the daemon's, not the agent's. The detail's
@@ -127,14 +149,22 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 	if err != nil || budgetCtx.Err() != nil {
 		return nil, origIssue
 	}
-	pinned, err := h.pinnedCommentResponses(agentRead, issue)
-	if err != nil {
-		return nil, origIssue
+	if expanded {
+		pinned, err := h.pinnedCommentResponses(agentRead, issue)
+		if err != nil {
+			return nil, origIssue
+		}
+		detail.PinnedComments = &pinned
 	}
-	detail.PinnedComments = &pinned
 	issueJSON, err := json.Marshal(projectIssueDetailPayload(detail, nil, true))
 	if err != nil {
 		return nil, origIssue
+	}
+	if !expanded {
+		if len(issueJSON) > maxFirstTurnIssueBytes || budgetCtx.Err() != nil {
+			return nil, origIssue
+		}
+		return issueJSON, issue
 	}
 	pack, err := h.firstTurnPack(budgetCtx, task, issue, issueJSON, anchor)
 	if err != nil || budgetCtx.Err() != nil {
@@ -148,7 +178,7 @@ func (h *Handler) firstTurnIssue(r *http.Request, task *db.AgentTaskQueue, origI
 	if err != nil || !visible.CanSeeProject(current.ProjectID) {
 		return nil, origIssue
 	}
-	encoded := fitFirstTurnPack(pack)
+	encoded := fitFirstTurnPackContext(budgetCtx, pack)
 	if len(encoded) == 0 || budgetCtx.Err() != nil {
 		slog.Debug("claim: start pack over budget; agent reads it", "task_id", uuidToString(task.ID))
 		return nil, origIssue
@@ -171,28 +201,56 @@ type firstTurnPack struct {
 // All member comments are protected, a conservative superset of owner comments.
 // If protected content alone exceeds the cap, omit the pack, never truncate it.
 func fitFirstTurnPack(p firstTurnPack) json.RawMessage {
-	for {
-		encoded, err := json.Marshal(p)
+	return fitFirstTurnPackContext(context.Background(), p)
+}
+
+func fitFirstTurnPackContext(ctx context.Context, p firstTurnPack) json.RawMessage {
+	if ctx.Err() != nil {
+		return nil
+	}
+	// Encode metadata separately; each comment is measured once, never the full history.
+	comments := p.Comments
+	p.Comments = []json.RawMessage{}
+	base, err := json.Marshal(p)
+	if err != nil {
+		return nil
+	}
+	sizes := make([]int, len(comments))
+	total := len(base)
+	for i, c := range comments {
+		if ctx.Err() != nil {
+			return nil
+		}
+		encoded, err := json.Marshal(c)
 		if err != nil {
 			return nil
 		}
-		if len(encoded) <= maxFirstTurnIssueBytes {
-			return encoded
-		}
-		drop := -1
-		for i, protected := range p.protected {
-			if !protected {
-				drop = i
-				break
-			}
-		}
-		if drop < 0 {
+		sizes[i] = len(encoded) + 1
+		total += sizes[i]
+	}
+	if len(comments) > 0 {
+		total--
+	}
+	kept := make([]json.RawMessage, 0, len(comments))
+	for i, c := range comments {
+		if ctx.Err() != nil {
 			return nil
 		}
-		p.Comments = append(p.Comments[:drop], p.Comments[drop+1:]...)
-		p.protected = append(p.protected[:drop], p.protected[drop+1:]...)
-		p.DroppedComments++
+		// Reserve the exact decimal width of the prospective drop count.
+		width := len(strconv.Itoa(p.DroppedComments)) - len(strconv.Itoa(0))
+		if total+width > maxFirstTurnIssueBytes && i < len(p.protected) && !p.protected[i] {
+			total -= sizes[i]
+			p.DroppedComments++
+		} else {
+			kept = append(kept, c)
+		}
 	}
+	p.Comments = kept
+	encoded, err := json.Marshal(p)
+	if err != nil || len(encoded) > maxFirstTurnIssueBytes || ctx.Err() != nil {
+		return nil
+	}
+	return encoded
 }
 
 func (h *Handler) firstTurnPack(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, issueJSON json.RawMessage, anchor *resumedRunAnchor) (firstTurnPack, error) {

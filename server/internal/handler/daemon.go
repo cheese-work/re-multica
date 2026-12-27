@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -4516,7 +4517,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// record with the claim, in place of its opening reads (MUL-11514).
 		// Decided after the resume source, since only a run that resumes
 		// nothing opens with those reads.
-		if claimNeedsFirstTurnIssue(r, task, &resp) {
+		needsPack := claimNeedsFirstTurnIssue(r, task, &resp)
+		if !featureflags.IssueStartPackEnabled(r.Context(), h.FeatureFlags) {
+			needsPack = legacyClaimNeedsFirstTurnIssue(r, task, &resp)
+		}
+		if needsPack {
 			var handed db.Issue
 			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue, func() *resumedRunAnchor {
 				if resp.PriorSessionResumeUnavailable {
