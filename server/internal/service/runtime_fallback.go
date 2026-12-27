@@ -29,14 +29,15 @@ const (
 // Reasons stored on agent_runtime_move. The first five say why the runtime an
 // agent left could not be used.
 const (
-	RuntimeMoveOffline    = "offline"
-	RuntimeMovePaused     = "paused"
-	RuntimeMoveExhausted  = "exhausted"
-	RuntimeMoveRemoved    = "removed"
-	RuntimeMoveNoAccess   = "no_access"
-	RuntimeMoveRecovered  = "recovered"
-	RuntimeMoveManual     = "manual"
-	RuntimeMoveOrderSaved = "order_saved"
+	RuntimeMoveOffline      = "offline"
+	RuntimeMovePaused       = "paused"
+	RuntimeMoveExhausted    = "exhausted"
+	RuntimeMoveProviderHeld = "provider_held"
+	RuntimeMoveRemoved      = "removed"
+	RuntimeMoveNoAccess     = "no_access"
+	RuntimeMoveRecovered    = "recovered"
+	RuntimeMoveManual       = "manual"
+	RuntimeMoveOrderSaved   = "order_saved"
 )
 
 var (
@@ -62,6 +63,8 @@ func RuntimeFallbackBlocked(e fallbackEntry) string {
 		return RuntimeMovePaused
 	case e.Exhausted:
 		return RuntimeMoveExhausted
+	case e.ProviderHeld:
+		return RuntimeMoveProviderHeld
 	}
 	return ""
 }

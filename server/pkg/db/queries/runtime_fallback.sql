@@ -50,6 +50,8 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
        COALESCE(rt.provider, '')::text AS provider,
        EXISTS (SELECT 1 FROM exhausted x
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
+       COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
+                < sqlc.arg('now')::timestamptz - interval '60 seconds', false)::bool AS provider_held,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
                WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
@@ -173,3 +175,13 @@ SELECT EXISTS (
           WHERE t.status = 'completed' AND t.completed_at > i.created_at
             AND rt.workspace_id = i.workspace_id AND rt.provider = sqlc.arg('provider')::text)
 );
+
+-- name: SetRuntimeProviderHold :exec
+-- Only change this metadata key; repeated heartbeats do not rewrite the row.
+-- A missing timestamp clears it, so old daemons keep their existing behavior.
+UPDATE agent_runtime
+SET metadata = CASE WHEN sqlc.narg('since')::timestamptz IS NULL
+    THEN COALESCE(metadata, '{}'::jsonb) - 'provider_hold_since'
+    ELSE jsonb_set(COALESCE(metadata, '{}'::jsonb), '{provider_hold_since}', to_jsonb(sqlc.narg('since')::timestamptz)) END
+WHERE id = @id
+  AND (metadata->>'provider_hold_since')::timestamptz IS DISTINCT FROM sqlc.narg('since')::timestamptz;

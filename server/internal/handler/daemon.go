@@ -1602,6 +1602,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 // not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
 // only counted, and daemons that predate it omit it.
 type DaemonHeartbeatRequest struct {
+	ProviderHolds map[string]time.Time `json:"provider_holds,omitempty"`
 	protocol.DaemonHeartbeatRequestPayload
 	RuntimeIDs []string `json:"runtime_ids"`
 	Reason     string   `json:"reason"`
@@ -1939,6 +1940,10 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 			slog.Warn("heartbeat batch: record liveness failed", "runtime_id", entry.canonicalID, "error", err)
 			continue
 		}
+		payload.ProviderHoldSince = nil
+		if since, ok := req.ProviderHolds[entry.sentID]; ok {
+			payload.ProviderHoldSince = &since
+		}
 		payload.RuntimeID = entry.canonicalID
 		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
 		if err != nil || ack == nil {
@@ -2213,6 +2218,17 @@ type heartbeatMetrics struct {
 // in turn under heartbeatHasPendingTimeout.
 func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req protocol.DaemonHeartbeatRequestPayload, redisRound *heartbeatRedisRound) (*protocol.DaemonHeartbeatAckPayload, heartbeatMetrics, error) {
 	var m heartbeatMetrics
+
+	// All transports reach here only after runtime authorization.
+	var since pgtype.Timestamptz
+	if req.ProviderHoldSince != nil && !req.ProviderHoldSince.IsZero() {
+		since = pgtype.Timestamptz{Time: *req.ProviderHoldSince, Valid: true}
+	}
+	if err := h.Queries.SetRuntimeProviderHold(ctx, db.SetRuntimeProviderHoldParams{
+		ID: parseUUID(runtimeID), Since: since,
+	}); err != nil {
+		return nil, m, fmt.Errorf("record provider hold: %w", err)
+	}
 
 	slog.Debug("daemon heartbeat", "runtime_id", runtimeID)
 

@@ -41,7 +41,8 @@ const (
 
 type breakerScope struct {
 	failures  []time.Time
-	reason    string // why it is open; empty means closed
+	reason    string    // why it is open; empty means closed
+	heldSince time.Time // first opening, retained across failed probes
 	wait      time.Duration
 	nextProbe time.Time
 	probe     string // task id of the probe in flight
@@ -261,12 +262,29 @@ func (b *providerBreaker) failed(key, taskID, reason string, now, reset time.Tim
 		}
 		opened, s.wait = true, breakerFirstWait
 	}
+	if opened {
+		s.heldSince = now
+	}
 	s.reason, s.limit, s.failures = reason, 0, nil
 	s.nextProbe = now.Add(s.wait)
 	if reset.After(now) {
 		s.nextProbe = reset
 	}
 	return opened
+}
+
+// providerHoldSince reports a runtime's shared provider/profile scope. A nil
+// timestamp also clears a previously reported hold after recovery or restart.
+func (d *Daemon) providerHoldSince(runtimeID string) *time.Time {
+	key := d.breakerKey(runtimeID)
+	d.breaker.mu.Lock()
+	defer d.breaker.mu.Unlock()
+	s := d.breaker.scopes[key]
+	if s == nil || s.reason == "" {
+		return nil
+	}
+	since := s.heldSince
+	return &since
 }
 
 // held describes each open scope, for `daemon status`.
