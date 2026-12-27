@@ -193,6 +193,7 @@ func init() {
 	workspaceUpdateCmd.Flags().String("context", "", "New workspace context (preserves literal text. Use --context-stdin for multi-line input)")
 	workspaceUpdateCmd.Flags().Bool("context-stdin", false, "Read context from stdin (preserves multi-line content verbatim)")
 	workspaceUpdateCmd.Flags().String("issue-prefix", "", "New issue prefix (uppercased server-side)")
+	workspaceUpdateCmd.Flags().Bool("runtime-capacity-spill-observe", false, "Record queued waits on full machines in server logs")
 	workspaceUpdateCmd.Flags().String("output", "json", "Output format: table or json")
 
 	workspaceMcpListCmd.Flags().String("output", "json", "Output format: table or json")
@@ -567,6 +568,10 @@ func buildWorkspaceUpdateBody(cmd *cobra.Command) (map[string]any, error) {
 		}
 		body["issue_prefix"] = v
 	}
+	if cmd.Flags().Changed("runtime-capacity-spill-observe") {
+		enabled, _ := cmd.Flags().GetBool("runtime-capacity-spill-observe")
+		body["runtime_capacity_spill_observe"] = enabled
+	}
 	return body, nil
 }
 
@@ -584,7 +589,7 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if len(body) == 0 && !cmd.Flags().Changed("ask-guard-mode") {
-		return fmt.Errorf("no fields to update; use --name, --description, --context, --issue-prefix, or --ask-guard-mode")
+		return fmt.Errorf("no fields to update; use --name, --description, --context, --issue-prefix, --ask-guard-mode, or --runtime-capacity-spill-observe")
 	}
 
 	client, err := newAPIClient(cmd)
@@ -601,6 +606,13 @@ func runWorkspaceUpdate(cmd *cobra.Command, args []string) error {
 	var ws map[string]any
 	if err := client.PatchJSON(ctx, "/api/workspaces/"+wsID, body, &ws); err != nil {
 		return fmt.Errorf("update workspace: %w", err)
+	}
+
+	if enabled, sent := body["runtime_capacity_spill_observe"]; sent {
+		settings, _ := ws["settings"].(map[string]any)
+		if settings["runtime_capacity_spill_observe"] != enabled {
+			return fmt.Errorf("server did not confirm runtime capacity observation setting")
+		}
 	}
 
 	return printWorkspace(cmd, ws)
