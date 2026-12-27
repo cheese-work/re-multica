@@ -56,9 +56,29 @@ func queuedTaskCountForAgentIssue(t *testing.T, issueID, agentID string) int {
 // while the agent is busy (after the run's started_at) must earn a follow-up
 // run instead of being silently lost.
 func TestCompleteTask_ReconcilesMemberCommentPostedDuringRun(t *testing.T) {
+	completeTaskMemberCommentDuringRun(t, false, true)
+}
+
+func TestCompleteTask_RecoveryAfterMemberCommentReconciliation(t *testing.T) {
+	completeTaskMemberCommentDuringRun(t, true, true)
+}
+
+func TestCompleteTask_RecoveryWithoutMemberComment(t *testing.T) {
+	completeTaskMemberCommentDuringRun(t, true, false)
+}
+
+func completeTaskMemberCommentDuringRun(t *testing.T, recovery, memberComment bool) {
+	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
+	if recovery {
+		dbfx.Exec(t, "UPDATE workspace SET settings=settings || jsonb_build_object('stopped_issue_check',true) WHERE id=$1", testWorkspaceID)
+		t.Cleanup(func() {
+			dbfx.Exec(t, "UPDATE workspace SET settings=settings - 'stopped_issue_check' WHERE id=$1", testWorkspaceID)
+		})
+	}
+
 	ctx := context.Background()
 
 	var agentID, runtimeID string
@@ -88,18 +108,30 @@ func TestCompleteTask_ReconcilesMemberCommentPostedDuringRun(t *testing.T) {
 	`, agentID, runtimeID, issueID, triggerCommentID).Scan(&taskID)
 	t.Cleanup(func() { testPool.Exec(ctx, testutil.DeleteTasksWhere(`issue_id = $1`), issueID) })
 
-	// A deliberate member comment that arrived DURING the run (after started_at).
-	dbfx.Exec(t, `
+	if memberComment {
+		// A deliberate member comment that arrived DURING the run (after started_at).
+		dbfx.Exec(t, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, created_at)
 		VALUES ($1, $2, 'member', $3, 'wait, also handle this', 'comment', now() - interval '1 minute')
 	`, issueID, testWorkspaceID, testUserID)
 
-	dbfx.Exec(t, `UPDATE comment SET parent_id=$2 WHERE issue_id=$1 AND id<>$2`, issueID, triggerCommentID)
+		dbfx.Exec(t, `UPDATE comment SET parent_id=$2 WHERE issue_id=$1 AND id<>$2`, issueID, triggerCommentID)
+	}
 
 	if w := completeTaskViaHandler(t, taskID, "done"); w.Code != http.StatusOK {
 		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 
+	if !memberComment {
+		if w := completeTaskViaHandler(t, taskID, "done"); w.Code != http.StatusOK {
+			t.Fatalf("replayed completion: %d", w.Code)
+		}
+		var total int
+		dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issueID).Scan(&total)
+		if total != 2 {
+			t.Fatalf("replayed recovery: got %d tasks, want 2", total)
+		}
+	}
 	// A follow-up run must now be queued for the agent.
 	if n := pendingTaskCountForAgentIssue(t, issueID, agentID); n != 1 {
 		t.Fatalf("expected exactly 1 follow-up task after reconciliation, got %d", n)

@@ -39,6 +39,9 @@ func TestCodexUserHooksLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if name == "config.toml" {
+			b = codexGuardBlock.ReplaceAll(b, nil)
+		}
 		return string(b)
 	}
 	absent := func(names ...string) {
@@ -213,7 +216,7 @@ command = "example"
 	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
 		t.Fatalf("marker survived opt-out: %v", err)
 	}
-	if b, err := os.ReadFile(filepath.Join(home, "config.toml")); err != nil || strings.Contains(string(b), "trusted_hash") {
+	if b, err := os.ReadFile(filepath.Join(home, "config.toml")); err != nil || strings.Contains(string(codexGuardBlock.ReplaceAll(b, nil)), "trusted_hash") {
 		t.Fatalf("stale inline state: %v", err)
 	}
 }

@@ -1,8 +1,8 @@
 ### isolated-cache-filter · Fetch isolated checkout refs from blobless caches
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #258
 - **Gap:** Isolated checkout ref synchronization asks a partial cache for missing blobs, causing a bad pack header error.
 - **Reproduce:** Run `go test ./internal/daemon/repocache -run TestIsolatedCheckoutSyncMissingBlobs` from `server` without the fix.
 - **Retire when:** Upstream supports filtered cache ref fetches without persisting path-named promisor remotes.

@@ -1007,6 +1007,7 @@
       "iteration_limit": "达到迭代次数上限",
       "agent_blocked": "等待人工输入",
       "api_invalid_request": "模型 API 拒绝了请求",
+      "managed_mcp_unavailable": "必需的 MCP 工具不可用",
       "skill_bundle_unavailable": "无法下载智能体的 skill",
       "runtime_cli_timeout": "本地运行时 CLI 超时",
       "environment_prepare_failed": "无法准备执行环境",
@@ -1253,6 +1254,7 @@
     "in_use": "使用中",
     "ready": "就绪",
     "blocked": {
+      "provider_held": "提供商已暂停",
       "offline": "离线",
       "paused": "已暂停",
       "removed": "已移除",
@@ -1267,6 +1269,7 @@
     "last_move": "上次移动：从 {{from}} 到 {{to}}。",
     "last_move_logged": "本应从 {{from}} 移到 {{to}}。",
     "reason": {
+      "provider_held": "{{from}} 的守护进程已暂停该提供商。",
       "offline": "{{from}} 当时离线。",
       "paused": "{{from}} 当时已暂停。",
       "removed": "{{from}} 已被移除。",

@@ -20,6 +20,8 @@ import (
 
 // DrainOptions connects the drain to the layer that owns the profile lock.
 type DrainOptions struct {
+	// HandoverTimeout bounds waiting for a successor; defaults to five minutes.
+	HandoverTimeout time.Duration
 	// Release gives up the profile lock; it refuses an unsafe supervisor.
 	Release func() error
 	// Reacquire takes the lock back; it fails once a successor holds it.
@@ -112,7 +114,11 @@ func (d *Daemon) BeginDrain() DrainResult {
 		return d.drainResult("refused", err.Error())
 	}
 	d.drainStop = make(chan struct{})
-	go d.drainUntilSettled(d.drainStop)
+	timeout := d.drainOpts.HandoverTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	go d.drainUntilSettled(d.drainStop, timeout)
 	d.logger.Info("draining: claims stopped, waiting for tasks to finish", "active_tasks", d.activeTasks.Load())
 	return d.drainResult("draining", "")
 }
@@ -122,6 +128,10 @@ func (d *Daemon) BeginDrain() DrainResult {
 func (d *Daemon) CancelDrain() DrainResult {
 	d.drainMu.Lock()
 	defer d.drainMu.Unlock()
+	return d.cancelDrainLocked()
+}
+
+func (d *Daemon) cancelDrainLocked() DrainResult {
 	if !d.draining.Load() {
 		return d.drainResult("refused", "not draining")
 	}
@@ -149,7 +159,9 @@ func (d *Daemon) endDrainLocked() {
 }
 
 // drainUntilSettled keeps the ledger current and exits once nothing is left.
-func (d *Daemon) drainUntilSettled(stop <-chan struct{}) {
+func (d *Daemon) drainUntilSettled(stop <-chan struct{}, timeout time.Duration) {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
 	t := time.NewTicker(drainPollInterval)
 	defer t.Stop()
 	var last []string
@@ -157,6 +169,23 @@ func (d *Daemon) drainUntilSettled(stop <-chan struct{}) {
 		select {
 		case <-stop:
 			return
+		case <-deadline.C:
+			d.drainMu.Lock()
+			// A cancelled drain may already have been replaced by a new one.
+			if d.drainStop != stop {
+				d.drainMu.Unlock()
+				return
+			}
+			res := d.cancelDrainLocked()
+			d.drainMu.Unlock()
+			if res.Status == "resumed" {
+				d.logger.Warn("drain handover timed out: claiming resumed", "timeout", timeout)
+				return
+			}
+			// A successor holds the lock, or ownership cannot be proven. Keep
+			// reporting our tasks; never kill them or create two claim owners.
+			d.logger.Warn("drain handover timeout: continuing as predecessor", "reason", res.Reason)
+			continue
 		case <-t.C:
 		}
 		held := d.heldTaskIDs()

@@ -21,10 +21,11 @@ import (
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
-	"github.com/multica-ai/multica/server/internal/middleware"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -78,6 +79,7 @@ type CommentResponse struct {
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
+	QuestionClosedByIssue   bool            `json:"question_closed_by_issue,omitempty"`
 	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
 	QuestionOpen            bool            `json:"question_open,omitempty"`
 	// ReplyActions are 1..3 deterministic built-in issue actions attached by an
@@ -188,6 +190,7 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 		QuestionDismissed:       questionDismissed(c),
+		QuestionClosedByIssue:   questionClosedByIssue(c),
 		QuestionOpen:            c.Question != nil && !c.QuestionAnsweredAt.Valid,
 		ReplyActions:            jsonOrNil(c.ReplyActions),
 		ActorSource:             textToPtr(c.ActorSource),
@@ -2455,6 +2458,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	var created db.CreateCommentRow
 	// A question waits on a person: its transaction moves the issue to
 	// cheese_decision (RC-345).
+	if authorType == "agent" {
+		r = r.WithContext(transitiongate.WithMovingAgent(r.Context(), parseUUID(authorID)))
+	}
 	var parking questionParking
 	var err error
 	if len(attachmentIDs) > 0 {
@@ -2534,6 +2540,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			}
 			return q.CreateComment(r.Context(), createParams)
 		})
+	}
+	if writeTransitionGateError(w, err) {
+		return
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {
 		// A concurrent request with the same key committed first. Its

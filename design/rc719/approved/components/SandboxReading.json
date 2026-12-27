@@ -1,0 +1,408 @@
+{
+  "id": "ccegxmi5iz",
+  "name": "SandboxReading",
+  "signature": "SandboxReading(state: ok|off|host|unknown|mix = ok, label: text)",
+  "description": "RC-719 · Read-only report. Use on ordered runtimes and saved run starts. Only explicit maintenance with off earns the wrench.",
+  "usage": "<doop-use component=\"SandboxReading\" state=\"ok\" label=\"…\"></doop-use>",
+  "instances": 188,
+  "rev": 1,
+  "props": [
+    {
+      "name": "state",
+      "type": "enum",
+      "default": "ok",
+      "options": [
+        "ok",
+        "off",
+        "host",
+        "unknown",
+        "mix"
+      ]
+    },
+    {
+      "name": "label",
+      "type": "text"
+    }
+  ],
+  "slots": [],
+  "template": "<span class=\"sbread\" data-doop-part=\"jpoh\"><span class=\"ok\" data-doop-part=\"rerx\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" data-doop-part=\"hgjj\"><path d=\"M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z M8.5 11.5l2.5 2.5 5-5\" data-doop-part=\"vvps\"></path></svg></span><span class=\"off\" data-doop-part=\"hfbg\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" data-doop-part=\"sqbk\"><path d=\"M11 4Q12 2 13 4L22 20H2Z M12 9v4m0 3v.2\" data-doop-part=\"czkn\"></path></svg></span><span class=\"host\" data-doop-part=\"mtov\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" data-doop-part=\"gtju\"><path d=\"M21 6a6 6 0 0 1-8 8L6 21a2.2 2.2 0 0 1-3-3l7-7a6 6 0 0 1 8-8l-4 4 3 3Z\" data-doop-part=\"yjub\"></path></svg></span><span class=\"unknown\" data-doop-part=\"qgrb\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" data-doop-part=\"luqe\"><path d=\"M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M9 9a3 3 0 1 1 4 3q-1 .4-1 2M12 17v.1\" data-doop-part=\"lnjz\"></path></svg></span><span class=\"mix\" data-doop-part=\"rqxk\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" data-doop-part=\"hvmc\"><path d=\"M4 7h4Q12 7 12 12t4 5h5m-3-3 3 3-3 3M4 17h4q2 0 2.5-2M14 8q1-1 2-1h5l-3-3m3 3-3 3\" data-doop-part=\"xfwi\"></path></svg></span><span data-doop-prop=\"label\" data-doop-part=\"zhsp\">In sandbox</span></span>",
+  "css": ".sbread {display:inline-flex;gap:6px;align-items:flex-start;color:var(--appText);font:500 var(--body)/18px var(--ui);vertical-align:top;text-align:left}\n.sbread > span:not(:last-child) {display:none;flex:none;margin-top:1px}\n.sbread[data-state=\"ok\"] .ok {display:flex}\n.sbread[data-state=\"off\"] .off {display:flex}\n.sbread[data-state=\"host\"] .host {display:flex}\n.sbread[data-state=\"unknown\"] .unknown {display:flex}\n.sbread[data-state=\"mix\"] .mix {display:flex}\n.sbread[data-state=\"ok\"] .ok {color:var(--appOk)}\n.sbread[data-state=\"off\"] {color:var(--appWarn);font-weight:600}\n.sbread[data-state=\"unknown\"] {color:var(--appMuted)}",
+  "parts": [
+    {
+      "key": "jpoh",
+      "tag": "span",
+      "class": "sbread"
+    },
+    {
+      "key": "zhsp",
+      "tag": "span",
+      "text_prop": "label"
+    },
+    {
+      "key": "rqxk",
+      "tag": "span",
+      "class": "mix"
+    },
+    {
+      "key": "hvmc",
+      "tag": "svg"
+    },
+    {
+      "key": "xfwi",
+      "tag": "path"
+    },
+    {
+      "key": "qgrb",
+      "tag": "span",
+      "class": "unknown"
+    },
+    {
+      "key": "luqe",
+      "tag": "svg"
+    },
+    {
+      "key": "lnjz",
+      "tag": "path"
+    },
+    {
+      "key": "mtov",
+      "tag": "span",
+      "class": "host"
+    },
+    {
+      "key": "gtju",
+      "tag": "svg"
+    },
+    {
+      "key": "yjub",
+      "tag": "path"
+    },
+    {
+      "key": "hfbg",
+      "tag": "span",
+      "class": "off"
+    },
+    {
+      "key": "sqbk",
+      "tag": "svg"
+    },
+    {
+      "key": "czkn",
+      "tag": "path"
+    },
+    {
+      "key": "rerx",
+      "tag": "span",
+      "class": "ok"
+    },
+    {
+      "key": "hgjj",
+      "tag": "svg"
+    },
+    {
+      "key": "vvps",
+      "tag": "path"
+    }
+  ],
+  "main_frame_id": "LHgJ_XEU7u",
+  "main_image_url": "/i/LHgJ_XEU7u.png?scale=2",
+  "usage_by_frame": [
+    {
+      "id": "csz1mQTJG4",
+      "name": "RC-719 · data-doop-tokens · Sandbox states · light",
+      "instances": 15,
+      "approved": false
+    },
+    {
+      "id": "yozrL_FQ3L",
+      "name": "RC-719 · data-doop-tokens · Sandbox states · dark",
+      "instances": 15,
+      "approved": false
+    },
+    {
+      "id": "DxiYpqD0DL",
+      "name": "RC-719 · Index · v1.1",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "SBcbUt82tl",
+      "name": "RC-719 · A · Transcript · 390 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "4c2hwAmc4m",
+      "name": "RC-719 · A · Issue runs · 390 dark",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "pzMPYvWPM6",
+      "name": "RC-719 · A · Machine · 390 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "J-yN_39lsC",
+      "name": "RC-719 · A · Agent detail · 390 dark",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "LA2KtZD_9I",
+      "name": "RC-719 · A · Agents · 390 dark",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "9wGxczEfKt",
+      "name": "RC-719 · B · Transcript · 1440 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "e1DdOBiSHf",
+      "name": "RC-719 · B · Transcript · 390 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "VrpkThL_F2",
+      "name": "RC-719 · A · Transcript · 1440 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "e5anEBsRtW",
+      "name": "RC-719 · B · Issue runs · 1440 light",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "npJLCviEVS",
+      "name": "RC-719 · B · Issue runs · 390 light",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "Y0cmDvpQH_",
+      "name": "RC-719 · A · Issue runs · 1440 light",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "BZQbtAG9Xf",
+      "name": "RC-719 · B · Machine · 1440 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "I47tIoROAx",
+      "name": "RC-719 · B · Machine · 390 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "Wiq9sy2DcH",
+      "name": "RC-719 · A · Machine · 1440 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "xqv3WAko0G",
+      "name": "RC-719 · B · Agent detail · 1440 light",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "CixUtrdpDQ",
+      "name": "RC-719 · B · Agent detail · 390 light",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "dnYfU8khwp",
+      "name": "RC-719 · A · Agent detail · 1440 light",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "8a0Zo4GuSp",
+      "name": "RC-719 · B · Agents · 1440 light",
+      "instances": 6,
+      "approved": false
+    },
+    {
+      "id": "wmYYOCbmHz",
+      "name": "RC-719 · B · Agents · 390 light",
+      "instances": 6,
+      "approved": false
+    },
+    {
+      "id": "fHJTS0baL4",
+      "name": "RC-719 · A · Agents · 1440 light",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "sLANpsV1Dg",
+      "name": "RC-719 · A · Transcript · 390 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "YeGT-85h1q",
+      "name": "RC-719 · A · Transcript · 1440 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "tlvUqTZK0E",
+      "name": "RC-719 · A · Issue runs · 390 light",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "d5zKbfrE24",
+      "name": "RC-719 · A · Issue runs · 1440 dark",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "YE2BKGt9mA",
+      "name": "RC-719 · A · Machine · 390 light",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "KXF4Y4hcdk",
+      "name": "RC-719 · A · Machine · 1440 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "qKYm5a7YQ7",
+      "name": "RC-719 · A · Agent detail · 390 light",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "ymZ9tP2rvg",
+      "name": "RC-719 · A · Agent detail · 1440 dark",
+      "instances": 3,
+      "approved": false
+    },
+    {
+      "id": "yfl_SGA-ea",
+      "name": "RC-719 · A · Agents · 390 light",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "XzPYzqErk_",
+      "name": "RC-719 · A · Agents · 1440 dark",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "UKfvSwOS86",
+      "name": "RC-719 · B · Transcript · 1440 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "jShLb08rJt",
+      "name": "RC-719 · B · Transcript · 390 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "7dqhVMvcIl",
+      "name": "RC-719 · B · Issue runs · 1440 dark",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "r5SeaQ9LG1",
+      "name": "RC-719 · B · Issue runs · 390 dark",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "ckGd_gotG-",
+      "name": "RC-719 · B · Machine · 1440 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "9P3d0JfCgb",
+      "name": "RC-719 · B · Machine · 390 dark",
+      "instances": 1,
+      "approved": false
+    },
+    {
+      "id": "ZC7CAysdZj",
+      "name": "RC-719 · B · Agent detail · 1440 dark",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "yYUggAmzHV",
+      "name": "RC-719 · B · Agent detail · 390 dark",
+      "instances": 2,
+      "approved": false
+    },
+    {
+      "id": "GoNf_gIXbY",
+      "name": "RC-719 · B · Agents · 1440 dark",
+      "instances": 6,
+      "approved": false
+    },
+    {
+      "id": "FkkGAg-l-4",
+      "name": "RC-719 · B · Agents · 390 dark",
+      "instances": 6,
+      "approved": false
+    },
+    {
+      "id": "9req3OFeiS",
+      "name": "RC-719 · Report cases · Light",
+      "instances": 18,
+      "approved": false
+    },
+    {
+      "id": "KPnYzfuGZl",
+      "name": "RC-719 · Report cases · Dark",
+      "instances": 18,
+      "approved": false
+    },
+    {
+      "id": "VU5hcIPT1o",
+      "name": "RC-719 · A · Runtimes · 1440 light",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "MknWjEbZmT",
+      "name": "RC-719 · A · Runtimes · 390 light",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "iDart16XhP",
+      "name": "RC-719 · A · Runtimes · 1440 dark",
+      "instances": 5,
+      "approved": false
+    },
+    {
+      "id": "M6JzdN1-yR",
+      "name": "RC-719 · A · Runtimes · 390 dark",
+      "instances": 5,
+      "approved": false
+    }
+  ],
+  "versions": [],
+  "updated_by": "Designer",
+  "updated_at": "2026-12-26T08:07:06.426Z"
+}

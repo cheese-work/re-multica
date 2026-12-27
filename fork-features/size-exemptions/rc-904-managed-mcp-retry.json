@@ -1,0 +1,4 @@
+{
+  "lines": 34,
+  "repayment": "RC-904 / PR #342: correctness fix for terminal managed MCP connection failures. No production removal is claimed. Repay these 34 production lines through upstream acceptance and removal of the managed MCP retry delta, or equivalent production deletions."
+}

@@ -376,6 +376,10 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-args` 是 JSON 数组，排在启动参数的最后。选模型用 `--model`，部分工具会拒绝出现在自定义参数里的 `--model`。
 - 谁能调用智能体用 `--permission-mode`：`private` 只有所有者，`public_to` 配合 `--public-to-workspace` 或 `--public-to-member <user-id>`。`--visibility private|workspace` 是旧写法，会映射到 `--permission-mode`；两者同时给出时以 `--permission-mode` 为准。在 Multica Cloud 上，`--public-to-member` 需要 Business 或 Scale 套餐，见[套餐与计费](/billing#business-features)。
 
+在智能体的 `--runtime-config` JSON 中设置 `"issue_session_policy": "fresh"`，每次运行任务时都从新会话开始，不沿用上次运行的托管工作目录。重试任务也适用。更新已有智能体时，请保留其他运行时配置项。删除此项即可恢复默认的会话复用行为。
+
+对于已关联的本地目录，`in_place` 仍使用配置的文件夹，`worktree` 则可以继续使用同一任务和智能体对应的现有分支。
+
 ### 智能体运行记录
 
 `multica agent tasks <agent-id> --limit 200` 返回最新一页运行记录。默认与最大分页大小都是 200。还有更多运行记录时，stderr 会打印一个 cursor；原样传入 `--before '<cursor>'` 即可读取下一页。`--output json` 保持数组输出，且只包含该页的用量。每条记录的 `result` 始终是 `null`：运行历史不返回运行的最终输出。运行关联了你能访问的任务时，用 `multica issue runs <issue-id> --output json` 查看该任务的运行记录即可读到。没有关联任务的运行（例如聊天发起的运行）没有命令能取回它的 `result`；`multica issue run-messages <run-id>` 接受完整的运行 UUID，返回这次运行的消息。
@@ -523,7 +527,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | 查看或更新当前用户资料 |
 | `auth`、`login`、`setup` | 登录、查看认证状态和初始化连接 |
 | `config` | 查看或修改当前 CLI profile 的本地配置 |
+| `api` | 调用你已有权限访问的任意 API 接口 |
 | `update`、`version` | 更新 CLI 或查看版本 |
+
+## 直接调用 API [#api]
+
+`multica api <method> <path>` 使用当前的 profile、工作区和登录身份发送一个请求，并输出响应。当没有对应的命名命令时使用它。服务器照常执行访问权限检查。
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+路径必须以 `/api/` 开头；不跟随重定向，非 2xx 状态以非零值退出，除 `GET` 以外的方法都会先询问确认，除非传入 `--yes`（从标准输入读取请求体时必须传入）。请求体用 `--field key=value`（字符串）或 `--input <file|->`（JSON）提供。在智能体运行中只允许 `GET`。
+
+## 更多操作 [#more-actions]
+
+这些命令输出 JSON。移除内容的命令以及 `agent cancel-tasks` 会先询问确认，`--yes` 跳过。部分操作仅限真人使用，服务器会拒绝智能体。
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## ID 和输出格式
 
@@ -683,6 +734,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `autostart enable/disable/status` | 登记或取消当前 profile 的开机自启 | `status`：`--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | 查看和管理运行时 | `usage`：`--days`（默认 90，最多 365）；`update`：`--target-version`（必填）、`--wait`；`delete`：`--cascade` 解绑智能体、保留其数据并取消其运行。现有自定义配置的实例不支持此选项。 |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | 无需重启即可修改任意机器上某个运行时所属守护进程的最大并发任务数（1–100），守护进程会保存到配置档。该值作用于这台机器上的所有运行时。仅运行时所有者本人可以操作（工作区管理员不可以），且守护进程必须在线 | `--output` |
+| | `pause/resume/drain <runtime-id>` | 暂停运行时所在的整台机器（`--reason` 添加备注）、让它重新接收运行，或在关机前把运行移到备用机器。参见[暂停与腾空电脑](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | 管理自定义运行时 profile | `create`：`--display-name`、`--command-name`（均必填）、`--runtime-type`（或旧的 `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 数组）；`update`：`--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` 清空） |
 | | `profile set-path/unset-path <profile-id>` | 固定本机可执行文件路径（仅本地生效，不上传服务器） | `set-path` 必须用 `--path` 指定绝对路径 |
 | `env` | `start <name>` / `stop <name>` / `list` | 启动、停止或列出这条任务的声明式环境；只能在智能体的运行中使用。见[环境](/environments) | `start`：`--wait`（默认 `true`）；全部：`--output`（`table` 或 `json`） |
@@ -714,3 +766,5 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 - [认证与令牌](/auth-tokens) — PAT 的创建、续期和吊销。
 - [故障排查](/troubleshooting) — 命令报错和运行不开始的排查路径。
 - [创建和配置智能体](/agents-create) — `agent create` 各字段的完整语义。
+
+设置 `holds_step` 后，仅指定步骤等待回答。代理继续其他工作，只有没有独立工作时才自行切换到 `cheese_decision`。省略此字段时，仍暂停整个议题。 关闭指定步骤的卡片不会更改议题状态。恢复时，代理检查其余审批并自行设置状态。

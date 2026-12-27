@@ -18,10 +18,9 @@ import (
 //
 // SearchProjects runs LOWER(col) LIKE '%pattern%' queries whose fast path
 // depends on pg_bigm / pg_trgm GIN indexes (see migrations 032, 033, 036,
-// 137–142). SearchIssues instead deliberately uses a candidate-first plan that
-// scans each selected workspace's issues and comments once, avoiding repeated
-// global GIN/hashed-subplan work at the cost of giving up content-index
-// selectivity. Missing extensions or an unexpectedly large workspace can
+// 137–142). SearchIssues aggregates matching comments once, using a normalized
+// index for sparse matches and a workspace scan for broad ones. Missing
+// extensions or an unexpectedly large workspace can
 // therefore still make either path slow enough that the frontend appears to
 // hang ("搜索卡死没有任何反应", MUL-4059).
 //
@@ -175,6 +174,11 @@ func runSearchQueryWithTimeout(
 		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL work_mem = '%s'", workMem)); err != nil {
 			return fmt.Errorf("set search work_mem: %w", err)
 		}
+	}
+	// LIKE selectivity depends on the search text; a generic prepared plan
+	// can scan every long comment. The fuzzy index must use the score threshold.
+	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL pg_trgm.word_similarity_threshold = 0.4"); err != nil {
+		return fmt.Errorf("set search planner settings: %w", err)
 	}
 	// The read-only mode is applied here rather than via TxOptions so we
 	// keep the txStarter interface signature (Begin only) intact. It's

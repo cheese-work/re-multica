@@ -828,6 +828,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "仅此步骤等待：{{step}}",
       "multiple_hint": "可多选。",
       "other": "其他",
       "other_placeholder": "写下你的回答",
@@ -856,6 +857,7 @@
       "dismiss": "忽略问题",
       "dismiss_all": "全部忽略",
       "dismiss_hint": "不会启动 {{name}}，之后也不能再回答",
+      "closed_by_issue": "因议题已关闭而关闭",
       "dismissed": "已忽略",
       "dismiss_failed": "没能忽略这个问题，请重试。",
       "dismiss_not_allowed": "你没有启动 {{name}} 的权限，所以不能忽略这个问题。请让有权限的人来处理。",
@@ -1088,6 +1090,16 @@
     "fallback_name": "智能体",
     "stop_tooltip": "停止智能体",
     "cancel_failed": "停止运行失败"
+  },
+  "run_label": {
+    "button": "运行详情：{{label}}",
+    "title": "本次运行使用了",
+    "preset": "预设",
+    "model": "模型",
+    "also": "另有",
+    "effort": "推理强度",
+    "model_id": "模型 ID",
+    "no_preset": "未使用运行预设。未记录推理强度。"
   },
   "execution_log": {
     "latest": "最近",

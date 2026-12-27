@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { subIssueCreateDefaults } from "@multica/core/issues";
 import {
   issueBehavesAs,
@@ -207,6 +208,7 @@ import { ProjectIcon } from "../../projects/components/project-icon";
 import { propertyListOptions } from "@multica/core/properties";
 import { memberListOptions, agentListOptions } from "@multica/core/workspace/queries";
 import {
+  agentOnlyThreadIds,
   indexSquadHandoffs,
   isProtectedRunStatus,
   partitionThreadHandoffRows,
@@ -516,7 +518,6 @@ export function groupSubIssuesByStage(
   return groups;
 }
 
-const EMPTY_COLLAPSED_IDS: string[] = [];
 
 // Flat per-item shape consumed by <Virtuoso>. Virtuoso needs a flat array
 // where each entry is one rendered row; we keep the grouping logic from
@@ -2160,6 +2161,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     previousIndex.current = index;
     return index;
   }, [timeline, commentTasks]);
+  useLayoutEffect(() => {
+    useCommentCollapseStore.getState().setDefaults(id, agentOnlyThreadIds(normalizedTimeline));
+  }, [id, normalizedTimeline]);
   // Scope entering run IDs per thread and reuse unchanged Sets so a new run in
   // one thread never busts React.memo on sibling CommentCards.
   const prevThreadEnteringRef = useRef(new Map<string, ReadonlySet<string>>());
@@ -2460,7 +2464,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // the whole history to search its DOM blocked the page for seconds.
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const virtualTimelineRef = useRef<HTMLDivElement>(null);
-  const collapsedThreadIds = useCommentCollapseStore((s) => s.collapsedByIssue[id] ?? EMPTY_COLLAPSED_IDS);
+  const collapsedThreadIds = useCommentCollapseStore(useShallow((s) => [...new Set([
+    ...Object.keys(s.overridesByIssue[id] ?? {}), ...(s.defaultsByIssue[id] ?? []),
+  ])].filter((commentId) => s.isCollapsed(id, commentId))));
   const findUnits = useMemo(() => {
     let built: TimelineFindUnit[] | null = null;
     const folds = {
@@ -5016,7 +5022,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         <div
           ref={attachScrollContainer}
           data-tab-scroll-root={isPeek ? undefined : scrollContainerKey}
-          className="@container relative flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
+          className="@container/issue-pane relative flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
           onContextMenu={pageMenu.onContextMenu}
         >
         {/* Gutters: 32px is a comfortable reading margin on a desktop column

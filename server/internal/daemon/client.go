@@ -101,6 +101,7 @@ func isRuntimeNotFoundError(err error) bool {
 // Client handles HTTP communication with the Multica server daemon API.
 type Client struct {
 	restartInstance func() *protocol.RestartInstance
+	holdSince       func(string) *time.Time
 	resources       atomic.Pointer[protocol.Resources]
 	baseURL         string
 	token           string
@@ -237,6 +238,7 @@ func daemonCommonCapabilities() []string {
 		protocol.DaemonCapabilityLarkCLIAutoInstallV1,
 		protocol.DaemonCapabilityGithubStarV1,
 		protocol.DaemonCapabilityFirstTurnIssueV1,
+		protocol.DaemonCapabilityFirstTurnIssueV2,
 	}
 }
 
@@ -1033,6 +1035,9 @@ func (c *Client) SendHeartbeat(ctx context.Context, runtimeID, reason string) (*
 		"supports_batch_import":  true,
 		"supports_queued_update": true,
 	}
+	if c.holdSince != nil {
+		body["provider_hold"] = protocol.ProviderHoldReport{Since: c.holdSince(runtimeID)}
+	}
 	if inst := c.heartbeatInstance(); inst != nil {
 		body["restart_instance"] = inst
 	}
@@ -1056,10 +1061,17 @@ var errHeartbeatBatchUnsupported = errors.New("server does not accept batch hear
 // runtime_id and answers 400 "runtime_id is required", which a current server
 // never does for a non-empty batch.
 func (c *Client) SendHeartbeatBatch(ctx context.Context, runtimeIDs []string, reason string) (*HeartbeatBatchResponse, error) {
+	holds := map[string]protocol.ProviderHoldReport{}
+	if c.holdSince != nil {
+		for _, id := range runtimeIDs {
+			holds[id] = protocol.ProviderHoldReport{Since: c.holdSince(id)}
+		}
+	}
 	var resp HeartbeatBatchResponse
 	err := c.postJSON(ctx, "/api/daemon/heartbeat", protocol.DaemonHeartbeatBatchRequest{
 		RestartInstance:      c.heartbeatInstance(),
 		RuntimeIDs:           runtimeIDs,
+		ProviderHolds:        holds,
 		Reason:               reason,
 		SupportsBatchImport:  true,
 		SupportsQueuedUpdate: true,
@@ -1598,6 +1610,8 @@ func (c *Client) GetWorkspaceRepos(ctx context.Context, workspaceID string) (*Wo
 
 // GitHubRepoTokenResponse mirrors POST /api/daemon/workspaces/{workspaceId}/github/repo-token.
 type GitHubRepoTokenResponse struct {
+	Attestation        string `json:"attestation,omitempty"`
+	ExpiresAt          string `json:"expires_at,omitempty"`
 	Managed            bool   `json:"managed"`
 	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
 	Token              string `json:"token,omitempty"`
@@ -2041,4 +2055,20 @@ func (c *Client) InvokeAgentPluginHook(ctx context.Context, daemonToken, taskID,
 		return nil, errors.New("the plugin hook did not succeed")
 	}
 	return response.Output, nil
+}
+
+// IssuePackageRunToken requests only the default-off metadata purpose. Unlike
+// managed Git tokens, missing support is an error, never a wider fallback.
+func (c *Client) IssuePackageRunToken(ctx context.Context, workspaceID, taskID, repoURL string) (*GitHubRepoTokenResponse, error) {
+	var response GitHubRepoTokenResponse
+	err := c.postJSON(ctx, fmt.Sprintf("/api/daemon/workspaces/%s/github/repo-token", workspaceID),
+		map[string]string{"purpose": "package-run", "task_id": taskID, "repo_url": repoURL}, &response)
+	if err != nil {
+		return nil, err
+	}
+	expiry, err := time.Parse(time.RFC3339, response.ExpiresAt)
+	if !response.Managed || response.Token == "" || response.Attestation == "" || err != nil || !expiry.After(time.Now()) {
+		return nil, errors.New("server did not return a valid package-run proof and expiry")
+	}
+	return &response, nil
 }

@@ -1095,6 +1095,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
 	d.updateGate = newUpdateGate(cfg.UpdateJournalDir)
+	client.holdSince = d.providerHoldSince
 	return d
 }
 
@@ -11706,6 +11707,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 			d.contextLedger().Delete(provider, initialPriorSessionID)
 		}
 	}()
+	if err := silentPreflight(ctx, task.ProjectID, task.IssueID, task.ID, env.WorkDir, agentEnv, time.Now()); err != nil {
+		taskLog.Warn("silent preflight observation unavailable", "error", err)
+	}
 	result, tools, err := d.executeAndDrain(ctx, backend, prompt, execOpts, taskLog, task.ID, env.CodexHome, &msgSeq)
 	if err != nil {
 		return TaskResult{}, err
@@ -11842,6 +11846,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// an agent's first run can only learn about a missing login here.
 	if pendingCursorLoginCheck != nil {
 		d.reportCursorMcpLoginNotice(ctx, task.ID, *pendingCursorLoginCheck, &msgSeq, taskLog)
+	}
+
+	// Retire the session even though MCP outages skip the immediate retry.
+	if retiredSessionID == "" && provider == "hermes" && result.Status == "failed" &&
+		taskfailure.Classify(result.Error) == taskfailure.ReasonManagedMCPUnavailable {
+		retiredSessionID = task.PriorSessionID
 	}
 
 	// MUL-8188: a resumed run that was cancelled after minutes of total
@@ -12176,6 +12186,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 //     attempts, so a retry after real work re-plans on top of its own
 //     half-finished commits.
 func shouldRetryWithFreshSession(result agent.Result, priorSessionID string, tools int32, provider string) bool {
+	// A managed MCP connection outage needs the persisted delayed retry budget,
+	// not an immediate fresh-session attempt against the same unavailable server.
+	if provider == "hermes" && taskfailure.Classify(result.Error) == taskfailure.ReasonManagedMCPUnavailable {
+		return false
+	}
 	if result.Status != "failed" || priorSessionID == "" || tools > 0 {
 		return false
 	}

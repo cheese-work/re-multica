@@ -17,6 +17,8 @@ description: このフォークがアップストリームの Multica に追加�
 
 長い実行の終了を待たずにマシンの電源を切りたいときは、**退避** を選びます。マシンを一時停止したうえで、予備のマシンがある実行を移します。その実行には、作業を保存し、タスクにコメントして終了するよう依頼し、新しい実行が予備のマシンで続きを行います。移動できない実行はその場で終了します。エージェントに使える予備のマシンがないためだけに残る実行には、横の **… に移す** を選びます。表示されたマシンがエージェントの予備になり、その実行が移動します。各実行の進み具合はページに表示され、キャンセルされるものはありません。マシンが戻ったら **再開** を選びます。
 
+ターミナルからは、そのマシンのいずれかのランタイムを指定して `multica runtime pause <runtime-id>`、`multica runtime resume <runtime-id>`、`multica runtime drain <runtime-id>` を実行します。`drain` は各実行とその移動先を一覧表示し、マシンの電源を切っても安全かどうかを示します。進み具合を確認するには、もう一度実行します。エージェントの実行からマシンを退避させることはできません。`multica daemon drain` は別のコマンドで、同じマシン上の新しいデーモンに引き継ぎます。
+
 ## 大きなツール出力 [#large-tool-output]
 
 Claude Code のタスクでは、10,000 文字を超える Bash、Grep、WebFetch、バックグラウンドタスク、MCP ツールの結果は、そのままモデルのコンテキストに入りません。デーモンは既知の形式のシークレットを伏せ字にし、テキストをエージェントセッション専用の非公開ディレクトリに保存して、先頭と末尾の各 1,500 文字とハンドルをエージェントに渡します。続きは `multica tool-output read <handle>` で読み取ります。`--grep "テキスト"` を付けると、一致する行を行番号と前後の行とともに表示します。ハンドルは作成したエージェントセッション内でのみ有効で、そのセッションを再開した後の実行でも使えます。保存したテキストは 7 日後に削除されます。合計が 1 GiB を超えた場合は、古いものから先に削除されます。
@@ -36,3 +38,23 @@ Antigravity のタスクでは、コマンド、バックグラウンドタス�
 | データ | 場所 | 保持 |
 |---|---|---|
 | エージェントの設定、ログ、再利用セッション用のディレクトリ | システムの一時ディレクトリの `multica-mcp-*`、`multica-claude-w-*` など | 実行またはデーモンの終了時に削除。デーモンが強制終了された場合は、24 時間変更がなければ次回のデーモン起動時または `multica daemon gc` で削除。MCP とプロバイダーの認証情報は 24 時間を待たずに削除。Windows では削除されません |
+
+## 環境変数 [#environment-variables]
+
+| 変数 | デフォルト | 説明 |
+|---|---|---|
+| `MULTICA_COMMENT_QUIET_WINDOW` | `10s` | コメントによる新しい実行をデーモンが取得できるまでの静止時間。連続するコメントを 1 回の実行にまとめます。統合のたびに再開し、最長 1 分です。緊急のイシューは対象外で、`0` で無効になります |
+| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | 空 | daemon リリースミラーのディレクトリ。`manifest.json`(固定したスタンプ付きバージョン、ソース `owner/repo`、ターゲットごとのアセット名と `sha256`)とアセットを置く。未設定なら `/api/daemon/releases/*` は `503` を返す。fork の backend イメージはミラーを同梱し、この値を自動で設定する。 |
+| `MULTICA_DAEMON_RELEASE_SOURCE` | 空 | ミラーの manifest が指定できる唯一の `owner/repo`。未設定ならすべての manifest を拒否する。upstream リポジトリは常に拒否する。fork の backend イメージは、ビルド元のリポジトリを設定する。 |
+| `MULTICA_DAEMON_MIN_FREE_MEMORY` | `4GiB` | ホストの利用可能メモリがこの値を下回ると、デーモンは新しいタスクを取得しません。実行中のタスクは継続し、さらに増える可能性があります。上限は総メモリの 10% で、この値より 4 分の 1 多くなると取得を再開します。Linux のみ。`0` で無効 |
+| `MULTICA_ENV_PUBLIC_HOST` | — | 他のマシンがこのデーモンの環境にアクセスするホスト（Tailscale の MagicDNS 名など）。ループバック URL（`localhost`、`127.0.0.1`）はこのホストに置き換えてサイドバーへ報告されます。ホスト名か IP のみで、スキーム・ポート・ループバック値ではデーモンは起動しません |
+| `MULTICA_ENV_TAILSCALE` | `false` | `true` にすると `tailscale status` から公開ホストを取得し、ループバックだけで待ち受けるサーバーをマシンの Tailscale `100.x` アドレス（全アドレスではない）から環境が終わるまで転送します |
+| `MULTICA_AGENT_TOOL_WATCHDOG` | `30m`（`MULTICA_AGENT_IDLE_WATCHDOG` の方が短ければその値） | 単一のツール呼び出しが静穏なままでいられる上限。実際のビルドでより長い静穏ステップが必要な場合のみ引き上げ、`0` はツール実行中に強制停止しません。Cursor のバックグラウンドシェルは、起動したプロセスが終了するまで実行中として扱われます。この上限に達すると、デーモンはそれらのプロセスを停止し、Cursor が最終結果を出すための新しい watchdog 予算を与えます。プロセスの所有権やクリーンアップを検証できない場合は、通常の実行キャンセル方針に従います |
+| `MULTICA_AGENT_MAX_PROCESSES` | `1000` | Linux と macOS のみ。1 回の実行のプロセス数がこの値を超えると、その実行を停止し、失敗させます。制限は daemon のログに記録されます。ほかのすべての実行のタスク上限を使い切らないようにするためです。5 秒ごとに確認します。`0` で無効になります |
+| `MULTICA_CODEX_RESUME_MAX_IDLE` | `0` | Codex のみ。セッションがこの時間（例：`1h`）より長くアイドルだった場合、Issue の実行は再開せず新しいスレッドで開始する。それほど古い再開はプロンプトキャッシュを失っており、履歴全体を非キャッシュ入力として再課金するため。実行には通常のセッション継続性の通知が付き、Issue を読み直す。チャットとドキュメントディスカッションの実行は常に再開する。`0` はすべての再開を維持 |
+| `MULTICA_DAEMON_UPDATE_SOURCE` | 空 | `server` にすると daemon はサーバーのリリースミラーからのみ更新し、SHA-256 を検証する。Homebrew や公開リリースへのフォールバックはしない。空なら公開リリースを使う。スタンプ付きの fork ビルド(`X.Y.Z-YYYYMMDD-HHMM`)は、`multica daemon update` を含め常にサーバーのミラーを使う。 |
+| `MULTICA_TASK_CACHE_ISOLATION` | `false` | `true` にすると、作業ごとに作業ディレクトリ配下のプライベートなキャッシュディレクトリを使います。エージェントのカスタム環境変数で設定されていない限り、`XDG_CACHE_HOME`、`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`GRADLE_USER_HOME`、`PIP_CACHE_DIR` がそこを指し、作業終了時に削除されます。回収したバイト数はデーモンログに記録されます。キャッシュが空の状態で始まるため、ビルドは遅くなりダウンロードも増えます。`GRADLE_USER_HOME` により Gradle の `gradle.properties` と init スクリプトの場所も変わります |
+| `MULTICA_GH_GUARD` | オン | 各実行の `PATH` の先頭に `gh` ラッパーを置きます。`gh` が GitHub に接続する前に、ブランチが `.github/workflows/` または `.github/actions/` にエージェントの PR ルール（`[squash]`/`[merge]` のタイトルチェック、`pr-title-strategy`、`merge-admission`）を追加している場合は `gh pr create` を拒否します。こうしたルールは各リポジトリではなく Multica に置くものだからです。実行のワークスペースまたはプロジェクトのリポジトリにエージェント用フォーク `owner/name-fork` が含まれる場合、`owner/name` を対象とする `gh pr create` と `repos/{owner}/{repo}/pulls` への `gh api` POST も拒否します。エージェントの PR はフォークに出します。ルールの削除は許可され、その他の `gh` コマンドはそのまま実行されます。イシュー向けの `gh pr create`（タイトル内の `(MUL-123)` のようなキー、または `MULTICA_ISSUE_IDENTIFIER`）は、`--body` か `--body-file` に `Closes`、`Fixes`、`Resolves`、部分的な作業なら `Part of` とそのキーで始まる行がない限り拒否します。また `gh run watch` と `gh pr checks --watch` を拒否し、Linux と macOS では `sleep`、`watch`、`timeout` のラッパーも置きます。これらは `watch`、20 秒以上の sleep、待機を 60 秒以上の `timeout` で包むコマンド、シェルのポーリングループ内の sleep を拒否し（そのループのシェルは停止します）、代わりに `multica issue wakeup create` を案内します。`off` にするとラッパーなしで実行します。エージェントを導くためのものでセキュリティ境界ではありません。PR 作成後の `git push`、その他の `gh api` 呼び出し、絶対パスの `gh` は回避できます |
+| `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` ラッパーは、`--title` のない（または `--editor`、`--web`、`--recover` 付きの）`gh pr create`、`gh` 2.108 が `pr create`/`pr edit` に定義していないフラグ、そしてタイトルが慣例的な `type(scope): subject` ヘッダー（type は `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` のいずれか）で始まらない、または先頭か末尾の語がちょうど 1 つの小文字の `[squash]` または `[merge]` でない `gh pr create` や `gh pr edit --title` を拒否します。対象リポジトリに workflow ファイルは不要です。`off` にするとタイトルルールを外します。`MULTICA_GH_GUARD=off` のときは効果がありません |
+| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 古いデーモンが残した、実行ロックのない一時ディレクトリだけが対象。変更がないまま何時間経ったら削除するか。`0` で削除しない。実行ロックのある一時ディレクトリは実行終了時に削除され、この設定の影響を受けない。古いデーモンのその他の `multica-*` 一時ファイルも対象（最低 24 時間）。Windows では、これらのその他のファイルは削除されない |
+| `MULTICA_RESOURCE_METRICS` | `false` | `true` にすると、ホストの CPU・メモリ・空きディスク（CPU とメモリは Linux のみ）、デーモン自身のメモリ、デーモンが書き込むフォルダーのサイズを報告する。ハートビートと一緒に送信し、ホストは 1 分ごと、フォルダーは 6 時間ごとに測定する。送るのは数値だけで、パスは送らない。`METRICS_ADDR` を設定したサーバーが `multica_daemon_*` メトリクスとして公開する |

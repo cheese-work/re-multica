@@ -1005,6 +1005,7 @@
       "iteration_limit": "Se alcanzó el límite de iteraciones",
       "agent_blocked": "Esperando entrada humana",
       "api_invalid_request": "Rechazada por la API del modelo",
+      "managed_mcp_unavailable": "Herramientas MCP necesarias no disponibles",
       "skill_bundle_unavailable": "No se han podido descargar las skills del agente",
       "runtime_cli_timeout": "La CLI del runtime local agotó el tiempo",
       "environment_prepare_failed": "No se ha podido preparar el entorno de ejecución",
@@ -1301,6 +1302,7 @@
     "in_use": "En uso",
     "ready": "Listo",
     "blocked": {
+      "provider_held": "Proveedor en espera",
       "offline": "Desconectado",
       "paused": "En pausa",
       "removed": "Eliminado",
@@ -1315,6 +1317,7 @@
     "last_move": "Último cambio: de {{from}} a {{to}}.",
     "last_move_logged": "Habría pasado de {{from}} a {{to}}.",
     "reason": {
+      "provider_held": "El daemon de {{from}} detuvo temporalmente al proveedor.",
       "offline": "{{from}} estaba desconectado.",
       "paused": "{{from}} estaba en pausa.",
       "removed": "{{from}} se eliminó.",

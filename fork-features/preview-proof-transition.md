@@ -1,8 +1,8 @@
 ### preview-proof-transition · Require current preview proof at preview decisions
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #257
 - **Gap:** Preview records do not yet participate in the shared transition evidence check.
 - **Reproduce:** Enable the transition evidence gate, link an open PR with current passing checks, and request a preview decision without a preview record.
 - **Scope:** Every open GitHub or self-hosted PR needs a current-head record with all steps passed, an agent writer different from the mover, and a surviving issue video. Default off; no UI change.

@@ -1,0 +1,4 @@
+{
+  "lines": 39,
+  "repayment": "RC-561: correctness repair of the existing polling guard; no production removal is claimed. Repay these 39 lines through upstream acceptance of the launcher decoder or removal of the fork-only polling classifier."
+}

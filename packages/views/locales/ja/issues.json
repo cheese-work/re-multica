@@ -828,6 +828,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "このステップだけが待機します: {{step}}",
       "multiple_hint": "複数選択できます。",
       "other": "その他",
       "other_placeholder": "回答を入力",
@@ -856,6 +857,7 @@
       "dismiss": "回答せずに閉じる",
       "dismiss_all": "すべて回答せずに閉じる",
       "dismiss_hint": "{{name}} は起動せず、後から回答することもできません",
+      "closed_by_issue": "課題が終了したため閉じられました",
       "dismissed": "回答せずに閉じました",
       "dismiss_failed": "質問を閉じられませんでした。もう一度お試しください。",
       "dismiss_not_allowed": "{{name}} を起動する権限がないため、この質問は閉じられません。権限のある人に依頼してください。",
@@ -1088,6 +1090,16 @@
     "fallback_name": "エージェント",
     "stop_tooltip": "エージェントを停止",
     "cancel_failed": "実行の停止に失敗しました"
+  },
+  "run_label": {
+    "button": "実行の詳細: {{label}}",
+    "title": "この実行で使用",
+    "preset": "プリセット",
+    "model": "モデル",
+    "also": "その他",
+    "effort": "推論レベル",
+    "model_id": "モデル ID",
+    "no_preset": "実行プリセットはありません。推論レベルは記録されていません。"
   },
   "execution_log": {
     "latest": "最新",

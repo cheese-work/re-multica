@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Gates and runs .github/workflows/cd-deploy.yml: `authorize`, `plan`, `find`, `admit <record>`, `cutover` and `verify`.
+// Gates and runs .github/workflows/cd-deploy.yml: `migrations <base>`, `authorize`, `plan`, `find`, `admit <record>`, `cutover` and `verify`.
 // Installation names (repository, owners, actors) come from repository variables. Host commands,
 // paths and the health URL come from a private host config file (KEY=VALUE lines), never from code.
 import { spawnSync } from "node:child_process";
@@ -19,7 +19,7 @@ export const IMAGE_INPUTS = ["Dockerfile", "Dockerfile.web", ".dockerignore", "L
 const list = (v) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const fail = (errors) => { if (errors.length) throw new GateError(errors.join("\n")); };
 
-// Decides whether a commit may deploy. A slot deploys its candidate (SLOT_SHA) only when an owner
+// Decides whether a commit may deploy. A slot deploys its candidate (SLOT_SHA) only when an owner or configured merger
 // merged it; otherwise it stops with a notice, and an allowed actor's rerun approves it. Manual runs
 // and every rerun need a listed owner or actor.
 export function authorize(env, mergedBy = "") {
@@ -41,7 +41,7 @@ export function authorize(env, mergedBy = "") {
     sha = env.SLOT_SHA ?? "";
     if (env.SCHEDULE !== "on") errors.push("the schedule is off: CD_SCHEDULE is not on");
     if (attempt !== "1" && !allowed.includes(trigger)) errors.push(`actor ${trigger} may not rerun a deployment`);
-    if (attempt === "1" && !owners.includes(mergedBy)) notice = `${sha} was merged by ${mergedBy || "no pull request"}, not an owner. To deploy it, an allowed actor runs: gh run rerun ${env.GITHUB_RUN_ID} -R ${repo}`;
+    if (attempt === "1" && ![...owners, ...list(env.DEPLOY_MERGERS)].includes(mergedBy)) notice = `${sha} was merged by ${mergedBy || "no pull request"}, not an owner. To deploy it, an allowed actor runs: gh run rerun ${env.GITHUB_RUN_ID} -R ${repo}`;
   } else if (env.GITHUB_EVENT_NAME === "workflow_dispatch") {
     sha = env.DISPATCH_SHA ?? "";
     for (const who of new Set([env.GITHUB_ACTOR, trigger])) if (!allowed.includes(who)) errors.push(`actor ${who} may not start or rerun a deployment`);
@@ -51,6 +51,96 @@ export function authorize(env, mergedBy = "") {
   if (!SHA.test(sha)) errors.push(`candidate ${sha || "(empty)"} is not a full lowercase commit SHA`);
   fail(errors);
   return { sha, deploy: notice ? "false" : "true", notice };
+}
+
+// Only a single, explicit old FK declaration proves a constraint drop safe.
+function knownForeignKeys(history) {
+  const foreignKeys = new Set();
+  for (const match of history.matchAll(/(?:^|;)\s*ALTER TABLE\s+([a-z_][a-z_0-9]*(?:\.[a-z_][a-z_0-9]*)?)\s+ADD CONSTRAINT\s+([a-z_][a-z_0-9]*)\s+FOREIGN KEY\b/gi)) {
+    const occurrences = history.match(new RegExp("\\bconstraint\\s+" + match[2] + "\\b", "gi")) ?? [];
+    if (occurrences.length === 1) foreignKeys.add((match[1] + "." + match[2]).toLowerCase());
+  }
+  return foreignKeys;
+}
+
+// The marker is a review attestation, not an SQL safety inference.
+function reviewedSQL(sql) {
+  if (!/^-- old-version-safe:[^\S\r\n]*\S[^\r\n]*$/.test(sql.split(/\r?\n/, 1)[0])) return false;
+  const tokens = sql.match(/--[^\r\n]*|\/\*[^]*?\*\/|'(?:''|[^'\\])*'|"(?:""|[^"\\])*"|(\$(?:[a-z_][a-z_0-9]*)?\$)[^]*?\1|[a-z_][a-z_0-9$]*|[^]/gi) ?? [];
+  let clean = "";
+  for (const t of tokens) {
+    if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; clean += " "; }
+    else if (t.startsWith("--")) clean += " ";
+    else if (t.startsWith("$")) {
+      if (!/^\s*create\s+(?:or\s+replace\s+)?function\b/i.test(clean.split(";").at(-1))) return false;
+      clean += " literal ";
+    } else if (t.startsWith("'") || t.startsWith('"')) {
+      if (t.length < 2 || t.at(-1) !== t[0]) return false;
+      clean += " identifier ";
+    } else if (t === "\\" || t === "&") return false;
+    else clean += t.toLowerCase();
+  }
+  clean = clean.replace(/\s+/g, " ");
+  if (/(?:^|;)\s*do\b/.test(clean)) return false;
+  return !/\b(?:drop\s+(?:table|column)|truncate|rename)\b|\balter\s+(?:column\s+)?\w+\s+(?:set\s+data\s+)?type\b|\balter\s+table\b[^;]*\bdrop\s+(?!(?:constraint|default|not null)\b)/i.test(clean);
+}
+
+// Small fail-closed SQL allowlist. Unsupported syntax requires an allowed actor.
+export function additiveSQL(sql, foreignKeys = new Set(), createdTables = new Set()) {
+  if (reviewedSQL(sql)) return true;
+  const tokens = sql.match(/--[^\r\n]*(?:[\r\n]|$)|\/\*[^]*?\*\/|'(?:''|[^'\\])*'|"(?:""|[^"\\])*"|[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+|[^]/gi) ?? [];
+  let clean = "";
+  for (const t of tokens) {
+    if (t.startsWith("/*")) { if (t.slice(2, -2).includes("/*")) return false; continue; }
+    if (t.startsWith("--")) continue;
+    if (t.startsWith("'")) {
+      if (t.length < 2 || !t.endsWith("'")) return false;
+      clean += " literal ";
+    }
+    else if (t.startsWith('"')) return false; // quoted names require manual review
+    else if (/^(?:[a-z_][a-z_0-9]*|\d+(?:\.\d+)?|[(),;.\[\]+-]|\s+)$/i.test(t)) clean += t.toLowerCase();
+    else return false;
+  }
+  const id = "[a-z_][a-z_0-9]*";
+  const name = id + "(?:\\s*\\.\\s*" + id + ")?";
+  const type = "(?:text|uuid|boolean|bool|integer|int|bigint|smallint|real|double precision|jsonb?|bytea|date|timestamptz|timestamp(?: with(?:out)? time zone)?|numeric(?:\\s*\\(\\s*\\d+(?:\\s*,\\s*\\d+)?\\s*\\))?|varchar(?:\\s*\\(\\s*\\d+\\s*\\))?)(?:\\s*\\[\\s*\\])?";
+  const def = "(?:literal|[+-]?\\d+(?:\\.\\d+)?|true|false|null|(?:now|clock_timestamp|gen_random_uuid)\\s*\\(\\s*\\))";
+  const column = id + "\\s+" + type + "(?:\\s+(?:not null|null|default\\s+" + def + "|primary key|unique))*";
+  // Split only at top-level commas, keeping type parameters and composite keys intact.
+  const clauses = text => {
+    const parts = [];
+    let depth = 0, from = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === "(") depth++;
+      if (text[i] === ")" && --depth < 0) return [];
+      if (text[i] === "," && depth === 0) { parts.push(text.slice(from, i).trim()); from = i + 1; }
+    }
+    return depth === 0 ? [...parts, text.slice(from).trim()] : [];
+  };
+  const matches = (text, pattern) => new RegExp("^" + pattern + "$").test(text);
+  return clean.split(";").map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean).every(s => {
+    const table = s.match(new RegExp("^create table( if not exists)? (" + name + ")\\s*\\((.*)\\)$"));
+    if (table) {
+      const entries = clauses(table[3]);
+      const key = "(?:constraint " + id + " )?primary key\\s*\\(\\s*" + id + "(?:\\s*,\\s*" + id + ")*\\s*\\)";
+      if (!entries.length || !entries.every(c => matches(c, column) || matches(c, key))) return false;
+      // A plain CREATE guarantees a new table if it succeeds. IF NOT EXISTS does not.
+      if (!table[1]) createdTables.add(table[2]);
+      return true;
+    }
+    const index = s.match(new RegExp("^create( unique)? index(?: concurrently)?(?: if not exists)? " + id + " on (" + name + ")\\s*\\(\\s*" + id + "(?: (?:asc|desc))?(?:\\s*,\\s*" + id + "(?: (?:asc|desc))?)*\\s*\\)$"));
+    if (index) return !index[1] || createdTables.has(index[2]);
+    if (matches(s, "drop index(?: concurrently)?(?: if exists)? " + name + "(?: restrict)?")) return true;
+    const alter = s.match(new RegExp("^alter table(?: if exists)? " + name + " (.*)$"));
+    if (alter) {
+      const additions = clauses(alter[1]);
+      if (additions.length && additions.every(c => matches(c, "add(?: column)?(?: if not exists)? " + column) &&
+        !/\b(primary key|unique)\b/.test(c) &&
+        (!/\bnot null\b/.test(c) || (/\bdefault\b/.test(c) && !/\bdefault null\b/.test(c))))) return true;
+    }
+    const drop = s.match(new RegExp("^alter table (" + name + ") drop constraint(?: if exists)? (" + id + ")(?: restrict)?$"));
+    return !!drop && foreignKeys.has(drop[1] + "." + drop[2]);
+  });
 }
 
 async function api(env, path, fetchImpl) {
@@ -127,6 +217,24 @@ export function admit(ev, run, { sha, repository }) {
 const HOST_KEYS = ["COMPOSE", "HEALTH_URL", "READY_URL", "STATE_DIR", "BACKEND_CONTAINER", "WEB_CONTAINER"];
 const seconds = (v, d) => (/^\d+$/.test(v ?? "") ? Number(v) : d);
 
+// Resolve the published container port, never the public ingress that a hold can close.
+function publishedOrigin(run, podman, container, env) {
+  const r = run(podman, ["port", container], { encoding: "utf8", timeout: 60_000, env });
+  const [, host, port] = (r.status === 0 && r.stdout.match(/\/tcp -> (\S+):(\d+)/)) || [];
+  return port ? `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}` : "";
+}
+
+function checkHoldHealth(cfg, run, podman, env) {
+  if (!cfg.PROXY_STATE_DIR) return;
+  const base = publishedOrigin(run, podman, cfg.BACKEND_CONTAINER, env);
+  fail(["HEALTH_URL", "READY_URL"].filter((key) => {
+    try {
+      const url = new URL(cfg[key]);
+      return !base || url.origin !== base || url.hostname !== "127.0.0.1";
+    } catch { return true; }
+  }).map((key) => `${key} must bypass the hold proxy: use the backend's published loopback HTTP port`));
+}
+
 // Cuts E5 over to the candidate's pinned digests and reads it back; on failure restores the
 // predecessor by digest when the schema allows. State lives in STATE_DIR/marker.json: only a
 // `clear` marker whose commit and digests match what E5 runs lets a cutover start. With `verify`,
@@ -140,11 +248,12 @@ export async function cutover(o, deps = {}) {
   // When a job ends, its runner kills every process whose environment holds the job's tracking id.
   // conmon and rootlessport inherit the environment of whatever starts a container.
   const { RUNNER_TRACKING_ID: _, ...env } = process.env;
-  const exec = (cmd, args) => {
-    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, env });
+  const exec = (cmd, args, trim = true) => {
+    const r = run(cmd, args, { encoding: "utf8", timeout: 900_000, maxBuffer: 64 * 1024 * 1024, env });
     if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
-    return (r.stdout ?? "").trim();
+    return trim ? (r.stdout ?? "").trim() : (r.stdout ?? "");
   };
+  if (!o.verify) checkHoldHealth(cfg, run, podman, env);
   const markerPath = join(cfg.STATE_DIR, "marker.json");
   const save = (m) => {
     if (o.dryRun) return;
@@ -162,10 +271,8 @@ export async function cutover(o, deps = {}) {
   // podman reports a container as running while its port forwarder is dead, so ask the published
   // port for a page and for an API call that the web container passes on to the backend.
   const webServes = async () => {
-    const r = run(podman, ["port", cfg.WEB_CONTAINER], { encoding: "utf8", timeout: 60_000, env });
-    const [, host, port] = (r.status === 0 && r.stdout.match(/\/tcp -> (\S+):(\d+)/)) || [];
-    if (!port) return false;
-    const base = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
+    const base = publishedOrigin(run, podman, cfg.WEB_CONTAINER, env);
+    if (!base) return false;
     return (await Promise.all([get(`${base}/login`), get(`${base}/api/config`)])).every((p) => p?.ok);
   };
   const live = async () => {
@@ -260,9 +367,25 @@ export async function cutover(o, deps = {}) {
   if (!contains(o.sha, m.sha)) fail([`stale candidate: ${o.sha} does not descend from the live ${m.sha}`]);
   if (o.plan && !exec("git", ["diff", "--name-only", m.sha, o.sha, "--", ...IMAGE_INPUTS])) return (log(`nothing between ${m.sha} and ${o.sha} changes an image`), "unchanged");
   const migrations = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=A", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter((f) => f.endsWith(".up.sql"));
+  const changed = exec("git", ["diff", "--name-only", "--no-renames", "--diff-filter=MDT", m.sha, o.sha, "--", "server/migrations"]).split("\n").filter(f => f.endsWith(".up.sql"));
+  const sql = migrations.map(f => exec("git", ["show", o.sha + ":" + f], false));
+  let foreignKeys = new Set();
+  // Only recognize an explicitly named FK whose single declaration in the old SQL is
+  // unambiguous. Implicit names, redeclarations and procedural SQL remain manual-only.
+  if (sql.some(s => /\bdrop\s+constraint\b/i.test(s))) {
+    const history = exec("git", ["grep", "-h", "-e", "", m.sha, "--", ":(glob)server/migrations/*.up.sql"]);
+    foreignKeys = knownForeignKeys(history);
+  }
+  const createdTables = new Set();
+  const compatible = !changed.length && sql.every(s => additiveSQL(s, foreignKeys, createdTables));
+  if (o.automatic && !compatible) {
+    log("::notice::" + o.sha + " has destructive or unknown migrations: " + [...changed, ...migrations].join(", ") + ". To deploy it, an allowed actor runs: gh run rerun " + o.run + " -R " + o.repository);
+    return "approval";
+  }
+  const rollback = !migrations.length || (o.slot && compatible);
   const target = pick(o);
   const previous = pick(m);
-  log(JSON.stringify({ from: previous, to: target, migrations, rollback: migrations.length ? "blocked by new migrations" : "by digest" }));
+  log(JSON.stringify({ from: previous, to: target, migrations, rollback: rollback ? "by digest" : "blocked by new migrations" }));
   if (migrations.length && !cfg.BACKUP) fail(["the candidate adds migrations; the host config needs a BACKUP command"]);
   if (o.dryRun) return "planned";
 
@@ -297,7 +420,7 @@ export async function cutover(o, deps = {}) {
     removeOldImages([target, previous]);
     return "deployed";
   }
-  if (migrations.length) {
+  if (!rollback) {
     const reason = `${error}; rollback blocked: ${o.sha} adds migrations ${migrations.join(", ")}`;
     save({ state: "suspended", ...target, reason, job, previous });
     fail([reason]);
@@ -313,7 +436,22 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const [cmd, arg] = process.argv.slice(2);
   const env = process.env;
   const output = (o) => (env.GITHUB_OUTPUT && appendFileSync(env.GITHUB_OUTPUT, Object.entries(o).map(([k, v]) => `${k}=${v}\n`).join("")), JSON.stringify(o));
+  const slotOptions = { slot: SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME), automatic: SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME) && env.GITHUB_RUN_ATTEMPT === "1", run: env.GITHUB_RUN_ID, repository: env.GITHUB_REPOSITORY };
   const commands = {
+    migrations: () => {
+      const git = (...args) => {
+        const r = spawnSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+        if (r.status !== 0) throw new GateError("migration notice could not read git history");
+        return r.stdout;
+      };
+      const files = git("diff", "--name-only", "--no-renames", "--diff-filter=A", arg, "HEAD", "--", "server/migrations").trim().split("\n").filter(f => f.endsWith(".up.sql"));
+      const sql = files.map(f => git("show", "HEAD:" + f));
+      const foreignKeys = sql.some(s => /\bdrop\s+constraint\b/i.test(s)) ? knownForeignKeys(git("grep", "-h", "-e", "", arg, "--", ":(glob)server/migrations/*.up.sql")) : new Set();
+      const created = new Set();
+      const unsafe = files.filter((f, i) => !additiveSQL(sql[i], foreignKeys, created));
+      if (unsafe.length) console.log("::notice::Scheduled deploy needs approval for migrations: " + unsafe.join(", "));
+      return "migration notice checked";
+    },
     // Runs again in the deploy job, so a job-only rerun cannot skip the actor check.
     authorize: async () => {
       const isSlot = SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME);
@@ -324,18 +462,18 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       return output(r);
     },
     // Says whether a slot has work before anything is built.
-    plan: async () => output({ state: await cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, dryRun: true, plan: true }) }),
+    plan: async () => output({ state: await cutover({ ...slotOptions, config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, dryRun: true, plan: true }) }),
     // A slot builds when this finds no successful run; a manual run needs one.
     find: async () => {
       const found = await qualification(env, env.CANDIDATE_SHA, fetch, SLOT_EVENTS.includes(env.GITHUB_EVENT_NAME));
       return output({ run: found?.id ?? "" });
     },
     admit: async () => output(admit(JSON.parse(readFileSync(arg, "utf8")), await buildRun(env, env.QUALIFY_RUN, fetch), { sha: env.CANDIDATE_SHA, repository: env.GITHUB_REPOSITORY })),
-    cutover: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, backend: env.BACKEND_REF, web: env.WEB_REF, adopt: env.ADOPT === "true", dryRun: env.DRY_RUN === "true", run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME }),
+    cutover: () => cutover({ ...slotOptions, config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, backend: env.BACKEND_REF, web: env.WEB_REF, adopt: env.ADOPT === "true", dryRun: env.DRY_RUN === "true", run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME }),
     verify: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true }, { served: (sha) => output({ served: sha }) }),
   };
   try {
-    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs authorize|plan|find|admit <record>|cutover|verify");
+    if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs migrations <base>|authorize|plan|find|admit <record>|cutover|verify");
     console.log(await commands[cmd]());
   } catch (err) {
     if (!(err instanceof GateError)) throw err;

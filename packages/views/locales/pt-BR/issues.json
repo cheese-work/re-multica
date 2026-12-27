@@ -857,6 +857,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "Somente esta etapa aguarda: {{step}}",
       "multiple_hint": "Escolha uma ou mais.",
       "other": "Outra",
       "other_placeholder": "Escreva sua resposta",
@@ -887,6 +888,7 @@
       "dismiss": "Dispensar pergunta",
       "dismiss_all": "Dispensar tudo",
       "dismiss_hint": "{{name}} não será iniciado e não será possível responder depois",
+      "closed_by_issue": "Fechada porque a issue foi encerrada",
       "dismissed": "Dispensada",
       "dismiss_failed": "Não foi possível dispensar a pergunta. Tente novamente.",
       "dismiss_not_allowed": "Você não pode iniciar {{name}}, então não pode dispensar esta pergunta. Peça a alguém que possa.",
@@ -1140,6 +1142,16 @@
     "fallback_name": "Agente",
     "stop_tooltip": "Parar agente",
     "cancel_failed": "Falha ao parar a execução"
+  },
+  "run_label": {
+    "button": "Detalhes da execução: {{label}}",
+    "title": "Esta execução usou",
+    "preset": "Predefinição",
+    "model": "Modelo",
+    "also": "Também",
+    "effort": "Esforço",
+    "model_id": "ID do modelo",
+    "no_preset": "Sem predefinição de execução. O esforço não foi registrado."
   },
   "execution_log": {
     "latest": "Mais recente",

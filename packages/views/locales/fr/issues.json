@@ -857,6 +857,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "Seule cette étape attend : {{step}}",
       "multiple_hint": "Plusieurs choix possibles.",
       "other": "Autre",
       "other_placeholder": "Écrivez votre réponse",
@@ -887,6 +888,7 @@
       "dismiss": "Ignorer la question",
       "dismiss_all": "Tout ignorer",
       "dismiss_hint": "{{name}} ne sera pas lancé et il ne sera plus possible de répondre",
+      "closed_by_issue": "Fermée car le ticket est fermé",
       "dismissed": "Ignorée",
       "dismiss_failed": "La question n'a pas pu être ignorée. Réessayez.",
       "dismiss_not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas ignorer cette question. Demandez à quelqu'un qui le peut.",
@@ -1140,6 +1142,16 @@
     "fallback_name": "Agent",
     "stop_tooltip": "Arrêter l'agent",
     "cancel_failed": "Échec de l'arrêt de l'exécution"
+  },
+  "run_label": {
+    "button": "Détails de l’exécution : {{label}}",
+    "title": "Cette exécution a utilisé",
+    "preset": "Préréglage",
+    "model": "Modèle",
+    "also": "Aussi",
+    "effort": "Effort",
+    "model_id": "ID du modèle",
+    "no_preset": "Aucun préréglage d’exécution. L’effort n’a pas été enregistré."
   },
   "execution_log": {
     "latest": "Récentes",

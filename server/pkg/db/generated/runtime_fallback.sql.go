@@ -247,13 +247,13 @@ WITH failed AS (
                    CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) w
                WHERE rl.runtime_id = t.runtime_id
                  AND (w->>'status' = 'rejected' OR (w->>'used_percent')::float8 >= 100)
-                 AND (w->>'resets_at')::timestamptz > $3::timestamptz) AS capped
+                 AND (w->>'resets_at')::timestamptz > $1::timestamptz) AS capped
     FROM agent_task_queue t
     JOIN agent_runtime rt ON rt.id = t.runtime_id
     WHERE t.status = 'failed'
-      AND t.completed_at > $3::timestamptz - interval '32 days'
+      AND t.completed_at > $1::timestamptz - interval '32 days'
       AND t.failure_reason IN ('agent_error.provider_quota_limit', 'agent_error.provider_capacity_or_rate_limit')
-      AND ($2::uuid IS NULL OR rt.workspace_id = $2::uuid)
+      AND ($3::uuid IS NULL OR rt.workspace_id = $3::uuid)
 ), exhausted AS (
     SELECT f.workspace_id, f.provider
     FROM failed f
@@ -264,9 +264,9 @@ WITH failed AS (
           AND okrt.workspace_id = f.workspace_id AND okrt.provider = f.provider
           AND (ok.runtime_id = f.runtime_id OR NOT f.capped))
     GROUP BY f.workspace_id, f.provider
-    HAVING count(*) FILTER (WHERE f.completed_at > $3::timestamptz - interval '1 hour'
+    HAVING count(*) FILTER (WHERE f.completed_at > $1::timestamptz - interval '1 hour'
                               AND f.failure_reason = 'agent_error.provider_quota_limit') > 0
-        OR count(*) FILTER (WHERE f.completed_at > $3::timestamptz - interval '1 hour') >= 3
+        OR count(*) FILTER (WHERE f.completed_at > $1::timestamptz - interval '1 hour') >= 3
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model,
@@ -278,6 +278,8 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
        COALESCE(rt.provider, '')::text AS provider,
        EXISTS (SELECT 1 FROM exhausted x
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
+       COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
+                < $1::timestamptz - interval '60 seconds', false)::bool AS provider_held,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
                WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
@@ -287,15 +289,15 @@ JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.arch
 JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
 WHERE p.position IS NOT NULL
-  AND ($1::uuid IS NULL OR p.agent_id = $1::uuid)
-  AND ($2::uuid IS NULL OR p.workspace_id = $2::uuid)
+  AND ($2::uuid IS NULL OR p.agent_id = $2::uuid)
+  AND ($3::uuid IS NULL OR p.workspace_id = $3::uuid)
 ORDER BY p.agent_id, p.position, p.runtime_id
 `
 
 type ListRuntimeFallbackEntriesParams struct {
+	Now         pgtype.Timestamptz `json:"now"`
 	AgentID     pgtype.UUID        `json:"agent_id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	Now         pgtype.Timestamptz `json:"now"`
 }
 
 type ListRuntimeFallbackEntriesRow struct {
@@ -314,6 +316,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	Paused             bool               `json:"paused"`
 	Provider           string             `json:"provider"`
 	Exhausted          bool               `json:"exhausted"`
+	ProviderHeld       bool               `json:"provider_held"`
 	OwnerID            pgtype.UUID        `json:"owner_id"`
 	Visibility         pgtype.Text        `json:"visibility"`
 	SharedWith         []pgtype.UUID      `json:"shared_with"`
@@ -335,7 +338,7 @@ type ListRuntimeFallbackEntriesRow struct {
 // The daemon lifts its hold on a probe run's first answer; this waits for the
 // run to complete, so it can only call a provider back later, never earlier.
 func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntimeFallbackEntriesParams) ([]ListRuntimeFallbackEntriesRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, arg.AgentID, arg.WorkspaceID, arg.Now)
+	rows, err := q.db.Query(ctx, listRuntimeFallbackEntries, arg.Now, arg.AgentID, arg.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -359,6 +362,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Paused,
 			&i.Provider,
 			&i.Exhausted,
+			&i.ProviderHeld,
 			&i.OwnerID,
 			&i.Visibility,
 			&i.SharedWith,
@@ -531,6 +535,27 @@ func (q *Queries) SetRuntimeFallbackHealth(ctx context.Context, arg SetRuntimeFa
 		arg.AgentID,
 		arg.RuntimeID,
 	)
+	return err
+}
+
+const setRuntimeProviderHold = `-- name: SetRuntimeProviderHold :exec
+UPDATE agent_runtime
+SET metadata = CASE WHEN $1::timestamptz IS NULL
+    THEN COALESCE(metadata, '{}'::jsonb) - 'provider_hold_since'
+    ELSE jsonb_set(COALESCE(metadata, '{}'::jsonb), '{provider_hold_since}', to_jsonb($1::timestamptz)) END
+WHERE id = $2
+  AND (metadata->>'provider_hold_since')::timestamptz IS DISTINCT FROM $1::timestamptz
+`
+
+type SetRuntimeProviderHoldParams struct {
+	Since pgtype.Timestamptz `json:"since"`
+	ID    pgtype.UUID        `json:"id"`
+}
+
+// Only change this metadata key; repeated heartbeats do not rewrite the row.
+// An explicit report with no timestamp clears a previous hold.
+func (q *Queries) SetRuntimeProviderHold(ctx context.Context, arg SetRuntimeProviderHoldParams) error {
+	_, err := q.db.Exec(ctx, setRuntimeProviderHold, arg.Since, arg.ID)
 	return err
 }
 

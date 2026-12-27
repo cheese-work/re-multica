@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
 )
 
 // checkoutGitState classifies the local Git state of a task workdir checkout
@@ -317,25 +318,23 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 		return checkoutStateUnknown
 	}
 
-	gitDirsRaw, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-dir", "--git-common-dir")
-	gitDir, commonDir, found := strings.Cut(gitDirsRaw, "\n")
-	gitDir, commonDir = strings.TrimSpace(gitDir), strings.TrimSpace(commonDir)
-	if err != nil || !found || gitDir == "" || commonDir == "" {
+	repo, err := gitguard.Resolve(repoDir)
+	if err != nil {
 		return checkoutStateUnknown
 	}
-	gitDir = absGitPath(repoDir, gitDir)
 	// A linked worktree shares refs and stash with its main repository. Any
 	// other repository, including a submodule whose metadata lives under the
 	// parent's .git/modules, loses them together with this directory.
-	isIsolated := gitMetaInfo.IsDir() || gitDir == absGitPath(repoDir, commonDir)
-	if checkoutHasActiveOperationOrLock(gitDir) {
+	isIsolated := !repo.Linked
+	if checkoutHasActiveOperationOrLock(repo.GitDir) {
 		return checkoutStateUnknown
 	}
 
-	// --ignore-submodules=none overrides a repository's own submodule ignore
-	// settings. Ignored directories are listed (not descended into) so nested
+	// The status overrides a repository's own submodule ignore settings, but
+	// does not look for changes inside submodules: the caller inspects each one
+	// as a repository of its own. Ignored directories are listed (not descended into) so nested
 	// repositories hidden from this status can be searched afterwards.
-	statusOut, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")
+	statusOut, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching")
 	if err != nil {
 		return checkoutStateUnknown
 	}
@@ -405,13 +404,6 @@ func inspectOwnGitState(ctx context.Context, repoDir string, ignoredDirs *[]stri
 	return classifyAheadCheckoutPushState(ctx, repoDir, branch)
 }
 
-func absGitPath(repoDir, gitPath string) string {
-	if !filepath.IsAbs(gitPath) {
-		gitPath = filepath.Join(repoDir, gitPath)
-	}
-	return filepath.Clean(gitPath)
-}
-
 func checkoutHasActiveOperationOrLock(gitDir string) bool {
 	for _, name := range []string{
 		"index.lock",
@@ -445,13 +437,9 @@ func resolveCheckoutDefaultBaseRef(ctx context.Context, repoDir string) string {
 			return candidate
 		}
 	}
-	commonDir, err := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--git-common-dir")
-	if err == nil && commonDir != "" {
-		if !filepath.IsAbs(commonDir) {
-			commonDir = filepath.Join(repoDir, commonDir)
-		}
-		if bareHead, err := runGitGCReadOnlyCommandContext(ctx, commonDir, "symbolic-ref", "--quiet", "HEAD"); err == nil && strings.HasPrefix(bareHead, "refs/heads/") {
-			candidate := "refs/remotes/origin/" + strings.TrimPrefix(bareHead, "refs/heads/")
+	if repo, err := gitguard.Resolve(repoDir); err == nil {
+		if branch := repo.DefaultBranch(); branch != "" {
+			candidate := "refs/remotes/origin/" + branch
 			if _, verifyErr := runGitGCReadOnlyCommandContext(ctx, repoDir, "rev-parse", "--verify", candidate+"^{commit}"); verifyErr == nil {
 				return candidate
 			}

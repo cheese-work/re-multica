@@ -18,8 +18,10 @@ function filterFiles(files) {
 for (const [name, files, selected] of [
   ["readme only", ["README.md"], ["docs"]],
   ["translated readme", ["README.ja.md"], ["docs"]],
-  ["stable release promotion", [".github/workflows/promote-release.yml"], ["scripts"]],
-  ["release orchestration", [".github/workflows/release.yml"], ["scripts"]],
+  ["stable release promotion", [".github/workflows/promote-release.yml"], ["quality", "scripts"]],
+  ["release orchestration", [".github/workflows/release.yml"], ["quality", "scripts"]],
+  ["CD deployment workflow only", [".github/workflows/cd-deploy.yml"], ["quality"]],
+  ["role guard workflow", [".github/workflows/role-guard.yml"], ["backend", "quality"]],
   ["release creation", [".goreleaser.yml"], ["scripts"]],
   ["docs only", ["apps/docs/content/docs/guide.mdx"], ["quality", "docs"]],
   ["docs test", ["apps/docs/lib/unrendered-bold.test.ts"], ["quality", "docs"]],
@@ -119,7 +121,7 @@ test("merge_group selects every product scope while keeping full stress runs dai
   assert.equal(quality_only, "false", "the frontend build owns quality checks");
 });
 
-test("PR-side E2E skips excluded non-server directories while keeping server, daemonws, mixed PRs, and push/merge_group fail-closed", () => {
+test("E2E skips proven non-server diffs while keeping server, daemonws, mixed changes and merge_group fail-closed", () => {
   for (const files of [
     ["server/internal/daemon/gc.go"],
     ["server/internal/daemon/processtree/controller_unix.go"],
@@ -135,8 +137,8 @@ test("PR-side E2E skips excluded non-server directories while keeping server, da
     // Missing diff list fails closed to filtered.e2e.
     assert.equal(decideScopes("pull_request", filtered, null).e2e, "true");
     assert.equal(decideScopes("pull_request", filtered, []).e2e, "true");
-    // Main pushes and merge_group never narrow E2E.
-    assert.equal(decideScopes("push", filtered, files).e2e, "true");
+    assert.equal(decideScopes("push", filtered, files).e2e, "false");
+    assert.equal(decideScopes("push", filtered, null).e2e, "true");
     assert.equal(decideScopes("merge_group", {}, files).e2e, "true");
   }
 

@@ -327,6 +327,13 @@ func openclawModelOverride(raw []byte) string {
 	return strings.TrimSpace(rc.ModelOverride)
 }
 
+func agentStartsFreshIssueSessions(raw []byte) bool {
+	var config struct {
+		IssueSessionPolicy string `json:"issue_session_policy"`
+	}
+	return json.Unmarshal(raw, &config) == nil && config.IssueSessionPolicy == "fresh"
+}
+
 // RepoData holds repository information included in claim responses so the
 // daemon can set up worktrees for each workspace repo.
 type RepoData struct {
@@ -411,33 +418,12 @@ type TaskCancellationActor struct {
 	Name string `json:"name,omitempty"`
 }
 
-// RunPresetReceipt is one claim attempt's copy of its task's run preset
-// reservation. Attempt is the claim generation it was frozen for.
-// ConsumesBudget is true only for the task's first attempt: a redelivery
-// continues the budget that attempt reserved.
-type RunPresetReceipt struct {
-	Attempt        time.Time       `json:"attempt"`
-	ConsumesBudget bool            `json:"consumes_budget"`
-	Tier           string          `json:"tier"`
-	Model          string          `json:"model"`
-	Effort         string          `json:"effort"`
-	Servers        json.RawMessage `json:"servers"`
-	Limits         json.RawMessage `json:"limits"`
-	LaunchDigest   string          `json:"launch_digest"`
-	PolicyRevision string          `json:"policy_revision"`
-	PresetRevision string          `json:"preset_revision"`
-}
-
 type AgentTaskResponse struct {
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
-
-	// RunPreset is this claim attempt's frozen run preset; see
-	// service.FreezeRunPreset. Only sent to a daemon with run-preset-v1.
-	RunPreset *RunPresetReceipt `json:"run_preset,omitempty"`
 
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
@@ -706,6 +692,10 @@ type AgentTaskResponse struct {
 	// model call, genuinely has no number, and showing 0 would assert it was
 	// free. omitempty keeps both off the wire.
 	Usage []TaskUsageData `json:"usage,omitempty"`
+	// Preset is set on the issue task list for runs claimed with a run preset.
+	Preset *TaskPresetData `json:"preset,omitempty"`
+	// stepPreset is claim-local input, persisted only if delivery commits.
+	stepPreset *db.RecordWorkflowStepPresetAttemptParams
 	// AuthToken is the task-scoped `mat_` token the daemon must inject as
 	// MULTICA_TOKEN in the agent process environment. The server binds it to
 	// this (agent_id, task_id) pair at claim time and treats any request
@@ -920,6 +910,12 @@ type CoalescedCommentData struct {
 	// source is the row this entry was read from, kept so the claim can run
 	// the edit check once the resumed session is known. Never serialized.
 	source db.Comment
+}
+
+// TaskPresetData is the run preset a task's latest claim actually ran on.
+type TaskPresetData struct {
+	Tier   string `json:"tier"`
+	Effort string `json:"effort"`
 }
 
 // TaskUsageData is one (provider, model) slice of a single run's token usage.

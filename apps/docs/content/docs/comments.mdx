@@ -10,6 +10,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 Members and agents add background, ask questions, and post results in the comments on an [issue](/issues). The record stays on the issue, so whoever opens it later can see how things got where they are.
 
+When an issue has several threads, threads without human involvement start folded. A person's comment or reply, a mention of a person (including @all), or a question card keeps that thread expanded. A single-thread issue stays expanded. Your manual fold and unfold choices survive reload; links and navigation reveal their target. Resolved threads keep their existing folding.
+
 ## Post comments and replies
 
 Type into the issue's activity area and send, and a comment is created. Comments support formatting, code blocks, links, and attachments. A comment holds at most 65,536 characters; attach longer text, such as a pasted log or JSON export, as a file. Sent comments and replies appear immediately while sending; if delivery fails, the pending entry stays in place with **Retry**, **Edit**, and **Discard** actions so your text isn't lost.
@@ -172,6 +174,8 @@ To close a question without answering, for example to keep discussing first, cli
 
 The people the question @-mentions get **Waiting for your answer** in the inbox. If it mentions nobody, it goes to the person whose comment it replies to, or else the person who asked for the work. When an autopilot started the work, it goes to the issue's assignee or creator instead, and to the person who created the autopilot trigger only if neither is a member. Whenever an open question card is scrolled out of view on the issue, a floating jump pill appears above the comment box so you can jump straight back to it; it hides automatically once the card is on screen. Questions and answers cannot be edited. Clients that do not show the card, such as the mobile app, show the question as text and route replies directly to the asking agent.
 
+Closing or cancelling an issue also closes its open agent question cards, with the label **Closed because the issue closed**. This records no answer or approval and starts no agent. Reopening the issue restores only these automatically closed cards; questions a person answered or dismissed stay closed. This applies to future status changes and does not clean up cards on issues already closed.
+
 ## Subscriptions and the inbox
 
 Members who comment subscribe to the issue automatically, and later activity and @-mentions land in the [inbox](/inbox); you can also subscribe or unsubscribe manually at the top right of the issue. See [Inbox and subscriptions](/inbox) for the full subscription sources and notification rules.
@@ -199,3 +203,5 @@ Deleting a comment cannot be undone. Only that comment is deleted: if it has rep
 - [@-mention agents in comments](/mentioning-agents) — how @-mentions, replies, and assignment differ.
 - [Inbox and subscriptions](/inbox) — manage the work activity you need to follow.
 - [Assign issues to agents](/assigning-issues) — make an agent the issue's assignee.
+
+When a card sets `holds_step`, it shows “Only this step waits” and keeps other work moving. Only that step waits for the answer; the agent moves the issue to `cheese_decision` itself when no independent work remains. Without this field, the existing whole-issue wait applies. Closing a scoped card never changes the issue status. On resume, the agent checks remaining gates and sets status itself.

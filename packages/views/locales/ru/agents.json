@@ -1100,6 +1100,7 @@
       "iteration_limit": "Достигнут лимит итераций",
       "agent_blocked": "Ожидание ввода от человека",
       "api_invalid_request": "Отклонено API модели",
+      "managed_mcp_unavailable": "Необходимые инструменты MCP недоступны",
       "skill_bundle_unavailable": "Не удалось загрузить навыки агента",
       "runtime_cli_timeout": "Истекло время ожидания CLI локальной среды выполнения",
       "environment_prepare_failed": "Не удалось подготовить среду выполнения",
@@ -1397,6 +1398,7 @@
     "in_use": "Используется",
     "ready": "Готова",
     "blocked": {
+      "provider_held": "Провайдер приостановлен",
       "offline": "Отключена",
       "paused": "На паузе",
       "removed": "Удалена",
@@ -1411,6 +1413,7 @@
     "last_move": "Последний переход: из {{from}} в {{to}}.",
     "last_move_logged": "Агент перешёл бы из {{from}} в {{to}}.",
     "reason": {
+      "provider_held": "Демон {{from}} приостановил провайдера.",
       "offline": "Среда {{from}} была отключена.",
       "paused": "Среда {{from}} была на паузе.",
       "removed": "Среда {{from}} была удалена.",

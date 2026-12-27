@@ -307,6 +307,7 @@ export const PluginPreviewSchema = z.object({
   installed: z.boolean().default(false),
   installed_version: z.string().optional(),
   added_scopes: z.array(z.string()).default([]),
+  retained_read_grants: z.array(z.string()).default([]),
 }).loose();
 
 export const EMPTY_PLUGIN_PREVIEW: PluginPreview = {
@@ -1396,6 +1397,7 @@ const AgentQuestionItemSchema = z.object({
 });
 
 const AgentQuestionSchema = z.object({
+  holds_step: z.string().optional().catch(undefined),
   text: z.string().optional().catch(undefined),
   questions: z.array(AgentQuestionItemSchema).min(1),
 }).nullable().optional().catch(undefined);
@@ -1449,6 +1451,7 @@ const agentQuestionFields = {
   question_answer: AgentQuestionAnswerSchema,
   question_answered_at: z.string().nullable().optional().catch(undefined),
   question_answer_comment_id: z.string().nullable().optional().catch(undefined),
+  question_closed_by_issue: z.boolean().optional().catch(undefined),
   question_dismissed: z.boolean().optional().catch(undefined),
   reply_actions: CommentReplyActionsSchema,
   reply_actions_text: z.string().nullable().optional().catch(undefined),
@@ -2933,6 +2936,7 @@ export const AgentTaskSchema = z.object({
   // `.catch(undefined)` collapses a bad array to "no usage recorded", which
   // the UI already renders as an em dash.
   usage: z.array(TaskUsageSchema).optional().catch(undefined),
+  preset: z.object({ tier: z.string(), effort: z.string() }).optional().catch(undefined),
 }).loose();
 
 // Outcome counts are required: every backend that serves this endpoint

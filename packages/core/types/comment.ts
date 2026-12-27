@@ -40,6 +40,7 @@ export interface AgentQuestionItem {
  * card; `text` is the agent's own text shown above it.
  */
 export interface AgentQuestion {
+  holds_step?: string;
   text?: string;
   questions: AgentQuestionItem[];
 }
@@ -75,6 +76,8 @@ export interface AgentQuestionFields {
   question_answer_comment_id?: string | null;
   /** True when a member closed the question without answering it (MUL-11760). */
   question_dismissed?: boolean;
+  /** System closure caused by a terminal issue status; never an answer or approval. */
+  question_closed_by_issue?: boolean;
 }
 
 /** One built-in platform action attached to an agent reply (MUL-11939). */

@@ -219,3 +219,5 @@ An [autopilot](/autopilots) starts new work again and again from a schedule or w
 - [Autopilots](/autopilots) — start recurring work from a schedule or webhook.
 - [Runs](/tasks) — see the runs a wakeup starts.
 - [Issues](/issues) — sub-issues and stages.
+
+For timers longer than two hours, the CLI suggests `--until-pr`, `--until-deployed` or `--until-issue` when waiting for a stored fact. The requested timer is preserved. With `stopped_issue_check` enabled, a completed run with no next step can wake the assignee once immediately. Active runs, armed wakeups, open questions, blockers and open sub-issues prevent recovery. Recovery runs do not restart themselves.

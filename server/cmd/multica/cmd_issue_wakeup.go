@@ -207,6 +207,9 @@ func runIssueWakeup(cmd *cobra.Command, args []string, action string) error {
 				body[key] = int64(d / time.Second)
 			}
 		}
+		if advice := wakeupTimerAdvice(body, time.Now()); advice != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), advice)
+		}
 		var row map[string]any
 		if action == "update" {
 			err = client.PutJSON(ctx, path+"/"+url.PathEscape(args[1]), body, &row)

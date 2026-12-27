@@ -10,6 +10,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 Membros e agentes adicionam contexto, fazem perguntas e publicam resultados nos comentários de uma [tarefa](/issues). O registro permanece na tarefa, para que qualquer pessoa que a abra depois veja como as decisões chegaram até ali.
 
+Quando uma tarefa tem várias conversas, aquelas sem participação humana começam recolhidas. Um comentário ou resposta de uma pessoa, uma menção a uma pessoa (incluindo @all) ou um cartão de perguntas mantém a conversa expandida. Uma conversa única permanece expandida. Suas escolhas manuais de recolher e expandir são mantidas após recarregar; os links e a navegação abrem o destino. As conversas resolvidas mantêm o comportamento atual.
+
 ## Publicar comentários e respostas
 
 Digite na área de atividade da tarefa e envie para criar um comentário. Os comentários oferecem suporte a formatação, blocos de código, links e anexos. Um comentário tem no máximo 65.536 caracteres; anexe como arquivo um texto mais longo, como um log colado ou uma exportação JSON. Comentários e respostas enviados aparecem imediatamente enquanto são enviados; se o envio falhar, o item permanece no lugar com as ações **Tentar novamente**, **Editar** e **Descartar** para você não perder o texto.
@@ -174,6 +176,8 @@ Para fechar uma pergunta sem responder, por exemplo para discutir antes, clique 
 
 As pessoas @-mencionadas na pergunta recebem **Aguarda sua resposta** na caixa de entrada. Se ela não menciona ninguém, vai para o autor do comentário a que responde ou, se não houver, para quem pediu o trabalho. Quando uma automação iniciou o trabalho, ela vai para o responsável ou o criador da tarefa, e para quem criou o gatilho da automação apenas se nenhum dos dois for um membro. Sempre que um cartão de pergunta aberto sai da área visível, uma pílula flutuante aparece acima da caixa de comentário para ir direto até a mais antiga; ela desaparece assim que o cartão volta para a tela. Perguntas e respostas não podem ser editadas. Clientes que não mostram o cartão, como o app móvel, exibem a pergunta como texto e encaminham respostas diretamente ao agente que perguntou.
 
+Concluir ou cancelar uma issue também fecha seus cartões de pergunta abertos, indicando que a issue foi encerrada. Isso não registra resposta nem aprovação e não inicia um agente. Reabrir a issue restaura somente os cartões fechados automaticamente; perguntas respondidas ou dispensadas por uma pessoa permanecem fechadas. Issues já encerradas não são alteradas.
+
 ## Assinaturas e a caixa de entrada
 
 Membros que comentam passam a acompanhar a tarefa automaticamente, e atividades e @-menções futuras chegam à [caixa de entrada](/inbox); você também pode acompanhar ou deixar de acompanhar manualmente no canto superior direito da tarefa. Consulte [Caixa de entrada e assinaturas](/inbox) para ver todas as origens de assinatura e regras de notificação.
@@ -201,3 +205,5 @@ Excluir um comentário não pode ser desfeito. Apenas aquele comentário é excl
 - [@-mencionar agentes em comentários](/mentioning-agents) — diferenças entre @-menções, respostas e atribuição.
 - [Caixa de entrada e assinaturas](/inbox) — gerencie a atividade de trabalho que você precisa acompanhar.
 - [Atribuir tarefas a agentes](/assigning-issues) — torne um agente o responsável pela tarefa.
+
+Com `holds_step`, apenas a etapa indicada aguarda a resposta. O agente continua o restante e muda para `cheese_decision` somente quando não há trabalho independente. Sem o campo, toda a tarefa aguarda. Fechar um cartão limitado não altera o status. Ao retomar, o agente verifica as aprovações restantes e define o status.

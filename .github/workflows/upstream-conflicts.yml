@@ -5,7 +5,11 @@ name: Upstream conflicts
 # sync. Conflicts already on the base branch are not counted. No branch filter:
 # stacked PRs are checked against their own base.
 on:
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -15,7 +19,8 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  fork-size:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,13 +32,27 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Fetch upstream main
+        run: git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+
+      - name: Check fork size
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Apply current policy even to branches carrying an older receipt-aware check.
+          git checkout origin/main -- scripts/check-fork-size.mjs
+          node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Check fork entries
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # A branch opened before the check landed carries the old script.
           grep -q unrecordedFolders scripts/check-fork-features.mjs || git checkout origin/main -- scripts/check-fork-features.mjs
-          git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
           node scripts/check-fork-features.mjs --base "$BASE_SHA" --upstream upstream/main
 
       - name: Compare with upstream main
@@ -44,3 +63,18 @@ jobs:
           # A branch opened before the check landed does not carry the script yet.
           [ -f scripts/check-upstream-conflicts.mjs ] || git checkout origin/main -- scripts/check-upstream-conflicts.mjs
           node scripts/check-upstream-conflicts.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  weekly-fork-debt:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch upstream main
+        run: git fetch --no-tags https://github.com/multica-ai/multica.git +main:refs/remotes/upstream/main
+      - name: Report merged debt and repayment commitments
+        shell: bash
+        run: node scripts/check-fork-size.mjs --base HEAD --head HEAD --main HEAD | tee -a "$GITHUB_STEP_SUMMARY"

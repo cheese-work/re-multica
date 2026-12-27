@@ -44,6 +44,8 @@ printf '\nBACKEND_PORT=9100\nSMTP_FROM_EMAIL=multica@example.com\n' >>"$tmp_env"
 printf 'MULTICA_LLM_API_KEY=llm-key-from-env\nMULTICA_LLM_BASE_URL=http://gateway.example/v1\nMULTICA_LLM_DEFAULT_MODEL=model-from-env\nMULTICA_LLM_MAX_RETRIES=3\n' >>"$tmp_env"
 printf 'DATABASE_REPLICA_URL=postgres://reader:secret@replica.example.com:5432/multica?sslmode=require\nDATABASE_REPLICA_MAX_CONNS=12\nDATABASE_REPLICA_MIN_CONNS=1\nDATABASE_MAX_CONNS=50\n' >>"$tmp_env"
 
+printf 'MULTICA_SERVER_PACKAGE=rc630-package-from-env\n' >>"$tmp_env"
+
 config="$(
   docker compose \
     --env-file "$tmp_env" \
@@ -57,9 +59,25 @@ require_config "$config" 'FRONTEND_ORIGIN: http://localhost:3100'
 require_config "$config" 'GOOGLE_REDIRECT_URI: http://localhost:3100/auth/callback'
 require_config "$config" 'MULTICA_APP_URL: http://localhost:3100'
 require_config "$config" 'SMTP_FROM_EMAIL: multica@example.com'
+require_config "$config" 'MULTICA_SERVER_PACKAGE: rc630-package-from-env'
 require_config "$config" 'MULTICA_DATABASE_STARTUP_TIMEOUT: 3m'
 require_config "$config" 'MULTICA_DATABASE_CONNECT_TIMEOUT: 5s'
 require_config "$config" 'MAINTENANCE_PORT: ""'
+# Copy the documented dotenv assignment through the same Make -> Compose path
+# as selfhost. Outer shell quotes would survive Make's export and corrupt JSON.
+package_assignment=$(grep '^MULTICA_SERVER_PACKAGE={' SELF_HOSTING.md)
+printf '%s\nJWT_SECRET=%s\n' "$package_assignment" "$JWT_SECRET" >>"$tmp_env"
+package_config=$(make --no-print-directory -s ENV_FILE="$tmp_env" \
+  --eval 'package-config:;@docker compose --env-file "$(ENV_FILE)" -f docker-compose.selfhost.yml config --format json' package-config)
+printf '%s' "$package_config" | node -e '
+let raw = "";
+process.stdin.on("data", chunk => raw += chunk);
+process.stdin.on("end", () => {
+  const descriptor = JSON.parse(JSON.parse(raw).services.backend.environment.MULTICA_SERVER_PACKAGE);
+  if (descriptor.installer_url !== "https://files.example.test/install.sh" ||
+      descriptor.server_url !== "https://api.example.test") process.exit(1);
+});
+'
 maintenance_config="$(MAINTENANCE_PORT=6061 docker compose --env-file "$tmp_env" -f docker-compose.selfhost.yml config)"
 require_config "$maintenance_config" 'MAINTENANCE_PORT: "6061"'
 if grep -Eq '(published|target):.*6061' <<<"$maintenance_config"; then

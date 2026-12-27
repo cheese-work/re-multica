@@ -2712,6 +2712,11 @@ type TaskUsageHourlyRollupState struct {
 	LastError         pgtype.Text        `json:"last_error"`
 }
 
+type TaskUsageRuntime struct {
+	TaskID    pgtype.UUID `json:"task_id"`
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
 type ThemeStoreDownload struct {
 	ThemeID   string             `json:"theme_id"`
 	Downloads int64              `json:"downloads"`
@@ -3027,6 +3032,21 @@ type WorkspaceObjectPurge struct {
 	Attempts       int32              `json:"attempts"`
 	LastError      pgtype.Text        `json:"last_error"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+type WorkspaceSetup struct {
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	OwnerID         pgtype.UUID        `json:"owner_id"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+	BodyFingerprint string             `json:"body_fingerprint"`
+	PlanRevision    string             `json:"plan_revision"`
+	TargetID        pgtype.UUID        `json:"target_id"`
+	ReservedSlug    pgtype.Text        `json:"reserved_slug"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	ReadyAt         pgtype.Timestamptz `json:"ready_at"`
+	StagedAt        pgtype.Timestamptz `json:"staged_at"`
+	StagedCopy      []byte             `json:"staged_copy"`
 }
 
 type WorkspaceShareLink struct {

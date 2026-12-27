@@ -80,7 +80,12 @@ func newDrainDaemonOn(t *testing.T, f *drainFixture, root string, max int, url s
 
 func waitDrain(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	waitDrainWithin(t, 3*time.Second, what, ok)
+}
+
+func waitDrainWithin(t *testing.T, timeout time.Duration, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if ok() {
 			return
 		}
@@ -599,4 +604,145 @@ func TestDeadPredecessorRecoverySurvivesAnOutage(t *testing.T) {
 			t.Fatalf("delivered = %s, want the queued completion", got)
 		}
 	})
+}
+
+func TestDrainTimeoutResumesAtDefaultPollWithoutKillingWork(t *testing.T) {
+	f := newDrainDaemon(t, t.TempDir(), 2)
+	d := f.d
+	d.cfg.PollInterval = 30 * time.Second
+	d.pollerWakeup = make(chan struct{}, 1)
+	d.drainOpts.HandoverTimeout = 20 * time.Millisecond
+	d.activeTasks.Add(1)
+	d.holdTask("long")
+	if res := d.BeginDrain(); res.Status != "draining" {
+		t.Fatalf("BeginDrain: %+v", res)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var wg sync.WaitGroup
+	go d.runBatchPoller(ctx, ctx, newTaskSlotSemaphore(2), d.pollerWakeup, &wg)
+	select {
+	case <-f.claims:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no claim after handover timeout with a spare slot at 30s poll")
+	}
+	if d.Draining() || d.activeTasks.Load() != 1 || f.cancelled.Load() != 0 {
+		t.Fatal("timeout must resume claims and preserve the running task")
+	}
+	if _, err := os.Stat(d.drainLedgerPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ledger: %v", err)
+	}
+	cancel()
+	wg.Wait()
+}
+
+func TestDrainTimeoutCannotTakeClaimOwnershipFromSuccessor(t *testing.T) {
+	f := newDrainDaemon(t, t.TempDir(), 2)
+	d := f.d
+	d.drainOpts.HandoverTimeout = 20 * time.Millisecond
+	var attempts atomic.Int64
+	d.drainOpts.Reacquire = func() error { attempts.Add(1); return errors.New("successor owns lock") }
+	d.activeTasks.Add(1)
+	d.holdTask("long")
+	if res := d.BeginDrain(); res.Status != "draining" {
+		t.Fatalf("BeginDrain: %+v", res)
+	}
+	waitDrain(t, "timeout lock check", func() bool { return attempts.Load() > 0 })
+	if !d.Draining() || d.tryEnterClaim() || f.cancelled.Load() != 0 {
+		t.Fatal("timeout stole claims or killed work")
+	}
+	d.activeTasks.Add(-1)
+	d.releaseHeldTask("long")
+	waitDrain(t, "settled predecessor exit", func() bool { return f.cancelled.Load() == 1 })
+}
+
+// Isolated fallback replay: a queue is fed throughout drain and resumption,
+// while one old task occupies a slot. No task is cancelled or delivered twice.
+func TestDrainTimeoutContinuousQueueAtDefaultPoll(t *testing.T) {
+	var mu sync.Mutex
+	queue := []string{"long"}
+	completed := map[string]int{}
+	started := map[string]int{}
+	var resumedClaim time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/tasks/claim") {
+			var body struct {
+				MaxTasks int `json:"max_tasks"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			tasks := []map[string]any{}
+			for len(queue) > 0 && len(tasks) < body.MaxTasks {
+				id := queue[0]
+				queue = queue[1:]
+				if id != "long" && resumedClaim.IsZero() {
+					resumedClaim = time.Now()
+				}
+				tasks = append(tasks, map[string]any{"id": id, "runtime_id": "rt-1", "issue_id": "i-" + id, "agent": map[string]any{"name": "a"}})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"tasks": tasks})
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/complete") {
+			parts := strings.Split(r.URL.Path, "/")
+			completed[parts[len(parts)-2]]++
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	f := &drainFixture{}
+	d := newDrainDaemonOn(t, f, t.TempDir(), 2, srv.URL)
+	d.cfg.PollInterval = 30 * time.Second
+	d.pollerWakeup = make(chan struct{}, 1)
+	d.drainOpts.HandoverTimeout = 50 * time.Millisecond
+	release := make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	d.runner = taskRunnerFunc(func(ctx context.Context, task Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
+		mu.Lock()
+		started[task.ID]++
+		mu.Unlock()
+		if task.ID == "long" {
+			<-release
+		} else {
+			time.Sleep(20 * time.Millisecond)
+		}
+		return TaskResult{Status: "completed"}, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var wg sync.WaitGroup
+	go d.runBatchPoller(ctx, ctx, newTaskSlotSemaphore(2), d.pollerWakeup, &wg)
+	waitDrain(t, "long task start", func() bool { return d.activeTasks.Load() == 1 })
+	drainAt := time.Now()
+	if res := d.BeginDrain(); res.Status != "draining" {
+		t.Fatalf("BeginDrain: %+v", res)
+	}
+	// Continuously submit before the deadline and after claims resume.
+	for i := 0; i < 8; i++ {
+		mu.Lock()
+		queue = append(queue, fmt.Sprintf("q%d", i))
+		mu.Unlock()
+		signalPollerWakeup(d.pollerWakeup)
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitDrainWithin(t, 20*time.Second, "queued tasks completed", func() bool { mu.Lock(); defer mu.Unlock(); return len(completed) == 8 })
+	waitDrain(t, "completed tasks to release their slots", func() bool { return d.activeTasks.Load() == 1 })
+	if f.cancelled.Load() != 0 {
+		t.Fatal("long task did not survive timeout")
+	}
+	once.Do(func() { close(release) })
+	waitDrain(t, "long task completed", func() bool { mu.Lock(); defer mu.Unlock(); return len(completed) == 9 })
+	cancel()
+	wg.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	for id, n := range completed {
+		if n != 1 || started[id] != 1 {
+			t.Fatalf("%s: starts=%d completions=%d", id, started[id], n)
+		}
+	}
+	t.Logf("30s poll, spare slot: drain-to-resumed-claim=%s; tasks=9, each started/completed once; successor gap=N/A (bounded fallback)", resumedClaim.Sub(drainAt))
 }

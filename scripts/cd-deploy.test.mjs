@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readdirSync, existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -237,7 +237,7 @@ test("admit refuses tampered, mismatched and untrusted records", () => {
 // ---- cutover against a simulated E5 (fake podman, compose and health at the process and HTTP boundary) ----
 
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-function history() {
+function history(largeHistory = false) {
   const dir = mkdtempSync(join(tmpdir(), "cd-deploy-git-"));
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@t");
@@ -245,7 +245,12 @@ function history() {
   mkdirSync(join(dir, "server/migrations"), { recursive: true });
   const commit = (file, msg) => (writeFileSync(join(dir, file), msg), git(dir, "add", "."), git(dir, "commit", "-qm", msg), git(dir, "rev-parse", "HEAD"));
   const base = commit("0.txt", "base");
-  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); -- long enough for rename detection");
+  if (largeHistory) {
+    writeFileSync(join(dir, "server/migrations/990000_padding.up.sql"), "-- padding\n".repeat(110000));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "large history");
+  }
+  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);");
   const plain = commit("b.txt", "plain");
   const migrating = commit("server/migrations/990100_x.up.sql", "migration");
   git(dir, "checkout", "-q", "-b", "side", base);
@@ -255,19 +260,29 @@ function history() {
   git(dir, "commit", "-qm", "renumber");
   const renamed = git(dir, "rev-parse", "HEAD");
   git(dir, "checkout", "-q", "main");
-  return { dir, base, live, plain, migrating, side, renamed };
+  git(dir, "checkout", "-q", "-b", "additive", plain);
+  const additive = commit("server/migrations/990300_add.up.sql", "ALTER TABLE y ADD COLUMN label text; CREATE INDEX y_label ON y(label);");
+  const destructive = commit("server/migrations/990400_drop.up.sql", "ALTER TABLE y DROP COLUMN id;");
+  git(dir, "checkout", "-q", "-b", "fk-drop", plain);
+  const fkDrop = commit("server/migrations/990500_fk.up.sql", "ALTER TABLE y DROP CONSTRAINT y_fk;");
+  git(dir, "checkout", "-q", "-b", "reviewed", plain);
+  const triggerSQL = "CREATE FUNCTION f() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql; CREATE TRIGGER t BEFORE INSERT ON y FOR EACH ROW EXECUTE FUNCTION f();";
+  const trigger = commit("server/migrations/990600_trigger.up.sql", triggerSQL);
+  const misplaced = commit("server/migrations/990600_trigger.up.sql", "\n-- old-version-safe: misplaced reason\n" + triggerSQL);
+  const marked = commit("server/migrations/990600_trigger.up.sql", "-- old-version-safe: old inserts retain their values\n" + triggerSQL);
+  return { dir, base, live, plain, migrating, side, renamed, additive, destructive, fkDrop, trigger, marked, misplaced };
 }
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
-  const h = history();
+function e5({ largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+  const h = history(largeHistory);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
     "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
-  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed };
+  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed, [dg("7")]: h.additive, [dg("8")]: h.destructive, [dg("9")]: h.marked };
   const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], images: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
   const lastJob = { run: "100", attempt: "1", runner: "e5-1" };
   if (marker) {
@@ -280,7 +295,7 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
     host.onCall?.(args);
     // A real child with the caller's options: what podman, conmon and rootlessport would inherit.
     host.tracked.add(spawnSync("sh", ["-c", 'printf %s "${RUNNER_TRACKING_ID-none}"'], { ...opts, encoding: "utf8" }).stdout);
-    if (args[0] === "port") return { status: 0, stdout: `3000/tcp -> 127.0.0.1:3000\n` };
+    if (args[0] === "port") return { status: 0, stdout: args[1] === "be" ? "8080/tcp -> 127.0.0.1:8080\n" : "3000/tcp -> 127.0.0.1:3000\n" };
     if (args[0] === "images") return { status: 0, stdout: JSON.stringify(host.images) };
     if (args[0] === "rmi") return { status: args[1] === "held" ? 2 : 0, stdout: "" };
     if (args[0] === "rm") {
@@ -309,11 +324,12 @@ function e5({ marker = "clear", backup = true, broken = [], exited = [], unready
     if (url.endsWith("/readyz")) return unready.includes(d) ? { ok: false, status: 503 } : { ok: true, json: async () => ({ status: "ok" }) };
     return broken.includes(d) ? { ok: false, status: 502 } : { ok: true, json: async () => ({ status: "ok", commit: commitOf[d] }) };
   };
-  const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: () => {} };
+  const logs = [];
+  const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: s => logs.push(s) };
   const served = [];
   const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, { ...deps, served: (sha) => served.push(sha) });
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
-  return { h, host, go, read, state, served };
+  return { h, host, go, read, state, served, logs };
 }
 
 // Every host command that is not a read.
@@ -347,11 +363,29 @@ test("a deployment removes older images of the two packages and keeps the live a
   assert.ok(!failed.host.calls.some((c) => c.includes(" rmi ")));
 });
 
+test("a hold proxy rejects health or readiness through ingress before any mutation", async () => {
+  for (const key of ["HEALTH_URL", "READY_URL"]) {
+    for (const base of ["https://e5.test", "http://127.0.0.1:13100", "http://127.0.0.1:18180"]) {
+      const e = e5();
+      const config = join(e.state, "host.env");
+      const direct = readFileSync(config, "utf8").replaceAll("https://e5.test", "http://127.0.0.1:8080");
+      const path = key === "HEALTH_URL" ? "/health" : "/readyz";
+      writeFileSync(config, direct.replace(key + "=http://127.0.0.1:8080" + path, key + "=" + base + path) + "\nPROXY_STATE_DIR=" + join(e.state, "proxy"));
+      const before = e.read();
+      await assert.rejects(e.go({ sha: e.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /must bypass the hold proxy/);
+      assert.deepEqual(mutations(e.host), []);
+      assert.deepEqual(e.read(), before);
+      assert.ok(!existsSync(join(e.state, "proxy/upstream")));
+    }
+  }
+});
+
 test("with a hold proxy, requests wait from just before the swap until the new release answers, and never longer", async () => {
   const proxied = (o) => {
     const e = e5(o);
     const proxy = join(e.state, "proxy");
-    writeFileSync(join(e.state, "host.env"), `\nPROXY_STATE_DIR=${proxy}\n`, { flag: "a" });
+    const config = join(e.state, "host.env");
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("https://e5.test", "http://127.0.0.1:8080") + `\nPROXY_STATE_DIR=${proxy}\n`);
     const upstream = () => (existsSync(join(proxy, "upstream")) ? readFileSync(join(proxy, "upstream"), "utf8").trim() : "");
     const seen = [];
     e.host.onCall = (args) => seen.push([args.includes("up") ? "up" : args[0], upstream()]);
@@ -599,7 +633,7 @@ test("the workflow is off until configured and deploys only on the listed E5 run
   const wf = workflow();
   assert.match(wf, /vars\.CD_DEPLOY_REPOSITORY != '' && vars\.CD_DEPLOY_REPOSITORY == github\.repository/);
   assert.match(wf, /runs-on: \[self-hosted, linux, x64, "\$\{\{ vars\.CD_DEPLOY_RUNNER_LABEL \}\}"\]/);
-  assert.match(wf, /environment: e5-production/);
+  assert.match(wf, /environment:\n +name: e5-production/);
   assert.match(wf, /cancel-in-progress: false/);
   assert.doesNotMatch(wf, /compose|buildx|docker|podman (build|pull|run)/, "the workflow never builds or runs Compose itself");
   assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 4, "all runner jobs recheck the trigger on every attempt");
@@ -734,4 +768,195 @@ test("a live but unready E5 (database or migrations) is not a healthy deployment
   const flaky = e5({ unready: [dg("a")], marker: null });
   await assert.rejects(flaky.go({ sha: flaky.h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), /cannot adopt/);
   assert.equal(await late.go({ sha: late.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), "deployed");
+});
+
+
+test("configured merger bot deploys slots but cannot dispatch or rerun", () => {
+  const bot = "re-cheese-dev[bot]";
+  for (const GITHUB_EVENT_NAME of ["schedule", "workflow_run"]) {
+    assert.equal(authorize(sched({ GITHUB_EVENT_NAME, DEPLOY_MERGERS: ` other, ${bot} ` }), bot).deploy, "true");
+    assert.equal(authorize(sched({ GITHUB_EVENT_NAME }), bot).deploy, "false");
+    assert.throws(() => authorize(sched({ GITHUB_EVENT_NAME, DEPLOY_MERGERS: bot, GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: bot }), bot), /may not rerun/);
+  }
+  assert.throws(() => authorize(manual({ DEPLOY_MERGERS: bot, GITHUB_ACTOR: bot, GITHUB_TRIGGERING_ACTOR: bot })), /may not start or rerun/);
+  assert.throws(() => authorize(manual({ DEPLOY_MERGERS: bot, GITHUB_RUN_ATTEMPT: "2", GITHUB_TRIGGERING_ACTOR: bot })), /may not start or rerun/);
+});
+
+
+test("additive slot migration rolls back failed readback by digest and suspends", async () => {
+  const e = e5({ broken: [dg("7")] });
+  await assert.rejects(e.go({ sha: e.h.additive, backend: ref("backend", "7"), web: ref("web", "7"), slot: true }), /rolled back to/);
+  assert.deepEqual(e.host.running, { be: ref("backend", "a"), fe: ref("web", "a") });
+  assert.equal(e.read().state, "suspended");
+  assert.equal(e.read().rolledBackFrom, e.h.additive);
+  assert.ok(e.host.calls.includes("/opt/e5/backup"));
+});
+
+test("destructive and unknown SQL stop automatic slots before any build or mutation", async () => {
+  for (const kind of ["destructive", "migrating", "renamed"]) {
+    const e = e5();
+    assert.equal(await e.go({ sha: e.h[kind], slot: true, automatic: true, plan: true, dryRun: true }), "approval");
+    assert.match(e.logs.join("\n"), /::notice::.*allowed actor runs: gh run rerun/);
+    assert.equal(e.read().state, "clear");
+    assert.equal(e.host.calls.some(c => /pull|backup|compose/.test(c)), false);
+  }
+  const safe = e5();
+  assert.equal(await safe.go({ sha: safe.h.additive, slot: true, automatic: true, plan: true, dryRun: true }), "planned");
+  const rerun = e5();
+  assert.equal(await rerun.go({ sha: rerun.h.destructive, slot: true, automatic: false, plan: true, dryRun: true }), "planned");
+});
+
+
+test("SQL compatibility allows only known additive statements, without lexical bypasses", () => {
+  const safe = [
+    "CREATE TABLE example (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), label text);",
+    "CREATE INDEX CONCURRENTLY IF NOT EXISTS example_label ON example(label);",
+    "ALTER TABLE example ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT false;",
+    "ALTER TABLE example ADD COLUMN label text DEFAULT 'a; DROP TABLE y; --';",
+    "DROP INDEX IF EXISTS example_label;",
+    "-- comment\n /* comment */ ALTER TABLE example ADD COLUMN label text;",
+    "ALTER TABLE example ADD COLUMN created_at timestamptz DEFAULT now();",
+  ];
+  for (const sql of safe) assert.equal(mod.additiveSQL(sql), true, sql);
+  const unsafe = [
+    "DROP TABLE example;", "ALTER TABLE example RENAME TO other;",
+    "ALTER TABLE example ALTER COLUMN label TYPE int;", "ALTER TABLE example ALTER COLUMN label SET NOT NULL;",
+    "UPDATE example SET label = 'x';", "DO $$ BEGIN END $$;", "GRANT ALL ON example TO public;",
+    "ALTER TABLE example ADD COLUMN label text NOT NULL;", "ALTER TABLE example ADD COLUMN label text NOT NULL DEFAULT NULL;",
+    "ALTER TABLE example ADD COLUMN id uuid PRIMARY KEY;", "ALTER TABLE example ADD COLUMN id int UNIQUE DEFAULT 1;",
+    "CREATE TABLE example AS SELECT dangerous();", "CREATE INDEX idx ON example (dangerous(id));",
+    "ALTER TABLE example ADD COLUMN x text DEFAULT dangerous();",
+    "ALTER TABLE example DROP CONSTRAINT example_check;",
+    "/* outer /* inner */ DROP TABLE y; */", "ALTER TABLE example ADD COLUMN x text; DELETE FROM example;",
+    "ALTER TABLE example ADD COLUMN x text DEFAULT E'escape\\\\'; DROP TABLE y;",
+  ];
+  for (const sql of unsafe) assert.equal(mod.additiveSQL(sql), false, sql);
+  assert.equal(mod.additiveSQL("ALTER TABLE example DROP CONSTRAINT example_fk;", new Set(["example.example_fk"])), true);
+  assert.equal(mod.additiveSQL("ALTER TABLE other DROP CONSTRAINT example_fk;", new Set(["example.example_fk"])), false);
+});
+
+test("workflow wires the merger variable and unsafe plan cannot reach the build", () => {
+  assert.match(workflow(), /DEPLOY_MERGERS: \$\{\{ vars.CD_DEPLOY_MERGERS \}\}/);
+  assert.match(job("build"), /needs\.plan\.outputs\.state == 'planned'/);
+  assert.match(readFileSync(repoFile("scripts/cd-deploy.mjs"), "utf8"), /plan: async.*\.\.\.slotOptions/);
+});
+
+test("manual dispatch still blocks rollback for additive migrations", async () => {
+  const e = e5({ broken: [dg("7")] });
+  await assert.rejects(e.go({ sha: e.h.additive, backend: ref("backend", "7"), web: ref("web", "7") }), /rollback blocked/);
+  assert.equal(e.read().state, "suspended");
+  assert.equal(e.read().rolledBackFrom, undefined);
+});
+
+test("a slot admits a dropped foreign key only when old SQL proves its declaration", async () => {
+  const e = e5();
+  assert.equal(await e.go({ sha: e.h.fkDrop, slot: true, automatic: true, plan: true, dryRun: true }), "planned");
+});
+
+// Review regression guards (RC-785, review comment 8099013013).
+test("review: all seven ordinary additive migrations on main are admitted", () => {
+  const dir = repoFile("server/migrations");
+  for (const prefix of ["990005_", "990010_", "990011_", "990021_", "990022_", "990023_", "990025_"]) {
+    const file = readdirSync(dir).find(f => f.startsWith(prefix) && f.endsWith(".up.sql"));
+    assert.ok(file, prefix);
+    assert.equal(mod.additiveSQL(readFileSync(join(dir, file), "utf8")), true, file);
+  }
+});
+
+test("review: foreign key history above one MiB works for slots and manual planning", async () => {
+  for (const slot of [true, false]) {
+    const e = e5({ largeHistory: true });
+    assert.equal(await e.go({ sha: e.h.fkDrop, slot, plan: true, dryRun: true }), "planned");
+  }
+});
+
+test("review: unmatched quotes refuse SQL", () => {
+  assert.equal(mod.additiveSQL("ALTER TABLE example ADD COLUMN x text DEFAULT '"), false);
+  assert.equal(mod.additiveSQL("ALTER TABLE example ADD COLUMN x text DEFAULT '--" + String.fromCharCode(92) + "'; DROP TABLE y;"), false);
+});
+
+test("review: unique indexes cannot constrain old tables", () => {
+  assert.equal(mod.additiveSQL("CREATE UNIQUE INDEX idx ON old_table(id);"), false);
+  assert.equal(mod.additiveSQL("CREATE TABLE fresh (id int); CREATE UNIQUE INDEX idx ON fresh(id);"), true);
+  assert.equal(mod.additiveSQL("CREATE TABLE IF NOT EXISTS old_table (id int); CREATE UNIQUE INDEX idx ON old_table(id);"), false);
+  const created = new Set();
+  assert.equal(mod.additiveSQL("CREATE TABLE new_table (id int);", new Set(), created), true);
+  assert.equal(mod.additiveSQL("CREATE UNIQUE INDEX idx ON new_table(id);", new Set(), created), true);
+  assert.equal(mod.additiveSQL("ALTER TABLE old_table ADD COLUMN x text, DROP COLUMN id;"), false);
+  assert.equal(mod.additiveSQL("ALTER TABLE old_table ADD COLUMN x numeric(10, 2), ADD COLUMN y text;"), true);
+});
+
+test("SQL line comments end at CR, LF and CRLF before destructive statements", () => {
+  for (const newline of ["\r", "\n", "\r\n"]) {
+    assert.equal(mod.additiveSQL("-- c" + newline + "; DROP TABLE y"), false);
+    assert.equal(mod.additiveSQL("CREATE TABLE n (a int) -- c" + newline + "; DROP TABLE y"), false);
+    assert.equal(mod.additiveSQL("-- c" + newline + "CREATE TABLE n (a int);"), true);
+  }
+});
+
+
+test("reviewed marker requires a first-line reason and never permits destructive DDL", () => {
+  const sql = readFileSync(repoFile("server/migrations/990031_workspace_setup_quarantine.up.sql"), "utf8");
+  const mark = "-- old-version-safe: previous code tolerates this schema\n";
+  assert.equal(mod.additiveSQL(sql), false);
+  assert.equal(mod.additiveSQL(mark + sql), true);
+  for (const prefix of ["-- old-version-safe:   \n", "\n" + mark, "-- old-version-safe:\nreason\n"])
+    assert.equal(mod.additiveSQL(prefix + sql), false);
+  for (const ddl of ["DROP TABLE x", 'DROP TABLE "x"', "ALTER TABLE x DROP COLUMN y", "ALTER TABLE x DROP y", "TRUNCATE x", "ALTER TABLE x RENAME TO y", "ALTER TABLE x ALTER COLUMN y TYPE int", "ALTER TABLE x ALTER y SET DATA TYPE int"])
+    assert.equal(mod.additiveSQL(mark + ddl + ";"), false, ddl);
+  assert.equal(mod.additiveSQL(mark + "CREATE FUNCTION f() RETURNS void AS $body$ BEGIN DROP TABLE x; END; $body$ LANGUAGE plpgsql;"), true);
+  assert.equal(mod.additiveSQL(mark + "CREATE FUNCTION f() RETURNS void AS $$ BEGIN END; $$ LANGUAGE plpgsql; DROP TABLE x;"), false);
+  assert.equal(mod.additiveSQL(mark + "/* outer /* inner */ DROP TABLE x; */"), false);
+});
+
+
+test("reviewed trigger plans, deploys and rolls back on slots through the real gate", async () => {
+  const e = e5();
+  assert.equal(await e.go({ sha: e.h.trigger, slot: true, automatic: true, plan: true, dryRun: true }), "approval");
+  assert.equal(await e.go({ sha: e.h.misplaced, slot: true, automatic: true, plan: true, dryRun: true }), "approval");
+  assert.equal(await e.go({ sha: e.h.marked, slot: true, automatic: true, plan: true, dryRun: true }), "planned");
+  assert.equal(await e.go({ sha: e.h.marked, backend: ref("backend", "9"), web: ref("web", "9"), slot: true }), "deployed");
+  const bad = e5({ broken: [dg("9")] });
+  await assert.rejects(bad.go({ sha: bad.h.marked, backend: ref("backend", "9"), web: ref("web", "9"), slot: true }), /rolled back to/);
+  assert.equal(bad.read().rolledBackFrom, bad.h.marked);
+  assert.equal(bad.read().state, "suspended");
+});
+
+test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {
+  const h = history();
+  const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
+  git(h.dir, "checkout", "-q", h.trigger);
+  assert.match(notice(), /::notice::.*server\/migrations\/990600_trigger.up.sql/);
+  git(h.dir, "checkout", "-q", h.marked);
+  assert.doesNotMatch(notice(), /::notice::/);
+});
+
+
+for (const sql of ["DO 'BEGIN ALTER TABLE x DROP COLUMN y; END';", "DO LANGUAGE plpgsql 'BEGIN TRUNCATE x; END';"]) {
+  test("review P1: refuse marked " + sql, () => {
+    assert.equal(mod.additiveSQL("-- old-version-safe: old inserts retain their values\n" + sql), false);
+  });
+}
+
+test("review P1: marked ON CONFLICT DO NOTHING stays safe", () => {
+  assert.equal(mod.additiveSQL("-- old-version-safe: old inserts retain their values\nINSERT INTO x (id) VALUES (1) ON CONFLICT DO NOTHING;"), true);
+});
+
+
+test("review P2: marked constraint relaxation remains compatible across whitespace", () => {
+  const mark = "-- old-version-safe: old code does not depend on this constraint\n";
+  for (const ddl of ["ALTER TABLE x ALTER COLUMN y DROP DEFAULT;", "ALTER TABLE x ALTER COLUMN y DROP NOT NULL;", "ALTER TABLE x DROP  CONSTRAINT x_check;", "ALTER TABLE x DROP\nCONSTRAINT x_check;"])
+    assert.equal(mod.additiveSQL(mark + ddl), true, ddl);
+  assert.equal(mod.additiveSQL(mark + "ALTER TABLE x DROP  COLUMN y;"), false);
+});
+
+test("review P2: migration notice uses the same known foreign keys as slot planning", () => {
+  const h = history();
+  git(h.dir, "checkout", "-q", h.fkDrop);
+  const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
+  assert.doesNotMatch(notice(), /::notice::/);
+  writeFileSync(join(h.dir, "server/migrations/990501_unknown_fk.up.sql"), "ALTER TABLE y DROP CONSTRAINT unknown_fk;");
+  git(h.dir, "add", ".");
+  git(h.dir, "commit", "-qm", "unknown constraint drop");
+  assert.match(notice(), /::notice::.*990501_unknown_fk.up.sql/);
 });
