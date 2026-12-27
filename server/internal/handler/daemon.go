@@ -4528,6 +4528,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		if err := h.recordDifficultyRouting(r.Context(), task, issue, agent, runtime, &resp); err != nil {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "difficulty routing", "")
+		}
+
 		// A cold start on an issue nobody has commented on gets the issue
 		// record with the claim, in place of its opening reads (MUL-11514).
 		// Decided after the resume source, since only a run that resumes
