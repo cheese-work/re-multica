@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
-	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -64,9 +63,8 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	if current.AssigneeID != issue.AssigneeID || current.AssigneeType != issue.AssigneeType {
 		return nil
 	}
-	status := issuestatus.Effective(ctx, q, current.WorkspaceID, current.Status)
-	if status == issuestatus.Done || status == issuestatus.Cancelled || current.TriageState.Valid ||
-		issuestatus.IsParked(ctx, q, current.WorkspaceID, current.Status) {
+	// Match the sweep: review and blocked states may be intentional human waits.
+	if current.Status != "in_progress" || current.TriageState.Valid {
 		return nil
 	}
 	var eligible bool

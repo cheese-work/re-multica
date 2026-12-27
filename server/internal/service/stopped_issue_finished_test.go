@@ -9,7 +9,7 @@ import (
 )
 
 func TestFinishedIssueRecovery(t *testing.T) {
-	for _, mode := range []string{"stranded", "disabled", "question", "child", "wakeup", "running", "done", "concurrent", "complete", "blocker", "legacy recovery", "rollback", "older run finishes last"} {
+	for _, mode := range []string{"stranded", "disabled", "question", "child", "wakeup", "running", "done", "concurrent", "complete", "blocker", "legacy recovery", "rollback", "older run finishes last", "in_review", "blocked", "cheese_decision"} {
 		t.Run(mode, func(t *testing.T) {
 			f, s, issue, agent := wakeFixture(t)
 			ctx := context.Background()
@@ -53,6 +53,8 @@ func TestFinishedIssueRecovery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+			case "in_review", "blocked", "cheese_decision":
+				f.Exec(t, "UPDATE issue SET status=$2 WHERE id=$1", issue, mode)
 			case "done":
 				f.Exec(t, "UPDATE issue SET status='done' WHERE id=$1", issue)
 			}

@@ -5838,9 +5838,6 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 
 	// Broadcast
 	s.broadcastTaskEvent(ctx, protocol.EventTaskCompleted, task)
-	if err := (&IssueWakeupService{Tasks: s}).RecoverFinishedIssue(ctx, task); err != nil {
-		slog.Warn("finished-issue recovery failed; stopped-issue check remains available", "error", err, "task_id", util.UUIDToString(task.ID))
-	}
 
 	return &task, true, nil
 }
