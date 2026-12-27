@@ -162,6 +162,11 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 				t.Fatal("generated guard missing")
 			}
 			hookCommand = cfg.Hooks.PreToolUse[0].Hooks[0].Command
+			wrapped := run(t.TempDir(), "bash -lc 'git commit --no-edit'")
+			if !strings.Contains(wrapped, "github-token") || strings.Contains(wrapped, syntheticToken()) {
+				t.Fatal("generated payload skipped shell flag group")
+			}
+
 			out := run(t.TempDir(), "git commit -qm generated")
 			if !strings.Contains(out, "github-token") || strings.Contains(out, syntheticToken()) {
 				t.Fatal("generated payload did not invoke embedded scanner")

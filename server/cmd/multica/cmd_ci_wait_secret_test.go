@@ -173,3 +173,72 @@ func TestCIWaitHookSecretUnavailable(t *testing.T) {
 		}
 	}
 }
+
+// RC-841 review 8111494407: exercise the actual CLI-hook boundary before
+// broadening command parsing, including the data each option would commit.
+func TestCIWaitHookSecretReviewDelta(t *testing.T) {
+	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
+	dir, git, stage := secretRepo(t)
+	check := func(command string, deny bool) {
+		t.Helper()
+		out := runCIWaitHook(t, secretInput(dir, command))
+		if strings.Contains(out, `"permissionDecision":"deny"`) != deny {
+			t.Errorf("unexpected decision for %q", command)
+		}
+		if strings.Contains(out, syntheticToken()) {
+			t.Fatal("matched text leaked")
+		}
+		if deny && !strings.Contains(out, "rule=") {
+			t.Errorf("no finding for %q", command)
+		}
+	}
+	commits := []string{"git commit --no-edit", "git commit --amend --no-edit", "git commit --amend -m x"}
+	pushes := []string{"git push -f origin HEAD:main", "git push --force-with-lease=main:abcd origin HEAD:main", "git push --no-verify origin HEAD:main", "git push --tags origin"}
+	shells := []string{"bash -lc 'git commit -m x'", "bash -cl 'git commit -m x'", "sh -ec 'git commit -m x'", "bash -l -c 'git commit -m x'"}
+	branch := git("branch", "--show-current")
+	git("config", "branch."+branch+".remote", "origin")
+	for _, c := range append(append(commits, pushes...), shells...) {
+		check(c, false)
+	}
+	for _, c := range []string{"git commit -am x", "git commit -qam x", "git commit --all --no-edit", "git push --delete origin main", "git push -d origin main"} {
+		check(c, false)
+	}
+	stage(syntheticToken())
+	for _, c := range append(commits, shells...) {
+		check(c, true)
+	}
+	// No HEAD push: --tags must scan a commit reachable only from an annotated tag.
+	git("commit", "-qm", "secret fixture")
+	git("tag", "-a", "fixture-secret", "-m", "fixture tag")
+	for _, c := range pushes {
+		check(c, true)
+	}
+	secret := git("rev-parse", "HEAD")
+	git("update-ref", "HEAD", "HEAD^")
+	git("read-tree", "HEAD")
+	check("git push --tags origin", true)
+	check("git push -f origin HEAD:main", false)
+	check("git push --delete origin fixture-secret", false)
+	git("update-ref", "refs/remotes/origin/main", secret)
+	check("git push --tags origin", false)
+	// -a reads tracked worktree content rather than the staged version.
+	stage("clean")
+	git("commit", "-qm", "tracked")
+	git("checkout-index", "-f", "-a")
+	key := "-----BEGIN " + "PRIVATE KEY-----"
+	if err := os.WriteFile(filepath.Join(dir, "sample.txt"), []byte(key), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("git commit --no-edit", false)
+	for _, c := range []string{"git commit -am x", "git commit -qam x", "git commit --all --no-edit"} {
+		check(c, true)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sample.txt"), []byte("clean again"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stage(syntheticToken()) // -a replaces this staged value with the clean tracked file.
+	check("git commit -am x", false)
+	// Added text beginning '++ ' must not be mistaken for a +++ patch header.
+	stage("++ " + key)
+	check("git commit -m plus", true)
+}

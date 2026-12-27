@@ -243,7 +243,7 @@ func TestACPManagedTerminalSecretGuard(t *testing.T) {
 	}
 	git("update-index", "--add", "--cacheinfo", "100644", strings.TrimSpace(string(out)), "key.txt")
 	c := &hermesClient{terminalCwd: dir, terminalCtx: context.Background()}
-	for _, payload := range []string{`{"command":"git commit -qm fixture"}`, `{"command":"git","args":["commit","-qm","fixture"]}`, `{"command":"bash","args":["-c","git commit -qm fixture"]}`} {
+	for _, payload := range []string{`{"command":"git commit -qm fixture"}`, `{"command":"git","args":["commit","-qm","fixture"]}`, `{"command":"bash","args":["-c","git commit -qm fixture"]}`, `{"command":"bash","args":["-lc","git commit -qm fixture"]}`, `{"command":"bash -lc 'git commit -qm fixture'"}`} {
 		_, err := c.acpTerminalCreate(json.RawMessage(payload))
 		if err == nil || !strings.Contains(err.Error(), "private-key") {
 			t.Fatal("terminal secret was not denied")

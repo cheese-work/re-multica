@@ -18,6 +18,7 @@ import (
 var classicToken = regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36}\b`)
 var fineToken = regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{82}\b`)
 var privateKey = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`)
+var shortCommitOption = regexp.MustCompile(`^-([aqsv]*)(?:([mF])(.*))?$`)
 var addedLine = regexp.MustCompile(`\+(\d+)`)
 
 // CheckSecrets scans literal git commit/push additions, never credentials or
@@ -30,7 +31,7 @@ func CheckSecrets(command, cwd string) string {
 	return checkSecrets(ctx, command, cwd, false)
 }
 
-const scanUnavailable = "secret-guard: scan unavailable; split commands and verify local remote refs"
+const scanUnavailable = "secret-guard: scan unavailable; run index/history changes and commit/push as separate calls; verify local remote refs"
 
 func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 	// Keep descriptor redirects intact while splitting command separators.
@@ -56,11 +57,13 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 			}
 			continue
 		}
-		if shells[filepath.Base(words[0])] && slices.Contains(words, "-c") {
-			i := slices.Index(words, "-c")
-			if i+1 < len(words) {
-				if why := checkSecrets(ctx, words[i+1], cwd, dirty); why != "" {
-					return why
+		if shells[filepath.Base(words[0])] {
+			for i, flag := range words[1:] {
+				if strings.HasPrefix(flag, "-") && !strings.HasPrefix(flag, "--") && strings.Contains(flag, "c") && i+2 < len(words) {
+					if why := checkSecrets(ctx, words[i+2], cwd, dirty); why != "" {
+						return why
+					}
+					break
 				}
 			}
 			dirty = true
@@ -107,19 +110,23 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 			return scanUnavailable
 		}
 		if action == "commit" {
+			all := false
 			for len(args) > 0 {
 				a := args[0]
 				args = args[1:]
+				short := shortCommitOption.FindStringSubmatch(a)
 				switch {
 				case a == "-m" || a == "--message" || a == "-F" || a == "--file":
 					if len(args) == 0 {
 						return scanUnavailable
 					}
 					args = args[1:]
-				case slices.Contains([]string{"--allow-empty", "--signoff", "--quiet", "--verbose"}, a), strings.HasPrefix(a, "--message="):
-				case regexp.MustCompile(`^-[qsv]+$`).MatchString(a):
-				case regexp.MustCompile(`^-[qsv]*[mF]`).MatchString(a):
-					if strings.HasSuffix(a, "m") || strings.HasSuffix(a, "F") {
+				case a == "--all":
+					all = true
+				case slices.Contains(strings.Fields("--allow-empty --signoff --quiet --verbose --no-edit --amend"), a), strings.HasPrefix(a, "--message="):
+				case a != "-" && short != nil:
+					all = all || strings.Contains(short[1], "a")
+					if short[2] != "" && short[3] == "" {
 						if len(args) == 0 {
 							return scanUnavailable
 						}
@@ -129,7 +136,11 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 					return scanUnavailable
 				}
 			}
-			patch, err := secretGit(ctx, where, "diff", "--cached", "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=0", "--")
+			diff := []string{"diff", "--cached"}
+			if all {
+				diff = []string{"diff", "HEAD"}
+			} // -a commits tracked worktree content, replacing index changes.
+			patch, err := secretGit(ctx, where, append(diff, "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=0", "--")...)
 			if err != nil {
 				return scanUnavailable
 			}
@@ -153,8 +164,17 @@ func secretGit(ctx context.Context, cwd string, args ...string) (string, error) 
 
 func scanSecretPush(ctx context.Context, cwd string, args []string) string {
 	var positional []string
+	tags, deleteRefs := false, false
 	for _, a := range args {
-		if slices.Contains([]string{"-u", "--set-upstream", "-q", "--quiet", "--force", "--force-with-lease", "--dry-run", "--porcelain"}, a) {
+		if a == "--delete" || a == "-d" {
+			deleteRefs = true
+			continue
+		}
+		if a == "--tags" {
+			tags = true
+			continue
+		}
+		if slices.Contains([]string{"-u", "--set-upstream", "-q", "--quiet", "--force", "-f", "--no-verify", "--force-with-lease", "--dry-run", "--porcelain"}, a) || strings.HasPrefix(a, "--force-with-lease=") {
 			continue
 		}
 		if strings.HasPrefix(a, "-") {
@@ -162,6 +182,9 @@ func scanSecretPush(ctx context.Context, cwd string, args []string) string {
 		}
 		positional = append(positional, a)
 	}
+	if deleteRefs {
+		return ""
+	} // Deleting refs introduces no commit content.
 	if len(positional) == 0 {
 		branch, err := secretGit(ctx, cwd, "branch", "--show-current")
 		if err != nil {
@@ -179,8 +202,15 @@ func scanSecretPush(ctx context.Context, cwd string, args []string) string {
 		return scanUnavailable
 	}
 	refs := positional[1:]
-	if len(refs) == 0 {
+	if len(refs) == 0 && !tags {
 		refs = []string{"HEAD"}
+	}
+	if tags {
+		localTags, err := secretGit(ctx, cwd, "for-each-ref", "--format=%(refname)", "refs/tags/")
+		if err != nil {
+			return scanUnavailable
+		}
+		refs = append(refs, strings.Fields(localTags)...)
 	}
 	for _, ref := range refs {
 		source, _, _ := strings.Cut(strings.TrimPrefix(ref, "+"), ":")
@@ -228,12 +258,15 @@ func secretRule(line string) string {
 }
 
 func scanSecretPatch(patch string) string {
-	path, number := "unknown", 0
+	path, number, inHunk := "unknown", 0, false
 	for _, line := range strings.Split(patch, "\n") {
 		switch {
-		case strings.HasPrefix(line, "+++ "):
+		case strings.HasPrefix(line, "diff --git "):
+			inHunk = false
+		case !inHunk && strings.HasPrefix(line, "+++ "):
 			path = strings.TrimPrefix(line[4:], "b/")
 		case strings.HasPrefix(line, "@@ "):
+			inHunk = true
 			if m := addedLine.FindStringSubmatch(line); m != nil {
 				number, _ = strconv.Atoi(m[1])
 			}
