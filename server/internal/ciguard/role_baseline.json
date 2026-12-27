@@ -2534,7 +2534,6 @@
   },
   "server/internal/handler/property.go": {
     "12907e6b6b7a1bb88c17530d3aa788a834394ef9a8376801facece2db8b62d2c": 1,
-    "62a5944e445c42d76471f0f555d9b97d305d8cfd5000c9c3f2ebdba13b3d168b": 1,
     "eacb1f77ca092daa9e1b9dddc45e4214c8e85f7efa08667db040d1babc6e3958": 1
   },
   "server/internal/handler/qoder_cleanup.go": {
@@ -2548,12 +2547,7 @@
     "f8e1fa04d225df6d99da3eff1093cb4f12fcaed00c30d2fec52ed382ab4bf9ca": 1
   },
   "server/internal/handler/quick_action.go": {
-    "1463ad2ee0aaf136844222e5c655ecf62aa8e3b8d9fc43944557790a8bef5722": 1,
-    "1de8086662af00258df8abf1c5c2e8d2f9aa8179977d23481038618e37e850a2": 1,
-    "251606597bf5bbd0bc6e37ef2c47a3b675ac1a831aee99e03458ce98c861128a": 1,
-    "82778bdf8749dd4c4ab1c024f670132a44b56d6072aa841924f521351a24faf7": 1,
-    "8391c902e06816ed7eeb8fcc1e7b5bc6c8da0f0ee4e84aa5225bf3a6320f4402": 1,
-    "971e6b8c906363ba5934b7b0337c4bc3ae16b3d84693f455080a5984545f9844": 1
+    "8391c902e06816ed7eeb8fcc1e7b5bc6c8da0f0ee4e84aa5225bf3a6320f4402": 1
   },
   "server/internal/handler/runtime.go": {
     "003bb050b31a513c47c2654560ea45ac5dc3675d56d10b3fcc89bdde07976000": 3,

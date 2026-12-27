@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
@@ -1177,6 +1178,15 @@ func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request,
 	}
 
 	return member, true
+}
+
+func (h *Handler) requireWorkspaceCapability(w http.ResponseWriter, r *http.Request, workspaceID string, action capability.Capability) bool {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if ok && !capability.Can(member.Role, action, capability.Resource{Visible: true}) {
+		writeError(w, http.StatusForbidden, "insufficient permissions")
+		return false
+	}
+	return ok
 }
 
 func (h *Handler) requireWorkspaceRole(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string, roles ...string) (db.Member, bool) {
