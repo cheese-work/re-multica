@@ -51,6 +51,7 @@ SELECT EXISTS (
 UPDATE attachment SET issue_id = @issue_id
 WHERE workspace_id = @workspace_id
   AND id = ANY(@attachment_ids::uuid[])
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_session_id IS NULL

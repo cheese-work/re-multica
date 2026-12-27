@@ -9442,7 +9442,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 			} else {
 				doc, err := s.Queries.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
 				if err == nil {
-					if doc.Visibility == "private" {
+					if doc.Visibility != "workspace" && doc.Visibility != "project" {
 						scope.DocPrivate = true
 						scope.DocOwnerID = util.UUIDToString(doc.OwnerID)
 					}

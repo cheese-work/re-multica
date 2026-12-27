@@ -86,6 +86,10 @@ func NotifyDocComment(ctx context.Context, q *db.Queries, bus *events.Bus, doc d
 		if err != nil || projectaccess.IsGuestRole(member.Role) {
 			return
 		}
+		allowed, err := projectaccess.DocMayRead(ctx, q, doc, recipientUUID, recipientUUID)
+		if err != nil || !allowed {
+			return
+		}
 		if _, _, err := inbox.Deliver(ctx, q, bus, inbox.Notification{Params: db.CreateInboxItemParams{
 			ID:            dbid.NewV7(),
 			WorkspaceID:   doc.WorkspaceID,

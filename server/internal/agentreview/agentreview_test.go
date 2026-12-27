@@ -136,8 +136,8 @@ func TestDecideInvalidatesEarlierGreenAtSameHead(t *testing.T) {
 	}
 	labelled := greenPR()
 	labelled.Labels = append(labelled.Labels, "tier-2")
-	if d := Decide(labelled, greenPass()); d.State != StateFailure || !strings.Contains(d.Description, "t2-label") {
-		t.Fatalf("tier-2 label added at the same head: %+v, want failure naming t2-label", d)
+	if d := Decide(labelled, greenPass()); d.State != StatePending {
+		t.Fatalf("tier-2 label added at the same head: %+v, want pending for changed labels", d)
 	}
 	retargeted := greenPR()
 	retargeted.BaseSHA = baseC
@@ -204,7 +204,7 @@ func TestDecideRefusesMissingStaleOrSameLabEvidence(t *testing.T) {
 	}{
 		"no PASS":              {greenPR(), nil, StatePending},
 		"stale head":           {newHead, greenPass(), StatePending},
-		"Tier 2 path":          {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{".github/workflows/ci.yml"}, AuthorLabs: []string{"anthropic"}}, greenPass(), StateFailure},
+		"Tier 2 path":          {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{".github/workflows/ci.yml"}, AuthorLabs: []string{"anthropic"}}, greenPass(), StateSuccess},
 		"same-lab reviewer":    {greenPR(), &Pass{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, ReviewerLab: "anthropic"}, StateFailure},
 		"reviewer in mixed":    {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{"docs/a.md"}, AuthorLabs: []string{"anthropic", "openai"}}, greenPass(), StateFailure},
 		"unknown author lab":   {PR{HeadSHA: headH, BaseSHA: baseB, Labels: []string{"enhancement"}, Files: []string{"docs/a.md"}, AuthorLabs: []string{"anthropic", ""}}, greenPass(), StateFailure},
@@ -226,4 +226,29 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func TestDecideHoldIsTheMergeStop(t *testing.T) {
+	pr, pass := greenPR(), greenPass()
+	pr.Files = []string{"server/migrations/change.sql"}
+	if got := Decide(pr, pass); got.State != StateSuccess {
+		t.Fatal("tier is advisory:", got)
+	}
+	pr.Labels = append(pr.Labels, "hold")
+	if got := Decide(pr, pass); got.State != StateFailure {
+		t.Fatal("hold must block:", got)
+	}
+}
+
+func TestDecideCleanSessionStillRejectsSelfReview(t *testing.T) {
+	pr, pass := greenPR(), greenPass()
+	pass.ReviewerLab, pass.ReviewerName, pass.SameLabCleanSession = "anthropic", "Reviewer (Multica)", true
+	pr.AuthorNames = []string{"Author (Multica)"}
+	if got := Decide(pr, pass); got.State != StateSuccess {
+		t.Fatal(got)
+	}
+	pr.AuthorNames = append(pr.AuthorNames, pass.ReviewerName)
+	if got := Decide(pr, pass); got.State != StateFailure {
+		t.Fatal(got)
+	}
 }

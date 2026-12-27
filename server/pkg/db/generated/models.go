@@ -133,16 +133,21 @@ type AgentMcpServer struct {
 }
 
 type AgentReviewPass struct {
-	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
-	PullRequestID   pgtype.UUID        `json:"pull_request_id"`
-	IssueID         pgtype.UUID        `json:"issue_id"`
-	TaskID          pgtype.UUID        `json:"task_id"`
-	ReviewerAgentID pgtype.UUID        `json:"reviewer_agent_id"`
-	ReviewerLab     string             `json:"reviewer_lab"`
-	HeadSha         string             `json:"head_sha"`
-	BaseSha         string             `json:"base_sha"`
-	Labels          []string           `json:"labels"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	PullRequestID      pgtype.UUID        `json:"pull_request_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	ReviewerAgentID    pgtype.UUID        `json:"reviewer_agent_id"`
+	ReviewerLab        string             `json:"reviewer_lab"`
+	HeadSha            string             `json:"head_sha"`
+	BaseSha            string             `json:"base_sha"`
+	Labels             []string           `json:"labels"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	RetryAt            pgtype.Timestamptz `json:"retry_at"`
+	CleanSessionReason string             `json:"clean_session_reason"`
+	LastStatusKey      string             `json:"last_status_key"`
+	RetryAttempts      int32              `json:"retry_attempts"`
+	Generation         int64              `json:"generation"`
 }
 
 type AgentRuntime struct {
@@ -433,6 +438,7 @@ type Attachment struct {
 	SourceContextID pgtype.UUID        `json:"source_context_id"`
 	Width           pgtype.Int4        `json:"width"`
 	Height          pgtype.Int4        `json:"height"`
+	DocID           pgtype.UUID        `json:"doc_id"`
 }
 
 type AuthLoginChallenge struct {
@@ -1132,6 +1138,7 @@ type Doc struct {
 	Position      pgtype.Float8      `json:"position"`
 	Visibility    string             `json:"visibility"`
 	OwnerID       pgtype.UUID        `json:"owner_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
 }
 
 type DocCollabState struct {
@@ -1173,6 +1180,13 @@ type DocFolder struct {
 	Position      pgtype.Float8      `json:"position"`
 	Visibility    string             `json:"visibility"`
 	OwnerID       pgtype.UUID        `json:"owner_id"`
+	ProjectID     pgtype.UUID        `json:"project_id"`
+}
+
+type DocInboxReader struct {
+	DocID       pgtype.UUID `json:"doc_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
 }
 
 type DocRevision struct {

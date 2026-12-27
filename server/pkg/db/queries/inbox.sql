@@ -17,6 +17,8 @@ SELECT i.*,
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.
@@ -67,6 +69,8 @@ WITH active_issue AS MATERIALIZED (
            i.details
     FROM inbox_item i
     WHERE i.workspace_id = $1
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = $2
       AND i.recipient_id = $3
       AND i.archived = true
@@ -120,8 +124,10 @@ LEFT JOIN issue iss ON iss.id = i.issue_id
 ORDER BY i.created_at DESC, i.id DESC;
 
 -- name: GetInboxItemInWorkspace :one
-SELECT * FROM inbox_item
-WHERE id = $1 AND workspace_id = $2;
+SELECT i.* FROM inbox_item i
+WHERE i.id = $1 AND i.workspace_id = $2
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id));
 
 -- name: CreateInboxItem :one
 -- A missing recipient is a quiet skip (pgx.ErrNoRows), not a delivery failure.
@@ -394,6 +400,8 @@ RETURNING recipient_type, recipient_id;
 -- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = sqlc.arg('workspace_id')
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   AND i.recipient_type = sqlc.arg('recipient_type')
   AND i.recipient_id = sqlc.arg('recipient_id')
   AND i.read = false
@@ -433,6 +441,8 @@ FROM (
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
     WHERE i.recipient_type = 'member'
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
@@ -947,3 +957,6 @@ WITH candidates AS (
 )
 UPDATE inbox_item AS item SET returned_at = item.snoozed_until
 WHERE item.id = ANY (ARRAY(SELECT candidates.id FROM candidates));
+
+-- name: HasDocInbox :one
+SELECT EXISTS (SELECT 1 FROM inbox_item WHERE recipient_id = $1 AND recipient_type = 'member' AND type IN ('doc_comment', 'doc_mentioned'));

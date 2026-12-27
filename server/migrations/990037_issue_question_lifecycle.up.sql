@@ -1,4 +1,4 @@
--- RC-910: shared dismissal writes, without touching existing questions.
+-- old-version-safe: RC-910 uses existing question timestamps and inbox types; 070d6afc reads and guarded writes remain compatible with the trigger retained after image rollback; no backfill.
 CREATE FUNCTION dismiss_comment_question(p_id uuid, p_workspace_id uuid)
 RETURNS SETOF comment LANGUAGE sql AS $$
  UPDATE comment SET question_answered_at = now(), question_answer_comment_id = NULL,
