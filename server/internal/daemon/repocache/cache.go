@@ -1742,7 +1742,7 @@ func cloneCheckoutContext(ctx context.Context, barePath, checkoutPath string) ([
 // plant one, and Git would create the checkout at its target.
 func refuseLinkedCheckoutPath(path string) error {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: %s is a symlink", gitguard.ErrRefused, path)
+		return fmt.Errorf("%w: %s is a symlink", ErrCheckoutPathTaken, path)
 	}
 	return nil
 }
