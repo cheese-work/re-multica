@@ -219,3 +219,5 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "成�
 - [オートパイロット](/autopilots) — スケジュールや Webhook で繰り返しの作業を始める。
 - [実行](/tasks) — ウェイクアップが始めた実行を確認する。
 - [タスク](/issues) — サブタスクとステージ。
+
+2時間を超えるタイマーでは、事実を待つ場合に `--until-pr`、`--until-deployed`、`--until-issue` を使う案内が表示されます。タイマーは変更されません。`stopped_issue_check` が有効な場合、次の手順がない完了済みの実行は担当者を一度だけ起動できます。活動中の実行、有効な起動ルール、未回答の質問、ブロッカー、未完了の子課題があれば復旧しません。復旧の実行は自分自身を再起動しません。

@@ -897,9 +897,8 @@ type searchResult struct {
 
 // buildSearchQuery builds a two-stage, workspace-scoped candidate pipeline for issue search.
 // Search patterns are lowercased and escaped in Go so every flag uses the same
-// case-insensitive LIKE semantics as the legacy query. The pipeline deliberately
-// trades the title, description, and comment content GIN fast paths for one
-// predictable pass over each relation within the selected workspace.
+// case-insensitive LIKE semantics as the legacy query. Sparse comment matches
+// use the normalized index; broad matches retain the workspace scan.
 func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
 	return buildIssueSearchQuery(false, phrase, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
 }
@@ -1053,14 +1052,9 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), foldSQL("lowered"),
 		foldSQL("lowered"), titleMatchExpr, issueWhere)
 
-	// Comments are also scanned once, workspace-first. This intentionally avoids
-	// the legacy planner choice between global content GIN postings and repeated
-	// correlated/hashed subplans (MUL-4059); idx_comment_workspace bounds the
-	// candidate scan instead. Aggregation retains only per-issue flags plus the
-	// latest matching comment ID, and content is fetched by primary key after the
-	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
-	// where terms may be spread across comments, while comment_all_terms keeps
-	// ranking/snippet tied to one comment.
+	// Aggregate comments once, keeping per-term eligibility across comments
+	// and the latest same-comment snippet. A bounded probe below chooses the
+	// normalized index for sparse matches and the workspace scan for broad ones.
 	//
 	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
 	// issue_id, id, created_at, and booleans reach the aggregation, and rows
@@ -1131,6 +1125,41 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		)
 	}
 
+	// A small probe chooses the cheaper plan; it never bounds search results.
+	// Sparse matches use GIN; broad matches keep the existing workspace scan
+	// so normalization is not repeated for every matching long body.
+	commentInput := "comment c"
+	commentProbe := ""
+	if indexableSearchTerms(phrase, terms) {
+		patterns := append([]string{phraseContainsParam}, termContainsParams...)
+		predicates := make([]string, 0, len(patterns))
+		for _, pattern := range patterns {
+			predicates = append(predicates, indexedFoldSQL("LOWER(c.content)")+" LIKE "+indexedFoldSQL(pattern))
+		}
+		predicate := "(" + strings.Join(predicates, " OR ") + ")"
+		commentProbe = fmt.Sprintf(`comment_probe AS MATERIALIZED (SELECT 1 FROM comment c WHERE %s AND %s LIMIT 64),`, commentWhere, predicate)
+		commentInput = fmt.Sprintf(`(
+      SELECT c.* FROM comment c WHERE %s AND %s AND (SELECT count(*) FROM comment_probe)<64
+      UNION ALL
+      SELECT c.* FROM comment c WHERE %s AND (SELECT count(*) FROM comment_probe)=64
+     ) c`, commentWhere, predicate, commentWhere)
+	} else if !hasNum && len(termContainsParams) > 1 {
+		// A match must contain each term somewhere on the issue. If one term
+		// has a usable trigram, first find its issues across title/description
+		// and comments, then keep ALL comments on those issues for short terms.
+		for n, term := range terms {
+			if !indexableSearchTerms(term, nil) {
+				continue
+			}
+			commentProbe = fmt.Sprintf(`short_term_issues AS MATERIALIZED (
+       SELECT im.issue_id FROM issue_matches im WHERE im.title_term_%d OR im.description_term_%d
+       UNION SELECT c.issue_id FROM comment c WHERE %s AND %s LIKE %s
+      ),`, n, n, commentWhere, indexedFoldSQL("LOWER(c.content)"), indexedFoldSQL(termContainsParams[n]))
+			commentWhere += " AND c.issue_id IN (SELECT issue_id FROM short_term_issues)"
+			break
+		}
+	}
+
 	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes
 	// LOWER(c.content) for every flag. OFFSET 0 is the intentional planner fence
 	// that keeps the long comment body lowercased once per row. Future indexable
@@ -1140,11 +1169,11 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	// its flags back into expressions over the lowered body and put that body
 	// into the sort again; it also keeps the row filter on the computed flags
 	// instead of pushing it down as repeated LIKE predicates.
-	commentMatchesCTE := fmt.Sprintf(`comment_matches AS MATERIALIZED (
+	commentMatchesCTE := fmt.Sprintf(`%s comment_matches AS MATERIALIZED (
 		SELECT %s
 		FROM (
 			SELECT %s
-			FROM comment c
+			FROM %s
 			CROSS JOIN LATERAL (
 				SELECT lowered, %s AS folded
 				FROM (SELECT LOWER(c.content) AS lowered OFFSET 0) comment_text
@@ -1156,8 +1185,10 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		WHERE %s
 		GROUP BY comment_rows.issue_id
 	)`,
+		commentProbe,
 		strings.Join(commentFlagColumns, ",\n\t\t\t"),
 		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
+		commentInput,
 		foldSQL("lowered"),
 		commentWhere,
 		commentRowMatch,

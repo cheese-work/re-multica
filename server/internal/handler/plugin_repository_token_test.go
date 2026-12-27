@@ -19,12 +19,13 @@ import (
 // granted permissions and repositories echo the request unless a test says
 // otherwise.
 type fakeRepositoryGitHub struct {
-	mu          sync.Mutex
-	requests    []map[string]any
-	paths       []string
-	revoked     int
-	status      int
-	permissions map[string]string
+	mu             sync.Mutex
+	requests       []map[string]any
+	paths          []string
+	revoked        int
+	status         int
+	permissions    map[string]string
+	repositoryName string
 }
 
 const fakeRepositoryToken = "fake-repository-token"
@@ -57,7 +58,10 @@ func newFakeRepositoryGitHub(t *testing.T, owner string) *fakeRepositoryGitHub {
 		repositories := []map[string]any{}
 		names, _ := body["repositories"].([]any)
 		for _, name := range names {
-			repositories = append(repositories, map[string]any{"name": name, "owner": map[string]any{"login": owner}})
+			if fake.repositoryName != "" {
+				name = fake.repositoryName
+			}
+			repositories = append(repositories, map[string]any{"name": name, "owner": map[string]any{"login": owner, "id": 12345, "type": "Organization"}})
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{

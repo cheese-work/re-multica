@@ -127,13 +127,38 @@ try {
   const reportReceipts = new Map([...mergedReceipts, ...receipts]);
   for (const [path, receipt] of reportReceipts) console.log(`Debt repayment (${path}, ${receipt.lines} lines granted): ${receipt.repayment}`);
 
+  // Owner-approved once for RC-762; never authorize an already merged grant.
+  const oncePath = "fork-features/size-exemptions/rc-762-package-run-token.json";
+  const once = receipts.get(oncePath);
+  const rc762Once = once && !originalReceipts.has(oncePath) && !mergedReceipts.has(oncePath)
+    && once.approval === "01a2b7d5-336a-74b1-aded-c572c7b22951"
+    && once.lines <= 207 && size > 0 && size <= 207 && addedDebt === once.lines
+    && git("log", "-1", "--format=%H", main, "--", oncePath) === "";
+  // Owner-approved once for the server scope; a reverted grant stays spent.
+  const docGrantPath = "fork-features/size-exemptions/rc-890-project-docs-server.json";
+  const docGrant = receipts.get(docGrantPath);
+  const rc890Once = docGrant && !originalReceipts.has(docGrantPath) && !mergedReceipts.has(docGrantPath)
+    && docGrant.approval === "01a2b805-4783-7cf5-a25b-1c595ea60603"
+    && docGrant.lines <= 500 && size > 0 && size <= 500 && addedDebt === docGrant.lines
+    && git("log", "-1", "--format=%H", main, "--", docGrantPath) === "";
+  // Owner-approved once for PR #316 capability foundation; a reverted grant stays spent.
+  const capabilityGrantPath = "fork-features/size-exemptions/rc-774-capability-foundation.json";
+  const capabilityGrant = receipts.get(capabilityGrantPath);
+  const rc774Once = capabilityGrant && !originalReceipts.has(capabilityGrantPath) && !mergedReceipts.has(capabilityGrantPath)
+    && capabilityGrant.approval === "01a2b875-0fbb-78d7-95e5-5738b7c7eef2"
+    && capabilityGrant.lines <= 230 && size > 0 && size <= 230 && addedDebt === capabilityGrant.lines
+    && git("log", "-1", "--format=%H", main, "--", capabilityGrantPath) === "";
+
   if (size > 300 || (size > 0 && projected > limit)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!exemption || (exemption[1] === "fix" && !fixTitle)) {
+    if (!rc762Once && !rc890Once && !rc774Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
+    if (rc774Once) console.log("RC-774 one-time owner-approved PR #316 receipt (230-line maximum); independent review required.");
+    else if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (500-line maximum); independent review required.");
+    else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
+    else console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
   if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
 } catch (error) {

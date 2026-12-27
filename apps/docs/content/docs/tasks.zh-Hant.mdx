@@ -114,6 +114,7 @@ AI 代理自身返回的錯誤通常不會自動重試。鑑權失效、額度�
 | `runtime_offline` | 執行期間執行時離線 | 恢復執行時後重試，見[守護程序與執行時](/daemon-runtimes) |
 | `queued_expired` | 執行時心跳缺席超過重連寬限期，且該執行也已排隊滿這麼久（暫停中的執行時除外） | 確認執行時線上後重試 |
 | `runtime_recovery` | 守護程序重啟後回收了中斷的執行 | 直接重試 |
+| `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries in a fresh session after 30 seconds, 2 minutes, then 5 minutes (four total attempts unless retries are disabled); after exhaustion, check the MCP service and retry manually |
 | `environment_prepare_failed` | 守護程序沒能準備好本次執行的執行環境——工作目錄，或寫入其中的本地執行時配置 | 先看原始錯誤定位是哪一步失敗，再檢查那臺機器：磁碟空間、權限、目錄是否仍被佔用，或 AI 程式設計工具的本地配置 |
 | `local_directory_missing` | 專案關聯的本地資料夾在執行 AI 代理的那臺電腦上已不存在——關聯之後被刪除或移走了 | 把資料夾恢復到原路徑後重試。要換到新位置，在 **資源** 中透過舊資料夾的 **⋯** 選單 **移除** 它，再在那臺電腦的 Desktop 中關聯新位置（瀏覽器無法選擇資料夾）；參見 [專案資源](/project-resources) |
 | `cancelled` | 被手動停止，或隨歸檔、刪除一併取消 | 無需處理 |

@@ -219,3 +219,5 @@ Uma [automação](/autopilots) inicia novos trabalhos repetidamente a partir de 
 - [Automações](/autopilots) — inicie trabalhos recorrentes a partir de um agendamento ou webhook.
 - [Execuções](/tasks) — veja as execuções iniciadas por um despertar.
 - [Tarefas](/issues) — subtarefas e etapas.
+
+Acima de duas horas, a CLI recomenda `--until-pr`, `--until-deployed` ou `--until-issue` para aguardar um fato registrado, sem alterar o temporizador. Com `stopped_issue_check` ativado, uma execução concluída sem próximo passo pode acordar o responsável uma vez. Execuções ativas, regras armadas, perguntas abertas, bloqueios e sub-issues abertas impedem a recuperação. A recuperação não reinicia a si mesma.

@@ -56,6 +56,7 @@ const REASON_CLASS: Record<string, FailureClass> = {
 
   // Multica-side execution substrate: daemon offline / restarted, task never
   // got picked up, runner binary missing or too old.
+  managed_mcp_unavailable: "runtime",
   runtime_offline: "runtime",
   runtime_recovery: "runtime",
   queued_expired: "runtime",

@@ -6639,6 +6639,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 // that did download is already cached on disk — a retry resumes from there
 // instead of re-fetching the whole set (MUL-5370).
 var retryableReasons = map[string]bool{
+	string(taskfailure.ReasonManagedMCPUnavailable):  true,
 	string(taskfailure.ReasonRuntimeOffline):         true,
 	string(taskfailure.ReasonRuntimeRecovery):        true,
 	string(taskfailure.ReasonTimeout):                true,
@@ -6685,7 +6686,7 @@ func (s *TaskService) now() time.Time {
 // retrySchedule names the schedule a failure retries on: its own reason, or the
 // shared cooldown when the error text proves a transient provider rejection.
 func retrySchedule(reason, errMsg string) string {
-	if taskfailure.IsTransientProviderError(reason, errMsg) {
+	if reason == taskfailure.ReasonManagedMCPUnavailable.String() || taskfailure.IsTransientProviderError(reason, errMsg) {
 		return providerCooldownSchedule
 	}
 	return reason
@@ -6747,7 +6748,7 @@ func resumeUnsafeFailureReason(reason string) bool {
 	// codex_resume_oversized is the strongest member of this set: a codex
 	// rollout only ever grows, so a thread whose resume response already
 	// overflowed the reader will overflow on every future attempt too.
-	case "iteration_limit", "agent_fallback_message", "api_invalid_request", "codex_semantic_inactivity", "agent_error.context_overflow", "codex_resume_oversized", "opencode_clock_skew":
+	case "managed_mcp_unavailable", "iteration_limit", "agent_fallback_message", "api_invalid_request", "codex_semantic_inactivity", "agent_error.context_overflow", "codex_resume_oversized", "opencode_clock_skew":
 		return true
 	default:
 		return false
