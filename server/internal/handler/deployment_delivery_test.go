@@ -363,7 +363,8 @@ func TestGitHubDeploymentStatusWebhookOrdersTiedTimestampsByStatusID(t *testing.
 // issue on (RC-308 review of PR 1). Gate off keeps the registering run's step.
 func TestMergedWaitRunBindsToEnteredStepUnderDeliveryGate(t *testing.T) {
 	seedTestCatalog(t)
-	agent := seededReadyAgentID(t)
+	runtime := dbfx.Runtime(t, "merge wait")
+	agent := dbfx.Agent(t, "merge wait agent", runtime)
 	setWorkspacePRMergeStatusForTest(t, "in_review")
 	plain := createWorkflowTestProject(t, "Merge bind "+workflowTestSuffix())
 	setProjectWorkflow(t, plain, map[string]any{"workflow_id": createTestWorkflow(t, "Merge bind plain "+workflowTestSuffix(), "in_progress", "in_review").ID}).Want(http.StatusOK)
@@ -373,10 +374,10 @@ func TestMergedWaitRunBindsToEnteredStepUnderDeliveryGate(t *testing.T) {
 		want string
 	}{{false, "in_progress"}, {true, "in_review"}} {
 		setDeliveryGateForTest(t, tc.gate)
-		issue := dbfx.Issue(t, "merge bind", testutil.Cols{"project_id": plain, "status": "in_progress"})
+		issue := dbfx.Issue(t, "merge bind", testutil.Cols{"project_id": plain, "status": "in_progress", "assignee_type": "agent", "assignee_id": agent})
 		dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 		dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
-		earlier := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": testRuntimeID, "status": "completed", "workflow_step": "in_progress"})
+		earlier := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "workflow_step": "in_progress"})
 		wait := mergedWaitForTest(t, issue, agent, parseUUID(earlier))
 
 		mergeLinkedPRs(t, issue)
@@ -386,6 +387,14 @@ func TestMergedWaitRunBindsToEnteredStepUnderDeliveryGate(t *testing.T) {
 		if len(runs) != 1 || runs[0].WorkflowStep.String != tc.want {
 			t.Fatalf("gate=%v: merged wait runs = %+v, want one on %s", tc.gate, runs, tc.want)
 		}
+		run, _, _, raw := claimAgentInstructionsForTest(t, runtime)
+		if run != uuidToString(runs[0].ID) {
+			t.Fatalf("gate=%v: claim got %q, want merged wait %s: %s", tc.gate, run, uuidToString(runs[0].ID), raw)
+		}
+		if got := taskWorkflowStep(t, run); got != tc.want {
+			t.Fatalf("gate=%v: claimed step = %q, want %q", tc.gate, got, tc.want)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, run)
 	}
 }
 

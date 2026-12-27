@@ -2006,6 +2006,35 @@ UPDATE agent_task_queue
 SET status = 'dispatched',
     dispatched_at = now(),
     first_dispatched_at = now(),
+    -- A queued comment or generic wakeup can start on the current step if
+    -- its agent owns the issue when first claimed. Reclaims keep the delivered
+    -- binding. Assignment and squad runs use their existing handoff bindings.
+    workflow_step = COALESCE(
+        (SELECT i.status FROM issue i
+         WHERE i.id = agent_task_queue.issue_id
+           AND i.assignee_type = 'agent' AND i.assignee_id = agent_task_queue.agent_id
+           AND agent_task_queue.squad_id IS NULL
+           AND CASE
+               WHEN agent_task_queue.context->>'wakeup_id' IS NOT NULL THEN EXISTS (
+                   SELECT 1 FROM issue_wakeup w
+                   WHERE w.id = (agent_task_queue.context->>'wakeup_id')::uuid
+                     AND w.issue_id = i.id
+                     -- Status waits deliberately bind to the awaited status
+                     -- (RC-474). Merge/deployment waits obey the delivery gate
+                     -- at enqueue (RC-308). Preserve those bindings.
+                     AND NOT COALESCE(
+                         w.condition @> '{"type":"issue_field","field":"status"}'
+                         OR w.condition @> '{"type":"pull_request","event":"merged"}'
+                         OR w.condition->>'type' = 'deployed',
+                         FALSE
+                     )
+               )
+               ELSE agent_task_queue.comment_thread_id IS NOT NULL
+                   OR agent_task_queue.trigger_comment_id IS NOT NULL
+                   OR cardinality(agent_task_queue.coalesced_comment_ids) > 0
+           END),
+        agent_task_queue.workflow_step
+    ),
     prepare_lease_expires_at = now() + make_interval(secs => $1::double precision)
 WHERE id = (
     SELECT atq.id FROM agent_task_queue atq

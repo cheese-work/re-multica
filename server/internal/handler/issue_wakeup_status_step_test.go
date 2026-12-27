@@ -15,14 +15,15 @@ import (
 // work on the awaited status, not on the step of the run that registered it.
 
 type statusWait struct {
-	issue, agent, awaited, next, runID string
+	issue, agent, runtime, awaited, next, runID string
 }
 
 // fireStatusWait has a run on in_review register a wait for the awaited status,
 // lets fire make the rule due, and returns the run it woke.
 func fireStatusWait(t *testing.T, input service.WakeupInput, fire func(issue, awaited, wakeupID string)) statusWait {
 	t.Helper()
-	agent := seededReadyAgentID(t)
+	runtime := dbfx.Runtime(t, "status wait")
+	agent := dbfx.Agent(t, "status wait agent", runtime)
 	suffix := uuid.NewString()[:8]
 	awaited, next := "merged_"+suffix, "accept_"+suffix
 	for i, key := range []string{awaited, next} {
@@ -35,7 +36,7 @@ func fireStatusWait(t *testing.T, input service.WakeupInput, fire func(issue, aw
 	issue := dbfx.Issue(t, "status wait", testutil.Cols{"project_id": project, "status": "in_review", "assignee_type": "agent", "assignee_id": agent})
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
-	source := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": testRuntimeID, "status": "completed", "workflow_step": "in_review"})
+	source := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "workflow_step": "in_review"})
 
 	input.AgentID, input.Kind, input.Instruction = agent, "event", "accept the merged change"
 	input.Condition, _ = json.Marshal(map[string]any{"type": "issue_field", "field": "status", "value": awaited})
@@ -50,8 +51,14 @@ func fireStatusWait(t *testing.T, input service.WakeupInput, fire func(issue, aw
 	}
 	var runID string
 	dbfx.QueryRow(t, `SELECT id::text FROM agent_task_queue WHERE issue_id = $1 AND context->>'wakeup_id' = $2`, issue, uuidToString(w.ID)).Scan(&runID)
-	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'running', started_at = now() WHERE id = $1`, runID)
-	return statusWait{issue: issue, agent: agent, awaited: awaited, next: next, runID: runID}
+	return statusWait{issue: issue, agent: agent, runtime: runtime, awaited: awaited, next: next, runID: runID}
+}
+
+func (w statusWait) claim(t *testing.T) {
+	t.Helper()
+	if run, _, _, raw := claimAgentInstructionsForTest(t, w.runtime); run != w.runID {
+		t.Fatalf("claimed %q, want status wait %q: %s", run, w.runID, raw)
+	}
 }
 
 // reachAwaited moves the issue to the awaited status and makes the rule due.
@@ -67,6 +74,7 @@ func TestStatusWaitRunMovesIssueOnFromAwaitedStatus(t *testing.T) {
 	setDeliveryGateForTest(t, false)
 	wait := fireStatusWait(t, service.WakeupInput{}, reachAwaited(t))
 
+	wait.claim(t)
 	if got := taskWorkflowStep(t, wait.runID); got != wait.awaited {
 		t.Errorf("status wait run step = %q, want the awaited %q", got, wait.awaited)
 	}
@@ -81,6 +89,7 @@ func TestStatusWaitRunRefusedAfterIssueLeftAwaitedStatus(t *testing.T) {
 	wait := fireStatusWait(t, service.WakeupInput{}, reachAwaited(t))
 	updateIssueForTest(t, wait.issue, map[string]any{"status": "blocked"}).Want(http.StatusOK)
 
+	wait.claim(t)
 	body := agentUpdateIssue(t, wait.issue, wait.agent, wait.runID, map[string]any{"status": wait.next}).Want(http.StatusConflict).Map()
 	if body["code"] != "workflow_step_moved" || body["step"] != wait.awaited || body["current_status"] != "blocked" {
 		t.Fatalf("refusal = %v", body)
@@ -95,6 +104,7 @@ func TestTimedOutStatusWaitRunKeepsRegisteringStep(t *testing.T) {
 		dbfx.Exec(t, `UPDATE issue_wakeup SET expires_at = now() - interval '1 second', next_fire_at = now() - interval '1 second' WHERE id = $1`, wakeupID)
 	})
 
+	wait.claim(t)
 	if got := taskWorkflowStep(t, wait.runID); got != "in_review" {
 		t.Fatalf("timed-out wait run step = %q, want the registering run's in_review", got)
 	}
