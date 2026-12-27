@@ -311,7 +311,7 @@ func (h *Handler) ListIssueWorkflows(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		view := issueWorkflowToResponse(row, def, byWorkflow[uuidToString(row.ID)])
-		if projectaccess.IsGuestRole(member.Role) {
+		if !capability.Can(member.Role, capability.WorkflowRead, capability.Resource{Visible: true, Listed: true}) {
 			for i := range view.Steps {
 				view.Steps[i].Instructions = ""
 				view.Steps[i].Handler = IssueWorkflowHandlerPayload{Type: "none"}

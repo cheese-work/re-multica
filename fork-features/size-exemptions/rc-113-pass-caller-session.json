@@ -1,0 +1,4 @@
+{
+  "lines": 81,
+  "repayment": "RC-113 / PR #359: correctness fix for the existing PASS recording endpoint and clean-session evidence. No production removal is claimed. Repay these 81 production lines through upstream acceptance and removal of the PASS caller/session delta, or equivalent production deletions."
+}
