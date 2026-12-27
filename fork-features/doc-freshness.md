@@ -1,6 +1,6 @@
 ### doc-freshness · Flag documentation after its source changes
 
-- **Status:** delivered
+- **Status:** planned
 - **Verdict:** public
 - **PR:** —
 - **Gap:** Project source references have no history-based freshness check.
