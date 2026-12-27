@@ -759,6 +759,8 @@ describe("diacritics", () => {
     ["dang nhap", "Lỗi Đăng Nhập"],
     ["đăng nhập", "Loi dang nhap"],
     ["duong", "Đường dẫn"],
+    ["lodz orsted", "Łódź Ørsted"],
+    ["ŁÓDŹ ØRSTED", "lodz orsted"],
     ["đuong", "duong dan"],
   ])("finds %s in %s", (q, title) => {
     const { full, lite } = load([title]);

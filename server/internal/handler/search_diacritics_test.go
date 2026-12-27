@@ -122,3 +122,22 @@ func TestSearchFoldedWildcardsStayLiteral(t *testing.T) {
 		t.Fatalf("French diacritic search missed issue: %v", got)
 	}
 }
+
+func TestFoldTextStrokeLetters(t *testing.T) {
+	for _, text := range []string{"Łódź Ørsted", "łódź ørsted", "ŁÓDŹ ØRSTED"} {
+		if got := foldText(text); got != "lodz orsted" {
+			t.Errorf("foldText(%q) = %q, want lodz orsted", text, got)
+		}
+	}
+}
+
+func TestSearchStrokeLettersSnippet(t *testing.T) {
+	title := dbfx.Issue(t, "Łódź Ørsted")
+	if got := searchIssueIDs(t, "lodz orsted"); !slices.Contains(got, title) {
+		t.Fatalf("stroke-letter search missed issue: %v", got)
+	}
+	text := strings.Repeat("prefix ", 60) + "Łódź Ørsted"
+	if got := extractSnippet(text, "lodz orsted"); !strings.Contains(got, "Łódź Ørsted") {
+		t.Fatalf("snippet missed stroke-letter match: %q", got)
+	}
+}

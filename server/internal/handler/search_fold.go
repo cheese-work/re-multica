@@ -25,8 +25,13 @@ var escapeFolded = strings.NewReplacer("％", `\％`, "﹪", `\﹪`, "＿", `\�
 func foldText(s string) string {
 	return strings.Map(func(r rune) rune {
 		r = unicode.ToLower(r)
-		if r == 'đ' {
+		switch r {
+		case 'đ':
 			return 'd'
+		case 'ø':
+			return 'o'
+		case 'ł':
+			return 'l'
 		}
 		parts := []rune(norm.NFD.String(string(r)))
 		if slices.ContainsFunc(parts[1:], func(p rune) bool { return !unicode.Is(unicode.Mn, p) }) {

@@ -17,6 +17,10 @@ describe("HighlightText diacritics", () => {
     expect(marks("loi dang nhap", "đăng nhập")).toEqual(["dang nhap"]);
   });
 
+  it("marks letters with strokes for a plain query", () => {
+    expect(marks("Łódź Ørsted", "lodz orsted")).toEqual(["Łódź Ørsted"]);
+  });
+
   it("keeps combining marks inside the highlight", () => {
     const word = "nhập".normalize("NFD");
     expect(marks(`${"ở".normalize("NFD")} ${word} x`, "nhap")).toEqual([word]);

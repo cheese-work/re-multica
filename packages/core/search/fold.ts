@@ -4,7 +4,7 @@
 const NON_ASCII = /[\u0080-\uffff]/;
 
 /**
- * Removes diacritics, đ included, following the server's `foldText` / `unaccent`
+ * Removes diacritics and stroke letters đ, ø and ł, following the server's `foldText` / `unaccent`
  * (server/internal/handler/search_fold.go). Case is kept.
  */
 export function foldText(text: string): string {
@@ -14,6 +14,10 @@ export function foldText(text: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d")
     .replace(/Đ/g, "D")
+    .replace(/ø/g, "o")
+    .replace(/Ø/g, "O")
+    .replace(/ł/g, "l")
+    .replace(/Ł/g, "L")
     .normalize("NFC");
   // Keeps one copy of text that had nothing to fold.
   return folded === text ? text : folded;
