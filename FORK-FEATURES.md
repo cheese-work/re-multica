@@ -61,11 +61,11 @@ merging or deployment.
 | S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | delivered | public | #30 |
 | S15 | Read-only Eco, Balanced and Deep comparison for one agent | delivered | public | #36 |
 | S16 | Task-bound agent configuration proposals that change no settings | delivered | public | #34 |
-| S17 | Select one eligible preset for one task and refuse unsafe launch settings | delivered | public | #44 |
-| S18 | Reserve one approved run preset for one queued issue task | delivered | public | #43 |
+| S17 | Select an eligible tier for a workflow step | delivered | public | #44 |
+| S18 | Retired unused task preset reservation service | retired | public | #314 |
 | S19 | Fork changelog on `/changelog` and build version readback | delivered | public | #32 |
 | S20 | Gated qualification build of server, web and CLI from one commit | delivered | public | #21 |
-| S22 | Freeze a reserved run preset at claim and refuse lapsed or unsupported claims | delivered | public | #54 |
+| S22 | Retired unused task preset claim pipeline | retired | public | #314 |
 | S23 | Run a workflow step on the run preset tier it names | delivered | public | #71 |
 | S24 | Owner-gated deployment of a qualified commit by digest, with readback and rollback | delivered | public | #77 |
 | S25 | Requeue transient provider rejections after a bounded, persisted cooldown | delivered | public | #84 |
@@ -196,19 +196,21 @@ merging or deployment.
 - **Retire when:** Upstream lets an agent run record a typed configuration proposal bound to its source comment or chat message that only a person can apply, and the same tests pass against it.
 - **Rollback:** Unset `MULTICA_AGENT_PROPOSAL_MCP` to stop offering the tool, or revert the CLI and tool PR alone; the endpoint and pending proposals stay. Only full retirement of S16 reverts the endpoint PRs and runs migration 990001 down, which drops pending proposals. No agent setting, task or question depends on the table, and native questions and manual settings are untouched.
 
-### S17 · Select one eligible preset for one task and refuse unsafe launch settings
+### S17 · Select an eligible tier for a workflow step
 
-- **Gap:** The base cannot choose, for one task, the single approved tier its work class allows on the agent's own runtime, with the quality cohort and reason behind it. It also cannot tell whether the agent's stored sandbox and compact limit stay within a preset's ceiling, so a cheaper tier could not be scoped safely.
-- **Reproduce:** At the pin, `server/internal/runpreset` has no `Classify`, `Bind` or `CheckLaunch`, and `reserve_test.go` and `launch_test.go` there fail to build without the patch. With a `CheckLaunch` that accepts everything, the over-cap compact limit, overprivileged or unset sandbox, conflicting control, unknown flag or config key (including `windows.sandbox`), profile and extra writable root cases fail.
-- **Retire when:** Upstream selects one per-task preset on the agent's runtime from trusted work markers and quality evidence, and refuses launch settings outside the preset ceiling, and the protected-precedence, Balanced-exit, single-canary, stopped-or-nonzero bootstrap evidence, foreign-cohort, catalog-denial and launch-allowlist fixtures pass on it without this code.
-- **Rollback:** The selection and launch-check functions have no caller, so revert the PR. The S8 and S15 helpers and their tests keep passing, and nothing is stored, claimed or launched differently.
+- **Gap:** Upstream cannot bind a workflow step's work class to an eligible tier on the agent's runtime with a denial reason.
+- **Reproduce:** Without `BindWork`, `server/internal/runpreset/step_test.go` and `handler/step_run_preset_test.go` fail. Catalog-denied tiers must refuse rather than silently fall back.
+- **Scope:** `BindWork`, `Binding` and `ErrDenied` remain for S23. PR #314 removes unused `Classify`, `markerWork`, `Bind` and `CheckLaunch` and their tests; stored `SandboxMax` and `CompactLimitMax` remain compatible. No production caller reserved a task.
+- **Retire when:** Upstream selects step tiers on the agent's runtime and the unchanged step and comparison fixtures pass without this helper.
+- **Rollback:** Revert #314 to restore the unused helpers. To remove step selection, first disable `run_preset_steps` as described in S23.
 
-### S18 · Reserve one approved run preset for one queued issue task
+### S18 · Retired unused task preset reservation service
 
-- **Gap:** The base can only change an agent's model for every later run. It cannot record, before claim, which approved tier one task should use, the work class and quality cohort that justified it, or when that choice lapses, so a cheaper tier cannot be scoped to one task.
-- **Reproduce:** At the pin there is no `agent_task_run_preset` table, and `server/internal/service/run_preset_reservation_test.go` fails to build without the patch. With the `CheckLaunch` call removed from `ReserveRunPreset`, the overprivileged, conflicting and over-cap launch cases write a reservation.
-- **Retire when:** Upstream records a one-task preset selection before claim with its revision and provenance, and the launch-check-before-write, single-canary, duplicate, stale-policy, stale-tier, archived-agent, selector-revocation, scope-change, reassignment, expiry, cancellation and rerun fixtures pass on it without this table. It builds on S17.
-- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused and existing ones read as `disabled`. Then revert the PR and run migrations 990003 and 990002 down, which drop the issue index, the scope trigger on `issue` and the table. Revert S22 first; without it no claim or launch path reads the table, so no task runs differently.
+- **Gap:** Historical reservation support had no production caller. PR #314 removes the unreachable service and queries; upstream did not replace it.
+- **Reproduce:** `ReserveRunPreset` had references only in tests and its own implementation. Its deleted tests covered authority, policy, expiry, duplicates and serialization of reservations that no product path could create.
+- **Scope:** Retired by #314. All deployed tables, migrations and `workspace_delete.sql` cleanup stay intact; S23 step presets remain active.
+- **Retire when:** Already retired as unused code. Retain the historical table until a separately authorized migration removes it.
+- **Rollback:** Revert #314; no migration rollback or settings change is required.
 
 ### S19 · Fork changelog on `/changelog` and build version readback
 
@@ -225,19 +227,21 @@ merging or deployment.
 - **Retire when:** Upstream ships a main-commit build that records the same tuple on a runner the fork controls.
 - **Rollback:** Unset `CD_QUALIFY_REPOSITORY` to stop runs, then revert the PR. Published package versions stay until an administrator deletes them. Release builds and CI are unchanged.
 
-### S22 · Freeze a reserved run preset at claim and refuse lapsed or unsupported claims
+### S22 · Retired unused task preset claim pipeline
 
-- **Gap:** The base claim hands a task to any daemon with the agent's current settings. It cannot recheck a task's preset reservation when the task is claimed against one consistent read of scope, policy and selector, pin it to that claim attempt so a redelivery or retry cannot change the tier or reserve its budget again, refuse a daemon that cannot apply it, or keep reserved work from starting on other settings once the check is gone.
-- **Reproduce:** At the pin there is no `agent_task_run_preset_attempt` table, and `server/internal/service/run_preset_claim_test.go` and `server/internal/handler/run_preset_claim_test.go` fail to build without the patch. With the `FreezeRunPreset` call removed from `finalizeClaimDelivery`, both claim paths deliver a reserved task to a daemon without `run-preset-v1`, deliver a lapsed reservation, and deliver a reserved task on the agent's own settings once run presets are switched off or the agent's policy is removed. With scope, policy and selector read in separate statements, a commit placed between them by `TestClaimRunPresetNeverMixesPolicyAndSelectorAcrossACommit` delivers a task that neither state allows. Without the start guard, `TestRunPresetAttemptRollbackFencesPendingWorkAndKeepsReceipts` starts a reserved task that has no attempt.
-- **Retire when:** Upstream rechecks a one-task preset at claim on the runtime and batch paths, stores one immutable snapshot per claim generation, reserves a task's budget on its first attempt only, refuses lapsed reservations, switched-off presets and daemons that cannot apply them before launch, never starts reserved work without its attempt, and the commit-placement, rollback, legacy, duplicate-claim, stale-generation, redelivery-budget, cancellation, scope-change, replaced-preset, lost-rights, expiry, opt-in-off, removed-policy and concurrent-issue fixtures pass on it without this code. It builds on S18.
-- **Rollback:** Set `run_preset_reservations` to false in workspace settings. New reservations are refused, and each task that already holds one is failed before launch at its next claim instead of running on the agent's settings. Reservations and attempts stay as written. The code can then be reverted: the start guard from migration 990004 stays in the database and keeps any reserved task without an attempt for its claim from starting. Migration 990004 down refuses while any attempt or pending reserved task exists, so receipts are kept; it removes the guard and the table only when neither remains. No daemon advertises `run-preset-v1` yet, so no task runs with a preset.
-
+- **Gap:** Historical claim freezing depended on S18 reservations, which had no production caller. PR #314 removes the unreachable claim path rather than replacing it with upstream code.
+- **Reproduce:** With no caller of `ReserveRunPreset`, no reservation or attempt is created through the product. The removed tests fabricated rows to exercise freezing, receipt delivery and latest-attempt hydration.
+- **Scope:** Retired by #314: `FreezeRunPreset`, receipt types, `run-preset-v1`, reservation hydration and related queries/tests. Keep the restricted-response test, stored schema, workspace cleanup and run-label text. S23 continues to apply step presets.
+- **Retire when:** Already retired as unused code. Deployed migrations and tables stay unchanged.
+- **Rollback:** Revert #314 to restore the unused pipeline; no migration rollback is needed.
 
 ### S23 · Run a workflow step on the run preset tier it names
 
 - **Gap:** A workflow step can name a handler and instructions but not the compute its run uses. Every run of an agent uses the agent's one stored model and thinking level, so a routine step and a protected step cost the same unless the workspace keeps several copies of the agent. The stored `run_presets` policy (S17) has no caller that applies a tier.
 - **Reproduce:** At the pin, `PUT /api/issue-workflows/{id}/handoffs/{status}` drops `preset`, and a claimed run of a step-bound task carries the agent's own model. `server/internal/runpreset/step_test.go`, `server/internal/issueworkflow/preset_test.go` and `TestWorkflowStepPresetPicksTheRunModel` fail without the patch.
-- **Scope:** A step that runs an agent stores `preset` (`eco`, `balanced`, `deep`). At claim, a task bound to that step gets the tier `BindWork` picks for the step's work class on the agent's own runtime, when the workspace sets `run_preset_steps`, the agent has a policy, the runtime catalog lists the model and level, the model is in the agent's own lab (`agentreview.LabForModel`), and the task has no reservation. Only model and thinking level change. `multica workflow handoff set --preset` sets it. `multica workspace run-preset` reads and writes `run_preset_steps` and `run_presets`, keeping every other setting; the server takes these writes from a signed-in owner or admin only.
+- **Scope:** A step that runs an agent stores `preset` (`eco`, `balanced`, `deep`). At claim, a task bound to that step gets the tier `BindWork` picks for the step's work class on the agent's own runtime, when the workspace sets `run_preset_steps`, the agent has a policy, the runtime catalog lists the model and level, the model is in the agent's own lab (`agentreview.LabForModel`). Only model and thinking level change. `multica workflow handoff set --preset` sets it. `multica workspace run-preset` reads and writes `run_preset_steps` and `run_presets`, keeping every other setting; the server takes these writes from a signed-in owner or admin only.
+- **History labels:** Successful claim delivery records the effective tier, model and effort in the existing attempt table, atomically with the task token. Issue history returns tier/effort for that claim generation; it never infers old runs from current workflow settings. Failed delivery rolls back the label. No reservation, budget enforcement or migration is added.
+- **Upstream checked:** 568ef1a0b7d0eee26f6221e893c09ad3d9004760 2026-12-27; nearest: none (searched upstream source and public issues/PR search for preset label workflow); lacks: workflow preset claim metadata for comment labels.
 - **Retire when:** Upstream lets a workflow step choose a per-run model tier on the handler's own runtime, and the step, work-class and opt-in fixtures pass on it without this code.
 - **Rollback:** Set `run_preset_steps` to false; claims use the agent's own settings again. Then revert the PR. Stored `preset` fields are ignored.
 

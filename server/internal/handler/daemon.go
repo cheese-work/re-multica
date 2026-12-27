@@ -2800,7 +2800,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			WorkspaceID: parseUUID(resp.WorkspaceID),
 			UserID:      rt.OwnerID,
 			ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true},
-		}, deliveredCommentIDs, commentBackedTask, issueSnapshot, requestHasClientCapability(r, protocol.DaemonCapabilityRunPresetV1), daemonTokens...)
+		}, deliveredCommentIDs, commentBackedTask, issueSnapshot, daemonTokens...)
 		if ferr != nil {
 			slog.Error("batch claim: finalize task claim failed; requeueing claim",
 				"task_id", uuidToString(task.ID), "error", ferr)
@@ -3020,7 +3020,6 @@ func (h *Handler) finalizeClaimDelivery(
 	deliveredCommentIDs []pgtype.UUID,
 	recordCommentReceipt bool,
 	issueSnapshot []byte,
-	runPresetCapable bool,
 	daemonTokens ...db.CreateDaemonTokenParams,
 ) (receipt []pgtype.UUID, deliveryFailure *claimBuildFailure, err error) {
 	var agentOwnerID pgtype.UUID
@@ -3071,19 +3070,12 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
 			return err
 		}
-		attempt, perr := service.FreezeRunPreset(ctx, qtx, *task, runPresetCapable, time.Now(), h.agentCustomArgs)
-		if perr != nil {
-			return perr
+		if response != nil && response.stepPreset != nil {
+			if err := qtx.RecordWorkflowStepPresetAttempt(ctx, *response.stepPreset); err != nil {
+				return fmt.Errorf("record workflow step preset: %w", err)
+			}
 		}
 		if response != nil {
-			response.RunPreset = nil
-			if attempt != nil {
-				response.RunPreset = &RunPresetReceipt{
-					Attempt: attempt.DispatchedAt.Time, ConsumesBudget: attempt.ConsumesBudget, Tier: attempt.Tier, Model: attempt.Model, Effort: attempt.Effort,
-					Servers: attempt.Servers, Limits: attempt.Limits, LaunchDigest: attempt.LaunchDigest,
-					PolicyRevision: attempt.PolicyRevision, PresetRevision: attempt.PresetRevision,
-				}
-			}
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 			response.RuntimeMode = locked.RuntimeMode
 		}
@@ -4046,7 +4038,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		legacyRuntimeRules := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusRulesV1)
 		stepCommands := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusMapV1)
 		projectWorkflow := h.claimProjectWorkflow(r.Context(), issue, task, legacyRuntimeRules, stepCommands)
-		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, resp.Agent); err != nil {
+		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "step run preset", task.WorkflowStep.String)
 		} else if denied != "" {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task,
@@ -5511,7 +5503,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: parseUUID(resp.WorkspaceID),
 		UserID:      runtime.OwnerID,
 		ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true},
-	}, deliveredCommentIDs, commentBackedTask, issueSnapshot, requestHasClientCapability(r, protocol.DaemonCapabilityRunPresetV1), daemonTokens...)
+	}, deliveredCommentIDs, commentBackedTask, issueSnapshot, daemonTokens...)
 	if ferr != nil {
 		outcome = "error_claim_finalize"
 		slog.Error("task claim: failed to finalize token and comment delivery receipt",
@@ -7714,7 +7706,7 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.hydrateTaskUsage(r.Context(), issue.ID, resp)
 		}
-		h.hydrateTaskPresets(r.Context(), tasks, resp)
+		h.hydrateWorkflowStepPresets(r.Context(), tasks, resp)
 	}
 
 	if scope == "subtree" {
@@ -7764,31 +7756,6 @@ func issueTimelineTaskResponse(task AgentTaskResponse) AgentTaskResponse {
 		task.Result = map[string]any{"comment": comment}
 	}
 	return task
-}
-
-// hydrateTaskPresets attaches the run preset each row's latest claim ran on.
-// Display metadata like usage: a failed read leaves the rows without it. It
-// runs before redaction, whose allowlist drops the field on restricted rows.
-func (h *Handler) hydrateTaskPresets(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
-	if len(tasks) == 0 {
-		return
-	}
-	ids := make([]pgtype.UUID, len(tasks))
-	for i, t := range tasks {
-		ids[i] = t.ID
-	}
-	rows, err := h.Queries.ListLatestRunPresetAttemptsByTaskIDs(ctx, ids)
-	if err != nil {
-		slog.Warn("list task run presets failed", "error", err)
-		return
-	}
-	byTask := make(map[string]*TaskPresetData, len(rows))
-	for _, row := range rows {
-		byTask[uuidToString(row.TaskID)] = &TaskPresetData{Tier: row.Tier, Effort: row.Effort}
-	}
-	for i := range resp {
-		resp[i].Preset = byTask[resp[i].ID]
-	}
 }
 
 // hydrateTaskUsage attaches each run's own token usage to the execution-log

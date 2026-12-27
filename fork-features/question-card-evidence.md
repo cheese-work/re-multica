@@ -1,8 +1,8 @@
 ### question-card-evidence · Check evidence before question cards park issues
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #264
 - **Gap:** Question-card parking bypasses the shared transition evidence check.
 - **Reproduce:** Enable transition_evidence_gate and ask a question without decision_kind on an in-progress issue.
 - **Scope:** API payload and CLI --decision-kind; atomic refusal before parking; reopened cards remain usable when proof expires. Default off, no UI change.

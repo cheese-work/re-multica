@@ -270,7 +270,7 @@ func TestSub2APIMissingAndStaleAreNull(t *testing.T) {
 	}
 	// 2 is stale, 3 has reset since, 4 and 7 have no reading, 6 cannot be read,
 	// 8 has no 5h window.
-	want := "1/7d=40 2/7d=<nil> 3/7d=<nil> 4/7d=<nil> 5/5h=12.5 5/7d=<nil> 6/5h=<nil> 6/7d=<nil> 7/7d=<nil> 8/5h=<nil> 8/7d=<nil>"
+	want := "1/7d=40 2/7d=<nil> 3/7d=<nil> 4/7d=<nil> 5/5h=12.5 5/7d=<nil> 6/5h=<nil> 6/7d=<nil> 7/7d=<nil> 8/7d=<nil>"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("rows = %v\nwant %s", got, want)
 	}

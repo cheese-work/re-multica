@@ -26,7 +26,7 @@ type setupReceipt struct {
 	State     string    `json:"state"`
 }
 
-const setupReceiptColumns = `id::text,target_id::text,plan_revision,expires_at,CASE WHEN expires_at>clock_timestamp() AND reserved_slug IS NOT NULL THEN 'planned' ELSE 'expired' END`
+const setupReceiptColumns = `id::text,target_id::text,plan_revision,expires_at,CASE WHEN staged_at IS NOT NULL THEN 'staged' WHEN expires_at>clock_timestamp() AND reserved_slug IS NOT NULL THEN 'planned' ELSE 'expired' END`
 
 // ApplyWorkspaceSetup only commits a receipt and a lease. Staging is a later slice.
 func (h *Handler) ApplyWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +99,7 @@ func (h *Handler) ApplyWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 	if plan == nil {
 		return
 	}
-	if plan.Revision != req.Revision || len(plan.Blockers) > 0 {
+	if plan.Revision != req.Revision || setupHasBlockers(plan) {
 		writeError(w, 409, "stale plan")
 		return
 	}

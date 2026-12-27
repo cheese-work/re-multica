@@ -18,9 +18,10 @@ type setupTarget struct {
 	IssuePrefix string `json:"issue_prefix"`
 }
 type setupChoice struct {
-	Target     setupTarget `json:"target"`
-	Selections []string    `json:"selections"`
-	Overrides  map[string]struct {
+	CopyContext bool        `json:"copy_context,omitempty"`
+	Target      setupTarget `json:"target"`
+	Selections  []string    `json:"selections"`
+	Overrides   map[string]struct {
 		Name string `json:"name"`
 	} `json:"overrides"`
 }
@@ -127,8 +128,18 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 				name = override.Name
 			}
 			// These inventory kinds require unique names within their namespace.
-			if item.Kind == "agent" || item.Kind == "skill" || item.Kind == "workflow" {
+			if item.Kind == "agent" || item.Kind == "skill" || item.Kind == "workflow" || item.Kind == "label" {
 				key := item.Kind + ":" + name
+				if item.Kind == "workflow" || item.Kind == "label" {
+					key = item.Kind + ":" + strings.ToLower(name)
+				}
+				if item.Kind == "label" {
+					var fields struct {
+						ResourceType string `json:"resource_type"`
+					}
+					json.Unmarshal(item.Fields, &fields)
+					key += ":" + fields.ResourceType
+				}
 				if names[key] {
 					duplicateName = true
 				}
