@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/crc32"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -18,7 +19,7 @@ import (
 var classicToken = regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36}\b`)
 var fineToken = regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{82}\b`)
 var privateKey = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----`)
-var shortCommitOption = regexp.MustCompile(`^-([aqsv]*)(?:([mF])(.*))?$`)
+var shortCommitOption = regexp.MustCompile(`^-([anqsv]*)(?:([mFS])(.*))?$`)
 var addedLine = regexp.MustCompile(`\+(\d+)`)
 
 // CheckSecrets scans literal git commit/push additions, never credentials or
@@ -60,7 +61,21 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 		if shells[filepath.Base(words[0])] {
 			for i, flag := range words[1:] {
 				if strings.HasPrefix(flag, "-") && !strings.HasPrefix(flag, "--") && strings.Contains(flag, "c") && i+2 < len(words) {
-					if why := checkSecrets(ctx, words[i+2], cwd, dirty); why != "" {
+					script := i + 2
+					for script < len(words) && strings.HasPrefix(words[script], "-") {
+						flag := words[script]
+						script++
+						if flag == "--" {
+							break
+						}
+						if flag == "-o" || flag == "-O" {
+							script++
+						}
+					}
+					if script >= len(words) {
+						break
+					}
+					if why := checkSecrets(ctx, words[script], cwd, dirty); why != "" {
 						return why
 					}
 					break
@@ -123,10 +138,10 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 					args = args[1:]
 				case a == "--all":
 					all = true
-				case slices.Contains(strings.Fields("--allow-empty --signoff --quiet --verbose --no-edit --amend"), a), strings.HasPrefix(a, "--message="):
+				case slices.Contains(strings.Fields("--allow-empty --signoff --quiet --verbose --no-edit --amend --no-verify --gpg-sign --no-gpg-sign"), a), strings.HasPrefix(a, "--message="), strings.HasPrefix(a, "--gpg-sign="):
 				case a != "-" && short != nil:
 					all = all || strings.Contains(short[1], "a")
-					if short[2] != "" && short[3] == "" {
+					if (short[2] == "m" || short[2] == "F") && short[3] == "" {
 						if len(args) == 0 {
 							return scanUnavailable
 						}
@@ -136,15 +151,7 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 					return scanUnavailable
 				}
 			}
-			diff := []string{"diff", "--cached"}
-			if all {
-				diff = []string{"diff", "HEAD"}
-			} // -a commits tracked worktree content, replacing index changes.
-			patch, err := secretGit(ctx, where, append(diff, "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=0", "--")...)
-			if err != nil {
-				return scanUnavailable
-			}
-			if why := scanSecretPatch(patch); why != "" {
+			if why := scanSecretCommit(ctx, where, all); why != "" {
 				return why
 			}
 			dirty = true
@@ -156,7 +163,12 @@ func checkSecrets(ctx context.Context, command, cwd string, dirty bool) string {
 }
 
 func secretGit(ctx context.Context, cwd string, args ...string) (string, error) {
+	return secretGitInput(ctx, cwd, "", args...)
+}
+
+func secretGitInput(ctx context.Context, cwd, input string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", cwd}, args...)...)
+	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	return string(out), err // Never return subprocess stderr or an exception value.
@@ -212,28 +224,47 @@ func scanSecretPush(ctx context.Context, cwd string, args []string) string {
 		}
 		refs = append(refs, strings.Fields(localTags)...)
 	}
+	var sources []string
 	for _, ref := range refs {
 		source, _, _ := strings.Cut(strings.TrimPrefix(ref, "+"), ":")
-		if source == "" {
-			continue
+		if source != "" {
+			sources = append(sources, source+"^{}")
 		}
-		tip, err := secretGit(ctx, cwd, "rev-parse", "--verify", source+"^{commit}")
+	}
+	if len(sources) == 0 {
+		return ""
+	}
+	// Resolve every source once; annotated tags peel recursively. No per-tag process.
+	types, err := secretGitInput(ctx, cwd, strings.Join(sources, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return scanUnavailable
+	}
+	var commits, objects []string
+	for _, line := range strings.Split(strings.TrimSpace(types), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return scanUnavailable
+		}
+		switch fields[1] {
+		case "commit":
+			commits = append(commits, fields[0])
+		case "blob", "tree":
+			objects = append(objects, fields[0])
+		default:
+			return scanUnavailable
+		}
+	}
+	if len(commits) > 0 {
+		patch, err := secretGitInput(ctx, cwd, strings.Join(commits, "\n")+"\n", "log", "--stdin", "--format=", "-p", "--diff-merges=remerge", "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=0", "--no-renames", "--not", "--remotes="+remote)
 		if err != nil {
 			return scanUnavailable
 		}
-		commits, err := secretGit(ctx, cwd, "rev-list", strings.TrimSpace(tip), "--not", "--remotes="+remote)
-		if err != nil {
-			return scanUnavailable
+		if why := scanSecretPatch(patch); why != "" {
+			return why
 		}
-		for _, commit := range strings.Fields(commits) {
-			patch, err := secretGit(ctx, cwd, "show", "--format=", "--diff-merges=remerge", "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--unified=0", commit, "--")
-			if err != nil {
-				return scanUnavailable
-			}
-			if why := scanSecretPatch(patch); why != "" {
-				return why
-			}
-		}
+	}
+	if len(objects) > 0 {
+		return scanSecretObjects(ctx, cwd, remote, objects)
 	}
 	return ""
 }
@@ -257,7 +288,33 @@ func secretRule(line string) string {
 	return ""
 }
 
-func scanSecretPatch(patch string) string {
+type secretFinding struct {
+	path string
+	line int
+	rule string
+}
+
+func scanSecretPatch(patches ...string) string {
+	findings := secretFindings(patches[0])
+	for _, patch := range patches[1:] {
+		present := make(map[secretFinding]bool)
+		for _, finding := range secretFindings(patch) {
+			present[finding] = true
+		}
+		findings = slices.DeleteFunc(findings, func(f secretFinding) bool { return !present[f] })
+	}
+	if len(findings) == 0 {
+		return ""
+	}
+	f := findings[0]
+	for _, pattern := range []*regexp.Regexp{classicToken, fineToken, privateKey} {
+		f.path = pattern.ReplaceAllString(f.path, "[REDACTED]")
+	}
+	return fmt.Sprintf("secret-guard: file=%q line=%d rule=%s", f.path, f.line, f.rule)
+}
+
+func secretFindings(patch string) []secretFinding {
+	var findings []secretFinding
 	path, number, inHunk := "unknown", 0, false
 	for _, line := range strings.Split(patch, "\n") {
 		switch {
@@ -272,14 +329,92 @@ func scanSecretPatch(patch string) string {
 			}
 		case strings.HasPrefix(line, "+"):
 			if rule := secretRule(line[1:]); rule != "" {
-				for _, p := range []*regexp.Regexp{classicToken, fineToken, privateKey} {
-					path = p.ReplaceAllString(path, "[REDACTED]")
-				}
-				return fmt.Sprintf("secret-guard: file=%q line=%d rule=%s", path, number, rule)
+				findings = append(findings, secretFinding{path, number, rule})
 			}
 			number++
 		case strings.HasPrefix(line, " "):
 			number++
+		}
+	}
+	return findings
+}
+
+// MERGE_HEAD is local state, including all octopus parents. A merge introduces
+// a finding only where that final index/worktree line is new against every parent.
+func scanSecretCommit(ctx context.Context, cwd string, all bool) string {
+	mergePath, err := secretGit(ctx, cwd, "rev-parse", "--git-path", "MERGE_HEAD")
+	if err != nil {
+		return scanUnavailable
+	}
+	path := strings.TrimSpace(mergePath)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return scanUnavailable
+	}
+	parents := append([]string{"HEAD"}, strings.Fields(string(data))...)
+	var patches []string
+	for _, parent := range parents {
+		args := []string{"diff", "--cached"}
+		if all {
+			args = []string{"diff", parent}
+		} else if parent != "HEAD" || len(parents) > 1 {
+			args = append(args, parent)
+		}
+		patch, err := secretGit(ctx, cwd, append(args, "--no-color", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", "--")...)
+		if err != nil {
+			return scanUnavailable
+		}
+		patches = append(patches, patch)
+	}
+	return scanSecretPatch(patches...)
+}
+
+// Non-commit tag roots publish whole objects. Exclude every object reachable
+// from the named remote before scanning only new blob contents, in one batch.
+func scanSecretObjects(ctx context.Context, cwd, remote string, roots []string) string {
+	ids, err := secretGitInput(ctx, cwd, strings.Join(roots, "\n")+"\n", "rev-list", "--stdin", "--objects", "--no-object-names", "--not", "--remotes="+remote)
+	if err != nil {
+		return scanUnavailable
+	}
+	// Git may retain explicit non-commit roots even when reachable from a
+	// negative commit. Subtract remote object reachability explicitly as well.
+	known, err := secretGit(ctx, cwd, "rev-list", "--objects", "--no-object-names", "--remotes="+remote)
+	if err != nil {
+		return scanUnavailable
+	}
+	published := make(map[string]bool)
+	for _, id := range strings.Fields(known) {
+		published[id] = true
+	}
+	pending := strings.Fields(ids)
+	pending = slices.DeleteFunc(pending, func(id string) bool { return published[id] })
+	if len(pending) == 0 {
+		return ""
+	}
+	ids = strings.Join(pending, "\n") + "\n"
+	output, err := secretGitInput(ctx, cwd, ids, "cat-file", "--batch")
+	if err != nil {
+		return scanUnavailable
+	}
+	for output != "" {
+		header, rest, ok := strings.Cut(output, "\n")
+		fields := strings.Fields(header)
+		if !ok || len(fields) != 3 {
+			return scanUnavailable
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size < 0 || size >= len(rest) {
+			return scanUnavailable
+		}
+		content := rest[:size]
+		output = rest[size+1:]
+		if fields[1] == "blob" {
+			if why := scanSecretPatch("+++ tag-object\n@@ -0,0 +1 @@\n+" + strings.ReplaceAll(content, "\n", "\n+")); why != "" {
+				return why
+			}
 		}
 	}
 	return ""
