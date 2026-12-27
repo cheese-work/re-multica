@@ -223,6 +223,13 @@ jobs:
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
         run: node scripts/cd-deploy.mjs verify
+      - name: Publish the signed daemon policy for the served build
+        # Rollback reports its served predecessor. Never publish a failed candidate.
+        if: ${{ always() && steps.verify.outputs.served != '' }}
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+          SERVED_SHA: ${{ steps.verify.outputs.served }}
+        run: node scripts/daemon-release.mjs "$HOST_CONFIG" "$SERVED_SHA"
 
   # Records what E5 serves now as a `live` GitHub deployment, which releases work waiting for a
   # deployment: the candidate after a passed verify, or the commit a rollback restored. It checks
