@@ -69,7 +69,7 @@ jobs:
       # scripts/**/*.test.mjs suite runs through `pnpm test:scripts` in the
       # frontend-quality action.
       - name: Test CI selection
-        run: node --test scripts/ci-scope.test.mjs scripts/go-test-scope.test.mjs scripts/go-affected-packages.test.mjs
+        run: node --test scripts/ci-scope.test.mjs scripts/go-test-scope.test.mjs scripts/go-affected-packages.test.mjs scripts/cd-deploy.test.mjs && if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then node scripts/cd-deploy.mjs migrations HEAD^1; fi
 
       - name: Check verification feature map
         run: node scripts/check-verification-map.mjs

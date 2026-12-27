@@ -265,7 +265,12 @@ function history(largeHistory = false) {
   const destructive = commit("server/migrations/990400_drop.up.sql", "ALTER TABLE y DROP COLUMN id;");
   git(dir, "checkout", "-q", "-b", "fk-drop", plain);
   const fkDrop = commit("server/migrations/990500_fk.up.sql", "ALTER TABLE y DROP CONSTRAINT y_fk;");
-  return { dir, base, live, plain, migrating, side, renamed, additive, destructive, fkDrop };
+  git(dir, "checkout", "-q", "-b", "reviewed", plain);
+  const triggerSQL = "CREATE FUNCTION f() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql; CREATE TRIGGER t BEFORE INSERT ON y FOR EACH ROW EXECUTE FUNCTION f();";
+  const trigger = commit("server/migrations/990600_trigger.up.sql", triggerSQL);
+  const misplaced = commit("server/migrations/990600_trigger.up.sql", "\n-- old-version-safe: misplaced reason\n" + triggerSQL);
+  const marked = commit("server/migrations/990600_trigger.up.sql", "-- old-version-safe: old inserts retain their values\n" + triggerSQL);
+  return { dir, base, live, plain, migrating, side, renamed, additive, destructive, fkDrop, trigger, marked, misplaced };
 }
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
@@ -277,7 +282,7 @@ function e5({ largeHistory = false, marker = "clear", backup = true, broken = []
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
     "BACKEND_CONTAINER=be", "WEB_CONTAINER=fe", "READY_SECONDS=0", "OBSERVE_SECONDS=20", ...(backup ? ["BACKUP=/opt/e5/backup"] : [])].join("\n"));
   // The commit each image reports on /health; images in `broken` never become healthy.
-  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed, [dg("7")]: h.additive, [dg("8")]: h.destructive };
+  const commitOf = { [dg("a")]: h.live, [dg("1")]: h.plain, [dg("3")]: h.migrating, [dg("5")]: h.side, [dg("6")]: h.renamed, [dg("7")]: h.additive, [dg("8")]: h.destructive, [dg("9")]: h.marked };
   const host = { running: { be: ref("backend", "a"), fe: ref("web", "a") }, calls: [], images: [], dead: new Set(), tracked: new Set(), onSleep: () => {} };
   const lastJob = { run: "100", attempt: "1", runner: "e5-1" };
   if (marker) {
@@ -869,4 +874,41 @@ test("SQL line comments end at CR, LF and CRLF before destructive statements", (
     assert.equal(mod.additiveSQL("CREATE TABLE n (a int) -- c" + newline + "; DROP TABLE y"), false);
     assert.equal(mod.additiveSQL("-- c" + newline + "CREATE TABLE n (a int);"), true);
   }
+});
+
+
+test("reviewed marker requires a first-line reason and never permits destructive DDL", () => {
+  const sql = readFileSync(repoFile("server/migrations/990031_workspace_setup_quarantine.up.sql"), "utf8");
+  const mark = "-- old-version-safe: previous code tolerates this schema\n";
+  assert.equal(mod.additiveSQL(sql), false);
+  assert.equal(mod.additiveSQL(mark + sql), true);
+  for (const prefix of ["-- old-version-safe:   \n", "\n" + mark, "-- old-version-safe:\nreason\n"])
+    assert.equal(mod.additiveSQL(prefix + sql), false);
+  for (const ddl of ["DROP TABLE x", 'DROP TABLE "x"', "ALTER TABLE x DROP COLUMN y", "ALTER TABLE x DROP y", "TRUNCATE x", "ALTER TABLE x RENAME TO y", "ALTER TABLE x ALTER COLUMN y TYPE int", "ALTER TABLE x ALTER y SET DATA TYPE int"])
+    assert.equal(mod.additiveSQL(mark + ddl + ";"), false, ddl);
+  assert.equal(mod.additiveSQL(mark + "CREATE FUNCTION f() RETURNS void AS $body$ BEGIN DROP TABLE x; END; $body$ LANGUAGE plpgsql;"), true);
+  assert.equal(mod.additiveSQL(mark + "CREATE FUNCTION f() RETURNS void AS $$ BEGIN END; $$ LANGUAGE plpgsql; DROP TABLE x;"), false);
+  assert.equal(mod.additiveSQL(mark + "/* outer /* inner */ DROP TABLE x; */"), false);
+});
+
+
+test("reviewed trigger plans, deploys and rolls back on slots through the real gate", async () => {
+  const e = e5();
+  assert.equal(await e.go({ sha: e.h.trigger, slot: true, automatic: true, plan: true, dryRun: true }), "approval");
+  assert.equal(await e.go({ sha: e.h.misplaced, slot: true, automatic: true, plan: true, dryRun: true }), "approval");
+  assert.equal(await e.go({ sha: e.h.marked, slot: true, automatic: true, plan: true, dryRun: true }), "planned");
+  assert.equal(await e.go({ sha: e.h.marked, backend: ref("backend", "9"), web: ref("web", "9"), slot: true }), "deployed");
+  const bad = e5({ broken: [dg("9")] });
+  await assert.rejects(bad.go({ sha: bad.h.marked, backend: ref("backend", "9"), web: ref("web", "9"), slot: true }), /rolled back to/);
+  assert.equal(bad.read().rolledBackFrom, bad.h.marked);
+  assert.equal(bad.read().state, "suspended");
+});
+
+test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {
+  const h = history();
+  const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });
+  git(h.dir, "checkout", "-q", h.trigger);
+  assert.match(notice(), /::notice::.*server\/migrations\/990600_trigger.up.sql/);
+  git(h.dir, "checkout", "-q", h.marked);
+  assert.doesNotMatch(notice(), /::notice::/);
 });
