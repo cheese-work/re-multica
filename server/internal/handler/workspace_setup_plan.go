@@ -18,9 +18,10 @@ type setupTarget struct {
 	IssuePrefix string `json:"issue_prefix"`
 }
 type setupChoice struct {
-	Target     setupTarget `json:"target"`
-	Selections []string    `json:"selections"`
-	Overrides  map[string]struct {
+	CopyContext bool        `json:"copy_context,omitempty"`
+	Target      setupTarget `json:"target"`
+	Selections  []string    `json:"selections"`
+	Overrides   map[string]struct {
 		Name string `json:"name"`
 	} `json:"overrides"`
 }
