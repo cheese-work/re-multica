@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -204,6 +205,40 @@ func TestManagedGitHubGrantRevokesIssuedToken(t *testing.T) {
 			testHandler.sweepManagedGitHubGrants(t.Context())
 			readCommit("after-removal", http.StatusUnauthorized)
 		})
+	}
+}
+
+func TestManagedGitHubGrantRevokesAfterWorkspaceDeletion(t *testing.T) {
+	configureManagedRepoGrantEncryption(t)
+	fake := newFakeRepositoryGitHub(t, "example")
+	fixture := newBulkDeleteFixture(t, "handler-tests-delete-managed-github-grant")
+	var grantID pgtype.UUID
+	if err := testPool.QueryRow(t.Context(), `
+INSERT INTO managed_github_grant (workspace_id, runtime_id, agent_id, task_id, principals)
+SELECT $1, runtime_id, agent_id, id, ARRAY[$3::uuid]
+FROM agent_task_queue WHERE agent_id = $2 LIMIT 1
+RETURNING id`, fixture.wsID, fixture.agentID, testUserID).Scan(&grantID); err != nil {
+		t.Fatalf("create grant: %v", err)
+	}
+	dbfx.Cleanup(t, "DELETE FROM managed_github_grant WHERE id=$1", grantID)
+	if pending, err := testHandler.sealManagedGitHubGrant(t.Context(), grantID, parseUUID(fixture.wsID), repositoriesInstallationToken{
+		Token: fakeRepositoryToken, ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil || pending {
+		t.Fatalf("seal grant: pending=%t, error=%v", pending, err)
+	}
+	if response := deleteWorkspaceWithDeadline(t, fixture.wsID, 15*time.Second, func() {}); response.Code != http.StatusNoContent {
+		t.Fatalf("delete workspace: status %d, body %s", response.Code, response.Body)
+	}
+	var pending bool
+	if err := testPool.QueryRow(t.Context(), "SELECT pending_revoke FROM managed_github_grant WHERE id=$1", grantID).Scan(&pending); err != nil || !pending {
+		t.Fatalf("workspace deletion must retain the queued grant: pending=%t, error=%v", pending, err)
+	}
+	testHandler.sweepManagedGitHubGrants(t.Context())
+	fake.mu.Lock()
+	revoked := fake.revoked
+	fake.mu.Unlock()
+	if revoked != 1 || bulkDeleteCount(t, "SELECT count(*)::int FROM managed_github_grant WHERE id=$1", grantID) != 0 {
+		t.Fatal("the worker must revoke and remove the retained grant")
 	}
 }
 
