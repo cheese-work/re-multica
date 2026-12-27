@@ -12,6 +12,49 @@ servers:
 security:
   - pluginBearer: []
 paths:
+  /issues:
+    get:
+      operationId: listIssues
+      parameters:
+        - {name: status, in: query, schema: {type: string}}
+        - {name: status_category, in: query, schema: {type: string}}
+        - {name: project_id, in: query, schema: {type: string}}
+        - {name: assignee_id, in: query, schema: {type: string}}
+        - {name: has_active_tasks, in: query, schema: {type: boolean}}
+        - {name: limit, in: query, schema: {type: integer}}
+        - {name: cursor, in: query, schema: {type: string}}
+      x-multica-contract: shared_resource
+      x-multica-scope: issues:read
+      responses:
+        "200":
+          description: Authorized resources; collection pages include total and next_cursor
+        default:
+          $ref: "#/components/responses/Problem"
+  /docs:
+    get:
+      operationId: listDocs
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200}}
+        - {name: cursor, in: query, schema: {type: string, format: uuid}}
+      x-multica-contract: shared_resource
+      x-multica-scope: docs:read
+      responses:
+        "200":
+          description: Authorized resources; collection pages include total and next_cursor
+        default:
+          $ref: "#/components/responses/Problem"
+  /docs/{doc_id}:
+    get:
+      operationId: getDoc
+      parameters:
+        - {name: doc_id, in: path, required: true, schema: {type: string, format: uuid}}
+      x-multica-contract: shared_resource
+      x-multica-scope: docs:read
+      responses:
+        "200":
+          description: Authorized resources; collection pages include total and next_cursor
+        default:
+          $ref: "#/components/responses/Problem"
   /context:
     get:
       operationId: getPluginContext
@@ -399,6 +442,8 @@ components:
         - metadata
         - properties
       properties:
+        url: { type: string, format: uri-reference, description: Workspace-relative issue URL }
+        active_task_count: { type: integer, format: int32 }
         id: { type: string }
         workspace_id: { type: string }
         number: { type: integer, format: int32 }

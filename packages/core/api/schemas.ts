@@ -307,6 +307,7 @@ export const PluginPreviewSchema = z.object({
   installed: z.boolean().default(false),
   installed_version: z.string().optional(),
   added_scopes: z.array(z.string()).default([]),
+  retained_read_grants: z.array(z.string()).default([]),
 }).loose();
 
 export const EMPTY_PLUGIN_PREVIEW: PluginPreview = {

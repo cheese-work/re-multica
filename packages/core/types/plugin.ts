@@ -117,6 +117,7 @@ export interface PluginPreview {
   installed_version?: string;
   /** Scopes this install would add on top of what is already granted. */
   added_scopes?: string[];
+ retained_read_grants?: string[];
 }
 
 export interface PluginPreviewRequest {
@@ -124,6 +125,7 @@ export interface PluginPreviewRequest {
 }
 
 export interface PluginInstallRequest {
+ preserve_read_grants?: boolean;
   version_id: string;
   granted_scopes: string[];
 }

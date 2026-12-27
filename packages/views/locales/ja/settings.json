@@ -818,6 +818,9 @@
       "secret_set": "保存済み — 新しい値を入力すると置き換わります"
     },
     "scopes": {
+      "docs_read": "ワークスペースのドキュメントを読む",
+      "private_doc_read": "非公開ドキュメント {{id}} を読む",
+      "private_project_read": "非公開プロジェクト {{id}} の課題を読む",
       "issues_read": "タスクを読み取る",
       "issues_write": "タスクを作成・編集する",
       "comments_read": "コメントを読み取る",
