@@ -57,18 +57,37 @@ type perfRecorder struct {
 }
 
 type perfStatement struct {
-	SQL  string
-	Args []any
+	SQL     string
+	Args    []any
+	Elapsed time.Duration
+	Err     error
+}
+
+type perfTraceKey struct{}
+type perfTrace struct {
+	index int
+	start time.Time
 }
 
 func (r *perfRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	r.mu.Lock()
 	r.stmts = append(r.stmts, perfStatement{SQL: data.SQL, Args: data.Args})
+	index := len(r.stmts) - 1
 	r.mu.Unlock()
-	return ctx
+	return context.WithValue(ctx, perfTraceKey{}, perfTrace{index, time.Now()})
 }
 
-func (r *perfRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (r *perfRecorder) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	// pgx batch rows can emit QueryEnd without QueryStart on this tracer.
+	trace, ok := ctx.Value(perfTraceKey{}).(perfTrace)
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stmts[trace.index].Elapsed = time.Since(trace.start)
+	r.stmts[trace.index].Err = data.Err
+}
 
 func (r *perfRecorder) take() []perfStatement {
 	r.mu.Lock()
@@ -717,5 +736,16 @@ func testPerfDaemonClaim(t *testing.T) {
 			}
 			t.Logf("daemon_claim queue=%d statements=1 duration=%v", size, elapsed)
 		})
+	}
+}
+
+func TestPerfRecorderHandlesBatchQueryEnd(t *testing.T) {
+	recorder := &perfRecorder{}
+	recorder.TraceQueryEnd(context.Background(), nil, pgx.TraceQueryEndData{})
+	ctx := recorder.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	recorder.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: context.Canceled})
+	stmts := recorder.take()
+	if len(stmts) != 1 || stmts[0].Err != context.Canceled {
+		t.Fatalf("lost query error: %+v", stmts)
 	}
 }

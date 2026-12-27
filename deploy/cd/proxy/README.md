@@ -29,8 +29,13 @@ uses it only when the host config names its state directory. The CD rehearsal is
    curl -fsS http://127.0.0.1:13100/api/config
    ```
 
-4. Add `PROXY_STATE_DIR=<that directory>` to the host config of `cd-deploy.mjs`. Each cutover now holds
-   requests while it replaces the containers.
+4. Set `HEALTH_URL` and `READY_URL` in the host config of `cd-deploy.mjs` to the backend's
+   published loopback HTTP port (for example `http://127.0.0.1:8080/health` and
+   `http://127.0.0.1:8080/readyz`). They must bypass both proxy listeners and public ingress.
+   Then add `PROXY_STATE_DIR=<that directory>`. Each cutover holds requests while it replaces
+   the containers. The CLI rejects health/readiness URLs that do not use that backend port,
+   before pulling images, changing the marker or holding requests. Checking through the hold
+   proxy would make both cutover and rollback wait for their own release.
 
 `BACKEND_PORT` and `FRONTEND_PORT` are the published ports of the stack (default 8080 and 3000).
 `PROXY_API_PORT` and `PROXY_WEB_PORT` change the ports of the proxy.

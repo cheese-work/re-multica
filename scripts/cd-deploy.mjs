@@ -217,6 +217,24 @@ export function admit(ev, run, { sha, repository }) {
 const HOST_KEYS = ["COMPOSE", "HEALTH_URL", "READY_URL", "STATE_DIR", "BACKEND_CONTAINER", "WEB_CONTAINER"];
 const seconds = (v, d) => (/^\d+$/.test(v ?? "") ? Number(v) : d);
 
+// Resolve the published container port, never the public ingress that a hold can close.
+function publishedOrigin(run, podman, container, env) {
+  const r = run(podman, ["port", container], { encoding: "utf8", timeout: 60_000, env });
+  const [, host, port] = (r.status === 0 && r.stdout.match(/\/tcp -> (\S+):(\d+)/)) || [];
+  return port ? `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}` : "";
+}
+
+function checkHoldHealth(cfg, run, podman, env) {
+  if (!cfg.PROXY_STATE_DIR) return;
+  const base = publishedOrigin(run, podman, cfg.BACKEND_CONTAINER, env);
+  fail(["HEALTH_URL", "READY_URL"].filter((key) => {
+    try {
+      const url = new URL(cfg[key]);
+      return !base || url.origin !== base || url.hostname !== "127.0.0.1";
+    } catch { return true; }
+  }).map((key) => `${key} must bypass the hold proxy: use the backend's published loopback HTTP port`));
+}
+
 // Cuts E5 over to the candidate's pinned digests and reads it back; on failure restores the
 // predecessor by digest when the schema allows. State lives in STATE_DIR/marker.json: only a
 // `clear` marker whose commit and digests match what E5 runs lets a cutover start. With `verify`,
@@ -235,6 +253,7 @@ export async function cutover(o, deps = {}) {
     if (r.error || r.status !== 0) throw new GateError(`${cmd} ${args[0] ?? ""} failed: ${(r.error?.message ?? r.stderr ?? "").trim().split("\n").pop()}`);
     return trim ? (r.stdout ?? "").trim() : (r.stdout ?? "");
   };
+  if (!o.verify) checkHoldHealth(cfg, run, podman, env);
   const markerPath = join(cfg.STATE_DIR, "marker.json");
   const save = (m) => {
     if (o.dryRun) return;
@@ -252,10 +271,8 @@ export async function cutover(o, deps = {}) {
   // podman reports a container as running while its port forwarder is dead, so ask the published
   // port for a page and for an API call that the web container passes on to the backend.
   const webServes = async () => {
-    const r = run(podman, ["port", cfg.WEB_CONTAINER], { encoding: "utf8", timeout: 60_000, env });
-    const [, host, port] = (r.status === 0 && r.stdout.match(/\/tcp -> (\S+):(\d+)/)) || [];
-    if (!port) return false;
-    const base = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`;
+    const base = publishedOrigin(run, podman, cfg.WEB_CONTAINER, env);
+    if (!base) return false;
     return (await Promise.all([get(`${base}/login`), get(`${base}/api/config`)])).every((p) => p?.ok);
   };
   const live = async () => {
