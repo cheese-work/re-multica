@@ -1,0 +1,4 @@
+{
+  "lines": 200,
+  "repayment": "RC-762: no production removal is claimed. Repay through upstream acceptance and removal of the run-bound metadata token purpose, or equivalent production deletions. Signing must remain behind the trusted daemon/runtime authorization boundary; moving it into an untrusted run/plugin would expose the broker secret."
+}
