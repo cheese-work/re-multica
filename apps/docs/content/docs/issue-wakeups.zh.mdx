@@ -219,3 +219,5 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "检�
 - [自动化](/autopilots) — 按时间表或 Webhook 开始重复工作。
 - [运行](/tasks) — 查看唤醒开始的运行。
 - [任务](/issues) — 子任务和阶段。
+
+超过两小时的定时器会显示 CLI 提示：等待已存储的事实时，使用 `--until-pr`、`--until-deployed` 或 `--until-issue`。定时器保持不变。启用 `stopped_issue_check` 后，已完成但没有下一步的运行可立即唤醒负责人一次。活动运行、有效唤醒规则、未回答问题、阻塞项或未关闭子任务会阻止恢复。恢复运行不会再次启动自身。
