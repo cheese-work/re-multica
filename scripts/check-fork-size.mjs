@@ -4,6 +4,8 @@
 // PR_BODY may carry a reviewer-assessed "Fork size exemption: <reason>" line.
 import { execFileSync } from "node:child_process";
 
+const FORK_TOTAL_CEILING = 32640;
+
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -55,6 +57,15 @@ function fork(commit, upstream) {
   return total;
 }
 
+// Read the committed budget, so --head uses the selected revision's ceiling.
+function ceiling(commit, bootstrap = false) {
+  const source = git("show", `${commit}:scripts/check-fork-size.mjs`);
+  const match = /^const FORK_TOTAL_CEILING = (\d+);$/m.exec(source);
+  if (!match && bootstrap) return FORK_TOTAL_CEILING; // first rollout over the old script
+  if (!match) throw new Error("missing fork total ceiling");
+  return Number(match[1]);
+}
+
 try {
   const { head, base, upstream, main } = options();
   const total = fork(head, upstream);
@@ -63,11 +74,16 @@ try {
   console.log(`PR size: ${size} production lines (limit 300)`);
   console.log(`Fork total: ${total} production lines`);
   console.log(`Change against main: ${change} production lines`);
-  if (size > 300) {
+  const limit = ceiling(head);
+  const previous = ceiling(main, true);
+  console.log(`Fork total ceiling: ${limit} production lines`);
+  if (limit > previous) throw new Error(`fork total ceiling cannot rise above ${previous}`);
+  if (total < limit) throw new Error(`lower the fork total ceiling to ${total}`);
+  if (size > 300 || total > limit) {
     if (/^[ \t]*Fork size exemption:[ \t]*\S[^\r\n]*$/im.test(process.env.PR_BODY ?? "")) {
       console.log("PR description carries an exemption; independent review must assess the reason.");
     } else {
-      throw new Error("PR exceeds 300 production lines. Split it, use a plugin, or add Fork size exemption: <reason> to the PR body.");
+      throw new Error("PR exceeds 300 production lines or the fork total ceiling. Split it, use a plugin, or add Fork size exemption: <what leaves in return, or owner ordered feature> to the PR body.");
     }
   }
 } catch (error) {

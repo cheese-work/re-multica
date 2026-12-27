@@ -21,18 +21,20 @@ function fixture(t) {
   };
   const commit = () => { git("add", "."); git("commit", "--allow-empty", "-m", "fixture"); return git("rev-parse", "HEAD"); };
   git("init", "-b", "main");
+  const ceiling = n => { mkdirSync(join(cwd, "scripts"), { recursive: true }); writeFileSync(join(cwd, "scripts/check-fork-size.mjs"), `const FORK_TOTAL_CEILING = ${n};\n`); };
+  ceiling(32640);
   commit();
   git("update-ref", "refs/remotes/upstream/main", "HEAD");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   const check = (args = [], body = "") => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
     cwd, env: { ...env, PR_BODY: body }, encoding: "utf8",
   });
-  return { git, put, commit, check };
+  return { git, put, commit, check, ceiling };
 }
 
 test("300 production lines pass and 301 fail, with all three counts printed", (t) => {
   const f = fixture(t);
-  f.put("server/feature.go", 300); f.commit();
+  f.put("server/feature.go", 300); f.ceiling(300); f.commit();
   const pass = f.check();
   assert.equal(pass.status, 0, pass.stderr);
   assert.match(pass.stdout, /PR size: 300/);
@@ -46,7 +48,7 @@ test("300 production lines pass and 301 fail, with all three counts printed", (t
 });
 
 test("301 needs a nonempty exemption on its own line", (t) => {
-  const f = fixture(t); f.put("apps/web/feature.tsx", 301); f.commit();
+  const f = fixture(t); f.put("apps/web/feature.tsx", 301); f.ceiling(301); f.commit();
   for (const body of ["", "Fork size exemption:", "Fork size exemption:\nNo reason on the line", "text Fork size exemption: reason"]) {
     assert.equal(f.check([], body).status, 1, body);
   }
@@ -56,7 +58,7 @@ test("301 needs a nonempty exemption on its own line", (t) => {
 test("a sync merge alone costs zero even while upstream advances", (t) => {
   const f = fixture(t);
   f.git("branch", "upstream-work");
-  f.put("server/fork.go", 100); f.commit();
+  f.put("server/fork.go", 100); f.ceiling(100); f.commit();
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.git("checkout", "upstream-work");
   f.put("server/upstream.go", 900); f.commit();
@@ -69,9 +71,9 @@ test("a sync merge alone costs zero even while upstream advances", (t) => {
 });
 
 test("deleting production code produces a negative size", (t) => {
-  const f = fixture(t); f.put("server/fork.go", 400); f.commit();
+  const f = fixture(t); f.put("server/fork.go", 400); f.ceiling(400); f.commit();
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
-  f.put("server/fork.go", 50); f.commit();
+  f.put("server/fork.go", 50); f.ceiling(50); f.commit();
   const result = f.check();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /PR size: -350/);
@@ -79,7 +81,7 @@ test("deleting production code produces a negative size", (t) => {
 
 test("stacked PRs exclude their own base and report the full change against main", (t) => {
   const f = fixture(t); f.put("server/lower.go", 301); const base = f.commit();
-  f.put("packages/core/top.ts", 300); const head = f.commit();
+  f.put("packages/core/top.ts", 300); f.ceiling(601); const head = f.commit();
   // Move the worktree away from head to prove --head measures commits, not files.
   f.git("checkout", "--detach", "origin/main");
   const result = f.check(["--base", base, "--head", head]);
@@ -113,7 +115,7 @@ test("production filtering counts all supported languages and excludes tests, he
     "server/pkg/db/generated/db.go", "packages/core/paths/reserved-slugs.ts", "apps/docs/example.ts",
     "docs/example.go", "design/schema.sql", "fork-features/sample.go", "scripts/sample.go",
     ".github/sample.sql", ".agents/sample.go", ".claude/sample.sql", "e2e/sample.go", "root.ts"]) f.put(path, 1000);
-  f.commit();
+  f.ceiling(14); f.commit();
   const result = f.check();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /PR size: 14 /);
@@ -125,7 +127,7 @@ test("renames across the production boundary, unusual paths and binaries are cou
   f.git("mv", "docs/example.go", "production.go"); f.commit();
   assert.equal(f.check().status, 1);
   f.git("mv", "production.go", "docs/example.go"); f.commit();
-  f.put("server/tab\tand\nnewline.go", 1); f.commit();
+  f.put("server/tab\tand\nnewline.go", 1); f.ceiling(1); f.commit();
   assert.match(f.check().stdout, /PR size: 1 /);
   f.put("server/binary.go", 1);
   writeFileSync(join(f.git("rev-parse", "--show-toplevel"), "server/binary.go"), Buffer.from([0, 1, 2]));
@@ -133,4 +135,28 @@ test("renames across the production boundary, unusual paths and binaries are cou
   const binary = f.check([], "Fork size exemption: reason");
   assert.equal(binary.status, 1);
   assert.match(binary.stderr, /cannot count binary production file/);
+});
+
+
+test("total ceiling blocks incremental growth, permits a reviewed exemption, and cannot rise", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 32640); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/small.go", 1); f.commit();
+  assert.equal(f.check().status, 1);
+  assert.match(f.check().stderr, /ceiling/);
+  assert.equal(f.check([], "Fork size exemption: owner ordered the feature").status, 0);
+  f.ceiling(32641); f.commit();
+  assert.equal(f.check([], "Fork size exemption: owner ordered the feature").status, 1);
+});
+
+test("every reduction ratchets the ceiling to the reached total", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 100); f.commit();
+  assert.equal(f.check().status, 1);
+  assert.match(f.check().stderr, /lower.*100/);
+  f.ceiling(100); f.commit();
+  assert.equal(f.check().status, 0, f.check().stderr);
+  f.ceiling(99); f.commit();
+  assert.equal(f.check().status, 1);
 });
