@@ -2,10 +2,30 @@
 // Callers resolve current membership and resource access before asking Can.
 package capability
 
+import "strings"
+
 // Capability names an action, independently of a workspace role.
 type Capability string
 
 const (
+	WorkspaceReadFull    Capability = "workspace.read.full"
+	ProjectReadWorkspace Capability = "project.read.workspace"
+	MCPLogWrite          Capability = "mcp.log.write"
+	AgentReadAny         Capability = "agent.read.any"
+	StorageQuotaRead     Capability = "storage.quota.read"
+	RepositoryRead       Capability = "repository.read"
+	PluginActionRead     Capability = "plugin.action.read"
+	AppUsageReadAny      Capability = "app.usage.read.any"
+	RunReadAny           Capability = "run.read.any"
+	AttachmentDeleteAny  Capability = "attachment.delete.any"
+	WorkspaceSetupExport Capability = "workspace.setup.export"
+	ViewManageOwn        Capability = "view.manage.own"
+	SecretScanManage     Capability = "secret_scan.manage"
+	ChannelUse           Capability = "channel.use"
+	ProjectChatRead      Capability = "project.chat.read"
+	InboxRead            Capability = "inbox.read"
+	AgentManageOwn       Capability = "agent.manage.own"
+
 	WorkflowRead        Capability = "workflow.read"
 	WorkflowSummaryRead Capability = "workflow.summary.read"
 	AutopilotRead       Capability = "autopilot.read"
@@ -58,7 +78,8 @@ const (
 	AgentSecretsReadAny   Capability = "agent.secrets.read.any"
 	SkillRead             Capability = "skill.read"
 	SkillManageAny        Capability = "skill.manage.any"
-	SquadManage           Capability = "squad.manage"
+	SquadCreate           Capability = "squad.create"
+	SquadManageAny        Capability = "squad.manage.any"
 	AutopilotManageAny    Capability = "autopilot.manage.any"
 	RuntimeRead           Capability = "runtime.read"
 	RuntimeManageAny      Capability = "runtime.manage.any"
@@ -84,11 +105,29 @@ type definition struct {
 // Resource carries a resolved resource decision, not a role bypass. Visible
 // must include workspace binding, private membership and credential limits.
 // Listed additionally requires the action's resource allow-list or ownership.
-// Owned must be resolved from the agent owner for an own-secret decision.
+// Owned must be resolved from the resource owner for an own-scoped decision.
 // Failed lookups must leave these fields false.
 type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	WorkspaceReadFull:    {"OAM", true},
+	ProjectReadWorkspace: {"OAM", true},
+	MCPLogWrite:          {"OAM", true},
+	AgentReadAny:         {"OA", true},
+	StorageQuotaRead:     {"OAM", true},
+	RepositoryRead:       {"OAM", true},
+	PluginActionRead:     {"OAM", true},
+	AppUsageReadAny:      {"OA", true},
+	RunReadAny:           {"OA", true},
+	AttachmentDeleteAny:  {"OA", true},
+	WorkspaceSetupExport: {"O", true},
+	ViewManageOwn:        {"OAM", true},
+	SecretScanManage:     {"OA", true},
+	ChannelUse:           {"OAM", true},
+	ProjectChatRead:      {"OAM", true},
+	InboxRead:            {"OAMG", true},
+	AgentManageOwn:       {"OAM", true},
+
 	WorkflowRead:        {"OAM", true},
 	WorkflowSummaryRead: {"OAMG", true},
 	AutopilotRead:       {"OAM", true},
@@ -141,7 +180,8 @@ var definitions = map[Capability]definition{
 	AgentSecretsReadAny:   {"OA", true},
 	SkillRead:             {"OAM", true},
 	SkillManageAny:        {"OA", true},
-	SquadManage:           {"OAM", false},
+	SquadCreate:           {"OAM", false},
+	SquadManageAny:        {"OA", true},
 	AutopilotManageAny:    {"OA", true},
 	RuntimeRead:           {"OAM", true},
 	RuntimeManageAny:      {"OA", true},
@@ -164,7 +204,7 @@ var definitions = map[Capability]definition{
 // remain necessary at callers until those areas are migrated.
 func Can(role string, action Capability, resource Resource) bool {
 	d, known := definitions[action]
-	if !known || !resource.Visible || (d.listed && !resource.Listed) || (action == AgentSecretsReadOwn && !resource.Owned) {
+	if !known || !resource.Visible || (d.listed && !resource.Listed) || (strings.HasSuffix(string(action), ".own") && !resource.Owned) {
 		return false
 	}
 	var key rune

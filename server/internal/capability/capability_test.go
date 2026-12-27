@@ -5,6 +5,24 @@ import "testing"
 func TestBuiltInParity(t *testing.T) {
 	// These expected role sets are a frozen oracle, independent of grants.
 	expected := map[string]string{
+		"workspace.read.full":    "OAM",
+		"project.read.workspace": "OAM",
+		"mcp.log.write":          "OAM",
+		"agent.read.any":         "OA",
+		"storage.quota.read":     "OAM",
+		"repository.read":        "OAM",
+		"plugin.action.read":     "OAM",
+		"app.usage.read.any":     "OA",
+		"run.read.any":           "OA",
+		"attachment.delete.any":  "OA",
+		"workspace.setup.export": "O",
+		"view.manage.own":        "OAM",
+		"secret_scan.manage":     "OA",
+		"channel.use":            "OAM",
+		"project.chat.read":      "OAM",
+		"inbox.read":             "OAMG",
+		"agent.manage.own":       "OAM",
+
 		"workflow.read":         "OAM",
 		"workflow.summary.read": "OAMG",
 		"autopilot.read":        "OAM",
@@ -35,7 +53,7 @@ func TestBuiltInParity(t *testing.T) {
 		"doc.read": "OAM", "doc.create": "OAM", "doc.access.manage": "OA", "doc.delete.any": "OA",
 		"agent.read": "OAMG", "agent.run": "OAM", "agent.create": "OAM", "agent.manage.any": "OA",
 		"agent.instructions.read": "OAM", "agent.secrets.read.own": "OAM", "agent.secrets.read.any": "OA",
-		"skill.read": "OAM", "skill.manage.any": "OA", "squad.manage": "OAM", "autopilot.manage.any": "OA",
+		"skill.read": "OAM", "skill.manage.any": "OA", "squad.create": "OAM", "squad.manage.any": "OA", "autopilot.manage.any": "OA",
 		"runtime.read": "OAM", "runtime.manage.any": "OA", "runtime.tools.manage": "OA",
 		"app.request.manage": "OA", "app.connection.manage": "OA", "mcp.configure": "OA", "mcp.log.read.any": "OA",
 		"token.create": "OAM", "workflow.manage": "OA", "view.manage.shared": "OA", "wakeup.manage.any": "OA",

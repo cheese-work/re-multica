@@ -15,12 +15,22 @@ import (
 
 // Track role-bearing source lines, including declarations and split expressions,
 // so aliases and multiline comparisons cannot silently extend the old policy.
-var roleSource = regexp.MustCompile(`(?i)\brole\b|roleAllowed|IsGuestRole|IsManagerRole|RequireWorkspaceRole|IsWorkspaceAdmin|roleRank|["'](?:owner|admin|guest)["']`)
+var roleSource = regexp.MustCompile(`(?i)\b\w*role\w*\b|IsWorkspaceAdmin|["'](?:owner|admin|member|guest)["']`)
+var literalRoleAttribute = regexp.MustCompile(`\brole\s*=\s*["']([a-zA-Z-]+)["']`)
 
 func roleLines(data string) map[string]int {
 	out := map[string]int{}
 	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
+		// JSX accessibility roles are unrelated to workspace authorization.
+		// Remove only literal attributes; expressions still get scanned.
+		line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
+			value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
+			if value == "owner" || value == "admin" || value == "member" || value == "guest" {
+				return attribute
+			}
+			return ""
+		})
 		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
 			continue
 		}
@@ -101,6 +111,19 @@ func TestRoleBaseline(t *testing.T) {
 }
 
 func TestRoleScanner(t *testing.T) {
+	for _, source := range []string{`if memberRole == "member" {}`, `if (myRole === "member") {}`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("missed aliased membership comparison: %s", source)
+		}
+	}
+	for _, source := range []string{`<span role="status" />`, `role="button"`, `<div role='dialog'>`} {
+		if len(roleLines(source)) != 0 {
+			t.Errorf("ARIA attribute treated as workspace policy: %s", source)
+		}
+	}
+	if len(roleLines(`<span role="status" hidden={myRole === "member"} />`)) == 0 {
+		t.Fatal("ARIA filtering hid a membership expression")
+	}
 	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`} {
 		if len(roleLines(source)) == 0 {
 			t.Errorf("missed %s", source)
@@ -117,5 +140,22 @@ func TestRoleScanner(t *testing.T) {
 	}
 	if len(counts) != 1 {
 		t.Fatal("comparison fingerprint changed")
+	}
+}
+
+func TestRoleGuardWorkflowCoversClients(t *testing.T) {
+	data, err := os.ReadFile("../../../.github/workflows/role-guard.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(data)
+	// A client-only PR must run this scan independently of backend selection.
+	for _, required := range []string{"  pull_request:", "  merge_group:", "working-directory: server/internal/ciguard", "run: go test -count=1 role_baseline_test.go"} {
+		if !strings.Contains(workflow, required) {
+			t.Errorf("missing workflow contract %q", required)
+		}
+	}
+	if regexp.MustCompile(`(?m)^\s*(?:paths(?:-ignore)?|if|needs):`).MatchString(workflow) {
+		t.Fatal("cross-surface guard must not depend on path or backend job selection")
 	}
 }
