@@ -15,7 +15,7 @@ function board(seed = []) {
     if (action === "get") return rows.find((r) => r.id === args[2]);
     writes.push(action);
     if (action === "create") {
-      rows.push({ id: "new", identifier: "RC-1", title: value("--title"), description: value("--description"), status_category: "todo", description_revision: 0 });
+      rows.push({ id: `new-${rows.length + 1}`, identifier: `RC-${rows.length + 1}`, title: value("--title"), description: value("--description"), status_category: "todo", description_revision: 0 });
       assert.equal(value("--assignee-id"), "4fafa1d9-9de6-4f3f-91c5-ca09be6f7605");
       return rows.at(-1);
     }
@@ -43,6 +43,20 @@ test("stale receipt creates one assigned chore; retry writes nothing; newer SHA 
   b.rows[0].status_category = "done";
   ensureChore(receipt, "retry old", b.cli);
   assert.equal(b.rows.length, 1, "closed records dedupe prior targets too");
+});
+
+test("A to B done, then B to A files a rollback target once", () => {
+  const b = board();
+  ensureChore({ ...receipt, from: sha, to: next }, "deploy-B", b.cli);
+  b.rows[0].status_category = "done";
+  ensureChore({ ...receipt, from: sha, to: next }, "retry-B", b.cli);
+  assert.deepEqual(b.writes, ["create"], "closed B target still dedupes");
+
+  assert.match(ensureChore({ ...receipt, from: next, to: sha }, "rollback-A", b.cli), /created/);
+  assert.equal(b.rows.length, 2, "recorded ref and compare URL are not filed targets");
+  assert.match(b.rows[1].title, new RegExp(sha));
+  ensureChore({ ...receipt, from: next, to: sha }, "retry-A", b.cli);
+  assert.deepEqual(b.writes, ["create", "create"], "retry of the rollback creates none");
 });
 
 test("paginates and reuses an existing legacy chore beyond page one", () => {

@@ -45,7 +45,9 @@ export function ensureChore(receipt, run, cli = serviceCLI) {
   const open = chores.filter((i) => !["done", "cancelled"].includes(i.status_category));
   if (open.length > 1) throw new Error("Multiple open Baseline chores; reconcile before retrying.");
   const details = chores.map((i) => cli("issue", "get", i.id));
-  const seen = details.find((i) => i.title === PREFIX + to || i.description?.includes(to));
+  // Source refs and comparison URLs describe the diff, not a previously filed target.
+  const seen = details.find((i) => i.title === PREFIX + to || i.description?.split("\n")
+    .filter((line) => !/^(Recorded ref:|UI diff:)/.test(line)).join("\n").includes(to));
   const existing = open[0] && details.find((i) => i.id === open[0].id);
   if (seen && (!existing || seen.id === existing.id && seen.title === PREFIX + to)) {
     return `Baseline chore already recorded: ${seen.identifier}`;
