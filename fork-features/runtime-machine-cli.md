@@ -1,8 +1,8 @@
 ### runtime-machine-cli · Pause, resume and drain a machine from the CLI
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #267
 - **Gap:** A machine can be paused, resumed and drained in the web app only. `multica daemon drain` hands over to a new daemon on the same machine, so it does not empty the machine.
 - **Reproduce:** Run `multica runtime drain <runtime-id>`. At the pin the command does not exist. `cmd_runtime_machine_test.go` fails without `cmd_runtime_machine.go`.
 - **Retire when:** Upstream has CLI commands that pause, resume and drain a whole machine.
