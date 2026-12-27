@@ -2415,8 +2415,7 @@
     "d80183b43903729800ee826e686a5864ff95960b90ba42dd2de2220067989b51": 1
   },
   "server/internal/handler/issue_view_preference.go": {
-    "d6660637400f8ed629104adc44736eafd0c67ad9b908fdf1333cb67a592572d8": 1,
-    "f20b606512e78f962e12f9321aac9d5e28df3a8dae7ee7b8ed5dcb47c7816f65": 1
+    "d6660637400f8ed629104adc44736eafd0c67ad9b908fdf1333cb67a592572d8": 1
   },
   "server/internal/handler/issue_wakeup.go": {
     "774ce7c954ed23daf77b13d963b01235f7eb90109ac19875d7114f2771113925": 1,
