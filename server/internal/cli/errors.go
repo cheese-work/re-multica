@@ -568,6 +568,37 @@ func FormatError(err error, debug bool) string {
 	return base
 }
 
+// featureDisabledCodes are the codes the server's writeFeatureDisabled sends: a
+// capability this deployment has turned off, not a missing permission. Their
+// server message is shown in place of the 403 copy. Every message here
+// describes deployment configuration only; a code whose message could confirm
+// that a private resource exists must stay off this list.
+// TestFeatureDisabledCodesMatchHandlers keeps it complete.
+var featureDisabledCodes = map[string]bool{
+	"apps_not_configured":                       true,
+	"cloud_runtime_not_configured":              true,
+	"composio_not_configured":                   true,
+	"dingtalk_not_configured":                   true,
+	"file_upload_not_configured":                true,
+	"github_repository_browsing_not_configured": true,
+	"google_login_not_configured":               true,
+	"lark_not_configured":                       true,
+	"passkeys_not_available":                    true,
+	"plugin_api_disabled":                       true,
+	"plugin_surfaces_not_configured":            true,
+	"skill_access_disabled":                     true,
+	"slack_not_configured":                      true,
+	"storage_not_configured":                    true,
+	"suggestions_not_available":                 true,
+	"telegram_not_configured":                   true,
+	"two_factor_not_available":                  true,
+	"vcs_not_configured":                        true,
+	"wecom_not_configured":                      true,
+	"weixin_not_configured":                     true,
+	"workspace_guests_disabled":                 true,
+	"workspace_subscriptions_disabled":          true,
+}
+
 // userMessage produces the friendly message for the root cause of err.
 func userMessage(err error, lang Language) string {
 	// A command-supplied user-facing message takes precedence over the generic
@@ -608,6 +639,13 @@ func userMessage(err error, lang Language) string {
 		// polling; the wait comes from Retry-After. The CLI does not retry.
 		if kind == KindRateLimited {
 			return rateLimitedMessage(httpErr, lang)
+		}
+		// A turned-off feature is a 403, but "ask an administrator to grant
+		// access" is the wrong instruction for it.
+		if kind == KindForbidden && featureDisabledCodes[ServerErrorCode(err)] {
+			if serverMsg := extractServerMessage(httpErr.Body); serverMsg != "" {
+				return serverMsg
+			}
 		}
 		// Validation and conflict errors carry a useful server-provided
 		// message; surface it instead of the generic line. A body we cannot
@@ -711,7 +749,8 @@ func ServerMessage(err error) string {
 // for it without matching on the English sentence, which changes with copy edits
 // and disappears under translation. Statuses whose generic copy is deliberately
 // vague — 403 above all, where naming the cause could confirm a resource exists —
-// keep that copy for every code a command has not explicitly opted into.
+// keep that copy for every code that is neither in featureDisabledCodes nor
+// explicitly opted into by a command.
 func ServerErrorCode(err error) string {
 	var httpErr *HTTPError
 	if !errors.As(err, &httpErr) {

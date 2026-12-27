@@ -13,10 +13,12 @@ import { fileURLToPath } from "node:url";
 
 export const MODULE_PREFIX = "github.com/multica-ai/multica/server";
 
-// Packages whose tests walk the whole server/ tree statically rather than
+// Packages whose tests read other packages' sources statically rather than
 // importing the packages they inspect. Always run on any Go change.
 export const REPO_WIDE_GUARD_PACKAGES = [
   `${MODULE_PREFIX}/internal/agentsecret`,
+  // Its feature-disabled code guard parses internal/handler.
+  `${MODULE_PREFIX}/internal/cli`,
   `${MODULE_PREFIX}/internal/extension`,
   `${MODULE_PREFIX}/internal/testutil`,
 ];
