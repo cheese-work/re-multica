@@ -198,5 +198,6 @@
   {"path":"server/pkg/db/queries/task_message.sql","source":"WHERE m.workspace_id = a.workspace_id AND m.role IN ('owner', 'admin')","capability":"run.read.any","roles":"OA","occurrence":1},
   {"path":"server/pkg/db/queries/workspace.sql","source":"AND m.role IN ('owner', 'admin', 'member', 'guest')","capability":"workspace.read","roles":"OAMG","occurrence":1},
   {"path":"server/pkg/db/queries/workspace.sql","source":"AND m.role IN ('owner', 'admin', 'member', 'guest')","capability":"workspace.read","roles":"OAMG","occurrence":2},
-  {"path":"server/pkg/db/queries/workspace_setup.sql","source":"JOIN member m ON m.workspace_id=p.workspace_id AND m.role='owner'","invariant":"Existing owner metadata join, not caller permission.","occurrence":1}
+  {"path":"server/pkg/db/queries/workspace_setup.sql","source":"JOIN member m ON m.workspace_id=p.workspace_id AND m.role='owner'","invariant":"Existing owner metadata join, not caller permission.","occurrence":1},
+  {"path":"server/migrations/990037_issue_question_lifecycle.up.sql","source":"AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived","invariant":"Dismissed-question follow-up recipient kind and lifecycle filter; not a workspace role grant.","occurrence":1}
 ]
