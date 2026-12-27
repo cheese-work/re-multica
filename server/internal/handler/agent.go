@@ -694,6 +694,8 @@ type AgentTaskResponse struct {
 	Usage []TaskUsageData `json:"usage,omitempty"`
 	// Preset is set on the issue task list for runs claimed with a run preset.
 	Preset *TaskPresetData `json:"preset,omitempty"`
+	// stepPreset is claim-local input, persisted only if delivery commits.
+	stepPreset *db.RecordWorkflowStepPresetAttemptParams
 	// AuthToken is the task-scoped `mat_` token the daemon must inject as
 	// MULTICA_TOKEN in the agent process environment. The server binds it to
 	// this (agent_id, task_id) pair at claim time and treats any request
