@@ -299,6 +299,27 @@ func TestPrivateProjectWritesNeedVisibility(t *testing.T) {
 	testutil.Call(t, testHandler.UpdateIssue, move).Want(http.StatusBadRequest)
 }
 
+func TestPrivateProjectDeletionNeedsVisibility(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	project := withURLParam(newRequestAs(f.outsideAdmin, http.MethodDelete, "/api/projects/"+f.projectID, nil), "id", f.projectID)
+	testutil.Call(t, testHandler.DeleteProject, project).Want(http.StatusNotFound)
+	issue := withURLParam(newRequestAs(f.outsideAdmin, http.MethodDelete, "/api/issues/"+f.secretIssue, nil), "id", f.secretIssue)
+	testutil.Call(t, testHandler.DeleteIssue, issue).Want(http.StatusNotFound)
+
+	batch := newRequestAs(f.outsideAdmin, http.MethodPost, "/api/issues/batch-delete", map[string]any{"issue_ids": []string{f.secretIssue}})
+	var result struct {
+		Deleted int                `json:"deleted"`
+		Results []batchIssueResult `json:"results"`
+	}
+	testutil.Call(t, testHandler.BatchDeleteIssues, batch).Want(http.StatusOK).JSON(&result)
+	if result.Deleted != 0 || len(result.Results) != 1 || result.Results[0].Code != "not_found" {
+		t.Fatalf("hidden issue batch result = %+v", result)
+	}
+	if count := dbfx.Count(t, "SELECT count(*) FROM issue WHERE id=$1 AND project_id=$2", f.secretIssue, f.projectID); count != 1 {
+		t.Fatalf("remaining issues in the private project = %d", count)
+	}
+}
+
 func TestPrivateProjectVisibilityAndMembersAPI(t *testing.T) {
 	f := newPrivateProjectFixture(t)
 	createPrivate := func() *testutil.Response {

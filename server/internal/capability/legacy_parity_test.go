@@ -145,7 +145,7 @@ func scanServerChecks(t *testing.T, root string, check func(string, int)) {
 					name = f.Sel.Name
 				}
 				switch name {
-				case "roleAllowed", "IsGuestRole", "IsManagerRole", "IsWorkspaceAdmin", "requireWorkspaceRole", "requireWorkspaceCapability", "RequireWorkspaceRole", "RequireWorkspaceRoleFromURL":
+				case "roleAllowed", "IsGuestRole", "IsManagerRole", "IsWorkspaceAdmin", "requireWorkspaceRole", "requireWorkspaceCapability", "resolveDeletionActor", "RequireWorkspaceRole", "RequireWorkspaceRoleFromURL":
 					check(path, fset.Position(node.Pos()).Line)
 				}
 			}
