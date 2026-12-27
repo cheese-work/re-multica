@@ -295,7 +295,7 @@ function e5({ largeHistory = false, marker = "clear", backup = true, broken = []
     host.onCall?.(args);
     // A real child with the caller's options: what podman, conmon and rootlessport would inherit.
     host.tracked.add(spawnSync("sh", ["-c", 'printf %s "${RUNNER_TRACKING_ID-none}"'], { ...opts, encoding: "utf8" }).stdout);
-    if (args[0] === "port") return { status: 0, stdout: `3000/tcp -> 127.0.0.1:3000\n` };
+    if (args[0] === "port") return { status: 0, stdout: args[1] === "be" ? "8080/tcp -> 127.0.0.1:8080\n" : "3000/tcp -> 127.0.0.1:3000\n" };
     if (args[0] === "images") return { status: 0, stdout: JSON.stringify(host.images) };
     if (args[0] === "rmi") return { status: args[1] === "held" ? 2 : 0, stdout: "" };
     if (args[0] === "rm") {
@@ -363,11 +363,29 @@ test("a deployment removes older images of the two packages and keeps the live a
   assert.ok(!failed.host.calls.some((c) => c.includes(" rmi ")));
 });
 
+test("a hold proxy rejects health or readiness through ingress before any mutation", async () => {
+  for (const key of ["HEALTH_URL", "READY_URL"]) {
+    for (const base of ["https://e5.test", "http://127.0.0.1:13100", "http://127.0.0.1:18180"]) {
+      const e = e5();
+      const config = join(e.state, "host.env");
+      const direct = readFileSync(config, "utf8").replaceAll("https://e5.test", "http://127.0.0.1:8080");
+      const path = key === "HEALTH_URL" ? "/health" : "/readyz";
+      writeFileSync(config, direct.replace(key + "=http://127.0.0.1:8080" + path, key + "=" + base + path) + "\nPROXY_STATE_DIR=" + join(e.state, "proxy"));
+      const before = e.read();
+      await assert.rejects(e.go({ sha: e.h.plain, backend: ref("backend", "1"), web: ref("web", "1") }), /must bypass the hold proxy/);
+      assert.deepEqual(mutations(e.host), []);
+      assert.deepEqual(e.read(), before);
+      assert.ok(!existsSync(join(e.state, "proxy/upstream")));
+    }
+  }
+});
+
 test("with a hold proxy, requests wait from just before the swap until the new release answers, and never longer", async () => {
   const proxied = (o) => {
     const e = e5(o);
     const proxy = join(e.state, "proxy");
-    writeFileSync(join(e.state, "host.env"), `\nPROXY_STATE_DIR=${proxy}\n`, { flag: "a" });
+    const config = join(e.state, "host.env");
+    writeFileSync(config, readFileSync(config, "utf8").replaceAll("https://e5.test", "http://127.0.0.1:8080") + `\nPROXY_STATE_DIR=${proxy}\n`);
     const upstream = () => (existsSync(join(proxy, "upstream")) ? readFileSync(join(proxy, "upstream"), "utf8").trim() : "");
     const seen = [];
     e.host.onCall = (args) => seen.push([args.includes("up") ? "up" : args[0], upstream()]);
