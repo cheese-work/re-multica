@@ -6,7 +6,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -34,24 +33,7 @@ func DocMayRead(ctx context.Context, q *db.Queries, doc db.Doc, privateViewer pg
 
 // DocReaders resolves the current audience without retaining positive access decisions.
 func DocReaders(ctx context.Context, q *db.Queries, doc db.Doc) ([]string, error) {
-	members, err := q.ListMembers(ctx, doc.WorkspaceID)
-	if err != nil {
-		return nil, err
-	}
-	readers := []string{}
-	for _, m := range members {
-		if IsGuestRole(m.Role) {
-			continue
-		}
-		allowed, err := DocMayRead(ctx, q, doc, m.UserID, m.UserID)
-		if err != nil {
-			return nil, err
-		}
-		if allowed {
-			readers = append(readers, util.UUIDToString(m.UserID))
-		}
-	}
-	return readers, nil
+	return q.ListDocReaders(ctx, db.ListDocReadersParams{WorkspaceID: doc.WorkspaceID, Visibility: doc.Visibility, OwnerID: doc.OwnerID, ProjectID: doc.ProjectID})
 }
 
 // Resolve list access once per request, rather than once for every project.

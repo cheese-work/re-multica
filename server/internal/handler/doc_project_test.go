@@ -6,7 +6,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -450,4 +452,183 @@ func TestProjectDocDiscussionFitsOneConnection(t *testing.T) {
 	testHandler.Queries, testHandler.TxStarter = db.New(pool), pool
 	defer func() { testHandler.Queries, testHandler.TxStarter = priorQueries, priorTx }()
 	testutil.Call(t, testHandler.CreateDocComment, withURLParam(req("POST", map[string]any{"content": "single connection"}), "id", doc.ID)).Want(201)
+}
+
+func TestProjectDocNarrowingRequiresReclaimAuthority(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	ws := dbfx.Workspace(t, "Narrowing", "doc-narrow-"+uuid.NewString())
+	alice := dbfx.User(t, "Creator", uuid.NewString()+"@example.test")
+	bob := dbfx.User(t, "Mover", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, alice, "owner")
+	dbfx.Member(t, ws, bob, "member")
+	project := dbfx.Project(t, "Private", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, bob)
+	req := func(user, method, path string, body any) *http.Request {
+		r := newRequestAs(user, method, path, body)
+		r.Header.Set("X-Workspace-ID", ws)
+		return r
+	}
+	var folder DocFolderResponse
+	testutil.Call(t, testHandler.CreateDocFolder, req(bob, "POST", "/folders", map[string]any{"title": "Mover folder"})).Want(201).JSON(&folder)
+	var doc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, req(alice, "POST", "/docs", map[string]any{"title": "Creator's doc", "folder_id": folder.ID})).Want(201).JSON(&doc)
+	dest := map[string]any{"visibility": "project", "project_id": project}
+	testutil.Call(t, testHandler.MoveDoc, withURLParam(req(bob, "POST", "/move", dest), "id", doc.ID)).Want(403)
+	testutil.Call(t, testHandler.MoveDocFolder, withURLParam(req(bob, "POST", "/move", dest), "id", folder.ID)).Want(403)
+	testutil.Call(t, testHandler.GetDoc, withURLParam(req(alice, "GET", "/doc", nil), "id", doc.ID)).Want(200)
+	// A creator can narrow their own item, and administrators retain subtree authority.
+	var own DocResponse
+	testutil.Call(t, testHandler.CreateDoc, req(bob, "POST", "/docs", map[string]any{"title": "Own doc"})).Want(201).JSON(&own)
+	testutil.Call(t, testHandler.MoveDoc, withURLParam(req(bob, "POST", "/move", dest), "id", own.ID)).Want(200)
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, alice)
+	testutil.Call(t, testHandler.MoveDocFolder, withURLParam(req(alice, "POST", "/move", dest), "id", folder.ID)).Want(200)
+}
+
+func TestProjectDocInboxRechecksAccess(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	ws := dbfx.Workspace(t, "Inbox scope", "doc-inbox-"+uuid.NewString())
+	alice := dbfx.User(t, "Alice", uuid.NewString()+"@example.test")
+	bob := dbfx.User(t, "Bob", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, alice, "owner")
+	dbfx.Member(t, ws, bob, "member")
+	project := dbfx.Project(t, "Private", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	for _, u := range []string{alice, bob} {
+		dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, u)
+	}
+	req := func(path string) *http.Request {
+		r := newRequestAs(bob, "GET", path, nil)
+		r.Header.Set("X-Workspace-ID", ws)
+		return r
+	}
+	var doc DocResponse
+	r := newRequestAs(alice, "POST", "/docs", map[string]any{"title": "Inbox canary", "visibility": "project", "project_id": project})
+	r.Header.Set("X-Workspace-ID", ws)
+	testutil.Call(t, testHandler.CreateDoc, r).Want(201).JSON(&doc)
+	var ids []string
+	for _, archived := range []bool{false, true} {
+		for _, kind := range []string{"doc_comment", "doc_mentioned"} {
+			ids = append(ids, dbfx.Insert(t, "inbox_item", testutil.Cols{"workspace_id": ws, "recipient_type": "member", "recipient_id": bob, "type": kind, "severity": "info", "title": "Inbox canary", "body": "Secret body", "archived": archived, "details": map[string]any{"doc_id": doc.ID}}))
+		}
+	}
+	replica := &beginCountingPool{Pool: testPool}
+	h := *testHandler
+	h.ReadSelector = dbreader.New(h.Queries, replica, nil)
+	check := func(want int) {
+		t.Helper()
+		for _, endpoint := range []struct {
+			path string
+			h    http.HandlerFunc
+		}{{"/api/inbox", h.ListInbox}, {"/api/inbox/archived", h.ListArchivedInbox}} {
+			var rows []InboxItemResponse
+			testutil.Call(t, inboxWorkspaceHandler(endpoint.h), req(endpoint.path)).Want(200).JSON(&rows)
+			if len(rows) != want {
+				t.Errorf("%s: got %d rows, want %d", endpoint.path, len(rows), want)
+			}
+		}
+		var page archivedInboxPageResponse
+		testutil.Call(t, inboxWorkspaceHandler(h.ListArchivedInboxPage), req("/api/inbox/archived/page")).Want(200).JSON(&page)
+		if len(page.Items) != want {
+			t.Errorf("archive page: got %d, want %d", len(page.Items), want)
+		}
+		count, err := testHandler.Queries.CountUnreadInbox(t.Context(), db.CountUnreadInboxParams{WorkspaceID: parseUUID(ws), RecipientType: "member", RecipientID: parseUUID(bob)})
+		if err != nil || count != int64(want) {
+			t.Errorf("unread: %d %v, want %d", count, err, want)
+		}
+		var facets archivedInboxFacetsResponse
+		testutil.Call(t, inboxWorkspaceHandler(h.GetArchivedInboxFacets), req("/api/inbox/archived/facets")).Want(200).JSON(&facets)
+		if facets.UnreadCount != int64(want) {
+			t.Errorf("facets unread %d, want %d", facets.UnreadCount, want)
+		}
+		var summary []InboxWorkspaceUnreadResponse
+		testutil.Call(t, inboxWorkspaceHandler(h.UnreadInboxSummary), req("/api/inbox/unread-summary")).Want(200).JSON(&summary)
+		var total int64
+		for _, row := range summary {
+			if row.WorkspaceID == ws {
+				total = row.Count
+			}
+		}
+		if total != int64(want) {
+			t.Errorf("summary %d, want %d", total, want)
+		}
+	}
+	check(2)
+	dbfx.Exec(t, "DELETE FROM project_member WHERE project_id=$1 AND user_id=$2", project, bob)
+	check(0)
+	for _, id := range ids {
+		r := req("/inbox/" + id + "/read")
+		r.Method = "POST"
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.MarkInboxRead), withURLParam(r, "id", id)).Want(404)
+	}
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, bob)
+	check(2)
+	dbfx.Exec(t, "DELETE FROM doc WHERE id=$1", doc.ID)
+	check(0)
+	if replica.begins.Load() != 0 {
+		t.Fatal("doc inbox permission checks used an eventual replica")
+	}
+}
+
+func TestProjectDocRunDefaultsToItsProject(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	ws := dbfx.Workspace(t, "Run defaults", "project-default-"+uuid.NewString())
+	person := dbfx.User(t, "Trigger", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, person, "member")
+	fx := testutil.New(testPool, ws, person)
+	runtime := fx.Runtime(t, "Default runtime")
+	agent := fx.Agent(t, "Default agent", runtime)
+	project := dbfx.Project(t, "Default project", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, person)
+	r := newRequestAs(person, "POST", "/docs", map[string]any{"title": "Source", "visibility": "project", "project_id": project})
+	r.Header.Set("X-Workspace-ID", ws)
+	var source DocResponse
+	testutil.Call(t, testHandler.CreateDoc, r).Want(201).JSON(&source)
+	task := fx.Task(t, agent, testutil.Cols{"doc_id": source.ID, "originator_user_id": person, "accountable_user_id": person, "runtime_id": runtime, "status": "running"})
+	run := middleware.NewTaskRun(parseUUID(person), parseUUID(person), parseUUID(person), parseUUID(person))
+	for _, endpoint := range []struct {
+		path string
+		h    http.HandlerFunc
+	}{{"/docs", testHandler.CreateDoc}, {"/folders", testHandler.CreateDocFolder}} {
+		r := newRequestAs(person, "POST", endpoint.path, map[string]any{"title": "From project run"})
+		r.Header.Set("X-Workspace-ID", ws)
+		r.Header.Set("X-Actor-Source", "task_token")
+		r.Header.Set("X-Task-ID", task)
+		r.Header.Set("X-Agent-ID", agent)
+		r = r.WithContext(middleware.WithTaskRun(r.Context(), run))
+		var got DocResponse
+		testutil.Call(t, testHandler.PreferTrigger(endpoint.h).ServeHTTP, r).Want(201).JSON(&got)
+		if got.Visibility != "project" || got.ProjectID == nil || *got.ProjectID != project {
+			t.Fatalf("%s widened run context: %+v", endpoint.path, got)
+		}
+	}
+}
+
+func TestProjectDocReclaimFitsOneConnection(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	ws := dbfx.Workspace(t, "Reclaim pool", "doc-reclaim-pool-"+uuid.NewString())
+	person := dbfx.User(t, "Creator", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, person, "member")
+	fx := testutil.New(testPool, ws, person)
+	agent := fx.Agent(t, "Creating agent", fx.Runtime(t, "Creator runtime"))
+	project := dbfx.Project(t, "Private", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, person)
+	r := newRequestAs(person, "POST", "/docs", map[string]any{"title": "Agent-created"})
+	r.Header.Set("X-Workspace-ID", ws)
+	var doc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, r).Want(201).JSON(&doc)
+	dbfx.Exec(t, "UPDATE doc SET created_by_type='agent',created_by_id=$1 WHERE id=$2", agent, doc.ID)
+	cfg, err := pgxpool.ParseConfig(testutil.DatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	h := *testHandler
+	h.Queries, h.TxStarter = db.New(pool), pool
+	r = newRequestAs(person, "POST", "/move", map[string]any{"visibility": "project", "project_id": project})
+	r.Header.Set("X-Workspace-ID", ws)
+	testutil.Call(t, h.MoveDoc, withURLParam(r, "id", doc.ID)).Want(200)
 }

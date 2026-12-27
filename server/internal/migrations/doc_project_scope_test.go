@@ -27,11 +27,14 @@ func TestDocProjectScopeAdditiveMigrationAndRollback(t *testing.T) {
 	exec("CREATE SCHEMA " + schema)
 	defer conn.Exec(t.Context(), "DROP SCHEMA "+schema+" CASCADE")
 	exec("SET search_path TO " + schema)
-	exec(`CREATE TABLE doc(id uuid PRIMARY KEY, workspace_id uuid, visibility text);
+	exec(`CREATE TABLE doc(id uuid PRIMARY KEY, workspace_id uuid, visibility text, owner_id uuid);
  CREATE TABLE doc_folder(id uuid PRIMARY KEY, workspace_id uuid, visibility text);
  CREATE TABLE attachment(id uuid PRIMARY KEY, issue_id uuid, comment_id uuid, chat_session_id uuid, chat_message_id uuid, task_id uuid, source_context_id uuid);
- INSERT INTO doc VALUES ('00000000-0000-0000-0000-000000000001',NULL,'workspace'),('00000000-0000-0000-0000-000000000002',NULL,'private');`)
-	names := []string{"990040_doc_project_scope", "990041_doc_project_idx", "990042_doc_folder_project_idx", "990043_doc_attachment", "990044_doc_attachment_idx"}
+ CREATE TABLE member(workspace_id uuid, user_id uuid, role text);
+ CREATE TABLE project(id uuid, workspace_id uuid, visibility text);
+ CREATE TABLE project_member(project_id uuid, workspace_id uuid, user_id uuid);
+ INSERT INTO doc(id,workspace_id,visibility) VALUES ('00000000-0000-0000-0000-000000000001',NULL,'workspace'),('00000000-0000-0000-0000-000000000002',NULL,'private');`)
+	names := []string{"990040_doc_project_scope", "990041_doc_project_idx", "990042_doc_folder_project_idx", "990043_doc_attachment", "990044_doc_attachment_idx", "990045_doc_inbox_reader"}
 	for _, name := range names {
 		applyMigrationFile(t, t.Context(), conn, name+".up.sql")
 	}

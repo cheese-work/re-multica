@@ -65,34 +65,37 @@ func (h *Handler) docViewerID(r *http.Request) pgtype.UUID {
 	return parseUUIDOrInvalid(viewer)
 }
 
-// defaultCreateDocVisibility returns the default (visibility, ownerID) when a
+// defaultCreateDocVisibility returns the default (visibility, ownerID, projectID) when a
 // create request specifies neither a destination folder nor an explicit
 // visibility. Human callers and team-scoped runs default to "workspace"; agent
 // runs originating from a private context (a 1-on-1 chat session or a private
 // doc discussion owned by viewer) default to "private" so casual doc creation
 // from private conversations cannot accidentally publish to the whole team.
-func (h *Handler) defaultCreateDocVisibility(ctx context.Context, q *db.Queries, r *http.Request, wsUUID, viewer pgtype.UUID) (string, pgtype.UUID) {
-	if !isTaskTokenRequest(r) || !viewer.Valid {
-		return docVisibilityWorkspace, pgtype.UUID{}
+func (h *Handler) defaultCreateDocVisibility(ctx context.Context, q *db.Queries, r *http.Request, wsUUID, viewer pgtype.UUID) (string, pgtype.UUID, pgtype.UUID) {
+	if !isTaskTokenRequest(r) {
+		return docVisibilityWorkspace, pgtype.UUID{}, pgtype.UUID{}
 	}
 	taskID, err := util.ParseUUID(r.Header.Get("X-Task-ID"))
 	if err != nil {
-		return docVisibilityWorkspace, pgtype.UUID{}
+		return docVisibilityWorkspace, pgtype.UUID{}, pgtype.UUID{}
 	}
 	task, err := q.GetAgentTask(ctx, taskID)
 	if err != nil {
-		return docVisibilityWorkspace, pgtype.UUID{}
+		return docVisibilityWorkspace, pgtype.UUID{}, pgtype.UUID{}
 	}
-	if task.ChatSessionID.Valid {
-		return docVisibilityPrivate, viewer
+	if task.ChatSessionID.Valid && viewer.Valid {
+		return docVisibilityPrivate, viewer, pgtype.UUID{}
 	}
 	if task.DocID.Valid {
 		doc, err := q.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
+		if err == nil && doc.Visibility == "project" {
+			return "project", pgtype.UUID{}, doc.ProjectID
+		}
 		if err == nil && doc.Visibility == docVisibilityPrivate && doc.OwnerID.Valid && doc.OwnerID == viewer {
-			return docVisibilityPrivate, viewer
+			return docVisibilityPrivate, viewer, pgtype.UUID{}
 		}
 	}
-	return docVisibilityWorkspace, pgtype.UUID{}
+	return docVisibilityWorkspace, pgtype.UUID{}, pgtype.UUID{}
 }
 
 func canAccessDoc(visibility string, ownerID, viewerID pgtype.UUID) bool {
@@ -144,7 +147,7 @@ func (h *Handler) publishDocEvent(eventType, workspaceID, actorType, actorID, vi
 // reclaim a workspace doc or folder into their private space. Mirrors deletion
 // authority: workspace owners/admins, the member who created it, or the current
 // owner of the agent that created it.
-func (h *Handler) canReclaimDocItem(r *http.Request, workspaceID pgtype.UUID, actorID string, member db.Member, creatorType string, creatorID pgtype.UUID) bool {
+func (h *Handler) canReclaimDocItem(r *http.Request, q *db.Queries, workspaceID pgtype.UUID, actorID string, member db.Member, creatorType string, creatorID pgtype.UUID) bool {
 	if roleAllowed(member.Role, "owner", "admin") {
 		return true
 	}
@@ -152,19 +155,17 @@ func (h *Handler) canReclaimDocItem(r *http.Request, workspaceID pgtype.UUID, ac
 	case "member":
 		return uuidToString(creatorID) == actorID
 	case "agent":
-		agent, err := h.Queries.GetAgent(r.Context(), creatorID)
+		agent, err := q.GetAgent(r.Context(), creatorID)
 		return err == nil && agent.WorkspaceID == workspaceID && uuidToString(agent.OwnerID) == actorID
 	default:
 		return false
 	}
 }
 
-// requireDocVisibilityChange guards transitions between workspace and private
-// visibility. Only human actors may flip visibility (blocking prompt-injected
-// agents from publishing private docs or reclaiming shared docs). Reclaiming a
-// workspace item to private additionally requires creator/admin authority via
-// checkReclaim.
+// Visibility changes require a human. Narrowing also requires creator/admin
+// authority over every item; transaction queries avoid a second pool acquisition.
 func (h *Handler) requireDocVisibilityChange(
+	q *db.Queries,
 	w http.ResponseWriter,
 	r *http.Request,
 	workspaceID string,
@@ -177,16 +178,20 @@ func (h *Handler) requireDocVisibilityChange(
 		writeError(w, http.StatusForbidden, "only humans can change "+noun+" visibility")
 		return pgtype.UUID{}, false
 	}
-	if toVis == docVisibilityWorkspace || toVis == "project" {
+	if toVis == docVisibilityWorkspace {
 		return pgtype.UUID{}, true
 	}
-	member, ok := h.workspaceMember(w, r, workspaceID)
-	if !ok {
+	member, err := q.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{WorkspaceID: parseUUID(workspaceID), UserID: parseUUID(actorID)})
+	if err != nil {
+		writeError(w, http.StatusForbidden, "workspace member required")
 		return pgtype.UUID{}, false
 	}
 	if !checkReclaim(actorID, member) {
-		writeError(w, http.StatusForbidden, "making a workspace "+noun+" private is restricted to its creator, the creating agent's owner, and workspace owners or admins")
+		writeError(w, http.StatusForbidden, "narrowing "+noun+" visibility is restricted to its creator, the creating agent's owner, and workspace owners or admins")
 		return pgtype.UUID{}, false
+	}
+	if toVis == "project" {
+		return pgtype.UUID{}, true
 	}
 	return parseUUID(actorID), true
 }
@@ -290,6 +295,9 @@ func (h *Handler) resolveDocScope(w http.ResponseWriter, r *http.Request, q *db.
 		}
 		project = id
 	}
+	if parent == nil && visibility == "" {
+		visibility, owner, project = h.defaultCreateDocVisibility(r.Context(), q, r, ws, viewer)
+	}
 	if visibility == "project" {
 		if h.Storage != nil && (h.resolveAttachmentDownloadMode(h.Storage.ObjectURL("doc-scope")) != attachmentDownloadModeProxy || h.storageURLIsPubliclyReadable(h.Storage.ObjectURL("doc-scope"))) {
 			writeError(w, 409, "project docs require private proxy storage")
@@ -314,9 +322,6 @@ func (h *Handler) resolveDocScope(w http.ResponseWriter, r *http.Request, q *db.
 		return "", owner, project, false
 	}
 	project = pgtype.UUID{}
-	if parent == nil && visibility == "" {
-		visibility, owner = h.defaultCreateDocVisibility(r.Context(), q, r, ws, viewer)
-	}
 	if visibility == "private" && parent == nil {
 		if !viewer.Valid {
 			writeError(w, 403, "private docs can only be created by a member or their own agent")

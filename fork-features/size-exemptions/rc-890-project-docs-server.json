@@ -1,5 +1,5 @@
 {
-  "lines": 726,
+  "lines": 748,
   "approval": "01a2b83f-c23d-7f3c-a991-f8a16c43e0b0",
   "repayment": "RC-890 server scope: no production repayment is claimed. Repay through upstream adoption and removal of the equivalent fork delta, or production deletions. This is the one-time server grant; UI work is excluded."
 }

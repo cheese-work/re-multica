@@ -31,8 +31,9 @@ func runInboxRead[T any](ctx context.Context, h *Handler, operation string, quer
 // inboxReadConsistency honors `?fresh=1` so callers that just committed a
 // state change (such as answering or dismissing an agent question) can read
 // from the primary instead of racing a lagging read replica.
-func inboxReadConsistency(r *http.Request) dbreader.Consistency {
-	if r.URL.Query().Get("fresh") == "1" {
+func (h *Handler) inboxReadConsistency(r *http.Request) dbreader.Consistency {
+	docs, err := h.Queries.HasDocInbox(r.Context(), parseUUIDOrInvalid(requestUserID(r)))
+	if r.URL.Query().Get("fresh") == "1" || docs || err != nil {
 		return dbreader.StrongConsistency
 	}
 	return dbreader.EventualConsistency

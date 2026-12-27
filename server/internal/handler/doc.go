@@ -756,8 +756,8 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	visibilityChanged := destVis != existing.Visibility || destProject != existing.ProjectID
 	if visibilityChanged {
-		newOwner, ok := h.requireDocVisibilityChange(w, r, workspaceID, destVis, "doc", func(aid string, member db.Member) bool {
-			return h.canReclaimDocItem(r, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
+		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, "doc", func(aid string, member db.Member) bool {
+			return h.canReclaimDocItem(r, qtx, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
 		})
 		if !ok {
 			return
@@ -1222,7 +1222,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 	if visibilityChanged {
 		var subtreeFolders []db.ListDocFolderSubtreeFoldersRow
 		var subtreeDocs []db.ListDocFolderSubtreeDocsRow
-		if destVis == docVisibilityPrivate {
+		if destVis != docVisibilityWorkspace {
 			subtreeFolders, err = qtx.ListDocFolderSubtreeFolders(ctx, db.ListDocFolderSubtreeFoldersParams{
 				FolderID: folderUUID, WorkspaceID: wsUUID,
 			})
@@ -1238,17 +1238,17 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		newOwner, ok := h.requireDocVisibilityChange(w, r, workspaceID, destVis, "folder", func(aid string, member db.Member) bool {
+		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, "folder", func(aid string, member db.Member) bool {
 			if roleAllowed(member.Role, "owner", "admin") {
 				return true
 			}
 			for _, sf := range subtreeFolders {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
+				if !h.canReclaimDocItem(r, qtx, wsUUID, aid, member, sf.CreatedByType, sf.CreatedByID) {
 					return false
 				}
 			}
 			for _, sd := range subtreeDocs {
-				if !h.canReclaimDocItem(r, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
+				if !h.canReclaimDocItem(r, qtx, wsUUID, aid, member, sd.CreatedByType, sd.CreatedByID) {
 					return false
 				}
 			}

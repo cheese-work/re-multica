@@ -977,6 +977,48 @@ func (q *Queries) ListDocProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]L
 	return items, nil
 }
 
+const listDocReaders = `-- name: ListDocReaders :many
+SELECT m.user_id::text FROM member m
+WHERE m.workspace_id = $1 AND m.role <> 'guest'
+  AND ($2::text = 'workspace' OR ($2::text = 'private' AND m.user_id = $3::uuid)
+    OR ($2::text = 'project' AND EXISTS (
+      SELECT 1 FROM project p WHERE p.id = $4::uuid AND p.workspace_id = m.workspace_id
+        AND (p.visibility = 'workspace' OR (p.visibility = 'private' AND EXISTS (
+          SELECT 1 FROM project_member pm WHERE pm.project_id = p.id AND pm.workspace_id = p.workspace_id AND pm.user_id = m.user_id))))))
+`
+
+type ListDocReadersParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Visibility  string      `json:"visibility"`
+	OwnerID     pgtype.UUID `json:"owner_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+func (q *Queries) ListDocReaders(ctx context.Context, arg ListDocReadersParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDocReaders,
+		arg.WorkspaceID,
+		arg.Visibility,
+		arg.OwnerID,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var m_user_id string
+		if err := rows.Scan(&m_user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, m_user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDocThreadParticipants = `-- name: ListDocThreadParticipants :many
 SELECT DISTINCT author_id FROM doc_comment
 WHERE workspace_id = $1 AND doc_id = $2

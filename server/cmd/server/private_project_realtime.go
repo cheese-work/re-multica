@@ -147,7 +147,7 @@ func (a *dbPrivateProjectAudience) Audience(ctx context.Context, e *outboundEven
 	// Document runs never use the issue audience cache or workspace status fanout.
 	if e.TaskID != "" {
 		task, err := a.task(ctx, projectCacheKey{workspaceID: e.WorkspaceID, id: e.TaskID})
-		if err != nil {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, true, err
 		}
 		if task.DocID.Valid {

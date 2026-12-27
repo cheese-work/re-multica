@@ -1178,6 +1178,12 @@ type DocFolder struct {
 	ProjectID     pgtype.UUID        `json:"project_id"`
 }
 
+type DocInboxReader struct {
+	DocID       pgtype.UUID `json:"doc_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	UserID      pgtype.UUID `json:"user_id"`
+}
+
 type DocRevision struct {
 	DocID     pgtype.UUID        `json:"doc_id"`
 	Revision  int64              `json:"revision"`
