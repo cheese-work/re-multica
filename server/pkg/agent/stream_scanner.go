@@ -49,10 +49,18 @@ func newAgentStreamScanner(r io.Reader) *bufio.Scanner {
 // only when err is nil; an exhausted reader returns io.EOF. Any other read
 // error is returned as-is.
 func readAgentStreamLine(r *bufio.Reader) ([]byte, error) {
+	return readAgentStreamLineObserved(r, nil)
+}
+
+// observe receives every chunk, including discarded bytes, without retaining the record.
+func readAgentStreamLineObserved(r *bufio.Reader, observe func([]byte)) ([]byte, error) {
 	var line []byte
 	discard := false
 	for {
 		chunk, err := r.ReadSlice('\n')
+		if observe != nil {
+			observe(chunk)
+		}
 		if err == bufio.ErrBufferFull {
 			if !discard {
 				line = append(line, chunk...)
