@@ -599,9 +599,8 @@ func TestWakeupConditionPullRequestChecksFireWhenTheSuiteGrows(t *testing.T) {
 	}
 }
 
-// A failed rollup does not wait for the remaining checks, so a check that
-// joins a failed head is still running: it is not a new finished result.
-func TestWakeupConditionPullRequestChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
+// The rollup can stay failed while the remaining checks join and finish.
+func TestWakeupConditionPullRequestChecksFinishOnAFailedHead(t *testing.T) {
 	f, s, issue, agent := conditionFixture(t)
 	s.Tasks.PRSnapshotsEnabled = true
 	pr := f.Insert(t, "github_pull_request", testutil.Cols{
@@ -615,7 +614,7 @@ func TestWakeupConditionPullRequestChecksIgnoreChecksJoiningAFailedHead(t *testi
 	f.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
 	f.Exec(t, "INSERT INTO issue_pull_request(issue_id,pull_request_id) VALUES($1,$2)", issue, pr)
 	f.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
-		VALUES($1,'head',0,'lint','completed','failure'),($1,'head',1,'build','queued',NULL)`, pr)
+		VALUES($1,'head',0,'lint','completed','failure'),($1,'head',1,'build','in_progress',NULL)`, pr)
 
 	w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Look at CI",
 		Condition: condition(t, map[string]any{"type": "pull_request", "event": "checks_finished"})})
@@ -623,6 +622,20 @@ func TestWakeupConditionPullRequestChecksIgnoreChecksJoiningAFailedHead(t *testi
 		VALUES($1,'head',2,'e2e','queued',NULL)`, pr)
 	if wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 0 {
 		t.Fatal("a check that joined a failed head woke the agent before it finished")
+	}
+	f.Exec(t, `UPDATE github_pull_request_check_run SET status='completed', conclusion='success'
+		WHERE pr_id=$1 AND name='build'`, pr)
+	if wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 0 {
+		t.Fatal("the wakeup fired while e2e was still queued")
+	}
+	f.Exec(t, `UPDATE github_pull_request_check_run SET status='completed', conclusion='success'
+		WHERE pr_id=$1 AND name='e2e'`, pr)
+	got := wakeTick(t, f, s, w.ID)
+	if n := wakeRuns(t, f, w.ID); n != 1 || got.FireCount != 1 || got.Enabled {
+		t.Fatalf("finished checks on a failed head: runs=%d fires=%d enabled=%t, want one completed wakeup", n, got.FireCount, got.Enabled)
+	}
+	if wakeTick(t, f, s, w.ID); wakeRuns(t, f, w.ID) != 1 {
+		t.Fatal("the unchanged failed head woke the agent again")
 	}
 }
 
