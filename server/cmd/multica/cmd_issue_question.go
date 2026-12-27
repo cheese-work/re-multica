@@ -65,7 +65,7 @@ var issueQuestionAskCmd = &cobra.Command{
 			"An id is 1 to %d ASCII letters, digits, '_', '.' or '-', starting with a letter or digit. "+
 			"\"recommended\" marks an option you suggest (at most one for a single-choice question). "+
 			"\"allow_other\" (default true) offers a written answer. "+
-			"A workspace with the ask guard also wants a top-level \"gate\" naming the decision that is the person's: %s.\n\n",
+			"Name why a person must decide with a top-level \"gate\" naming the decision that is the person's: %s. Ungated recommendations are recorded for manual review (log-only; no new refusal).\n\n",
 			agentquestion.MaxQuestions, agentquestion.MinOptions, agentquestion.MaxOptions, agentquestion.MaxIDLen, strings.Join(agentquestion.Gates, ", ")) +
 		"Put any explanation shown above the card in --content-file, and attach its screenshots and files here with --attachment " +
 		"instead of posting them in a separate comment first: the inbox opens at the question. Ask under the same --parent your reply in that thread would use: " +

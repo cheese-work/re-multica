@@ -78,8 +78,9 @@ type Question struct {
 // above them.
 type Payload struct {
 	// ClosedByIssue is server provenance; Normalize drops client-supplied values.
-	ClosedByIssue bool   `json:"closed_by_issue,omitempty"`
-	HoldsStep     string `json:"holds_step,omitempty"`
+	ReviewCandidate bool   `json:"review_candidate"` // Recomputed by Normalize for the log-only audit.
+	ClosedByIssue   bool   `json:"closed_by_issue,omitempty"`
+	HoldsStep       string `json:"holds_step,omitempty"`
 	// DecisionKind declares the transition route; it is never evidence.
 	DecisionKind transitiongate.DecisionKind `json:"decision_kind,omitempty"`
 	Text         string                      `json:"text,omitempty"`
@@ -209,6 +210,7 @@ func Normalize(p Payload) (Payload, error) {
 			}
 			if o.Recommended {
 				recommended++
+				out.ReviewCandidate = out.ReviewCandidate || (out.Gate == "" && out.DecisionKind == "")
 			}
 			opts = append(opts, o)
 		}
