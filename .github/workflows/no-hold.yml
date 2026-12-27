@@ -1,0 +1,32 @@
+name: no-hold
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: no-hold-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  no-hold:
+    name: no-hold
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read current PR labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          held=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'any(.labels[]; .name == "hold")')
+          if [ "$held" != false ]; then
+            echo '::error::Merge blocked by hold. The owner must clear the hold in plain words before the hold label is removed. Then rerun this check or let the unlabeled event run it.'
+            exit 1
+          fi
+          echo 'No hold label on the current PR.'
