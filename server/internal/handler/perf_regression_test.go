@@ -78,7 +78,11 @@ func (r *perfRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pg
 }
 
 func (r *perfRecorder) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	trace := ctx.Value(perfTraceKey{}).(perfTrace)
+	// pgx batch rows can emit QueryEnd without QueryStart on this tracer.
+	trace, ok := ctx.Value(perfTraceKey{}).(perfTrace)
+	if !ok {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stmts[trace.index].Elapsed = time.Since(trace.start)
@@ -732,5 +736,16 @@ func testPerfDaemonClaim(t *testing.T) {
 			}
 			t.Logf("daemon_claim queue=%d statements=1 duration=%v", size, elapsed)
 		})
+	}
+}
+
+func TestPerfRecorderHandlesBatchQueryEnd(t *testing.T) {
+	recorder := &perfRecorder{}
+	recorder.TraceQueryEnd(context.Background(), nil, pgx.TraceQueryEndData{})
+	ctx := recorder.TraceQueryStart(context.Background(), nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+	recorder.TraceQueryEnd(ctx, nil, pgx.TraceQueryEndData{Err: context.Canceled})
+	stmts := recorder.take()
+	if len(stmts) != 1 || stmts[0].Err != context.Canceled {
+		t.Fatalf("lost query error: %+v", stmts)
 	}
 }

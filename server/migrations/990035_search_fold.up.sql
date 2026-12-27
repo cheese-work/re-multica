@@ -1,5 +1,7 @@
--- old-version-safe: Adds an unused normalization function; existing search SQL and stored text are unchanged.
+-- old-version-safe: Adds a trusted index operator extension and an unused function; existing queries and stored text are unchanged.
 -- Keep the extension dictionary fixed while the expression index exists; rebuild the index after rule changes.
+CREATE EXTENSION IF NOT EXISTS btree_gin;
+
 DO $migration$
 DECLARE extension_schema name;
 BEGIN

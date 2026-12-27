@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgtype"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Opt-in wall-clock gate; normal CI still exercises search correctness.
@@ -41,7 +42,7 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 		t.Fatal("fixture below synthetic size floor")
 	}
 	dbfx.Exec(t, `ANALYZE comment`)
-	queriesToRun := []string{"zzqxjv wkpq", "confguration"}
+	queriesToRun := []string{"zzqxjv wkpq", "confguration", "ui login"}
 	if os.Getenv("RC798_SHORT") != "" {
 		queriesToRun = []string{"ui login"}
 	}

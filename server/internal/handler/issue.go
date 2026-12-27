@@ -897,9 +897,8 @@ type searchResult struct {
 
 // buildSearchQuery builds a two-stage, workspace-scoped candidate pipeline for issue search.
 // Search patterns are lowercased and escaped in Go so every flag uses the same
-// case-insensitive LIKE semantics as the legacy query. The pipeline deliberately
-// trades the title, description, and comment content GIN fast paths for one
-// predictable pass over each relation within the selected workspace.
+// case-insensitive LIKE semantics as the legacy query. Sparse comment matches
+// use the normalized index; broad matches retain the workspace scan.
 func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
 	return buildIssueSearchQuery(false, phrase, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
 }
@@ -1053,14 +1052,9 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), foldSQL("lowered"),
 		foldSQL("lowered"), titleMatchExpr, issueWhere)
 
-	// Comments are also scanned once, workspace-first. This intentionally avoids
-	// the legacy planner choice between global content GIN postings and repeated
-	// correlated/hashed subplans (MUL-4059); idx_comment_workspace bounds the
-	// candidate scan instead. Aggregation retains only per-issue flags plus the
-	// latest matching comment ID, and content is fetched by primary key after the
-	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
-	// where terms may be spread across comments, while comment_all_terms keeps
-	// ranking/snippet tied to one comment.
+	// Aggregate comments once, keeping per-term eligibility across comments
+	// and the latest same-comment snippet. A bounded probe below chooses the
+	// normalized index for sparse matches and the workspace scan for broad ones.
 	//
 	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
 	// issue_id, id, created_at, and booleans reach the aggregation, and rows
