@@ -912,3 +912,14 @@ test("migration notice names an added trigger without failing; a reviewed trigge
   git(h.dir, "checkout", "-q", h.marked);
   assert.doesNotMatch(notice(), /::notice::/);
 });
+
+
+for (const sql of ["DO 'BEGIN ALTER TABLE x DROP COLUMN y; END';", "DO LANGUAGE plpgsql 'BEGIN TRUNCATE x; END';"]) {
+  test("review P1: refuse marked " + sql, () => {
+    assert.equal(mod.additiveSQL("-- old-version-safe: old inserts retain their values\n" + sql), false);
+  });
+}
+
+test("review P1: marked ON CONFLICT DO NOTHING stays safe", () => {
+  assert.equal(mod.additiveSQL("-- old-version-safe: old inserts retain their values\nINSERT INTO x (id) VALUES (1) ON CONFLICT DO NOTHING;"), true);
+});

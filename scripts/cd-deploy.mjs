@@ -70,6 +70,7 @@ function reviewedSQL(sql) {
     } else if (t === "\\" || t === "&") return false;
     else clean += t.toLowerCase();
   }
+  if (/(?:^|;)\s*do\b/.test(clean)) return false;
   return !/\b(?:drop\s+(?:table|column)|truncate|rename)\b|\balter\s+(?:column\s+)?\w+\s+(?:set\s+data\s+)?type\b|\balter\s+table\b[^;]*\bdrop\s+(?!constraint\b)/i.test(clean);
 }
 
