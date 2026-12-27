@@ -39,12 +39,22 @@ func TestRuntimeCacheHoldAdmissionAndFallback(t *testing.T) {
 	}
 
 	start(47 * time.Hour)
-	record(f.runtimes[0], 5*time.Minute, 600000, 0, 0)
-	record(f.runtimes[0], 4*time.Minute, 150000, 349999, 1)
+	record(f.runtimes[0], 95*time.Minute, 600000, 0, 0)
+	record(f.runtimes[0], 48*time.Minute, 150000, 349999, 1)
 	record(f.runtimes[0], 3*time.Minute, 400000, 200000, 0)
 	held(false, "first 48 hours log only")
 	start(49 * time.Hour)
 	held(true, "third large low-cache run")
+	for _, expiry := range []struct {
+		minutes int
+		want    bool
+	}{{56, true}, {57, false}} {
+		at := pgtype.Timestamptz{Time: f.now.Add(time.Duration(expiry.minutes) * time.Minute), Valid: true}
+		got, err := f.svc.Queries.RuntimeCacheHeld(t.Context(), db.RuntimeCacheHeldParams{ID: rt, AtTime: at})
+		if err != nil || got != expiry.want {
+			t.Fatalf("hold %d min after check = %t, want %t, err=%v", expiry.minutes, got, expiry.want, err)
+		}
+	}
 	record(f.runtimes[0], 2*time.Minute, 50000, 350000, 100000)
 	held(false, "70% healthy run resets the streak")
 	alarms, err := f.svc.Queries.ListRuntimeCacheAlarms(t.Context(), pgtype.Timestamptz{Time: f.now, Valid: true})
@@ -53,7 +63,7 @@ func TestRuntimeCacheHoldAdmissionAndFallback(t *testing.T) {
 	}
 	logged := false
 	for _, alarm := range alarms {
-		logged = logged || alarm.ID == rt && !alarm.Held
+		logged = logged || alarm.ID == rt && len(alarm.Streaks) > 0
 	}
 	if !logged {
 		t.Fatal("hourly observer missed a streak that recovered before the hour ended")
@@ -77,6 +87,9 @@ func TestRuntimeCacheHoldAdmissionAndFallback(t *testing.T) {
 	}
 	f.sweep(0)
 	f.wantAt(1, "moves to sibling runtime on the same provider")
+	if _, reason := f.logged(); reason != RuntimeMoveCacheHeld {
+		t.Fatalf("fallback move reason = %q, want %q", reason, RuntimeMoveCacheHeld)
+	}
 	rebound, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(queued))
 	if err != nil || rebound.RuntimeID != util.MustParseUUID(f.runtimes[1]) {
 		t.Fatalf("queued task did not follow fallback: %v", err)
@@ -103,4 +116,50 @@ func TestRuntimeCacheDailyListPrice(t *testing.T) {
 	if err != nil || math.Abs(usd-1.31) > 1e-10 {
 		t.Fatalf("list price = %v, want 1.31, err=%v", usd, err)
 	}
+}
+
+func TestRuntimeCacheNotifiesManagersOncePerStreak(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	hour := f.now.UTC().Truncate(time.Hour)
+	admin := f.fx.User(t, "Cache Admin", f.fx.WorkspaceID+"-cache-admin@example.test")
+	member := f.fx.User(t, "Cache Member", f.fx.WorkspaceID+"-cache-member@example.test")
+	f.fx.Member(t, f.fx.WorkspaceID, admin, "admin")
+	f.fx.Member(t, f.fx.WorkspaceID, member, "member")
+	record := func(at time.Time, cached int) {
+		t.Helper()
+		task := f.queue("completed", testutil.Cols{"started_at": at.Add(-time.Second), "completed_at": at})
+		f.exec(`INSERT INTO task_usage (task_id, provider, model, input_tokens, cache_read_tokens)
+			VALUES ($1, 'claude', 'claude-sonnet-5-6', $2, $3)`, task, 600000-cached, cached)
+	}
+	check := func(at time.Time, want int) {
+		t.Helper()
+		if _, err := f.svc.CheckRuntimeCache(t.Context(), at); err != nil {
+			t.Fatal(err)
+		}
+		for _, recipient := range []string{f.fx.UserID, admin, member} {
+			expected := want
+			if recipient == member {
+				expected = 0
+			}
+			got := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id = $1
+				AND type = 'agent_cache_alarm' AND recipient_id = $2`, f.fx.WorkspaceID, recipient)
+			if got != expected {
+				t.Fatalf("runtime cache notices at %v: got %d, want %d", at, got, expected)
+			}
+		}
+	}
+
+	record(hour.Add(-25*time.Hour), 0)
+	for _, minutes := range []time.Duration{-95, -2, -1, 1} {
+		record(hour.Add(minutes*time.Minute), 0)
+	}
+	check(hour, 1)
+	check(hour, 1)
+	check(hour.Add(time.Hour), 1)
+	record(hour.Add(2*time.Minute), 540000)
+	for _, minutes := range []time.Duration{3, 4, 5} {
+		record(hour.Add(minutes*time.Minute), 0)
+	}
+	check(hour.Add(time.Hour), 2)
+	check(hour.Add(time.Hour), 2)
 }

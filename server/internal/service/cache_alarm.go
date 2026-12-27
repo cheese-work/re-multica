@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// CheckRuntimeCache logs the runtime/provider alarms and records the previous
+// CheckRuntimeCache notifies workspace managers and records the previous
 // ICT day's list-price spend on large low-cache runs. Admission reads the same
 // streak in SQL, so concurrent runs can trigger the hold between hourly checks.
 func (s *TaskService) CheckRuntimeCache(ctx context.Context, at time.Time) (int, error) {
@@ -21,16 +22,19 @@ func (s *TaskService) CheckRuntimeCache(ctx context.Context, at time.Time) (int,
 		return 0, err
 	}
 	for _, alarm := range alarms {
-		slog.Warn("runtime prompt cache low", "runtime_id", util.UUIDToString(alarm.ID),
-			"provider", alarm.Provider, "hold_active", alarm.Held)
+		slog.Warn("runtime prompt cache low", "runtime_id", util.UUIDToString(alarm.ID), "provider", alarm.Provider)
+		for _, streak := range alarm.Streaks {
+			noticeErr := s.noticeRuntimeManagers(ctx, alarm.WorkspaceID, "agent_cache_alarm", "cache_alarm_streak",
+				"cache-streak:"+util.UUIDToString(streak), alarm.Name+" is missing the prompt cache",
+				"Three large "+alarm.Provider+" runs in a row read less than 70% of input from cache. Check this runtime's provider route.")
+			err = errors.Join(err, noticeErr)
+		}
 	}
 	local := at.In(time.FixedZone("ICT", 7*60*60))
 	if local.Hour() == 0 {
-		if err := s.recordRuntimeCacheCost(ctx, local); err != nil {
-			return len(alarms), err
-		}
+		err = errors.Join(err, s.recordRuntimeCacheCost(ctx, local))
 	}
-	return len(alarms), s.Queries.StartRuntimeCacheObservation(ctx, pgtype.Timestamptz{Time: s.now(), Valid: true})
+	return len(alarms), errors.Join(err, s.Queries.StartRuntimeCacheObservation(ctx, pgtype.Timestamptz{Time: s.now(), Valid: true}))
 }
 
 func (s *TaskService) recordRuntimeCacheCost(ctx context.Context, midnight time.Time) error {
@@ -46,20 +50,10 @@ func (s *TaskService) recordRuntimeCacheCost(ctx context.Context, midnight time.
 	for _, row := range rows {
 		k := key{row.WorkspaceID, row.RuntimeID}
 		cost, seen := costs[k]
-		if row.Model == "" {
-			if !seen {
-				costs[k] = pgtype.Float8{Valid: true}
-			}
-			continue
-		}
 		price, priced := metrics.PriceForRuntimeModel(row.Provider, row.Model)
-		if !priced || (seen && !cost.Valid) {
-			costs[k] = pgtype.Float8{}
-			continue
-		}
+		cost.Valid = (!seen || cost.Valid) && (priced || row.Model == "")
 		cost.Float64 += (float64(row.InputTokens)*price.InputPerM + float64(row.OutputTokens)*price.OutputPerM +
 			float64(row.CacheReadTokens)*price.CacheReadPerM + float64(row.CacheWriteTokens)*price.CacheWritePerM) / 1e6
-		cost.Valid = true
 		costs[k] = cost
 	}
 	for k, cost := range costs {

@@ -67,15 +67,18 @@ func (q *Queries) ListRuntimeCacheAlarmCostUsage(ctx context.Context, arg ListRu
 }
 
 const listRuntimeCacheAlarms = `-- name: ListRuntimeCacheAlarms :many
-SELECT r.id, r.provider, runtime_prompt_cache_held(r.id, r.workspace_id, $1::timestamptz)::bool AS held
+SELECT r.id, r.workspace_id, r.name, r.provider, alarm.streaks
 FROM agent_runtime r
-WHERE runtime_cache_alarm_seen(r.id, $1::timestamptz)
+CROSS JOIN LATERAL (SELECT runtime_cache_alarm_streaks(r.id, $1::timestamptz)::uuid[] AS streaks) alarm
+WHERE cardinality(alarm.streaks) > 0
 `
 
 type ListRuntimeCacheAlarmsRow struct {
-	ID       pgtype.UUID `json:"id"`
-	Provider string      `json:"provider"`
-	Held     bool        `json:"held"`
+	ID          pgtype.UUID   `json:"id"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	Name        string        `json:"name"`
+	Provider    string        `json:"provider"`
+	Streaks     []pgtype.UUID `json:"streaks"`
 }
 
 func (q *Queries) ListRuntimeCacheAlarms(ctx context.Context, atTime pgtype.Timestamptz) ([]ListRuntimeCacheAlarmsRow, error) {
@@ -87,7 +90,13 @@ func (q *Queries) ListRuntimeCacheAlarms(ctx context.Context, atTime pgtype.Time
 	items := []ListRuntimeCacheAlarmsRow{}
 	for rows.Next() {
 		var i ListRuntimeCacheAlarmsRow
-		if err := rows.Scan(&i.ID, &i.Provider, &i.Held); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Name,
+			&i.Provider,
+			&i.Streaks,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -116,16 +125,10 @@ func (q *Queries) RuntimeCacheHeld(ctx context.Context, arg RuntimeCacheHeldPara
 }
 
 const startRuntimeCacheObservation = `-- name: StartRuntimeCacheObservation :exec
-WITH observation AS (SELECT $1::timestamptz AS started_at)
 INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
-SELECT w.id, 'runtime_cache_observation_start', 'workspace', 'workspace',
-       (o.started_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
-       extract(epoch FROM o.started_at), 'cache-alarm'
-FROM workspace w CROSS JOIN observation o
-WHERE w.settings->>'runtime_fallback_enabled' = 'true'
-  AND NOT EXISTS (SELECT 1 FROM metric_point m WHERE m.workspace_id = w.id
-                  AND m.metric = 'runtime_cache_observation_start' AND m.scope_type = 'workspace'
-                  AND m.scope_id = 'workspace')
+SELECT id, 'runtime_cache_observation_start', 'workspace', 'workspace', DATE '1970-01-01',
+       extract(epoch FROM $1::timestamptz), 'cache-alarm'
+FROM workspace WHERE settings->>'runtime_fallback_enabled' = 'true'
 ON CONFLICT DO NOTHING
 `
 

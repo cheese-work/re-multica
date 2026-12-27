@@ -3,21 +3,16 @@ SELECT runtime_prompt_cache_held(id, workspace_id, COALESCE(sqlc.narg('at_time')
 FROM agent_runtime WHERE id = @id;
 
 -- name: ListRuntimeCacheAlarms :many
-SELECT r.id, r.provider, runtime_prompt_cache_held(r.id, r.workspace_id, @at_time::timestamptz)::bool AS held
+SELECT r.id, r.workspace_id, r.name, r.provider, alarm.streaks
 FROM agent_runtime r
-WHERE runtime_cache_alarm_seen(r.id, @at_time::timestamptz);
+CROSS JOIN LATERAL (SELECT runtime_cache_alarm_streaks(r.id, @at_time::timestamptz)::uuid[] AS streaks) alarm
+WHERE cardinality(alarm.streaks) > 0;
 
 -- name: StartRuntimeCacheObservation :exec
-WITH observation AS (SELECT @at_time::timestamptz AS started_at)
 INSERT INTO metric_point (workspace_id, metric, scope_type, scope_id, at, value, source)
-SELECT w.id, 'runtime_cache_observation_start', 'workspace', 'workspace',
-       (o.started_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
-       extract(epoch FROM o.started_at), 'cache-alarm'
-FROM workspace w CROSS JOIN observation o
-WHERE w.settings->>'runtime_fallback_enabled' = 'true'
-  AND NOT EXISTS (SELECT 1 FROM metric_point m WHERE m.workspace_id = w.id
-                  AND m.metric = 'runtime_cache_observation_start' AND m.scope_type = 'workspace'
-                  AND m.scope_id = 'workspace')
+SELECT id, 'runtime_cache_observation_start', 'workspace', 'workspace', DATE '1970-01-01',
+       extract(epoch FROM @at_time::timestamptz), 'cache-alarm'
+FROM workspace WHERE settings->>'runtime_fallback_enabled' = 'true'
 ON CONFLICT DO NOTHING;
 
 -- name: ListRuntimeCacheAlarmCostUsage :many

@@ -17,8 +17,10 @@ $$;
 CREATE FUNCTION runtime_prompt_cache_low(target uuid, at_time timestamptz)
 RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT count(*) = 3 AND bool_and(recent.low_hit)
+           AND max(recent.completed_at) > at_time - interval '1 hour'
+           AND max(recent.completed_at) - min(recent.completed_at) <= interval '1 day'
     FROM (
-        SELECT low_hit FROM runtime_cache_samples(at_time - interval '1 hour', at_time + interval '1 microsecond', target)
+        SELECT low_hit, completed_at FROM runtime_cache_samples(at_time - interval '25 hours', at_time + interval '1 microsecond', target)
         ORDER BY completed_at DESC, task_id DESC LIMIT 3
     ) recent
 $$;
@@ -33,10 +35,22 @@ RETURNS boolean LANGUAGE sql STABLE STRICT AS $$
     ) THEN runtime_prompt_cache_low(target, at_time) ELSE false END
 $$;
 
-CREATE FUNCTION runtime_cache_alarm_seen(target uuid, at_time timestamptz)
-RETURNS boolean LANGUAGE sql STABLE AS $$
-    SELECT EXISTS (
-        SELECT 1 FROM runtime_cache_samples(at_time - interval '1 hour', at_time, target) s
-        WHERE s.low_hit AND runtime_prompt_cache_low(target, s.completed_at)
+-- Return the third low run of each streak, even if it recovered before this check.
+CREATE FUNCTION runtime_cache_alarm_streaks(target uuid, at_time timestamptz)
+RETURNS uuid[] LANGUAGE sql STABLE AS $$
+    SELECT ARRAY(
+        SELECT task_id FROM (
+            SELECT s.*, lag(low_hit, 1, false) OVER recent AS previous_low,
+                   lag(low_hit, 2, false) OVER recent AS first_low,
+                   lag(low_hit, 3, false) OVER recent AS before_low,
+                   lag(completed_at) OVER recent AS previous_at,
+                   lag(completed_at, 2) OVER recent AS first_at,
+                   lag(completed_at, 3) OVER recent AS before_at
+            FROM runtime_cache_samples(at_time - interval '49 hours', at_time, target) s
+            WINDOW recent AS (ORDER BY completed_at, task_id)
+        ) runs
+        WHERE completed_at >= at_time - interval '1 hour'
+          AND low_hit AND previous_low AND first_low AND completed_at - first_at <= interval '1 day'
+          AND (NOT before_low OR previous_at - before_at > interval '1 day')
     )
 $$;
