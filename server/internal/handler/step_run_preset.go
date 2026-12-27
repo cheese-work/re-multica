@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
@@ -24,10 +27,11 @@ import (
 // cross-lab review stays independent. A tier that fails any of these returns
 // why as denied: the run never falls back to the agent's own model. err is a
 // read failure, for redelivery.
-func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent, runtime db.AgentRuntime, out *TaskAgentData) (denied string, err error) {
-	if out == nil || !task.WorkflowStep.Valid {
+func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueue, issue db.Issue, agent db.Agent, runtime db.AgentRuntime, response *AgentTaskResponse) (denied string, err error) {
+	if response == nil || response.Agent == nil || !task.WorkflowStep.Valid {
 		return "", nil
 	}
+	out := response.Agent
 	def, _, err := issueworkflow.ForProject(ctx, h.Queries, issue.WorkspaceID, issue.ProjectID)
 	if err != nil || def == nil {
 		return "", readErr("workflow", err)
@@ -64,6 +68,11 @@ func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueu
 	}
 	if err != nil {
 		return step.Preset + ": " + err.Error(), nil
+	}
+	response.stepPreset = &db.RecordWorkflowStepPresetAttemptParams{
+		TaskID: task.ID, DispatchedAt: task.DispatchedAt, WorkspaceID: issue.WorkspaceID, RuntimeID: runtime.ID,
+		Tier: string(b.Option.Tier), Model: b.Option.Model, Effort: b.Option.Effort,
+		PolicyRevision: d.Revision, PresetRevision: b.Option.Source,
 	}
 	out.Model, out.ThinkingLevel = b.Option.Model, b.Option.Effort
 	i := slices.IndexFunc(models, func(m ModelEntry) bool { return m.ID == out.Model })
@@ -107,4 +116,27 @@ func sameLabTier(agentModel, provider, tierModel string) bool {
 		home = agentreview.LabForProvider(provider)
 	}
 	return home != "" && agentreview.LabForModel(tierModel) == home
+}
+
+// hydrateWorkflowStepPresets uses frozen claim metadata, never today's workflow.
+func (h *Handler) hydrateWorkflowStepPresets(ctx context.Context, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	if len(tasks) == 0 {
+		return
+	}
+	ids := make([]pgtype.UUID, len(tasks))
+	for i, task := range tasks {
+		ids[i] = task.ID
+	}
+	rows, err := h.Queries.ListWorkflowStepPresetLabels(ctx, ids)
+	if err != nil {
+		slog.Warn("list workflow step preset labels failed", "error", err)
+		return
+	}
+	byTask := make(map[string]*TaskPresetData, len(rows))
+	for _, row := range rows {
+		byTask[uuidToString(row.TaskID)] = &TaskPresetData{Tier: row.Tier, Effort: row.Effort}
+	}
+	for i := range resp {
+		resp[i].Preset = byTask[resp[i].ID]
+	}
 }

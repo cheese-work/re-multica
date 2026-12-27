@@ -3041,6 +3041,8 @@ type WorkspaceSetup struct {
 	ReservedSlug    pgtype.Text        `json:"reserved_slug"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
 	ReadyAt         pgtype.Timestamptz `json:"ready_at"`
+	StagedAt        pgtype.Timestamptz `json:"staged_at"`
+	StagedCopy      []byte             `json:"staged_copy"`
 }
 
 type WorkspaceShareLink struct {
