@@ -53,6 +53,11 @@ func TestSearchShortTermsSpanComments(t *testing.T) {
 	id := dbfx.Issue(t, "short-term holder")
 	dbfx.Comment(t, id, "ui")
 	dbfx.Comment(t, id, "login")
+	title := dbfx.Issue(t, "login portal")
+	dbfx.Comment(t, title, "ui")
+	if got := searchIssueIDs(t, "ui login"); !slices.Contains(got, title) {
+		t.Fatalf("long term in title lost: %v", got)
+	}
 	if got := searchIssueIDs(t, "ui login"); !slices.Contains(got, id) {
 		t.Fatalf("short terms in different comments lost: %v", got)
 	}

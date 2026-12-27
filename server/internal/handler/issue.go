@@ -1143,6 +1143,21 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
       UNION ALL
       SELECT c.* FROM comment c WHERE %s AND (SELECT count(*) FROM comment_probe)=64
      ) c`, commentWhere, predicate, commentWhere)
+	} else if !hasNum && len(termContainsParams) > 1 {
+		// A match must contain each term somewhere on the issue. If one term
+		// has a usable trigram, first find its issues across title/description
+		// and comments, then keep ALL comments on those issues for short terms.
+		for n, term := range terms {
+			if !indexableSearchTerms(term, nil) {
+				continue
+			}
+			commentProbe = fmt.Sprintf(`short_term_issues AS MATERIALIZED (
+       SELECT im.issue_id FROM issue_matches im WHERE im.title_term_%d OR im.description_term_%d
+       UNION SELECT c.issue_id FROM comment c WHERE %s AND %s LIKE %s
+      ),`, n, n, commentWhere, indexedFoldSQL("LOWER(c.content)"), indexedFoldSQL(termContainsParams[n]))
+			commentWhere += " AND c.issue_id IN (SELECT issue_id FROM short_term_issues)"
+			break
+		}
 	}
 
 	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes

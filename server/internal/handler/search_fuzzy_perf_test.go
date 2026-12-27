@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -42,6 +44,9 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 		t.Fatal("fixture below synthetic size floor")
 	}
 	dbfx.Exec(t, `ANALYZE comment`)
+	server := httptest.NewServer(http.HandlerFunc(h.SearchIssues))
+	defer server.Close()
+	client := server.Client()
 	queriesToRun := []string{"zzqxjv wkpq", "confguration", "ui login"}
 	if os.Getenv("RC798_SHORT") != "" {
 		queriesToRun = []string{"ui login"}
@@ -50,8 +55,21 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 		var samples []time.Duration
 		for n := 0; n < 28; n++ {
 			start := time.Now()
-			rec := httptest.NewRecorder()
-			h.SearchIssues(rec, perfRequest(w, "/api/issues/search?include_closed=true&q="+url.QueryEscape(q)))
+			request, err := http.NewRequest(http.MethodGet, server.URL+"/api/issues/search?include_closed=true&q="+url.QueryEscape(q), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("X-User-ID", testUserID)
+			request.Header.Set("X-Workspace-ID", w.workspaceID)
+			response, err := client.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(response.Body)
+			response.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 			elapsed := time.Since(start)
 			stmts := recorder.take()
 			if n == 4 {
@@ -60,15 +78,33 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 				}
 			}
 			if err := completeFuzzySample(stmts); err != nil {
+				for _, st := range stmts {
+					if !strings.HasPrefix(st.SQL, "WITH scored") {
+						continue
+					}
+					planErr := runSearchQueryWithTimeout(context.Background(), testPool, 3*time.Second, "EXPLAIN "+st.SQL, st.Args, func(rows pgx.Rows) error {
+						for rows.Next() {
+							var line string
+							if err := rows.Scan(&line); err != nil {
+								return err
+							}
+							t.Log(line)
+						}
+						return rows.Err()
+					})
+					if planErr != nil {
+						t.Logf("failed-sample plan: %v", planErr)
+					}
+				}
 				t.Fatalf("query=%q sample=%d: %v statements=%+v", q, n, err, stmts)
 			}
-			if rec.Code != http.StatusOK {
-				t.Fatalf("%s status=%d %s", q, rec.Code, rec.Body.String())
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("%s status=%d %s", q, response.StatusCode, string(body))
 			}
 			var payload struct {
 				Issues []SearchIssueResponse `json:"issues"`
 			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			if err := json.Unmarshal(body, &payload); err != nil {
 				t.Fatal(err)
 			}
 			want := 0
