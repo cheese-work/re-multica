@@ -2382,8 +2382,7 @@
     "06f2140e005e59bd06985edfe946100d7484350e909a1de8171ea2126bdc3a76": 1
   },
   "server/internal/handler/issue_status.go": {
-    "0bef120a37ce6b8c6a01350070c77e6f99017ad1df11d87e05e05e11fb0ae86b": 1,
-    "6b1493fef817c05f363695b9595df9a1c385bf5aec7a5c866459ce8481343737": 3
+    "0bef120a37ce6b8c6a01350070c77e6f99017ad1df11d87e05e05e11fb0ae86b": 1
   },
   "server/internal/handler/issue_system_wakeup.go": {
     "003bb050b31a513c47c2654560ea45ac5dc3675d56d10b3fcc89bdde07976000": 1,
