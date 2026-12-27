@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/runpreset"
@@ -18,7 +16,7 @@ import (
 // applyStepRunPreset gives a run that a workflow step started the model and
 // thinking level of the tier the step names (RC-331). It applies when the
 // workspace opts in with run_preset_steps and the agent has a policy under
-// run_presets; otherwise, or when the task has a reserved preset, the agent's
+// run_presets; otherwise, the agent's
 // own settings stay. The tier is bound by runpreset.BindWork on the agent's
 // own runtime, so an Eco step without cleared quality evidence runs Balanced
 // and only a Deep step runs Deep. The runtime's reported catalog must list
@@ -51,11 +49,6 @@ func (h *Handler) applyStepRunPreset(ctx context.Context, task *db.AgentTaskQueu
 	raw, ok := settings.RunPresets[uuidToString(agent.ID)]
 	if !settings.Enabled || !ok {
 		return "", nil
-	}
-	if _, err := h.Queries.GetAgentTaskRunPreset(ctx, task.ID); err == nil {
-		return "", nil // the reservation decides
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return "", readErr("run preset reservation", err)
 	}
 	var models []ModelEntry
 	if catalog, _ := h.currentModelCatalog(ctx, uuidToString(runtime.ID), runtime.Provider); catalog != nil {
