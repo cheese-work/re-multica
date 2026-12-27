@@ -52,6 +52,7 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
        COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
                 < sqlc.arg('now')::timestamptz - interval '60 seconds', false)::bool AS provider_held,
+       COALESCE(runtime_prompt_cache_held(rt.id, p.workspace_id, sqlc.arg('now')::timestamptz), false)::bool AS cache_held,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
                WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
@@ -163,17 +164,16 @@ WHERE t.agent_id = @agent_id AND t.runtime_id <> @current_runtime_id
 -- name: LockProviderOutageNotice :exec
 SELECT pg_advisory_xact_lock(hashtextextended('provider-outage:' || sqlc.arg('workspace_id')::uuid::text || ':' || sqlc.arg('provider')::text, 0));
 
--- name: HasProviderOutageNotice :one
--- An outage ends when the provider completes a run again. Until then one notice
--- is enough, also across a reset time or a quiet hour.
+-- name: HasRuntimeManagerNotice :one
+-- Cache notices are keyed by the triggering run. A provider outage ends on a successful run.
 SELECT EXISTS (
     SELECT 1 FROM inbox_item i
-    WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.details->>'exhausted_provider' = sqlc.arg('provider')::text
-      AND NOT EXISTS (
+    WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.details @> sqlc.arg('details')::jsonb
+      AND (sqlc.arg('details')::jsonb->>'exhausted_provider' IS NULL OR NOT EXISTS (
           SELECT 1 FROM agent_task_queue t
           JOIN agent_runtime rt ON rt.id = t.runtime_id
           WHERE t.status = 'completed' AND t.completed_at > i.created_at
-            AND rt.workspace_id = i.workspace_id AND rt.provider = sqlc.arg('provider')::text)
+            AND rt.workspace_id = i.workspace_id AND rt.provider = sqlc.arg('details')::jsonb->>'exhausted_provider'))
 );
 
 -- name: SetRuntimeProviderHold :exec

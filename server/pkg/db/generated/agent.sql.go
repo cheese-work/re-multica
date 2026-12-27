@@ -2061,6 +2061,7 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
             -- A paused runtime finishes what it holds and takes nothing new.
             AND r.paused_at IS NULL
             AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
@@ -7310,6 +7311,7 @@ LEFT JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND r.status = 'online'
+      AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
       AND r.paused_at IS NULL
       AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
@@ -10710,6 +10712,7 @@ WHERE id = (
                 )
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT 1
@@ -10846,6 +10849,7 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT $6::int
@@ -11111,6 +11115,7 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT $5::int

@@ -26,13 +26,13 @@ const (
 	runtimeFallbackAgentTimeout = 5 * time.Second
 )
 
-// Reasons stored on agent_runtime_move. The first five say why the runtime an
-// agent left could not be used.
+// Reasons stored on agent_runtime_move.
 const (
 	RuntimeMoveOffline      = "offline"
 	RuntimeMovePaused       = "paused"
 	RuntimeMoveExhausted    = "exhausted"
 	RuntimeMoveProviderHeld = "provider_held"
+	RuntimeMoveCacheHeld    = "cache_held"
 	RuntimeMoveRemoved      = "removed"
 	RuntimeMoveNoAccess     = "no_access"
 	RuntimeMoveRecovered    = "recovered"
@@ -65,6 +65,8 @@ func RuntimeFallbackBlocked(e fallbackEntry) string {
 		return RuntimeMoveExhausted
 	case e.ProviderHeld:
 		return RuntimeMoveProviderHeld
+	case e.CacheHeld:
+		return RuntimeMoveCacheHeld
 	}
 	return ""
 }
@@ -206,7 +208,11 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 			if rt.Status != "online" || rt.PausedAt.Valid || !fallbackAccessAllowed(to, rt) {
 				return errFallbackStale
 			}
-			return nil
+			held, err := qtx.RuntimeCacheHeld(ctx, db.RuntimeCacheHeldParams{ID: rt.ID, AtTime: pgtype.Timestamptz{Time: s.now(), Valid: true}})
+			if held {
+				return errFallbackStale
+			}
+			return err
 		})
 		if err != nil {
 			return err

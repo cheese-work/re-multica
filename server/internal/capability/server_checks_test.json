@@ -176,7 +176,6 @@
   {"path":"server/pkg/db/queries/account_deletion.sql","source":"ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, created_at ASC, id ASC;","invariant":"Successor candidate priority ordering.","occurrence":1},
   {"path":"server/pkg/db/queries/agent.sql","source":"WHERE m.workspace_id = a.workspace_id AND m.role IN ('owner', 'admin')","capability":"agent.read.any","roles":"OA","occurrence":1},
   {"path":"server/pkg/db/queries/attachment.sql","source":"AND m.role = 'guest'","invariant":"Guest attachment visibility resource filter.","occurrence":1},
-  {"path":"server/pkg/db/queries/cache_alarm.sql","source":"OR (m.role IN ('owner', 'admin') AND NOT EXISTS (","capability":"audit.read","roles":"OA","occurrence":1},
   {"path":"server/pkg/db/queries/inbox.sql","source":"AND role IN ('owner', 'admin', 'member', 'guest')","capability":"inbox.read","roles":"OAMG","occurrence":1},
   {"path":"server/pkg/db/queries/inbox.sql","source":"AND (role <> 'guest' OR $6::uuid IS NULL OR EXISTS (","invariant":"Guest inbox resource visibility filter.","occurrence":1},
   {"path":"server/pkg/db/queries/inbox.sql","source":"AND m.role IN ('owner', 'admin', 'member', 'guest')","capability":"inbox.read","roles":"OAMG","occurrence":1},

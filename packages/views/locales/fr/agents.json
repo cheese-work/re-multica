@@ -1302,6 +1302,7 @@
     "in_use": "Utilisé",
     "ready": "Prêt",
     "blocked": {
+      "cache_held": "Suspendu pour perte de cache",
       "provider_held": "Fournisseur suspendu",
       "offline": "Hors ligne",
       "paused": "En pause",
@@ -1317,6 +1318,7 @@
     "last_move": "Dernier changement : de {{from}} à {{to}}.",
     "last_move_logged": "Serait passé de {{from}} à {{to}}.",
     "reason": {
+      "cache_held": "{{from}} a perdu son cache de prompts.",
       "provider_held": "Le daemon de {{from}} a suspendu le fournisseur.",
       "offline": "{{from}} était hors ligne.",
       "paused": "{{from}} était en pause.",
