@@ -857,6 +857,7 @@
       "dismiss": "忽略问题",
       "dismiss_all": "全部忽略",
       "dismiss_hint": "不会启动 {{name}}，之后也不能再回答",
+      "closed_by_issue": "因议题已关闭而关闭",
       "dismissed": "已忽略",
       "dismiss_failed": "没能忽略这个问题，请重试。",
       "dismiss_not_allowed": "你没有启动 {{name}} 的权限，所以不能忽略这个问题。请让有权限的人来处理。",

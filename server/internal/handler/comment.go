@@ -79,6 +79,7 @@ type CommentResponse struct {
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
+	QuestionClosedByIssue   bool            `json:"question_closed_by_issue,omitempty"`
 	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
 	QuestionOpen            bool            `json:"question_open,omitempty"`
 	// ReplyActions are 1..3 deterministic built-in issue actions attached by an
@@ -189,6 +190,7 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 		QuestionDismissed:       questionDismissed(c),
+		QuestionClosedByIssue:   questionClosedByIssue(c),
 		QuestionOpen:            c.Question != nil && !c.QuestionAnsweredAt.Valid,
 		ReplyActions:            jsonOrNil(c.ReplyActions),
 		ActorSource:             textToPtr(c.ActorSource),

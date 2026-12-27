@@ -413,6 +413,13 @@ describe("agent question card", () => {
     await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
   });
 
+  it("labels automatic issue closure without claiming a human answered or dismissed", () => {
+    render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_closed_by_issue: true }));
+    expect(screen.getByRole("button", { name: /Closed because the issue closed/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Submit answer/ })).toBeNull();
+    expect(screen.queryByText("Dismissed")).toBeNull();
+  });
+
   it("collapses a dismissed question to what it asked and opens to its options", async () => {
     render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_dismissed: true }));
     expect(screen.queryByTestId("agent-question-card")).toBeNull();
