@@ -1,8 +1,8 @@
 ### task-secret-guard · Refuse secret additions before commit/push
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #325
 - **Gap:** Managed command hooks previously checked CI waits but did not scan Git additions.
 - **Reproduce:** `TestCIWaitHookSecretBoundary` fails before this change and denies a synthetic valid-checksum token afterward.
 - **Scope:** `server/internal/ciguard/secret.go` scans staged additions before literal commits and each outgoing commit before literal pushes. Classic GitHub tokens require CRC32 validation; fine-grained token shapes and private-key headers are refused. Output contains file/line/rule metadata with secret-shaped filenames redacted. No network access, credential validation, new executable dependency or shared-home script is needed. Scan errors and the four-second total budget refuse recognized commit/push commands. Existing ten-second Codex hook declaration and its trust hash remain unchanged.
