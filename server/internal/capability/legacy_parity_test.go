@@ -20,7 +20,31 @@ import (
 // non-authorization uses are explicitly classified instead of granting access.
 type serverCheck struct {
 	Path, Source, Capability, Roles, Invariant string
-	Line                                       int
+	Occurrence                                 int
+}
+
+// Resolve a frozen source occurrence in the current tree. Line numbers are only
+// diagnostics: unrelated insertions must not change a capability binding.
+func (check serverCheck) resolve(source string) (int, error) {
+	lines := strings.Split(source, "\n")
+	expected := strings.Split(check.Source, "\n")
+	occurrence := 0
+	for i := 0; i+len(expected) <= len(lines); i++ {
+		match := true
+		for j, line := range expected {
+			if strings.TrimSpace(lines[i+j]) != line {
+				match = false
+				break
+			}
+		}
+		if match {
+			occurrence++
+			if occurrence == check.Occurrence {
+				return i + 1, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("%s: missing source occurrence %d: review its explicit capability binding", check.Path, check.Occurrence)
 }
 
 // Discover role predicates independently of the action table. New/unmapped
@@ -36,8 +60,16 @@ func TestServerCheckCoverage(t *testing.T) {
 	}
 	covered := map[string]bool{}
 	for _, check := range checks {
+		raw, err := os.ReadFile(filepath.Join("../../..", check.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, err := check.resolve(string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
 		for i := range strings.Split(check.Source, "\n") {
-			covered[fmt.Sprintf("%s:%d", check.Path, check.Line+i)] = true
+			covered[fmt.Sprintf("%s:%d", check.Path, line+i)] = true
 		}
 	}
 	root := "../../.."
@@ -133,7 +165,7 @@ func TestLegacyServerRoleParity(t *testing.T) {
 	seen := map[string]bool{}
 	actions := 0
 	for _, check := range checks {
-		key := fmt.Sprintf("%s:%d", check.Path, check.Line)
+		key := fmt.Sprintf("%s:%s:%d", check.Path, check.Source, check.Occurrence)
 		if seen[key] {
 			t.Fatalf("duplicate check %s", key)
 		}
@@ -143,15 +175,8 @@ func TestLegacyServerRoleParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			lines := strings.Split(string(raw), "\n")
-			expected := strings.Split(check.Source, "\n")
-			if check.Line < 1 || check.Line+len(expected)-1 > len(lines) {
-				t.Fatal("missing source check")
-			}
-			for i, line := range expected {
-				if strings.TrimSpace(lines[check.Line+i-1]) != line {
-					t.Fatal("source check changed: review its explicit capability binding")
-				}
+			if _, err := check.resolve(string(raw)); err != nil {
+				t.Fatal(err)
 			}
 			if check.Invariant != "" {
 				if check.Capability != "" || check.Roles != "" {
@@ -193,5 +218,21 @@ func TestSquadScopes(t *testing.T) {
 	}
 	if !Can("admin", "squad.manage.any", r) {
 		t.Fatal("legacy squad manager refused")
+	}
+}
+
+func TestServerCheckSourceOccurrence(t *testing.T) {
+	check := serverCheck{Path: "sample.go", Source: `if role == "admin" {`, Occurrence: 2}
+	source := "if role == \"admin\" {\n}\nif role == \"admin\" {\n}"
+	for _, prefix := range []string{"", "// unrelated insertion\n\n"} {
+		line, err := check.resolve(prefix + source)
+		if err != nil || line != 3+strings.Count(prefix, "\n") {
+			t.Fatalf("inserted line changed occurrence: line=%d err=%v", line, err)
+		}
+	}
+	for _, changed := range []string{`if role == "admin" {`, strings.ReplaceAll(source, `"admin"`, `"member"`)} {
+		if _, err := check.resolve(changed); err == nil {
+			t.Fatal("missing or changed occurrence accepted")
+		}
 	}
 }

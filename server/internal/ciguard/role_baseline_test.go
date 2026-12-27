@@ -18,6 +18,9 @@ import (
 var roleSource = regexp.MustCompile(`(?i)\b\w*role\w*\b|IsWorkspaceAdmin|["'](?:owner|admin|member|guest)["']`)
 var literalRoleAttribute = regexp.MustCompile(`\brole\s*=\s*["']([a-zA-Z-]+)["']`)
 
+// Strip only provenance comparisons so membership on the same line stays guarded.
+var memberActorComparison = regexp.MustCompile(`(?i)\b\w*(?:actor_?type|author_?type)\s*(?:===?|!==?|=|<>)\s*["']member["']|["']member["']\s*(?:===?|!==?|=|<>)\s*(?:\w+\.)*\w*(?:actor_?type|author_?type)\b`)
+
 func roleLines(data string) map[string]int {
 	out := map[string]int{}
 	for _, line := range strings.Split(data, "\n") {
@@ -31,10 +34,12 @@ func roleLines(data string) map[string]int {
 			}
 			return ""
 		})
+		original := line
+		line = memberActorComparison.ReplaceAllString(line, "")
 		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
 			continue
 		}
-		sum := sha256.Sum256([]byte(strings.Join(strings.Fields(line), " ")))
+		sum := sha256.Sum256([]byte(strings.Join(strings.Fields(original), " ")))
 		out[hex.EncodeToString(sum[:])]++
 	}
 	return out
@@ -111,6 +116,16 @@ func TestRoleBaseline(t *testing.T) {
 }
 
 func TestRoleScanner(t *testing.T) {
+	for _, source := range []string{`if task.TriggerAuthorType == "member" {}`, `WHERE c.author_type = 'member'`, `if "member" != event.ActorType {}`, `if (event.actor_type === "member") {}`} {
+		if len(roleLines(source)) != 0 {
+			t.Errorf("actor kind treated as membership: %s", source)
+		}
+	}
+	for _, source := range []string{`if actorType == "member" && myRole == "guest" {}`, `WHERE author_type = 'member' AND role = 'admin'`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("actor filtering hid membership: %s", source)
+		}
+	}
 	for _, source := range []string{`if memberRole == "member" {}`, `if (myRole === "member") {}`} {
 		if len(roleLines(source)) == 0 {
 			t.Errorf("missed aliased membership comparison: %s", source)
