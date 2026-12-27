@@ -188,5 +188,20 @@ func TestSearchPlannerSettingsAreLocal(t *testing.T) {
 		if after != before {
 			t.Fatalf("%s leaked: %s -> %s", setting.name, before, after)
 		}
+		err = runSearchQuery(ctx, conn, "SELECT 1/0", nil, func(rows pgx.Rows) error {
+			for rows.Next() {
+			}
+			return rows.Err()
+		})
+		if err == nil {
+			t.Fatal("expected division error")
+		}
+		if err := conn.QueryRow(ctx, "SELECT current_setting($1)", setting.name).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		if after != before {
+			t.Fatalf("%s leaked after rollback: %s -> %s", setting.name, before, after)
+		}
+
 	}
 }
