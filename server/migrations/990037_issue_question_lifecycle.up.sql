@@ -1,3 +1,4 @@
+-- old-version-safe: Uses existing question timestamps and inbox types; 070d6afc reads and guarded writes remain compatible with the trigger retained after image rollback.
 -- RC-910: shared dismissal writes, without touching existing questions.
 CREATE FUNCTION dismiss_comment_question(p_id uuid, p_workspace_id uuid)
 RETURNS SETOF comment LANGUAGE sql AS $$
