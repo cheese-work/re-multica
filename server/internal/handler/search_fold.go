@@ -9,15 +9,18 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// foldSQL removes diacritics (đ included); naming the dictionary skips a lookup per row.
+// foldSQL keeps ordinary projections on the built-in stable function.
 func foldSQL(expr string) string {
 	return "unaccent('unaccent'::regdictionary, " + expr + ")"
 }
 
-// foldParam folds a query parameter once per statement instead of once per row.
+// foldParam evaluates a stable query parameter once per statement.
 func foldParam(expr string) string {
 	return "(SELECT " + foldSQL(expr) + ")"
 }
+
+// indexedFoldSQL matches the immutable expression used by the comment index.
+func indexedFoldSQL(expr string) string { return "public.search_fold(" + expr + ")" }
 
 // escapeFolded escapes what unaccent later turns into a LIKE wildcard or escape.
 var escapeFolded = strings.NewReplacer("％", `\％`, "﹪", `\﹪`, "＿", `\＿`, "＼", `\＼`, "﹨", `\﹨`, "∖", `\∖`)
@@ -47,4 +50,27 @@ func foldText(s string) string {
 		}
 		return parts[0]
 	}, s)
+}
+
+// Only probe an OR of patterns when each arm has a usable word trigram.
+func indexableSearchTerms(phrase string, terms []string) bool {
+	patterns := []string{phrase}
+	if len(terms) > 1 {
+		patterns = append(patterns, terms...)
+	}
+	for _, pattern := range patterns {
+		run, longest := 0, 0
+		for _, r := range foldText(pattern) {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				run++
+				longest = max(longest, run)
+			} else {
+				run = 0
+			}
+		}
+		if longest < 3 {
+			return false
+		}
+	}
+	return true
 }

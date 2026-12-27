@@ -117,7 +117,9 @@ func TestBuildSearchQuery_MultiTerm(t *testing.T) {
 func TestBuildSearchQuery_LowersCommentContentOnce(t *testing.T) {
 	query, _ := buildSearchQuery("Foo Bar Baz", []string{"Foo", "Bar", "Baz"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	if count := strings.Count(query, "LOWER(c.content)"); count != 1 {
+	// Index predicates must match the stored expression; projection still folds once.
+	projection := strings.ReplaceAll(query, "public.search_fold(LOWER(c.content))", "indexed_content")
+	if count := strings.Count(projection, "LOWER(c.content)"); count != 1 {
 		t.Fatalf("query lowers comment content %d times, want exactly once:\n%s", count, query)
 	}
 	if !strings.Contains(query, "CROSS JOIN LATERAL (") {
@@ -395,12 +397,12 @@ func TestBuildSearchQuery_SingleTermNoAllTermTiers(t *testing.T) {
 func TestBuildSearchQuery_CommentSubqueryWorkspaceScope(t *testing.T) {
 	singleQuery, _ := buildSearchQuery("html", []string{"html"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 
-	// Candidate-first search aggregates comments in one workspace-first pass;
-	// it must not grow a second scan for eligibility, ranking, or snippets.
+	// The selectivity probe and two exclusive branches must each start with workspace scope.
+	// Ranking and snippets still share one materialized aggregation.
 	fromCount := strings.Count(singleQuery, "FROM comment c")
 	scopedCount := strings.Count(singleQuery, "c.workspace_id = $4")
-	if fromCount != 1 {
-		t.Fatalf("single-term query has %d comment scans, want exactly one:\n%s", fromCount, singleQuery)
+	if fromCount != 3 || strings.Count(singleQuery, "FROM comment c WHERE c.workspace_id = $4") != fromCount {
+		t.Fatalf("single-term query must scope the probe and both exclusive branches, got %d scans:\n%s", fromCount, singleQuery)
 	}
 	if scopedCount < 2 {
 		t.Errorf("single-term query has %d workspace_id filters, want one on aggregation and one on hydration:\n%s", scopedCount, singleQuery)
@@ -412,11 +414,11 @@ func TestBuildSearchQuery_CommentSubqueryWorkspaceScope(t *testing.T) {
 		t.Errorf("candidate-first query regressed to correlated comment EXISTS checks:\n%s", singleQuery)
 	}
 
-	// Adding terms adds boolean aggregates, not extra comment relation scans.
+	// Adding indexable terms does not add comment relation scans.
 	multiQuery, _ := buildSearchQuery("foo bar", []string{"foo", "bar"}, 0, false, false, []string{"done", "cancelled"}, pgtype.UUID{})
 	fromCountMulti := strings.Count(multiQuery, "FROM comment c")
-	if fromCountMulti != 1 {
-		t.Errorf("multi-term query has %d comment scans, want exactly one:\n%s", fromCountMulti, multiQuery)
+	if fromCountMulti != fromCount || strings.Count(multiQuery, "FROM comment c WHERE c.workspace_id = $4") != fromCountMulti {
+		t.Errorf("multi-term query must scope the same three comment stages, got %d scans:\n%s", fromCountMulti, multiQuery)
 	}
 	if !strings.Contains(multiQuery, "BOOL_OR((comment_rows.term_0 AND comment_rows.term_1)) AS comment_all_terms") {
 		t.Errorf("multi-term query does not retain the same-comment all-terms flag:\n%s", multiQuery)
@@ -435,7 +437,7 @@ func TestBuildSearchQuery_HydratesOnlyTheSelectedPage(t *testing.T) {
 	if !strings.Contains(query, "issue_matches AS (") || !strings.Contains(query, "page_candidates AS MATERIALIZED") {
 		t.Fatalf("query does not retain narrow issue flags and materialize the selected page:\n%s", query)
 	}
-	limitAt := strings.Index(query, "LIMIT ")
+	limitAt := strings.LastIndex(query, "LIMIT ") // The earlier LIMIT 64 only probes selectivity.
 	issueHydrationAt := strings.Index(query, "JOIN issue i ON i.id = pc.issue_id")
 	commentHydrationAt := strings.Index(query, "LEFT JOIN comment c ON c.id = pc.snippet_comment_id")
 	if limitAt == -1 || issueHydrationAt < limitAt || commentHydrationAt < limitAt {
@@ -582,8 +584,9 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 	if strings.Contains(unfilteredQuery, "i.project_id =") {
 		t.Fatalf("unfiltered query should not contain project_id predicate:\n%s", unfilteredQuery)
 	}
-	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
-		t.Fatalf("unfiltered open-only query should retain one terminal-status comment EXISTS predicate, got %d:\n%s", count, unfilteredQuery)
+	// The probe, both adaptive branches and the final projection retain scope.
+	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 4 {
+		t.Fatalf("unfiltered open-only query should retain terminal-status predicates in all four comment stages, got %d:\n%s", count, unfilteredQuery)
 	}
 
 	rawProjectID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
@@ -657,8 +660,9 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentExists) {
 				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentExists, filteredQuery[commentCTEStart:])
 			}
-			if count := strings.Count(filteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
-				t.Fatalf("project and terminal-status filters should share one comment EXISTS predicate, got %d:\n%s", count, filteredQuery)
+			wantStages := 4 // Both cases have usable trigrams in every term.
+			if count := strings.Count(filteredQuery, wantCommentExists); count != wantStages {
+				t.Fatalf("project and terminal-status filters should cover all %d comment stages, got %d:\n%s", wantStages, count, filteredQuery)
 			}
 
 			wantLimitOffset := fmt.Sprintf("LIMIT $%d OFFSET $%d", tc.wantProjectIdx+1, tc.wantProjectIdx+2)

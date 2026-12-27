@@ -28,7 +28,7 @@ type slowScoringTx struct {
 }
 
 func (tx slowScoringTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "word_similarity") && strings.Contains(sql, "LOWER(COALESCE("+tx.column) {
+	if strings.Contains(sql, "word_similarity") && (strings.Contains(sql, "LOWER(COALESCE("+tx.column) || strings.Contains(sql, "LOWER("+tx.column+")")) {
 		return tx.Tx.Query(ctx, cancellationSleepQuery)
 	}
 	return tx.Tx.Query(ctx, sql, args...)
