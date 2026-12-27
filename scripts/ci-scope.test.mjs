@@ -18,8 +18,9 @@ function filterFiles(files) {
 for (const [name, files, selected] of [
   ["readme only", ["README.md"], ["docs"]],
   ["translated readme", ["README.ja.md"], ["docs"]],
-  ["stable release promotion", [".github/workflows/promote-release.yml"], ["scripts"]],
-  ["release orchestration", [".github/workflows/release.yml"], ["scripts"]],
+  ["stable release promotion", [".github/workflows/promote-release.yml"], ["quality", "scripts"]],
+  ["release orchestration", [".github/workflows/release.yml"], ["quality", "scripts"]],
+  ["CD deployment workflow only", [".github/workflows/cd-deploy.yml"], ["quality"]],
   ["release creation", [".goreleaser.yml"], ["scripts"]],
   ["docs only", ["apps/docs/content/docs/guide.mdx"], ["quality", "docs"]],
   ["docs test", ["apps/docs/lib/unrendered-bold.test.ts"], ["quality", "docs"]],
