@@ -79,7 +79,7 @@
   {"path":"server/internal/handler/issue_status.go","source":"member, ok := h.requireWorkspaceRole(w, r, workspaceID, \"workspace not found\", \"owner\", \"admin\")","capability":"status.manage","roles":"OA","occurrence":2},
   {"path":"server/internal/handler/issue_status.go","source":"member, ok := h.requireWorkspaceRole(w, r, workspaceID, \"workspace not found\", \"owner\", \"admin\")","capability":"status.manage","roles":"OA","occurrence":3},
   {"path":"server/internal/handler/issue_system_wakeup.go","source":"if !roleAllowed(member.Role, \"owner\", \"admin\") {","capability":"wakeup.manage.any","roles":"OA","occurrence":1},
-  {"path":"server/internal/handler/issue_view.go","source":"return roleAllowed(member.Role, \"owner\", \"admin\")","capability":"view.manage.shared","roles":"OA","occurrence":1},
+  {"path":"server/internal/handler/issue_view.go","source":"return err == nil && capability.Can(member.Role, capability.ViewManageShared, capability.Resource{Visible: true})","capability":"view.manage.shared","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/issue_view_preference.go","source":"if err != nil || member.Role == \"guest\" {","capability":"view.manage.own","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/issue_wakeup.go","source":"isAdmin = roleAllowed(manager.Role, \"owner\", \"admin\")","capability":"wakeup.manage.any","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/issue_workflow.go","source":"return roleAllowed(member.Role, \"owner\", \"admin\")","capability":"workflow.manage","roles":"OA","occurrence":1},
