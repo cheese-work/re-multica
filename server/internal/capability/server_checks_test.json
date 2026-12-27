@@ -78,7 +78,7 @@
   {"path":"server/internal/handler/issue_status.go","source":"if write && !capability.Can(member.Role, capability.StatusManage, capability.Resource{Visible: true}) {","capability":"status.manage","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/issue_system_wakeup.go","source":"if !roleAllowed(member.Role, \"owner\", \"admin\") {","capability":"wakeup.manage.any","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/issue_view.go","source":"return err == nil && capability.Can(member.Role, capability.ViewManageShared, capability.Resource{Visible: true})","capability":"view.manage.shared","roles":"OA","occurrence":1},
-  {"path":"server/internal/handler/issue_view_preference.go","source":"if err != nil || member.Role == \"guest\" {","capability":"view.manage.own","roles":"OAM","occurrence":1},
+  {"path":"server/internal/handler/issue_view_preference.go","source":"if err != nil || !capability.Can(member.Role, capability.ViewManageOwn, capability.Resource{Visible: true, Listed: true, Owned: true}) {","capability":"view.manage.own","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/issue_wakeup.go","source":"isAdmin = roleAllowed(manager.Role, \"owner\", \"admin\")","capability":"wakeup.manage.any","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/issue_workflow.go","source":"if capability.Can(member.Role, capability.WorkflowManage, capability.Resource{Visible: true}) {","capability":"workflow.manage","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/issue_workflow.go","source":"if capability.Can(member.Role, capability.WorkflowManage, capability.Resource{Visible: true}) {","capability":"workflow.manage","roles":"OA","occurrence":2},
