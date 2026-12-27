@@ -65,6 +65,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	t.Cleanup(func() { managedGitHubRemoteBase = prevBase })
 
 	var tokenMints atomic.Int32
+	var expectedTask atomic.Value
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -76,6 +77,17 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 				Settings:     json.RawMessage(`{"agent_git_identity_mode":"bot"}`),
 			})
 		case "/api/daemon/workspaces/ws-1/github/repo-token":
+			var body struct {
+				TaskID string `json:"task_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error("could not decode checkout credential request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if want := expectedTask.Load(); body.TaskID != want {
+				t.Errorf("checkout credential request task_id = %q, want %q", body.TaskID, want)
+			}
 			tokenMints.Add(1)
 			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
 				Managed:  true,
@@ -101,6 +113,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	checkout := func(taskID, mode string) repocache.WorktreeResult {
 		t.Helper()
 		workDir := t.TempDir()
+		expectedTask.Store(taskID)
 		tokenName := "mat_" + taskID
 		d.registerActiveRepoCheckoutTask(tokenName, activeRepoCheckoutTask{
 			WorkspaceID:          "ws-1",

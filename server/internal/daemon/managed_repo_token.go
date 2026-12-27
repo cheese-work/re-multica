@@ -18,6 +18,7 @@ var managedGitHubRemoteBase = "https://github.com"
 type managedRepoToken struct {
 	client      *Client
 	workspaceID string
+	taskID      string
 
 	mu      sync.Mutex
 	fetched bool
@@ -32,7 +33,7 @@ func (t *managedRepoToken) get(ctx context.Context, repoURL string) (*GitHubRepo
 	if t.fetched && t.repoURL == repoURL {
 		return t.resp, t.err
 	}
-	resp, err := t.client.IssueGitHubRepoToken(ctx, t.workspaceID, repoURL)
+	resp, err := t.client.IssueGitHubRepoToken(ctx, t.workspaceID, t.taskID, repoURL)
 	t.fetched, t.repoURL, t.resp, t.err = true, repoURL, resp, err
 	return resp, err
 }

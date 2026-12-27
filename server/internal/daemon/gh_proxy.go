@@ -294,7 +294,7 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 		if task.TaskCtx != nil && ctx != nil {
 			stopReqCancel = context.AfterFunc(ctx, cancel)
 		}
-		tokenResp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, repoURL)
+		tokenResp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, task.TaskID, repoURL)
 		if stopReqCancel != nil {
 			stopReqCancel()
 		}
