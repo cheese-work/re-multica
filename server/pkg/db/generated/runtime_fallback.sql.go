@@ -269,7 +269,7 @@ WITH failed AS (
         OR count(*) FILTER (WHERE f.completed_at > $1::timestamptz - interval '1 hour') >= 3
         OR bool_or(f.capped)
 )
-SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model,
+SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL)::bool AS runtime_present,
@@ -306,6 +306,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	Position           int32              `json:"position"`
 	Model              pgtype.Text        `json:"model"`
+	ExclusiveTags      []string           `json:"exclusive_tags"`
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
@@ -352,6 +353,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.WorkspaceID,
 			&i.Position,
 			&i.Model,
+			&i.ExclusiveTags,
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,

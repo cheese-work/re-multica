@@ -542,7 +542,7 @@ func resetWorkspaceUpdateFlags(t *testing.T) {
 			f.Changed = false
 		}
 	}
-	for _, name := range []string{"description-stdin", "context-stdin"} {
+	for _, name := range []string{"description-stdin", "context-stdin", "runtime-capacity-spill-observe"} {
 		_ = flags.Set(name, "false")
 		if f := flags.Lookup(name); f != nil {
 			f.Changed = false
@@ -580,9 +580,21 @@ func TestBuildWorkspaceUpdateBody(t *testing.T) {
 		if got, _ := body["name"].(string); got != "Acme Eng" {
 			t.Errorf("name = %v, want Acme Eng", body["name"])
 		}
-		for _, key := range []string{"description", "context", "issue_prefix"} {
+		for _, key := range []string{"description", "context", "issue_prefix", "runtime_capacity_spill_observe"} {
 			if _, present := body[key]; present {
 				t.Errorf("%s should not appear when its flag was not set, got %v", key, body)
+			}
+		}
+	})
+
+	t.Run("capacity observation sends both explicit values", func(t *testing.T) {
+		t.Cleanup(func() { resetWorkspaceUpdateFlags(t) })
+		for _, enabled := range []bool{true, false} {
+			resetWorkspaceUpdateFlags(t)
+			setBoolFlag(t, "runtime-capacity-spill-observe", enabled)
+			body, err := buildWorkspaceUpdateBody(workspaceUpdateCmd)
+			if err != nil || len(body) != 1 || body["runtime_capacity_spill_observe"] != enabled {
+				t.Fatalf("observation switch %t produced %v, err = %v", enabled, body, err)
 			}
 		}
 	})

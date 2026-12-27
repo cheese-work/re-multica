@@ -57,7 +57,7 @@ merging or deployment.
 | S10 | Pass granted Workflows write on to managed agent repository tokens | retired | public | #101 |
 | S11 | MCP `get_issue` returns each file once and the latest comments | delivered | public | #15 |
 | S12 | Canonical viewer time zone names for date-bucketed usage queries | delivered | public | #22 |
-| S13 | Runtime pool per agent: data model and capability-aware selection | delivered | public | #31 |
+| S13 | Runtime pool per agent: ordered runtime storage and capacity observation | delivered | public | #31 |
 | S14 | Server-hosted pinned daemon release mirror with SHA-256 checks | delivered | public | #30 |
 | S15 | Read-only Eco, Balanced and Deep comparison for one agent | delivered | public | #36 |
 | S16 | Task-bound agent configuration proposals that change no settings | delivered | public | #34 |
@@ -167,12 +167,14 @@ merging or deployment.
 - **Retire when:** Upstream canonicalizes or otherwise validates the viewer zone against Postgres, or the same test passes on upstream without the patch.
 - **Rollback:** Revert the PR. Viewers whose browser reports a legacy zone id get 500s on the date-bucketed series again. No schema or configuration change.
 
-### S13 · Runtime pool per agent: data model and capability-aware selection
+### S13 · Runtime pool per agent
 
-- **Gap:** A task is stamped with its agent's single bound runtime at enqueue, and claims fence on that runtime. The base has no way to grant an agent several runtimes, tag them with capabilities or pick a healthy one, so an offline or full runtime stalls the agent's work.
-- **Reproduce:** At the pin there is no `agent_runtime_pool_member` table and no selector. The tests in `server/internal/runtimepool` and `server/internal/service/runtime_pool_test.go` fail to build without the patch.
-- **Retire when:** Upstream selects among several runtimes per agent by capability, liveness and load, and the same failover, exclusivity and cross-workspace fixtures pass on it.
-- **Rollback:** Revert the PR and run migration 863 down, which drops the table. Nothing on the enqueue or claim path reads it, so no task routing changes.
+- **Gap:** A queued run can sit on a saturated host while another host in the agent's order has capacity. The fallback sweep has no machine-slot telemetry for those waits.
+- **Storage:** `agent_runtime_pool_member` backs the ordered runtime list. The former stand-alone selector used the per-runtime cap as a machine-wide limit. It has been removed.
+- **Capacity observation:** An owner or admin can run `multica workspace update <workspace> --runtime-capacity-spill-observe=true` with a current server and CLI to sample queued waits on full machines. Look for `runtime capacity: queued wait` and the corresponding `runtime capacity: observation complete` summaries. Group by task ID and provider, and check the unknown slot counts and failed sweeps before interpreting zero eligible waits. The completed summary is per workspace. A task can appear in several samples while queued.
+- **Reproduce:** Run `TestRuntimeCapacityObservation` with a migrated test database. The fixture verifies a later same-provider peer with free slots and several reasons a queued run must stay.
+- **Retire when:** Upstream reports saturated-machine waits and eligible later targets from live daemon slots, and the same read-only fixture passes there.
+- **Rollback:** Pass `--runtime-capacity-spill-observe=false` to stop sampling. The observation has no schema, claim, or routing writes.
 
 ### S14 · Server-hosted pinned daemon release mirror with SHA-256 checks
 
