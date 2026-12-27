@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
 	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -164,8 +165,11 @@ func runGitCombinedOutputWithTimeoutContext(parent context.Context, timeout time
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := newGitCommandContext(ctx, args...)
-	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
+	var out []byte
+	err := runGuarded(ctx, args, func(cmd *exec.Cmd) (err error) {
+		out, err = processtree.CombinedOutput(ctx, cmd, 5*time.Second)
+		return err
+	})
 	out = scrubRemoteAuth(ctx, out)
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
@@ -189,8 +193,11 @@ func runGitOutputWithTimeoutContext(parent context.Context, timeout time.Duratio
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := newGitCommandContext(ctx, args...)
-	out, err := processtree.Output(ctx, cmd, 5*time.Second)
+	var out []byte
+	err := runGuarded(ctx, args, func(cmd *exec.Cmd) (err error) {
+		out, err = processtree.Output(ctx, cmd, 5*time.Second)
+		return err
+	})
 	out = scrubRemoteAuth(ctx, out)
 	if ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
@@ -210,8 +217,9 @@ func runGitWithTimeoutContext(parent context.Context, timeout time.Duration, arg
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
-	cmd := newGitCommandContext(ctx, args...)
-	err := processtree.Run(ctx, cmd, 5*time.Second)
+	err := runGuarded(ctx, args, func(cmd *exec.Cmd) error {
+		return processtree.Run(ctx, cmd, 5*time.Second)
+	})
 	if ctx.Err() == context.DeadlineExceeded {
 		return fmt.Errorf("git command timed out after %s: %w", timeout, ctx.Err())
 	}
@@ -374,6 +382,7 @@ func (l *repoLock) cancelMaintenanceAndWait() {
 
 // New creates a new repo cache rooted at the given directory.
 func New(root string, logger *slog.Logger) *Cache {
+	cacheRoots.Store(root, struct{}{})
 	return &Cache{root: root, logger: logger, renameCache: os.Rename}
 }
 
@@ -479,6 +488,7 @@ func (c *Cache) SyncContext(ctx context.Context, workspaceID string, repos []Rep
 		if repo.URL == "" {
 			continue
 		}
+		knownRemotes.Store(repo.URL, struct{}{})
 		unlock, err := c.lockRepoURLContext(ctx, workspaceID, repo.URL)
 		if err != nil {
 			return err
@@ -1081,6 +1091,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	if err != nil {
 		return nil, err
 	}
+	knownRemotes.Store(params.RepoURL, struct{}{})
 
 	// Serialize concurrent CreateWorktree calls on the same bare repo. Git's
 	// own lockfiles (packed-refs.lock, config.lock, worktree admin dirs)
@@ -1185,6 +1196,9 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 	// Build branch name: agent/{sanitized-name}/{task-id}
 	branchName := fmt.Sprintf("agent/%s/%s", sanitizeName(params.AgentName), taskKey(params.TaskID))
 
+	if err := refuseLinkedCheckoutPath(worktreePath); err != nil {
+		return nil, err
+	}
 	if reason := orphanedWorktreeReason(worktreePath); reason != "" {
 		movedTo, err := moveAside(worktreePath)
 		if err != nil {
@@ -1239,7 +1253,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		}
 
 		for _, pattern := range agentGitExcludePatterns {
-			_ = excludeFromGitContext(ctx, worktreePath, pattern)
+			_ = excludeFromGit(worktreePath, pattern)
 		}
 		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
 			return nil, fmt.Errorf("isolate checkout Git identity: %w", err)
@@ -1268,7 +1282,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 		}
 
 		for _, pattern := range agentGitExcludePatterns {
-			_ = excludeFromGitContext(ctx, worktreePath, pattern)
+			_ = excludeFromGit(worktreePath, pattern)
 		}
 
 		if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
@@ -1300,7 +1314,7 @@ func (c *Cache) CreateWorktreeContext(ctx context.Context, params WorktreeParams
 
 	// Exclude agent context files from git tracking.
 	for _, pattern := range agentGitExcludePatterns {
-		_ = excludeFromGitContext(ctx, worktreePath, pattern)
+		_ = excludeFromGit(worktreePath, pattern)
 	}
 
 	if err := isolateWorktreeIdentityContext(ctx, barePath, worktreePath, params.GitIdentity); err != nil {
@@ -1502,7 +1516,7 @@ func (c *Cache) createOrUpdateIsolatedCheckoutWithSparseContext(ctx context.Cont
 // isolated checkout whose origin is cached there.
 func CheckoutBelongsTo(ctx context.Context, barePath, path string) bool {
 	if isGitWorktree(path) {
-		commonDir, err := linkedWorktreeCommonDirContext(ctx, path)
+		commonDir, err := linkedWorktreeCommonDir(path)
 		return err == nil && sameResolvedPath(commonDir, barePath)
 	}
 	if isIsolatedCheckoutContext(ctx, path) {
@@ -1518,7 +1532,7 @@ func CheckoutBelongsTo(ctx context.Context, barePath, path string) bool {
 // when its owner cannot be read — the update path then fails on its own.
 func otherRepoCheckout(ctx context.Context, barePath, path string) string {
 	if isGitWorktree(path) {
-		commonDir, err := linkedWorktreeCommonDirContext(ctx, path)
+		commonDir, err := linkedWorktreeCommonDir(path)
 		if err == nil && !sameResolvedPath(commonDir, barePath) {
 			return "a worktree of the cache at " + commonDir
 		}
@@ -1548,20 +1562,13 @@ func isolatedOriginCachedAt(origin, barePath string) bool {
 	return BareDirMatchesURL(filepath.Base(barePath), origin)
 }
 
-func linkedWorktreeCommonDirContext(ctx context.Context, checkoutPath string) (string, error) {
-	out, err := runGitOutputContext(ctx, "-C", checkoutPath, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return "", err
-	}
-	commonDir := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(checkoutPath, commonDir)
-	}
-	return commonDir, nil
+func linkedWorktreeCommonDir(checkoutPath string) (string, error) {
+	repo, err := gitguard.Resolve(checkoutPath)
+	return repo.CommonDir, err
 }
 
 func removeLinkedWorktreeContext(ctx context.Context, barePath, checkoutPath string) error {
-	commonDir, err := linkedWorktreeCommonDirContext(ctx, checkoutPath)
+	commonDir, err := linkedWorktreeCommonDir(checkoutPath)
 	if err != nil {
 		return fmt.Errorf("resolve linked worktree common dir: %w", err)
 	}
@@ -1621,10 +1628,7 @@ func createIsolatedCheckout(barePath, repoURL, checkoutPath, branchName, baseRef
 }
 
 func createIsolatedCheckoutContext(ctx context.Context, barePath, repoURL, checkoutPath, branchName, baseRef, baseCommit, carryBranch string, sparsePaths []string) (_ string, retErr error) {
-	if out, err := runGitCombinedOutputContext(
-		ctx,
-		localCloneArgs(runtime.GOOS, barePath, checkoutPath)...,
-	); err != nil {
+	if out, err := cloneCheckoutContext(ctx, barePath, checkoutPath); err != nil {
 		// Do not remove checkoutPath here. A different repository with the
 		// same basename could have won the path race after our pre-check; Git
 		// then fails safely, and deleting the path would destroy its checkout.
@@ -1704,6 +1708,45 @@ func createIsolatedCheckoutContext(ctx context.Context, barePath, repoURL, check
 	return actualBranch, nil
 }
 
+// cloneCheckoutContext clones next to the cache, out of a run's reach, and
+// moves the result into place: `git clone` reads the configuration it has just
+// written. Across filesystems it has to clone in place.
+func cloneCheckoutContext(ctx context.Context, barePath, checkoutPath string) ([]byte, error) {
+	// One name per repository, whose lock is held here, so what a killed daemon
+	// left behind goes with the next checkout.
+	staging := filepath.Join(filepath.Dir(barePath), ".checkout-"+filepath.Base(barePath))
+	if err := os.RemoveAll(staging); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(staging)
+	staged := filepath.Join(staging, "clone")
+	if out, err := runGitCombinedOutputContext(ctx, localCloneArgs(runtime.GOOS, barePath, staged)...); err != nil {
+		return out, err
+	}
+	if err := refuseLinkedCheckoutPath(checkoutPath); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(checkoutPath), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(staged, checkoutPath); err == nil {
+		return nil, nil
+	}
+	return runGitCombinedOutputContext(ctx, localCloneArgs(runtime.GOOS, barePath, checkoutPath)...)
+}
+
+// refuseLinkedCheckoutPath rejects a link where a checkout belongs. A run can
+// plant one, and Git would create the checkout at its target.
+func refuseLinkedCheckoutPath(path string) error {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s is a symlink", gitguard.ErrRefused, path)
+	}
+	return nil
+}
+
 func resolveCommitContext(ctx context.Context, repoPath, ref string) (string, error) {
 	out, err := runGitOutputContext(ctx, "-C", repoPath, "rev-parse", "--verify", ref+"^{commit}")
 	if err != nil {
@@ -1721,7 +1764,7 @@ func isIsolatedCheckout(path string) bool {
 }
 
 func isIsolatedCheckoutContext(ctx context.Context, path string) bool {
-	info, err := os.Stat(filepath.Join(path, ".git"))
+	info, err := os.Lstat(filepath.Join(path, ".git"))
 	if err != nil || !info.IsDir() {
 		return false
 	}
@@ -1951,8 +1994,7 @@ func createWorktreeWithSparseContext(ctx context.Context, gitRoot, worktreePath,
 	if err != nil {
 		return "", err
 	}
-	noCheckout := len(sparsePaths) > 0
-	err = runWorktreeAddContext(ctx, gitRoot, worktreePath, branchName, baseRef, noCheckout)
+	err = runWorktreeAddContext(ctx, gitRoot, worktreePath, branchName, baseRef)
 	if err != nil && isBranchCollisionError(err) {
 		// Branch name collision: append timestamp and retry once.
 		branchName = fmt.Sprintf("%s-%d", branchName, time.Now().Unix())
@@ -1960,14 +2002,14 @@ func createWorktreeWithSparseContext(ctx context.Context, gitRoot, worktreePath,
 		if err != nil {
 			return "", err
 		}
-		err = runWorktreeAddContext(ctx, gitRoot, worktreePath, branchName, baseRef, noCheckout)
+		err = runWorktreeAddContext(ctx, gitRoot, worktreePath, branchName, baseRef)
 	}
 	if err == nil && len(sparsePaths) > 0 {
 		err = sparseCheckoutApplier(ctx, worktreePath, sparsePaths)
-		if err == nil {
-			if out, checkoutErr := runGitCombinedOutputContext(ctx, "-C", worktreePath, "checkout", branchName); checkoutErr != nil {
-				err = fmt.Errorf("git checkout sparse worktree: %s: %w", strings.TrimSpace(string(out)), checkoutErr)
-			}
+	}
+	if err == nil {
+		if out, checkoutErr := runGitCombinedOutputContext(ctx, "-C", worktreePath, "checkout", branchName, "--"); checkoutErr != nil {
+			err = fmt.Errorf("git checkout new worktree: %s: %w", strings.TrimSpace(string(out)), checkoutErr)
 		}
 	}
 	if err != nil {
@@ -2108,13 +2150,10 @@ func moveAside(path string) (string, error) {
 	return dest, nil
 }
 
-func runWorktreeAddContext(ctx context.Context, gitRoot, worktreePath, branchName, baseRef string, noCheckout bool) error {
-	args := []string{"-C", gitRoot, "worktree", "add"}
-	if noCheckout {
-		args = append(args, "--no-checkout")
-	}
-	args = append(args, "-b", branchName, worktreePath, baseRef)
-	if out, err := runGitCombinedOutputContext(ctx, args...); err != nil {
+func runWorktreeAddContext(ctx context.Context, gitRoot, worktreePath, branchName, baseRef string) error {
+	// The files come from a separate checkout: `worktree add` would start it
+	// with the new entry's configuration, which a run can already write.
+	if out, err := runGitCombinedOutputContext(ctx, "-C", gitRoot, "worktree", "add", "--no-checkout", "-b", branchName, worktreePath, baseRef); err != nil {
 		return fmt.Errorf("git worktree add: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil
@@ -2204,6 +2243,11 @@ func inspectCheckoutContext(ctx context.Context, path string) (*WorktreeResult, 
 			result.UncommittedFiles++
 		}
 	}
+	held, err := gitguard.DirtySubmodules(path, guardOptions(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("inspect submodules of existing checkout %s: %w", path, err)
+	}
+	result.UncommittedFiles += held
 	if result.UnpushedCommits, err = countUnpushedCommitsContext(ctx, path, "HEAD"); err != nil {
 		return nil, fmt.Errorf("inspect existing checkout %s: %w", path, err)
 	}
@@ -2608,7 +2652,7 @@ func (c *Cache) applyCoAuthoredBySettingContext(ctx context.Context, barePath, w
 		githubEnabled = publishedGH
 	}
 	if !githubEnabled {
-		if err := removeCoAuthoredByHookContext(ctx, worktreePath); err != nil {
+		if err := removeCoAuthoredByHook(worktreePath); err != nil {
 			c.logger.Warn("repo checkout: remove co-authored-by hook failed (non-fatal)", "error", err)
 		}
 		return
@@ -2629,8 +2673,7 @@ func (c *Cache) applyCoAuthoredBySettingContext(ctx context.Context, barePath, w
 				c.logger.Warn("repo checkout: seed co-authored-by state failed (non-fatal)", "error", err)
 			}
 		}
-		if err := installCoAuthoredByHookContext(
-			ctx,
+		if err := installCoAuthoredByHook(
 			worktreePath,
 			c.CoAuthoredByStatePath(params.WorkspaceID),
 			c.GitHubEnabledStatePath(params.WorkspaceID),
@@ -2639,7 +2682,7 @@ func (c *Cache) applyCoAuthoredBySettingContext(ctx context.Context, barePath, w
 		}
 		return
 	}
-	if err := removeCoAuthoredByHookContext(ctx, worktreePath); err != nil {
+	if err := removeCoAuthoredByHook(worktreePath); err != nil {
 		c.logger.Warn("repo checkout: remove co-authored-by hook failed (non-fatal)", "error", err)
 	}
 }
@@ -2697,7 +2740,7 @@ func (c *Cache) ReconcileCoAuthoredByHooks(workspaceID string, enabled bool) err
 			continue
 		}
 		preserveForManaged := !paused && bareHasManagedCommitTrailer(barePath)
-		if err := c.reconcileHookAt(filepath.Join(barePath, "hooks"), workspaceID, !paused && enabled, preserveForManaged); err != nil && firstErr == nil {
+		if err := c.reconcileHookAt(barePath, workspaceID, !paused && enabled, preserveForManaged); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -2717,22 +2760,27 @@ func (c *Cache) ReconcileCoAuthoredByHookInCheckout(checkoutPath, workspaceID st
 		return nil
 	}
 	gitDir := filepath.Join(checkoutPath, ".git")
-	info, err := os.Stat(gitDir)
+	info, err := os.Lstat(gitDir)
 	if err != nil || !info.IsDir() {
 		return nil
 	}
 	paused := c.isWorkspaceGitHubPaused(workspaceID)
 	preserveForManaged := !paused && gitDirHasManagedCommitTrailer(gitDir)
-	return c.reconcileHookAt(filepath.Join(gitDir, "hooks"), workspaceID, !paused && enabled, preserveForManaged)
+	return c.reconcileHookAt(gitDir, workspaceID, !paused && enabled, preserveForManaged)
 }
 
 // writeDaemonManagedHook installs or updates the daemon-owned
-// prepare-commit-msg hook inside hooksDir, sharing the ownership guard across
-// both checkout installation and workspace reconciliation so user or
+// prepare-commit-msg hook inside gitDir's hooks, sharing the ownership guard
+// across both checkout installation and workspace reconciliation so user or
 // third-party hooks are never overwritten (MUL-11664).
-func writeDaemonManagedHook(hooksDir, want string) error {
-	hookPath := filepath.Join(hooksDir, "prepare-commit-msg")
-	current, err := os.ReadFile(hookPath)
+func writeDaemonManagedHook(gitDir, want string) error {
+	// Below an os.Root a planted link cannot lead the write elsewhere.
+	root, err := os.OpenRoot(gitDir)
+	if err != nil {
+		return fmt.Errorf("open git dir: %w", err)
+	}
+	defer root.Close()
+	current, err := root.ReadFile(managedHookPath)
 	switch {
 	case err == nil && !isDaemonInstalledHook(current):
 		return nil // user or third-party hook: never overwrite
@@ -2741,40 +2789,50 @@ func writeDaemonManagedHook(hooksDir, want string) error {
 	case err == nil && string(current) == want:
 		return nil
 	}
-	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
-		return fmt.Errorf("create hooks dir: %w", err)
-	}
-	if err := writeHookFile(hookPath, want); err != nil {
+	// Published by rename: a commit running at this moment must never see a
+	// half-written script.
+	if err := gitguard.WriteRoot(root, managedHookPath, []byte(want), 0o755); err != nil {
 		return fmt.Errorf("write prepare-commit-msg hook: %w", err)
 	}
 	return nil
 }
 
-// reconcileHookAt applies the workspace setting to one hooks directory. It
+const managedHookPath = "hooks/prepare-commit-msg"
+
+// removeDaemonManagedHook deletes the hook from gitDir unless a user or a third
+// party installed it.
+func removeDaemonManagedHook(gitDir string) error {
+	root, err := os.OpenRoot(gitDir)
+	if err != nil {
+		return fmt.Errorf("open git dir: %w", err)
+	}
+	defer root.Close()
+	contents, err := root.ReadFile(managedHookPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read prepare-commit-msg hook: %w", err)
+	}
+	if !isDaemonInstalledHook(contents) {
+		return nil
+	}
+	if err := root.Remove(managedHookPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove prepare-commit-msg hook: %w", err)
+	}
+	return nil
+}
+
+// reconcileHookAt applies the workspace setting to one Git directory. It
 // leaves a hook the daemon did not install alone, and preserves (upgrading in
 // place when needed) daemon-installed hooks whenever preserveForManaged is true
 // so Managed Bot triggerer trailers stay independent of the workspace's
 // non-managed multica-agent toggle while still respecting GitHub pause.
-func (c *Cache) reconcileHookAt(hooksDir, workspaceID string, enabled, preserveForManaged bool) error {
-	hookPath := filepath.Join(hooksDir, "prepare-commit-msg")
+func (c *Cache) reconcileHookAt(gitDir, workspaceID string, enabled, preserveForManaged bool) error {
 	if !enabled && !preserveForManaged {
-		current, err := os.ReadFile(hookPath)
-		switch {
-		case err == nil && !isDaemonInstalledHook(current):
-			return nil // user or third-party hook: not ours to remove
-		case os.IsNotExist(err):
-			return nil
-		case err != nil:
-			return fmt.Errorf("read prepare-commit-msg hook: %w", err)
-		}
-		if err := os.Remove(hookPath); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove prepare-commit-msg hook: %w", err)
-		}
-		return nil
+		return removeDaemonManagedHook(gitDir)
 	}
-
-	want := prepareCommitMsgHook(c.CoAuthoredByStatePath(workspaceID), c.GitHubEnabledStatePath(workspaceID))
-	return writeDaemonManagedHook(hooksDir, want)
+	return writeDaemonManagedHook(gitDir, prepareCommitMsgHook(c.CoAuthoredByStatePath(workspaceID), c.GitHubEnabledStatePath(workspaceID)))
 }
 
 // prepareCommitMsgHook builds the prepare-commit-msg hook script that appends
@@ -2861,48 +2919,12 @@ func shellSingleQuoted(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func installCoAuthoredByHookContext(ctx context.Context, worktreePath, statePath, githubStatePath string) error {
-	out, err := runGitOutputContext(ctx, "-C", worktreePath, "rev-parse", "--git-common-dir")
+func installCoAuthoredByHook(worktreePath, statePath, githubStatePath string) error {
+	repo, err := gitguard.Resolve(worktreePath)
 	if err != nil {
 		return fmt.Errorf("resolve git common dir: %w", err)
 	}
-	commonDir := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(worktreePath, commonDir)
-	}
-
-	hooksDir := filepath.Join(commonDir, "hooks")
-	return writeDaemonManagedHook(hooksDir, prepareCommitMsgHook(statePath, githubStatePath))
-}
-
-// writeHookFile publishes a hook script by rename. A plain truncate-and-write
-// would be visible to a commit running at that moment as a half-written
-// script, and this path rewrites hooks in repos with checkouts live on them.
-func writeHookFile(hookPath, contents string) error {
-	dir := filepath.Dir(hookPath)
-	tmp, err := os.CreateTemp(dir, ".multica-hook-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.WriteString(contents); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o755); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, hookPath); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return nil
+	return writeDaemonManagedHook(repo.CommonDir, prepareCommitMsgHook(statePath, githubStatePath))
 }
 
 // isDaemonInstalledHook reports whether a prepare-commit-msg hook on disk was
@@ -2919,63 +2941,24 @@ func isDaemonInstalledHook(contents []byte) bool {
 	return false
 }
 
-func removeCoAuthoredByHookContext(ctx context.Context, worktreePath string) error {
-	out, err := runGitOutputContext(ctx, "-C", worktreePath, "rev-parse", "--git-common-dir")
+func removeCoAuthoredByHook(worktreePath string) error {
+	repo, err := gitguard.Resolve(worktreePath)
 	if err != nil {
 		return fmt.Errorf("resolve git common dir: %w", err)
 	}
-	commonDir := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(worktreePath, commonDir)
-	}
-
-	hookPath := filepath.Join(commonDir, "hooks", "prepare-commit-msg")
-	contents, err := os.ReadFile(hookPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read prepare-commit-msg hook: %w", err)
-	}
-	if !isDaemonInstalledHook(contents) {
-		// Unrelated hook (user or third-party): leave it alone.
-		return nil
-	}
-	if err := os.Remove(hookPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove prepare-commit-msg hook: %w", err)
-	}
-	return nil
+	return removeDaemonManagedHook(repo.CommonDir)
 }
 
-func excludeFromGitContext(ctx context.Context, worktreePath, pattern string) error {
-	out, err := runGitOutputContext(ctx, "-C", worktreePath, "rev-parse", "--git-dir")
-	if err != nil {
-		return fmt.Errorf("resolve git dir: %w", err)
+func excludeFromGit(worktreePath, pattern string) error {
+	const name = "info/exclude"
+	existing, err := gitguard.ReadFile(worktreePath, name)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read exclude file: %w", err)
 	}
-
-	gitDir := strings.TrimSpace(string(out))
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(worktreePath, gitDir)
-	}
-
-	excludePath := filepath.Join(gitDir, "info", "exclude")
-
-	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
-		return fmt.Errorf("create info dir: %w", err)
-	}
-
-	existing, _ := os.ReadFile(excludePath)
 	if strings.Contains(string(existing), pattern) {
 		return nil
 	}
-
-	f, err := os.OpenFile(excludePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("open exclude file: %w", err)
-	}
-	defer f.Close()
-
-	if _, err := fmt.Fprintf(f, "\n%s\n", pattern); err != nil {
+	if err := gitguard.WriteFile(worktreePath, name, fmt.Appendf(existing, "\n%s\n", pattern), 0o644); err != nil {
 		return fmt.Errorf("write exclude pattern: %w", err)
 	}
 	return nil

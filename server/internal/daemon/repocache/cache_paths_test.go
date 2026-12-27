@@ -115,35 +115,33 @@ func TestBareDirNameCanonicalURLForms(t *testing.T) {
 	}
 }
 
-func TestCreateWorktreeHookFailureRollsBack(t *testing.T) {
+func TestCreateWorktreeCheckoutFailureRollsBack(t *testing.T) {
 	t.Parallel()
 	source := createTestRepo(t)
+	commitTestFile(t, source)
 	cache := New(t.TempDir(), testLogger())
 	if err := cache.Sync("ws", []RepoInfo{{URL: source}}); err != nil {
 		t.Fatal(err)
 	}
 	barePath := cache.Lookup("ws", source)
-	hook := filepath.Join(barePath, "hooks", "post-checkout")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	setCheckoutFilter(t, barePath, "exit 1")
 	path := filepath.Join(t.TempDir(), "checkout")
-	const branch = "agent/test/failed-hook"
+	const branch = "agent/test/failed-checkout"
 	baseRef := getRemoteDefaultBranch(barePath)
 	if _, err := createWorktreeContext(context.Background(), barePath, path, branch, baseRef); err == nil {
-		t.Fatal("checkout with a failing hook must fail")
+		t.Fatal("checkout with a failing filter must fail")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("partial checkout survived hook failure: %v", err)
+		t.Fatalf("partial checkout survived checkout failure: %v", err)
 	}
 	if gitRefExistsContext(context.Background(), barePath, "refs/heads/"+branch) {
-		t.Fatal("new branch survived hook failure")
+		t.Fatal("new branch survived checkout failure")
 	}
-	if err := os.Remove(hook); err != nil {
+	if err := os.Remove(filepath.Join(barePath, "info", "attributes")); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := createWorktreeContext(context.Background(), barePath, path, branch, baseRef); err != nil || got != branch {
-		t.Fatalf("retry after hook failure = %q, %v", got, err)
+		t.Fatalf("retry after checkout failure = %q, %v", got, err)
 	}
 }
 
@@ -244,5 +242,39 @@ func TestCheckoutLongRepoURL(t *testing.T) {
 	}
 	if got := gitHead(t, result.Path); got != gitHead(t, source) {
 		t.Fatalf("checkout has %s, want source HEAD", got)
+	}
+}
+
+// setCheckoutFilter makes every checkout from the shared clone at barePath run
+// script, through the clone's own configuration.
+func setCheckoutFilter(t *testing.T, barePath, script string) {
+	t.Helper()
+	attributes := filepath.Join(barePath, "info", "attributes")
+	if err := os.MkdirAll(filepath.Dir(attributes), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(attributes, []byte("* filter=test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"smudge": script, "required": "true"} {
+		if out, err := plainGit("-C", barePath, "config", "filter.test."+key, value); err != nil {
+			t.Fatalf("set filter: %s: %v", out, err)
+		}
+	}
+}
+
+// commitTestFile gives a checkout of repo something to run its filter on.
+func commitTestFile(t *testing.T, repo string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, "filtered.txt"), []byte("content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"add", "filtered.txt"},
+		{"-c", "user.name=test", "-c", "user.email=test@test.com", "commit", "-m", "file"},
+	} {
+		if out, err := plainGit(append([]string{"-C", repo}, args...)...); err != nil {
+			t.Fatalf("commit file: %s: %v", out, err)
+		}
 	}
 }
