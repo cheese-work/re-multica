@@ -582,8 +582,9 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 	if strings.Contains(unfilteredQuery, "i.project_id =") {
 		t.Fatalf("unfiltered query should not contain project_id predicate:\n%s", unfilteredQuery)
 	}
-	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
-		t.Fatalf("unfiltered open-only query should retain one terminal-status comment EXISTS predicate, got %d:\n%s", count, unfilteredQuery)
+	// The probe, both adaptive branches and the final projection retain scope.
+	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 4 {
+		t.Fatalf("unfiltered open-only query should retain terminal-status predicates in all four comment stages, got %d:\n%s", count, unfilteredQuery)
 	}
 
 	rawProjectID := uuid.MustParse("11111111-2222-3333-4444-555555555555")
@@ -657,8 +658,9 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentExists) {
 				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentExists, filteredQuery[commentCTEStart:])
 			}
-			if count := strings.Count(filteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 1 {
-				t.Fatalf("project and terminal-status filters should share one comment EXISTS predicate, got %d:\n%s", count, filteredQuery)
+			wantStages := 4 // Both cases have usable trigrams in every term.
+			if count := strings.Count(filteredQuery, wantCommentExists); count != wantStages {
+				t.Fatalf("project and terminal-status filters should cover all %d comment stages, got %d:\n%s", wantStages, count, filteredQuery)
 			}
 
 			wantLimitOffset := fmt.Sprintf("LIMIT $%d OFFSET $%d", tc.wantProjectIdx+1, tc.wantProjectIdx+2)
