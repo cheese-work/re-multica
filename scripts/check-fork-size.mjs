@@ -57,29 +57,38 @@ function fork(commit, upstream) {
   return total;
 }
 
-// Read the committed budget, so --head uses the selected revision's ceiling.
-function ceiling(commit, bootstrap = false) {
+// Legacy branches may predate the script or its budget. Other read errors fail closed.
+function ceiling(commit) {
+  if (!git("ls-tree", "--name-only", commit, "--", "scripts/check-fork-size.mjs")) return null;
   const source = git("show", `${commit}:scripts/check-fork-size.mjs`);
   const match = /^const FORK_TOTAL_CEILING = (\d+);$/m.exec(source);
-  if (!match && bootstrap) return FORK_TOTAL_CEILING; // first rollout over the old script
-  if (!match) throw new Error("missing fork total ceiling");
-  return Number(match[1]);
+  if (!match && source.includes("FORK_TOTAL_CEILING")) throw new Error("invalid fork total ceiling");
+  return match ? Number(match[1]) : null;
 }
 
 try {
   const { head, base, upstream, main } = options();
   const total = fork(head, upstream);
-  const size = total - fork(git("merge-base", head, base), upstream);
-  const change = total - fork(main, upstream);
+  const ancestor = git("merge-base", head, base);
+  const size = total - fork(ancestor, upstream);
+  const mainTotal = fork(main, upstream);
+  const change = total - mainTotal;
+  const projected = mainTotal + size;
   console.log(`PR size: ${size} production lines (limit 300)`);
   console.log(`Fork total: ${total} production lines`);
   console.log(`Change against main: ${change} production lines`);
-  const limit = ceiling(head);
-  const previous = ceiling(main, true);
+  const previous = ceiling(main) ?? FORK_TOTAL_CEILING; // first rollout
+  const proposed = ceiling(head);
+  const original = ceiling(ancestor);
+  const changed = proposed !== null && proposed !== original;
+  const limit = changed ? proposed : previous;
+  console.log(`Projected fork total: ${projected} production lines`);
   console.log(`Fork total ceiling: ${limit} production lines`);
-  if (limit > previous) throw new Error(`fork total ceiling cannot rise above ${previous}`);
-  if (total < limit) throw new Error(`lower the fork total ceiling to ${total}`);
-  if (size > 300 || total > limit) {
+  if (changed && (limit > (original ?? previous) || limit > previous)) {
+    throw new Error(`fork total ceiling cannot rise above ${Math.min(original ?? previous, previous)}`);
+  }
+  if (projected < limit) throw new Error(`lower the fork total ceiling to ${projected}`);
+  if (size > 300 || projected > limit) {
     if (/^[ \t]*Fork size exemption:[ \t]*\S[^\r\n]*$/im.test(process.env.PR_BODY ?? "")) {
       console.log("PR description carries an exemption; independent review must assess the reason.");
     } else {
