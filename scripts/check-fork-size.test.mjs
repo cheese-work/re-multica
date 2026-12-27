@@ -450,23 +450,25 @@ test("RC-890 server grant is bounded, exact, single-use and main-policy gated", 
   f.commit(); f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   const directory = join(cwd, "fork-features/size-exemptions");
   const exact = join(directory, "rc-890-project-docs-server.json");
-  const putReceipt = (path, lines, approval = "01a2b805-4783-7cf5-a25b-1c595ea60603") => {
+  const putReceipt = (path, lines, approval = "01a2b83f-c23d-7f3c-a991-f8a16c43e0b0") => {
     mkdirSync(directory, { recursive: true });
     writeFileSync(path, JSON.stringify({ lines, approval, repayment: "No committed removal; upstream adoption or equivalent production deletion" }));
   };
   const check = () => f.check([], "", "feat(docs): project scope (RC-890)");
-  f.put("server/new.go", 500); f.commit();
+  f.put("server/new.go", 750); f.commit();
   assert.equal(check().status, 1, "receipt required");
-  putReceipt(join(directory, "other.json"), 500); f.commit();
+  putReceipt(join(directory, "other.json"), 750); f.commit();
   assert.equal(check().status, 1, "exact receipt name required");
   f.git("rm", "fork-features/size-exemptions/other.json");
-  putReceipt(exact, 501); f.put("server/new.go", 501); f.commit();
-  assert.equal(check().status, 1, "501 lines exceed the grant");
-  putReceipt(exact, 500, "not-approved"); f.put("server/new.go", 500); f.commit();
+  putReceipt(exact, 751); f.put("server/new.go", 751); f.commit();
+  assert.equal(check().status, 1, "751 lines exceed the grant");
+  putReceipt(exact, 750, "01a2b805-4783-7cf5-a25b-1c595ea60603"); f.put("server/new.go", 750); f.commit();
+  assert.equal(check().status, 1, "old 500-line approval cannot authorize the new grant");
+  putReceipt(exact, 750, "not-approved"); f.put("server/new.go", 750); f.commit();
   assert.equal(check().status, 1, "exact approval required");
-  putReceipt(exact, 499); f.commit();
+  putReceipt(exact, 749); f.commit();
   assert.equal(check().status, 1, "receipt must cover measured debt");
-  putReceipt(exact, 500); f.commit();
+  putReceipt(exact, 750); f.commit();
   const accepted = check();
   assert.equal(accepted.status, 0, accepted.stderr);
   assert.match(accepted.stdout, /RC-890 one-time/);
@@ -484,14 +486,14 @@ test("RC-890 server grant stays spent after reverting its receipt", (t) => {
   const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/rc-890-project-docs-server.json");
   const receipt = () => {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ lines: 500, approval: "01a2b805-4783-7cf5-a25b-1c595ea60603", repayment: "No committed removal" }));
+    writeFileSync(path, JSON.stringify({ lines: 750, approval: "01a2b83f-c23d-7f3c-a991-f8a16c43e0b0", repayment: "No committed removal" }));
   };
-  f.put("server/new.go", 500); receipt(); const grant = f.commit();
+  f.put("server/new.go", 750); receipt(); const grant = f.commit();
   assert.equal(f.check([], "", "feat: first grant").status, 0);
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.git("revert", "--no-edit", grant);
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
-  f.put("server/new.go", 500); receipt(); f.commit();
+  f.put("server/new.go", 750); receipt(); f.commit();
   assert.equal(f.check([], "", "feat: reuse after revert").status, 1);
 });
 

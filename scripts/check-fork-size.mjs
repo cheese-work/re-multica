@@ -138,8 +138,8 @@ try {
   const docGrantPath = "fork-features/size-exemptions/rc-890-project-docs-server.json";
   const docGrant = receipts.get(docGrantPath);
   const rc890Once = docGrant && !originalReceipts.has(docGrantPath) && !mergedReceipts.has(docGrantPath)
-    && docGrant.approval === "01a2b805-4783-7cf5-a25b-1c595ea60603"
-    && docGrant.lines <= 500 && size > 0 && size <= 500 && addedDebt === docGrant.lines
+    && docGrant.approval === "01a2b83f-c23d-7f3c-a991-f8a16c43e0b0"
+    && docGrant.lines <= 750 && size > 0 && size <= 750 && addedDebt === docGrant.lines
     && git("log", "-1", "--format=%H", main, "--", docGrantPath) === "";
   // Owner-approved once for PR #316 capability foundation; a reverted grant stays spent.
   const capabilityGrantPath = "fork-features/size-exemptions/rc-774-capability-foundation.json";
@@ -156,7 +156,7 @@ try {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
     if (rc774Once) console.log("RC-774 one-time owner-approved PR #316 receipt (230-line maximum); independent review required.");
-    else if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (500-line maximum); independent review required.");
+    else if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (750-line maximum); independent review required.");
     else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
     else console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
