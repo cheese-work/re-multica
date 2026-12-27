@@ -87,15 +87,15 @@ func buildFuzzySearchQuery(source fuzzySource, query string, workspaceID pgtype.
 		FROM %[3]s %[4]s AND %[1]s >= %[5]v ORDER BY i.id, score DESC, comment_id
 	)`, fuzzyScore(source.column), source.commentID, source.from, scope, fuzzySearchThreshold)
 	if source.name == "comment" {
-		body := foldSQL("LOWER(c.content)")
-		param := foldParam("LOWER($1)")
+		body := indexedFoldSQL("LOWER(c.content)")
+		param := indexedFoldSQL("LOWER($1)")
 		best = fmt.Sprintf(`WITH scored AS MATERIALIZED (
 			SELECT i.id, word_similarity(%s, %s) AS score, c.id AS comment_id
 			FROM %s %s AND %s %%> %s
 		), best AS (
 			SELECT DISTINCT ON (id) id, score, comment_id FROM scored
 			WHERE score >= %v ORDER BY id, score DESC, comment_id
-		)`, param, body, source.from, scope, body, param, fuzzySearchThreshold)
+		)`, param, foldSQL("LOWER(c.content)"), source.from, scope, body, param, fuzzySearchThreshold)
 	}
 	return fmt.Sprintf(`%[1]s
 	SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id,

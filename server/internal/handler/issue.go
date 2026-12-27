@@ -1053,10 +1053,14 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), foldSQL("lowered"),
 		foldSQL("lowered"), titleMatchExpr, issueWhere)
 
-	// Aggregate matching comments once per workspace, retaining per-term flags
-	// so terms may span comments. Fetch snippet content only after pagination.
-	// A normalized GIN predicate outside the projection fence prunes bodies
-	// that cannot contribute to any flag.
+	// Comments are also scanned once, workspace-first. This intentionally avoids
+	// the legacy planner choice between global content GIN postings and repeated
+	// correlated/hashed subplans (MUL-4059); idx_comment_workspace bounds the
+	// candidate scan instead. Aggregation retains only per-issue flags plus the
+	// latest matching comment ID, and content is fetched by primary key after the
+	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
+	// where terms may be spread across comments, while comment_all_terms keeps
+	// ranking/snippet tied to one comment.
 	//
 	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
 	// issue_id, id, created_at, and booleans reach the aggregation, and rows
@@ -1116,14 +1120,7 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		commentSnippetPredicate,
 	))
 
-	// Keep an indexable predicate outside the projection fence. OR retains
-	// terms split across different comments and matches the aggregation below.
-	commentPatterns := append([]string{phraseContainsParam}, termContainsParams...)
-	commentCandidates := make([]string, 0, len(commentPatterns))
-	for _, pattern := range commentPatterns {
-		commentCandidates = append(commentCandidates, foldSQL("LOWER(c.content)")+" LIKE "+foldParam(pattern))
-	}
-	commentWhere := "(" + strings.Join(commentCandidates, " OR ") + ") AND c.workspace_id = " + wsParam
+	commentWhere := "c.workspace_id = " + wsParam
 	if terminalStatusesParam != "" || projectParam != "" {
 		// Prune comments for ineligible issues before LOWER(c.content) and
 		// aggregation. Repeating the workspace predicate lets the planner drive
@@ -1132,6 +1129,26 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 			" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND %s)",
 			issueWhere,
 		)
+	}
+
+	// A small probe chooses the cheaper plan; it never bounds search results.
+	// Sparse matches use GIN; broad matches keep the existing workspace scan
+	// so normalization is not repeated for every matching long body.
+	commentInput := "comment c"
+	commentProbe := ""
+	if indexableSearchTerms(phrase, terms) {
+		patterns := append([]string{phraseContainsParam}, termContainsParams...)
+		predicates := make([]string, 0, len(patterns))
+		for _, pattern := range patterns {
+			predicates = append(predicates, indexedFoldSQL("LOWER(c.content)")+" LIKE "+indexedFoldSQL(pattern))
+		}
+		predicate := "(" + strings.Join(predicates, " OR ") + ")"
+		commentProbe = fmt.Sprintf(`comment_probe AS MATERIALIZED (SELECT 1 FROM comment c WHERE %s AND %s LIMIT 64),`, commentWhere, predicate)
+		commentInput = fmt.Sprintf(`(
+      SELECT c.* FROM comment c WHERE %s AND %s AND (SELECT count(*) FROM comment_probe)<64
+      UNION ALL
+      SELECT c.* FROM comment c WHERE %s AND (SELECT count(*) FROM comment_probe)=64
+     ) c`, commentWhere, predicate, commentWhere)
 	}
 
 	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes
@@ -1143,11 +1160,11 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	// its flags back into expressions over the lowered body and put that body
 	// into the sort again; it also keeps the row filter on the computed flags
 	// instead of pushing it down as repeated LIKE predicates.
-	commentMatchesCTE := fmt.Sprintf(`comment_matches AS MATERIALIZED (
+	commentMatchesCTE := fmt.Sprintf(`%s comment_matches AS MATERIALIZED (
 		SELECT %s
 		FROM (
 			SELECT %s
-			FROM comment c
+			FROM %s
 			CROSS JOIN LATERAL (
 				SELECT lowered, %s AS folded
 				FROM (SELECT LOWER(c.content) AS lowered OFFSET 0) comment_text
@@ -1159,8 +1176,10 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		WHERE %s
 		GROUP BY comment_rows.issue_id
 	)`,
+		commentProbe,
 		strings.Join(commentFlagColumns, ",\n\t\t\t"),
 		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
+		commentInput,
 		foldSQL("lowered"),
 		commentWhere,
 		commentRowMatch,

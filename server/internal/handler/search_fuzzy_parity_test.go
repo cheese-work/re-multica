@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,5 +46,34 @@ func TestFuzzyCommentIndexPreservesResults(t *testing.T) {
 				t.Fatalf("query=%q closed=%t indexed=%+v exhaustive=%+v", query, closed, got, want)
 			}
 		}
+	}
+}
+
+func TestSearchShortTermsSpanComments(t *testing.T) {
+	id := dbfx.Issue(t, "short-term holder")
+	dbfx.Comment(t, id, "ui")
+	dbfx.Comment(t, id, "login")
+	if got := searchIssueIDs(t, "ui login"); !slices.Contains(got, id) {
+		t.Fatalf("short terms in different comments lost: %v", got)
+	}
+}
+
+func TestSearchCommentProbeDoesNotLimitResults(t *testing.T) {
+	token := fmt.Sprintf("probe%d", time.Now().UnixNano())
+	// Exercise both sides of the plan-selection threshold and pagination.
+	for n := 0; n < 80; n++ {
+		id := dbfx.Issue(t, fmt.Sprintf("probe holder %d", n))
+		dbfx.Comment(t, id, token+" login")
+	}
+	for _, limit := range []int{10, 100} {
+		got := runBuiltSearchForParity(t, token, true, nil, limit, 0)
+		want := min(limit, 80)
+		if len(got) != want {
+			t.Fatalf("limit=%d got=%d want=%d", limit, len(got), want)
+		}
+	}
+	got := runBuiltSearchForParity(t, token, true, nil, 100, 20)
+	if len(got) != 60 {
+		t.Fatalf("offset=20 got=%d want=60", len(got))
 	}
 }

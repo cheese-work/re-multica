@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/jackc/pgx/v5/pgtype"
 	"net/http"
 	"net/http/httptest"
@@ -20,11 +21,31 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 		t.Skip("set RC798_PROFILE=1")
 	}
 	w := seedPerfWorkspace(t, 1000)
+	if os.Getenv("RC798_NEIGHBOR") != "" {
+		neighbor := seedPerfWorkspace(t, 3000)
+		dbfx.Exec(t, `UPDATE comment SET content=content || repeat('Review deployment settings and verify retry behaviour with regression coverage. ',12) || ' configuration ui login' WHERE workspace_id=$1`, neighbor.workspaceID)
+	}
 	h, recorder := newPerfRecordingHandler(t)
-	dbfx.Exec(t, `UPDATE comment SET content = content || repeat('Review deployment settings and verify retry behaviour with regression coverage. ', 60) WHERE workspace_id=$1`, w.workspaceID)
-	dbfx.Exec(t, `UPDATE comment SET content = content || ' deployment configuration' WHERE workspace_id=$1 AND issue_id IN (SELECT id FROM issue WHERE workspace_id=$1 ORDER BY number LIMIT 10)`, w.workspaceID)
+	// Synthetic discussions vary in size and include repeated long bodies.
+	dbfx.Exec(t, `INSERT INTO comment (issue_id,workspace_id,author_type,author_id,content,type)
+     SELECT issue_id,workspace_id,author_type,author_id,content,'comment'
+     FROM comment CROSS JOIN generate_series(1,2) n WHERE workspace_id=$1`, w.workspaceID)
+	dbfx.Exec(t, `UPDATE comment SET content=content || repeat('Review deployment settings and verify retry behaviour with regression coverage. ',12) WHERE workspace_id=$1`, w.workspaceID)
+	dbfx.Exec(t, `UPDATE comment SET content=content || ' deployment configuration' WHERE workspace_id=$1 AND issue_id IN (SELECT id FROM issue WHERE workspace_id=$1 ORDER BY number LIMIT 10)`, w.workspaceID)
+	var count, bytes int64
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*),sum(octet_length(content)) FROM comment WHERE workspace_id=$1`, w.workspaceID).Scan(&count, &bytes); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("fixture issues=1000 comments=%d bytes=%d", count, bytes)
+	if count < 12000 || bytes < 12000000 {
+		t.Fatal("fixture below synthetic size floor")
+	}
 	dbfx.Exec(t, `ANALYZE comment`)
-	for _, q := range []string{"zzqxjv wkpq", "confguration"} {
+	queriesToRun := []string{"zzqxjv wkpq", "confguration"}
+	if os.Getenv("RC798_SHORT") != "" {
+		queriesToRun = []string{"ui login"}
+	}
+	for _, q := range queriesToRun {
 		var samples []time.Duration
 		for n := 0; n < 28; n++ {
 			start := time.Now()
@@ -32,10 +53,13 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 			h.SearchIssues(rec, perfRequest(w, "/api/issues/search?include_closed=true&q="+url.QueryEscape(q)))
 			elapsed := time.Since(start)
 			stmts := recorder.take()
-			if n == 4 && q == "zzqxjv wkpq" {
+			if n == 4 {
 				for _, st := range stmts {
-					t.Logf("actual SQL=%s args=%v", st.SQL, st.Args)
+					t.Logf("elapsed=%s err=%v SQL=%s args=%v", st.Elapsed, st.Err, st.SQL, st.Args)
 				}
+			}
+			if err := completeFuzzySample(stmts); err != nil {
+				t.Fatalf("query=%q sample=%d: %v statements=%+v", q, n, err, stmts)
 			}
 			if rec.Code != http.StatusOK {
 				t.Fatalf("%s status=%d %s", q, rec.Code, rec.Body.String())
@@ -100,5 +124,37 @@ func TestSearchFuzzyEndpointPerformance(t *testing.T) {
 		if samples[23] >= 500*time.Millisecond {
 			t.Errorf("%q endpoint p95=%s exceeds 500ms", q, samples[23])
 		}
+	}
+}
+
+// HTTP 200 and an empty result cannot distinguish no match from a canceled
+// fallback. Require all three sources to finish without a database error.
+func completeFuzzySample(stmts []perfStatement) error {
+	completed := 0
+	for _, st := range stmts {
+		if st.Err != nil {
+			return fmt.Errorf("search statement failed: %w", st.Err)
+		}
+		if strings.Contains(st.SQL, "word_similarity(") {
+			completed++
+		}
+	}
+	if completed != 3 {
+		return fmt.Errorf("completed fuzzy sources=%d, want 3", completed)
+	}
+	return nil
+}
+
+func TestFuzzyPerformanceRejectsIncompleteSearch(t *testing.T) {
+	valid := []perfStatement{{SQL: "word_similarity("}, {SQL: "word_similarity("}, {SQL: "word_similarity("}}
+	if err := completeFuzzySample(valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := completeFuzzySample(valid[:2]); err == nil {
+		t.Fatal("accepted a skipped source")
+	}
+	valid[2].Err = context.DeadlineExceeded
+	if err := completeFuzzySample(valid); err == nil {
+		t.Fatal("accepted timeout with empty results")
 	}
 }

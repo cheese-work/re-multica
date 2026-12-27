@@ -57,18 +57,33 @@ type perfRecorder struct {
 }
 
 type perfStatement struct {
-	SQL  string
-	Args []any
+	SQL     string
+	Args    []any
+	Elapsed time.Duration
+	Err     error
+}
+
+type perfTraceKey struct{}
+type perfTrace struct {
+	index int
+	start time.Time
 }
 
 func (r *perfRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	r.mu.Lock()
 	r.stmts = append(r.stmts, perfStatement{SQL: data.SQL, Args: data.Args})
+	index := len(r.stmts) - 1
 	r.mu.Unlock()
-	return ctx
+	return context.WithValue(ctx, perfTraceKey{}, perfTrace{index, time.Now()})
 }
 
-func (r *perfRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+func (r *perfRecorder) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	trace := ctx.Value(perfTraceKey{}).(perfTrace)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stmts[trace.index].Elapsed = time.Since(trace.start)
+	r.stmts[trace.index].Err = data.Err
+}
 
 func (r *perfRecorder) take() []perfStatement {
 	r.mu.Lock()
