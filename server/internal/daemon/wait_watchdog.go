@@ -46,11 +46,50 @@ func launchedScript(command string) string {
 	if m == nil {
 		return command
 	}
-	script, closed := strings.CutSuffix(trimmed[len(m[0]):], m[1])
-	if !closed || strings.Contains(script, m[1]) {
+	// Read only this one shell word. Double quotes preserve backslashes except
+	// before $, backtick, quote, backslash and newline; never expand or execute.
+	word := trimmed[len(m[0])-1:]
+	var script strings.Builder
+	var quote byte
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		switch {
+		case c == '\\' && quote != '\'':
+			if i+1 == len(word) {
+				return command
+			}
+			next := word[i+1]
+			if next == '\n' {
+				i++
+				continue
+			}
+			if quote == '"' && !strings.ContainsRune("$`\"\\", rune(next)) {
+				script.WriteByte(c)
+				continue
+			}
+			i++
+			script.WriteByte(next)
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else {
+				script.WriteByte(c)
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case strings.ContainsRune(" \t\r\n;&|<>()", rune(c)):
+			if strings.TrimSpace(word[i:]) == "" {
+				return script.String()
+			}
+			return command // extra arguments or commands must remain visible
+		default:
+			script.WriteByte(c)
+		}
+	}
+	if quote != 0 {
 		return command
 	}
-	return script
+	return script.String()
 }
 
 // A separator or block inside quoted text, as in a commit message or a search
