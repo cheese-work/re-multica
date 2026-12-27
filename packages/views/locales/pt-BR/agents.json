@@ -1038,6 +1038,7 @@
       "iteration_limit": "Limite de iterações atingido",
       "agent_blocked": "Aguardando resposta humana",
       "api_invalid_request": "Rejeitada pela API do modelo",
+      "managed_mcp_unavailable": "Ferramentas MCP necessárias indisponíveis",
       "skill_bundle_unavailable": "Não foi possível baixar as skills do agente",
       "runtime_cli_timeout": "Tempo limite da CLI do runtime local excedido",
       "environment_prepare_failed": "Não foi possível preparar o ambiente de execução",

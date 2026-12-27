@@ -206,6 +206,12 @@ func explicitContextOverflow(lower string) bool {
 		InputTokensOverModelLimit(lower)
 }
 
+// Match only the sanitized guard diagnostic, not arbitrary MCP tool output.
+func hermesManagedMCPUnavailable(raw string) bool {
+	return strings.HasPrefix(raw, "hermes could not load managed MCP server(s) ") &&
+		strings.Contains(raw, ": the connection or tool discovery failed. The run stopped instead of continuing without their tools")
+}
+
 // Classify maps a free-form error string from the agent runtime / CLI
 // to an agent_error.* sub-reason. Always returns a valid
 // Reason; falls back to ReasonAgentUnknown when no rule matches and for
@@ -235,7 +241,11 @@ func explicitContextOverflow(lower string) bool {
 // touching every backend; a string classifier gives us refined
 // failure_reason today and lets per-backend structured upgrades land
 // independently.
+
 func Classify(rawError string) Reason {
+	if hermesManagedMCPUnavailable(rawError) {
+		return ReasonManagedMCPUnavailable
+	}
 	trimmed := strings.TrimSpace(WithoutCodebuddyProtocolSummary(rawError))
 	if trimmed == "" {
 		// SQL maps NULL/empty to a separate bucket ("empty_error"),
@@ -977,6 +987,9 @@ var legacyTokenRateLimitReasons = map[string]bool{
 // can be deleted once no daemon old enough to produce its wire shape is still
 // reporting.
 func NormalizeDaemonReason(reason, rawError string) Reason {
+	if (reason == "" || reason == "agent_error" || reason == ReasonAgentUnknown.String()) && hermesManagedMCPUnavailable(rawError) {
+		return ReasonManagedMCPUnavailable
+	}
 	rawError = WithoutCodebuddyProtocolSummary(rawError)
 	// Older daemons treated the billing rejection as a rate limit because
 	// they only recognized the numeric status and the structured balance code.

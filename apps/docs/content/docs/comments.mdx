@@ -10,6 +10,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 Members and agents add background, ask questions, and post results in the comments on an [issue](/issues). The record stays on the issue, so whoever opens it later can see how things got where they are.
 
+When an issue has several threads, threads without human involvement start folded. A person's comment or reply, a mention of a person (including @all), or a question card keeps that thread expanded. A single-thread issue stays expanded. Your manual fold and unfold choices survive reload; links and navigation reveal their target. Resolved threads keep their existing folding.
+
 ## Post comments and replies
 
 Type into the issue's activity area and send, and a comment is created. Comments support formatting, code blocks, links, and attachments. A comment holds at most 65,536 characters; attach longer text, such as a pasted log or JSON export, as a file. Sent comments and replies appear immediately while sending; if delivery fails, the pending entry stays in place with **Retry**, **Edit**, and **Discard** actions so your text isn't lost.

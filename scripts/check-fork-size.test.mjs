@@ -496,3 +496,57 @@ test("RC-890 server grant stays spent after reverting its receipt", (t) => {
   f.put("server/new.go", 750); receipt(); f.commit();
   assert.equal(f.check([], "", "feat: reuse after revert").status, 1);
 });
+
+test("RC-774 foundation grant is bounded, exact, single-use and main-policy gated", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100);
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const policy = join(cwd, "scripts/check-fork-size.mjs");
+  writeFileSync(policy, readFileSync(policy, "utf8").replace(/const rc774Once = capabilityGrant [\s\S]*?capabilityGrantPath\) === "";/, "const rc774Once = false;"));
+  f.commit(); f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const directory = join(cwd, "fork-features/size-exemptions");
+  const exact = join(directory, "rc-774-capability-foundation.json");
+  const putReceipt = (path, lines, approval = "01a2b875-0fbb-78d7-95e5-5738b7c7eef2") => {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(path, JSON.stringify({ lines, approval, repayment: "No committed removal; upstream adoption or equivalent production deletion" }));
+  };
+  const check = () => f.check([], "", "refactor(access): capability foundation (RC-774)");
+  f.put("server/new.go", 230); f.commit();
+  assert.equal(check().status, 1, "receipt required");
+  putReceipt(join(directory, "other.json"), 230); f.commit();
+  assert.equal(check().status, 1, "exact receipt name required");
+  f.git("rm", "fork-features/size-exemptions/other.json");
+  putReceipt(exact, 231); f.put("server/new.go", 231); f.commit();
+  assert.equal(check().status, 1, "231 lines exceed the grant");
+  putReceipt(exact, 230, "not-approved"); f.put("server/new.go", 230); f.commit();
+  assert.equal(check().status, 1, "exact approval required");
+  putReceipt(exact, 229); f.commit();
+  assert.equal(check().status, 1, "receipt must cover measured debt");
+  putReceipt(exact, 230); f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-774 one-time/);
+  assert.equal(f.workflowCheck("", "refactor(access): capability foundation (RC-774)").status, 1, "main must receive policy first");
+  f.git("restore", "scripts/check-fork-size.mjs");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/another.go", 1); f.receipt(1); f.commit();
+  assert.equal(check().status, 1, "grant cannot authorize another PR after merge");
+});
+
+test("RC-774 foundation grant stays spent after reverting its receipt", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/rc-774-capability-foundation.json");
+  const receipt = () => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ lines: 230, approval: "01a2b875-0fbb-78d7-95e5-5738b7c7eef2", repayment: "No committed removal" }));
+  };
+  f.put("server/new.go", 230); receipt(); const grant = f.commit();
+  assert.equal(f.check([], "", "feat: first grant").status, 0);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("revert", "--no-edit", grant);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/new.go", 230); receipt(); f.commit();
+  assert.equal(f.check([], "", "feat: reuse after revert").status, 1);
+});

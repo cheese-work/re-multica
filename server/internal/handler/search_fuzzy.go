@@ -80,18 +80,32 @@ func buildFuzzySearchQuery(source fuzzySource, query string, workspaceID pgtype.
 		scope += " AND i.project_id = " + nextArg(projectID)
 	}
 
-	return fmt.Sprintf(`WITH best AS (
+	// The index operator prunes impossible comments at the same threshold as
+	// the numeric score. Materialize to score each surviving long body once.
+	best := fmt.Sprintf(`WITH best AS (
 		SELECT DISTINCT ON (i.id) i.id, %[1]s AS score, %[2]s AS comment_id
 		FROM %[3]s %[4]s AND %[1]s >= %[5]v ORDER BY i.id, score DESC, comment_id
-	)
+	)`, fuzzyScore(source.column), source.commentID, source.from, scope, fuzzySearchThreshold)
+	if source.name == "comment" {
+		body := indexedFoldSQL("LOWER(c.content)")
+		param := indexedFoldSQL("LOWER($1)")
+		best = fmt.Sprintf(`WITH scored AS MATERIALIZED (
+			SELECT i.id, word_similarity(%s, %s) AS score, c.id AS comment_id
+			FROM %s %s AND %s %%> %s
+		), best AS (
+			SELECT DISTINCT ON (id) id, score, comment_id FROM scored
+			WHERE score >= %v ORDER BY id, score DESC, comment_id
+		)`, param, foldSQL("LOWER(c.content)"), source.from, scope, body, param, fuzzySearchThreshold)
+	}
+	return fmt.Sprintf(`%[1]s
 	SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id,
 		i.creator_type, i.creator_id, i.requester_user_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs,
 		i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number,
-		i.project_id, i.revision, i.duplicate_of_issue_id, '%[6]s', COALESCE(c.content, '')
+		i.project_id, i.revision, i.duplicate_of_issue_id, '%[2]s', COALESCE(c.content, '')
 	FROM best JOIN issue i ON i.id = best.id AND i.workspace_id = $2
 	LEFT JOIN comment c ON c.id = best.comment_id AND c.workspace_id = $2
-	ORDER BY best.score DESC, i.updated_at DESC, i.id LIMIT %[7]s`,
-		fuzzyScore(source.column), source.commentID, source.from, scope, fuzzySearchThreshold, source.name, nextArg(limit)), args
+	ORDER BY best.score DESC, i.updated_at DESC, i.id LIMIT %[3]s`,
+		best, source.name, nextArg(limit)), args
 }
 
 func buildFuzzyProjectSearchQuery(query string, workspaceID pgtype.UUID, limit int, includeClosed, includeArchived bool, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
