@@ -1,0 +1,4 @@
+{
+  "lines": 29,
+  "repayment": "RC-924 / PR #366: queued comment and wakeup runs were blocked by a stale workflow step. Repay the 29 lines through upstream adoption and removal of the claim-binding delta, or equivalent production deletions."
+}
