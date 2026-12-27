@@ -40,10 +40,11 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          # Branches predating the ceiling must use the check shipped on main.
-          grep -q '^function debtReceipts(' scripts/check-fork-size.mjs 2>/dev/null || git checkout origin/main -- scripts/check-fork-size.mjs
+          # Apply current policy even to branches carrying an older receipt-aware check.
+          git checkout origin/main -- scripts/check-fork-size.mjs
           node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check fork entries

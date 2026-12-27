@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -19,13 +20,16 @@ import (
 
 // seedCrashLeftover builds a task root holding such a leftover, plus a link
 // from inside the cache to a read-only dir outside the root.
-func seedCrashLeftover(t *testing.T, taskRoot string) (outside string) {
+func seedCrashLeftover(t *testing.T, taskRoot string, cachePath ...string) (outside string) {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory write permission")
 	}
 	outside = t.TempDir()
 	mod := filepath.Join(taskRoot, execenv.TaskCacheDirName, "go-mod", "m@v1")
+	if len(cachePath) != 0 {
+		mod = filepath.Join(taskRoot, cachePath[0], "m@v1")
+	}
 	for _, dir := range []string{mod, filepath.Join(outside, "keep")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -95,4 +99,28 @@ func TestGCSyncRemoveDeletesCrashLeftoverTaskCache(t *testing.T) {
 		t.Errorf("removeDirAsyncOrSync: %v", err)
 	}
 	assertRemovedAndOutsideUntouched(t, taskRoot, outside)
+}
+
+func TestTrashRemovesReadOnlyModuleCaches(t *testing.T) {
+	for _, cache := range []string{"go-mod", filepath.Join(".cache", "gomod")} {
+		for _, async := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/async=%t", cache, async), func(t *testing.T) {
+				workspaces := t.TempDir()
+				entry := filepath.Join(workspaces, gcTrashDirName, gcTrashEntryPrefix+"modules")
+				outside := seedCrashLeftover(t, entry, cache)
+				if err := os.Chmod(entry, 0o555); err != nil {
+					t.Fatal(err)
+				}
+				if async {
+					removed, failed := newTrashManager(workspaces, slog.Default()).DrainOnce(context.Background())
+					if removed != 1 || failed != 0 {
+						t.Errorf("DrainOnce = (%d, %d), want (1, 0)", removed, failed)
+					}
+				} else if err := (&Daemon{}).removeDirAsyncOrSync(entry); err != nil {
+					t.Errorf("removeDirAsyncOrSync: %v", err)
+				}
+				assertRemovedAndOutsideUntouched(t, entry, outside)
+			})
+		}
+	}
 }
