@@ -1201,10 +1201,13 @@ jobs:
           check-latest: true
           cache: false
 
-      # PRs restore only; successful main pushes refresh application objects.
-      # A dependency-only immutable key left changed packages recompiling on
-      # every run. The compatible prefix also accepts the previous static key.
-      # Prune old compiler objects before publishing, as in the Linux job.
+      # setup-go's own cache saved a ~300 MB entry from every PR as well as
+      # from main. Those copies kept the repository's cache storage over its
+      # limit, main's entry was evicted, and this job then compiled everything
+      # cold (MUL-11261). Same policy as the Linux Go caches now: every run
+      # restores, only pushes to main save. The entry is keyed like setup-go's,
+      # by Go version and go.sum, so it holds the dependency objects that make
+      # up most of a cold build.
       - name: Resolve Go cache paths
         id: gopaths
         shell: bash
@@ -1219,17 +1222,7 @@ jobs:
           path: |
             ${{ steps.gopaths.outputs.mod }}
             ${{ steps.gopaths.outputs.build }}
-          key: go-windows-v2-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-windows-v2-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}-
-            go-windows-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}
-
-      - name: Verify Go cache pruning
-        run: node --test scripts/prune-go-build-cache.test.mjs
-
-      - name: Mark Go build cache epoch
-        if: ${{ github.event_name == 'push' }}
-        run: node scripts/prune-go-build-cache.mjs --mark "$env:RUNNER_TEMP/go-build-epoch"
+          key: go-windows-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}
 
       - name: Test Windows WeCom media streaming and plaintext cleanup
         working-directory: server
@@ -1488,11 +1481,9 @@ jobs:
         # separate binary, so it is not joined with the pkg/agent step.
         run: go test -race ./pkg/agent -v -run 'TestCursorBackground|TestCaptureCursorBackground' -count=1 -timeout=5m
 
-      - name: Prune Go build cache to this run's entries
-        if: ${{ success() && github.event_name == 'push' && steps.gocache.outputs.cache-hit != 'true' }}
-        run: node scripts/prune-go-build-cache.mjs "${{ steps.gopaths.outputs.build }}" "$env:RUNNER_TEMP/go-build-epoch"
-
-      # Publish only after every test passes; PRs never write a cache entry.
+      # Publishes from main only; see "Restore Go caches". Only after every
+      # step passed: the key is immutable, so an entry saved from a run that
+      # stopped early would stay incomplete until go.sum or Go changes.
       - name: Save Go caches
         if: ${{ success() && github.event_name == 'push' && steps.gocache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6.1.0
@@ -1500,7 +1491,7 @@ jobs:
           path: |
             ${{ steps.gopaths.outputs.mod }}
             ${{ steps.gopaths.outputs.build }}
-          key: go-windows-v2-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          key: go-windows-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}
 
   # The daily macOS runtime runner, and the only place the darwin-only code
   # runs (backend-darwin-vet only type-checks it). It began with
