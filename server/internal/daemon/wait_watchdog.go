@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mattn/go-shellwords"
-
 	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
@@ -48,15 +46,50 @@ func launchedScript(command string) string {
 	if m == nil {
 		return command
 	}
-	// Decode concatenated quotes and escapes without expanding variables or
-	// running substitutions. A separator means there are more commands: retain
-	// the original text so a trailing wait is still checked.
-	parser := &shellwords.Parser{}
-	args, err := parser.Parse(trimmed)
-	if err != nil || parser.Position >= 0 || len(args) != 3 {
+	// Read only this one shell word. Double quotes preserve backslashes except
+	// before $, backtick, quote, backslash and newline; never expand or execute.
+	word := trimmed[len(m[0])-1:]
+	var script strings.Builder
+	var quote byte
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		switch {
+		case c == '\\' && quote != '\'':
+			if i+1 == len(word) {
+				return command
+			}
+			next := word[i+1]
+			if next == '\n' {
+				i++
+				continue
+			}
+			if quote == '"' && !strings.ContainsRune("$`\"\\", rune(next)) {
+				script.WriteByte(c)
+				continue
+			}
+			i++
+			script.WriteByte(next)
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else {
+				script.WriteByte(c)
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case strings.ContainsRune(" \t\r\n;&|<>()", rune(c)):
+			if strings.TrimSpace(word[i:]) == "" {
+				return script.String()
+			}
+			return command // extra arguments or commands must remain visible
+		default:
+			script.WriteByte(c)
+		}
+	}
+	if quote != 0 {
 		return command
 	}
-	return args[2]
+	return script.String()
 }
 
 // A separator or block inside quoted text, as in a commit message or a search
