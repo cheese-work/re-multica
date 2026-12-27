@@ -26,10 +26,15 @@ const lines = (text) => text.split(/[\0\n]/).filter(Boolean);
 
 function changedFiles(root, base) {
   const from = git("merge-base", base, "HEAD");
-  return [
-    ...lines(run("git", ["-C", root, "diff", "--name-only", "--no-renames", "-z", from])),
-    ...lines(run("git", ["-C", root, "ls-files", "--others", "--exclude-standard", "-z"])),
-  ];
+  const list = (...args) => lines(run("git", ["-C", root, ...args, "-z"]));
+  const diff = ["diff", "--name-only", "--no-renames"];
+  // Base to index and index to worktree, apart: a staged edit that the worktree
+  // undid is still committed.
+  return [...new Set([
+    ...list(...diff, "--cached", from),
+    ...list(...diff),
+    ...list("ls-files", "--others", "--exclude-standard"),
+  ])];
 }
 
 function otherPulls(repo) {
@@ -43,9 +48,11 @@ function otherPulls(repo) {
     .filter((pull) => pull.headRefOid !== head && (pull.isCrossRepository || pull.headRefName !== branch))
     .map((pull) => ({
       ...pull,
-      // gh returns at most 100 files per pull request.
-      files: pull.files.length < pull.changedFiles
-        ? lines(run(gh, ["api", "--paginate", `repos/${repo}/pulls/${pull.number}/files`, "--jq", ".[].filename"]))
+      // gh returns at most 100 files per pull request, and only the new path of
+      // a renamed one. REST has both, so ask it just for those.
+      files: pull.files.length < pull.changedFiles || pull.files.some((file) => file.changeType === "RENAMED")
+        ? lines(run(gh, ["api", "--paginate", `repos/${repo}/pulls/${pull.number}/files`,
+          "--jq", ".[] | .filename, .previous_filename // empty"]))
         : pull.files.map((file) => file.path),
     }));
 }

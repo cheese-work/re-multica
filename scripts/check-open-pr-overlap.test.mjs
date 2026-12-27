@@ -99,6 +99,24 @@ test("reads every file of a pull request that gh cut short", (t) => {
   assert.match(run().stdout, /#7 [\s\S]*src\/dirty\.ts/);
 });
 
+test("warns for both paths of a renamed file, asking REST only where needed", (t) => {
+  const renamed = pull(1, "a", ["src/new.go"], { files: [{ path: "src/new.go", changeType: "RENAMED" }] });
+  const plain = pull(2, "b", ["src/x.go"], { files: [{ path: "src/x.go", changeType: "MODIFIED" }] });
+  const run = setup(t, `const args = process.argv.slice(2);
+    if (args[0] !== "api") console.log(${JSON.stringify(JSON.stringify([renamed, plain]))});
+    else if (!args.some((arg) => arg.includes("pulls/1/files"))) process.exit(1);
+    else console.log(args.at(-1).includes("previous_filename") ? "src/new.go\\nsrc/old.go" : "src/new.go");`);
+  assert.match(run(["src/old.go"]).stdout, /#1 [\s\S]*src\/old\.go/);
+  assert.match(run(["src/new.go"]).stdout, /#1 [\s\S]*src\/new\.go/);
+});
+
+test("reports a staged edit that the worktree undid", (t) => {
+  const run = setup(t, [pull(1, "a", ["src/dirty.ts"])]);
+  execFileSync("git", ["add", "src/dirty.ts"], { cwd: run.root });
+  writeFileSync(join(run.root, "src/dirty.ts"), "1\n");
+  assert.match(run().stdout, /#1 [\s\S]*src\/dirty\.ts/);
+});
+
 test("exits 0 with one line when it could not check, and never says there is no overlap", (t) => {
   const full = Array.from({ length: 200 }, (_, i) => pull(i + 1, "a", ["x.go"]));
   const broken = setup(t, "console.error('gh auth login required\\nsecond line'); process.exit(4)");
