@@ -4,7 +4,7 @@
 // PR_BODY may carry a reviewer-assessed "Fork size exemption: <reason>" line.
 import { execFileSync } from "node:child_process";
 
-const FORK_TOTAL_CEILING = 32640;
+const FORK_TOTAL_CEILING = 32109;
 
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
@@ -88,7 +88,7 @@ try {
     throw new Error(`fork total ceiling cannot rise above ${Math.min(original ?? previous, previous)}`);
   }
   if (projected < limit) throw new Error(`lower the fork total ceiling to ${projected}`);
-  if (size > 300 || projected > limit) {
+  if (size > 300 || (size > 0 && projected > limit)) {
     if (/^[ \t]*Fork size exemption:[ \t]*\S[^\r\n]*$/im.test(process.env.PR_BODY ?? "")) {
       console.log("PR description carries an exemption; independent review must assess the reason.");
     } else {

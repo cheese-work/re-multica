@@ -203,3 +203,22 @@ test("an unchanged stale ceiling uses main's lowered ceiling for a docs PR", (t)
   f.ceiling(101); f.commit();
   assert.equal(f.check([], "Fork size exemption: owner ordered feature").status, 1);
 });
+
+
+test("deletions recover an exempted main above its ceiling without another exemption", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 200); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/existing.go", 190); f.commit();
+  const deletion = f.check();
+  assert.equal(deletion.status, 0, deletion.stderr);
+  assert.match(deletion.stdout, /PR size: -10 /);
+  assert.match(deletion.stdout, /Projected fork total: 190 /);
+  f.put("server/new.go", 11); f.commit();
+  assert.equal(f.check().status, 1); // a net addition still needs an exemption
+  f.put("server/new.go", 0); f.put("server/existing.go", 90); f.commit();
+  assert.equal(f.check().status, 1); // reaching below the ceiling must ratchet it
+  assert.match(f.check().stderr, /lower.*90/);
+  f.ceiling(90); f.commit();
+  assert.equal(f.check().status, 0, f.check().stderr);
+});
