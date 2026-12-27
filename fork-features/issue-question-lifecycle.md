@@ -1,8 +1,8 @@
 ### issue-question-lifecycle · Close and reopen question cards with their issue
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #348
 - **Gap:** Terminal issue status writes leave open question cards waiting indefinitely.
 - **Reproduce:** Ask an agent question, then mark its issue done or cancelled; the card remains open.
 - **Retire when:** Upstream closes open questions transactionally with every issue closure and restores only automatic closures on reopen.
