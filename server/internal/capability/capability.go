@@ -6,6 +6,14 @@ package capability
 type Capability string
 
 const (
+	WorkflowRead        Capability = "workflow.read"
+	WorkflowSummaryRead Capability = "workflow.summary.read"
+	AutopilotRead       Capability = "autopilot.read"
+	RunRead             Capability = "run.read"
+	RunTranscriptRead   Capability = "run.transcript.read"
+	RunToolOutputRead   Capability = "run.tool_output.read"
+	BulkExport          Capability = "export.bulk"
+
 	StatusManage        Capability = "status.manage"
 	PropertyManage      Capability = "property.manage"
 	QuickActionManage   Capability = "quick_action.manage"
@@ -46,7 +54,8 @@ const (
 	AgentCreate           Capability = "agent.create"
 	AgentManageAny        Capability = "agent.manage.any"
 	AgentInstructionsRead Capability = "agent.instructions.read"
-	AgentSecretsRead      Capability = "agent.secrets.read"
+	AgentSecretsReadOwn   Capability = "agent.secrets.read.own"
+	AgentSecretsReadAny   Capability = "agent.secrets.read.any"
 	SkillRead             Capability = "skill.read"
 	SkillManageAny        Capability = "skill.manage.any"
 	SquadManage           Capability = "squad.manage"
@@ -75,10 +84,19 @@ type definition struct {
 // Resource carries a resolved resource decision, not a role bypass. Visible
 // must include workspace binding, private membership and credential limits.
 // Listed additionally requires the action's resource allow-list or ownership.
+// Owned must be resolved from the agent owner for an own-secret decision.
 // Failed lookups must leave these fields false.
-type Resource struct{ Visible, Listed bool }
+type Resource struct{ Visible, Listed, Owned bool }
 
 var definitions = map[Capability]definition{
+	WorkflowRead:        {"OAM", true},
+	WorkflowSummaryRead: {"OAMG", true},
+	AutopilotRead:       {"OAM", true},
+	RunRead:             {"OAM", true},
+	RunTranscriptRead:   {"OAM", true},
+	RunToolOutputRead:   {"OAM", true},
+	BulkExport:          {"OAM", true},
+
 	StatusManage:        {"OA", false},
 	PropertyManage:      {"OA", false},
 	QuickActionManage:   {"OA", false},
@@ -119,7 +137,8 @@ var definitions = map[Capability]definition{
 	AgentCreate:           {"OAM", false},
 	AgentManageAny:        {"OA", true},
 	AgentInstructionsRead: {"OAM", true},
-	AgentSecretsRead:      {"OAM", true},
+	AgentSecretsReadOwn:   {"OAM", true},
+	AgentSecretsReadAny:   {"OA", true},
 	SkillRead:             {"OAM", true},
 	SkillManageAny:        {"OA", true},
 	SquadManage:           {"OAM", false},
@@ -145,7 +164,7 @@ var definitions = map[Capability]definition{
 // remain necessary at callers until those areas are migrated.
 func Can(role string, action Capability, resource Resource) bool {
 	d, known := definitions[action]
-	if !known || !resource.Visible || (d.listed && !resource.Listed) {
+	if !known || !resource.Visible || (d.listed && !resource.Listed) || (action == AgentSecretsReadOwn && !resource.Owned) {
 		return false
 	}
 	var key rune
