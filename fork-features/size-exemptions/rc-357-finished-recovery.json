@@ -1,0 +1,4 @@
+{
+  "lines": 153,
+  "repayment": "RC-357 / PR #336: no production removal is claimed. Repay these 153 production lines through upstream acceptance and removal of the completion recovery and timer-advice delta, or equivalent production deletions."
+}

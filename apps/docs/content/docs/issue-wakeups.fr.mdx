@@ -219,3 +219,5 @@ Une [automatisation](/autopilots) lance du travail nouveau, encore et encore, à
 - [Automatisations](/autopilots) — lancer du travail récurrent par calendrier ou webhook.
 - [Exécutions](/tasks) — voir les exécutions lancées par un réveil.
 - [Tâches](/issues) — sous-tâches et étapes.
+
+Au-delà de deux heures, la CLI conseille `--until-pr`, `--until-deployed` ou `--until-issue` pour attendre un fait enregistré, sans modifier la minuterie. Avec `stopped_issue_check` activé, une exécution terminée sans suite peut réveiller le responsable une fois. Les exécutions actives, réveils armés, questions ouvertes, blocages et sous-tâches ouvertes empêchent la reprise. Une reprise ne se relance pas elle-même.

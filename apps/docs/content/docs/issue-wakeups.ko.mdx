@@ -219,3 +219,5 @@ multica issue wakeup create OPS-56 --until-status in_review --instruction "결�
 - [오토파일럿](/autopilots) — 일정이나 Webhook으로 반복 작업 시작하기.
 - [실행](/tasks) — 깨우기가 시작한 실행 확인하기.
 - [태스크](/issues) — 하위 태스크와 단계.
+
+2시간을 초과하는 타이머에는 `--until-pr`, `--until-deployed`, `--until-issue`로 사실을 기다리라는 CLI 안내가 표시됩니다. 타이머는 유지됩니다. `stopped_issue_check`가 활성화되면 다음 단계 없이 완료된 실행이 담당자를 한 번 깨울 수 있습니다. 활성 실행, 유효한 깨우기 규칙, 열린 질문, 차단 항목 또는 열린 하위 이슈가 있으면 복구하지 않습니다. 복구 실행은 스스로 다시 시작하지 않습니다.

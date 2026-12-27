@@ -134,13 +134,22 @@ try {
     && once.approval === "01a2b7d5-336a-74b1-aded-c572c7b22951"
     && once.lines <= 207 && size > 0 && size <= 207 && addedDebt === once.lines
     && git("log", "-1", "--format=%H", main, "--", oncePath) === "";
+  // Owner-approved once for the server scope; a reverted grant stays spent.
+  const docGrantPath = "fork-features/size-exemptions/rc-890-project-docs-server.json";
+  const docGrant = receipts.get(docGrantPath);
+  const rc890Once = docGrant && !originalReceipts.has(docGrantPath) && !mergedReceipts.has(docGrantPath)
+    && docGrant.approval === "01a2b805-4783-7cf5-a25b-1c595ea60603"
+    && docGrant.lines <= 500 && size > 0 && size <= 500 && addedDebt === docGrant.lines
+    && git("log", "-1", "--format=%H", main, "--", docGrantPath) === "";
+
   if (size > 300 || (size > 0 && projected > limit)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!rc762Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
+    if (!rc762Once && !rc890Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
+    if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (500-line maximum); independent review required.");
+    else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
     else console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
   if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
