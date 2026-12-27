@@ -4,6 +4,7 @@ import { TestApiClient } from "./fixtures";
 
 test("agent-only defaults, manual reload and linked reply on desktop and PWA widths", async ({ page }) => {
   test.setTimeout(180000);
+  page.setDefaultTimeout(15000);
   const api = new TestApiClient();
   const email = "thread-preview-" + Date.now() + "@example.test";
   await api.login(email, "Sam Reader");
@@ -31,6 +32,8 @@ test("agent-only defaults, manual reload and linked reply on desktop and PWA wid
     const body = page.locator("#root-comment-body-" + agentRoot.id);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto(url);
+    await expect(root).toBeVisible({ timeout: 30000 });
+    await root.hover({ position: { x: 100, y: 20 } });
     await expect(root.getByRole("button", { name: "Expand thread", exact: true })).toBeVisible();
     await expect(body).toBeHidden();
     await expect(page.getByText("I have reviewed this checklist.", { exact: true })).toBeVisible();
@@ -39,12 +42,12 @@ test("agent-only defaults, manual reload and linked reply on desktop and PWA wid
     await expect(root.getByRole("button", { name: "Expand thread", exact: true })).toBeVisible();
     await page.screenshot({ path: (process.env.RC894_PROOF_DIR ?? test.info().outputDir) + "/mixed-390.png" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await root.hover();
+    await root.hover({ position: { x: 100, y: 20 } });
     await root.getByRole("button", { name: "Expand thread", exact: true }).click();
     await expect(body).toBeVisible();
     await page.reload();
     await expect(body).toBeVisible();
-    await root.hover();
+    await root.hover({ position: { x: 100, y: 20 } });
     await root.getByRole("button", { name: "Collapse thread", exact: true }).click();
     await expect(body).toBeHidden();
     await page.goto(url + "#comment-" + agentReply.id);

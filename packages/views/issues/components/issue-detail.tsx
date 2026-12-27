@@ -1,6 +1,6 @@
-import { useShallow } from "zustand/react/shallow";
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { subIssueCreateDefaults } from "@multica/core/issues";
 import {
   issueBehavesAs,
