@@ -127,13 +127,21 @@ try {
   const reportReceipts = new Map([...mergedReceipts, ...receipts]);
   for (const [path, receipt] of reportReceipts) console.log(`Debt repayment (${path}, ${receipt.lines} lines granted): ${receipt.repayment}`);
 
+  // Owner-approved once for RC-762; never authorize an already merged grant.
+  const oncePath = "fork-features/size-exemptions/rc-762-package-run-token.json";
+  const once = receipts.get(oncePath);
+  const rc762Once = once && !originalReceipts.has(oncePath) && !mergedReceipts.has(oncePath)
+    && once.approval === "01a2b7d5-336a-74b1-aded-c572c7b22951"
+    && once.lines <= 207 && size > 0 && size <= 207 && addedDebt === once.lines
+    && git("log", "-1", "--format=%H", main, "--", oncePath) === "";
   if (size > 300 || (size > 0 && projected > limit)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!exemption || (exemption[1] === "fix" && !fixTitle)) {
+    if (!rc762Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
+    if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
+    else console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
   if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
 } catch (error) {
