@@ -83,14 +83,19 @@ func TestServerCheckCoverage(t *testing.T) {
 			t.Errorf("unmapped server role check %s", key)
 		}
 	}
+	scanServerChecks(t, root, check)
+}
+
+func scanServerChecks(t *testing.T, root string, check func(string, int)) {
+	t.Helper()
 	roleValue := regexp.MustCompile(`(?i)^["'](?:owner|admin|member|guest)["']$|^(?:projectaccess\.)?RoleGuest$`)
 	sqlRole := regexp.MustCompile(`(?i)\brole\s*(?:IN\s*\(\s*'(?:owner|admin|member|guest)'|(?:=|<>|!=)\s*'(?:owner|admin|member|guest)')`)
-	err = filepath.WalkDir(filepath.Join(root, "server"), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(root, "server"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == "generated" || d.Name() == "migrations" || d.Name() == "capability" {
+			if d.Name() == "generated" || d.Name() == "capability" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -165,7 +170,7 @@ func TestLegacyServerRoleParity(t *testing.T) {
 	seen := map[string]bool{}
 	actions := 0
 	for _, check := range checks {
-		key := fmt.Sprintf("%s:%s:%d", check.Path, check.Source, check.Occurrence)
+		key := fmt.Sprintf("%s:%s:%d:%s", check.Path, check.Source, check.Occurrence, check.Capability)
 		if seen[key] {
 			t.Fatalf("duplicate check %s", key)
 		}
@@ -233,6 +238,25 @@ func TestServerCheckSourceOccurrence(t *testing.T) {
 	for _, changed := range []string{`if role == "admin" {`, strings.ReplaceAll(source, `"admin"`, `"member"`)} {
 		if _, err := check.resolve(changed); err == nil {
 			t.Fatal("missing or changed occurrence accepted")
+		}
+	}
+}
+
+func TestServerMigrationDiscovery(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "server/migrations")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "999999_policy.up.sql")
+	for _, source := range []string{"SELECT role = 'admin' FROM member;", "CREATE OR REPLACE FUNCTION policy() RETURNS bool LANGUAGE sql AS $$ SELECT role IN ('owner', 'admin') FROM member $$;"} {
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var found []string
+		scanServerChecks(t, root, func(path string, line int) { found = append(found, fmt.Sprintf("%s:%d", path, line)) })
+		if len(found) != 1 || found[0] != path+":1" {
+			t.Fatalf("migration not discovered: %v", found)
 		}
 	}
 }
