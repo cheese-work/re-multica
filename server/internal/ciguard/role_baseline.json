@@ -2409,7 +2409,6 @@
     "894b9f6d29e5eabba37338c2e454f38dfba36c678fd19aef6ef043336788fac3": 1
   },
   "server/internal/handler/issue_view.go": {
-    "36893cabb652b0c0dd8d946c9d7acbe941cede2d3abd6b17a1095908a4c1cdc7": 1,
     "d6660637400f8ed629104adc44736eafd0c67ad9b908fdf1333cb67a592572d8": 1
   },
   "server/internal/handler/issue_view_issues.go": {

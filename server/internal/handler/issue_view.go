@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -374,10 +375,7 @@ func (h *Handler) canManageIssueView(r *http.Request, view db.IssueView, userID 
 		return false
 	}
 	member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(view.WorkspaceID))
-	if err != nil {
-		return false
-	}
-	return roleAllowed(member.Role, "owner", "admin")
+	return err == nil && capability.Can(member.Role, capability.ViewManageShared, capability.Resource{Visible: true})
 }
 
 type UpdateIssueViewRequest struct {
