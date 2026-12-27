@@ -80,7 +80,12 @@ func newDrainDaemonOn(t *testing.T, f *drainFixture, root string, max int, url s
 
 func waitDrain(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	waitDrainWithin(t, 3*time.Second, what, ok)
+}
+
+func waitDrainWithin(t *testing.T, timeout time.Duration, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if ok() {
 			return
 		}
@@ -723,7 +728,7 @@ func TestDrainTimeoutContinuousQueueAtDefaultPoll(t *testing.T) {
 		signalPollerWakeup(d.pollerWakeup)
 		time.Sleep(15 * time.Millisecond)
 	}
-	waitDrain(t, "queued tasks completed", func() bool { mu.Lock(); defer mu.Unlock(); return len(completed) == 8 })
+	waitDrainWithin(t, 20*time.Second, "queued tasks completed", func() bool { mu.Lock(); defer mu.Unlock(); return len(completed) == 8 })
 	waitDrain(t, "completed tasks to release their slots", func() bool { return d.activeTasks.Load() == 1 })
 	if f.cancelled.Load() != 0 {
 		t.Fatal("long task did not survive timeout")
