@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-const { assess, observe, GRACE_SECONDS } = await import("./cd-daemon-check.mjs");
+const { assess, observe, GRACE_SECONDS } = await import(process.env.CD_DAEMON_CHECK_MODULE ?? "./cd-daemon-check.mjs");
 const pin = "0.17.4-20261226-1938";
 const host = { name: "worker-a", daemonID: "daemon-a" };
 const runtime = (v = pin, extra = {}) => ({ daemon_id: host.daemonID, status: "online", last_seen_at: "2026-12-27T00:00:00Z", metadata: { cli_version: v, update_source: "server" }, ...extra });
@@ -13,10 +13,11 @@ test("lagging daemon names host, installed version and pin after grace", () => {
   assert.equal(r.red, true);
   assert.match(r.lines.join("\n"), /worker-a.*0.17.4-20261225-1938.*0.17.4-20261226-1938/);
 });
-test("missing and wrong-version mirror are red even within grace", () => {
-  for (const mirror of [null, { version: "0.17.4-20261225-1938", assets: [] }, { version: pin, assets: [] }])
-    assert.equal(assess(input({ mirror, elapsed: 0 })).red, true);
-});
+for (const [name, mirror] of [["missing manifest", null], ["wrong-version manifest", {version:"0.17.4-20261225-1938",assets:[]}], ["missing Linux asset", {version:pin,assets:[]}]]) {
+  test(`${name} is red even within grace`, () => {
+    assert.equal(assess(input({mirror,elapsed:0})).red, true);
+  });
+}
 
 test("idle-only grace is pending, never a silent pass; expired offline host is red", () => {
   for (const runtimes of [[], [runtime(pin, {status:"offline"})], [runtime(pin, {last_seen_at:"2026-12-26T00:00:00Z"})]]) {
