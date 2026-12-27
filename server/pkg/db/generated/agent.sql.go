@@ -2006,14 +2006,14 @@ UPDATE agent_task_queue
 SET status = 'dispatched',
     dispatched_at = now(),
     first_dispatched_at = now(),
-    -- A queued comment or generic wakeup can start on the current step if
-    -- its agent owns the issue when first claimed. Reclaims keep the delivered
-    -- binding. Assignment and squad runs use their existing handoff bindings.
+    -- New comment and generic wakeup runs can follow the direct assignee's step.
+    -- Retries retain their inherited binding (MUL-7420), including legacy rows.
     workflow_step = COALESCE(
         (SELECT i.status FROM issue i
          WHERE i.id = agent_task_queue.issue_id
            AND i.assignee_type = 'agent' AND i.assignee_id = agent_task_queue.agent_id
            AND agent_task_queue.squad_id IS NULL
+           AND agent_task_queue.parent_task_id IS NULL AND agent_task_queue.retry_of_task_id IS NULL
            AND CASE
                WHEN agent_task_queue.context->>'wakeup_id' IS NOT NULL THEN EXISTS (
                    SELECT 1 FROM issue_wakeup w

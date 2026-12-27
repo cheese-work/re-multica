@@ -22,12 +22,14 @@ func TestQueuedWorkflowMentionFollowsCurrentAssignee(t *testing.T) {
 		name        string
 		nonAssignee bool
 		claimFirst  bool
+		retry       bool
 		assignLater bool
 		duringMove  bool
 	}{
 		{name: "assignee"},
 		{name: "non-assignee", nonAssignee: true},
 		{name: "already claimed", claimFirst: true},
+		{name: "retry after a move", claimFirst: true, retry: true},
 		{name: "new assignee", assignLater: true},
 		{name: "claims during status update", duringMove: true},
 	} {
@@ -74,6 +76,9 @@ func TestQueuedWorkflowMentionFollowsCurrentAssignee(t *testing.T) {
 				claim()
 			}
 
+			if tc.retry {
+				run = claimWorkflowRetry(t, runtime, run)
+			}
 			result := agentUpdateIssue(t, issue, agent, run, map[string]any{"status": review})
 			if tc.claimFirst || tc.nonAssignee {
 				body := result.Want(http.StatusConflict).Map()
@@ -101,9 +106,11 @@ func TestQueuedWorkflowWakeupFollowsCurrentAssignee(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		fireFirst bool
+		retry     bool
 	}{
 		{name: "fires before the move", fireFirst: true},
 		{name: "fires after the move"},
+		{name: "retry after a move", fireFirst: true, retry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := dbfx.Runtime(t, "timer "+tc.name)
@@ -138,9 +145,24 @@ func TestQueuedWorkflowWakeupFollowsCurrentAssignee(t *testing.T) {
 			if tc.fireFirst {
 				fire()
 			}
+			var parent string
+			if tc.retry {
+				parent, _, _, _ = claimAgentInstructionsForTest(t, runtime)
+				if parent == "" {
+					t.Fatal("timer produced no claim before the move")
+				}
+			}
 			updateIssueForTest(t, issue, map[string]any{"status": "in_progress", "suppress_run": true}).Want(http.StatusOK)
 			if !tc.fireFirst {
 				fire()
+			}
+			if tc.retry {
+				run := claimWorkflowRetry(t, runtime, parent)
+				body := agentUpdateIssue(t, issue, agent, run, map[string]any{"status": "in_review"}).Want(http.StatusConflict).Map()
+				if body["code"] != "workflow_step_moved" || body["step"] != "in_review" {
+					t.Fatalf("wrong stale-step refusal: %v", body)
+				}
+				return
 			}
 			run, _, _, raw := claimAgentInstructionsForTest(t, runtime)
 			if run == "" {
@@ -149,4 +171,26 @@ func TestQueuedWorkflowWakeupFollowsCurrentAssignee(t *testing.T) {
 			agentUpdateIssue(t, issue, agent, run, map[string]any{"status": "in_review"}).Want(http.StatusOK)
 		})
 	}
+}
+
+// Retry the real claimed attempt through the failure path, then claim the child.
+func claimWorkflowRetry(t *testing.T, runtime, parent string) string {
+	t.Helper()
+	parentID := parseUUID(parent)
+	if _, err := testHandler.TaskService.FailTask(t.Context(), parentID, "task timed out",
+		"prior-session", "", "", "timeout", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	retry, _, _, raw := claimAgentInstructionsForTest(t, runtime)
+	if retry == "" {
+		t.Fatalf("timeout produced no retry claim: %s", raw)
+	}
+	task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(retry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.RetryOfTaskID != parentID {
+		t.Fatalf("claimed %s with retry parent %s, want %s", retry, uuidToString(task.RetryOfTaskID), parent)
+	}
+	return retry
 }
