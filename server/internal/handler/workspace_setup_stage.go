@@ -5,6 +5,8 @@ import (
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"io"
 	"net/http"
@@ -118,7 +120,7 @@ func (h *Handler) StageWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 		}
 		copy.Mapping[change.Kind][change.SourceID] = plan.Mapping[change.SourceID]
 	}
-	_, err = tx.Exec(r.Context(), `INSERT INTO workspace(id,name,slug,issue_prefix,context) SELECT $1,$2,$3,$4,CASE WHEN $5 THEN context ELSE NULL END FROM workspace WHERE id=$6`, parseUUID(receipt.TargetID), req.Choice.Target.Name, slug, req.Choice.Target.IssuePrefix, req.Choice.CopyContext, parseUUID(plan.Source.Source))
+	_, err = tx.Exec(r.Context(), `INSERT INTO workspace(id,name,slug,issue_prefix,context,settings) SELECT $1,$2,$3,$4,CASE WHEN $5 THEN context ELSE NULL END,$7::jsonb FROM workspace WHERE id=$6`, parseUUID(receipt.TargetID), req.Choice.Target.Name, slug, req.Choice.Target.IssuePrefix, req.Choice.CopyContext, parseUUID(plan.Source.Source), []byte(`{"agent_git_identity_mode":"bot","`+service.WorkspaceSettingChildDoneTiming+`":"`+service.ChildDoneTimingDelivered+`"}`))
 	if err == nil {
 		_, err = th.Queries.CreateMember(r.Context(), db.CreateMemberParams{WorkspaceID: parseUUID(receipt.TargetID), UserID: parseUUID(requestUserID(r)), Role: "owner"})
 	}
@@ -141,6 +143,9 @@ func (h *Handler) StageWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 
 func stageSetupMetadata(r *http.Request, tx pgx.Tx, plan *workspaceSetupPlan, copy setupStageCopy) error {
 	target := parseUUID(plan.Mapping[plan.Source.Source])
+	if err := issuestatus.EnsureNewWorkspace(r.Context(), db.New(tx), target); err != nil {
+		return err
+	}
 	for _, item := range plan.Source.Items {
 		mapped, ok := copy.Mapping[item.Kind][item.ID]
 		if !ok || item.Kind == "workspace" {
@@ -153,11 +158,11 @@ func stageSetupMetadata(r *http.Request, tx pgx.Tx, plan *workspaceSetupPlan, co
 		var sql string
 		switch item.Kind {
 		case "status":
-			sql = `INSERT INTO issue_status(id,workspace_id,name,key,category,color,position,parks_agent) SELECT $1,$2,$3,key,category,color,position,true FROM issue_status WHERE id=$4`
+			sql = `INSERT INTO issue_status(id,workspace_id,name,key,category,color,position,parks_agent,is_system) SELECT $1,$2,$3,key,category,color,position,true,is_system FROM issue_status WHERE id=$4 ON CONFLICT (workspace_id,key) DO UPDATE SET id=EXCLUDED.id,name=EXCLUDED.name,category=EXCLUDED.category,color=EXCLUDED.color,position=EXCLUDED.position,parks_agent=true,is_system=issue_status.is_system OR EXCLUDED.is_system`
 
 		case "workflow":
 			// Only status keys survive, and only when the selected status exists.
-			sql = `INSERT INTO issue_workflow(id,workspace_id,name,initial_status_key,steps) SELECT $1,$2,$3,CASE WHEN EXISTS(SELECT 1 FROM issue_status WHERE workspace_id=$2 AND key=w.initial_status_key) THEN w.initial_status_key ELSE '' END,COALESCE((SELECT jsonb_agg(jsonb_build_object('status_key',s->>'status_key') ORDER BY n) FROM jsonb_array_elements(w.steps) WITH ORDINALITY e(s,n) WHERE EXISTS(SELECT 1 FROM issue_status WHERE workspace_id=$2 AND key=s->>'status_key')),'[]'::jsonb) FROM issue_workflow w WHERE id=$4`
+			sql = `INSERT INTO issue_workflow(id,workspace_id,name,is_default,initial_status_key,steps) SELECT $1,$2,$3,w.is_default,CASE WHEN EXISTS(SELECT 1 FROM issue_status WHERE workspace_id=$2 AND key=w.initial_status_key) THEN w.initial_status_key ELSE '' END,COALESCE((SELECT jsonb_agg(jsonb_build_object('status_key',s->>'status_key') ORDER BY n) FROM jsonb_array_elements(w.steps) WITH ORDINALITY e(s,n) WHERE EXISTS(SELECT 1 FROM issue_status WHERE workspace_id=$2 AND key=s->>'status_key')),'[]'::jsonb) FROM issue_workflow w WHERE id=$4`
 		case "label", "project":
 			n, err := db.New(tx).StageWorkspaceMetadata(r.Context(), db.StageWorkspaceMetadataParams{TargetID: target, ID: parseUUID(mapped), Name: name, SourceID: parseUUID(item.ID), Kind: item.Kind})
 			if err != nil {

@@ -128,8 +128,18 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 				name = override.Name
 			}
 			// These inventory kinds require unique names within their namespace.
-			if item.Kind == "agent" || item.Kind == "skill" || item.Kind == "workflow" {
+			if item.Kind == "agent" || item.Kind == "skill" || item.Kind == "workflow" || item.Kind == "label" {
 				key := item.Kind + ":" + name
+				if item.Kind == "workflow" || item.Kind == "label" {
+					key = item.Kind + ":" + strings.ToLower(name)
+				}
+				if item.Kind == "label" {
+					var fields struct {
+						ResourceType string `json:"resource_type"`
+					}
+					json.Unmarshal(item.Fields, &fields)
+					key += ":" + fields.ResourceType
+				}
 				if names[key] {
 					duplicateName = true
 				}
