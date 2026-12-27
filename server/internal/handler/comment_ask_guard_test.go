@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // The agent hears about a blocking ask guard in the response to its own call:
@@ -219,6 +220,12 @@ func TestQuestionRefusalShadowRecord(t *testing.T) {
 		t.Fatal("failed audit admitted a card")
 	}
 
+	if err := testHandler.Queries.DeleteIssueDependents(t.Context(), db.DeleteIssueDependentsParams{ID: parseUUID(f.issueID), WorkspaceID: parseUUID(testWorkspaceID)}); err != nil {
+		t.Fatal(err)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM question_refusal WHERE issue_id=$1`, f.issueID); n != 0 {
+		t.Fatal("issue deletion retained audit")
+	}
 }
 
 func TestQuestionRefusalReadAccess(t *testing.T) {
