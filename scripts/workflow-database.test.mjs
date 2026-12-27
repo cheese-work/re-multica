@@ -58,3 +58,29 @@ test("handler shard matrix covers every test exactly once within its runner budg
   const assigned = matrix.flatMap(({ index, total }) => partitionShardTests(names, index, total));
   assert.deepEqual(assigned.sort(), names, "matrix must run every handler test exactly once");
 });
+
+// Maintenance must not advertise the workflow SHA as a live deployment.
+test("only E5 cutover and verification jobs use the production environment", () => {
+  const users = [];
+  for (const name of readdirSync(workflows).filter(n => /\.ya?ml$/.test(n))) {
+    for (const [id, job] of Object.entries(read(name).jobs ?? {})) {
+      const environment = typeof job.environment === "string" ? job.environment : job.environment?.name;
+      if (environment === "e5-production") users.push(name + ":" + id);
+    }
+  }
+  assert.deepEqual(users.sort(), ["cd-deploy.yml:deploy", "cd-deploy.yml:verify"]);
+});
+
+test("scheduled policy renewal keeps host access without recording a deployment", () => {
+  const { jobs } = read("cd-deploy.yml");
+  const renew = jobs["renew-policy"];
+  assert.equal(renew.environment, undefined);
+  assert.deepEqual(renew["runs-on"], jobs.plan["runs-on"]);
+  assert.deepEqual(renew.concurrency, jobs.deploy.concurrency);
+  assert.match(renew.if, /github.event_name == 'schedule'/);
+  assert.match(renew.if, /needs.deploy.result == 'skipped'/);
+  assert.match(renew.if, /needs.verify.result == 'skipped'/);
+  const step = renew.steps.find(s => s.run?.includes("daemon-release.mjs"));
+  assert.equal(step.env.HOST_CONFIG, jobs.plan.steps.find(s => s.id === "plan").env.HOST_CONFIG);
+  assert.equal(step.run, 'node scripts/daemon-release.mjs "$HOST_CONFIG" --renew');
+});

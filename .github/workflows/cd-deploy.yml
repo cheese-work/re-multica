@@ -232,11 +232,11 @@ jobs:
         run: node scripts/daemon-release.mjs "$HOST_CONFIG" "$SERVED_SHA"
 
   # Renewal must also run when an unchanged commit makes authorize skip the deploy.
+  # Use the runner host config, like plan: an environment here would record a false deployment.
   renew-policy:
     needs: [authorize, deploy, verify]
     if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
-    environment: e5-production
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
