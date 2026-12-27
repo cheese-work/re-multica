@@ -2180,10 +2180,8 @@
   "server/internal/handler/comment.go": {
     "4b16cdc5699f6b90042337ab7f4adf85abaaae6b7e781c7afbb8a2ee43d9e6bb": 1,
     "5580e1be164e5089eed052ce2a5b59e0546b5f5399b3548086e97fec079277ca": 1,
-    "6fa20d0135521281a247cf6ff1b7d80a5657f567994f9deabd683fe48c01ecc8": 1,
     "98128fb6175a2c337c3ea67af17bbb03622161b601ea92a5e11c1efffed389eb": 1,
     "c584a75f01dbdec4b53bf6babc2ec356bf43c0f07de077355be1ef25955efd59": 1,
-    "cf1066290f9ffd19ec60e3988ef0802e1169d51246b25e4e29b9bde1992437a4": 1,
     "e7693e40fbb8b12450beb2e0e1877e33efe5cb0e282ed739be6fa16846dee07e": 1
   },
   "server/internal/handler/comment_delivery_obligation.go": {
@@ -2233,20 +2231,12 @@
     "ac59e91f5c6130622d00cabfeac0d90c55b7b99df19f1d549c483b39c3887645": 2,
     "f86cc1c13826ed3838d6d8abebd48aede22bb8087ed285b2d0122d9f9423e4dc": 1
   },
-  "server/internal/handler/doc.go": {
-    "ac59e91f5c6130622d00cabfeac0d90c55b7b99df19f1d549c483b39c3887645": 1
-  },
   "server/internal/handler/doc_access.go": {
-    "ac59e91f5c6130622d00cabfeac0d90c55b7b99df19f1d549c483b39c3887645": 1,
     "cc65ae89a41e8e5dfa35be65b5093fa96e42945dd593aec768f90ef3069ad8ec": 1
   },
   "server/internal/handler/doc_collab.go": {
     "06f2140e005e59bd06985edfe946100d7484350e909a1de8171ea2126bdc3a76": 1,
     "cc65ae89a41e8e5dfa35be65b5093fa96e42945dd593aec768f90ef3069ad8ec": 2
-  },
-  "server/internal/handler/doc_delete_permissions.go": {
-    "ac59e91f5c6130622d00cabfeac0d90c55b7b99df19f1d549c483b39c3887645": 1,
-    "cc65ae89a41e8e5dfa35be65b5093fa96e42945dd593aec768f90ef3069ad8ec": 1
   },
   "server/internal/handler/ephemeral_skills.go": {
     "0db3de4ef1486ce2eb34b127199d48768fe89553fc074e33b808d8c63c55bf69": 1,

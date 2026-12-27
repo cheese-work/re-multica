@@ -21,6 +21,7 @@ func TestIssueDeletionPermissions(t *testing.T) {
 		{"member denied other agent issue", "member", "member", "other-agent", false},
 		{"owner deletes others", "owner", "member", "other", true},
 		{"admin deletes others", "admin", "member", "other", true},
+		{"cloud PAT denied others", "admin", "mcp", "other", false},
 		{"agent deletes own", "member", "agent", "owned-agent", true},
 		{"agent denied human issue", "owner", "agent", "self", false},
 		{"agent denied sibling issue", "owner", "agent", "other-agent", false},
@@ -47,20 +48,18 @@ func TestIssueDeletionPermissions(t *testing.T) {
 				}
 				id := dbfx.Issue(t, "delete target", testutil.Cols{"workspace_id": ws, "creator_type": creatorType, "creator_id": creatorID})
 				req := withURLParam(newRequest(http.MethodDelete, "/api/issues/"+id, nil), "id", id)
-				req.Header.Set("X-Workspace-ID", ws)
-				if tc.actor == "agent" {
-					req.Header.Set("X-Actor-Source", "task_token")
-					req.Header.Set("X-Agent-ID", agent)
-				}
 				handler := testHandler.DeleteIssue
 				if batch {
 					req = newRequest(http.MethodPost, "/api/issues/batch-delete", map[string]any{"issue_ids": []string{id}})
-					req.Header.Set("X-Workspace-ID", ws)
-					if tc.actor == "agent" {
-						req.Header.Set("X-Actor-Source", "task_token")
-						req.Header.Set("X-Agent-ID", agent)
-					}
 					handler = testHandler.BatchDeleteIssues
+				}
+				req.Header.Set("X-Workspace-ID", ws)
+				switch tc.actor {
+				case "agent":
+					req.Header.Set("X-Actor-Source", "task_token")
+					req.Header.Set("X-Agent-ID", agent)
+				case "mcp":
+					req.Header.Set("X-Actor-Source", "mcp")
 				}
 				want := http.StatusForbidden
 				if tc.role == "guest" && !batch {

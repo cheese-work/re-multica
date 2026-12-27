@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -142,9 +143,11 @@ func (h *Handler) publishDocEvent(eventType, workspaceID, actorType, actorID, vi
 // authority: workspace owners/admins, the member who created it, or the current
 // owner of the agent that created it.
 func (h *Handler) canReclaimDocItem(r *http.Request, q *db.Queries, workspaceID pgtype.UUID, actorID string, member db.Member, creatorType string, creatorID pgtype.UUID) bool {
-	if roleAllowed(member.Role, "owner", "admin") {
-		return true
-	}
+	return capability.Can(member.Role, capability.DocAccessManage, capability.Resource{Visible: true, Listed: true}) ||
+		h.isDocItemCreatorOrAgentOwner(r, q, workspaceID, actorID, creatorType, creatorID)
+}
+
+func (h *Handler) isDocItemCreatorOrAgentOwner(r *http.Request, q *db.Queries, workspaceID pgtype.UUID, actorID, creatorType string, creatorID pgtype.UUID) bool {
 	switch creatorType {
 	case "member":
 		return uuidToString(creatorID) == actorID
