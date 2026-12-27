@@ -130,6 +130,11 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       if (details.to) return <span>{t(($) => $.labels.set_due_date_to, { date: shortDate(details.to, locale) })}</span>;
       return <span>{t(($) => $.labels.removed_due_date)}</span>;
     }
+    case "agent_question": {
+      if (!details.question_title) return <span>{typeLabels[item.type]}</span>;
+      const extra = Number(details.question_count) - 1;
+      return <span>{details.question_title}{extra > 0 ? ` +${extra}` : ""}{details.question_recommendation ? ` · ${t(($) => $.labels.question_suggested, { option: details.question_recommendation })}` : ""}</span>;
+    }
     case "new_comment": {
       if (item.body) return <span>{item.body}</span>;
       return <span>{typeLabels[item.type]}</span>;
@@ -182,7 +187,31 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
       }
       return <span>{typeLabels[item.type]}</span>;
     }
-    default:
-      return <span>{typeLabels[item.type] ?? item.type}</span>;
+    case "issue_subscribed":
+    case "issue_snoozed":
+    case "issue_created":
+    case "mentioned":
+    case "doc_comment":
+    case "doc_mentioned":
+    case "review_requested":
+    case "task_completed":
+    case "task_failed":
+    case "agent_blocked":
+    case "agent_completed":
+    case "autopilot_paused":
+    case "agent_cache_alarm":
+    case "blockers_done":
+    case "project_owner_joined":
+    case "app_action_requested":
+    case "question_follow_up":
+    case "app_action_reminder":
+    case "app_connect_requested":
+    case "app_action_result":
+      return <span>{typeLabels[item.type]}</span>;
+    default: {
+      // A new inbox type must explicitly choose a detail or a generic label.
+      const unhandled: never = item.type;
+      return <span>{unhandled}</span>;
+    }
   }
 }

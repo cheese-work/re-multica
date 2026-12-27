@@ -142,6 +142,7 @@
     "issue_snoozed": "Snooze reminder"
   },
   "labels": {
+    "question_suggested": "Suggested: {{option}}",
     "set_status_to": "Set status to",
     "set_priority_to": "Set priority to",
     "assigned_to": "Assigned to {{name}}",

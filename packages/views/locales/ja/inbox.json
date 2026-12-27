@@ -140,6 +140,7 @@
     "issue_snoozed": "スヌーズリマインダー"
   },
   "labels": {
+    "question_suggested": "おすすめ: {{option}}",
     "set_status_to": "ステータスを変更:",
     "set_priority_to": "優先度を変更:",
     "assigned_to": "{{name}} に割り当て",
