@@ -138,14 +138,10 @@ func (h *Handler) RunDeploymentChecks(ctx context.Context) {
 	}
 }
 
-// serverDeploymentGrace exceeds the CD verify job's 15-minute timeout. A
-// process replaced during this window must not release deployment waits.
-const serverDeploymentGrace = 20 * time.Minute
-
-// recordServerDeployment trusts only the linked build commit, never request input.
-// The process start time is fixed: retries cannot supersede a later deployment.
+// recordServerDeployment trusts linked commits after 20m (CD verify timeout: 15m).
+// Keep process start time fixed so retries cannot supersede a later deployment.
 func (h *Handler) recordServerDeployment(ctx context.Context) error {
-	if !deploySHARe.MatchString(h.ServerCommit) || h.ServerStartedAt.IsZero() || time.Since(h.ServerStartedAt) < serverDeploymentGrace {
+	if !deploySHARe.MatchString(h.ServerCommit) || h.ServerStartedAt.IsZero() || time.Since(h.ServerStartedAt) < 20*time.Minute {
 		return nil
 	}
 	workspaces, err := h.Queries.ListServerDeploymentWorkspaces(ctx)
