@@ -62,8 +62,10 @@ func TestGitCredentialHandler_ReturnsManagedToken(t *testing.T) {
 		}
 		var req map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req["repo_url"] != "https://github.com/acme/demo.git" {
-			t.Fatalf("unexpected repo_url: %q", req["repo_url"])
+		if req["repo_url"] != "https://github.com/acme/demo.git" || req["task_id"] != "task-1" {
+			t.Errorf("unexpected Git credential request fields: %v", req)
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
@@ -110,6 +112,14 @@ func TestGitCredentialHandler_ReturnsManagedToken(t *testing.T) {
 // running task is only in the file MULTICA_TASK_ENV_FILE points at.
 func TestManagedBotCheckout_GitCredentialInPooledSession(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			TaskID string `json:"task_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.TaskID != "task-2" {
+			t.Errorf("pooled Git credential request task_id = %q, want task-2", request.TaskID)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "ghs_pooled_push"})
 	}))
@@ -349,11 +359,14 @@ func TestConfigureCodexTaskShellEnvironment_AllowsDaemonManagedGHToken(t *testin
 func TestResolveTaskManagedGitHubToken_MultiRepoWorkspace(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			TaskID   string   `json:"task_id"`
 			RepoURLs []string `json:"repo_urls"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if len(req.RepoURLs) != 2 {
-			t.Fatalf("expected 2 repo_urls, got %v", req.RepoURLs)
+		if req.TaskID != "task-1" || len(req.RepoURLs) != 2 {
+			t.Errorf("unexpected bootstrap token request: %+v", req)
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
@@ -370,6 +383,7 @@ func TestResolveTaskManagedGitHubToken_MultiRepoWorkspace(t *testing.T) {
 	}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
 
 	tok, botMode := d.resolveTaskManagedGitHubToken(context.Background(), Task{
+		ID:                   "task-1",
 		WorkspaceID:          "ws-1",
 		AgentGitIdentityMode: "bot",
 	})
