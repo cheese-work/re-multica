@@ -600,3 +600,47 @@ func TestAgentReviewRetryAndCleanSession(t *testing.T) {
 		t.Fatal("reviewer approved own commit")
 	}
 }
+
+// A rerun's enqueue flag is not proof that the provider started a clean session.
+func TestAgentReviewCleanSessionUsesDaemonReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		force, resumed, receipt bool
+		want                    int
+	}{
+		{"resumed rerun", true, true, true, http.StatusBadRequest},
+		{"fresh workflow", false, false, true, http.StatusOK},
+		{"missing receipt", true, false, false, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixture(t, "claude")
+			dbfx.Exec(t, "UPDATE agent_task_queue SET force_fresh_session = $2, started_at = now() WHERE id = $1", f.taskID, tc.force)
+			if tc.receipt {
+				payload, _ := json.Marshal(map[string]any{"schema_version": 1, "runtime": "claude", "resumed_session": tc.resumed})
+				if err := testHandler.Queries.UpsertTaskContextReceipt(context.Background(), db.UpsertTaskContextReceiptParams{
+					TaskID: parseUUID(f.taskID), WorkspaceID: parseUUID(testWorkspaceID), IssueID: parseUUID(f.issueID), Receipt: payload,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				dbfx.Cleanup(t, "DELETE FROM task_context_receipt WHERE task_id = $1", f.taskID)
+			}
+			body := fmt.Sprintf(`{"head_sha":%q,"base_sha":%q,"labels":[],"same_lab_clean_session_reason":"other lab unavailable"}`, reviewHeadH, reviewBaseB)
+			w := testutil.Call(t, testHandler.RecordAgentReviewPass, f.passRequest(f.issueID, body, true)).Want(tc.want)
+			if tc.want == http.StatusOK {
+				var out AgentReviewPassResponse
+				if err := json.NewDecoder(w.Body).Decode(&out); err != nil {
+					t.Fatal(err)
+				}
+				if !out.Posted || out.State != "success" {
+					t.Fatalf("fresh workflow PASS = %+v", out)
+				}
+			} else {
+				var count int
+				dbfx.QueryRow(t, "SELECT count(*) FROM agent_review_pass WHERE pull_request_id = $1", f.prID).Scan(&count)
+				if count != 0 {
+					t.Fatal("rejected session stored a PASS")
+				}
+			}
+		})
+	}
+}
