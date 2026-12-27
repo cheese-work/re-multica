@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Net production delta relative to upstream, so sync merges cost zero.
 // Usage: node scripts/check-fork-size.mjs --base origin/main [--head HEAD]
-// PR_BODY may carry a reviewer-assessed "Fork size exemption: <reason>" line.
+// PR_BODY may carry a classified exemption; PR_TITLE must be fix-type for fixes.
 import { execFileSync } from "node:child_process";
 
 const FORK_TOTAL_CEILING = 32141;
@@ -108,9 +108,13 @@ try {
   const mergedReceipts = debtReceipts(main);
   const originalReceipts = debtReceipts(ancestor);
   const receipts = debtReceipts(head);
+  let removedDebt = 0;
   for (const [path, receipt] of originalReceipts) {
-    if (receipts.get(path)?.source !== receipt.source) throw new Error(`debt receipt is immutable: ${path}`);
+    if (!receipts.has(path)) { removedDebt += receipt.lines; continue; }
+    if (receipts.get(path).source !== receipt.source) throw new Error(`debt receipt is immutable: ${path}`);
   }
+  // A revert may remove its grant, but only alongside at least that much repayment.
+  if (removedDebt > Math.max(0, -size)) throw new Error("deleted debt receipts exceed production repayment");
   let addedDebt = 0;
   for (const [path, receipt] of receipts) {
     if (originalReceipts.has(path)) continue;
@@ -124,11 +128,12 @@ try {
   for (const [path, receipt] of reportReceipts) console.log(`Debt repayment (${path}, ${receipt.lines} lines granted): ${receipt.repayment}`);
 
   if (size > 300 || (size > 0 && projected > limit)) {
-    if (/^[ \t]*Fork size exemption:[ \t]*\S[^\r\n]*$/im.test(process.env.PR_BODY ?? "")) {
-      console.log("PR description carries an exemption; independent review must assess the reason.");
-    } else {
-      throw new Error("PR exceeds 300 production lines or the fork total ceiling. Split it, use a plugin, or add Fork size exemption: <what leaves in return, or owner ordered feature> to the PR body.");
+    const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
+    const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
+    if (!exemption || (exemption[1] === "fix" && !fixTitle)) {
+      throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
+    console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
   if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
 } catch (error) {
