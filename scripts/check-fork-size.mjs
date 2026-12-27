@@ -4,6 +4,8 @@
 // PR_BODY may carry a reviewer-assessed "Fork size exemption: <reason>" line.
 import { execFileSync } from "node:child_process";
 
+const FORK_TOTAL_CEILING = 32640;
+
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -55,19 +57,42 @@ function fork(commit, upstream) {
   return total;
 }
 
+// Legacy branches may predate the script or its budget. Other read errors fail closed.
+function ceiling(commit) {
+  if (!git("ls-tree", "--name-only", commit, "--", "scripts/check-fork-size.mjs")) return null;
+  const source = git("show", `${commit}:scripts/check-fork-size.mjs`);
+  const match = /^const FORK_TOTAL_CEILING = (\d+);$/m.exec(source);
+  if (!match && source.includes("FORK_TOTAL_CEILING")) throw new Error("invalid fork total ceiling");
+  return match ? Number(match[1]) : null;
+}
+
 try {
   const { head, base, upstream, main } = options();
   const total = fork(head, upstream);
-  const size = total - fork(git("merge-base", head, base), upstream);
-  const change = total - fork(main, upstream);
+  const ancestor = git("merge-base", head, base);
+  const size = total - fork(ancestor, upstream);
+  const mainTotal = fork(main, upstream);
+  const change = total - mainTotal;
+  const projected = mainTotal + size;
   console.log(`PR size: ${size} production lines (limit 300)`);
   console.log(`Fork total: ${total} production lines`);
   console.log(`Change against main: ${change} production lines`);
-  if (size > 300) {
+  const previous = ceiling(main) ?? FORK_TOTAL_CEILING; // first rollout
+  const proposed = ceiling(head);
+  const original = ceiling(ancestor);
+  const changed = proposed !== null && proposed !== original;
+  const limit = changed ? proposed : previous;
+  console.log(`Projected fork total: ${projected} production lines`);
+  console.log(`Fork total ceiling: ${limit} production lines`);
+  if (changed && (limit > (original ?? previous) || limit > previous)) {
+    throw new Error(`fork total ceiling cannot rise above ${Math.min(original ?? previous, previous)}`);
+  }
+  if (projected < limit) throw new Error(`lower the fork total ceiling to ${projected}`);
+  if (size > 300 || projected > limit) {
     if (/^[ \t]*Fork size exemption:[ \t]*\S[^\r\n]*$/im.test(process.env.PR_BODY ?? "")) {
       console.log("PR description carries an exemption; independent review must assess the reason.");
     } else {
-      throw new Error("PR exceeds 300 production lines. Split it, use a plugin, or add Fork size exemption: <reason> to the PR body.");
+      throw new Error("PR exceeds 300 production lines or the fork total ceiling. Split it, use a plugin, or add Fork size exemption: <what leaves in return, or owner ordered feature> to the PR body.");
     }
   }
 } catch (error) {
