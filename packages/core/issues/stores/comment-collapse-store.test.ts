@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { useCommentCollapseStore } from "./comment-collapse-store";
+import { setCurrentWorkspace } from "../../platform/workspace-storage";
 
 // Node 25 ships a partial `localStorage` shim under jsdom that's missing
 // `clear`/`removeItem`; replace it with a real in-memory Storage so persist
@@ -23,7 +24,7 @@ beforeAll(() => {
 
 describe("comment collapse store", () => {
   beforeEach(() => {
-    useCommentCollapseStore.setState({ collapsedByIssue: {} });
+    useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {}, defaultsByIssue: {} });
   });
 
   it("toggle collapses and expands a single comment", () => {
@@ -77,5 +78,47 @@ describe("comment collapse store", () => {
     const before = state.collapsedByIssue;
     expandAll("issue-1");
     expect(useCommentCollapseStore.getState().collapsedByIssue).toBe(before);
+  });
+});
+
+
+describe("automatic thread defaults", () => {
+  beforeEach(async () => {
+    setCurrentWorkspace("collapse-test", "workspace-test");
+    await Promise.resolve();
+    useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {}, defaultsByIssue: {} });
+  });
+
+  it("allows an explicit expansion to survive rehydration and new defaults", async () => {
+    const store = useCommentCollapseStore.getState();
+    store.setDefaults("issue", ["agent"]);
+    expect(store.isCollapsed("issue", "agent")).toBe(true);
+    store.toggle("issue", "agent");
+    expect(store.isCollapsed("issue", "agent")).toBe(false);
+    const persisted = await useCommentCollapseStore.persist.getOptions().storage?.getItem("multica_comment_collapse");
+    expect(persisted?.state).toMatchObject({ expandedByIssue: { issue: ["agent"] } });
+    expect(persisted?.state).not.toHaveProperty("defaultsByIssue");
+    await useCommentCollapseStore.persist.rehydrate();
+    store.setDefaults("issue", ["agent", "new"]);
+    expect(store.isCollapsed("issue", "agent")).toBe(false);
+    expect(store.isCollapsed("issue", "new")).toBe(true);
+  });
+
+  it("drops automatic folds when a human joins but retains manual folds", () => {
+    const store = useCommentCollapseStore.getState();
+    store.setDefaults("issue", ["agent"]);
+    store.toggle("issue", "manual");
+    store.setDefaults("issue", []);
+    expect(store.isCollapsed("issue", "agent")).toBe(false);
+    expect(store.isCollapsed("issue", "manual")).toBe(true);
+  });
+
+  it("unfold all overrides defaults and persists for loaded roots", () => {
+    const store = useCommentCollapseStore.getState();
+    store.setDefaults("issue", ["agent"]);
+    store.expandAll("issue");
+    expect(store.isCollapsed("issue", "agent")).toBe(false);
+    store.setDefaults("issue", ["agent", "new"]);
+    expect(store.isCollapsed("issue", "new")).toBe(true);
   });
 });

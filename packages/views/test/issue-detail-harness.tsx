@@ -489,28 +489,7 @@ vi.mock("@multica/core/issues/stores", async () => ({
     },
   ),
   selectRecentIssues: () => () => [],
-  // Reactive in-memory stand-in: a quick-jump to a reply reopens a thread the
-  // reader collapsed, so the card has to re-render when `toggle` runs.
-  useCommentCollapseStore: (await vi.importActual<typeof import("zustand")>("zustand")).create<{
-    collapsedByIssue: Record<string, string[]>;
-    isCollapsed: (issueId: string, commentId: string) => boolean;
-    toggle: (issueId: string, commentId: string) => void;
-  }>()((set, get) => ({
-    collapsedByIssue: {},
-    isCollapsed: (issueId, commentId) => get().collapsedByIssue[issueId]?.includes(commentId) ?? false,
-    toggle: (issueId, commentId) =>
-      set((s) => {
-        const current = s.collapsedByIssue[issueId] ?? [];
-        return {
-          collapsedByIssue: {
-            ...s.collapsedByIssue,
-            [issueId]: current.includes(commentId)
-              ? current.filter((c) => c !== commentId)
-              : [...current, commentId],
-          },
-        };
-      }),
-  })),
+  useCommentCollapseStore: (await vi.importActual<typeof import("@multica/core/issues/stores/comment-collapse-store")>("@multica/core/issues/stores/comment-collapse-store")).useCommentCollapseStore,
   useCommentDraftStore: Object.assign(
     (selector?: any) => {
       const state = {
@@ -714,7 +693,7 @@ beforeEach(() => {
   // useState); reset so one test's expansions can't leak into the next.
   useResolvedExpandStore.setState({ expandedByIssue: {} });
   useHandoffExpandStore.setState({ expandedByIssue: {} });
-  useCommentCollapseStore.setState({ collapsedByIssue: {} });
+  useCommentCollapseStore.setState({ collapsedByIssue: {}, expandedByIssue: {}, defaultsByIssue: {} });
   useCommentBodyFoldStore.getState().reset();
   for (const field of ["title", "description"] as const) setUnsavedIssueText(issueTextKey("test", "issue-1", field), null);
   useCommentComposerStore.setState({ autoFoldLongComments: false, autoFoldAgentHandoffs: true });

@@ -3,61 +3,63 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { createWorkspaceAwareStorage, registerForWorkspaceRehydration } from "../../platform/workspace-storage";
 import { defaultStorage } from "../../platform/storage";
 
-/**
- * Tracks which comments are collapsed, keyed by issue ID.
- * Only collapsed comment IDs are stored — expanded is the default state.
- */
+type IdsByIssue = Record<string, string[]>;
 interface CommentCollapseStore {
-  collapsedByIssue: Record<string, string[]>;
+  collapsedByIssue: IdsByIssue;
+  expandedByIssue: IdsByIssue;
+  defaultsByIssue: IdsByIssue;
+  setDefaults: (issueId: string, ids: string[]) => void;
   isCollapsed: (issueId: string, commentId: string) => boolean;
   toggle: (issueId: string, commentId: string) => void;
-  /** Replace the issue's collapsed set with `commentIds` (fold-all). */
   collapseAll: (issueId: string, commentIds: readonly string[]) => void;
-  /** Clear the issue's collapsed set (unfold-all). */
   expandAll: (issueId: string) => void;
+}
+
+function withIds(byIssue: IdsByIssue, issueId: string, ids: readonly string[]): IdsByIssue {
+  if (ids.length) return { ...byIssue, [issueId]: [...new Set(ids)] };
+  if (!(issueId in byIssue)) return byIssue;
+  const { [issueId]: _, ...rest } = byIssue;
+  return rest;
 }
 
 export const useCommentCollapseStore = create<CommentCollapseStore>()(
   persist(
     (set, get) => ({
-      collapsedByIssue: {},
+      collapsedByIssue: {}, expandedByIssue: {}, defaultsByIssue: {},
+      setDefaults: (issueId, ids) => set((s) => ({ defaultsByIssue: withIds(s.defaultsByIssue, issueId, ids) })),
       isCollapsed: (issueId, commentId) => {
-        const ids = get().collapsedByIssue[issueId];
-        return ids ? ids.includes(commentId) : false;
+        const s = get();
+        return s.collapsedByIssue[issueId]?.includes(commentId) ||
+          (!s.expandedByIssue[issueId]?.includes(commentId) && !!s.defaultsByIssue[issueId]?.includes(commentId));
       },
-      toggle: (issueId, commentId) =>
-        set((s) => {
-          const current = s.collapsedByIssue[issueId] ?? [];
-          const isCurrentlyCollapsed = current.includes(commentId);
-          if (isCurrentlyCollapsed) {
-            const next = current.filter((id) => id !== commentId);
-            if (next.length === 0) {
-              const { [issueId]: _, ...rest } = s.collapsedByIssue;
-              return { collapsedByIssue: rest };
-            }
-            return { collapsedByIssue: { ...s.collapsedByIssue, [issueId]: next } };
-          }
-          return { collapsedByIssue: { ...s.collapsedByIssue, [issueId]: [...current, commentId] } };
-        }),
-      collapseAll: (issueId, commentIds) =>
-        set((s) => {
-          if (commentIds.length === 0) {
-            if (!(issueId in s.collapsedByIssue)) return s;
-            const { [issueId]: _, ...rest } = s.collapsedByIssue;
-            return { collapsedByIssue: rest };
-          }
-          return { collapsedByIssue: { ...s.collapsedByIssue, [issueId]: [...new Set(commentIds)] } };
-        }),
-      expandAll: (issueId) =>
-        set((s) => {
-          if (!(issueId in s.collapsedByIssue)) return s;
-          const { [issueId]: _, ...rest } = s.collapsedByIssue;
-          return { collapsedByIssue: rest };
-        }),
+      toggle: (issueId, commentId) => {
+        const collapsed = !get().isCollapsed(issueId, commentId);
+        set((s) => ({
+          collapsedByIssue: withIds(s.collapsedByIssue, issueId, collapsed
+            ? [...(s.collapsedByIssue[issueId] ?? []), commentId]
+            : (s.collapsedByIssue[issueId] ?? []).filter((id) => id !== commentId)),
+          expandedByIssue: withIds(s.expandedByIssue, issueId, collapsed
+            ? (s.expandedByIssue[issueId] ?? []).filter((id) => id !== commentId)
+            : [...(s.expandedByIssue[issueId] ?? []), commentId]),
+        }));
+      },
+      collapseAll: (issueId, ids) => set((s) => ({
+        collapsedByIssue: withIds(s.collapsedByIssue, issueId, ids),
+        expandedByIssue: withIds(s.expandedByIssue, issueId, []),
+      })),
+      expandAll: (issueId) => set((s) => ({
+        collapsedByIssue: withIds(s.collapsedByIssue, issueId, []),
+        expandedByIssue: withIds(s.expandedByIssue, issueId, [
+          ...(s.expandedByIssue[issueId] ?? []),
+          ...(s.collapsedByIssue[issueId] ?? []),
+          ...(s.defaultsByIssue[issueId] ?? []),
+        ]),
+      })),
     }),
     {
       name: "multica_comment_collapse",
       storage: createJSONStorage(() => createWorkspaceAwareStorage(defaultStorage)),
+      partialize: ({ collapsedByIssue, expandedByIssue }) => ({ collapsedByIssue, expandedByIssue }),
     },
   ),
 );

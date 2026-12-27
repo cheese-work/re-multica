@@ -1369,6 +1369,7 @@ describe("IssueDetail (inbox and activity)", () => {
     renderIssueDetail();
 
     await screen.findByText("API Error: 500 Internal server error");
+    fireEvent.click(within(document.getElementById("comment-comment-failed-task")!).getByRole("button", { name: "Expand thread" }));
     fireEvent.click(screen.getByRole("button", { name: "Retry run" }));
 
     await waitFor(() => {

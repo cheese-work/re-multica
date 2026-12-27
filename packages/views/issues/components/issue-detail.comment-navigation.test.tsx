@@ -1389,6 +1389,7 @@ describe("IssueDetail (comment navigation)", () => {
     mockApiObj.listTimeline.mockResolvedValue([humanRoot, dispatchTop, laterReport]);
     mockApiObj.listTasksByIssue.mockResolvedValue([activeRunC]);
 
+    useCommentCollapseStore.setState({ expandedByIssue: { "issue-1": [dispatchTop.id] } });
     const { container } = renderIssueDetail();
     await screen.findByText(/run integration checks/);
     await waitFor(() => {
@@ -1956,5 +1957,28 @@ describe("IssueDetail (comment navigation)", () => {
       rectSpy.mockRestore();
       configStore.getState().setFeatureFlags({});
     }
+  });
+});
+
+
+describe("agent-only thread defaults", () => {
+  beforeEach(() => resetIssueDetailTestState());
+  const roots = () => [
+    { ...mockTimeline[0]!, type: "comment" as const, id: "agent-root", parent_id: null, actor_type: "agent" as const, content: "Agent-only body", question: undefined, question_answer: undefined, resolved_at: undefined },
+    { ...mockTimeline[0]!, type: "comment" as const, id: "member-root", parent_id: null, actor_type: "member" as const, content: "Human body", question: undefined, question_answer: undefined, resolved_at: undefined },
+  ];
+  it("folds only the agent thread in mixed discussions", async () => {
+    mockApiObj.listTimeline.mockResolvedValue(roots());
+    renderIssueDetail();
+    await waitFor(() => expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "agent-root")).toBe(true));
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "member-root")).toBe(false);
+    expect(await screen.findByText("Human body")).toBeVisible();
+    expect(within(document.getElementById("comment-agent-root")!).getByRole("button", { name: "Expand thread" })).toHaveAttribute("aria-expanded", "false");
+  });
+  it("opens an automatically folded thread for a deep-linked reply", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([...roots(), { ...roots()[0]!, id: "linked-reply", parent_id: "agent-root", content: "Linked agent reply" }]);
+    renderIssueDetailWithHighlight("linked-reply");
+    await waitFor(() => expect(screen.getByText("Linked agent reply")).toBeVisible());
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "agent-root")).toBe(false);
   });
 });

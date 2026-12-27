@@ -114,6 +114,18 @@ export function hasHumanMention(content: string | null | undefined): boolean {
   return extractCommentMentions(content).some((m) => m.type === "member" || m.type === "all");
 }
 
+/** Default folds only; explicit reader choices and resolved folds are separate. */
+export function agentOnlyThreadIds(entries: readonly TimelineEntry[]): string[] {
+  const comments = entries.filter((entry) => entry.type === "comment");
+  const roots = comments.filter((entry) => !entry.parent_id);
+  if (roots.length < 2) return [];
+  const protectedRoots = new Set(comments.filter((entry) =>
+    entry.actor_type === "member" || entry.question || entry.question_answer ||
+    entry.resolved_at || hasHumanMention(entry.content),
+  ).map((entry) => entry.parent_id ?? entry.id));
+  return roots.filter((root) => !protectedRoots.has(root.id)).map((root) => root.id);
+}
+
 export function extractAgentMentions(content: string | null | undefined): ParsedMention[] {
   if (!content || (!content.includes("mention://agent/") && !content.includes("mention://squad/"))) {
     return [];
