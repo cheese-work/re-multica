@@ -5,6 +5,7 @@ import {
   extractAgentMentions,
   extractCommentMentions,
   hasHumanMention,
+  agentOnlyThreadIds,
   indexSquadHandoffs,
   partitionThreadHandoffRows,
   partitionTopLevelHandoffs,
@@ -650,5 +651,54 @@ describe("partitionTopLevelHandoffs", () => {
       },
     );
     expect(enqueuedUnits.map((u) => u.kind)).toEqual(["row", "handoff-fold", "row"]);
+  });
+});
+
+
+describe("agent-only thread defaults", () => {
+  const root = comment({ id: "agent", parent_id: null });
+  const human = comment({ id: "human", actor_type: "member", parent_id: null });
+  it("folds agent-only roots among several, but never the single thread", () => {
+    expect(agentOnlyThreadIds([root, human])).toEqual(["agent"]);
+    expect(agentOnlyThreadIds([root])).toEqual([]);
+  });
+  it.each([
+    { actor_type: "member" as const },
+    { content: `[Cheese](mention://member/${MEMBER_ID})` },
+    { content: "[@all](mention://all/all)" },
+    { question: { questions: [] } as unknown as TimelineEntry["question"] },
+  ])("keeps human involvement in any reply expanded: %j", (fields) => {
+    expect(agentOnlyThreadIds([root, human, comment({ id: "reply", parent_id: root.id, ...fields })])).toEqual([]);
+  });
+  it.each([
+    { actor_type: "member" as const },
+    { content: `[Cheese](mention://member/${MEMBER_ID})` },
+    { content: "[@all](mention://all/all)" },
+    { question: { questions: [] } as unknown as TimelineEntry["question"] },
+    { question_answer: { answers: [] } as unknown as TimelineEntry["question_answer"] },
+    { resolved_at: "2026-12-27T00:00:00Z" },
+  ])("protects the root through nested replies, in any timeline order: %j", (fields) => {
+    const other = comment({ id: "other", parent_id: null });
+    const reply = comment({ id: "reply", parent_id: root.id });
+    const nested = comment({ id: "nested", parent_id: reply.id });
+    const timeline = [root, other, reply, nested];
+    expect(agentOnlyThreadIds(timeline)).toEqual([root.id, other.id]);
+    for (const parent_id of [reply.id, nested.id]) {
+      const involved = comment({ id: "involved", parent_id, ...fields });
+      expect(agentOnlyThreadIds([...timeline, involved])).toEqual([other.id]);
+      expect(agentOnlyThreadIds([involved, ...timeline.toReversed()])).toEqual([other.id]);
+    }
+  });
+  it("terminates on an orphan or a parent cycle without affecting other roots", () => {
+    const orphan = comment({ id: "orphan", parent_id: "missing", actor_type: "member" });
+    const cycle = [
+      comment({ id: "a", parent_id: "b", actor_type: "member" }),
+      comment({ id: "b", parent_id: "a" }),
+    ];
+    expect(agentOnlyThreadIds([root, human, orphan, ...cycle])).toEqual([root.id]);
+  });
+  it("preserves resolved folding and ignores quoted mentions", () => {
+    expect(agentOnlyThreadIds([{ ...root, resolved_at: "2026-12-27T00:00:00Z" }, human])).toEqual([]);
+    expect(agentOnlyThreadIds([{ ...root, content: `\`[Cheese](mention://member/${MEMBER_ID})\`` }, human])).toEqual(["agent"]);
   });
 });
