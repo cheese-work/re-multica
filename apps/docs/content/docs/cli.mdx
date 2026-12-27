@@ -707,3 +707,9 @@ It runs entirely through your authenticated CLI and grants no access of its own 
 - [Authentication and tokens](/auth-tokens) — creating, renewing, and revoking PATs.
 - [Troubleshooting](/troubleshooting) — diagnosing command errors and runs that never start.
 - [Create and configure an agent](/agents-create) — the full semantics of every `agent create` field.
+
+
+## Call the API directly [#api]
+
+`multica api <method> <path>` sends one request with the current profile, workspace, and login, and prints the response. Use it when no named command covers an action. The server applies the same access checks as usual.
+The path must start with `/api/`; redirects are not followed, a non-2xx status exits non-zero, and every method other than `GET` asks first unless you pass `--yes` (required when the body comes from stdin). Send a body with `--field key=value` (strings) or `--input <file|->` (JSON). Inside an agent run only `GET` is allowed.

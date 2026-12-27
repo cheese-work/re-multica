@@ -684,3 +684,9 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 - [认证与令牌](/auth-tokens) — PAT 的创建、续期和吊销。
 - [故障排查](/troubleshooting) — 命令报错和运行不开始的排查路径。
 - [创建和配置智能体](/agents-create) — `agent create` 各字段的完整语义。
+
+
+## 直接调用 API [#api]
+
+`multica api <method> <path>` 使用当前的 profile、工作区和登录身份发送一个请求，并输出响应。当没有对应的命名命令时使用它。服务器照常执行访问权限检查。
+路径必须以 `/api/` 开头；不跟随重定向，非 2xx 状态以非零值退出，除 `GET` 以外的方法都会先询问确认，除非传入 `--yes`（从标准输入读取请求体时必须传入）。请求体用 `--field key=value`（字符串）或 `--input <file|->`（JSON）提供。在智能体运行中只允许 `GET`。
