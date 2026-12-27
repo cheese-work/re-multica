@@ -7,6 +7,8 @@ import (
 )
 
 const (
+	// IssueStartPack gates expanded claim-time issue context. Off by default.
+	IssueStartPack = "issue_start_pack"
 	// WorkspaceOnboarding gates read-only setup inspection; off unless explicitly enabled.
 	WorkspaceOnboarding = "workspace_onboarding"
 	// BillingWorkspaceSubscriptions gates the workspace-scoped entitlement,
@@ -140,4 +142,8 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[projectWorkflowsCompat] = true
 	out[docsCompat] = true
 	return out
+}
+
+func IssueStartPackEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, IssueStartPack, false)
 }
