@@ -7,6 +7,8 @@ import (
 )
 
 const (
+	// DocsProjectScope enables project writes only after all replicas enforce their reads.
+	DocsProjectScope = "docs_project_scope"
 	// IssueStartPack gates expanded claim-time issue context. Off by default.
 	IssueStartPack = "issue_start_pack"
 	// WorkspaceOnboarding gates read-only setup inspection; off unless explicitly enabled.

@@ -36,6 +36,14 @@ const validDoc = {
 };
 
 describe("knowledge base client", () => {
+  it("keeps installed clients readable when the server returns project scope", async () => {
+    respond({ ...validDoc, visibility: "project", project_id: "project-1" });
+    const doc = await new ApiClient("https://api.example.test").getDoc("d1");
+    expect(doc.id).toBe("d1");
+    expect(doc.content).toBe(validDoc.content);
+    // The server authorizes every response; the installed client's enum fallback remains lenient.
+    expect(doc.visibility).toBe("workspace");
+  });
   it("parses a doc and tolerates unknown enum values", async () => {
     respond({
       ...validDoc,

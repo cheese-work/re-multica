@@ -513,6 +513,14 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
+	if task.DocID.Valid {
+		doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{ID: task.DocID, WorkspaceID: caller.WorkspaceID})
+		allowed, accessErr := projectaccess.DocMayRead(r.Context(), h.Queries, doc, actor.Member.UserID, actor.Member.UserID)
+		if err != nil || accessErr != nil || !allowed {
+			publicapiv1.WriteProblem(w, r, 404, "not_found", "task not found")
+			return
+		}
+	}
 	// Private transcripts require the session creator, even for workspace
 	// admins. Plugin actors have no member authorization for private chats.
 	if task.ChatSessionID.Valid && (!actor.isMember() ||

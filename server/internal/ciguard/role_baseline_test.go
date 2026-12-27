@@ -19,7 +19,9 @@ var roleSource = regexp.MustCompile(`(?i)\b\w*role\w*\b|IsWorkspaceAdmin|["'](?:
 var literalRoleAttribute = regexp.MustCompile(`\brole\s*=\s*["']([a-zA-Z-]+)["']`)
 
 // Strip only provenance comparisons so membership on the same line stays guarded.
-var memberActorComparison = regexp.MustCompile(`(?i)\b\w*(?:actor_?type|author_?type)\s*(?:===?|!==?|=|<>)\s*["']member["']|["']member["']\s*(?:===?|!==?|=|<>)\s*(?:\w+\.)*\w*(?:actor_?type|author_?type)\b`)
+var memberActorComparison = regexp.MustCompile(`(?i)\b\w*(?:actor_?type|author_?type|recipient_?type)\s*(?:===?|!==?|=|<>)\s*["']member["']|["']member["']\s*(?:===?|!==?|=|<>)\s*(?:\w+\.)*\w*(?:actor_?type|author_?type|recipient_?type)\b`)
+
+var capabilitySubject = regexp.MustCompile(`\bcapability\.Can\(\s*(?:\w+\.)*\w*[Rr]ole\w*\s*,`)
 
 func roleLines(data string) map[string]int {
 	out := map[string]int{}
@@ -36,6 +38,7 @@ func roleLines(data string) map[string]int {
 		})
 		original := line
 		line = memberActorComparison.ReplaceAllString(line, "")
+		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
 		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
 			continue
 		}
@@ -180,5 +183,18 @@ func TestRoleGuardWorkflowCoversClients(t *testing.T) {
 	}
 	if regexp.MustCompile(`(?m)^\s*(?:paths(?:-ignore)?|if|needs):`).MatchString(workflow) {
 		t.Fatal("cross-surface guard must not depend on path or backend job selection")
+	}
+}
+
+func TestRoleScannerCapabilityAndRecipientBoundaries(t *testing.T) {
+	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) {}`, `WHERE i.recipient_type = 'member'`} {
+		if len(roleLines(source)) != 0 {
+			t.Errorf("capability/provenance treated as a raw role check: %s", source)
+		}
+	}
+	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) && m.Role == "guest" {}`, `WHERE i.recipient_type = 'member' AND m.role = 'admin'`, `if other.Can(m.Role, action, resource) {}`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("raw role check escaped: %s", source)
+		}
 	}
 }

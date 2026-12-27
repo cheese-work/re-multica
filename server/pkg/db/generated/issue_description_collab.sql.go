@@ -113,6 +113,7 @@ const linkUnboundAttachmentsToIssue = `-- name: LinkUnboundAttachmentsToIssue :e
 UPDATE attachment SET issue_id = $1
 WHERE workspace_id = $2
   AND id = ANY($3::uuid[])
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_session_id IS NULL

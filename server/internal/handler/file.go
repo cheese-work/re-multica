@@ -190,13 +190,13 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 	}
 	// Installed clients recognize this API shape and fetch private image bytes
 	// with credentials. Keep unbound upload URLs intact for avatar setters.
-	if _, local := h.Storage.(*storage.LocalStorage); local && attachmentIsBound(a) {
+	if _, local := h.Storage.(*storage.LocalStorage); a.DocID.Valid || (local && attachmentIsBound(a)) {
 		resp.URL = resp.MarkdownURL
 	}
 	// Only CloudFront mode overrides the stable path here; the presign and proxy
 	// modes already leave DownloadURL as the stable path and resolve it at
 	// download time, so stable mode is a no-op for them.
-	if h.CFSigner != nil && mode != attachmentURLModeStable {
+	if !a.DocID.Valid && h.CFSigner != nil && mode != attachmentURLModeStable {
 		resp.DownloadURL = h.CFSigner.SignedURL(a.Url, time.Now().Add(h.attachmentDownloadURLTTL()))
 	}
 	if a.Width.Valid && a.Height.Valid {
@@ -258,7 +258,7 @@ func (h *Handler) buildMarkdownURL(a db.Attachment, id string) string {
 	relPath := util.AttachmentDownloadPath(id)
 	publicURL := strings.TrimRight(h.cfg.PublicURL, "/")
 
-	if h.storageURLIsPubliclyReadable(a.Url) {
+	if !a.DocID.Valid && h.storageURLIsPubliclyReadable(a.Url) {
 		return a.Url
 	}
 
@@ -618,6 +618,26 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			params.ChatSessionID = task.ChatSessionID
 		}
 
+		if docID := r.FormValue("doc_id"); docID != "" {
+			id, ok := parseUUIDOrBadRequest(w, docID, "doc_id")
+			if !ok {
+				return
+			}
+			if params.IssueID.Valid || params.CommentID.Valid || params.ChatSessionID.Valid || params.TaskID.Valid || r.FormValue("issue_id") != "" {
+				writeError(w, 400, "doc_id requires an upload without another owner")
+				return
+			}
+			doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{ID: id, WorkspaceID: params.WorkspaceID})
+			if err != nil || !h.canReadScopedDoc(r, doc.WorkspaceID, doc.Visibility, doc.OwnerID, doc.ProjectID) {
+				writeError(w, 404, "doc not found")
+				return
+			}
+			if h.storageURLIsPubliclyReadable(h.Storage.ObjectURL("doc-upload")) {
+				writeError(w, 409, "doc uploads require private storage")
+				return
+			}
+			params.DocID = id
+		}
 		// Every field is validated; check the storage limit before writing
 		// the object, so a refused upload stores nothing.
 		if err := h.storageQuota().Admit(r.Context(), params.WorkspaceID, params.SizeBytes, service.StorageSourceUpload); err != nil {
@@ -681,6 +701,11 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
 				}
 				writeError(w, http.StatusNotFound, "chat session not found")
+				return
+			}
+			if params.DocID.Valid {
+				h.deleteS3Objects(r.Context(), []string{link})
+				writeError(w, 500, "failed to create attachment")
 				return
 			}
 			slog.Error("failed to create attachment record", "error", err)
@@ -831,6 +856,14 @@ func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.R
 	// stable path for a signature HERE, so honoring the capability would break
 	// the very flow that makes stable mode safe elsewhere.
 	resp := h.attachmentToResponse(att, attachmentURLModeSigned)
+	if att.DocID.Valid {
+		resp.URL = resp.DownloadURL
+		resp.MarkdownURL = resp.DownloadURL
+		resp.DownloadURL = h.docAttachmentCapability(r, att, false)
+		resp.AttachmentDownloadURL = h.docAttachmentCapability(r, att, true)
+		writeJSON(w, 200, resp)
+		return
+	}
 	// Token-mode clients use this authenticated endpoint to replace the
 	// auth-gated API path with a URL that native media elements can load.
 	// Assert the same storage.DownloadPresigner that resolveAttachmentDownloadMode
@@ -1032,6 +1065,10 @@ func (h *Handler) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	key := h.Storage.KeyFromURL(att.Url)
+	if att.DocID.Valid {
+		h.proxyAttachmentDownload(w, r, att, key, false)
+		return
+	}
 	switch h.resolveAttachmentDownloadMode(att.Url) {
 	case attachmentDownloadModeCloudFront:
 		if h.CFSigner == nil {

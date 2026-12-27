@@ -354,7 +354,7 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	// The active list is the inbox's heaviest read, so it runs on the read
 	// replica when one is configured. Callers that just committed a change
 	// pass `?fresh=1` to read from the primary instead of racing replica lag.
-	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, inboxReadConsistency(r), "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
+	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, h.inboxReadConsistency(r), "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
 			WorkspaceID:      wsUUID,
 			RecipientType:    "member",
@@ -744,7 +744,7 @@ func (h *Handler) UnreadInboxSummary(w http.ResponseWriter, r *http.Request) {
 		boundWorkspace = wsUUID
 	}
 
-	consistency := inboxReadConsistency(r)
+	consistency := h.inboxReadConsistency(r)
 	summaryKey := userID
 	if consistency == dbreader.StrongConsistency {
 		// Keep primary reads on their own coalescing key so `?fresh=1` never
