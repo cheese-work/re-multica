@@ -84,3 +84,14 @@ test("scheduled policy renewal keeps host access without recording a deployment"
   assert.equal(step.env.HOST_CONFIG, jobs.plan.steps.find(s => s.id === "plan").env.HOST_CONFIG);
   assert.equal(step.run, 'node scripts/daemon-release.mjs "$HOST_CONFIG" --renew');
 });
+
+// Both jobs can run during adoption; neither may advertise a candidate as deployed.
+test("E5 dry runs and adoption retain environment access without deployments", () => {
+  const { jobs } = read("cd-deploy.yml");
+  for (const id of ["deploy", "verify"]) {
+    const environment = jobs[id].environment;
+    assert.equal(typeof environment === "string" ? environment : environment?.name, "e5-production", `${id} retains environment secrets and variables`);
+    assert.equal(environment.deployment, "${{ !inputs.dry_run && !inputs.adopt }}",
+      `${id} must suppress deployments for dry runs and adoption, including their combination`);
+  }
+});
