@@ -2,8 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	db "github.com/multica-ai/multica/server/pkg/db/generated"
-	"github.com/multica-ai/multica/server/pkg/dbid"
 	"net/http"
 	"strings"
 
