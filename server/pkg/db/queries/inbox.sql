@@ -387,12 +387,7 @@ RETURNING recipient_type, recipient_id;
 -- name: FollowUpDismissedQuestion :many
 -- Keep each existing reminder's rank and snooze. Only mark the dismisser's
 -- reminder read. Leave previously archived or deleted reminders alone.
-UPDATE inbox_item
-SET type = 'question_follow_up', read = read OR recipient_id = @dismissed_by
-WHERE workspace_id = @workspace_id AND issue_id = @issue_id
-  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
-  AND details->>'comment_id' = @comment_id::text
-RETURNING recipient_id;
+SELECT follow_up_dismissed_question(@workspace_id::uuid, @issue_id::uuid, @dismissed_by::uuid, @comment_id::text)::uuid AS recipient_id;
 
 -- name: ArchiveInboxByIssueTypeAndComment :many
 -- Archives one comment's rows of a type, e.g. the agent_question rows of a

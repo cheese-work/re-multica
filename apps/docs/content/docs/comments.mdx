@@ -174,6 +174,8 @@ To close a question without answering, for example to keep discussing first, cli
 
 The people the question @-mentions get **Waiting for your answer** in the inbox. If it mentions nobody, it goes to the person whose comment it replies to, or else the person who asked for the work. When an autopilot started the work, it goes to the issue's assignee or creator instead, and to the person who created the autopilot trigger only if neither is a member. Whenever an open question card is scrolled out of view on the issue, a floating jump pill appears above the comment box so you can jump straight back to it; it hides automatically once the card is on screen. Questions and answers cannot be edited. Clients that do not show the card, such as the mobile app, show the question as text and route replies directly to the asking agent.
 
+Closing or cancelling an issue also closes its open agent question cards, with the label **Closed because the issue closed**. This records no answer or approval and starts no agent. Reopening the issue restores only these automatically closed cards; questions a person answered or dismissed stay closed. This applies to future status changes and does not clean up cards on issues already closed.
+
 ## Subscriptions and the inbox
 
 Members who comment subscribe to the issue automatically, and later activity and @-mentions land in the [inbox](/inbox); you can also subscribe or unsubscribe manually at the top right of the issue. See [Inbox and subscriptions](/inbox) for the full subscription sources and notification rules.

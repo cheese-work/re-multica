@@ -888,6 +888,7 @@
       "dismiss": "Ignorer la question",
       "dismiss_all": "Tout ignorer",
       "dismiss_hint": "{{name}} ne sera pas lancé et il ne sera plus possible de répondre",
+      "closed_by_issue": "Fermée car le ticket est fermé",
       "dismissed": "Ignorée",
       "dismiss_failed": "La question n'a pas pu être ignorée. Réessayez.",
       "dismiss_not_allowed": "Vous ne pouvez pas lancer {{name}}, donc pas ignorer cette question. Demandez à quelqu'un qui le peut.",

@@ -77,7 +77,9 @@ type Question struct {
 // related questions answered together, and the agent's optional text shown
 // above them.
 type Payload struct {
-	HoldsStep string `json:"holds_step,omitempty"`
+	// ClosedByIssue is server provenance; Normalize drops client-supplied values.
+	ClosedByIssue bool   `json:"closed_by_issue,omitempty"`
+	HoldsStep     string `json:"holds_step,omitempty"`
 	// DecisionKind declares the transition route; it is never evidence.
 	DecisionKind transitiongate.DecisionKind `json:"decision_kind,omitempty"`
 	Text         string                      `json:"text,omitempty"`

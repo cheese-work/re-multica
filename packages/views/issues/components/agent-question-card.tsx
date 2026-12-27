@@ -101,7 +101,7 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
  */
 export function AgentQuestionBody({ issueId, entry, question }: { issueId: string; entry: TimelineEntry; question: AgentQuestion }) {
   const { t } = useT("issues");
-  const closed = Boolean(entry.question_dismissed || entry.question_answered_at);
+  const closed = Boolean(entry.question_closed_by_issue || entry.question_dismissed || entry.question_answered_at);
   const draftKey = questionDraftKey(issueId, entry.id);
   const qc = useQueryClient();
   const request = usePendingQuestionRequest(entry.id);
@@ -122,8 +122,8 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
       {question.text ? <ReadonlyContent content={question.text} attachments={entry.attachments} /> : null}
-      {entry.question_dismissed
-        ? <DismissedQuestion question={question} />
+      {entry.question_closed_by_issue || entry.question_dismissed
+        ? <DismissedQuestion question={question} closedByIssue={entry.question_closed_by_issue} />
         : entry.question_answered_at
           ? <AnsweredQuestion issueId={issueId} entry={entry} question={question} />
           : <AgentQuestionCard key={draftKey} draftKey={draftKey} request={request} issueId={issueId} entry={entry} question={question} />}
@@ -509,15 +509,17 @@ function dismissErrorMessage(err: unknown, agentName: string, t: IssuesT): strin
  * carries the question as it now stands. Null when the 409 is about
  * something else.
  */
-function closedFirst(err: unknown): "answered" | "dismissed" | null {
+function closedFirst(err: unknown): "answered" | "dismissed" | "issue_closed" | null {
   if (!(err instanceof ApiError) || err.status !== 409) return null;
   const body = err.body;
   if (typeof body !== "object" || body === null || !("question" in body)) return null;
-  const question = (body as { question?: { question_dismissed?: unknown } }).question;
+  const question = (body as { question?: { question_dismissed?: unknown; question_closed_by_issue?: unknown } }).question;
+  if (question?.question_closed_by_issue === true) return "issue_closed";
   return question?.question_dismissed === true ? "dismissed" : "answered";
 }
 
-function closedMessage(closed: "answered" | "dismissed", t: IssuesT): string {
+function closedMessage(closed: "answered" | "dismissed" | "issue_closed", t: IssuesT): string {
+  if (closed === "issue_closed") return t(($) => $.comment.question.closed_by_issue);
   return closed === "dismissed"
     ? t(($) => $.comment.question.already_dismissed)
     : t(($) => $.comment.question.already_answered);
@@ -665,14 +667,14 @@ function CollapsedQuestion({ testId, icon, summary, question, value, extraRows }
  * A dismissed question opens, read-only, to each question's options, so the
  * discussion that follows can still refer to them.
  */
-function DismissedQuestion({ question }: { question: AgentQuestion }) {
+function DismissedQuestion({ question, closedByIssue }: { question: AgentQuestion; closedByIssue?: boolean }) {
   const { t } = useT("issues");
   const separator = t(($) => $.comment.question.list_separator);
   return (
     <CollapsedQuestion
       testId="agent-question-dismissed"
       icon={<CircleSlash className="size-3.5 shrink-0" />}
-      summary={t(($) => $.comment.question.dismissed)}
+      summary={closedByIssue ? t(($) => $.comment.question.closed_by_issue) : t(($) => $.comment.question.dismissed)}
       question={question}
       value={(q) => q.options.map((o) => o.label).join(separator)}
     />

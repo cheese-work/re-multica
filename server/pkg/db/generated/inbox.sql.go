@@ -814,18 +814,13 @@ func (q *Queries) DeleteSnoozedReminderByIssue(ctx context.Context, arg DeleteSn
 }
 
 const followUpDismissedQuestion = `-- name: FollowUpDismissedQuestion :many
-UPDATE inbox_item
-SET type = 'question_follow_up', read = read OR recipient_id = $1
-WHERE workspace_id = $2 AND issue_id = $3
-  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
-  AND details->>'comment_id' = $4::text
-RETURNING recipient_id
+SELECT follow_up_dismissed_question($1::uuid, $2::uuid, $3::uuid, $4::text)::uuid AS recipient_id
 `
 
 type FollowUpDismissedQuestionParams struct {
-	DismissedBy pgtype.UUID `json:"dismissed_by"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`
+	DismissedBy pgtype.UUID `json:"dismissed_by"`
 	CommentID   string      `json:"comment_id"`
 }
 
@@ -833,9 +828,9 @@ type FollowUpDismissedQuestionParams struct {
 // reminder read. Leave previously archived or deleted reminders alone.
 func (q *Queries) FollowUpDismissedQuestion(ctx context.Context, arg FollowUpDismissedQuestionParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, followUpDismissedQuestion,
-		arg.DismissedBy,
 		arg.WorkspaceID,
 		arg.IssueID,
+		arg.DismissedBy,
 		arg.CommentID,
 	)
 	if err != nil {
