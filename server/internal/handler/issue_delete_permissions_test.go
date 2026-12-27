@@ -16,6 +16,7 @@ func TestIssueDeletionPermissions(t *testing.T) {
 	}{
 		{"member deletes own", "member", "member", "self", true},
 		{"member denied others", "member", "member", "other", false},
+		{"guest denied others", "guest", "member", "other", false},
 		{"member deletes own agent issue", "member", "member", "owned-agent", true},
 		{"member denied other agent issue", "member", "member", "other-agent", false},
 		{"owner deletes others", "owner", "member", "other", true},
@@ -62,7 +63,9 @@ func TestIssueDeletionPermissions(t *testing.T) {
 					handler = testHandler.BatchDeleteIssues
 				}
 				want := http.StatusForbidden
-				if tc.allowed {
+				if tc.role == "guest" && !batch {
+					want = http.StatusNotFound
+				} else if tc.allowed {
 					want = http.StatusNoContent
 					if batch {
 						want = http.StatusOK

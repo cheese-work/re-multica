@@ -16,6 +16,7 @@ func TestProjectDeletionPermissions(t *testing.T) {
 	}{
 		{"member deletes own", "member", "member", "self", true},
 		{"member denied others", "member", "member", "other", false},
+		{"guest denied others", "guest", "member", "other", false},
 		{"member deletes own agent project", "member", "member", "owned-agent", true},
 		{"member denied other agent project", "member", "member", "other-agent", false},
 		{"owner deletes others", "owner", "member", "other", true},
@@ -73,7 +74,9 @@ func TestProjectDeletionPermissions(t *testing.T) {
 				req.Header.Set("X-Agent-ID", agent)
 			}
 			want := http.StatusForbidden
-			if tc.allowed {
+			if tc.role == "guest" {
+				want = http.StatusNotFound
+			} else if tc.allowed {
 				want = http.StatusNoContent
 			}
 			testutil.Call(t, testHandler.DeleteProject, req).Want(want)
