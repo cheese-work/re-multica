@@ -41,6 +41,32 @@ test("inventory includes both hosts and checks all versions and source on each d
   assert.equal(assess(input({runtimes:[runtime(pin,{metadata:{cli_version:pin,update_source:"release"}})]})).red, true);
 });
 
+for (const status of ["offline", "stale heartbeat"]) {
+  for (const metadata of [
+    {cli_version:"0.17.4-20261225-1938",update_source:"server"},
+    {cli_version:pin},
+  ]) {
+    test(`fresh current daemon ignores ${status} row with ${metadata.update_source ? "old version" : "missing source"}`, () => {
+      const historical = runtime(undefined, {metadata, ...(status === "offline" ? {status:"offline"} : {last_seen_at:"2026-12-26T00:00:00Z"})});
+      const result = assess(input({runtimes:[runtime(),historical]}));
+      assert.equal(result.red, false);
+      assert.equal(result.pending, false);
+      assert.match(result.lines.join(), /PASS worker-a/);
+      assert.doesNotMatch(result.lines.join(), /20261225/);
+    });
+  }
+}
+test("fresh online old runtime still makes a current host red", () => {
+  const result = assess(input({runtimes:[runtime(),runtime("0.17.4-20261225-1938")]}));
+  assert.equal(result.red, true);
+  assert.match(result.lines.join(), /worker-a.*20261225-1938.*pin/);
+});
+test("fresh online runtime missing update source still makes a current host red", () => {
+  const result = assess(input({runtimes:[runtime(),runtime(pin,{metadata:{cli_version:pin}})]}));
+  assert.equal(result.red, true);
+  assert.match(result.lines.join(), /server update source not reported/);
+});
+
 for (const scenario of ["current", "lagging", "missing mirror", "bad checksum", "changed deployment"]) {
   test(`observer command boundary: ${scenario}`, async () => {
     const dir = mkdtempSync(join(tmpdir(), "daemon-observe-"));

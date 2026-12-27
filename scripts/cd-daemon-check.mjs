@@ -24,10 +24,12 @@ export function assess({ pin, hosts, runtimes, mirror, elapsed, contains = () =>
   }
   for (const host of hosts) {
     const rows = runtimes.filter(r => r.daemon_id === host.daemonID);
-    const versions = [...new Set(rows.map(r => r.metadata?.cli_version ?? "unknown"))];
     const fresh = rows.filter(r => r.status === "online" && Number.isFinite(Date.parse(r.last_seen_at)) &&
       now - Date.parse(r.last_seen_at) < 180_000 && now >= Date.parse(r.last_seen_at));
-    const follows = rows.length && rows.every(r => r.metadata?.update_source === "server");
+    // Historical provider rows can outlive the daemon version they reported.
+    const observed = fresh.length ? fresh : rows;
+    const versions = [...new Set(observed.map(r => r.metadata?.cli_version ?? "unknown"))];
+    const follows = observed.length && observed.every(r => r.metadata?.update_source === "server");
     const current = fresh.length && follows && versions.every(v => v === pin || contains(v));
     const text = `${label(host.name)}: installed ${versions.map(v => VERSION.test(v) ? v : "unknown").join(", ") || "unknown"}; pin ${label(pin)}`;
     if (current) lines.push(`PASS ${text}`);
