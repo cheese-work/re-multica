@@ -52,6 +52,7 @@
   ],
   "backend": [
     "server/**",
+    ".github/workflows/role-guard.yml",
     "packages/core/agents/mcp-support.ts",
     "packages/core/runtimes/cli-version.ts",
     "packages/core/types/inbox.ts",
