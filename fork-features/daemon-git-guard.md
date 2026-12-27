@@ -2,7 +2,7 @@
 
 - **Status:** delivered
 - **Verdict:** public
-- **PR:** #319
+- **PR:** #320
 - **Gap:** The daemon starts Git in checkouts an agent run can write, and Git takes programs and paths from files in there.
 - **Reproduce:** `TestCheckoutIgnoresPlantedConfig`, `TestCheckoutRefusesPlantedGitFile` and `TestCheckoutDoesNotWriteThroughPlantedLinks` fail without the patch.
 - **Scope:** `server/internal/daemon/gitguard/`, its use in `repocache`, `execenv`, `worktreemat` and GC, and `TestDaemonStartsGitThroughGitguard`, which fails when daemon code starts Git in a new place without it.
