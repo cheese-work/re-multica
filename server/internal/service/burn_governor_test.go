@@ -153,3 +153,50 @@ func TestBurnGovernorIncompleteWindowNeverLowers(t *testing.T) {
 		}
 	}
 }
+
+func TestBurnGovernorUnavailableWindow(t *testing.T) {
+	for _, window := range []string{"5h", "7d"} {
+		t.Run(window, func(t *testing.T) {
+			reset := burnNow.Add(burnWindows[window] / 2)
+			prev := BurnState{Steps: 3, UrgentOnly: true, Seen: map[string]time.Time{"2/" + window: reset}}
+			good := quotaRowAt(1, 20, 0.5, burnNow)
+			unavailable := map[string]any{"account_id": int64(2), "window": window, "used_percent": nil,
+				"resets_at": reset.Format(time.RFC3339), "traffic_unavailable": true}
+			got := NextBurnState(prev, []map[string]any{good, unavailable}, 9, burnNow)
+			if got.Steps != 2 || got.UrgentOnly || len(got.Seen) != 1 {
+				t.Fatalf("unavailable stale window held level or stayed seen: %+v", got)
+			}
+			// A vanished account has no explicit availability evidence.
+			got = NextBurnState(prev, []map[string]any{good}, 9, burnNow)
+			if got.Steps != 3 || !got.UrgentOnly {
+				t.Fatalf("vanished account: %+v", got)
+			}
+			unavailable["traffic_unavailable"] = false
+			got = NextBurnState(prev, []map[string]any{good, unavailable}, 9, burnNow)
+			if got.Steps != 3 || !got.UrgentOnly {
+				t.Fatalf("available missing reading: %+v", got)
+			}
+			unavailable["traffic_unavailable"] = true
+			unavailable["used_percent"] = 90.0
+			got = NextBurnState(prev, []map[string]any{good, unavailable}, 9, burnNow)
+			if got.Steps != 4 || !got.UrgentOnly {
+				t.Fatalf("fresh exhausted reading ignored: %+v", got)
+			}
+		})
+	}
+}
+
+func TestBurnGovernorWeeklyOnly(t *testing.T) {
+	row := map[string]any{"account_id": int64(1), "window": "7d", "used_percent": 20.0,
+		"resets_at": burnNow.Add(84 * time.Hour).Format(time.RFC3339)}
+	got := NextBurnState(BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{row}, 9, burnNow)
+	if got.Steps != 2 || got.UrgentOnly {
+		t.Fatalf("weekly-only account held level: %+v", got)
+	}
+	// An unknown 5h window is still represented and must prevent recovery.
+	unknown := map[string]any{"account_id": int64(1), "window": "5h", "used_percent": nil}
+	got = NextBurnState(BurnState{Steps: 3, UrgentOnly: true}, []map[string]any{row, unknown}, 9, burnNow)
+	if got.Steps != 3 || !got.UrgentOnly {
+		t.Fatalf("unknown window allowed recovery: %+v", got)
+	}
+}
