@@ -880,6 +880,8 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 }
 
 type daemonGitHubRepoTokenRequest struct {
+	Purpose  string   `json:"purpose,omitempty"`
+	TaskID   string   `json:"task_id,omitempty"`
 	RepoURL  string   `json:"repo_url,omitempty"`
 	RepoURLs []string `json:"repo_urls,omitempty"`
 }
@@ -945,6 +947,9 @@ type repositoriesInstallationToken struct {
 	Token       string
 	ExpiresAt   time.Time
 	Permissions map[string]string
+	OwnerID     int64
+	OwnerType   string
+	Repository  string
 }
 
 func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (repositoriesInstallationToken, error) {
@@ -990,6 +995,8 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 			Name  string `json:"name"`
 			Owner struct {
 				Login string `json:"login"`
+				ID    int64  `json:"id"`
+				Type  string `json:"type"`
 			} `json:"owner"`
 		} `json:"repositories"`
 	}
@@ -1014,7 +1021,7 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 			return repositoriesInstallationToken{}, fmt.Errorf("repository installation token included unrequested repo %s/%s", granted.Owner.Login, granted.Name)
 		}
 	}
-	return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions}, nil
+	return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions, OwnerID: payload.Repositories[0].Owner.ID, OwnerType: payload.Repositories[0].Owner.Type, Repository: payload.Repositories[0].Owner.Login + "/" + payload.Repositories[0].Name}, nil
 }
 
 func (h *Handler) issueWorkspaceRepositoriesToken(ctx context.Context, workspaceID, owner string, repos []string) (string, error) {
@@ -1070,8 +1077,18 @@ func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req daemonGitHubRepoTokenRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Purpose != "" {
+		if req.Purpose != "package-run" {
+			writeError(w, http.StatusBadRequest, "unknown token purpose")
+			return
+		}
+		h.issuePackageRunToken(w, r, workspaceID, req)
 		return
 	}
 	ws, err := h.Queries.GetWorkspace(r.Context(), parseUUID(workspaceID))
