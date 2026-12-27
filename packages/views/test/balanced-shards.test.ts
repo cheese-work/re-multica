@@ -21,7 +21,7 @@ describe("balanced test shards", () => {
     expect(shards.map((shard) => shard.length).sort()).toEqual([2, 3]);
   });
 
-  it.each([1, 2, 3, 7])("runs every discovered file once with %i shards, including new files", (count) => {
+  it.each([1, 2, 3, 4, 7])("runs every discovered file once with %i shards, including new files", (count) => {
     const discovered = files.filter((file) => file.path !== "c").concat({ path: "new", cost: 5, test: "new" });
     const shards = balancedShards(discovered, count);
     expect(shards).toHaveLength(count);

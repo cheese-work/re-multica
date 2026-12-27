@@ -302,9 +302,9 @@ jobs:
           path: .turbo/cache
           key: turbo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.runtime.outputs.node }}-${{ github.sha }}
 
-  # Split views across five runners. Even with vmThreads slashing per-file
-  # jsdom/import overhead, keeping ~175 files per runner avoids V8 VM-context
-  # GC pressure and keeps full runs (~2-2.5m) faster than frontend-build and e2e.
+  # Four views runners avoid one repeated install/setup while retaining the
+  # complete Vitest partition. The cache namespace includes the shard total,
+  # so the previous five-shard results cannot satisfy this layout.
   # GitHub reports the matrix job's combined result, so the aggregate gate can
   # continue depending on this one job ID.
   frontend-views-test:
@@ -316,15 +316,13 @@ jobs:
       matrix:
         include:
           - index: 1
-            total: 5
+            total: 4
           - index: 2
-            total: 5
+            total: 4
           - index: 3
-            total: 5
+            total: 4
           - index: 4
-            total: 5
-          - index: 5
-            total: 5
+            total: 4
     runs-on: ubuntu-latest
     env:
       MULTICA_PERF_GUARD: "1"
