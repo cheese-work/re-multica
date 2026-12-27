@@ -633,7 +633,7 @@ test("the workflow is off until configured and deploys only on the listed E5 run
   const wf = workflow();
   assert.match(wf, /vars\.CD_DEPLOY_REPOSITORY != '' && vars\.CD_DEPLOY_REPOSITORY == github\.repository/);
   assert.match(wf, /runs-on: \[self-hosted, linux, x64, "\$\{\{ vars\.CD_DEPLOY_RUNNER_LABEL \}\}"\]/);
-  assert.match(wf, /environment: e5-production/);
+  assert.match(wf, /environment:\n +name: e5-production/);
   assert.match(wf, /cancel-in-progress: false/);
   assert.doesNotMatch(wf, /compose|buildx|docker|podman (build|pull|run)/, "the workflow never builds or runs Compose itself");
   assert.equal((wf.match(/node scripts\/cd-deploy\.mjs authorize/g) ?? []).length, 4, "all runner jobs recheck the trigger on every attempt");

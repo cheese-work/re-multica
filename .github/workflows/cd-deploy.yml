@@ -141,7 +141,10 @@ jobs:
     needs: [authorize, plan, build]
     if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
-    environment: e5-production
+    environment:
+      name: e5-production
+      # Keep environment secrets/variables, but only real deploys create deployment records.
+      deployment: ${{ !inputs.dry_run }}
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
@@ -196,7 +199,10 @@ jobs:
     needs: [authorize, deploy]
     if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
-    environment: e5-production
+    environment:
+      name: e5-production
+      # Keep environment secrets/variables, but only real deploys create deployment records.
+      deployment: ${{ !inputs.dry_run }}
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
