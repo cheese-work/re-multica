@@ -29,6 +29,7 @@ export type ChatFailureCopyKey =
   | "runtime_access_revoked"
   | "runtime_recovery"
   | "manual"
+  | "managed_mcp_unavailable"
   | "skill_bundle_unavailable"
   | "runtime_cli_timeout"
   | "environment_prepare_failed"
@@ -82,6 +83,7 @@ const REASON_TO_COPY_KEY: Record<string, ChatFailureCopyKey> = {
   manual: "manual",
   cancelled: "manual",
   user_cancelled: "manual",
+  managed_mcp_unavailable: "managed_mcp_unavailable",
   skill_bundle_unavailable: "skill_bundle_unavailable",
   runtime_cli_timeout: "runtime_cli_timeout",
   environment_prepare_failed: "environment_prepare_failed",
