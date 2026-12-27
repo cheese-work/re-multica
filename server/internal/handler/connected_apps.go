@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/integrations/composio"
@@ -196,7 +197,7 @@ func (h *Handler) appsMember(w http.ResponseWriter, r *http.Request) (db.Member,
 	if !ok {
 		return db.Member{}, pgtype.UUID{}, false, false
 	}
-	return member, parseUUID(workspaceID), roleAllowed(member.Role, "owner", "admin"), true
+	return member, parseUUID(workspaceID), capability.Can(member.Role, capability.AppConnectionManage, capability.Resource{Visible: true}), true
 }
 
 func connectionFromTeam(row db.WorkspaceComposioConnection) AppConnectionResponse {
@@ -1618,10 +1619,8 @@ func (h *Handler) CanManageAgent(ctx context.Context, workspaceID, agentID, user
 		return false
 	}
 	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userID, WorkspaceID: workspaceID})
-	if err != nil || !roleAllowed(member.Role, "owner", "admin", "member") {
-		return false
-	}
-	return roleAllowed(member.Role, "owner", "admin") || agent.OwnerID == userID
+	resource := capability.Resource{Visible: true, Listed: true, Owned: agent.OwnerID == userID}
+	return err == nil && (capability.Can(member.Role, capability.AgentManageAny, resource) || capability.Can(member.Role, capability.AgentManageOwn, resource))
 }
 
 // ResumeAfterDecision implements connectedapps.Resumer: a run on the issue,
