@@ -11848,6 +11848,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		d.reportCursorMcpLoginNotice(ctx, task.ID, *pendingCursorLoginCheck, &msgSeq, taskLog)
 	}
 
+	// Retire the session even though MCP outages skip the immediate retry.
+	if retiredSessionID == "" && provider == "hermes" && result.Status == "failed" &&
+		taskfailure.Classify(result.Error) == taskfailure.ReasonManagedMCPUnavailable {
+		retiredSessionID = task.PriorSessionID
+	}
+
 	// MUL-8188: a resumed run that was cancelled after minutes of total
 	// silence resumed a session the runtime cannot drive. Retire it so the
 	// next trigger starts fresh instead of re-entering the same hang; the

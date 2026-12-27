@@ -114,7 +114,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `runtime_offline` | 実行中にランタイムがオフラインになった | ランタイムを復旧してからリトライ。[デーモンとランタイム](/daemon-runtimes)を参照 |
 | `queued_expired` | ランタイムが再接続猶予を超えてハートビートを停止し、かつその作業も同じ時間キューで待っていた（一時停止中のランタイムは対象外） | ランタイムがオンラインであることを確認してからリトライ |
 | `runtime_recovery` | デーモンが再起動後、中断された実行を回収した | そのままリトライ |
-| `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries after 5 seconds within the existing attempt budget; after exhaustion, check the MCP service and retry manually |
+| `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries in a fresh session after 30 seconds, 2 minutes, then 5 minutes (four total attempts unless retries are disabled); after exhaustion, check the MCP service and retry manually |
 | `environment_prepare_failed` | デーモンがこの実行に必要な環境（作業ディレクトリ、およびそこに書き込むローカルランタイム設定）を準備できなかった | 生のエラーでどの段階が失敗したかを確認し、そのマシンのディスク空き容量・権限・ディレクトリの使用状況、AI コーディングツールのローカル設定を点検 |
 | `local_directory_missing` | プロジェクトに関連付けたローカルフォルダが、エージェントを実行するコンピュータ上にもう存在しない（関連付けた後に削除または移動された） | フォルダを元のパスに戻してから再試行。新しい場所を使う場合は、**リソース** で古いフォルダの **⋯** メニューから **削除** し、そのコンピュータの Desktop から新しい場所を関連付ける（ブラウザではフォルダを選択できない）。[プロジェクトリソース](/project-resources) を参照 |
 | `cancelled` | 手動で停止されたか、アーカイブ・削除に伴ってキャンセルされた | 対処不要 |

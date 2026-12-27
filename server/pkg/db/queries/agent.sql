@@ -942,13 +942,13 @@ SELECT
             END
         )
     END,
-    CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+    CASE WHEN COALESCE(p.failure_reason, '') IN ('codex_semantic_inactivity', 'managed_mcp_unavailable')
               OR COALESCE((p.context->>'isolated_session')::boolean, FALSE)
               OR COALESCE(a.runtime_id, p.runtime_id) IS DISTINCT FROM p.runtime_id THEN NULL
          ELSE p.session_id END,
     p.work_dir,
     p.attempt + 1, COALESCE(sqlc.narg(max_attempts)::int, p.max_attempts), p.id,
-    p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
+    COALESCE(p.failure_reason, '') IN ('codex_semantic_inactivity', 'managed_mcp_unavailable')
       OR COALESCE((p.context->>'isolated_session')::boolean, FALSE),
     p.is_leader_task,
     p.squad_id,
@@ -1807,7 +1807,7 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
     status IN ('completed', 'cancelled')
     OR (
       status = 'failed'
-      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'codex_semantic_inactivity', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
+      AND COALESCE(failure_reason, '') NOT IN ('iteration_limit', 'agent_fallback_message', 'codex_semantic_inactivity', 'managed_mcp_unavailable', 'agent_error.context_overflow', 'codex_resume_oversized', 'opencode_clock_skew')
       -- Older daemons also labeled an explicit provider filter api_invalid_request.
       -- Only override the generic 400 guard; independent history failures still apply.
       AND CASE WHEN error ILIKE '%400%' AND error ILIKE '%invalid_request_error%'

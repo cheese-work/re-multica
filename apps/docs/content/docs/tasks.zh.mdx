@@ -114,7 +114,7 @@ import { RunLifecycleDemo } from "@/components/demos/run-lifecycle-demo";
 | `runtime_offline` | 执行期间运行时离线 | 恢复运行时后重试，见[守护进程与运行时](/daemon-runtimes) |
 | `queued_expired` | 运行时心跳缺席超过重连宽限期，且该运行也已排队满这么久（暂停中的运行时除外） | 确认运行时在线后重试 |
 | `runtime_recovery` | 守护进程重启后回收了中断的执行 | 直接重试 |
-| `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries after 5 seconds within the existing attempt budget; after exhaustion, check the MCP service and retry manually |
+| `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries in a fresh session after 30 seconds, 2 minutes, then 5 minutes (four total attempts unless retries are disabled); after exhaustion, check the MCP service and retry manually |
 | `environment_prepare_failed` | 守护进程没能准备好本次执行的运行环境——工作目录，或写入其中的本地运行时配置 | 先看原始错误定位是哪一步失败，再检查那台机器：磁盘空间、权限、目录是否仍被占用，或 AI 编程工具的本地配置 |
 | `local_directory_missing` | 项目关联的本地文件夹在运行智能体的那台电脑上已不存在——关联之后被删除或移走了 | 把文件夹恢复到原路径后重试。要换到新位置，在 **资源** 中通过旧文件夹的 **⋯** 菜单 **移除** 它，再在那台电脑的 Desktop 中关联新位置（浏览器无法选择文件夹）；参见 [项目资源](/project-resources) |
 | `cancelled` | 被手动停止，或随归档、删除一并取消 | 无需处理 |
