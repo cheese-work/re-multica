@@ -192,6 +192,7 @@ func DirtySubmodules(checkout string, opts Options) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	opts.RequireLinked = false // a submodule has a repository of its own
 	dirty := 0
 	for _, dir := range dirs {
 		out, err := output(dir, opts, "status", "--porcelain")

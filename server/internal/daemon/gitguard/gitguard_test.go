@@ -295,6 +295,18 @@ func TestSubmodules(t *testing.T) {
 		t.Errorf("add with an ordinary submodule: %s: %v", out, err)
 	}
 
+	// The submodule of a linked worktree is not one itself.
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, dir, "worktree", "add", linked)
+	git(t, linked, "submodule", "update", "--init")
+	write(t, filepath.Join(linked, "sub", "file.txt"), "changed\n")
+	if n, err := DirtySubmodules(linked, Options{RequireLinked: true}); n != 1 || err != nil {
+		t.Errorf("changed in a linked worktree: %d, %v", n, err)
+	}
+	if _, _, err := Command(dir, Options{RequireLinked: true}, "status"); !errors.Is(err, ErrRefused) {
+		t.Errorf("a repository in place of a linked worktree: err = %v, want a refusal", err)
+	}
+
 	script, marker := program(t)
 	git(t, sub, "config", "core.fsmonitor", script)
 	if _, err := guarded(t, dir, Options{}, "status"); err != nil {

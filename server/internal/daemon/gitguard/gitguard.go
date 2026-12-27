@@ -48,6 +48,10 @@ type Options struct {
 	// known one's configuration is used as it is. When nil, the shared
 	// configuration is filtered like the checkout's own.
 	TrustCommonDir func(commonDir string) bool
+	// RequireLinked refuses a checkout that is not a linked worktree. Set it
+	// when the daemon made one there: a repository of the run's own in its
+	// place would otherwise pass, as TrustCommonDir has nothing to judge.
+	RequireLinked bool
 	// KnownRemote reports whether the daemon itself was given this remote URL.
 	// Any other local path in a configuration the run can write is dropped:
 	// fetching from it would start Git in a repository of the run's choice.
@@ -68,6 +72,9 @@ func Command(dir string, opts Options, args ...string) (cmd *exec.Cmd, finish fu
 	repo, err := Resolve(dir)
 	if err != nil {
 		return nil, nil, err
+	}
+	if opts.RequireLinked && !repo.Linked {
+		return nil, nil, refuse("%s is no longer a linked worktree", dir)
 	}
 	trusted := false
 	if repo.Linked && opts.TrustCommonDir != nil {

@@ -24,7 +24,8 @@ func runWorktreeOptions(dir string, extraEnv []string) (gitguard.Options, bool) 
 		return gitguard.Options{}, false
 	}
 	return gitguard.Options{
-		Env: append(os.Environ(), extraEnv...),
+		Env:           append(os.Environ(), extraEnv...),
+		RequireLinked: true,
 		TrustCommonDir: func(commonDir string) bool {
 			want, err := gitCommonDirFor(gitRoot.(string))
 			return err == nil && sameDir(want, commonDir)

@@ -1,11 +1,15 @@
 package execenv
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
 )
 
 // The daemon commits what a run left in its worktree. What the run put there
@@ -59,6 +63,54 @@ func TestLocalWorktreeIgnoresPlantedPrograms(t *testing.T) {
 			}
 			if _, err := os.Lstat(marker); !os.IsNotExist(err) {
 				t.Errorf("planted program ran (err=%v)", err)
+			}
+		})
+	}
+}
+
+// A run can replace its linked worktree's `.git` with a repository of its own.
+// Work committed there is not on the branch in the user's repository, so
+// Finalize must not report that branch and must keep the checkout (RC-643). A
+// task-scoped branch has no delivery record to catch it later.
+func TestFinalizeRefusesAnotherRepositoryInTheWorktree(t *testing.T) {
+	t.Parallel()
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("committed=%v", committed), func(t *testing.T) {
+			t.Parallel()
+			repo := newTestRepo(t)
+			wt, _ := prepareWithTrash(t, repo)
+			if wt.tracksState {
+				t.Fatal("the test needs a branch without a delivery record")
+			}
+			before := gitRun(t, repo, "rev-parse", wt.Branch)
+
+			if err := os.Remove(filepath.Join(wt.Path, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(wt.Path, "work.txt"), "the run's work\n")
+			gitRun(t, wt.Path, "init", "-b", wt.Branch)
+			gitRun(t, wt.Path, "config", "user.name", "Run")
+			gitRun(t, wt.Path, "config", "user.email", "run@test.com")
+			if committed {
+				gitRun(t, wt.Path, "add", "-A")
+				gitRun(t, wt.Path, "commit", "-m", "the run's own commit")
+			}
+
+			outcome, err := wt.Finalize(worktreeTestLogger())
+			if !errors.Is(err, gitguard.ErrRefused) {
+				t.Errorf("Finalize error = %v, want a refusal", err)
+			}
+			if outcome.Branch != "" || outcome.PreservedPath != wt.Path {
+				t.Errorf("reported branch %q and preserved path %q, want no branch and %q", outcome.Branch, outcome.PreservedPath, wt.Path)
+			}
+			if got, err := os.ReadFile(filepath.Join(wt.Path, "work.txt")); err != nil || string(got) != "the run's work\n" {
+				t.Errorf("the run's work was not kept: %q, %v", got, err)
+			}
+			if after := gitRun(t, repo, "rev-parse", wt.Branch); after != before {
+				t.Errorf("branch moved from %s to %s", before, after)
+			}
+			if commits, err := gitTry(t, wt.Path, "rev-list", "--count", "HEAD"); committed != (err == nil && commits == "1") {
+				t.Errorf("the daemon committed to the run's repository: %q, %v", commits, err)
 			}
 		})
 	}
