@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
 	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -2288,7 +2289,7 @@ func linkedWorktreeCountContext(ctx context.Context, barePath string) (int, erro
 }
 
 func linkedWorktreePathsContext(ctx context.Context, barePath string) ([]string, error) {
-	out, err := runGitGCReadOnlyCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
+	out, err := runGitGCBareReadOnlyCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -2507,16 +2508,28 @@ func runGitGCCommandContext(ctx context.Context, barePath string, args ...string
 	return runGitCommandContext(ctx, barePath, gitCmdTimeout, args...)
 }
 
-// runGitGCReadOnlyCommandContext executes a read-only Git inspection command
-// with GIT_OPTIONAL_LOCKS=0 so status/inspection probes never write index.lock
-// or contend with concurrent tasks, and with interactive credential prompts
-// disabled.
+// runGitGCReadOnlyCommandContext executes a read-only Git inspection command in
+// a task's checkout, which the task can write, with GIT_OPTIONAL_LOCKS=0 so
+// status/inspection probes never write index.lock or contend with concurrent
+// tasks, and with interactive credential prompts disabled.
 func runGitGCReadOnlyCommandContext(ctx context.Context, repoDir string, args ...string) (string, error) {
-	return runGitCommandWithEnvContext(ctx, repoDir, gitCmdTimeout, []string{
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_TERMINAL_PROMPT=0",
-		"GCM_INTERACTIVE=never",
-	}, args...)
+	cmd, finish, err := gitguard.Command(repoDir, gitguard.Options{Env: append(os.Environ(), gitReadOnlyEnv...)}, args...)
+	if err != nil {
+		return "", err
+	}
+	out, err := runGitGCProcess(ctx, cmd, gitCmdTimeout)
+	return out, errors.Join(err, finish())
+}
+
+var gitReadOnlyEnv = []string{
+	"GIT_OPTIONAL_LOCKS=0",
+	"GIT_TERMINAL_PROMPT=0",
+	"GCM_INTERACTIVE=never",
+}
+
+// runGitGCBareReadOnlyCommandContext is the same for a shared clone.
+func runGitGCBareReadOnlyCommandContext(ctx context.Context, barePath string, args ...string) (string, error) {
+	return runGitCommandWithEnvContext(ctx, barePath, gitCmdTimeout, gitReadOnlyEnv, args...)
 }
 
 func runGitCommandContext(parent context.Context, barePath string, timeout time.Duration, args ...string) (string, error) {
@@ -2526,15 +2539,19 @@ func runGitCommandContext(parent context.Context, barePath string, timeout time.
 	}, args...)
 }
 
-func runGitCommandWithEnvContext(parent context.Context, dir string, timeout time.Duration, extraEnv []string, args ...string) (string, error) {
+// runGitCommandWithEnvContext runs Git in one of the daemon's shared clones.
+func runGitCommandWithEnvContext(parent context.Context, barePath string, timeout time.Duration, extraEnv []string, args ...string) (string, error) {
+	if err := gitguard.CheckRepository(barePath); err != nil {
+		return "", err
+	}
+	cmd := exec.Command("git", append([]string{"-C", barePath}, args...)...)
+	cmd.Env = append(gitguard.HardenedEnv(os.Environ()), extraEnv...)
+	return runGitGCProcess(parent, cmd, timeout)
+}
+
+func runGitGCProcess(parent context.Context, cmd *exec.Cmd, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-
-	cmdArgs := append([]string{"-C", dir}, args...)
-	cmd := exec.Command("git", cmdArgs...)
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
 	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
 	return strings.TrimSpace(string(out)), err
 }
@@ -2633,7 +2650,7 @@ func (d *Daemon) cleanupNewRepoMaintenanceArtifacts(barePath string, before repo
 }
 
 func agentWorktreeBranchesContext(ctx context.Context, barePath string) (map[string]struct{}, error) {
-	out, err := runGitGCReadOnlyCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
+	out, err := runGitGCBareReadOnlyCommandContext(ctx, barePath, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -2656,7 +2673,7 @@ func listAgentBranchesContext(ctx context.Context, barePath string) ([]string, e
 	// Trailing slash narrows the pattern to the `agent/` namespace only. Without
 	// it, `for-each-ref` would also return a branch literally named `agent`,
 	// which `agentWorktreeBranchesContext` ignores — that branch would then be deleted.
-	out, err := runGitGCReadOnlyCommandContext(ctx, barePath, "for-each-ref", "--format=%(refname:short)", "refs/heads/agent/")
+	out, err := runGitGCBareReadOnlyCommandContext(ctx, barePath, "for-each-ref", "--format=%(refname:short)", "refs/heads/agent/")
 	if err != nil {
 		return nil, err
 	}

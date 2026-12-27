@@ -16,7 +16,7 @@ func createMonorepoFixture(t *testing.T) string {
 	mustGit := func(args ...string) {
 		t.Helper()
 		full := append([]string{"-C", src}, args...)
-		out, err := runGitCombinedOutput(full...)
+		out, err := plainGit(full...)
 		if err != nil {
 			t.Fatalf("git %v failed: %s: %v", args, out, err)
 		}
@@ -127,7 +127,7 @@ func TestCreateWorktreeSparseCheckoutModesAndExpand(t *testing.T) {
 			assertPathExists(t, siblingRes.Path, "services/billing/bill.go", true)
 
 			// Dynamically expand the sparse checkout with `git sparse-checkout add`.
-			if out, err := runGitCombinedOutput("-C", res.Path, "sparse-checkout", "add", "apps/web"); err != nil {
+			if out, err := plainGit("-C", res.Path, "sparse-checkout", "add", "apps/web"); err != nil {
 				t.Fatalf("git sparse-checkout add: %s: %v", out, err)
 			}
 			assertPathExists(t, res.Path, "apps/web/index.ts", true)
@@ -191,7 +191,7 @@ func TestReuseCheckoutSparseTransitionsAndKeptPreservation(t *testing.T) {
 			assertPathExists(t, res.Path, "apps/web/index.ts", false)
 
 			// 3. Agent expands with `sparse-checkout add` and makes a local edit.
-			if out, err := runGitCombinedOutput("-C", res.Path, "sparse-checkout", "add", "apps/web"); err != nil {
+			if out, err := plainGit("-C", res.Path, "sparse-checkout", "add", "apps/web"); err != nil {
 				t.Fatalf("sparse-checkout add: %s: %v", out, err)
 			}
 			dirtyFile := filepath.Join(res.Path, "apps", "web", "dirty.txt")
@@ -483,7 +483,7 @@ func TestKeptCheckoutPreservesSparseOrFullState(t *testing.T) {
 			// 3. Kept full: after disabling sparse checkout in place, re-running
 			// on the same task branch with default sparse paths configured keeps
 			// the checkout full instead of re-enabling sparse mode.
-			if out, err := runGitCombinedOutput("-C", keptSparse.Path, "sparse-checkout", "disable"); err != nil {
+			if out, err := plainGit("-C", keptSparse.Path, "sparse-checkout", "disable"); err != nil {
 				t.Fatalf("git sparse-checkout disable: %s: %v", out, err)
 			}
 			assertPathExists(t, keptSparse.Path, "apps/web/index.ts", true)

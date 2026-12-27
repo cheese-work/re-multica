@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
+	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"github.com/multica-ai/multica/server/internal/daemon/worktreemat"
 	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/agent"
@@ -306,6 +308,10 @@ func (w *LocalWorktree) UnmarshalJSON(data []byte) error {
 	w.tracksState = aux.TracksState
 	w.snapshotPending = aux.SnapshotPending
 	w.taskID = aux.TaskID
+	if w.Path != "" {
+		// The helper process made the worktree; this is the daemon learning of it.
+		runWorktrees.Store(filepath.Clean(w.Path), w.GitRoot)
+	}
 	return nil
 }
 
@@ -442,6 +448,7 @@ func PrepareLocalWorktree(params LocalWorktreeParams, logger *slog.Logger) (*Loc
 	if err != nil {
 		return nil, err
 	}
+	runWorktrees.Store(filepath.Clean(worktreePath), gitRoot)
 	lease.mark("worktree_add")
 
 	wt := &LocalWorktree{
@@ -1137,7 +1144,18 @@ func worktreeIsDirty(worktreePath string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("git status: %s: %w", strings.TrimSpace(out), err)
 	}
-	return strings.TrimSpace(out) != "", nil
+	if strings.TrimSpace(out) != "" {
+		return true, nil
+	}
+	opts, ok := runWorktreeOptions(worktreePath, nil)
+	if !ok {
+		return false, nil
+	}
+	submodules, err := gitguard.DirtySubmodules(worktreePath, opts)
+	if err != nil {
+		return false, fmt.Errorf("git status in submodules: %w", err)
+	}
+	return submodules > 0, nil
 }
 
 // removeLocalWorktreeDir unregisters the worktree from the user's repo and
@@ -1156,6 +1174,9 @@ func worktreeIsDirty(worktreePath string) (bool, error) {
 func removeLocalWorktreeDir(gitRoot, worktreePath string, logger *slog.Logger) error {
 	for attempt := 0; ; attempt++ {
 		removeErr := removeLocalWorktreeDirOnce(gitRoot, worktreePath, logger)
+		if removeErr == nil {
+			runWorktrees.Delete(filepath.Clean(worktreePath))
+		}
 		if removeErr == nil || runtime.GOOS != "windows" || attempt >= worktreeRemoveMaxAttempts-1 {
 			return removeErr
 		}
@@ -2726,14 +2747,12 @@ func runGitEnv(dir string, extraEnv []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 
-	full := append([]string{"-C", dir}, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
+	cmd, finish, err := gitCommand(dir, extraEnv, args)
+	if err != nil {
+		return "", err
 	}
-	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	out, err := processtree.CombinedOutput(ctx, cmd, 5*time.Second)
+	return string(out), errors.Join(err, finish())
 }
 
 // runGitTrimmed runs git for its stdout value, discarding stderr so a
@@ -2764,11 +2783,12 @@ func runGitStdout(dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 
-	full := append([]string{"-C", dir}, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.Output()
+	cmd, finish, err := gitCommand(dir, nil, args)
 	if err != nil {
+		return "", err
+	}
+	out, err := processtree.Output(ctx, cmd, 5*time.Second)
+	if err := errors.Join(err, finish()); err != nil {
 		return string(out), withGitStderr(err)
 	}
 	return string(out), nil
