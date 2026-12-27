@@ -476,6 +476,11 @@ func TestProjectDocNarrowingRequiresReclaimAuthority(t *testing.T) {
 	testutil.Call(t, testHandler.MoveDoc, withURLParam(req(bob, "POST", "/move", dest), "id", doc.ID)).Want(403)
 	testutil.Call(t, testHandler.MoveDocFolder, withURLParam(req(bob, "POST", "/move", dest), "id", folder.ID)).Want(403)
 	testutil.Call(t, testHandler.GetDoc, withURLParam(req(alice, "GET", "/doc", nil), "id", doc.ID)).Want(200)
+	// A workspace project preserves the shared audience and needs no reclaim authority.
+	publicProject := dbfx.Project(t, "Workspace project", testutil.Cols{"workspace_id": ws, "visibility": "workspace"})
+	testutil.Call(t, testHandler.MoveDocFolder, withURLParam(req(bob, "POST", "/move", map[string]any{"visibility": "project", "project_id": publicProject}), "id", folder.ID)).Want(200)
+	testutil.Call(t, testHandler.GetDoc, withURLParam(req(alice, "GET", "/doc", nil), "id", doc.ID)).Want(200)
+	testutil.Call(t, testHandler.MoveDocFolder, withURLParam(req(bob, "POST", "/move", dest), "id", folder.ID)).Want(403)
 	// A creator can narrow their own item, and administrators retain subtree authority.
 	var own DocResponse
 	testutil.Call(t, testHandler.CreateDoc, req(bob, "POST", "/docs", map[string]any{"title": "Own doc"})).Want(201).JSON(&own)

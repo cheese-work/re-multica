@@ -99,13 +99,7 @@ func (h *Handler) defaultCreateDocVisibility(ctx context.Context, q *db.Queries,
 }
 
 func canAccessDoc(visibility string, ownerID, viewerID pgtype.UUID) bool {
-	if visibility == docVisibilityWorkspace {
-		return true
-	}
-	if visibility != docVisibilityPrivate {
-		return false
-	}
-	return viewerID.Valid && ownerID.Valid && ownerID == viewerID
+	return visibility == docVisibilityWorkspace || (visibility == docVisibilityPrivate && viewerID.Valid && ownerID.Valid && ownerID == viewerID)
 }
 
 // publishDocEvent publishes a doc or folder event, routing private items
@@ -170,6 +164,7 @@ func (h *Handler) requireDocVisibilityChange(
 	r *http.Request,
 	workspaceID string,
 	toVis string,
+	projectID pgtype.UUID,
 	noun string,
 	checkReclaim func(actorID string, member db.Member) bool,
 ) (pgtype.UUID, bool) {
@@ -177,6 +172,12 @@ func (h *Handler) requireDocVisibilityChange(
 	if isMachineCredentialActor(r) || actorType != "member" || r.Header.Get("X-Agent-ID") != "" {
 		writeError(w, http.StatusForbidden, "only humans can change "+noun+" visibility")
 		return pgtype.UUID{}, false
+	}
+	if toVis == "project" {
+		project, err := q.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{WorkspaceID: parseUUID(workspaceID), ID: projectID})
+		if err == nil && project.Visibility == docVisibilityWorkspace {
+			return pgtype.UUID{}, true
+		}
 	}
 	if toVis == docVisibilityWorkspace {
 		return pgtype.UUID{}, true

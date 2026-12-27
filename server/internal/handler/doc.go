@@ -756,7 +756,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	visibilityChanged := destVis != existing.Visibility || destProject != existing.ProjectID
 	if visibilityChanged {
-		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, "doc", func(aid string, member db.Member) bool {
+		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, destProject, "doc", func(aid string, member db.Member) bool {
 			return h.canReclaimDocItem(r, qtx, wsUUID, aid, member, existing.CreatedByType, existing.CreatedByID)
 		})
 		if !ok {
@@ -1238,7 +1238,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, "folder", func(aid string, member db.Member) bool {
+		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, destProject, "folder", func(aid string, member db.Member) bool {
 			if roleAllowed(member.Role, "owner", "admin") {
 				return true
 			}
