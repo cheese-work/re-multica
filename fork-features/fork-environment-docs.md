@@ -1,8 +1,8 @@
 ### fork-environment-docs · Keep fork environment additions beside fork runtime documentation
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #321
 - **Gap:** Editing shared upstream environment-variable tables for fork-only settings creates avoidable merge conflicts.
 - **Reproduce:** Compare apps/docs/content/docs/environment-variables*.mdx with upstream; fork rows and overrides used to edit seven shared tables.
 - **Scope:** Move all fifteen fork rows/overrides verbatim in each of seven languages to the existing fork-runtimes pages, with one localized link from each shared page. The upstream rows stay intact; fork overrides are documented on the linked page. Eight existing entries with merged code change from planned to delivered; add connector, burn-governor and cache-alarm entries. No runtime or test changes.
