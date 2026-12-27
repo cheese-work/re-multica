@@ -733,6 +733,15 @@ func (h *Handler) UnlinkIssuePullRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback(r.Context())
+	if pr.github {
+		if _, err = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended('agent-review:' || $1::text, 0))", pr.ID); err == nil {
+			_, err = tx.Exec(r.Context(), "UPDATE agent_review_pass SET head_sha = '', retry_at = now() WHERE workspace_id = $1 AND pull_request_id = $2 AND issue_id = $3", issue.WorkspaceID, pr.ID, issue.ID)
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to revoke review PASS")
+			return
+		}
+	}
 	qtx := h.Queries.WithTx(tx)
 	var rows int64
 	if pr.github {
