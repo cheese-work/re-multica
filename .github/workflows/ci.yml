@@ -879,10 +879,9 @@ jobs:
             bash scripts/test-go.sh --race --only agent
           fi
 
-  # internal/handler is the longest package by far: ~3,900 tests that run
-  # serially against one database, ~5-6 minutes under -race. Splitting it
-  # across three matrix runners (each with its own Postgres/Redis container)
-  # cuts the backend critical path on both handler PRs and Merge Queue runs.
+  # Two handler runners share the test work while avoiding a third copy of
+  # container setup and test-binary compilation. Each still has an isolated
+  # Postgres/Redis pair; deterministic partitioning covers every test once.
   # GitHub reports the matrix job's combined result under `backend-handler-tests`,
   # so the `backend` aggregate gate keeps depending on this one job ID.
   # Caches are restore-only; see backend-tests.
@@ -895,11 +894,9 @@ jobs:
       matrix:
         include:
           - index: 1
-            total: 3
+            total: 2
           - index: 2
-            total: 3
-          - index: 3
-            total: 3
+            total: 2
     runs-on: ubuntu-latest
     services:
       postgres:
