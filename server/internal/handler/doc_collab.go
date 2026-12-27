@@ -131,7 +131,7 @@ func commitDocWrite(ctx context.Context, qtx *db.Queries, doc db.Doc, wr docWrit
 // recordDocRevision keeps the content of recent revisions, the merge base for
 // a write that started from one of them.
 func recordDocRevision(ctx context.Context, qtx *db.Queries, doc db.Doc) error {
-	if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: doc.ID, WorkspaceID: doc.WorkspaceID, Ids: referencedAttachmentIDs(doc.Content)}); err != nil {
+	if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: doc.ID, WorkspaceID: doc.WorkspaceID}); err != nil {
 		return err
 	}
 	if err := qtx.InsertDocRevision(ctx, db.InsertDocRevisionParams{DocID: doc.ID, Revision: doc.Revision, Content: doc.Content}); err != nil {
@@ -590,6 +590,7 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, docDirectWriteTimeout)
 		defer cancel()
 	}
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to edit doc")
@@ -606,7 +607,7 @@ func (h *Handler) EditDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !h.canReadScopedDoc(r, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return
 	}

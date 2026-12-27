@@ -1,20 +1,27 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestProjectDocScopeAndDenial(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
 	ws := dbfx.Workspace(t, "project docs", "pdoc-"+uuid.NewString())
 	alice := dbfx.User(t, "Alice", uuid.NewString()+"@example.test")
 	bob := dbfx.User(t, "Bob", uuid.NewString()+"@example.test")
@@ -180,6 +187,7 @@ func TestProjectDocScopeAndDenial(t *testing.T) {
 }
 
 func TestProjectDocCreationWaitsForProjectDeletion(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
 	ws := dbfx.Workspace(t, "doc delete race", "pdoc-race-"+uuid.NewString())
 	user := dbfx.User(t, "Member", uuid.NewString()+"@example.test")
 	dbfx.Member(t, ws, user, "member")
@@ -219,6 +227,7 @@ func TestProjectPluginDocsDenyInstallGrant(t *testing.T) {
 }
 
 func TestProjectDocAttachmentHidden(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
 	ws := dbfx.Workspace(t, "project attachments", "pdoc-att-"+uuid.NewString())
 	alice := dbfx.User(t, "Alice", uuid.NewString()+"@example.test")
 	bob := dbfx.User(t, "Bob", uuid.NewString()+"@example.test")
@@ -236,4 +245,209 @@ func TestProjectDocAttachmentHidden(t *testing.T) {
 	testutil.Call(t, testHandler.CreateDoc, req(alice, "POST", "/api/docs", map[string]any{"title": "Project attachment", "content": "[secret](/api/attachments/" + att + "/download)", "visibility": "project", "project_id": project})).Want(201).JSON(&doc)
 	testutil.Call(t, testHandler.GetAttachmentByID, withURLParam(req(alice, "GET", "/api/attachments/"+att, nil), "id", att)).Want(200)
 	testutil.Call(t, testHandler.GetAttachmentByID, withURLParam(req(bob, "GET", "/api/attachments/"+att, nil), "id", att)).Want(404)
+}
+
+func TestProjectDocAttachmentOwnershipHistoryAndCapabilities(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	installProxyModeStorage(t)
+	store := &mockStorageNoCdn{}
+	testHandler.Storage = store
+	ws := dbfx.Workspace(t, "attachment scope", "att-scope-"+uuid.NewString())
+	alice := dbfx.User(t, "Alice", uuid.NewString()+"@example.test")
+	bob := dbfx.User(t, "Bob", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, alice, "member")
+	dbfx.Member(t, ws, bob, "member")
+	project := dbfx.Project(t, "private", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, alice)
+	req := func(user, method, path string, body any) *http.Request {
+		r := newRequestAs(user, method, path, body)
+		r.Header.Set("X-Workspace-ID", ws)
+		return r
+	}
+	makeFile := func(owner string) string {
+		id := uuid.NewString()
+		key := "doc/" + id + ".txt"
+		store.put(key, []byte("scope canary"))
+		return dbfx.Insert(t, "attachment", testutil.Cols{"id": id, "workspace_id": ws, "uploader_type": "member", "uploader_id": owner, "filename": "canary.txt", "url": store.ObjectURL(key), "content_type": "text/plain", "size_bytes": 12})
+	}
+	link := func(id string) string { return "[file](/api/attachments/" + id + "/download)" }
+	old, commentFile, foreign, rawFile := makeFile(alice), makeFile(alice), makeFile(bob), makeFile(alice)
+	oldCapability := attachmentCapabilityPath(old, time.Now())
+	var doc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, req(alice, "POST", "/docs", map[string]any{"title": "History", "content": link(old) + "[raw](" + store.ObjectURL("doc/"+rawFile+".txt") + ")", "visibility": "workspace"})).Want(201).JSON(&doc)
+	testutil.Call(t, testHandler.UpdateDoc, withURLParam(req(alice, "PATCH", "/docs", map[string]any{"base_revision": doc.Revision, "content": "current body"}), "id", doc.ID)).Want(200)
+	testutil.Call(t, testHandler.CreateDocComment, withURLParam(req(alice, "POST", "/comments", map[string]any{"content": link(commentFile) + link(foreign)}), "id", doc.ID)).Want(201)
+	testutil.Call(t, testHandler.MoveDoc, withURLParam(req(alice, "POST", "/move", map[string]any{"visibility": "project", "project_id": project}), "id", doc.ID)).Want(200)
+	metadata := func(user, id string) *http.Request {
+		return withURLParam(req(user, "GET", "/attachment", nil), "id", id)
+	}
+	for _, id := range []string{old, commentFile, rawFile} {
+		testutil.Call(t, testHandler.GetAttachmentByID, metadata(bob, id)).Want(404)
+		testutil.Call(t, testHandler.GetAttachmentByID, metadata(alice, id)).Want(200)
+		rows, err := testHandler.Queries.ListAttachmentsByIDs(t.Context(), db.ListAttachmentsByIDsParams{WorkspaceID: parseUUID(ws), AttachmentIds: []pgtype.UUID{parseUUID(id)}})
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("doc file appeared in issue/chat listing: %v %v", rows, err)
+		}
+		issue := dbfx.Issue(t, "wider", testutil.Cols{"workspace_id": ws, "creator_id": alice, "creator_type": "member"})
+		_, err = testHandler.Queries.LinkAttachmentsToIssue(t.Context(), db.LinkAttachmentsToIssueParams{WorkspaceID: parseUUID(ws), IssueID: parseUUID(issue), AttachmentIds: []pgtype.UUID{parseUUID(id)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		att, err := testHandler.Queries.GetAttachmentByIDOnly(t.Context(), parseUUID(id))
+		if err != nil || att.IssueID.Valid || !att.DocID.Valid {
+			t.Fatalf("doc file adopted: %+v %v", att, err)
+		}
+	}
+	testutil.Call(t, testHandler.GetAttachmentByID, metadata(bob, foreign)).Want(200)
+	// A previously workspace-wide proxy capability cannot survive narrowing.
+	testutil.Call(t, testHandler.DownloadAttachmentWithCapability, withURLParam(httptest.NewRequest("GET", oldCapability, nil), "id", old)).Want(404)
+	var signed AttachmentResponse
+	testutil.Call(t, testHandler.GetAttachmentByID, metadata(alice, old)).Want(200).JSON(&signed)
+	if !strings.Contains(signed.DownloadURL, "doc_user=") || strings.Contains(signed.URL, "cdn.example.com") {
+		t.Fatalf("unguarded doc URL: %+v", signed)
+	}
+	redeem := func(path string, want int) {
+		t.Helper()
+		response := testutil.Call(t, testHandler.DownloadAttachmentWithCapability, withURLParam(httptest.NewRequest("GET", path, nil), "id", old)).Want(want)
+		_ = response
+	}
+	redeem(signed.DownloadURL, 200)
+	parsed, err := url.Parse(signed.DownloadURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parsed.Query()
+	q.Set("doc_user", bob)
+	parsed.RawQuery = q.Encode()
+	redeem(parsed.String(), 403)
+	// The same minted URL is denied after membership is removed.
+	dbfx.Exec(t, "DELETE FROM project_member WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3", ws, project, alice)
+	redeem(signed.DownloadURL, 404)
+	testutil.Call(t, testHandler.DownloadAttachment, withURLParam(req(alice, "GET", "/download", nil), "id", old)).Want(404)
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, alice)
+	redeem(signed.DownloadURL, 200)
+	// Removing the doc leaves a missing owner, never a workspace file.
+	testutil.Call(t, testHandler.DeleteDoc, withURLParam(req(alice, "DELETE", "/doc", nil), "id", doc.ID)).Want(204)
+	redeem(signed.DownloadURL, 404)
+}
+
+func TestProjectDocUploadBindsBeforeFirstSave(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	installProxyModeStorage(t)
+	testHandler.Storage = &mockStorageNoCdn{}
+	ws := dbfx.Workspace(t, "doc upload", "doc-up-"+uuid.NewString())
+	alice := dbfx.User(t, "Alice", uuid.NewString()+"@example.test")
+	bob := dbfx.User(t, "Bob", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, alice, "member")
+	dbfx.Member(t, ws, bob, "member")
+	project := dbfx.Project(t, "secret", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, alice)
+	req := func(user, method string, body any) *http.Request {
+		r := newRequestAs(user, method, "/docs", body)
+		r.Header.Set("X-Workspace-ID", ws)
+		return r
+	}
+	var doc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, req(alice, "POST", map[string]any{"title": "Upload", "visibility": "project", "project_id": project})).Want(201).JSON(&doc)
+	upload := func(user string, want int) AttachmentResponse {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		part, err := form.CreateFormFile("file", "scope.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write([]byte("upload canary"))
+		_ = form.WriteField("doc_id", doc.ID)
+		_ = form.Close()
+		r := httptest.NewRequest("POST", "/api/upload-file", &body)
+		r.Header.Set("Content-Type", form.FormDataContentType())
+		r.Header.Set("X-User-ID", user)
+		r.Header.Set("X-Workspace-ID", ws)
+		var att AttachmentResponse
+		res := testutil.Call(t, testHandler.UploadFile, r).Want(want)
+		if want == 200 {
+			res.JSON(&att)
+		}
+		return att
+	}
+	upload(bob, 404)
+	att := upload(alice, 200)
+	if strings.Contains(att.URL, "cdn.example.com") || strings.Contains(att.MarkdownURL, "cdn.example.com") {
+		t.Fatalf("upload leaked storage URL: %+v", att)
+	}
+	row, err := testHandler.Queries.GetAttachmentByIDOnly(t.Context(), parseUUID(att.ID))
+	if err != nil || row.DocID != parseUUID(doc.ID) {
+		t.Fatalf("upload not owned: %+v %v", row, err)
+	}
+	testutil.Call(t, testHandler.GetAttachmentByID, withURLParam(req(bob, "GET", nil), "id", att.ID)).Want(404)
+}
+
+func TestProjectDocWriteFlagDoesNotDisableReadProtection(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", false)
+	ws := dbfx.Workspace(t, "flag", "doc-flag-"+uuid.NewString())
+	user := dbfx.User(t, "User", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, user, "member")
+	project := dbfx.Project(t, "private", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	r := newRequestAs(user, "POST", "/docs", map[string]any{"title": "No rollout", "visibility": "project", "project_id": project})
+	r.Header.Set("X-Workspace-ID", ws)
+	testutil.Call(t, testHandler.CreateDoc, r).Want(403)
+	doc := dbfx.Insert(t, "doc", testutil.Cols{"workspace_id": ws, "title": "hidden", "visibility": "project", "project_id": project, "created_by_type": "member", "created_by_id": user, "updated_by_type": "member", "updated_by_id": user})
+	get := withURLParam(newRequestAs(user, "GET", "/docs", nil), "id", doc)
+	get.Header.Set("X-Workspace-ID", ws)
+	testutil.Call(t, testHandler.GetDoc, get).Want(404)
+}
+
+func TestProjectDocWorkspaceProjectAndGuestRoles(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	ws := dbfx.Workspace(t, "workspace project docs", "scope-ws-"+uuid.NewString())
+	author := dbfx.User(t, "Author", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, author, "member")
+	project := dbfx.Project(t, "workspace project", testutil.Cols{"workspace_id": ws, "visibility": "workspace"})
+	req := func(user, method string, body any) *http.Request {
+		r := newRequestAs(user, method, "/docs", body)
+		r.Header.Set("X-Workspace-ID", ws)
+		return r
+	}
+	var doc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, req(author, "POST", map[string]any{"title": "Workspace project doc", "visibility": "project", "project_id": project})).Want(201).JSON(&doc)
+	for _, role := range []string{"owner", "admin", "member", "guest"} {
+		user := dbfx.User(t, role, uuid.NewString()+"@example.test")
+		dbfx.Member(t, ws, user, role)
+		want := 200
+		if role == "guest" {
+			want = 404
+		}
+		testutil.Call(t, testHandler.GetDoc, withURLParam(req(user, "GET", nil), "id", doc.ID)).Want(want)
+	}
+}
+
+func TestProjectDocDiscussionFitsOneConnection(t *testing.T) {
+	withFeatureFlag(t, testHandler, "docs_project_scope", true)
+	ws := dbfx.Workspace(t, "one connection project", "one-doc-"+uuid.NewString())
+	user := dbfx.User(t, "User", uuid.NewString()+"@example.test")
+	dbfx.Member(t, ws, user, "member")
+	project := dbfx.Project(t, "private", testutil.Cols{"workspace_id": ws, "visibility": "private"})
+	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, user)
+	req := func(method string, body any) *http.Request {
+		r := newRequestAs(user, method, "/docs", body)
+		r.Header.Set("X-Workspace-ID", ws)
+		return r
+	}
+	var doc DocResponse
+	testutil.Call(t, testHandler.CreateDoc, req("POST", map[string]any{"title": "One connection", "visibility": "project", "project_id": project})).Want(201).JSON(&doc)
+	cfg, err := pgxpool.ParseConfig(testutil.DatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	priorQueries, priorTx := testHandler.Queries, testHandler.TxStarter
+	testHandler.Queries, testHandler.TxStarter = db.New(pool), pool
+	defer func() { testHandler.Queries, testHandler.TxStarter = priorQueries, priorTx }()
+	testutil.Call(t, testHandler.CreateDocComment, withURLParam(req("POST", map[string]any{"content": "single connection"}), "id", doc.ID)).Want(201)
 }

@@ -387,12 +387,30 @@ SELECT (EXISTS (SELECT 1 FROM doc d WHERE d.workspace_id = @workspace_id AND d.p
  OR EXISTS (SELECT 1 FROM doc_folder f WHERE f.workspace_id = @workspace_id AND f.project_id = @project_id))::boolean AS has_docs;
 
 -- name: BindDocAttachments :exec
-INSERT INTO doc_attachment (doc_id, attachment_id, workspace_id)
-SELECT @doc_id::uuid, a.id, a.workspace_id FROM attachment a
-WHERE a.workspace_id = @workspace_id AND a.id = ANY(@ids::uuid[])
-ON CONFLICT DO NOTHING;
+-- First owner wins. Historical text keeps its author's upload authority;
+-- referencing somebody else's file never changes that file's audience.
+WITH sources AS (
+ SELECT id AS doc_id, content, updated_by_type AS author_type, updated_by_id AS author_id FROM doc WHERE id = @doc_id
+ UNION ALL SELECT doc_id, content, author_type, author_id FROM doc_version WHERE doc_id = @doc_id
+ UNION ALL SELECT doc_id, content, author_type, author_id FROM doc_comment WHERE doc_id = @doc_id
+), refs AS (
+ SELECT doc_id, author_type, author_id,
+ (regexp_matches(content, '/api/attachments/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/download', 'g'))[1]::uuid AS attachment_id
+ FROM sources
+ UNION ALL SELECT s.doc_id, s.author_type, s.author_id, a.id FROM sources s
+ JOIN attachment a ON a.workspace_id = @workspace_id AND a.doc_id IS NULL
+ AND a.uploader_type = s.author_type AND a.uploader_id = s.author_id
+ WHERE a.url <> '' AND strpos(s.content, a.url) > 0
+)
+UPDATE attachment a SET doc_id = @doc_id
+FROM refs, doc d
+WHERE d.id = @doc_id AND d.workspace_id = @workspace_id AND d.visibility = 'project'
+ AND a.id = refs.attachment_id AND a.workspace_id = d.workspace_id
+ AND a.uploader_type = refs.author_type AND a.uploader_id = refs.author_id
+ AND a.doc_id IS NULL AND a.issue_id IS NULL AND a.comment_id IS NULL
+ AND a.chat_session_id IS NULL AND a.chat_message_id IS NULL AND a.task_id IS NULL AND a.source_context_id IS NULL;
 
 -- name: ListAttachmentDocScopes :many
-SELECT ref.workspace_id, COALESCE(d.visibility, 'missing')::text AS visibility, d.owner_id, d.project_id
-FROM doc_attachment ref LEFT JOIN doc d ON d.id = ref.doc_id AND d.workspace_id = ref.workspace_id
-WHERE ref.attachment_id = @attachment_id;
+SELECT a.workspace_id, COALESCE(d.visibility, 'missing')::text AS visibility, d.owner_id, d.project_id
+FROM attachment a LEFT JOIN doc d ON d.id = a.doc_id AND d.workspace_id = a.workspace_id
+WHERE a.id = @attachment_id AND a.doc_id IS NOT NULL;

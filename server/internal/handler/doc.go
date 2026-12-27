@@ -308,7 +308,7 @@ func (h *Handler) lockDocForWrite(w http.ResponseWriter, r *http.Request, q *db.
 		}
 		return db.Doc{}, false
 	}
-	if !h.canReadScopedDoc(r, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID) {
+	if !canReadScopedDocOn(r, q, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return db.Doc{}, false
 	}
@@ -335,7 +335,7 @@ func (h *Handler) requireDocFolder(r *http.Request, w http.ResponseWriter, q *db
 		}
 		return pgtype.UUID{}, nil, false
 	}
-	if !h.canReadScopedDoc(r, wsUUID, folder.Visibility, folder.OwnerID, folder.ProjectID) {
+	if !canReadScopedDocOn(r, q, wsUUID, folder.Visibility, folder.OwnerID, folder.ProjectID, viewer) {
 		writeError(w, http.StatusBadRequest, "folder not found")
 		return pgtype.UUID{}, nil, false
 	}
@@ -596,6 +596,7 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel = context.WithTimeout(ctx, docDirectWriteTimeout)
 		defer cancel()
 	}
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update doc")
@@ -613,7 +614,7 @@ func (h *Handler) UpdateDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !h.canReadScopedDoc(r, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return
 	}
@@ -721,7 +722,7 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !h.canReadScopedDoc(r, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "doc not found")
 		return
 	}
@@ -780,6 +781,10 @@ func (h *Handler) MoveDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: doc.ID, WorkspaceID: wsUUID}); err != nil {
+		writeError(w, 500, "failed to bind doc attachments")
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to move doc")
 		return
@@ -822,6 +827,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, 500, "failed to delete doc")
@@ -838,7 +844,7 @@ func (h *Handler) DeleteDoc(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !h.canReadScopedDoc(r, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID) {
+	if !canReadScopedDocOn(r, q, wsUUID, doc.Visibility, doc.OwnerID, doc.ProjectID, viewer) {
 		writeError(w, 404, "doc not found")
 		return
 	}
@@ -1058,6 +1064,7 @@ func (h *Handler) UpdateDocFolder(w http.ResponseWriter, r *http.Request) {
 	// viewer, and the event below uses the visibility the write saw. The
 	// viewer is resolved before the lock is held (see lockDocForWrite).
 	ctx := r.Context()
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to rename folder")
@@ -1078,7 +1085,7 @@ func (h *Handler) UpdateDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !h.canReadScopedDoc(r, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
@@ -1170,7 +1177,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !h.canReadScopedDoc(r, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, existing.Visibility, existing.OwnerID, existing.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
@@ -1293,6 +1300,12 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	for _, id := range affectedDocUUIDs {
+		if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: id, WorkspaceID: wsUUID}); err != nil {
+			writeError(w, 500, "failed to bind doc attachments")
+			return
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to move folder")
 		return
@@ -1338,6 +1351,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	viewer := h.docViewerID(r)
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete folder")
@@ -1358,7 +1372,7 @@ func (h *Handler) DeleteDocFolder(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !h.canReadScopedDoc(r, wsUUID, folder.Visibility, folder.OwnerID, folder.ProjectID) {
+	if !canReadScopedDocOn(r, qtx, wsUUID, folder.Visibility, folder.OwnerID, folder.ProjectID, viewer) {
 		writeError(w, http.StatusNotFound, "folder not found")
 		return
 	}
@@ -1495,7 +1509,7 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, id := range ids {
 			f, exists := existing[id]
-			if !exists || !h.canReadScopedDoc(r, wsUUID, f.Visibility, f.OwnerID, f.ProjectID) {
+			if !exists || !canReadScopedDocOn(r, qtx, wsUUID, f.Visibility, f.OwnerID, f.ProjectID, viewer) {
 				writeError(w, http.StatusNotFound, "folder not found")
 				return
 			}
@@ -1545,7 +1559,7 @@ func (h *Handler) ReorderDocTree(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, id := range ids {
 			d, exists := existing[id]
-			if !exists || !h.canReadScopedDoc(r, wsUUID, d.Visibility, d.OwnerID, d.ProjectID) {
+			if !exists || !canReadScopedDocOn(r, qtx, wsUUID, d.Visibility, d.OwnerID, d.ProjectID, viewer) {
 				writeError(w, http.StatusNotFound, "doc not found")
 				return
 			}

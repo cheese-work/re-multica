@@ -198,6 +198,10 @@ func (h *Handler) CreateDocComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
 		return
 	}
+	if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: doc.ID, WorkspaceID: wsUUID}); err != nil {
+		writeError(w, 500, "failed to bind doc attachments")
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
 		return
@@ -269,6 +273,10 @@ func (h *Handler) setDocCommentResolution(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
 	}
+	if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: doc.ID, WorkspaceID: wsUUID}); err != nil {
+		writeError(w, 500, "failed to bind doc attachments")
+		return
+	}
 	if err := tx.Commit(ctx); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to update comment")
 		return
@@ -321,6 +329,10 @@ func (h *Handler) DeleteDocComment(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: wsUUID, DocID: doc.ID, ID: comment.ID,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete comment")
+		return
+	}
+	if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: doc.ID, WorkspaceID: wsUUID}); err != nil {
+		writeError(w, 500, "failed to bind doc attachments")
 		return
 	}
 	if err := tx.Commit(ctx); err != nil {

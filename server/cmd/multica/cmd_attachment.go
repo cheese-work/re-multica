@@ -58,6 +58,7 @@ func init() {
 	attachmentCmd.AddCommand(attachmentUploadCmd)
 
 	attachmentDownloadCmd.Flags().StringP("output-dir", "o", ".", "Directory to save the downloaded file")
+	attachmentUploadCmd.Flags().String("doc", "", "Doc id to attach to instead of a chat task")
 	attachmentUploadCmd.Flags().String("task", "", "Chat task id to attach to (defaults to MULTICA_TASK_ID)")
 }
 
@@ -67,11 +68,15 @@ func runAttachmentUpload(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	docID, _ := cmd.Flags().GetString("doc")
 	taskID, _ := cmd.Flags().GetString("task")
+	if docID != "" && taskID != "" {
+		return fmt.Errorf("--doc and --task are mutually exclusive")
+	}
 	if taskID == "" {
 		taskID = client.TaskID
 	}
-	if taskID == "" {
+	if taskID == "" && docID == "" {
 		return fmt.Errorf("no chat task in context: run inside a chat task (MULTICA_TASK_ID set) or pass --task <id>")
 	}
 
@@ -87,7 +92,11 @@ func runAttachmentUpload(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), cli.AtLeastAPITimeout(60*time.Second))
 	defer cancel()
 
-	att, err := client.UploadChatAttachment(ctx, data, path, taskID)
+	ownerField, ownerID := "task_id", taskID
+	if docID != "" {
+		ownerField, ownerID = "doc_id", docID
+	}
+	att, err := client.UploadOwnedAttachment(ctx, data, path, ownerField, ownerID)
 	if err != nil {
 		return fmt.Errorf("upload attachment: %w", err)
 	}

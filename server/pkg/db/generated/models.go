@@ -433,6 +433,7 @@ type Attachment struct {
 	SourceContextID pgtype.UUID        `json:"source_context_id"`
 	Width           pgtype.Int4        `json:"width"`
 	Height          pgtype.Int4        `json:"height"`
+	DocID           pgtype.UUID        `json:"doc_id"`
 }
 
 type AuthLoginChallenge struct {
@@ -1133,12 +1134,6 @@ type Doc struct {
 	Visibility    string             `json:"visibility"`
 	OwnerID       pgtype.UUID        `json:"owner_id"`
 	ProjectID     pgtype.UUID        `json:"project_id"`
-}
-
-type DocAttachment struct {
-	DocID        pgtype.UUID `json:"doc_id"`
-	AttachmentID pgtype.UUID `json:"attachment_id"`
-	WorkspaceID  pgtype.UUID `json:"workspace_id"`
 }
 
 type DocCollabState struct {

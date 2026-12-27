@@ -731,6 +731,10 @@ func (c *APIClient) UploadIssueAttachment(ctx context.Context, fileData []byte, 
 // reply that task produces on completion. Returns the full AttachmentResponse
 // (id + markdown_url) so the agent can embed the image inline in its reply.
 func (c *APIClient) UploadChatAttachment(ctx context.Context, fileData []byte, filename, taskID string) (AttachmentResponse, error) {
+	return c.UploadOwnedAttachment(ctx, fileData, filename, "task_id", taskID)
+}
+
+func (c *APIClient) UploadOwnedAttachment(ctx context.Context, fileData []byte, filename, ownerField, ownerID string) (AttachmentResponse, error) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 
@@ -741,8 +745,8 @@ func (c *APIClient) UploadChatAttachment(ctx context.Context, fileData []byte, f
 	if _, err := part.Write(fileData); err != nil {
 		return AttachmentResponse{}, fmt.Errorf("write file data: %w", err)
 	}
-	if taskID != "" {
-		if err := writer.WriteField("task_id", taskID); err != nil {
+	if ownerID != "" {
+		if err := writer.WriteField(ownerField, ownerID); err != nil {
 			return AttachmentResponse{}, fmt.Errorf("write task_id field: %w", err)
 		}
 	}

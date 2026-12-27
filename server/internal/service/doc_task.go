@@ -319,6 +319,9 @@ func (s *TaskService) ensureDocReply(ctx context.Context, task db.AgentTaskQueue
 		if err != nil {
 			return err
 		}
+		if err := qtx.BindDocAttachments(ctx, db.BindDocAttachmentsParams{DocID: d.ID, WorkspaceID: wsUUID}); err != nil {
+			return err
+		}
 		doc, root, comment, posted = d, r, c, true
 		return nil
 	})

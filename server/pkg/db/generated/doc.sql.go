@@ -12,20 +12,37 @@ import (
 )
 
 const bindDocAttachments = `-- name: BindDocAttachments :exec
-INSERT INTO doc_attachment (doc_id, attachment_id, workspace_id)
-SELECT $1::uuid, a.id, a.workspace_id FROM attachment a
-WHERE a.workspace_id = $2 AND a.id = ANY($3::uuid[])
-ON CONFLICT DO NOTHING
+WITH sources AS (
+ SELECT id AS doc_id, content, updated_by_type AS author_type, updated_by_id AS author_id FROM doc WHERE id = $1
+ UNION ALL SELECT doc_id, content, author_type, author_id FROM doc_version WHERE doc_id = $1
+ UNION ALL SELECT doc_id, content, author_type, author_id FROM doc_comment WHERE doc_id = $1
+), refs AS (
+ SELECT doc_id, author_type, author_id,
+ (regexp_matches(content, '/api/attachments/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/download', 'g'))[1]::uuid AS attachment_id
+ FROM sources
+ UNION ALL SELECT s.doc_id, s.author_type, s.author_id, a.id FROM sources s
+ JOIN attachment a ON a.workspace_id = $2 AND a.doc_id IS NULL
+ AND a.uploader_type = s.author_type AND a.uploader_id = s.author_id
+ WHERE a.url <> '' AND strpos(s.content, a.url) > 0
+)
+UPDATE attachment a SET doc_id = $1
+FROM refs, doc d
+WHERE d.id = $1 AND d.workspace_id = $2 AND d.visibility = 'project'
+ AND a.id = refs.attachment_id AND a.workspace_id = d.workspace_id
+ AND a.uploader_type = refs.author_type AND a.uploader_id = refs.author_id
+ AND a.doc_id IS NULL AND a.issue_id IS NULL AND a.comment_id IS NULL
+ AND a.chat_session_id IS NULL AND a.chat_message_id IS NULL AND a.task_id IS NULL AND a.source_context_id IS NULL
 `
 
 type BindDocAttachmentsParams struct {
-	DocID       pgtype.UUID   `json:"doc_id"`
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	Ids         []pgtype.UUID `json:"ids"`
+	DocID       pgtype.UUID `json:"doc_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
 }
 
+// First owner wins. Historical text keeps its author's upload authority;
+// referencing somebody else's file never changes that file's audience.
 func (q *Queries) BindDocAttachments(ctx context.Context, arg BindDocAttachmentsParams) error {
-	_, err := q.db.Exec(ctx, bindDocAttachments, arg.DocID, arg.WorkspaceID, arg.Ids)
+	_, err := q.db.Exec(ctx, bindDocAttachments, arg.DocID, arg.WorkspaceID)
 	return err
 }
 
@@ -720,9 +737,9 @@ func (q *Queries) InsertDocVersion(ctx context.Context, arg InsertDocVersionPara
 }
 
 const listAttachmentDocScopes = `-- name: ListAttachmentDocScopes :many
-SELECT ref.workspace_id, COALESCE(d.visibility, 'missing')::text AS visibility, d.owner_id, d.project_id
-FROM doc_attachment ref LEFT JOIN doc d ON d.id = ref.doc_id AND d.workspace_id = ref.workspace_id
-WHERE ref.attachment_id = $1
+SELECT a.workspace_id, COALESCE(d.visibility, 'missing')::text AS visibility, d.owner_id, d.project_id
+FROM attachment a LEFT JOIN doc d ON d.id = a.doc_id AND d.workspace_id = a.workspace_id
+WHERE a.id = $1 AND a.doc_id IS NOT NULL
 `
 
 type ListAttachmentDocScopesRow struct {

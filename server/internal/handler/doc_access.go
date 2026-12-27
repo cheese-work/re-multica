@@ -2,12 +2,15 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"log/slog"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -237,15 +240,15 @@ func (h *Handler) redactHiddenDocTasks(ctx context.Context, workspaceID pgtype.U
 }
 
 // docPrincipals never substitutes a runtime owner for the agent owner.
-func (h *Handler) docPrincipals(r *http.Request, ws pgtype.UUID) []pgtype.UUID {
+func docPrincipals(r *http.Request, q *db.Queries, ws pgtype.UUID) []pgtype.UUID {
 	if !isTaskTokenRequest(r) {
 		return []pgtype.UUID{parseUUIDOrInvalid(requestUserID(r))}
 	}
-	task, err := h.Queries.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
+	task, err := q.GetAgentTask(r.Context(), parseUUIDOrInvalid(r.Header.Get("X-Task-ID")))
 	if err != nil {
 		return nil
 	}
-	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
+	agent, err := q.GetAgent(r.Context(), task.AgentID)
 	if err != nil || agent.WorkspaceID != ws {
 		return nil
 	}
@@ -253,10 +256,16 @@ func (h *Handler) docPrincipals(r *http.Request, ws pgtype.UUID) []pgtype.UUID {
 }
 
 func (h *Handler) canReadScopedDoc(r *http.Request, ws pgtype.UUID, visibility string, owner, project pgtype.UUID) bool {
+	return canReadScopedDocOn(r, h.Queries, ws, visibility, owner, project, h.docViewerID(r))
+}
+
+// Transaction callers pass their queries and previously resolved private viewer.
+// Never acquire another pool connection while holding a document's write lock.
+func canReadScopedDocOn(r *http.Request, q *db.Queries, ws pgtype.UUID, visibility string, owner, project, viewer pgtype.UUID) bool {
 	if visibility != "project" {
-		return canAccessDoc(visibility, owner, h.docViewerID(r))
+		return canAccessDoc(visibility, owner, viewer)
 	}
-	allowed, err := projectaccess.DocMayRead(r.Context(), h.Queries, db.Doc{WorkspaceID: ws, Visibility: visibility, OwnerID: owner, ProjectID: project}, pgtype.UUID{}, h.docPrincipals(r, ws)...)
+	allowed, err := projectaccess.DocMayRead(r.Context(), q, db.Doc{WorkspaceID: ws, Visibility: visibility, OwnerID: owner, ProjectID: project}, pgtype.UUID{}, docPrincipals(r, q, ws)...)
 	return err == nil && allowed
 }
 
@@ -282,7 +291,15 @@ func (h *Handler) resolveDocScope(w http.ResponseWriter, r *http.Request, q *db.
 		project = id
 	}
 	if visibility == "project" {
-		if !project.Valid || !h.canReadScopedDoc(r, ws, visibility, owner, project) {
+		if h.Storage != nil && (h.resolveAttachmentDownloadMode(h.Storage.ObjectURL("doc-scope")) != attachmentDownloadModeProxy || h.storageURLIsPubliclyReadable(h.Storage.ObjectURL("doc-scope"))) {
+			writeError(w, 409, "project docs require private proxy storage")
+			return "", owner, project, false
+		}
+		if !h.FeatureFlags.IsEnabled(r.Context(), featureflags.DocsProjectScope, false) {
+			writeError(w, 403, "project docs are not enabled")
+			return "", owner, project, false
+		}
+		if !project.Valid || !canReadScopedDocOn(r, q, ws, visibility, owner, project, viewer) {
 			writeError(w, 404, "project not found")
 			return "", owner, project, false
 		}
@@ -311,7 +328,7 @@ func (h *Handler) resolveDocScope(w http.ResponseWriter, r *http.Request, q *db.
 }
 
 func (h *Handler) visibleDocProjects(w http.ResponseWriter, r *http.Request, ws pgtype.UUID) ([]pgtype.UUID, bool) {
-	rows, err := h.Queries.ListProjects(r.Context(), db.ListProjectsParams{WorkspaceID: ws, IncludeArchived: true})
+	rows, err := projectaccess.DocProjects(r.Context(), h.Queries, ws, docPrincipals(r, h.Queries, ws)...)
 	if err != nil {
 		writeError(w, 500, "failed to resolve doc projects")
 		return nil, false
@@ -319,12 +336,10 @@ func (h *Handler) visibleDocProjects(w http.ResponseWriter, r *http.Request, ws 
 	ids := []pgtype.UUID{}
 	filter := r.URL.Query().Get("project_id")
 	for _, p := range rows {
-		if filter != "" && filter != uuidToString(p.ID) {
+		if filter != "" && filter != uuidToString(p) {
 			continue
 		}
-		if h.canReadScopedDoc(r, ws, "project", pgtype.UUID{}, p.ID) {
-			ids = append(ids, p.ID)
-		}
+		ids = append(ids, p)
 	}
 	return ids, true
 }
@@ -336,7 +351,7 @@ func (h *Handler) canReadDocTask(r *http.Request, ws pgtype.UUID, task db.AgentT
 	}
 	doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{ID: task.DocID, WorkspaceID: ws})
 	if err != nil {
-		return task.OriginatorUserID.Valid && uuidToString(task.OriginatorUserID) == requestUserID(r)
+		return errors.Is(err, pgx.ErrNoRows) && task.OriginatorUserID.Valid && uuidToString(task.OriginatorUserID) == requestUserID(r)
 	}
 	return h.canReadScopedDoc(r, ws, doc.Visibility, doc.OwnerID, doc.ProjectID)
 }
