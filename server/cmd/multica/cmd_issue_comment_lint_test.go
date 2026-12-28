@@ -70,9 +70,11 @@ func TestCommentAddReadabilityAndCoverage(t *testing.T) {
 			if tc.missingPython {
 				t.Setenv("PATH", t.TempDir())
 			}
+			t.Setenv("MULTICA_TOKEN", "mat_fixture")
 			t.Setenv("MULTICA_TASK_ID", "task-fixture")
 			t.Setenv("MULTICA_AGENT_ID", "agent-fixture")
 			if tc.human {
+				t.Setenv("MULTICA_TOKEN", "test-token")
 				t.Setenv("MULTICA_TASK_ID", "")
 				t.Setenv("MULTICA_AGENT_ID", "")
 			}
