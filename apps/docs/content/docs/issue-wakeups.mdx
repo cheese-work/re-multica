@@ -203,7 +203,7 @@ To manage existing rules:
 
 ## Issues that stop without a wakeup [#stopped-check]
 
-The server can check for issues in **In progress** that nothing will move: no unfinished run, no wakeup that can still fire, no open blocker, no unanswered question card, no activity for 6 hours, and no member as assignee. The check is off by default. A workspace owner or admin turns it on by setting `stopped_issue_check` to `true` in the workspace settings with `PATCH /api/workspaces/{id}`. The request replaces the whole settings object, so send the current settings with the key added.
+The server can check for issues in **In progress** or **Cheese Decision** that nothing will move: no unfinished run, no wakeup that can still fire, no open blocker, no unanswered question card, no activity for 6 hours, and no member as assignee. The check is off by default. A workspace owner or admin turns it on by setting `stopped_issue_check` to `true` in the workspace settings with `PATCH /api/workspaces/{id}`. The request replaces the whole settings object, so send the current settings with the key added.
 
 - The check first starts one run of the assigned agent or squad leader, which is told to continue, add a wakeup, ask with a question card or change the status.
 - An issue that is still stopped afterwards, or has no agent to start, gets the **Stopped (auto)** label. Board cards and list rows show it even when labels are hidden. The label is removed once the issue moves again.
