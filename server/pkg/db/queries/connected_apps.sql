@@ -274,9 +274,18 @@ INSERT INTO app_tool_call (
 );
 
 -- name: ListTeamAppToolCalls :many
-SELECT * FROM app_tool_call
-WHERE workspace_id = $1 AND toolkit_slug = $2 AND account_scope = 'team'
-ORDER BY created_at DESC
+SELECT c.* FROM app_tool_call c
+WHERE c.workspace_id = $1 AND c.toolkit_slug = $2 AND c.account_scope = 'team'
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR (
+      (c.issue_id IS NULL OR EXISTS (
+          SELECT 1 FROM issue i WHERE i.id = c.issue_id AND rollup_project_visible(i.project_id, sqlc.narg('hidden_project_ids')::uuid[])
+      ))
+      AND rollup_chat_visible(c.chat_session_id, sqlc.narg('hidden_project_ids')::uuid[])
+      AND (c.task_id IS NULL OR EXISTS (
+          SELECT 1 FROM agent_task_queue t WHERE t.id = c.task_id AND rollup_task_visible(t, sqlc.narg('hidden_project_ids')::uuid[])
+      ))
+  ))
+ORDER BY c.created_at DESC
 LIMIT $3;
 
 -- name: ListPersonalAppToolCalls :many

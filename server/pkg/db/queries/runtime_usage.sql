@@ -23,9 +23,7 @@ SELECT
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens
-FROM task_usage_hourly
-WHERE runtime_id = $1
-  AND bucket_hour >= sqlc.arg('since')::timestamptz
+FROM rollup_usage_hourly(NULL, sqlc.arg('runtime_id')::uuid, sqlc.arg('since')::timestamptz, sqlc.narg('hidden_project_ids')::uuid[]) AS u
 GROUP BY DATE(bucket_hour AT TIME ZONE sqlc.arg('tz')::text), LOWER(provider), model
 ORDER BY DATE(bucket_hour AT TIME ZONE sqlc.arg('tz')::text) DESC, LOWER(provider), model;
 
@@ -35,8 +33,9 @@ ORDER BY DATE(bucket_hour AT TIME ZONE sqlc.arg('tz')::text) DESC, LOWER(provide
 -- the operator's afternoon, not UTC's.
 SELECT EXTRACT(HOUR FROM started_at AT TIME ZONE @tz::text)::int AS hour,
        COUNT(*)::int AS count
-FROM agent_task_queue
+FROM agent_task_queue atq
 WHERE runtime_id = $1 AND started_at IS NOT NULL
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
 GROUP BY hour
 ORDER BY hour;
 
@@ -69,6 +68,7 @@ SELECT
 FROM task_usage tu
 JOIN agent_task_queue atq ON atq.id = tu.task_id
 WHERE atq.runtime_id = $1
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND tu.created_at >= @since::timestamptz
 GROUP BY atq.agent_id, LOWER(tu.provider), tu.model
 ORDER BY atq.agent_id, LOWER(tu.provider), tu.model;
@@ -98,6 +98,7 @@ SELECT
 FROM task_usage tu
 JOIN agent_task_queue atq ON atq.id = tu.task_id
 WHERE atq.runtime_id = $1
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND tu.created_at >= @since::timestamptz
 GROUP BY EXTRACT(HOUR FROM tu.created_at AT TIME ZONE @tz::text), tu.model
 ORDER BY hour, tu.model;
