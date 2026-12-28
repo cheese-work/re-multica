@@ -12,7 +12,6 @@ export type { PluginHookAction } from "./plugin-hook-actions";
 export {
   PluginModalMenuItems,
   PluginModalSurface,
-  collectModalSurfaces,
   usePluginSurfaces,
   pluginModalKey,
   usePluginModalSurfaces,

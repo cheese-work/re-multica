@@ -36,7 +36,7 @@ export function pluginModalKey(target: PluginModalTarget): string {
   return `${target.installation.id}:${target.surface.key}`;
 }
 
-function collectSurfaces(installations: readonly PluginInstallation[], type: string, platform?: string): PluginModalTarget[] {
+export function collectPluginSurfaces(installations: readonly PluginInstallation[], type: string, platform?: string): PluginModalTarget[] {
   return installations.filter(({ enabled }) => enabled === true).flatMap((installation) =>
     (installation.surfaces ?? [])
       .filter((surface) => surface.type === type && (!platform || !surface.platforms?.length || surface.platforms.includes(platform)))
@@ -44,16 +44,12 @@ function collectSurfaces(installations: readonly PluginInstallation[], type: str
   );
 }
 
-export function collectModalSurfaces(installations: readonly PluginInstallation[]): PluginModalTarget[] {
-  return collectSurfaces(installations, "modal");
-}
-
 export function usePluginSurfaces(type: string, platform?: string) {
   const enabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
   const wsId = useCurrentWorkspace()?.id ?? "";
-  const { data, isPending } = useQuery({ ...pluginInstallationsOptions(wsId), enabled: enabled && wsId.length > 0 });
-  const surfaces = useMemo(() => enabled ? collectSurfaces(data?.plugins ?? [], type, platform) : [], [data, enabled, type, platform]);
-  return { wsId, surfaces, pending: enabled && wsId.length > 0 && isPending };
+  const { data, isPending, error } = useQuery({ ...pluginInstallationsOptions(wsId), enabled: enabled && wsId.length > 0 });
+  const surfaces = useMemo(() => enabled ? collectPluginSurfaces(data?.plugins ?? [], type, platform) : [], [data, enabled, type, platform]);
+  return { wsId, surfaces, error, pending: enabled && wsId.length > 0 && isPending };
 }
 
 export function usePluginModalSurfaces(): PluginModalTarget[] {

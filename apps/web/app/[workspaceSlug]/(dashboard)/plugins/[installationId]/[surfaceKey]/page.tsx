@@ -2,14 +2,17 @@
 
 import { use } from "react";
 import { notFound } from "next/navigation";
+import { useConfigStore } from "@multica/core/config";
 import { PluginSurfaceFrame, usePluginSurfaces } from "@multica/views/plugins";
 
 export default function WorkspacePluginPage({ params }: {
   params: Promise<{ installationId: string; surfaceKey: string }>;
 }) {
   const { installationId, surfaceKey } = use(params);
-  const { wsId, surfaces, pending } = usePluginSurfaces("workspace_page", "web");
-  if (pending) return null;
+  const configReady = useConfigStore((state) => state.configStatus === "ready");
+  const { wsId, surfaces, pending, error } = usePluginSurfaces("workspace_page", "web");
+  if (!configReady || !wsId || pending) return null;
+  if (error) throw error;
   const target = surfaces.find(({ installation, surface }) => installation.id === installationId && surface.key === surfaceKey);
   if (!target) notFound();
   const { installation, surface } = target;
