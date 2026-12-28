@@ -141,7 +141,7 @@
   {"path":"server/internal/handler/vcs.go","source":"canManage := roleAllowed(member.Role, \"owner\", \"admin\")","capability":"repository.manage","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"if !projectaccess.IsGuestRole(role) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"Role:        \"owner\",","invariant":"Initial owner assignment, not a caller grant.","occurrence":1},
-  {"path":"server/internal/handler/workspace.go","source":"requesterIsGuest := projectaccess.IsGuestRole(requester.Role)","invariant":"Guest response redaction.","occurrence":1},
+  {"path":"server/internal/handler/workspace.go","source":"requesterIsGuest := hasRequester && !capability.Can(requester.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true})","capability":"workspace.read.full","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"guest := projectaccess.IsGuestRole(m.Role)","invariant":"Guest row projection for compatible clients.","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"if (target.Role == \"owner\" || role == \"owner\") && requester.Role != \"owner\" {","capability":"role.manage","roles":"O","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"if target.Role == \"owner\" && role != \"owner\" {","invariant":"Last-owner transition invariant.","occurrence":1},
