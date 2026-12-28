@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/integrations/discord"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -86,7 +87,7 @@ type RegisterDiscordRequest struct {
 }
 
 // RegisterDiscordBot (POST /api/workspaces/{id}/discord/install?agent_id=…)
-// installs a user-supplied Discord bot for an agent. Admin-only at the router.
+// installs a user-supplied Discord bot for an agent.
 func (h *Handler) RegisterDiscordBot(w http.ResponseWriter, r *http.Request) {
 	if h.DiscordInstall == nil {
 		writeFeatureDisabled(w, "discord_not_configured", "discord integration not enabled")
@@ -98,6 +99,9 @@ func (h *Handler) RegisterDiscordBot(w http.ResponseWriter, r *http.Request) {
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace id")
 	if !ok {
+		return
+	}
+	if !h.requireWorkspaceCapability(w, r, chi.URLParam(r, "id"), capability.ChannelManage) {
 		return
 	}
 	agentIDStr := strings.TrimSpace(r.URL.Query().Get("agent_id"))
@@ -160,7 +164,7 @@ func (h *Handler) RegisterDiscordBot(w http.ResponseWriter, r *http.Request) {
 }
 
 // RevokeDiscordInstallation (DELETE /api/workspaces/{id}/discord/installations/{installationId})
-// flips status to 'revoked'. Admin-only at the router. The row is preserved for
+// flips status to 'revoked'. The row is preserved for
 // audit and chat history stays in Multica; a re-install flips status back to
 // 'active'.
 func (h *Handler) RevokeDiscordInstallation(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +178,9 @@ func (h *Handler) RevokeDiscordInstallation(w http.ResponseWriter, r *http.Reque
 	}
 	wsUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace id")
 	if !ok {
+		return
+	}
+	if !h.requireWorkspaceCapability(w, r, chi.URLParam(r, "id"), capability.ChannelManage) {
 		return
 	}
 	instUUID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "installationId"), "installation id")

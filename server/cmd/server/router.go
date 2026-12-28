@@ -2462,7 +2462,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/discord/installations", h.ListDiscordInstallations)
 				})
 				r.Group(func(r chi.Router) {
-					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
 					r.Use(handler.RequireHumanActor)
 					r.Delete("/discord/installations/{installationId}", h.RevokeDiscordInstallation)
 					r.Post("/discord/install", h.RegisterDiscordBot)
