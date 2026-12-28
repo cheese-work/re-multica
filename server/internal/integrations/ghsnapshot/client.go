@@ -50,9 +50,13 @@ const (
 // the X-RateLimit-Reset header, or a conservative default.
 type RateLimitError struct {
 	RetryAfter time.Duration
+	Shed       bool // The read was refused locally.
 }
 
 func (e *RateLimitError) Error() string {
+	if e.Shed {
+		return fmt.Sprintf("github read deferred to reserve write quota, retry after %s", e.RetryAfter)
+	}
 	return fmt.Sprintf("github rate limited, retry after %s", e.RetryAfter)
 }
 
@@ -73,6 +77,10 @@ type Client struct {
 	// single HTTP call, so the N workers of one installation don't each mint a
 	// token on a cold cache or a simultaneous renew.
 	sf singleflight.Group
+
+	floorOverride *int
+	rates         map[int64]rateWindow // Guarded by mu.
+	reads         readCache
 }
 
 type cachedToken struct {
@@ -105,12 +113,13 @@ func NewClientFromEnv() (*Client, error) {
 // calling the REST API rooted at apiBase through httpClient.
 func NewClient(appID string, key *rsa.PrivateKey, apiBase string, httpClient *http.Client) *Client {
 	return &Client{
-		appID:      appID,
-		privateKey: key,
-		apiBase:    apiBase,
-		httpClient: httpClient,
-		now:        time.Now,
-		tokens:     map[int64]cachedToken{},
+		appID:         appID,
+		privateKey:    key,
+		apiBase:       apiBase,
+		httpClient:    httpClient,
+		now:           time.Now,
+		tokens:        map[int64]cachedToken{},
+		floorOverride: floorFromEnv(),
 	}
 }
 
@@ -270,10 +279,10 @@ func grantsRead(permissions map[string]string, permission string) bool {
 // restGet authenticates against a fixed API path. Response bodies and tokens
 // never appear in errors; permission failures must not pause an installation.
 func (c *Client) restGet(ctx context.Context, installationID int64, path string) (json.RawMessage, error) {
-	return c.restDo(ctx, installationID, http.MethodGet, path, nil)
+	return c.sharedRead(ctx, installationID, path)
 }
 
-func (c *Client) restDo(ctx context.Context, installationID int64, method, path string, payload []byte) (json.RawMessage, error) {
+func (c *Client) restDo(ctx context.Context, installationID int64, method, path string, payload []byte, cached cachedRead) (cachedRead, error) {
 	endpoint := strings.TrimRight(c.apiBase, "/") + path
 	token, canRetry := c.cachedToken(installationID)
 	var resp *http.Response
@@ -282,20 +291,24 @@ func (c *Client) restDo(ctx context.Context, installationID int64, method, path 
 			var err error
 			token, err = c.installationToken(ctx, installationID)
 			if err != nil {
-				return nil, err
+				return cachedRead{}, err
 			}
 		}
 		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 		if err != nil {
-			return nil, err
+			return cachedRead{}, err
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		if cached.etag != "" {
+			req.Header.Set("If-None-Match", cached.etag)
+		}
 		resp, err = c.httpClient.Do(req)
 		if err != nil {
-			return nil, err
+			return cachedRead{}, err
 		}
+		c.observeRate(installationID, resp.Header)
 		if resp.StatusCode != http.StatusUnauthorized {
 			break
 		}
@@ -307,41 +320,46 @@ func (c *Client) restDo(ctx context.Context, installationID int64, method, path 
 		}
 		c.mu.Unlock()
 		if !canRetry {
-			return nil, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
+			return cachedRead{}, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return cachedRead{}, err
 		}
 		canRetry = false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotModified && cached.etag != "" {
+		cached.validated = c.now()
+		return cached, nil
+	}
 	const maxBody = 8 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, errors.New("github REST: failed to read response")
+		return cachedRead{}, errors.New("github REST: failed to read response")
 	}
 	if isRateLimited(resp, body) {
-		return nil, rateLimitFromResponse(resp, c.now())
+		return cachedRead{}, rateLimitFromResponse(resp, c.now())
 	}
 	if resp.StatusCode != http.StatusOK && (method == http.MethodGet || resp.StatusCode != http.StatusCreated) {
-		return nil, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
+		return cachedRead{}, fmt.Errorf("github REST: unexpected status %d", resp.StatusCode)
 	}
 	if len(body) > maxBody {
-		return nil, errors.New("github REST: response exceeds size limit")
+		return cachedRead{}, errors.New("github REST: response exceeds size limit")
 	}
-	return body, nil
+	return cachedRead{body: body, etag: resp.Header.Get("ETag"), validated: c.now()}, nil
 }
 
 // ErrStatusesNotWritable means no commit status was sent because statuses:write is not granted.
 var ErrStatusesNotWritable = errors.New("github: installation lacks statuses:write")
 
-// GetJSON decodes a fixed REST API path read with the installation token.
-func (c *Client) GetJSON(ctx context.Context, installationID int64, path string, v any) error {
-	body, err := c.restGet(ctx, installationID, path)
+// GetFreshJSON makes an independent REST request for a decision that needs
+// current GitHub state, such as evaluating the agent-review merge gate.
+func (c *Client) GetFreshJSON(ctx context.Context, installationID int64, path string, v any) error {
+	result, err := c.restDo(ctx, installationID, http.MethodGet, path, nil, cachedRead{})
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(body, v)
+	return json.Unmarshal(result.body, v)
 }
 
 // PostCommitStatus sets one commit status at path, only with a statuses:write grant.
@@ -354,7 +372,7 @@ func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, pat
 		return ErrStatusesNotWritable
 	}
 	body, _ := json.Marshal(map[string]string{"state": state, "context": statusContext, "description": description})
-	_, err = c.restDo(ctx, installationID, http.MethodPost, path, body)
+	_, err = c.restDo(ctx, installationID, http.MethodPost, path, body, cachedRead{})
 	return err
 }
 

@@ -1423,6 +1423,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				Decrypt:           box.Open,
 				Logger:            slog.Default(),
 				RecentContextSize: telegram.DefaultRecentContextSize,
+				Queries:           queries,
 				AcceptsMedia:      store != nil,
 				MoveChat:          telegram.NewChatMover(queries),
 				AlbumLedger:       telegram.NewAlbumLedger(queries),

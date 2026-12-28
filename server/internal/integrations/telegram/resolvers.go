@@ -106,11 +106,14 @@ func (r *installationResolver) ResolveInstallation(ctx context.Context, msg chan
 	if err != nil {
 		return engine.ResolvedInstallation{}, err
 	}
+	return r.resolveByBotID(ctx, raw.BotID)
+}
+
+func (r *installationResolver) resolveByBotID(ctx context.Context, botID string) (engine.ResolvedInstallation, error) {
 	inst, err := r.q.GetChannelInstallationByAppID(ctx, db.GetChannelInstallationByAppIDParams{
 		ChannelType: string(TypeTelegram),
-		// Route by the bot id: each polling loop serves exactly one bot, and the
-		// (channel_type, app_id) unique index maps it to its installation.
-		AppID: raw.BotID,
+		// The (channel_type, app_id) unique index maps each bot to its installation.
+		AppID: botID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -143,6 +143,7 @@ func (f *fakePoller) connect(t *testing.T, stopIn int) []channel.InboundMessage 
 		recent: newRecentContextBuffer(DefaultRecentContextSize),
 		albums: f.ledger,
 	}
+	setRecentTestMembers(c, ada.ID, bob.ID)
 	if err := c.Connect(ctx); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
