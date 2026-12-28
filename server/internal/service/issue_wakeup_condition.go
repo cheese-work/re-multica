@@ -296,7 +296,9 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		// so a recompute does not read as resolved-then-conflicting again.
 		previous := prConditionKeys(w.ConditionState)
 		rows, err := tx.Query(ctx, `SELECT pr.pr_number,pr.state,COALESCE(pr.snapshot_head_sha,''),COALESCE(pr.checks_rollup_state,''),pr.head_sha,COALESCE(pr.api_mergeable,''),pr.id::text,
-				(SELECT COUNT(*) FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha)
+				(SELECT COUNT(*) FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha),
+				EXISTS (SELECT 1 FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha
+					AND (cr.status <> 'completed' OR cr.conclusion IS NULL))
 			FROM github_pull_request pr JOIN issue_pull_request ipr ON ipr.pull_request_id=pr.id WHERE ipr.issue_id=$1`, w.IssueID)
 		if err != nil {
 			return false, "", nil, err
@@ -308,7 +310,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 			var number int32
 			var state, head, checks, currentHead, mergeable, id string
 			var checkCount int64
-			if err = rows.Scan(&number, &state, &head, &checks, &currentHead, &mergeable, &id, &checkCount); err != nil {
+			var checksRunning bool
+			if err = rows.Scan(&number, &state, &head, &checks, &currentHead, &mergeable, &id, &checkCount, &checksRunning); err != nil {
 				rows.Close()
 				return false, "", nil, err
 			}
@@ -328,7 +331,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					missingSnapshot = true
 					continue
 				}
-				if slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
+				// A failed rollup can still have checks in progress.
+				if !checksRunning && slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
 					result := "@" + head + ":" + finishedChecksKey(checks, checkCount)
 					keys = append(keys, fmt.Sprintf("%d%s", number, result), "gh:"+id+result)
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
