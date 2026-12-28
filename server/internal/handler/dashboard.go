@@ -11,6 +11,7 @@ import (
 )
 
 // MountDashboardRoutes registers the workspace dashboard read endpoints.
+// Rollups accept optional project and squad filters within the viewer's scope.
 func (h *Handler) MountDashboardRoutes(r chi.Router) {
 	r.Get("/usage/daily", h.GetDashboardUsageDaily)
 	r.Get("/usage/by-agent", h.GetDashboardUsageByAgent)
@@ -24,21 +25,6 @@ func (h *Handler) MountDashboardRoutes(r chi.Router) {
 	r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
 	r.Get("/metrics", h.GetDashboardMetrics)
 }
-
-// Workspace / Project dashboard
-//
-// The workspace dashboard has rollups for usage, run time, delivery, and failures.
-//
-// Rollups accept ?days=N (default 30) and optional project and squad filters.
-// An unfiltered request spans the viewer's readable projects and visible
-// workspace-wide data. The workspace plan may shorten the date window.
-//
-// Date-bucketed series have one extra day for client-side alignment. Rollups
-// without a date dimension use an exact N-day window.
-//
-// Cost is computed client-side from a per-model pricing table — the model
-// dimension is intentionally preserved on the wire (same convention as the
-// per-runtime usage endpoints).
 
 // restrictedAgentsRowID is the synthetic agent_id that every row this response
 // refuses to name is folded onto. Deliberately not a UUID, so it can never
