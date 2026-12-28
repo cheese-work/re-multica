@@ -425,7 +425,7 @@ export function RuntimesPage({
       {
         key: "status",
         header: t(($) => $.page.columns.status),
-        width: 136,
+        width: 120,
         core: true,
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
@@ -778,13 +778,20 @@ function RuntimeNameCell({
       return (
         <CollectionNameCell
           icon={<Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
-          title={<span className="block min-w-0">{machine.title}<SandboxReadings scope="machine" entries={machine.runtimes.map((runtime) => ({ runtime, name: runtime.name }))} /></span>}
+          title={
+            <span className="flex min-w-0 flex-col leading-4">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate">{machine.title}</span>
+                <span className="truncate font-normal text-muted-foreground">{description}</span>
+              </span>
+              <SandboxReadings scope="machine" compact entries={machine.runtimes.map((runtime) => ({ runtime }))} />
+            </span>
+          }
           badges={
             machine.isCurrent ? (
               <CollectionTag>{t(($) => $.machine.this_machine)}</CollectionTag>
             ) : undefined
           }
-          description={description}
         />
       );
     }

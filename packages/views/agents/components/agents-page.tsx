@@ -243,7 +243,7 @@ function NameCell({
   const place = useDescribeRuntimePlace()(row.agent, names);
   const { t } = useT("agents");
   const { agent, isOwnedByMe } = row;
-  // Tool only: the machine would push the state off a phone's second line.
+  // Give the sandbox reading first use of the second line on phones.
   const here = names.get(agent.runtime_id);
   const phoneLine = isAgentRuntimeBound(agent)
     ? [here && providerDisplayName(here.provider), place?.note].filter(Boolean).join(" · ")
@@ -265,10 +265,7 @@ function NameCell({
       title={
         <span className="flex min-w-0 flex-col leading-4">
           <span className="truncate">{agent.name}</span>
-          <AgentSandboxReading agent={agent} runtimes={runtimes} />
-          {phoneLine && (
-            <span className="truncate text-caption font-normal text-muted-foreground @2xl:hidden" title={phoneLine}>{phoneLine}</span>
-          )}
+          <AgentSandboxReading agent={agent} runtimes={runtimes} phoneContext={phoneLine} />
         </span>
       }
       muted={isArchived}

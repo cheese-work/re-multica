@@ -1,7 +1,7 @@
 "use client";
 
 import type { AgentRuntime } from "@multica/core/types";
-import { AlertTriangle, CircleHelp, ShieldCheck, Wrench } from "@multica/ui/icons";
+import { AlertTriangle, CircleHelp, GitBranch, ShieldCheck, Wrench } from "@multica/ui/icons";
 import { useT } from "../../i18n";
 
 type Runtime = Pick<AgentRuntime, "metadata"> & { status: string };
@@ -25,11 +25,15 @@ export function SandboxReadings({
   entries,
   scope,
   recovery,
+  compact,
+  phoneContext,
   now = Date.now(),
 }: {
   entries: Entry[];
   scope: "agent" | "machine";
   recovery?: boolean;
+  compact?: boolean;
+  phoneContext?: string;
   now?: number;
 }) {
   const { t } = useT("runtimes");
@@ -42,6 +46,23 @@ export function SandboxReadings({
     maintenance: scope === "machine" ? t(($) => $.sandbox.maintenance_machine) : t(($) => $.sandbox.maintenance),
     unknown: t(($) => $.sandbox.unknown),
   };
+  if (compact) {
+    const state = warning ? "off" : rows[0]!.state;
+    const label = mixed && !warning ? t(($) => $.sandbox.mixed)
+      : state === "maintenance" && scope === "machine" ? t(($) => $.sandbox.maintenance_compact)
+      : labels[state];
+    const Icon = mixed && !warning ? GitBranch : icons[state];
+    return (
+      <span aria-live="polite" className="flex min-w-0 items-center gap-1 text-caption font-normal leading-4 text-muted-foreground">
+        <Icon aria-hidden="true" className={warning ? "size-3 shrink-0 text-warning" : "size-3 shrink-0"} />
+        <span className="truncate">
+          <span className={warning ? "text-warning" : undefined}>{label}</span>
+          {mixed && warning && <span>{` · ${t(($) => $.sandbox.mixed_compact)}`}</span>}
+          {phoneContext && <span className="@2xl:hidden">{` · ${phoneContext}`}</span>}
+        </span>
+      </span>
+    );
+  }
   return (
     <span aria-live="polite" className="flex min-w-0 flex-col gap-0.5 whitespace-normal text-caption font-normal text-muted-foreground">
       {mixed && <span>{t(($) => $.sandbox.mixed)}</span>}

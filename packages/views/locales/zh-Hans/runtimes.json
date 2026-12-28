@@ -8,6 +8,8 @@
     "maintenance": "主机维护，在沙箱外",
     "unknown": "沙箱状态未知",
     "mixed": "沙箱状态不一致",
+    "mixed_compact": "混合",
+    "maintenance_compact": "主机维护 · 已关闭",
     "recovery": "暂停启动新的运行，并在此机器的 rc-run.toml 中设置 sandbox = \"on\"。"
   },
   "page": {

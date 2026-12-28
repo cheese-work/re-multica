@@ -8,6 +8,8 @@
     "maintenance": "Maintenance de l’hôte, hors du bac à sable",
     "unknown": "État du bac à sable inconnu",
     "mixed": "États du bac à sable différents",
+    "mixed_compact": "Mixte",
+    "maintenance_compact": "Maintenance · désactivé",
     "recovery": "Mettez en pause les nouvelles exécutions et définissez sandbox = \"on\" dans le fichier rc-run.toml de cette machine."
   },
   "page": {

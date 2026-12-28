@@ -11,10 +11,12 @@ export function AgentSandboxReading({
   agent,
   runtimes,
   order = listedRuntimeOrder(agent),
+  phoneContext,
 }: {
   agent: Agent;
   runtimes: ReadonlyMap<string, AgentRuntime>;
   order?: RuntimeOrder;
+  phoneContext?: string;
 }) {
   const { t } = useT("agents");
   const ids = new Set([agent.runtime_id, ...(order?.entries.map((entry) => entry.runtime_id) ?? [])]);
@@ -24,7 +26,7 @@ export function AgentSandboxReading({
   });
   // An older or restricted list response may omit the order entirely.
   if (!order) entries.push({ runtime: undefined, name: t(($) => $.runtime_order.unknown_runtime) });
-  return <SandboxReadings scope="agent" entries={entries} />;
+  return <SandboxReadings scope="agent" entries={entries} compact={phoneContext !== undefined} phoneContext={phoneContext} />;
 }
 
 export function AgentDetailSandboxReading({ agent, runtimes }: { agent: Agent; runtimes: AgentRuntime[] }) {

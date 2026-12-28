@@ -8,6 +8,8 @@
     "maintenance": "Host maintenance, outside sandbox",
     "unknown": "Sandbox unknown",
     "mixed": "Mixed sandbox states",
+    "mixed_compact": "Mixed",
+    "maintenance_compact": "Maintenance · off",
     "recovery": "Pause new runs and set sandbox = \"on\" in rc-run.toml on this machine."
   },
   "page": {
