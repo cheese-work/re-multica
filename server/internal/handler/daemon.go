@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonmirror"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -792,7 +793,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if !roleAllowed(member.Role, "owner", "admin") {
+			if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 				writeError(w, http.StatusForbidden, "workspace administrator required")
 				return
 			}
@@ -1492,13 +1493,10 @@ func (h *Handler) GetDaemonWorkspaceRepos(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, workspaceReposResponse(workspaceID, ws.Repos, ws.Settings, h.cfg.GitExtraCACerts))
 }
 
-// daemonCredentialSeesWorkspaceConfig reports whether a daemon request may
-// read the workspace's repositories and settings. They configure the
-// workspace, which a guest is not shown (MUL-9420), so the person the
-// credential acts for (a PAT or JWT user, or the owner a daemon token is bound
-// to) must hold a non-guest role now. The membership cache cannot answer this:
-// it holds no role. Qoder-managed and pre-owner daemon tokens act for no
-// person and keep their access.
+// daemonCredentialSeesWorkspaceConfig checks current membership for a user
+// credential or owner-bound daemon token. The cache only tracks membership.
+// Qoder-managed and legacy tokens have no bound owner and keep their
+// workspace-scoped access.
 func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspaceID string) bool {
 	userID := requestUserID(r)
 	if middleware.DaemonWorkspaceIDFromContext(r.Context()) != "" {
@@ -1508,7 +1506,7 @@ func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspace
 		}
 	}
 	member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
-	return err == nil && !projectaccess.IsGuestRole(member.Role)
+	return err == nil && capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true})
 }
 
 // setRuntimeOffline flips a runtime offline, recording the daemon's reason when
