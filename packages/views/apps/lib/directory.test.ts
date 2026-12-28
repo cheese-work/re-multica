@@ -125,6 +125,14 @@ describe("buildAppDirectory", () => {
     expect(dir.all.find((a) => a.slug === "slack")!.request).toBeUndefined();
   });
 
+  it("does not offer personal reconnect for a team-only app missing from the catalog", () => {
+    const dir = build(overview({
+      team_only_toolkits: ["apify"],
+      personal: [connection("apify", "expired")],
+    }));
+    expect(dir.all.find((app) => app.slug === "apify")?.action).toEqual({ kind: "set_up" });
+  });
+
   it("leaves out revoked accounts", () => {
     const dir = build(overview({ personal: [connection("notion", "revoked")] }));
     expect(dir.inUse).toEqual([]);
