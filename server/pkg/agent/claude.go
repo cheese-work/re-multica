@@ -80,6 +80,8 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		return nil, fmt.Errorf("claude executable not found at %q: %w", execPath, err)
 	}
 	if opts.ManagedClaude != nil {
+		opts.MaxTurns = managedClaudeMaxTurns(opts.ExtraArgs, opts.MaxTurns)
+		opts.MaxTurns = managedClaudeMaxTurns(opts.CustomArgs, opts.MaxTurns)
 		opts.ExtraArgs, opts.CustomArgs = nil, nil
 	}
 	if opts.ManagedClaude == nil && opts.ClaudeSettingsPath != "" {

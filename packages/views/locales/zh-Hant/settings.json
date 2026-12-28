@@ -1,4 +1,24 @@
 {
+  "model_connections": {
+    "title": "模型連線",
+    "loading": "正在載入模型連線...",
+    "load_failed": "無法載入模型連線設定。",
+    "enabled": "Multica 是所選 Claude 執行環境的預設來源。",
+    "disabled": "Claude 使用執行環境中的憑證。",
+    "unavailable": "此伺服器不支援模型連線。",
+    "runtime": "Claude 執行環境",
+    "choose_runtime": "選擇已註冊的執行環境",
+    "key": "Sub2API 金鑰",
+    "save": "儲存",
+    "enable": "設為預設",
+    "test": "測試",
+    "disable": "停用",
+    "save_failed": "無法儲存。請檢查金鑰和執行環境的註冊狀態。",
+    "testing": "正在測試已儲存的金鑰...",
+    "test_failed": "無法存取已設定的 Claude 模型。",
+    "test_passed": "此連線可以存取已設定的 Claude 模型。",
+    "run_source": "模型來源：Multica"
+  },
   "issue_statuses": {
     "title": "任務狀態",
     "loading": "正在載入狀態…",

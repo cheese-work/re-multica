@@ -234,13 +234,18 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer clear(key)
 
+	reservation := 0
+	if route == "messages" {
+		reservation = Reservation
+	}
+	charge := reservation
 	slot := uuid.New()
 	tag, err := s.db.Exec(ctx, `
 		UPDATE model_run_budget b SET reserved_microusd=b.reserved_microusd+$2,
 			busy_id=$4, busy_until=clock_timestamp()+interval '6 minutes'
 		WHERE b.run_id=(SELECT l.budget_id`+activeLease+`)
 		  AND reserved_microusd+$2 <= $3 AND (busy_until IS NULL OR busy_until<=clock_timestamp())`,
-		digest, Reservation, Budget, slot)
+		digest, reservation, Budget, slot)
 	if err != nil {
 		proxyError(w, 503, "api_error", "model run budget is unavailable")
 		return
@@ -252,8 +257,8 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		release, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
-		_, _ = s.db.Exec(release, `UPDATE model_run_budget SET busy_id=NULL, busy_until=NULL
-			WHERE run_id=$1 AND busy_id=$2`, l.budget, slot)
+		_, _ = s.db.Exec(release, `UPDATE model_run_budget SET reserved_microusd=reserved_microusd-$3,
+			busy_id=NULL, busy_until=NULL WHERE run_id=$1 AND busy_id=$2`, l.budget, slot, reservation-charge)
 	}()
 	done := make(chan struct{})
 	go func() {
@@ -303,21 +308,21 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	controller := http.NewResponseController(w)
-	buffer := make([]byte, 16<<10)
-	reader := io.LimitReader(response.Body, 16<<20)
-	for {
-		n, err := reader.Read(buffer)
-		if n > 0 && ctx.Err() == nil {
-			_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if _, writeErr := w.Write(buffer[:n]); writeErr != nil {
-				return
-			}
-			if contentType == "text/event-stream" {
-				_ = controller.Flush()
-			}
+	stream := contentType == "text/event-stream"
+	measured := relayModelResponse(response.Body, stream, func(chunk []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if err != nil || ctx.Err() != nil {
-			return
+		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if _, err := w.Write(chunk); err != nil {
+			return err
 		}
+		if stream {
+			_ = controller.Flush()
+		}
+		return nil
+	})
+	if reservation != 0 && ctx.Err() == nil {
+		charge = measured
 	}
 }

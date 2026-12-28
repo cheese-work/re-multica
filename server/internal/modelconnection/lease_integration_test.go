@@ -40,7 +40,7 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 
 	const dummyKey = "upstream-fixture"
 	var calls atomic.Int32
-	var hold atomic.Bool
+	var hold, settle atomic.Bool
 	dispatched := make(chan struct{}, 1)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+dummyKey || r.Header.Get("X-Api-Key") != "" {
@@ -52,11 +52,26 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 		case "/v1/models":
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"data":[{"id":%q}]}`, Model)
+		case "/v1/messages/count_tokens":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"input_tokens":100}`)
 		case "/v1/messages":
-			calls.Add(1)
+			count := calls.Add(1)
+			if settle.Load() && count%2 == 0 {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"type":"message","model":%q,"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":10}}`, Model)
+				return
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "event: message_start\ndata: {}\n\n")
+			if !settle.Load() {
+				fmt.Fprint(w, "event: message_start\ndata: {}\n\n")
+			}
 			w.(http.Flusher).Flush()
+			if settle.Load() {
+				fmt.Fprintf(w, "data: {\"type\":\"message_start\",\"message\":{\"model\":%q,\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":20,\"cache_read_input_tokens\":10}}}\n\n", Model)
+				fmt.Fprint(w, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":10}}\n\n")
+				fmt.Fprint(w, "data: {\"type\":\"message_stop\"}\n\n")
+			}
 			if hold.Load() {
 				dispatched <- struct{}{}
 				<-r.Context().Done()
@@ -95,9 +110,13 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	request := func(server *Service, bearer, apiKey string) *httptest.ResponseRecorder {
+	request := func(server *Service, bearer, apiKey string, countTokens ...bool) *httptest.ResponseRecorder {
 		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"fixture"}],"max_tokens":16,"stream":true}`, Model)
-		r := httptest.NewRequestWithContext(ctx, "POST", ProxyPath+"/v1/messages?beta=true", strings.NewReader(body))
+		path := ProxyPath + "/v1/messages"
+		if len(countTokens) != 0 {
+			path += "/count_tokens"
+		}
+		r := httptest.NewRequestWithContext(ctx, "POST", path+"?beta=true", strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+bearer)
 		if apiKey != "" {
 			r.Header.Set("X-Api-Key", apiKey)
@@ -149,12 +168,27 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settle.Store(true)
+	for i := range 8 {
+		if w := request(&replica, newToken, "", true); w.Code != 200 {
+			t.Fatalf("count_tokens %d: %d %s", i, w.Code, w.Body)
+		}
+		if w := request(&replica, newToken, ""); w.Code != 200 {
+			t.Fatalf("settled request %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	var spent int
+	f.QueryRow(t, "SELECT reserved_microusd FROM model_run_budget WHERE run_id=$1", task).Scan(&spent)
+	if want := Reservation + 8*191; spent != want {
+		t.Fatalf("logical run charge = %d, want %d", spent, want)
+	}
+	settle.Store(false)
 	for i := 1; i < Budget/Reservation; i++ {
 		if w := request(&replica, newToken, ""); w.Code != 200 {
 			t.Fatalf("request %d: %d %s", i, w.Code, w.Body)
 		}
 	}
-	if w := request(&replica, newToken, ""); w.Code != 429 || calls.Load() != Budget/Reservation {
+	if w := request(&replica, newToken, ""); w.Code != 429 || calls.Load() != Budget/Reservation+8 {
 		t.Fatalf("retry exceeded the logical run budget: status %d, calls %d", w.Code, calls.Load())
 	}
 	if source, err := s.Source(ctx, retry); source != "multica" || err != nil {

@@ -1,4 +1,24 @@
 {
+  "model_connections": {
+    "title": "Conexões de modelos",
+    "loading": "Carregando a conexão do modelo...",
+    "load_failed": "Não foi possível carregar as configurações da conexão do modelo.",
+    "enabled": "O Multica é a fonte padrão no ambiente de execução do Claude selecionado.",
+    "disabled": "O Claude usa as credenciais do ambiente de execução.",
+    "unavailable": "As conexões de modelos não estão disponíveis neste servidor.",
+    "runtime": "Ambiente do Claude",
+    "choose_runtime": "Escolha um ambiente registrado",
+    "key": "Chave do Sub2API",
+    "save": "Salvar",
+    "enable": "Usar como padrão",
+    "test": "Testar",
+    "disable": "Desativar",
+    "save_failed": "Não foi possível salvar. Verifique a chave e o registro do ambiente.",
+    "testing": "Testando a chave salva...",
+    "test_failed": "Não foi possível acessar o modelo do Claude configurado.",
+    "test_passed": "A conexão tem acesso ao modelo do Claude configurado.",
+    "run_source": "Fonte do modelo: Multica"
+  },
   "issue_statuses": {
     "title": "Status de tarefas",
     "loading": "Carregando status...",

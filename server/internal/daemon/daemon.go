@@ -11038,6 +11038,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	if task.Agent != nil {
 		agentCustomEnv = task.Agent.CustomEnv
 	}
+	if managedConfig != "" {
+		agentCustomEnv = agent.ManagedClaudeCustomEnv(agentCustomEnv)
+	}
 	customSetsGHToken := customEnvHasNonEmptyKey(agentCustomEnv, "GH_TOKEN")
 	customHasGHCred := customEnvHasExplicitGHCredential(agentCustomEnv)
 	customSetsGHConfigDir := customEnvHasNonEmptyKey(agentCustomEnv, "GH_CONFIG_DIR")

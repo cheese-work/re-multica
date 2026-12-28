@@ -1,7 +1,7 @@
 {
   "model_connections": {
     "title": "Model connections",
-    "loading": "Loading model connection…",
+    "loading": "Loading model connection...",
     "load_failed": "Could not load model connection settings.",
     "enabled": "Multica is the default source on the selected Claude runtime.",
     "disabled": "Claude uses credentials on the runtime.",
@@ -14,7 +14,7 @@
     "test": "Test",
     "disable": "Disable",
     "save_failed": "Could not save. Check the key and runtime enrollment.",
-    "testing": "Testing the saved key…",
+    "testing": "Testing the saved key...",
     "test_failed": "Could not access the configured Claude model.",
     "test_passed": "The connection can see the configured Claude model.",
     "run_source": "Model source: Multica"

@@ -1,4 +1,24 @@
 {
+  "model_connections": {
+    "title": "モデル接続",
+    "loading": "モデル接続を読み込み中...",
+    "load_failed": "モデル接続の設定を読み込めませんでした。",
+    "enabled": "選択した Claude ランタイムでは Multica が既定の接続先です。",
+    "disabled": "Claude はランタイム上の認証情報を使用します。",
+    "unavailable": "このサーバーではモデル接続を利用できません。",
+    "runtime": "Claude ランタイム",
+    "choose_runtime": "登録済みランタイムを選択",
+    "key": "Sub2API キー",
+    "save": "保存",
+    "enable": "既定として使用",
+    "test": "テスト",
+    "disable": "無効にする",
+    "save_failed": "保存できませんでした。キーとランタイムの登録を確認してください。",
+    "testing": "保存済みのキーをテスト中...",
+    "test_failed": "設定された Claude モデルにアクセスできませんでした。",
+    "test_passed": "設定された Claude モデルにアクセスできます。",
+    "run_source": "モデルの接続元: Multica"
+  },
   "issue_statuses": {
     "title": "タスクステータス",
     "loading": "ステータスを読み込み中…",

@@ -1,4 +1,24 @@
 {
+  "model_connections": {
+    "title": "模型连接",
+    "loading": "正在加载模型连接...",
+    "load_failed": "无法加载模型连接设置。",
+    "enabled": "Multica 是所选 Claude 运行环境的默认来源。",
+    "disabled": "Claude 使用运行环境中的凭据。",
+    "unavailable": "此服务器不支持模型连接。",
+    "runtime": "Claude 运行环境",
+    "choose_runtime": "选择已注册的运行环境",
+    "key": "Sub2API 密钥",
+    "save": "保存",
+    "enable": "设为默认",
+    "test": "测试",
+    "disable": "停用",
+    "save_failed": "无法保存。请检查密钥和运行环境的注册状态。",
+    "testing": "正在测试已保存的密钥...",
+    "test_failed": "无法访问已配置的 Claude 模型。",
+    "test_passed": "此连接可以访问已配置的 Claude 模型。",
+    "run_source": "模型来源：Multica"
+  },
   "issue_statuses": {
     "title": "任务状态",
     "loading": "正在加载状态...",
