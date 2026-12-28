@@ -293,6 +293,7 @@ type AgentTaskQueue struct {
 	TranscriptPurgedBy pgtype.UUID        `json:"transcript_purged_by"`
 	FirstDispatchedAt  pgtype.Timestamptz `json:"first_dispatched_at"`
 	NotBefore          pgtype.Timestamptz `json:"not_before"`
+	ClaimedProjectID   pgtype.UUID        `json:"claimed_project_id"`
 }
 
 type AgentTaskRunPreset struct {

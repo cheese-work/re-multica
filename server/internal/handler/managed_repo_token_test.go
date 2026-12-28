@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
@@ -21,7 +23,7 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 	const daemonID = "managed-repo-token-test"
 
 	configureManagedRepoGrantEncryption(t)
-	newFakeRepositoryGitHub(t, "example")
+	fake := newFakeRepositoryGitHub(t, "example")
 	linkGitHubInstallation(t, testWorkspaceID, "example")
 	dbfx.Exec(t, `UPDATE workspace SET settings = settings || '{"agent_git_identity_mode":"bot"}'::jsonb WHERE id=$1`, testWorkspaceID)
 
@@ -40,9 +42,9 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 	agentID := dbfx.Agent(t, "Token agent", runtimeID, testutil.Cols{"owner_id": member})
 	issueID := dbfx.Issue(t, "Token scope", testutil.Cols{"project_id": project})
 	taskID := dbfx.Task(t, agentID, testutil.Cols{
-		"issue_id": issueID, "runtime_id": runtimeID, "status": "running",
-		"started_at": testutil.Raw("now()"), "originator_user_id": member, "accountable_user_id": member,
+		"issue_id": issueID, "runtime_id": runtimeID, "originator_user_id": member, "accountable_user_id": member,
 	})
+	claimAndStartManagedRepoTestTask(t, agentID, runtimeID, taskID)
 
 	chatID := dbfx.ChatSession(t, agentID, testutil.Cols{"creator_id": member, "project_id": project})
 	chatTaskID := dbfx.Task(t, agentID, testutil.Cols{
@@ -116,6 +118,57 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 				}
 			}
 		})
+	}
+	assertRefusedBeforeMint := func(t *testing.T, taskID, repoURL string) {
+		t.Helper()
+		fake.mu.Lock()
+		before := len(fake.requests)
+		fake.mu.Unlock()
+
+		r := newRequest(http.MethodPost, path, daemonGitHubRepoTokenRequest{RepoURL: repoURL, TaskID: taskID})
+		r.Header.Set("X-User-ID", member)
+		w := httptest.NewRecorder()
+		testHandler.IssueDaemonGitHubRepoToken(w, withURLParam(r, "workspaceId", testWorkspaceID))
+
+		fake.mu.Lock()
+		requests := len(fake.requests) - before
+		fake.mu.Unlock()
+		if w.Code != http.StatusForbidden || requests != 0 || bytes.Contains(w.Body.Bytes(), []byte(fakeRepositoryToken)) {
+			t.Fatalf("repository credential request: HTTP %d, upstream calls %d, want HTTP 403 and no mint", w.Code, requests)
+		}
+	}
+	t.Run("issue moved after claim", func(t *testing.T) {
+		destination := dbfx.Project(t, "Token scope destination")
+		dbfx.Exec(t, `INSERT INTO project_resource (project_id,workspace_id,resource_type,resource_ref,position)
+			VALUES ($1,$2,'github_repo',jsonb_build_object('url',$3::text),0)`, destination, testWorkspaceID, other)
+		dbfx.Cleanup(t, "DELETE FROM project_resource WHERE project_id=$1", destination)
+		dbfx.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", issueID, destination)
+		t.Cleanup(func() { dbfx.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", issueID, project) })
+		assertRefusedBeforeMint(t, taskID, other)
+	})
+	t.Run("running issue without a claim snapshot", func(t *testing.T) {
+		legacyIssue := dbfx.Issue(t, "Legacy token scope", testutil.Cols{"project_id": project})
+		legacyTask := dbfx.Task(t, agentID, testutil.Cols{
+			"issue_id": legacyIssue, "runtime_id": runtimeID, "status": "running",
+			"started_at": testutil.Raw("now()"), "originator_user_id": member, "accountable_user_id": member,
+		})
+		assertRefusedBeforeMint(t, legacyTask, repo)
+	})
+}
+
+func claimAndStartManagedRepoTestTask(t *testing.T, agentID, runtimeID, taskID string) {
+	t.Helper()
+	claimed, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
+		AgentID: parseUUID(agentID), RuntimeID: parseUUID(runtimeID), PrepareLeaseSecs: time.Minute.Seconds(),
+	})
+	if err != nil {
+		t.Fatalf("claim fixture task: %v", err)
+	}
+	if claimed.ID != parseUUID(taskID) {
+		t.Fatalf("claimed task %s, want %s", uuidToString(claimed.ID), taskID)
+	}
+	if _, err := testHandler.Queries.StartAgentTaskWithSupplement(t.Context(), db.StartAgentTaskWithSupplementParams{TaskID: claimed.ID}); err != nil {
+		t.Fatalf("start fixture task: %v", err)
 	}
 }
 

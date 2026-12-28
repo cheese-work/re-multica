@@ -77,9 +77,9 @@ func TestManagedGitHubGrantRevokesIssuedToken(t *testing.T) {
 			dbfx.Cleanup(t, "DELETE FROM project_member WHERE project_id=$1", projectID)
 			issueID := dbfx.Issue(t, "Managed grant issue", testutil.Cols{"project_id": projectID})
 			taskID := dbfx.Task(t, agentID, testutil.Cols{
-				"issue_id": issueID, "runtime_id": runtimeID, "status": "running",
-				"started_at": testutil.Raw("now()"), "originator_user_id": triggerID, "accountable_user_id": triggerID,
+				"issue_id": issueID, "runtime_id": runtimeID, "originator_user_id": triggerID, "accountable_user_id": triggerID,
 			})
+			claimAndStartManagedRepoTestTask(t, agentID, runtimeID, taskID)
 			mint := func() *httptest.ResponseRecorder {
 				r := newOwnerDaemonRequest(http.MethodPost, "/github/repo-token", daemonGitHubRepoTokenRequest{TaskID: taskID, RepoURL: repo})
 				w := httptest.NewRecorder()

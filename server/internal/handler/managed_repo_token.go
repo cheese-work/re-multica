@@ -112,8 +112,11 @@ func (h *Handler) managedRepoTokenScope(ctx context.Context, ws db.Workspace, ta
 func (h *Handler) managedRepoTokenProject(ctx context.Context, wsID pgtype.UUID, task db.AgentTaskQueue, people *[]pgtype.UUID) (pgtype.UUID, bool) {
 	switch {
 	case task.IssueID.Valid:
+		if !task.ClaimedProjectID.Valid {
+			return pgtype.UUID{}, false
+		}
 		issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: task.IssueID, WorkspaceID: wsID})
-		return issue.ProjectID, err == nil
+		return task.ClaimedProjectID, err == nil && issue.ProjectID == task.ClaimedProjectID
 	case task.ChatSessionID.Valid:
 		chat, err := h.Queries.GetChatSession(ctx, task.ChatSessionID)
 		*people = append(*people, chat.CreatorID)
