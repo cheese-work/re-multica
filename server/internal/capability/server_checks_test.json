@@ -49,7 +49,7 @@
   {"path":"server/internal/handler/daemon.go","source":"if err != nil || (projectaccess.IsGuestRole(member.Role) && !middleware.GuestMayRequest(r)) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/daemon.go","source":"if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {","capability":"runtime.manage.any","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/daemon.go","source":"return err == nil && capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true})","capability":"runtime.read","roles":"OAM","occurrence":1},
-  {"path":"server/internal/handler/daemon.go","source":"if projectaccess.IsGuestRole(member.Role) {","capability":"runtime.read","roles":"OAM","occurrence":1},
+  {"path":"server/internal/handler/daemon.go","source":"if !capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true}) {","capability":"runtime.read","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/dashboard_metrics.go","source":"AllScopes: actor == \"member\" && roleAllowed(member.Role, \"owner\", \"admin\")}","capability":"metrics.read.any","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/delivery_reconcile.go","source":"if _, ok := h.requireWorkspaceRole(w, r, workspaceID, \"workspace not found\", \"owner\", \"admin\"); !ok {","capability":"delivery.reconcile","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/deployment.go","source":"member, ok := h.requireWorkspaceRole(w, r, h.resolveWorkspaceID(r), \"workspace not found\", \"owner\", \"admin\")","capability":"deployment.record","roles":"OA","occurrence":1},

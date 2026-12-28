@@ -2076,7 +2076,7 @@ func (h *Handler) daemonConnectionPrincipalIsMember(ctx context.Context, identit
 	if err != nil {
 		return false, err
 	}
-	if projectaccess.IsGuestRole(member.Role) {
+	if !capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true}) {
 		return false, nil
 	}
 	h.cacheMembership(ctx, member)
