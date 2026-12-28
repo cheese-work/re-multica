@@ -18,6 +18,7 @@ import { Server, Settings2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import { ObjectSection, ObjectSectionAction, ObjectSectionCard } from "../../layout/object-page";
+import { SandboxReadings } from "../../runtimes/components/sandbox-reading";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import {
   FILL_TONE,
@@ -106,6 +107,7 @@ export function AgentWhereItRunsSection({
         <ol className="divide-y">
           {rows.map(({ id, blocked }, index) => (
             <MachineRow key={id} position={index + 1} {...rowOf(id)} current={index === currentIndex}>
+              <SandboxReadings scope="agent" entries={[{ runtime: byId.get(id) }]} />
               {index === currentIndex && (
                 <span className="font-medium text-brand">{t(($) => $.runtime_order.where.runs_here)}</span>
               )}

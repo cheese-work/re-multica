@@ -41,6 +41,7 @@ import {
   memberListOptions,
   workspaceKeys,
 } from "@multica/core/workspace/queries";
+import { AgentDetailSandboxReading } from "./agent-sandbox-reading";
 import { runtimeListOptions } from "@multica/core/runtimes";
 import { useAgentPermissions } from "@multica/core/permissions";
 import { Button } from "@multica/ui/components/ui/button";
@@ -140,7 +141,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
     error: agentsError,
     refetch: refetchAgents,
   } = useQuery(agentListOptions(wsId));
-  const { data: runtimes = [] } = useQuery(runtimeListOptions(wsId));
+  const { data: runtimes = [] } = useQuery({ ...runtimeListOptions(wsId), refetchInterval: 30_000 });
   const { data: members = [] } = useQuery(memberListOptions(wsId));
 
   // Single workspace-level presence pass; this page just reads its slot.
@@ -713,6 +714,7 @@ export function AgentDetailPage({ agentId }: AgentDetailPageProps) {
                 ) : null
               }
             />
+            <AgentDetailSandboxReading agent={agent} runtimes={runtimes} />
             <AgentChannelLinks agent={agent} />
             {notices.length > 0 && <div className="space-y-2">{notices}</div>}
             {!isArchived && (

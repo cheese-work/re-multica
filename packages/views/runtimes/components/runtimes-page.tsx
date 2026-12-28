@@ -34,7 +34,8 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
+import { SandboxReadings } from "./sandbox-reading";
+import { daemonSlotsRefetchInterval, runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -201,7 +202,10 @@ export function RuntimesPage({
   const restoreScrollRef = useRestoredScrollRef("runtimes");
 
   const { data: runtimes = [], isLoading: runtimesLoading } = useQuery(
-    runtimeListWithSlotsOptions(wsId),
+    {
+    ...runtimeListWithSlotsOptions(wsId),
+    refetchInterval: (query) => daemonSlotsRefetchInterval(query.state.data) || 30_000,
+  },
   );
   const { data: runtimeProfiles = [], isLoading: profilesLoading } = useQuery(
     runtimeProfileListOptions(wsId),
@@ -774,7 +778,7 @@ function RuntimeNameCell({
       return (
         <CollectionNameCell
           icon={<Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
-          title={machine.title}
+          title={<span className="block min-w-0">{machine.title}<SandboxReadings scope="machine" entries={machine.runtimes.map((runtime) => ({ runtime, name: runtime.name }))} /></span>}
           badges={
             machine.isCurrent ? (
               <CollectionTag>{t(($) => $.machine.this_machine)}</CollectionTag>

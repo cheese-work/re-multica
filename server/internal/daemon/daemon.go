@@ -1096,6 +1096,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runUpdateFn = d.runUpdate
 	d.updateGate = newUpdateGate(cfg.UpdateJournalDir)
 	client.holdSince = d.providerHoldSince
+	client.sandboxReport = d.runtimeSandboxReport
 	return d
 }
 
@@ -3364,6 +3365,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		"failed_profiles":   failedProfiles,
 	}
 
+	req["sandboxes"] = d.registerSandboxReports(runtimes)
 	resp, err := d.client.Register(ctx, req)
 	if err != nil {
 		return nil, "", fmt.Errorf("register runtimes: %w", err)
@@ -3414,6 +3416,7 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 		// report profile failures either.
 		"failed_profiles": []map[string]string{},
 	}
+	req["sandboxes"] = d.registerSandboxReports(runtimes)
 	resp, err := d.client.Register(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("register builtin runtimes: %w", err)

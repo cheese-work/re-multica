@@ -1,4 +1,15 @@
 {
+  "sandbox": {
+    "on": "Sandbox on",
+    "off": "Sandbox off",
+    "inside": "In sandbox",
+    "outside": "Outside sandbox",
+    "maintenance_machine": "Sandbox off · Host maintenance",
+    "maintenance": "Host maintenance, outside sandbox",
+    "unknown": "Sandbox unknown",
+    "mixed": "Mixed sandbox states",
+    "recovery": "Pause new runs and set sandbox = \"on\" in rc-run.toml on this machine."
+  },
   "page": {
     "title": "Runtimes",
     "scope_mine": "Mine",
