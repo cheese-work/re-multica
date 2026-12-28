@@ -28,6 +28,7 @@ type Connector struct {
 	Slug, Name, Category string
 	WorkspaceID          string
 	BaseURL              string
+	HumanOnly            bool
 	// Header carries Secret on every request.
 	Header, Secret string
 	Queries        []Query

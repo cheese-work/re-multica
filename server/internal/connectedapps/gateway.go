@@ -68,10 +68,10 @@ type run struct {
 // authenticates with the bearer token minted at claim; the token only works
 // while its task is dispatched or running.
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.serveRPC(w, r, s.dispatch)
+	s.serveRPC(w, r, "", s.dispatch)
 }
 
-func (s *Service) serveRPC(w http.ResponseWriter, r *http.Request, dispatch func(context.Context, *run, rpcRequest) (rpcResponse, bool)) {
+func (s *Service) serveRPC(w http.ResponseWriter, r *http.Request, connectorSlug string, dispatch func(context.Context, *run, rpcRequest) (rpcResponse, bool)) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -86,6 +86,10 @@ func (s *Service) serveRPC(w http.ResponseWriter, r *http.Request, dispatch func
 	rn, err := s.loadRun(r.Context(), taskID)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if _, ok := rn.apps[connectorSlug]; connectorSlug != "" && !ok {
+		http.NotFound(w, r)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxGatewayBody+1))
@@ -160,6 +164,10 @@ func (s *Service) loadRun(ctx context.Context, taskID string) (*run, error) {
 			return nil, err
 		}
 	}
+	projectID, err := s.checkRunProjects(ctx, task, agent)
+	if err != nil {
+		return nil, err
+	}
 	apps, err := s.q.ListAgentApps(ctx, agent.ID)
 	if err != nil {
 		return nil, err
@@ -173,8 +181,9 @@ func (s *Service) loadRun(ctx context.Context, taskID string) (*run, error) {
 		apps:        map[string]db.AgentApp{},
 	}
 	for _, app := range apps {
-		if rn.catalog.Allows(app.ToolkitSlug) {
-			rn.apps[NormalizeSlug(app.ToolkitSlug)] = app
+		slug := NormalizeSlug(app.ToolkitSlug)
+		if rn.catalog.Allows(app.ToolkitSlug) && s.connectorAvailable(ctx, rn.workspaceID, projectID, slug) {
+			rn.apps[slug] = app
 		}
 	}
 	return rn, nil
@@ -678,6 +687,9 @@ func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summ
 	}
 	app, ok := rn.apps[slug]
 	if !ok {
+		if remote, exists := s.RemoteApp(slug); exists && remote.connector != nil {
+			return textResult(fmt.Sprintf("there is no app with the slug %q", slug), true)
+		}
 		return s.requestNewApp(ctx, rn, slug, summary)
 	}
 	requestedScopes := parseRequestedScopes(rawScopes)
