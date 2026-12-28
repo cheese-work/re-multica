@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"runtime"
@@ -55,19 +56,9 @@ var ciWaitHookCmd = &cobra.Command{
 		case "Grep":
 			reason = ciguard.CheckGradleFileRead(in.ToolInput.Path, cwd, in.ToolInput.Pattern, in.ToolInput.OutputMode, true)
 		case "Bash":
-			reason = ciguard.CheckGradleBashRead(in.ToolInput.Command, cwd)
-			if reason == "" {
-				reason = ciguard.CheckSecrets(in.ToolInput.Command, cwd)
-			}
-			if reason == "" {
-				reason = ciguard.CheckSimbox(in.ToolInput.Command, cwd, runtime.GOOS)
-			}
-			if reason == "" {
-				reason = daemon.PollingCommand(in.ToolInput.Command)
-			}
-			if reason == "" {
-				reason = ciguard.CheckWholeSuite(in.ToolInput.Command)
-			}
+			command := in.ToolInput.Command
+			reason = cmp.Or(ciguard.CheckAppleSim(command, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd),
+				ciguard.CheckSecrets(command, cwd), daemon.PollingCommand(command), ciguard.CheckWholeSuite(command))
 		}
 		if reason != "" {
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"hookSpecificOutput": map[string]any{

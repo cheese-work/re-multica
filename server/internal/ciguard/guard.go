@@ -30,6 +30,9 @@ var (
 	sleepRedirect   = regexp.MustCompile(`^\d*(?:>>?|<)`)
 	sleepUnits      = map[byte]float64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 	commandPrefixes = map[string]bool{"": true, "!": true, "{": true, "do": true, "then": true, "else": true, "time": true, "env": true, "sudo": true, "command": true, "exec": true, "nohup": true}
+	// A simple command that fetches, installs or starts simbox or x86sim (RC-971).
+	appleSim = regexp.MustCompile(`(?:^|\x00)\s*(?:(?:ba|z)?sh -l?c\s+["'$(]*|(?:sudo|env|nohup|exec|timeout \S+|python[0-9.]* -m|\w+=\S*)\s+)*(?:\S*/)?` +
+		`(?:(?:simbox(?:-v2)?|x86sim(?:-[^\s/]*AppImage)?)(?:[\s"'\x00]|$)|(?:uvx?|pipx?|pip3|cargo|brew|curl|wget|git(?: -C \S+)? clone|gh (?:repo clone|release download))\s[^\x00]*(?:simbox|x86sim))`)
 )
 
 // WaitInstead tells a run how to wait without holding its slot. A checks wakeup
@@ -51,6 +54,14 @@ func CheckCommand(command string) string {
 		wait = "a shell loop that sleeps between checks"
 	}
 	return refusal(wait)
+}
+
+// CheckAppleSim keeps a Linux run from installing simbox out of habit: it breaks the Apple licence. Not a sandbox.
+func CheckAppleSim(command, goos string) string {
+	if goos == "linux" && appleSim.MatchString(strings.Join(segments(strings.ReplaceAll(command, "\\\n", " ")), "\x00")) {
+		return "Refused on Linux: simbox and x86sim run the Apple simulator outside Apple hardware, against the Apple licence. Build iOS with xcodebuild on a Mac. Only reading or naming it? Use gh api, or put the text in a file."
+	}
+	return ""
 }
 
 // ShellLoopSleeps reports a sleep command inside a do … done block, wherever
@@ -109,10 +120,6 @@ func sleepMayWait(args []string) bool {
 
 // CheckArgs is CheckCommand for a PATH shim's argv; it splits only a timeout's.
 func CheckArgs(argv []string) string {
-	// Only Linux daemons write these shims.
-	if len(argv) > 0 && slices.Contains(SimboxBinaries, filepath.Base(argv[0])) {
-		return SimboxRefusal
-	}
 	if len(argv) > 0 && filepath.Base(argv[0]) == "timeout" {
 		return refusal(findWait(strings.Join(argv, " "), 0))
 	}

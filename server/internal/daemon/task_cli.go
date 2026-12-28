@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -96,12 +95,7 @@ func configureGHGuard(env map[string]string, dir, repos string) error {
 func guardShims(cli, goos string) map[string]string {
 	posix := "#!/bin/sh\nexec '" + strings.ReplaceAll(cli, "'", `'\''`) + "' "
 	shims := map[string]string{"gh": posix + "gh-guard -- \"$@\"\n"}
-	waitGuarded := []string{"sleep", "watch", "timeout"}
-	if goos == "linux" {
-		// RC-971: simbox and x86sim are refused by name on every runtime.
-		waitGuarded = append(waitGuarded, ciguard.SimboxBinaries...)
-	}
-	for _, name := range waitGuarded {
+	for _, name := range []string{"sleep", "watch", "timeout"} {
 		shims[name] = posix + "wait-guard -- " + name + " \"$@\"\n"
 	}
 	if goos == "windows" {
