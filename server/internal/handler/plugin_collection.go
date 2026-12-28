@@ -180,7 +180,6 @@ func (h *Handler) pluginHiddenProjects(r *http.Request, caller service.PluginAct
 }
 
 // Docs callbacks are refused: an issue grant never implies workspace Docs access.
-func (h *Handler) GetPluginDoc(w http.ResponseWriter, r *http.Request) { h.ListPluginDocs(w, r) }
 func (h *Handler) ListPluginDocs(w http.ResponseWriter, r *http.Request) {
 	caller, actor, ok := h.pluginCaller(w, r, plugincontract.ScopeDocsRead)
 	if !ok {

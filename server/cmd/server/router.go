@@ -153,7 +153,7 @@ func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
 	r.Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
 	r.Get(publicapiv1.PathIssues, h.ListPluginIssues)
 	r.Get("/docs", h.ListPluginDocs)
-	r.Get("/docs/{doc_id}", h.GetPluginDoc)
+	r.Get("/docs/{doc_id}", h.ListPluginDocs)
 	r.Get(publicapiv1.PathIssue, h.GetPluginIssue)
 	r.Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
 	r.Get(publicapiv1.PathIssueComments, h.ListPluginComments)

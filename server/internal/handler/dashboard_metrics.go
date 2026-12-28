@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -111,7 +112,7 @@ func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	connector := source != ""
-	if !hidden.Empty() || (connector && !roleAllowed(actor.Member.Role, "owner", "admin")) {
+	if !hidden.Empty() || (connector && !capability.Can(actor.Member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})) {
 		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "", "metric query is unavailable to this viewer")
 		return
 	}

@@ -8,4 +8,4 @@
 - **Scope:** `apps/web/app/[workspaceSlug]/(dashboard)/plugins/`, the existing plugin surface host, and a viewer-authorized named metrics endpoint over the browser bridge.
 - **Retire when:** Upstream offers workspace plugin pages and named metric queries bound to the signed-in viewer.
 - **Rollback:** Revert the PR. No migration.
-- **Upstream checked:** 03bb86c6b44d21cebb2776e892f5b06ede57f16e 2026-12-28; nearest: [custom page proposal](https://github.com/multica-ai/multica/issues/6723) and [plugin issue panels](https://github.com/multica-ai/multica/blob/03bb86c6b44d21cebb2776e892f5b06ede57f16e/packages/views/plugins/plugin-panel-section.tsx); lacks: workspace plugin surface and named metrics scope.
+- **Upstream checked:** 03bb86c6b44d21cebb2776e892f5b06ede57f16e 2026-12-28; nearest: https://github.com/multica-ai/multica/issues/6723; lacks: workspace plugin surface and named metrics scope.
