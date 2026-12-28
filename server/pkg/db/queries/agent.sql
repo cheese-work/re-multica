@@ -3442,14 +3442,14 @@ LIMIT @row_limit;
 -- Counts the same rows the agent's run history lists (ListAgentTasks): the
 -- visibility predicate is copied verbatim so the planner can prove
 -- idx_agent_task_queue_history_page applies and count each agent's window
--- within the requested time window.
+-- from that index alone, instead of reading the agent's whole task history
+-- from the heap to filter on created_at.
 SELECT
     atq.agent_id,
     COUNT(*)::int AS run_count
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
-  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
            AND atq.status IN ('deferred', 'cancelled'))
   AND atq.created_at > now() - INTERVAL '30 days'
@@ -3471,6 +3471,8 @@ GROUP BY atq.agent_id;
 -- not the historical trend.
 -- Keep total activity separate from outcomes: cancelled runs belong in the
 -- history, but success rate is completed / (completed + failed).
+-- idx_agent_task_queue_agent_completed_activity covers every column read
+-- here; keep its INCLUDE list in step when this query reads another column.
 SELECT
     atq.agent_id,
     DATE_TRUNC('day', atq.completed_at)::timestamptz AS bucket,
@@ -3484,7 +3486,39 @@ SELECT
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
-  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id, bucket
+ORDER BY atq.agent_id, bucket;
+
+-- name: GetWorkspaceAgentRunCountsScoped :many
+SELECT
+    atq.agent_id,
+    COUNT(*)::int AS run_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, sqlc.arg('hidden_project_ids')::uuid[])
+  AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
+           AND atq.status IN ('deferred', 'cancelled'))
+  AND atq.created_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id;
+
+-- name: GetWorkspaceAgentActivity30dScoped :many
+SELECT
+    atq.agent_id,
+    DATE_TRUNC('day', atq.completed_at)::timestamptz AS bucket,
+    COUNT(*)::int AS task_count,
+    COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'completed')::int AS completed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count,
+    COALESCE(SUM(EXTRACT(EPOCH FROM (atq.completed_at - atq.started_at)) * 1000)
+        FILTER (WHERE atq.completed_at > atq.started_at), 0)::float8 AS duration_ms,
+    COUNT(*) FILTER (WHERE atq.completed_at > atq.started_at)::int AS duration_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, sqlc.arg('hidden_project_ids')::uuid[])
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at > now() - INTERVAL '30 days'
 GROUP BY atq.agent_id, bucket

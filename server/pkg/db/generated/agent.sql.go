@@ -5875,17 +5875,11 @@ SELECT
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
-  AND ($2::uuid[] IS NULL OR rollup_task_visible(atq, $2::uuid[]))
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at > now() - INTERVAL '30 days'
 GROUP BY atq.agent_id, bucket
 ORDER BY atq.agent_id, bucket
 `
-
-type GetWorkspaceAgentActivity30dParams struct {
-	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
-	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
-}
 
 type GetWorkspaceAgentActivity30dRow struct {
 	AgentID        pgtype.UUID        `json:"agent_id"`
@@ -5914,8 +5908,10 @@ type GetWorkspaceAgentActivity30dRow struct {
 // not the historical trend.
 // Keep total activity separate from outcomes: cancelled runs belong in the
 // history, but success rate is completed / (completed + failed).
-func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, arg GetWorkspaceAgentActivity30dParams) ([]GetWorkspaceAgentActivity30dRow, error) {
-	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30d, arg.WorkspaceID, arg.HiddenProjectIds)
+// idx_agent_task_queue_agent_completed_activity covers every column read
+// here; keep its INCLUDE list in step when this query reads another column.
+func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, workspaceID pgtype.UUID) ([]GetWorkspaceAgentActivity30dRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30d, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -5943,6 +5939,72 @@ func (q *Queries) GetWorkspaceAgentActivity30d(ctx context.Context, arg GetWorks
 	return items, nil
 }
 
+const getWorkspaceAgentActivity30dScoped = `-- name: GetWorkspaceAgentActivity30dScoped :many
+SELECT
+    atq.agent_id,
+    DATE_TRUNC('day', atq.completed_at)::timestamptz AS bucket,
+    COUNT(*)::int AS task_count,
+    COUNT(*) FILTER (WHERE atq.status = 'failed')::int AS failed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'completed')::int AS completed_count,
+    COUNT(*) FILTER (WHERE atq.status = 'cancelled')::int AS cancelled_count,
+    COALESCE(SUM(EXTRACT(EPOCH FROM (atq.completed_at - atq.started_at)) * 1000)
+        FILTER (WHERE atq.completed_at > atq.started_at), 0)::float8 AS duration_ms,
+    COUNT(*) FILTER (WHERE atq.completed_at > atq.started_at)::int AS duration_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, $2::uuid[])
+  AND atq.completed_at IS NOT NULL
+  AND atq.completed_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id, bucket
+ORDER BY atq.agent_id, bucket
+`
+
+type GetWorkspaceAgentActivity30dScopedParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type GetWorkspaceAgentActivity30dScopedRow struct {
+	AgentID        pgtype.UUID        `json:"agent_id"`
+	Bucket         pgtype.Timestamptz `json:"bucket"`
+	TaskCount      int32              `json:"task_count"`
+	FailedCount    int32              `json:"failed_count"`
+	CompletedCount int32              `json:"completed_count"`
+	CancelledCount int32              `json:"cancelled_count"`
+	DurationMs     float64            `json:"duration_ms"`
+	DurationCount  int32              `json:"duration_count"`
+}
+
+func (q *Queries) GetWorkspaceAgentActivity30dScoped(ctx context.Context, arg GetWorkspaceAgentActivity30dScopedParams) ([]GetWorkspaceAgentActivity30dScopedRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentActivity30dScoped, arg.WorkspaceID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetWorkspaceAgentActivity30dScopedRow{}
+	for rows.Next() {
+		var i GetWorkspaceAgentActivity30dScopedRow
+		if err := rows.Scan(
+			&i.AgentID,
+			&i.Bucket,
+			&i.TaskCount,
+			&i.FailedCount,
+			&i.CompletedCount,
+			&i.CancelledCount,
+			&i.DurationMs,
+			&i.DurationCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getWorkspaceAgentRunCounts = `-- name: GetWorkspaceAgentRunCounts :many
 SELECT
     atq.agent_id,
@@ -5950,17 +6012,11 @@ SELECT
 FROM agent_task_queue atq
 JOIN agent a ON a.id = atq.agent_id
 WHERE a.workspace_id = $1
-  AND ($2::uuid[] IS NULL OR rollup_task_visible(atq, $2::uuid[]))
   AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
            AND atq.status IN ('deferred', 'cancelled'))
   AND atq.created_at > now() - INTERVAL '30 days'
 GROUP BY atq.agent_id
 `
-
-type GetWorkspaceAgentRunCountsParams struct {
-	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
-	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
-}
 
 type GetWorkspaceAgentRunCountsRow struct {
 	AgentID  pgtype.UUID `json:"agent_id"`
@@ -5974,9 +6030,10 @@ type GetWorkspaceAgentRunCountsRow struct {
 // Counts the same rows the agent's run history lists (ListAgentTasks): the
 // visibility predicate is copied verbatim so the planner can prove
 // idx_agent_task_queue_history_page applies and count each agent's window
-// within the requested time window.
-func (q *Queries) GetWorkspaceAgentRunCounts(ctx context.Context, arg GetWorkspaceAgentRunCountsParams) ([]GetWorkspaceAgentRunCountsRow, error) {
-	rows, err := q.db.Query(ctx, getWorkspaceAgentRunCounts, arg.WorkspaceID, arg.HiddenProjectIds)
+// from that index alone, instead of reading the agent's whole task history
+// from the heap to filter on created_at.
+func (q *Queries) GetWorkspaceAgentRunCounts(ctx context.Context, workspaceID pgtype.UUID) ([]GetWorkspaceAgentRunCountsRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentRunCounts, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -5984,6 +6041,50 @@ func (q *Queries) GetWorkspaceAgentRunCounts(ctx context.Context, arg GetWorkspa
 	items := []GetWorkspaceAgentRunCountsRow{}
 	for rows.Next() {
 		var i GetWorkspaceAgentRunCountsRow
+		if err := rows.Scan(&i.AgentID, &i.RunCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getWorkspaceAgentRunCountsScoped = `-- name: GetWorkspaceAgentRunCountsScoped :many
+SELECT
+    atq.agent_id,
+    COUNT(*)::int AS run_count
+FROM agent_task_queue atq
+JOIN agent a ON a.id = atq.agent_id
+WHERE a.workspace_id = $1
+  AND rollup_task_visible(atq, $2::uuid[])
+  AND NOT (atq.escalation_for_task_id IS NOT NULL AND atq.started_at IS NULL
+           AND atq.status IN ('deferred', 'cancelled'))
+  AND atq.created_at > now() - INTERVAL '30 days'
+GROUP BY atq.agent_id
+`
+
+type GetWorkspaceAgentRunCountsScopedParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type GetWorkspaceAgentRunCountsScopedRow struct {
+	AgentID  pgtype.UUID `json:"agent_id"`
+	RunCount int32       `json:"run_count"`
+}
+
+func (q *Queries) GetWorkspaceAgentRunCountsScoped(ctx context.Context, arg GetWorkspaceAgentRunCountsScopedParams) ([]GetWorkspaceAgentRunCountsScopedRow, error) {
+	rows, err := q.db.Query(ctx, getWorkspaceAgentRunCountsScoped, arg.WorkspaceID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetWorkspaceAgentRunCountsScopedRow{}
+	for rows.Next() {
+		var i GetWorkspaceAgentRunCountsScopedRow
 		if err := rows.Scan(&i.AgentID, &i.RunCount); err != nil {
 			return nil, err
 		}

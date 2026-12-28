@@ -163,4 +163,25 @@ func TestRollupUsageUsesCurrentTaskProjects(t *testing.T) {
 			t.Errorf("input tokens = %d, want %d", tokens, viewer.want)
 		}
 	}
+
+	guest := createPlainMember(t, f.marker+"-guest@multica.test")
+	dbfx.Exec(t, "UPDATE member SET role = 'guest' WHERE workspace_id = $1 AND user_id = $2", testWorkspaceID, guest)
+	addProjectMemberRow(t, f.projectID, guest)
+	req := newRequestAs(guest, http.MethodGet, "/", nil)
+	hidden, err := testHandler.hiddenProjects(req, testWorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var guestTokens int64
+	err = testPool.QueryRow(t.Context(), `
+		SELECT COALESCE(SUM(input_tokens), 0)::bigint
+		FROM rollup_usage_hourly(NULL, $1, now() - interval '1 day', $2)
+		WHERE model = $3
+	`, runtimeID, hidden.Param(), model).Scan(&guestTokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guestTokens != 59 {
+		t.Errorf("guest input tokens = %d, want 59", guestTokens)
+	}
 }

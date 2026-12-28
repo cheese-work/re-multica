@@ -29,15 +29,19 @@ RETURNS boolean LANGUAGE sql STABLE AS $$
                 JOIN autopilot a ON a.id = r.autopilot_id
                 WHERE r.id = task.autopilot_run_id AND rollup_project_visible(a.project_id, hidden)
             )
-            WHEN task.context->>'type' = 'quick_create' THEN
-                rollup_project_visible(CASE WHEN pg_input_is_valid(task.context->>'project_id', 'uuid')
-                    THEN (task.context->>'project_id')::uuid END, hidden)
-                AND NOT EXISTS (
-                    SELECT 1 FROM issue i WHERE i.id = CASE
-                        WHEN pg_input_is_valid(task.context->>'parent_issue_id', 'uuid')
-                        THEN (task.context->>'parent_issue_id')::uuid END
-                      AND NOT rollup_project_visible(i.project_id, hidden)
-                )
+            WHEN task.context->>'type' = 'quick_create' THEN (
+                SELECT (refs.project_id IS NULL OR rollup_project_visible(refs.project_id, hidden))
+                   AND (parent.project_id IS NULL OR rollup_project_visible(parent.project_id, hidden))
+                   AND (refs.project_id IS NOT NULL OR parent.project_id IS NOT NULL
+                        OR rollup_project_visible(NULL, hidden))
+                FROM (SELECT
+                    CASE WHEN pg_input_is_valid(task.context->>'project_id', 'uuid')
+                        THEN (task.context->>'project_id')::uuid END AS project_id,
+                    CASE WHEN pg_input_is_valid(task.context->>'parent_issue_id', 'uuid')
+                        THEN (task.context->>'parent_issue_id')::uuid END AS parent_issue_id
+                ) refs
+                LEFT JOIN issue parent ON parent.id = refs.parent_issue_id
+            )
             ELSE rollup_project_visible(NULL, hidden)
         END
     END
@@ -80,6 +84,9 @@ CREATE FUNCTION rollup_usage_hourly(
       AND (scope_runtime IS NULL OR COALESCE(t.runtime_id, ur.runtime_id) = scope_runtime)
       AND (scope_workspace IS NULL OR a.workspace_id = scope_workspace)
       AND COALESCE(t.runtime_id, ur.runtime_id) IS NOT NULL
-      AND rollup_task_visible(t, hidden)
+      AND CASE WHEN t.issue_id IS NOT NULL AND t.doc_id IS NULL
+          THEN i.id IS NOT NULL AND rollup_project_visible(i.project_id, hidden)
+          ELSE rollup_task_visible(t, hidden)
+      END
     GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
 $$;
