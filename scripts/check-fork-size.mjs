@@ -149,13 +149,25 @@ try {
     && capabilityGrant.lines <= 230 && size > 0 && size <= 230 && addedDebt === capabilityGrant.lines
     && git("log", "-1", "--format=%H", main, "--", capabilityGrantPath) === "";
 
+
+  // Owner-approved once for the Discord port. Main must receive this rule
+  // before the implementation can consume the receipt.
+  const discordGrantPath = "fork-features/size-exemptions/rc-973-discord-port.json";
+  const discordGrant = receipts.get(discordGrantPath);
+  const rc973Title = /^feat\(discord\): .+ \(RC-973\)(?: \[(?:squash|merge)\])?$/.test(process.env.PR_TITLE ?? "");
+  const rc973Once = rc973Title && discordGrant && !originalReceipts.has(discordGrantPath) && !mergedReceipts.has(discordGrantPath)
+    && discordGrant.approval === "01a2baed-2321-716e-85d2-5e0904c734ad"
+    && discordGrant.lines <= 3700 && size > 0 && size <= 3700 && addedDebt === discordGrant.lines
+    && git("log", "-1", "--format=%H", main, "--", discordGrantPath) === "";
+
   if (size > 300 || (size > 0 && projected > limit)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!rc762Once && !rc890Once && !rc774Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
+    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    if (rc774Once) console.log("RC-774 one-time owner-approved PR #316 receipt (230-line maximum); independent review required.");
+    if (rc973Once) console.log("RC-973 one-time owner-approved Discord port receipt (3,700-line maximum); independent review required.");
+    else if (rc774Once) console.log("RC-774 one-time owner-approved PR #316 receipt (230-line maximum); independent review required.");
     else if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (750-line maximum); independent review required.");
     else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
     else console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);

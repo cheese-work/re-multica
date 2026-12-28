@@ -1110,6 +1110,7 @@
         "prompt": "Follow your browser's steps to create the passkey.",
         "saving": "Saving your passkey...",
         "dismissed": "The passkey wasn't created. Try again when you're ready.",
+        "address_not_configured": "Passkeys aren’t set up for this address ({{host}}).",
         "create_failed": "Couldn't create a passkey on this device.",
         "try_again": "Try again",
         "exists": "This passkey is already on your account.",

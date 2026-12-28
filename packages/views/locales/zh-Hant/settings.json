@@ -1100,6 +1100,7 @@
         "prompt": "依照瀏覽器的提示建立通行密鑰。",
         "saving": "正在儲存通行密鑰...",
         "dismissed": "通行密鑰尚未建立。準備好後請重試。",
+        "address_not_configured": "此位址（{{host}}）尚未設定通行密鑰。",
         "create_failed": "無法在此裝置上建立通行密鑰。",
         "try_again": "重試",
         "exists": "帳號中已有此通行密鑰。",

@@ -1110,6 +1110,7 @@
         "prompt": "Siga as etapas do navegador para criar a chave de acesso.",
         "saving": "Salvando sua chave de acesso...",
         "dismissed": "A chave de acesso não foi criada. Tente novamente quando quiser.",
+        "address_not_configured": "As chaves de acesso não estão configuradas para este endereço ({{host}}).",
         "create_failed": "Não foi possível criar uma chave de acesso neste dispositivo.",
         "try_again": "Tentar novamente",
         "exists": "Esta chave de acesso já está na sua conta.",
