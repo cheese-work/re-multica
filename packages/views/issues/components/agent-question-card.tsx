@@ -43,13 +43,13 @@ import { ReplyAnnotations } from "./reply-annotations";
 
 const OTHER = QUESTION_OTHER_OPTION;
 
-const QUESTION_DETAIL_LABELS = {
-  change_summary: "What changes",
-  weak_point: "Weak point",
-  permission_need: "Why the permission is needed",
-  permission_risk: "Permission risk",
-  without_permission: "Way forward without the permission",
-};
+const QUESTION_DETAIL_FIELDS = [
+  "change_summary",
+  "weak_point",
+  "permission_need",
+  "permission_risk",
+  "without_permission",
+] as const;
 
 /** Above this many questions a tab is only its number: a title would be cut to a letter or two. */
 const MAX_TITLED_TABS = 4;
@@ -130,9 +130,9 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
       {(question.text || entry.attachments?.length) ? <ReadonlyContent content={question.text ?? ""} attachments={entry.attachments} /> : null}
-      {Object.entries(QUESTION_DETAIL_LABELS).map(([key, label]) => question.details?.[key] && (
+      {QUESTION_DETAIL_FIELDS.map((key) => question.details?.[key] && (
         <p key={key} className="text-body wrap-anywhere">
-          <strong>{label}</strong>{" "}{question.details[key]}
+          <strong>{t(($) => $.comment.question[key])}</strong>{" "}{question.details[key]}
         </p>
       ))}
       {entry.question_closed_by_issue || entry.question_dismissed
@@ -602,7 +602,7 @@ function OptionRow(props: {
         {props.description && <div className="text-label text-muted-foreground">{props.description}</div>}
         {props.weakPoint && (
           <div className="text-label text-muted-foreground wrap-anywhere">
-            <strong>{QUESTION_DETAIL_LABELS.weak_point}</strong>{" "}{props.weakPoint}
+            <strong>{t(($) => $.comment.question.weak_point)}</strong>{" "}{props.weakPoint}
           </div>
         )}
         {props.children}
