@@ -20,6 +20,7 @@ export interface AgentQuestionOption {
   id: string;
   label: string;
   description?: string;
+  weak_point?: string;
   recommended?: boolean;
 }
 
@@ -40,6 +41,7 @@ export interface AgentQuestionItem {
  * card; `text` is the agent's own text shown above it.
  */
 export interface AgentQuestion {
+  details?: Record<string, string>;
   holds_step?: string;
   text?: string;
   questions: AgentQuestionItem[];

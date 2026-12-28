@@ -2222,6 +2222,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		questionJSON = encoded
+		req.Question = &question
 		req.Content = agentquestion.RenderQuestion(question)
 		if req.Type != "" && req.Type != "comment" {
 			writeError(w, http.StatusBadRequest, "a question must be a comment")
@@ -2426,7 +2427,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.replayIdempotentComment(w, r, idem) {
+	if h.replayIdempotentComment(w, r, idem) || h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
 		return
 	}
 
