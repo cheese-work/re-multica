@@ -201,6 +201,7 @@
     "toast_failed": "Failed to export squad"
   },
   "import_dialog": {
+    "manager_creation_required": "An agent run can’t import a squad. Ask a workspace owner or admin to create it from the archive.",
     "title": "Import squad",
     "description": "Hand a .squad package, folder, or GitHub URL to an agent to rebuild and tailor the squad in this workspace.",
     "source_label": "Squad source",

@@ -36,7 +36,7 @@ import { useAuthStore } from "@multica/core/auth";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { V1_SIDEBAR_AGENTS_ENABLED, getV1LatestChatByAgent } from "@multica/core/navigation";
-import { useWorkspacePaths } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import {
   agentListOptions,
@@ -506,6 +506,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
   const { t } = useT("agents");
   const locale = useLocale();
   const wsId = useWorkspaceId();
+  const canCreate = useCurrentWorkspace()?.action_access?.create_agent !== false;
   const paths = useWorkspacePaths();
   const navigation = useNavigation();
   const currentUser = useAuthStore((s) => s.user);
@@ -896,10 +897,9 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
               onToggleColumn={(key) => toggleColumn(key as AgentColumnKey)}
               sort={sort}
             />
-            <CollectionCreateButton
-              label={t(($) => $.page.new_agent)}
-              onClick={openCreate}
-            />
+            {canCreate && (
+              <CollectionCreateButton label={t(($) => $.page.new_agent)} onClick={openCreate} />
+            )}
           </>
         }
       />
@@ -908,7 +908,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
         <ListError listError={listError} onRetry={() => refetchList()} />
       ) : showEmpty ? (
         <AgentsIntro
-          onCreate={openCreate}
+          onCreate={canCreate ? openCreate : undefined}
           checklist={
             runtimesLoaded ? (
               <AgentSetupChecklist

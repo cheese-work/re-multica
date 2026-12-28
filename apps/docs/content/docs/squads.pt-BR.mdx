@@ -110,13 +110,13 @@ Mencionar um membro específico diretamente com `@` entrega o trabalho àquele m
 
 ## Squads e Acesso
 
-Adicionar um agente a um squad não ignora o [Acesso](/agents#permissions-and-access) dele. Quando membros comuns criam ou gerenciam squads, só podem escolher agentes que têm permissão para executar.
+Adicionar um agente a um squad não ignora o [Acesso](/agents#permissions-and-access) dele. Quando membros comuns gerenciam squads, só podem escolher agentes que têm permissão para executar.
 
 A possibilidade de um membro atribuir ou mencionar um squad com `@` também depende de ele poder executar o líder do squad. Se o líder estiver arquivado ou se o membro atual não tiver permissão para executá-lo, o squad não poderá ser atribuído nem mencionado com `@`.
 
 ## Permissões de criação e gerenciamento
 
-Qualquer membro do espaço de trabalho pode criar um squad. Quem cria pode modificar e arquivar seus próprios squads; usuários `owner` e `admin` do espaço de trabalho podem gerenciar todos os squads.
+Apenas proprietários e administradores do espaço de trabalho podem criar squads. Quem cria pode modificar e arquivar seus próprios squads; usuários `owner` e `admin` do espaço de trabalho podem gerenciar todos os squads.
 
 Nomes de squads não precisam ser únicos no espaço de trabalho. Ao trocar o líder, o novo líder passa a integrar o squad automaticamente; o líder atual não pode ser removido diretamente — designe outro líder primeiro.
 
@@ -134,8 +134,7 @@ O arquivamento não pode ser desfeito.
 
 Você pode exportar qualquer squad a que tenha acesso em um pacote `.squad` portátil (um arquivo ZIP padrão estruturado com o manifesto `SQUAD.md`, prompts em `agents/<handle>.md` e `skills/` incluídas ou referenciadas por URL). O Multica exclui automaticamente configurações gerenciadas (variáveis de ambiente, configurações MCP, vínculos de runtime) e dados de perfil dos membros (como e-mails), e converte menções internas em `@handle` portáteis. Instruções, arquivos de skill e URLs de origem são exportados como estão — revise-os antes de compartilhar e desmarque membros ou skills sensíveis se necessário.
 
-- **Exportar pelo app**: abra **Exportar squad** no menu da linha ou na página de detalhes do squad para escolher quais membros e skills incluir, baixar o arquivo `.squad` ou usar **Copiar para espaço** para enviar o pacote diretamente ao fluxo de importação de outro espaço de trabalho.
-- **Importar com um agente**: clique em **+** na página Squads e escolha **Importar squad**. Envie um pacote `.squad`/`.zip`, selecione uma pasta local com `SQUAD.md` ou cole uma URL pública do GitHub, escolha um agente deste espaço e adicione instruções opcionais de adaptação. O Multica cria uma tarefa atribuída a esse agente, que lê o pacote, pergunta sobre runtimes ou mapeamento de funções se necessário e reconstrói as skills, os agentes e o squad. Escolha um agente seu que rode no seu próprio runtime: os novos agentes pertencem ao proprietário desse runtime e são criados como **Somente eu**, a menos que você peça um acesso mais amplo.
+Proprietários e administradores podem visualizar e exportar squads. Use o arquivo baixado como referência ao criar um squad no espaço de destino.
 
 ## Usando a CLI
 

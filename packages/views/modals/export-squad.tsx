@@ -453,7 +453,7 @@ export function ExportSquadModal({
 
         {/* Footer */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-5 py-3">
-          {currentWorkspace ? (
+          {currentWorkspace && !currentWorkspace.action_access ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={

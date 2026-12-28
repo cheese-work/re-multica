@@ -3692,9 +3692,6 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// in the capability-aware response built below.
 	deliveredCommentIDs = []pgtype.UUID{}
 	composioMCPEnabled := h.composioMCPAppsEnabled(r.Context())
-	if !isQuickCreateClaim && composioMCPEnabled {
-		resp.ConnectedApps = parseRuntimeConnectedAppsForClaim(task.RuntimeConnectedApps, task.ID)
-	}
 	agent, err := h.Queries.GetAgent(r.Context(), task.AgentID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -3847,15 +3844,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			overlay = opened
 		}
 	}
+	if !isQuickCreateClaim && composioMCPEnabled {
+		apps := parseRuntimeConnectedAppsForClaim(task.RuntimeConnectedApps, task.ID)
+		prepared, err := h.ConnectedApps.AuthorizeClaimOverlay(r.Context(), *task, agent, overlay, apps)
+		if err != nil {
+			slog.Warn("daemon claim: authorize apps gateway overlay failed", "task_id", uuidToString(task.ID), "error", err)
+		}
+		overlay, resp.ConnectedApps = prepared.MCPOverlay, prepared.ConnectedApps
+	}
 	if len(overlay) > 0 {
-		// The stored overlay names the apps gateway without a credential; the
-		// run's token is minted here, once the task id is final.
 		if h.ConnectedApps != nil {
-			if authorized, err := h.ConnectedApps.AuthorizeOverlay(overlay, task.ID); err != nil {
-				slog.Warn("daemon claim: authorize apps gateway overlay failed", "task_id", uuidToString(task.ID), "error", err)
-			} else {
-				overlay = authorized
-			}
 			for _, app := range resp.ConnectedApps {
 				if app.Provider == connectedapps.CLIProvider && app.AccountStatus == "connected" {
 					if tok, err := h.ConnectedApps.MintTaskToken(task.ID); err == nil {
