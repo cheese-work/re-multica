@@ -30,17 +30,19 @@ afterEach(() => {
 function mount(markdown = storefrontMap()) {
   api.searchDocs.mockResolvedValue({ docs: [] });
   const onEdit = vi.fn();
-  const view = render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (content: string) => (
+    <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={{ en: { docs: enDocs, editor: enEditor } }}>
-        <ComponentMap map={parseMap(markdown)!} onEdit={onEdit} />
+        <ComponentMap map={parseMap(content)!} onEdit={onEdit} />
       </I18nProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree(markdown));
   // The list and the drawing both hold each box; the drawing comes second.
   const box = (id: string) =>
     [...view.container.querySelectorAll<HTMLElement>(`[data-map-id="storefront/${id}"]`)].at(-1)!;
-  return { ...view, box, onEdit, user: userEvent.setup() };
+  return { ...view, box, onEdit, update: (content: string) => view.rerender(tree(content)), user: userEvent.setup() };
 }
 const panel = () => within(screen.getByRole("complementary"));
 
@@ -65,6 +67,16 @@ describe("ComponentMap", () => {
     await user.keyboard("{Escape}");
     expect(panel().getByText("Select a component to see its details.")).toBeInTheDocument();
     await waitFor(() => expect(box("orders")).toHaveFocus());
+  });
+
+  it.each(["TB", "LR"] as const)("redraws a %s map when a component is added", async (layout) => {
+    const content = storefrontMap(layout);
+    const { box, update } = mount(content);
+    await waitFor(() => expect(box("cart").closest(".zoom-canvas")).toBeInTheDocument());
+
+    update(content.replace("\n\n## After the sale", "\n| `storefront/payments` | Payments | Timeouts | open | - | - |\n\n## After the sale"));
+
+    await waitFor(() => expect(box("payments").closest(".zoom-canvas")).toBeInTheDocument());
   });
 
   it("finds a component by name", async () => {

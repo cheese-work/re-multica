@@ -22,20 +22,20 @@ const ARROWS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 /** `rows` is computed at once; `TB` and `LR` wait for dagre. */
 function useDrawing(map: ComponentMapData): Drawing | null {
   const rows = useMemo(() => (map.layout === "rows" ? layoutRows(map) : null), [map]);
-  const [graph, setGraph] = useState<Drawing | null>(null);
+  const [graph, setGraph] = useState<{ map: ComponentMapData; drawing: Drawing } | null>(null);
   useEffect(() => {
     if (map.layout === "rows") return;
     let stale = false;
     // A chunk that fails to load leaves the list, which needs no layout.
     void layoutGraph(map).then(
-      (drawing) => !stale && setGraph(drawing),
+      (drawing) => !stale && setGraph({ map, drawing }),
       () => {},
     );
     return () => {
       stale = true;
     };
   }, [map]);
-  return rows ?? graph;
+  return rows ?? (graph?.map === map ? graph.drawing : null);
 }
 
 export function ComponentMap({ map, onEdit }: { map: ComponentMapData; onEdit: (line: number) => void }) {

@@ -3,8 +3,11 @@
 // The part of the doc page that knows about component maps: which view shows,
 // the `Map | Text` switch, and the way from the map back to a line of the text.
 import { useEffect, useMemo, useState } from "react";
+import type { Doc as SharedDoc } from "yjs";
 import { parseMap } from "@multica/core/docs/component-map";
 import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import { sharedMarkdown } from "../docs/components/use-doc-collab";
+import { COLLAB_FIELD } from "../editor/schema/codec";
 import { useT } from "../i18n";
 
 export type DocView = "map" | "text";
@@ -19,13 +22,26 @@ function mapOf(content: string) {
  * A map doc opens on its map. A doc that turns into a map while it is open
  * stays on its text: the view must not change under someone who is typing.
  */
-export function useDocMap(content: string, linkedThread: string | null) {
-  const map = useMemo(() => mapOf(content), [content]);
+export function useDocMap(content: string, linkedThread: string | null, document?: SharedDoc) {
+  const storedMap = useMemo(() => mapOf(content), [content]);
+  const liveDocument = storedMap ? document : undefined;
+  const [shared, setShared] = useState<{ document: SharedDoc; content: string }>();
+  useEffect(() => {
+    if (!liveDocument) return;
+    const body = liveDocument.getXmlFragment(COLLAB_FIELD);
+    const update = () => setShared({ document: liveDocument, content: sharedMarkdown(liveDocument) });
+    body.observeDeep(update);
+    update();
+    return () => body.unobserveDeep(update);
+  }, [liveDocument]);
+
+  const mapContent = shared && shared.document === liveDocument ? shared.content : content;
+  const map = useMemo(() => (mapContent === content ? storedMap : mapOf(mapContent)), [mapContent, content, storedMap]);
   const [view, setView] = useState<DocView>(() => (map && !linkedThread ? "map" : "text"));
   useEffect(() => {
     if (linkedThread) setView("text");
   }, [linkedThread]);
-  return { map, view, setView, showMap: map !== null && view === "map" };
+  return { map, mapContent, view, setView, showMap: map !== null && view === "map" };
 }
 
 export function DocViewSwitch({ view, onChange }: { view: DocView; onChange: (view: DocView) => void }) {

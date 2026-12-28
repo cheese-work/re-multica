@@ -499,8 +499,11 @@ function DocEditor({
     return list;
   }, [threads, activeThread, newAnchor]);
   // A component map doc also has a map view. The text stays mounted under it.
-  const mapContent = solo ? draft.content : doc.content;
-  const { map, view, setView, showMap } = useDocMap(mapContent, linkedThread);
+  const { map, mapContent, view, setView, showMap } = useDocMap(
+    solo ? draft.content : doc.content,
+    linkedThread,
+    live?.synced ? live.collaboration.document : undefined,
+  );
   // Whatever scrolls into the text needs it laid out first.
   const openText = () => flushSync(() => setView("text"));
   const highlights = useDocCommentHighlights(

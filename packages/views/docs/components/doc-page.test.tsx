@@ -12,6 +12,7 @@ import {
   type ScrollRestorationAdapter,
 } from "../../platform/scroll-restoration";
 import { DOC_COMMENT_SHORTCUT, DocPage } from "./doc-page";
+import { createDocumentCodec } from "../../editor/schema/codec";
 import { storefrontMap } from "../../component-map/fixtures";
 import enDocs from "../../locales/en/docs.json";
 import enCommon from "../../locales/en/common.json";
@@ -163,7 +164,8 @@ vi.mock("../../editor", () => ({
   useEditorUpload: () => ({ uploadWithToast: vi.fn() }),
 }));
 // The live session is still connecting by default: no editor yet.
-vi.mock("./use-doc-collab", () => ({
+vi.mock("./use-doc-collab", async (original) => ({
+  ...await original<typeof import("./use-doc-collab")>(),
   useDocCollab: () => {
     if (editorMode.consumeLiveAnswerOnCollab) live.answer = undefined;
     return collabState.value;
@@ -878,6 +880,40 @@ describe("component map docs", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Text" }));
     expect(screen.getByTestId("readonly").closest("[hidden]")).toBeNull();
     expect(screen.queryByRole("region", { name: "Component map" })).toBeNull();
+  });
+
+  it("uses the shared document after live edits and while the map is open", async () => {
+    const content = storefrontMap();
+    const codec = createDocumentCodec();
+    const document = codec.createYDoc(content);
+    collabState.value = {
+      mode: "live",
+      ready: true,
+      synced: true,
+      connected: true,
+      generation: 1,
+      collaboration: { document },
+      collaborators: [],
+      locate: () => null,
+      watchCarets: () => () => {},
+    };
+
+    const { unmount } = mount(content);
+    try {
+      const mapTab = await screen.findByRole("tab", { name: "Map" });
+      expect(screen.getByRole("button", { name: /^Cart\. Open\./ })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("tab", { name: "Text" }));
+      act(() => codec.applyJSON(document, codec.parse(storefrontMap("rows", "done"))));
+      fireEvent.click(mapTab);
+      expect(await screen.findByRole("button", { name: /^Cart\. Done\./ })).toBeInTheDocument();
+
+      act(() => codec.applyJSON(document, codec.parse(storefrontMap("rows", "partial"))));
+      expect(await screen.findByRole("button", { name: /^Cart\. Partial\./ })).toBeInTheDocument();
+    } finally {
+      unmount();
+      document.destroy();
+    }
   });
 
   it("opens on the text when a link names a comment thread", async () => {
