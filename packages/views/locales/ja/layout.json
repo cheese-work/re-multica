@@ -41,7 +41,6 @@
     "linked_issues": "リンクされた課題",
     "open_github": "GitHub で開く",
     "open_repository": "リポジトリのホストで開く",
-    "summary_one": "リンク済み {{count}} 件 · 更新 {{time}}",
     "summary_other": "リンク済み {{count}} 件 · 更新 {{time}}",
     "state": {
       "open": "オープン",

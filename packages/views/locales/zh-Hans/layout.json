@@ -23,7 +23,7 @@
     "load_failed": "无法加载拉取请求",
     "back_to_issues": "返回事项",
     "retry": "重试",
-    "loading": "正在加载拉取请求…",
+    "loading": "正在加载拉取请求...",
     "all_states": "所有状态",
     "stale": "正在显示最近一次获取的状态。",
     "refresh": "刷新",
@@ -41,7 +41,6 @@
     "linked_issues": "关联事项",
     "open_github": "在 GitHub 上打开",
     "open_repository": "在仓库托管平台上打开",
-    "summary_one": "{{count}} 个关联的拉取请求 · 更新于 {{time}}",
     "summary_other": "{{count}} 个关联的拉取请求 · 更新于 {{time}}",
     "state": {
       "open": "已打开",

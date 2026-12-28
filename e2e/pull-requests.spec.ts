@@ -18,6 +18,7 @@ test("tracks linked pull requests in the workspace at desktop and mobile widths"
       { number: 84, title: "Restore webhook delivery", project_id: harbor.id, state: "open", queue: "dequeued", reason: "CI_FAILURE" },
       { number: 91, title: "Keep filters after reload", project_id: cedar.id, state: "open", queue: "queued", reason: null },
       { number: 76, title: "Fix keyboard order", project_id: cedar.id, state: "merged", queue: null, reason: null },
+      { number: 75, title: "Retired approach", project_id: cedar.id, state: "closed", queue: null, reason: null },
     ];
     for (const pr of fixtures) {
       const issue = await api.createIssue(pr.title, { project_id: pr.project_id });
@@ -38,6 +39,7 @@ test("tracks linked pull requests in the workspace at desktop and mobile widths"
     await expect(page.getByRole("list", { name: "Needs attention" })).toContainText("#84");
     await expect(page.getByRole("list", { name: "In progress" })).toContainText("#91");
     await expect(page.getByRole("list", { name: "Merged" })).toContainText("#76");
+    await expect(page.getByRole("button", { name: /#75 Retired approach/ })).toHaveCount(0);
     await expect(page.getByText("Showing last known status.")).toBeVisible();
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath("pull-requests-1440.png") });
 

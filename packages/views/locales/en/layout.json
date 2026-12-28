@@ -23,7 +23,7 @@
     "load_failed": "Couldn’t load pull requests",
     "back_to_issues": "Back to issues",
     "retry": "Retry",
-    "loading": "Loading pull requests…",
+    "loading": "Loading pull requests...",
     "all_states": "All states",
     "stale": "Showing last known status.",
     "refresh": "Refresh",

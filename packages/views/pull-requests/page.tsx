@@ -41,7 +41,7 @@ function prChecks(pr: WorkspacePullRequest) {
 function groupIndex(pr: WorkspacePullRequest) {
   const state = prState(pr);
   if (state === "merged") return 2;
-  const attention = state === "dequeued" || state === "closed" || prChecks(pr) === "failed" ||
+  const attention = state === "dequeued" || prChecks(pr) === "failed" ||
     pr.review_decision === "changes_requested";
   return attention ? 0 : 1;
 }
@@ -66,7 +66,7 @@ function WorkspacePullRequests({ wsId }: { wsId: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
-  const links = denied ? [] : (query.data ?? []);
+  const links = denied ? [] : (query.data ?? []).filter((pr) => pr.state !== "closed");
   const projects = new Map(links.map((pr) => [pr.project_id, pr.project_name || t(($) => $.panels.work.no_project)]));
   const project = projectId !== null && projects.has(projectId) ? projectId : null;
   const unique = new Map<string, WorkspacePullRequest>();

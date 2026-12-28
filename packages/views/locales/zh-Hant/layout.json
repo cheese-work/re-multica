@@ -41,7 +41,6 @@
     "linked_issues": "連結的議題",
     "open_github": "在 GitHub 上開啟",
     "open_repository": "在儲存庫託管平台上開啟",
-    "summary_one": "{{count}} 個連結的提取請求 · 更新於 {{time}}",
     "summary_other": "{{count}} 個連結的提取請求 · 更新於 {{time}}",
     "state": {
       "open": "已開啟",

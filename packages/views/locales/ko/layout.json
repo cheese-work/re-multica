@@ -41,7 +41,6 @@
     "linked_issues": "연결된 이슈",
     "open_github": "GitHub에서 열기",
     "open_repository": "저장소 호스트에서 열기",
-    "summary_one": "연결된 풀 리퀘스트 {{count}}개 · {{time}} 업데이트",
     "summary_other": "연결된 풀 리퀘스트 {{count}}개 · {{time}} 업데이트",
     "state": {
       "open": "열림",
