@@ -1,0 +1,4 @@
+{
+  "lines": 11,
+  "repayment": "RC-1077: remove the fork-specific runtime summary wiring when the fork and upstream share the agent runtime surfaces."
+}

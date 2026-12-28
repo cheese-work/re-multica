@@ -49,6 +49,7 @@ export function RuntimePicker({
   variant = "chip",
   showLabel = true,
   placeholder,
+  displayLabel,
   onChange,
 }: {
   value: string;
@@ -61,6 +62,8 @@ export function RuntimePicker({
   showLabel?: boolean;
   /** Shown while nothing is selected. */
   placeholder?: string;
+  /** Shared runtime name to display on compact agent surfaces. */
+  displayLabel?: string;
   onChange: (runtimeId: string) => Promise<void> | void;
 }) {
   const { t } = useT("agents");
@@ -108,11 +111,11 @@ export function RuntimePicker({
   // (chip, read-only field, tooltips). The dedupe guard covers runtimes
   // whose whole label already is the machine title (single unnamed cloud
   // workers and the like).
-  const combinedLabel = selected
+  const combinedLabel = displayLabel ?? (selected
     ? selectedMachine && selectedMachine.title !== selectedLabel
       ? `${selectedLabel} · ${selectedMachine.title}`
       : (selectedLabel ?? "")
-    : (placeholder ?? t(($) => $.pickers.runtime_none));
+    : placeholder ?? t(($) => $.pickers.runtime_none));
 
   const isOnline = selected?.status === "online";
 
@@ -279,7 +282,7 @@ export function RuntimePicker({
               aria-hidden="true"
             />
           )}
-          {variant === "field" && selected ? (
+          {variant === "field" && selected && !displayLabel ? (
             <span className="min-w-0 flex-1 truncate">
               {selectedLabel}
               {selectedMachine && selectedMachine.title !== selectedLabel && (

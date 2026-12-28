@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import { ChevronRight, Globe, Lock, Settings2, Users } from "@multica/ui/icons";
 import { Button } from "@multica/ui/components/ui/button";
 import type {
@@ -18,14 +18,19 @@ import {
 import { useFeatureEnabled } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { providerDisplayName } from "@multica/core/runtimes";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ObjectPanelSection, ObjectProperty } from "../../layout/object-page";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
 import { useLocale, useT } from "../../i18n";
 import { AgentAppsProperty } from "./agent-apps-property";
 import { AgentPresenceIndicator } from "./agent-presence-indicator";
-import { AgentRuntimePicker, RuntimeSettingsNote, showsWhereItRuns } from "./agent-runtime-place";
+import {
+  AgentRuntimePicker,
+  runtimeNames,
+  runtimeRow,
+  RuntimeSettingsNote,
+  showsWhereItRuns,
+} from "./agent-runtime-place";
 import { CHIP_CLASS } from "./inspector/chip";
 import { ModelPicker } from "./inspector/model-picker";
 import { ThinkingPropRow } from "./inspector/thinking-prop-row";
@@ -39,9 +44,8 @@ const ACCESS_ICONS = {
 } as const;
 
 /**
- * The agent page's right panel: what it is, with the model and thinking level
- * editable in place. The runtime and CLI are listed only when the page has no
- * Where it runs section to show them.
+ * The agent page's right panel, including the currently assigned runtime.
+ * When Where it runs is present, the runtime value opens the settings form.
  */
 export function AgentPropertiesPanel({
   agent,
@@ -86,6 +90,12 @@ export function AgentPropertiesPanel({
     changeRuntime,
   } = useExecutionControls({ agent, runtime, runtimes, currentUserId, update });
 
+  const names = useMemo(() => runtimeNames(runtimes), [runtimes]);
+  const currentRuntime = runtimeRow(names, agent.runtime_id);
+  const runtimeLabel = currentRuntime
+    ? [currentRuntime.title, currentRuntime.detail].filter(Boolean).join(" · ")
+    : agent.runtime_id ? t(($) => $.runtime_order.unknown_runtime) : undefined;
+
   const appsEnabled = useFeatureEnabled(COMPOSIO_MCP_APPS_FLAG, false) && !qoderRuntime;
   const { byAgent: activityMap } = useWorkspaceActivityMap(wsId);
   const week = summarizeActivityWindow(activityMap.get(agent.id), 7);
@@ -125,33 +135,31 @@ export function AgentPropertiesPanel({
           </Value>
         </ObjectProperty>
 
-        {showsWhereItRuns(agent, runtime, canEdit) ? null : (
-          <>
-            <ObjectProperty label={t(($) => $.inspector.prop_runtime)}>
-              <AgentRuntimePicker
-                agent={agent}
-                runtimes={runtimeOptions}
-                members={members}
-                currentUserId={currentUserId}
-                canEdit={canEdit && !qoderRuntime}
-                onChange={changeRuntime}
-              />
-            </ObjectProperty>
-
-            <ObjectProperty label={tr(($) => $.page.columns.harness)}>
-              <Value>
-                {runtime ? (
-                  <>
-                    <ProviderLogo provider={runtime.provider} className="size-3.5 shrink-0" />
-                    <span className="truncate">{providerDisplayName(runtime.provider)}</span>
-                  </>
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                )}
-              </Value>
-            </ObjectProperty>
-          </>
-        )}
+        <ObjectProperty label={t(($) => $.inspector.prop_runtime)}>
+          {runtime && showsWhereItRuns(agent, runtime, canEdit) ? (
+            <button
+              type="button"
+              className={CHIP_CLASS}
+              onClick={onOpenSettings}
+              aria-label={`${runtimeLabel} · ${t(($) => $.panel.all_settings)}`}
+              title={runtimeLabel}
+            >
+              <ProviderLogo provider={runtime.provider} className="size-3.5 shrink-0" />
+              <span className="truncate">{runtimeLabel}</span>
+              <ChevronRight className="size-3.5 shrink-0 text-faint-foreground" />
+            </button>
+          ) : (
+            <AgentRuntimePicker
+              agent={agent}
+              runtimes={runtimeOptions}
+              members={members}
+              currentUserId={currentUserId}
+              canEdit={canEdit && !qoderRuntime}
+              displayLabel={runtimeLabel}
+              onChange={changeRuntime}
+            />
+          )}
+        </ObjectProperty>
 
         {/* A Qoder agent's model lives on its agent in Qoder Cloud Agents; the
             bound agent id is what identifies it here. */}

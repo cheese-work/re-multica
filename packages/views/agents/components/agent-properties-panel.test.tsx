@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { AgentActivity } from "@multica/core/agents";
+import { runtimeOrderOptions, type RuntimeOrder } from "@multica/core/agents/runtime-order";
 import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
 import type { Agent, AgentRuntime, MemberWithUser } from "@multica/core/types";
@@ -48,12 +49,15 @@ vi.mock("../../common/actor-avatar", () => ({
 vi.mock("./agent-presence-indicator", () => ({
   AgentPresenceIndicator: () => <span>presence</span>,
 }));
-vi.mock("./inspector/runtime-picker", () => ({
-  RuntimePicker: (props: NonNullable<typeof pickers.runtime>) => {
-    pickers.runtime = props;
-    return <div data-testid="runtime-picker" />;
-  },
-}));
+vi.mock("./inspector/runtime-picker", async (importOriginal) => {
+  const { RuntimePicker } = await importOriginal<typeof import("./inspector/runtime-picker")>();
+  return {
+    RuntimePicker: (props: Parameters<typeof RuntimePicker>[0]) => {
+      pickers.runtime = props;
+      return <RuntimePicker {...props} />;
+    },
+  };
+});
 vi.mock("./inspector/model-picker", () => ({
   ModelPicker: (props: NonNullable<typeof pickers.model>) => {
     pickers.model = props;
@@ -83,7 +87,16 @@ function runtime(id: string, provider: string): AgentRuntime {
   };
 }
 
-const claude = runtime("rt-claude", "claude");
+const claude = { ...runtime("rt-claude", "claude"), custom_name: "Sample build machine" };
+const codex = { ...runtime("rt-codex", "codex"), custom_name: "Sample backup machine" };
+const order: RuntimeOrder = {
+  enabled: true,
+  held: false,
+  entries: [claude, codex].map(({ id }) => ({
+    runtime_id: id, model: "", thinking_level: "", service_tier: "", custom_args: [], blocked: "", since: "",
+  })),
+  last_move: null,
+};
 const qoder = runtime("rt-qoder", "qoder_cloud");
 
 const owner = { user_id: "user-2", name: "Ada" } as MemberWithUser;
@@ -109,19 +122,22 @@ function renderPanel(
   {
     agent = agentOn(bound),
     canEdit = true,
-  }: { agent?: Agent; canEdit?: boolean } = {},
+    runtimeOrder,
+  }: { agent?: Agent; canEdit?: boolean; runtimeOrder?: RuntimeOrder } = {},
 ) {
   const onUpdate = vi.fn(async () => {});
   const onEditAccess = vi.fn();
   const onOpenSettings = vi.fn();
-  renderWithI18n(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  if (runtimeOrder) {
+    client.setQueryData(runtimeOrderOptions(agent.workspace_id, agent.id).queryKey, runtimeOrder);
+  }
+  const panel = (current: AgentRuntime) => (
+    <QueryClientProvider client={client}>
       <AgentPropertiesPanel
-        agent={agent}
-        runtime={bound}
-        runtimes={[claude, qoder]}
+        agent={{ ...agent, runtime_id: current.id }}
+        runtime={current}
+        runtimes={[claude, codex, qoder]}
         presence={null}
         owner={owner}
         members={[owner]}
@@ -131,9 +147,15 @@ function renderPanel(
         onEditAccess={onEditAccess}
         onOpenSettings={onOpenSettings}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { onUpdate, onEditAccess, onOpenSettings };
+  const { rerender } = renderWithI18n(panel(bound));
+  return {
+    onUpdate,
+    onEditAccess,
+    onOpenSettings,
+    moveTo: (current: AgentRuntime) => rerender(panel(current)),
+  };
 }
 
 function activityToday(total: number, completed: number, failed: number): AgentActivity {
@@ -172,9 +194,36 @@ describe("AgentPropertiesPanel", () => {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(screen.getByText("Ada")).toBeInTheDocument();
-    // Where it runs, on the same page, shows these.
-    expect(screen.queryByText("Runtime")).not.toBeInTheDocument();
-    expect(screen.queryByText("CLI")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { canEdit: true, runtimeOrder: undefined, label: "without an order, editor" },
+    { canEdit: true, runtimeOrder: order, label: "with an order, editor" },
+    { canEdit: false, runtimeOrder: undefined, label: "without an order, viewer" },
+    { canEdit: false, runtimeOrder: order, label: "with an order, viewer" },
+  ])("shows the current runtime $label", ({ canEdit, runtimeOrder }) => {
+    const { onOpenSettings, onUpdate } = renderPanel(claude, { canEdit, runtimeOrder });
+
+    expect(screen.getByText("Runtime")).toBeInTheDocument();
+    expect(screen.getByText("Claude · Sample build machine")).toBeInTheDocument();
+    const settings = { name: "Claude · Sample build machine · All settings" };
+    if (canEdit) {
+      fireEvent.click(screen.getByRole("button", settings));
+      expect(pickers.runtime).toBeNull();
+      expect(onOpenSettings).toHaveBeenCalledOnce();
+      expect(onUpdate).not.toHaveBeenCalled();
+    } else {
+      expect(screen.queryByRole("button", settings)).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows the new machine immediately even when the old one is still first in the order", () => {
+    const { moveTo } = renderPanel(claude, { runtimeOrder: order });
+
+    expect(screen.getByText("Claude · Sample build machine")).toBeInTheDocument();
+    moveTo(codex);
+    expect(screen.getByText("Codex · Sample backup machine")).toBeInTheDocument();
+    expect(screen.queryByText("Claude · Sample build machine")).not.toBeInTheDocument();
   });
 
   it("changes the runtime and clears the runtime-native model settings with it", async () => {
@@ -183,7 +232,7 @@ describe("AgentPropertiesPanel", () => {
       agent: agentOn(claude, { archived_at: "2026-06-01T00:00:00Z" }),
     });
 
-    expect(screen.getByText("CLI")).toBeInTheDocument();
+    expect(screen.getByText("Runtime")).toBeInTheDocument();
     await waitFor(() => expect(pickers.runtime?.canEdit).toBe(true));
     pickers.runtime?.onChange("rt-other");
     expect(onUpdate).toHaveBeenCalledWith("agent-1", {
@@ -215,7 +264,7 @@ describe("AgentPropertiesPanel", () => {
   it("does not offer the Qoder runtime to other agents", () => {
     renderPanel(claude, { canEdit: false });
 
-    expect(pickers.runtime?.runtimes.map((r) => r.id)).toEqual(["rt-claude"]);
+    expect(pickers.runtime?.runtimes.map((r) => r.id)).toEqual(["rt-claude", "rt-codex"]);
   });
 
   it("locks the runtime and shows the Qoder agent instead of a model on Qoder", () => {
