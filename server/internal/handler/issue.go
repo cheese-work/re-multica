@@ -331,11 +331,6 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 	var issue, current db.Issue
 	var cancelledWakeups []db.AgentTaskQueue
 	err := h.runWithIssueStatusGuard(ctx, workspaceID, statusKey, func(q *db.Queries) error {
-		if params.DuplicateOfIssueID.Valid {
-			if err := lockAndCheckDuplicateMark(ctx, q, workspaceID, params.ID, params.DuplicateOfIssueID); err != nil {
-				return err
-			}
-		}
 		var innerErr error
 		current, innerErr = lockIssueForFieldUpdate(ctx, q, workspaceID, &params, rawFields, workflowAssignee)
 		if innerErr != nil {
@@ -358,12 +353,26 @@ func (h *Handler) updateIssueWithStatusGuard(ctx context.Context, workspaceID pg
 // and takes the nullable fields rawFields does not name from it, so a write
 // that waited behind another one does not put that one's fields back.
 func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, params *db.UpdateIssueParams, rawFields map[string]json.RawMessage, workflowAssignee bool) (db.Issue, error) {
+	move, checksProject := ctx.Value(issueProjectMoveKey{}).(issueProjectMove)
+	if checksProject {
+		if err := checkProjectMove(ctx, q, workspaceID, move.source, params.ProjectID, move.approval); err != nil {
+			return db.Issue{}, err
+		}
+	}
+	if params.DuplicateOfIssueID.Valid {
+		if err := lockAndCheckDuplicateMark(ctx, q, workspaceID, params.ID, params.DuplicateOfIssueID); err != nil {
+			return db.Issue{}, err
+		}
+	}
 	current, err := q.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{
 		ID:          params.ID,
 		WorkspaceID: workspaceID,
 	})
 	if err != nil {
 		return db.Issue{}, fmt.Errorf("lock issue for update: %w", err)
+	}
+	if checksProject && current.ProjectID != move.source {
+		return db.Issue{}, errAudienceChanged
 	}
 	refreshUntouchedNullableIssueParams(params, current, rawFields, workflowAssignee)
 	return current, nil
@@ -1602,6 +1611,17 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 			results, err = runTextSearch(issueSearchPartialTimeout, sqlQuery, args)
 		}
 	}
+	fuzzyTimedOut := false
+	if err == nil && ctx.Err() == nil {
+		results, err = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+		fuzzyTimedOut = isSearchStatementTimeout(err) || errors.Is(err, context.DeadlineExceeded)
+		if fuzzyTimedOut && allowPartial && ctx.Err() == nil {
+			// A failed fuzzy source also prevents the later comment search.
+			commentsIncomplete = true
+			err = nil
+		}
+	}
+
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -1611,7 +1631,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// specific query") from a generic 500. This is the fail-fast
 		// path when GIN search indexes are absent or the database is
 		// overloaded; see runSearchQuery header for context.
-		if isSearchStatementTimeout(err) || deadlinePassed() {
+		if fuzzyTimedOut || isSearchStatementTimeout(err) || deadlinePassed() {
 			writeTimeout()
 			return
 		}
@@ -1622,8 +1642,6 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
-
-	results = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
 
 	var originals []pgtype.UUID
 	var blockerPageIDs []pgtype.UUID
@@ -4241,8 +4259,9 @@ func (h *Handler) createIssueRunOutcome(
 // UpdateIssueRequest leaves out blocked_by and remove_blocked_by: they are
 // read only through parseIssueBlockerEdit.
 type UpdateIssueRequest struct {
-	ExpectedRevision *int64  `json:"expected_revision,omitempty"`
-	Title            *string `json:"title"`
+	ConfirmAudienceExpansion bool    `json:"confirm_audience_expansion"`
+	ExpectedRevision         *int64  `json:"expected_revision,omitempty"`
+	Title                    *string `json:"title"`
 	// TitleBase is the title adopted by the editor before producing Title. It
 	// protects title edits without coupling them to unrelated issue mutations.
 	TitleBase   *string `json:"title_base,omitempty"`
@@ -4423,12 +4442,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			return db.Issue{}, db.Issue{}, false, fmt.Errorf("lock issue attachments: %w", err)
 		}
 	}
-	current, err := qtx.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{
-		ID:          params.ID,
-		WorkspaceID: workspaceID,
-	})
+	current, err := lockIssueForFieldUpdate(ctx, qtx, workspaceID, &params, rawFields, workflowAssignee)
 	if err != nil {
-		return db.Issue{}, db.Issue{}, false, fmt.Errorf("lock issue for update: %w", err)
+		return db.Issue{}, db.Issue{}, false, err
 	}
 
 	if params.Title.Valid && titleBase != nil && current.Title != *titleBase && current.Title != params.Title.String {
@@ -4477,8 +4493,6 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 			return db.Issue{}, current, false, err
 		}
 	}
-	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
-
 	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
@@ -4917,6 +4931,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// The agent this write hands the issue to gets the change as its own run,
 	// not also through its event wakeups.
 	writeCtx := withWakeupHandedTo(r.Context(), h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
+	writeCtx = withIssueProjectMove(writeCtx, r, prevIssue.ProjectID, rawFields, req.ConfirmAudienceExpansion)
 	var issue db.Issue
 	attachmentsChanged := false
 	if req.Description != nil || req.TitleBase != nil || req.DescriptionBase != nil || len(attachmentIDs) > 0 || issueBlockerGraphTouched(rawFields) {
@@ -4935,7 +4950,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		if writeIssueBlockerError(w, err) {
+		if writeAudienceError(w, err) || writeIssueBlockerError(w, err) {
 			return
 		}
 		if writeIssueStatusRaceError(w, err) {
@@ -5952,7 +5967,19 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		writeCtx := withIssueProjectMove(r.Context(), r, prevIssue.ProjectID, rawUpdates, req.Updates.ConfirmAudienceExpansion)
 		if req.DryRun {
+			if move, ok := writeCtx.Value(issueProjectMoveKey{}).(issueProjectMove); ok {
+				err := checkProjectMove(writeCtx, h.Queries, wsUUID, move.source, params.ProjectID, move.approval)
+				if denial := audienceError(err); denial != nil {
+					skip(issueID, identifier, denial.code, denial.message)
+					continue
+				}
+				if err != nil {
+					skip(issueID, identifier, "internal_error", "failed to check project audience")
+					continue
+				}
+			}
 			// A dry run writes nothing, so it can only judge a request that
 			// leaves the waits as they are.
 			if params.Status.Valid && !issueBlockerGraphTouched(rawUpdates) {
@@ -5968,7 +5995,6 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		writeCtx := r.Context()
 		if hasFieldUpdate {
 			writeCtx = withWakeupHandedTo(writeCtx, h.handedToAgent(r.Context(), prevIssue, params, handoff != nil))
 		}
@@ -6011,6 +6037,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
 		}
 		if err != nil {
+			if denial := audienceError(err); denial != nil {
+				skip(issueID, identifier, denial.code, denial.message)
+				continue
+			}
 			if message, ok := issueBlockerConflict(err); ok {
 				skip(issueID, identifier, "blocker_conflict", message)
 				continue

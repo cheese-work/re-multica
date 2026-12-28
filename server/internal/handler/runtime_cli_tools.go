@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
@@ -184,7 +185,7 @@ func (h *Handler) canManageRuntimeCLITool(r *http.Request, member db.Member, rt 
 	if rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID) {
 		return true
 	}
-	return roleAllowed(member.Role, "owner", "admin") && rt.Visibility == "public"
+	return capability.Can(member.Role, capability.RuntimeToolsManage, capability.Resource{Visible: rt.Visibility == "public", Listed: true})
 }
 
 // ReportDaemonCLITools handles POST /api/daemon/runtimes/{runtimeId}/cli-tools.

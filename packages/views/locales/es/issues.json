@@ -835,6 +835,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "Qué cambia",
+      "weak_point": "Punto débil",
+      "permission_need": "Por qué se necesita el permiso",
+      "permission_risk": "Riesgo del permiso",
+      "without_permission": "Cómo proceder sin el permiso",
       "holds_step": "Solo este paso espera: {{step}}",
       "multiple_hint": "Puedes elegir varias.",
       "other": "Otra",

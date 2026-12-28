@@ -372,7 +372,7 @@ func TestPrivateProjectVisibilityAndMembersAPI(t *testing.T) {
 	}
 	update := func(userID string, body map[string]any) *testutil.Response {
 		req := withURLParam(asUser(newRequest(http.MethodPut, "/api/projects/"+project.ID, body), userID), "id", project.ID)
-		return testutil.Call(t, testHandler.UpdateProject, req)
+		return testutil.Call(t, testHandler.UpdateProject, withAudienceTestSession(req))
 	}
 
 	// A workspace role is not a way in: the owner and an admin outside the
@@ -408,7 +408,7 @@ func TestPrivateProjectVisibilityAndMembersAPI(t *testing.T) {
 	members(testUserID).Want(http.StatusNotFound)
 
 	var updated ProjectResponse
-	update(f.insider, map[string]any{"visibility": "workspace"}).Want(http.StatusOK).JSON(&updated)
+	update(f.insider, map[string]any{"visibility": "workspace", "confirm_audience_expansion": true}).Want(http.StatusOK).JSON(&updated)
 	if updated.Visibility != projectaccess.VisibilityWorkspace {
 		t.Fatalf("visibility after switch = %q", updated.Visibility)
 	}

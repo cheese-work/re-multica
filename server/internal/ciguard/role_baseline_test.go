@@ -99,6 +99,26 @@ func TestRoleBaseline(t *testing.T) {
 	}
 }
 
+// Squad member roles are free-text roster labels, separate from workspace membership roles.
+// Exempt only the exact projection and insert lines that carry them through inert setup.
+var setupRosterLabelLines = map[string]string{
+	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
+SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
+}
+
+func rolePolicyLines(path, data string) map[string]int {
+	lines := roleLines(data)
+	for hash, count := range roleLines(setupRosterLabelLines[path]) {
+		if lines[hash] <= count {
+			delete(lines, hash)
+		} else {
+			lines[hash] -= count
+		}
+	}
+	return lines
+}
+
 func roleSources(t *testing.T, root string) map[string]map[string]int {
 	t.Helper()
 	actual := map[string]map[string]int{}
@@ -130,13 +150,13 @@ func roleSources(t *testing.T, root string) map[string]map[string]int {
 			if err != nil {
 				return err
 			}
-			lines := roleLines(string(data))
-			if len(lines) > 0 {
-				rel, err := filepath.Rel(root, path)
-				if err != nil {
-					return err
-				}
-				actual[filepath.ToSlash(rel)] = lines
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if lines := rolePolicyLines(rel, string(data)); len(lines) > 0 {
+				actual[rel] = lines
 			}
 			return nil
 		})
@@ -145,6 +165,21 @@ func roleSources(t *testing.T, root string) map[string]map[string]int {
 		}
 	}
 	return actual
+}
+
+func TestRoleScannerSetupRosterLabels(t *testing.T) {
+	for path, labels := range setupRosterLabelLines {
+		if len(rolePolicyLines(path, labels)) != 0 {
+			t.Errorf("roster labels flagged in %s", path)
+		}
+		if len(rolePolicyLines("server/pkg/db/queries/other.sql", labels)) == 0 {
+			t.Errorf("roster label exception leaked outside %s", path)
+		}
+		policy := "WHERE m.role = 'admin'"
+		if !reflect.DeepEqual(rolePolicyLines(path, labels+"\n"+policy), roleLines(policy)) {
+			t.Errorf("roster labels hid a role decision in %s", path)
+		}
+	}
 }
 
 func TestRoleMigrationSources(t *testing.T) {

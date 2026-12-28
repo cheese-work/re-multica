@@ -30,6 +30,7 @@ func newIssueQuestionAskTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ask"}
 	cmd.Flags().String("file", "", "")
 	cmd.Flags().String("decision-kind", "", "")
+	cmd.Flags().String("change-summary", "", "")
 	cmd.Flags().String("content", "", "")
 	cmd.Flags().Bool("content-stdin", false, "")
 	cmd.Flags().String("content-file", "", "")
@@ -83,6 +84,7 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		_ = cmd.Flags().Set("content-file", "why.md")
 		_ = cmd.Flags().Set("parent", parentID)
 		_ = cmd.Flags().Set("decision-kind", "gate2_preview")
+		_ = cmd.Flags().Set("change-summary", "  Hai bản xem trước  ")
 		_ = cmd.Flags().Set("output", output)
 		stderr := captureStderr(t)
 		stdout, err := captureStdout(t, func() error { return runIssueQuestionAsk(cmd, []string{issueID}) })
@@ -109,6 +111,10 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 	question, _ := gotBody["question"].(map[string]any)
 	if question["decision_kind"] != "gate2_preview" {
 		t.Fatalf("decision kind lost: %v", question)
+	}
+	details, _ := question["details"].(map[string]any)
+	if details["change_summary"] != "Hai bản xem trước" {
+		t.Fatalf("missing normalized flag in request: %v", details)
 	}
 	questions, _ := question["questions"].([]any)
 	if len(questions) != 1 {

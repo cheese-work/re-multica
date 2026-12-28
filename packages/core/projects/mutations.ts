@@ -2,6 +2,8 @@ import { onlineManager, useMutation, useQueryClient, type InfiniteData } from "@
 import { api } from "../api";
 import { issueViewPrefKeys } from "../issue-views/preferences";
 import { projectKeys } from "./queries";
+import { confirmAudience, audienceConfirmationCode } from "./audience";
+import { errorCode } from "../api/errors";
 import { chatKeys } from "../chat/queries";
 import { issueKeys } from "../issues/queries";
 import { autopilotKeys } from "../autopilots/queries";
@@ -161,9 +163,14 @@ export function useDeleteProject() {
     // Fail offline deletions instead of queuing a destructive action behind a modal.
     networkMode: "always",
     retry: false,
-    mutationFn: (id: string) => {
+    mutationFn: async (id: string) => {
       if (!onlineManager.isOnline()) throw new ProjectDeletionOfflineError();
-      return api.deleteProject(id);
+      try {
+        return await api.deleteProject(id);
+      } catch (err) {
+        if (errorCode(err) !== audienceConfirmationCode || !confirmAudience("release_archived_autopilots")) throw err;
+        return api.deleteProject(id, true);
+      }
     },
     onSuccess: async (_data, id) => {
       // Reads started during DELETE may still contain the removed project.
