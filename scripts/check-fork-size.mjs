@@ -212,6 +212,15 @@ try {
     && git("log", "-1", "--format=%H", main, "--", capabilityGrantPath) === "";
 
 
+  // Main must receive this policy before PR #414 can spend its grant.
+  const questionGrantPath = "fork-features/size-exemptions/rc-1037-question-card-quality.json";
+  const questionGrant = receipts.get(questionGrantPath);
+  const rc1037Title = /^feat\(questions\): .+ \(RC-1037\)(?: \[(?:squash|merge)\])?$/.test(process.env.PR_TITLE ?? "");
+  const rc1037Once = rc1037Title && questionGrant && !originalReceipts.has(questionGrantPath) && !mergedReceipts.has(questionGrantPath)
+    && questionGrant.approval === "01a2bc0c-997d-769e-ba6d-99beeb26d47d"
+    && questionGrant.lines === debtIncrease && addedDebt === questionGrant.lines && size > 0 && size <= 200
+    && git("log", "-1", "--full-history", "--format=%H", main, "--", questionGrantPath) === "";
+
   // Owner-approved once for the Discord port. Main must receive this rule
   // before the implementation can consume the receipt.
   const discordGrantPath = "fork-features/size-exemptions/rc-973-discord-port.json";
@@ -226,10 +235,16 @@ try {
   if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
+    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    if (rc973Once) console.log("RC-973 one-time owner-approved Discord port receipt (3,700-line maximum); independent review required.");
+    if (rc1037Once) {
+      const eventPath = process.env.GITHUB_EVENT_PATH;
+      if (eventPath && JSON.parse(readFileSync(eventPath, "utf8")).pull_request?.number !== 414) {
+        throw new Error("RC-1037 grant is restricted to GitHub PR #414");
+      }
+      console.log("RC-1037 one-time owner-approved question card receipt (200-line maximum); independent review required.");
+    } else if (rc973Once) console.log("RC-973 one-time owner-approved Discord port receipt (3,700-line maximum); independent review required.");
     else if (rc774Once) console.log("RC-774 one-time owner-approved PR #316 receipt (230-line maximum); independent review required.");
     else if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (750-line maximum); independent review required.");
     else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");

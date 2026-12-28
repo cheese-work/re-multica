@@ -16,8 +16,8 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// The stopped-issue check (RC-494) finds issues in progress that nothing will
-// move: no unfinished run, no enabled wakeup, no open question card. It wakes
+// The stopped-issue check (RC-494) finds issues in progress or Cheese Decision
+// with no unfinished run, no armed wakeup and no open question card. It wakes
 // the responsible agent once; an issue still stopped after that, or with no
 // agent to wake, carries StoppedIssueLabel until it moves again. No model call
 // and no inbox notice.
@@ -35,6 +35,8 @@ const (
 	stoppedIssueNote       = stoppedIssueNotePrefix + " this issue is in progress with no run, no armed wakeup and no open question. " +
 		"Continue the work, arm a wakeup for what you are waiting on, ask a person with a question card, or move the status. " +
 		"A comment that only says you are waiting does not count."
+	stoppedDecisionNote = stoppedIssueNotePrefix + " this issue is in Cheese Decision with no run, no armed wakeup and no open question. " +
+		"Ask with a question card if a decision is still needed, or move the issue to its next workflow status."
 	// stoppedIssueQuiet is how long nothing may happen before an issue counts:
 	// the stranded-wait idle window. Work done outside the server only shows as
 	// an occasional comment, so a shorter window reports it as stopped.
@@ -135,8 +137,16 @@ func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, listed db.Lis
 		return stoppedHeld, err
 	}
 	// The pass takes time: someone may have moved or handed over the issue.
-	if issue.Status != "in_progress" || issue.AssigneeType != listed.AssigneeType {
+	if issue.Status != listed.Status || issue.AssigneeType != listed.AssigneeType || issue.AssigneeID != listed.AssigneeID || issue.TriageState.Valid {
 		return stoppedHeld, nil
+	}
+	note := stoppedIssueNote
+	if issue.Status == "cheese_decision" {
+		pending, err := q.HasPendingResumeForIssue(ctx, db.HasPendingResumeForIssueParams{IssueID: issue.ID, WorkspaceID: issue.WorkspaceID})
+		if err != nil || pending {
+			return stoppedHeld, err
+		}
+		note = stoppedDecisionNote
 	}
 	target, err := resolveWakeTarget(ctx, q, issue)
 	if err != nil {
@@ -146,9 +156,9 @@ func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, listed db.Lis
 		return stoppedUnreachable, nil
 	}
 	if target.Type == "squad" {
-		_, err = s.Tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, target.Agent.ID, target.SquadID, stoppedIssueNote, pgtype.UUID{})
+		_, err = s.Tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, target.Agent.ID, target.SquadID, note, pgtype.UUID{})
 	} else {
-		_, err = s.Tasks.EnqueueTaskForIssueWithHandoff(ctx, issue, stoppedIssueNote, pgtype.UUID{})
+		_, err = s.Tasks.EnqueueTaskForIssueWithHandoff(ctx, issue, note, pgtype.UUID{})
 	}
 	if _, declined := AdmissionReason(err); declined {
 		return stoppedHeld, nil
@@ -220,7 +230,7 @@ func stoppedLabel(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, c
 	}
 	return q.CreateLabel(ctx, db.CreateLabelParams{
 		WorkspaceID: workspaceID, ResourceType: "issue", Name: StoppedIssueLabel, Color: stoppedIssueLabelColor,
-		Description: "In progress, with no run, wakeup or open question. Set and removed by the server.",
+		Description: "In progress or Cheese Decision with no run, wakeup or open question. Set and removed by the server.",
 	})
 }
 
