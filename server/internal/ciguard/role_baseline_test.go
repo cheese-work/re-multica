@@ -36,6 +36,10 @@ func roleLines(data string) map[string]int {
 			}
 			return ""
 		})
+		// The push query returns only the membership value. Its consumer uses capability.Can.
+		if line == "m.role AS membership" {
+			continue
+		}
 		original := line
 		line = memberActorComparison.ReplaceAllString(line, "")
 		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
