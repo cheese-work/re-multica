@@ -1,6 +1,7 @@
 package localenv
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,10 +121,22 @@ type BridgeTarget struct {
 	Listeners []Listener
 }
 
+type bridgeOwner struct {
+	pid     int
+	started int64
+}
+
 type bridgeRoute struct {
-	listener Listener
-	host     string
-	scheme   string
+	address netip.AddrPort
+	socket  string
+	owners  []bridgeOwner
+	host    string
+	scheme  string
+}
+
+func (r bridgeRoute) equal(other bridgeRoute) bool {
+	return r.address == other.address && r.socket == other.socket &&
+		r.host == other.host && r.scheme == other.scheme && slices.Equal(r.owners, other.owners)
 }
 
 func routeFor(target BridgeTarget) bridgeRoute {
@@ -133,7 +147,8 @@ func routeFor(target BridgeTarget) bridgeRoute {
 	}
 	host := u.Hostname()
 	explicit, _ := netip.ParseAddr(host)
-	var selected Listener
+	route := bridgeRoute{host: u.Host, scheme: u.Scheme}
+	ambiguous := false
 	for _, l := range target.Listeners {
 		addr := l.address.Addr()
 		if l.Port != port || l.socket == "" || !addr.IsLoopback() {
@@ -143,13 +158,27 @@ func routeFor(target BridgeTarget) bridgeRoute {
 		if addr != explicit.Unmap() && !local {
 			continue
 		}
-		if selected.socket == "" || (addr.Is4() && selected.address.Addr().Is6()) {
-			selected = l
-		} else if addr == selected.address.Addr() && selected != l {
-			return bridgeRoute{}
+		if route.socket == "" || (addr.Is4() && route.address.Addr().Is6()) {
+			route.address, route.socket, route.owners = l.address, l.socket, nil
+			ambiguous = false
 		}
+		if l.address != route.address {
+			continue
+		}
+		if l.socket != route.socket {
+			ambiguous = true
+			continue
+		}
+		route.owners = append(route.owners, bridgeOwner{l.PID, l.started})
 	}
-	return bridgeRoute{listener: selected, host: u.Host, scheme: u.Scheme}
+	if ambiguous {
+		return bridgeRoute{}
+	}
+	slices.SortFunc(route.owners, func(a, b bridgeOwner) int {
+		return cmp.Or(cmp.Compare(a.pid, b.pid), cmp.Compare(a.started, b.started))
+	})
+	route.owners = slices.Compact(route.owners)
+	return route
 }
 
 // Sync makes only verified loopback web previews reachable on the tailnet.
@@ -159,23 +188,23 @@ func (b *Bridge) Sync(targets []BridgeTarget) {
 	want := make(map[int]bridgeRoute, len(targets))
 	for _, target := range targets {
 		r := routeFor(target)
-		port := r.listener.Port
+		port := int(r.address.Port())
 		if port == 0 || b.closed {
 			continue
 		}
-		if other, ok := want[port]; ok && other != r {
+		if other, ok := want[port]; ok && !other.equal(r) {
 			r = bridgeRoute{} // one tailnet port cannot select between environments
 		}
 		want[port] = r
 	}
 	for port, f := range b.fwds {
-		if want[port] != f.route {
+		if !f.route.equal(want[port]) {
 			f.close()
 			delete(b.fwds, port)
 		}
 	}
 	for port, r := range want {
-		if b.fwds[port] != nil || r.listener.Port == 0 || !r.servesWeb() {
+		if b.fwds[port] != nil || !r.address.IsValid() || !r.servesWeb() {
 			continue
 		}
 		ln, err := net.Listen("tcp", net.JoinHostPort(b.ip.String(), strconv.Itoa(port)))
@@ -212,7 +241,7 @@ func (r bridgeRoute) dial(ctx context.Context) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "tcp", r.listener.address.String())
+	conn, err := dialer.DialContext(ctx, "tcp", r.address.String())
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +251,7 @@ func (r bridgeRoute) dial(ctx context.Context) (net.Conn, error) {
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for ctx.Err() == nil {
-		listening, accepted := inspectBridgePeer(ctx, r.listener, peer, client)
+		listening, accepted := r.inspectPeer(ctx, peer, client)
 		if !listening {
 			break
 		}

@@ -127,19 +127,22 @@ func bridgeTestTarget(t *testing.T, port int) BridgeTarget {
 	return target
 }
 
-// testBridge binds on 127.0.0.2, a second loopback address, standing in for
-// the tailnet address CI machines do not have.
+// testBridge uses a second loopback address in place of a tailnet address.
 func testBridge(t *testing.T) *Bridge {
 	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("no listener ownership inspection on this platform")
 	}
-	probe, err := net.Listen("tcp", "127.0.0.2:0")
+	ip := net.ParseIP("127.0.0.2")
+	if runtime.GOOS == "darwin" {
+		ip = net.IPv6loopback // Darwin does not route the entire IPv4 loopback block to lo0.
+	}
+	probe, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
 	if err != nil {
-		t.Skipf("no second loopback address here: %v", err)
+		t.Fatalf("bind bridge fixture on %s: %v", ip, err)
 	}
 	probe.Close()
-	b := newBridge(net.ParseIP("127.0.0.2"))
+	b := newBridge(ip)
 	t.Cleanup(b.Close)
 	return b
 }
@@ -158,7 +161,7 @@ func roundTrip(addr string) error {
 func TestBridgeForwardsALoopbackServerAndClosesWhenItLeaves(t *testing.T) {
 	b := testBridge(t)
 	_, port := bridgeTestServer(t, "127.0.0.1:0")
-	bridged := net.JoinHostPort("127.0.0.2", strconv.Itoa(port))
+	bridged := net.JoinHostPort(b.ip.String(), strconv.Itoa(port))
 
 	if err := roundTrip(bridged); err == nil {
 		t.Fatal("the tailnet address answered before any bridge")
@@ -204,7 +207,7 @@ func TestBridgeCloseStopsEveryForwarder(t *testing.T) {
 	}
 	b.Close()
 	for _, p := range []int{p1, p2} {
-		if err := roundTrip(net.JoinHostPort("127.0.0.2", strconv.Itoa(p))); err == nil {
+		if err := roundTrip(net.JoinHostPort(b.ip.String(), strconv.Itoa(p))); err == nil {
 			t.Errorf("port %d still bridged after Close", p)
 		}
 	}
@@ -231,7 +234,7 @@ func TestBridgeSkipsPortsItShouldNotClaim(t *testing.T) {
 	if got := b.ports(); len(got) != 0 {
 		t.Fatalf("Ports = %v, want none", got)
 	}
-	if err := roundTrip(net.JoinHostPort("127.0.0.2", strconv.Itoa(wildPort))); err != nil {
+	if err := roundTrip(net.JoinHostPort(b.ip.String(), strconv.Itoa(wildPort))); err != nil {
 		t.Fatalf("the wildcard server itself stopped answering: %v", err)
 	}
 }

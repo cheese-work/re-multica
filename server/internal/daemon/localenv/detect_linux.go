@@ -67,7 +67,7 @@ func socketInode(base, fd string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")
 }
 
-func inspectBridgePeer(_ context.Context, l Listener, local, remote netip.AddrPort) (listening, accepted bool) {
+func (r bridgeRoute) inspectPeer(ctx context.Context, local, remote netip.AddrPort) (listening, accepted bool) {
 	var peer string
 	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		data, err := os.ReadFile(path)
@@ -76,8 +76,8 @@ func inspectBridgePeer(_ context.Context, l Listener, local, remote netip.AddrPo
 		}
 		scanProcTCP(string(data), func(fields []string) {
 			switch {
-			case fields[3] == "0A" && fields[9] == l.socket:
-				listening = procAddress(fields[1]) == l.address
+			case fields[3] == "0A" && fields[9] == r.socket:
+				listening = procAddress(fields[1]) == r.address
 			case fields[3] == "01" && procAddress(fields[1]) == local && procAddress(fields[2]) == remote:
 				peer = fields[9]
 			}
@@ -86,16 +86,26 @@ func inspectBridgePeer(_ context.Context, l Listener, local, remote netip.AddrPo
 	if !listening {
 		return false, false
 	}
-	base := filepath.Join("/proc", strconv.Itoa(l.PID))
-	fds, err := os.ReadDir(filepath.Join(base, "fd"))
-	if err != nil {
-		return false, false
-	}
 	listening = false
-	for _, fd := range fds {
-		inode := socketInode(base, fd.Name())
-		listening = listening || inode == l.socket
-		accepted = accepted || (peer != "" && inode == peer)
+	for _, owner := range r.owners {
+		if ctx.Err() != nil {
+			return false, false
+		}
+		base := filepath.Join("/proc", strconv.Itoa(owner.pid))
+		fds, err := os.ReadDir(filepath.Join(base, "fd"))
+		if err != nil {
+			continue
+		}
+		holdsListener, holdsPeer := false, false
+		for _, fd := range fds {
+			inode := socketInode(base, fd.Name())
+			holdsListener = holdsListener || inode == r.socket
+			holdsPeer = holdsPeer || (peer != "" && inode == peer)
+		}
+		if holdsListener && holdsPeer {
+			return true, true
+		}
+		listening = listening || holdsListener
 	}
-	return listening, accepted
+	return listening, false
 }

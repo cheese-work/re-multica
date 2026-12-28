@@ -19,7 +19,7 @@ func listListeners(ctx context.Context) ([]Listener, error) {
 	defer cancel()
 	// +c 0 keeps full command names; lsof truncates them to nine characters
 	// otherwise.
-	out, err := lsof(ctx, "-nP", "+c", "0", "-iTCP", "-sTCP:LISTEN", "-FpcDn")
+	out, err := lsof(ctx, "-nP", "+c", "0", "-iTCP", "-sTCP:LISTEN", "-Fpcfdn")
 	if err != nil {
 		return nil, err
 	}
@@ -80,23 +80,33 @@ func bridgeProcessStart(pid int) int64 {
 	return proc.Proc.P_starttime.Nano()
 }
 
-func inspectBridgePeer(ctx context.Context, l Listener, local, remote netip.AddrPort) (listening, accepted bool) {
-	out, err := lsof(ctx, "-nP", "-a", "-p", strconv.Itoa(l.PID), "-iTCP:"+strconv.Itoa(l.Port), "-FDn")
-	if err != nil || l.started == 0 || bridgeProcessStart(l.PID) != l.started {
+func (r bridgeRoute) inspectPeer(ctx context.Context, local, remote netip.AddrPort) (listening, accepted bool) {
+	pids := make([]string, 0, len(r.owners))
+	for _, owner := range r.owners {
+		pids = append(pids, strconv.Itoa(owner.pid))
+	}
+	out, err := lsof(ctx, "-nP", "-a", "-p", strings.Join(pids, ","), "-iTCP:"+strconv.Itoa(int(r.address.Port())), "-Ffdn")
+	if err != nil {
 		return false, false
 	}
+	listeners, peers := make(map[int]bool), make(map[int]bool)
 	scanLsofSockets(out, func(pid int, _, socket, endpoint string) {
-		if pid != l.PID {
-			return
-		}
 		from, to, connected := strings.Cut(endpoint, "->")
 		source, _ := netip.ParseAddrPort(from)
 		if connected {
 			dest, _ := netip.ParseAddrPort(to)
-			accepted = accepted || (source == local && dest == remote)
-		} else {
-			listening = listening || (socket == l.socket && source == l.address)
+			if source == local && dest == remote {
+				peers[pid] = true
+			}
+		} else if socket == r.socket && source == r.address {
+			listeners[pid] = true
 		}
 	})
+	for _, owner := range r.owners {
+		if listeners[owner.pid] && owner.started != 0 && bridgeProcessStart(owner.pid) == owner.started {
+			listening = true
+			accepted = accepted || peers[owner.pid]
+		}
+	}
 	return listening, accepted
 }

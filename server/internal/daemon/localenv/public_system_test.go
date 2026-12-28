@@ -77,7 +77,7 @@ func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
 			targets := []BridgeTarget{{URL: env.URL, Listeners: listeners}}
 			b.Sync(targets)
 			client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 3 * time.Second}
-			host := net.JoinHostPort("127.0.0.2", strconv.Itoa(port))
+			host := net.JoinHostPort(b.ip.String(), strconv.Itoa(port))
 			asset := "http://" + host + "/asset.js"
 			resp, err := client.Get(asset)
 			if err != nil {
@@ -116,6 +116,66 @@ func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
 	}
 }
 
+func TestBridgeForwardsInheritedListener(t *testing.T) {
+	b := testBridge(t)
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	file, err := ln.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBridgeHTTPFixture$")
+	cmd.Env = append(os.Environ(), "LOCALENV_BRIDGE_FIXTURE=inherited")
+	cmd.ExtraFiles = []*os.File{file}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	file.Close()
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	target := bridgeTestTarget(t, port)
+	if len(target.Listeners) != 1 {
+		t.Fatalf("want one parent listener, got %+v", target.Listeners)
+	}
+	// The parent holds the listening socket, while only the child accepts.
+	b.Sync([]BridgeTarget{target})
+	if got := b.ports(); len(got) != 0 {
+		t.Fatalf("bridged unrecorded worker via parent: %v", got)
+	}
+
+	listeners, err := listListeners(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range listeners {
+		if l.PID == cmd.Process.Pid && l.Port == port {
+			target.Listeners = append(target.Listeners, l)
+		}
+	}
+	if len(target.Listeners) < 2 {
+		t.Fatalf("child did not inherit listener: %+v", target.Listeners)
+	}
+	b.Sync([]BridgeTarget{target})
+	if err := roundTrip(net.JoinHostPort(b.ip.String(), strconv.Itoa(port))); err != nil {
+		t.Fatalf("through bridge with a shared listener: %v", err)
+	}
+
+	conflict := target.Listeners[0]
+	conflict.socket += "-different"
+	target.Listeners = append(target.Listeners, conflict)
+	b.Sync([]BridgeTarget{target})
+	if got := b.ports(); len(got) != 0 {
+		t.Fatalf("bridged distinct sockets at the same address: %v", got)
+	}
+}
+
 func startBridgeFixture(t *testing.T, dir string, port int) func() {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBridgeHTTPFixture$")
@@ -137,10 +197,18 @@ func startBridgeFixture(t *testing.T, dir string, port int) func() {
 }
 
 func TestBridgeHTTPFixture(t *testing.T) {
-	if os.Getenv("LOCALENV_BRIDGE_FIXTURE") != "1" {
+	var ln net.Listener
+	var err error
+	switch os.Getenv("LOCALENV_BRIDGE_FIXTURE") {
+	case "1":
+		ln, err = net.Listen("tcp4", "127.0.0.1:"+os.Getenv("MULTICA_PORT"))
+	case "inherited":
+		file := os.NewFile(3, "listener")
+		ln, err = net.FileListener(file)
+		file.Close()
+	default:
 		return
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:"+os.Getenv("MULTICA_PORT"))
 	if err != nil {
 		t.Fatal(err)
 	}

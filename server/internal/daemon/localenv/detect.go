@@ -445,7 +445,7 @@ func scanLsofSockets(out string, visit func(pid int, command, socket, endpoint s
 			command = line[1:]
 		case 'f':
 			socket = ""
-		case 'D':
+		case 'd':
 			if id, err := strconv.ParseUint(line[1:], 0, 64); err == nil && id != 0 {
 				socket = line[1:]
 			}

@@ -26,6 +26,14 @@ func TestParseLsofListeners(t *testing.T) {
 	}
 }
 
+func TestParseLsofListenerSocketIDs(t *testing.T) {
+	out := "p4210\ncnode\nf23\nd0x123abc\nn127.0.0.1:5173\nf24\nn[::1]:5173\nf25\nd0x0\nn127.0.0.1:8080\n"
+	got := parseLsofListeners(out)
+	if len(got) != 3 || got[0].socket != "0x123abc" || got[1].socket != "" || got[2].socket != "" {
+		t.Fatalf("listeners = %+v, want one valid socket ID", got)
+	}
+}
+
 func TestParseProcNetTCP(t *testing.T) {
 	out := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
    0: 00000000:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 31337 1 0000000000000000 100 0 0 10 0
