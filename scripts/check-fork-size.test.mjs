@@ -581,6 +581,58 @@ test("RC-973 Discord grant requires the exact approval and stays spent after rev
   assert.equal(f.check([], "", title).status, 1, "the receipt remains spent after revert");
 });
 
+test("RC-356 grants PR #354 at most 300 lines and stays spent after a revert", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const event = join(cwd, ".git/event.json");
+  const receipt = join(cwd, "fork-features/size-exemptions/rc-356-difficulty-routing.json");
+  const putReceipt = (lines, approval = "01a2bc32-0126-73b6-b182-4fe786a000a5") => {
+    mkdirSync(dirname(receipt), { recursive: true });
+    writeFileSync(receipt, JSON.stringify({ lines, approval, repayment: "Upstream adoption or equivalent production removal" }));
+  };
+  const check = (number = 354, ref = "main") => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref } } }));
+    return f.check([], "", "feat(dispatch): observe deterministic run difficulty (RC-356) [squash]", { GITHUB_EVENT_PATH: event });
+  };
+
+  f.put("server/new.go", 300);
+  f.commit();
+  assert.equal(check().status, 1, "receipt required");
+  putReceipt(300);
+  const granted = f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-356 one-time/);
+  assert.equal(check(355).status, 1, "different PR");
+  assert.equal(check(354, "release").status, 1, "different base");
+  assert.equal(f.check([], "", "feat(dispatch): log (RC-356)", { GITHUB_EVENT_PATH: "" }).status, 1, "missing PR identity");
+
+  putReceipt(300, "wrong");
+  f.commit();
+  assert.equal(check().status, 1, "wrong approval");
+  putReceipt(299);
+  f.commit();
+  assert.equal(check().status, 1, "wrong measured debt");
+  f.put("server/new.go", 301);
+  putReceipt(301);
+  f.commit();
+  assert.equal(check().status, 1, "301 net lines");
+
+  f.git("checkout", "--detach", granted);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("revert", "--no-edit", granted);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  putReceipt(1);
+  f.put("server/new.go", 1);
+  f.commit();
+  assert.equal(check().status, 1, "previously consumed receipt");
+});
+
 test("RC-1037 question card grant is exact, bounded and stays spent after revert", (t) => {
   const f = fixture(t);
   f.put("server/existing.go", 110);
