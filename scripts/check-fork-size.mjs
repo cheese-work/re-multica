@@ -243,6 +243,30 @@ try {
     && discordGrant.lines <= 3700 && size > 0 && size <= 3700 && addedDebt === discordGrant.lines
     && git("log", "-1", "--format=%H", main, "--", discordGrantPath) === "";
 
+  // Bind this grant to the Slice 1 branch and its PR before checking the normal exemptions.
+  const slice1Path = "fork-features/size-exemptions/rc-422-model-connections-slice-1.json";
+  const slice1Approval = "01a2bc52-e66c-76f2-a2e0-b9b5be84e93e";
+  const slice1Grant = addedReceipts.find(([path, receipt]) => path === slice1Path || receipt.approval === slice1Approval);
+  if (slice1Grant) {
+    const [path, receipt] = slice1Grant;
+    const title = "feat(connections): add model connections for Claude runs (RC-422) [squash]";
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (process.env.PR_TITLE !== title || pr?.base?.ref !== "main" ||
+        pr.head?.ref !== "agent/devpool/rc-422-model-connections-slice-1" ||
+        pr.head.repo?.full_name !== "cheese-work/re-multica" ||
+        !Number.isSafeInteger(pr.number) || pr.number <= 0 || receipt.pr !== pr.number) {
+      throw new Error("RC-422 grant requires the matching Slice 1 PR into main");
+    }
+    if (path !== slice1Path || receipt.approval !== slice1Approval || addedReceipts.length !== 1 ||
+        receipt.lines !== debtIncrease || size <= 0 || size > 3000 || changed) {
+      throw new Error("RC-422 requires one approved receipt for the measured debt and 1–3,000 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", slice1Path)) {
+      throw new Error("RC-422 grant is already spent");
+    }
+  }
+
   // Main must receive this policy before the Pull requests feature can spend it.
   const pullRequestsGrantPath = "fork-features/size-exemptions/rc-1058-pull-requests.json";
   const pullRequestsGrant = addedReceipts.find(([path]) => path === pullRequestsGrantPath)?.[1];
@@ -265,7 +289,9 @@ try {
   }
 
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
-  if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
+  if (slice1Grant) {
+    console.log("RC-422 one-time owner-approved model connections Slice 1 receipt (3,000-line maximum); independent review required.");
+  } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
     if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
