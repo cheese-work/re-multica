@@ -431,6 +431,7 @@ type DaemonRegisterRequest struct {
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
 	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	HostID          string                            `json:"host_id,omitempty"`
 	DeviceName      string                            `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"`   // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"`   // "desktop" when spawned by the Electron app
@@ -463,6 +464,17 @@ type daemonWorkspaceReposResponse struct {
 	// CACerts carries the backend's extra CA certificates (PEM) for the
 	// daemon's git. Older daemons ignore it.
 	CACerts string `json:"ca_certs,omitempty"`
+}
+
+// HostID is a daemon-reported display hint. Runtime authorization and routing
+// continue to use the existing daemon and runtime identities.
+func (req DaemonRegisterRequest) addHostMetadata(metadata map[string]any) {
+	if len(req.HostID) != sha256.Size*2 {
+		return
+	}
+	if _, err := hex.DecodeString(req.HostID); err == nil {
+		metadata["host_id"] = strings.ToLower(req.HostID)
+	}
 }
 
 func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
@@ -924,6 +936,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
 			metaMap["update_source"] = source
 		}
+		req.addHostMetadata(metaMap)
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -1182,6 +1195,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
 					metaMap["update_source"] = source
 				}
+				req.addHostMetadata(metaMap)
 				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{
 					WorkspaceID:     wsUUID,

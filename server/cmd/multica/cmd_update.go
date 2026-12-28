@@ -74,9 +74,9 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 }
 
 func installUpdate(cmd *cobra.Command) error {
-	// A fork build (stamped version) updates from its own server only: a public
-	// release would replace it with upstream.
-	if cli.IsMirrorVersion(version) || strings.EqualFold(strings.TrimSpace(os.Getenv("MULTICA_DAEMON_UPDATE_SOURCE")), "server") {
+	forkRelease := cli.UsesForkCLIRelease()
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("MULTICA_DAEMON_UPDATE_SOURCE")), "server") ||
+		(!forkRelease && cli.IsMirrorVersion(version)) {
 		return updateFromServer(cmd)
 	}
 
@@ -87,7 +87,7 @@ func installUpdate(cmd *cobra.Command) error {
 	} else {
 		latestVer := strings.TrimPrefix(latest.TagName, "v")
 		currentVer := strings.TrimPrefix(version, "v")
-		if currentVer == latestVer {
+		if currentVer == latestVer || (forkRelease && !cli.IsNewerMirrorVersion(latestVer, currentVer)) {
 			fmt.Fprintln(os.Stderr, "Already up to date.")
 			return errUpToDate
 		}
@@ -95,7 +95,7 @@ func installUpdate(cmd *cobra.Command) error {
 	}
 
 	// Detect installation method and update accordingly.
-	if cli.IsBrewInstall() {
+	if !forkRelease && cli.IsBrewInstall() {
 		fmt.Fprintln(os.Stderr, "Updating via Homebrew...")
 		output, err := cli.UpdateViaBrew()
 		if err != nil {
