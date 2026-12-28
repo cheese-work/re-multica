@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -169,7 +170,13 @@ func textOrNull(s string) pgtype.Text {
 // app using the same identity resolver as inbound messages.
 func (s *InstallationService) RecentContextMembers(ctx context.Context, appID string, openIDs []string) map[string]bool {
 	inst, err := s.queries.GetLarkInstallationByAppID(ctx, appID)
-	if err != nil || InstallationStatus(inst.Status) != InstallationActive {
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.WarnContext(ctx, "lark history: installation lookup failed", "error", err)
+		}
+		return nil
+	}
+	if InstallationStatus(inst.Status) != InstallationActive {
 		return nil
 	}
 	resolved := engine.ResolvedInstallation{ID: inst.ID, WorkspaceID: inst.WorkspaceID}
@@ -179,6 +186,9 @@ func (s *InstallationService) RecentContextMembers(ctx context.Context, appID st
 		identity, err := resolver.ResolveSender(ctx, resolved, channel.InboundMessage{
 			Source: channel.Source{SenderID: id},
 		})
+		if err != nil && !errors.Is(err, engine.ErrSenderUnbound) && !errors.Is(err, engine.ErrSenderNotMember) {
+			slog.WarnContext(ctx, "lark history: author lookup failed", "error", err)
+		}
 		members[id] = err == nil && identity.UserID.Valid
 	}
 	return members

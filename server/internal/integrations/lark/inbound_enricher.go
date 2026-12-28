@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net"
 	"slices"
@@ -660,7 +661,7 @@ func (e *inboundEnricher) renderQuotedBlock(parentID string, items []LarkMessage
 	if text == "" {
 		text = "[empty message]"
 	}
-	return wrapQuoted(parentID, sender, parent.MessageType, text)
+	return wrapQuoted(parentID, sender, parent.MessageType, escapeHistoryText(text))
 }
 
 // renderForwardedItems renders the children of a forward whose own
@@ -713,7 +714,7 @@ func (e *inboundEnricher) renderForwardedItems(items []LarkMessage, forwardID st
 				text = "[empty message]"
 			}
 		}
-		lines = append(lines, fmt.Sprintf("[%s]: %s", label, text))
+		lines = append(lines, fmt.Sprintf("[%s]: %s", escapeHistoryText(label), escapeHistoryText(text)))
 	}
 	body := strings.Join(lines, "\n")
 	if truncated > 0 {
@@ -756,12 +757,12 @@ func restMentionsToEvent(ms []LarkMessageMention) []larkMention {
 }
 
 func wrapQuoted(messageID, sender, msgType, inner string) string {
-	return fmt.Sprintf("<quoted_message message_id=%q sender=%q type=%q>\n%s\n</quoted_message>",
-		messageID, sender, msgType, inner)
+	return fmt.Sprintf("<quoted_message message_id=\"%s\" sender=\"%s\" type=\"%s\">\n%s\n</quoted_message>",
+		html.EscapeString(messageID), html.EscapeString(sender), html.EscapeString(msgType), inner)
 }
 
 func quotedErrorBlock(messageID string) string {
-	return fmt.Sprintf("<quoted_message message_id=%q type=\"error\">[unable to fetch]</quoted_message>", messageID)
+	return fmt.Sprintf("<quoted_message message_id=\"%s\" type=\"error\">[unable to fetch]</quoted_message>", html.EscapeString(messageID))
 }
 
 func forwardedErrorBlock() string {

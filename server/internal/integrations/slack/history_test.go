@@ -689,3 +689,28 @@ func TestHistoryReadsOnlyCurrentLinkedAuthors(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelOverviewKeepsThreadLocatorForFilteredRoot(t *testing.T) {
+	q := &fakeHistoryQueries{
+		binding: groupBinding("1.0"), inst: activeSlackInstall(),
+		historyLinks: map[string]pgtype.UUID{"U1": uid(1)},
+	}
+	root := threadParent("U2", "unlinked root text", "1.0", 1, "2.0")
+	client := &fakeHistoryClient{
+		historyMsgs: []slack.Message{root},
+		repliesMsgs: []slack.Message{root, msg("U1", "current member reply", "2.0")},
+	}
+	h := newTestHistory(q, client)
+	page, err := h.ChannelOverview(t.Context(), uid(9), channel.HistoryOptions{})
+	if err != nil || len(page.Messages) != 1 {
+		t.Fatalf("overview = %+v, err = %v, want a single thread locator", page, err)
+	}
+	locator := page.Messages[0]
+	if locator.ThreadID != "1.0" || locator.ReplyCount != 1 || locator.Text != "" || locator.Author != "" || locator.AuthorID != "" {
+		t.Fatalf("thread locator = %+v, want metadata only", locator)
+	}
+	thread, err := h.Thread(t.Context(), uid(9), locator.ThreadID, channel.HistoryOptions{})
+	if err != nil || len(thread.Messages) != 1 || thread.Messages[0].Text != "current member reply" {
+		t.Fatalf("thread = %+v, err = %v, want current member reply", thread, err)
+	}
+}
