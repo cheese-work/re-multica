@@ -40,6 +40,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Require enrollment when the build runner shares a host with protected deploy activity.
+  CD_ACTIVITY_REQUIRED: ${{ vars.CD_BUILD_ACTIVITY_REQUIRED }}
   TRUSTED_REPOSITORY: ${{ vars.CD_QUALIFY_REPOSITORY }}
   RUNNER_LABEL: ${{ vars.CD_BUILD_RUNNER_LABEL }}
   ALLOWED_ACTORS: ${{ vars.CD_QUALIFY_ACTORS }}
@@ -49,6 +51,9 @@ jobs:
   build:
     if: ${{ vars.CD_QUALIFY_REPOSITORY != '' && vars.CD_QUALIFY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && github.ref_protected }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_BUILD_RUNNER_LABEL }}"]
+    defaults:
+      run:
+        shell: bash tools/scripts/cd-activity.sh {0}
     timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '100') }}
     steps:
       - name: Check out trusted tooling
@@ -90,10 +95,11 @@ jobs:
         # The web image lists the fork's own changes on /changelog from this file. Without it the
         # page says they are unavailable; the script warns instead of stopping the build.
         timeout-minutes: 4
-        working-directory: src
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
+        run: |
+          cd src
+          node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
 
       # A job-scoped Docker config keeps credentials out of the host's shared Docker state and
       # the cleanup step removes it. The builder has one fixed name per runner: removing it with
@@ -200,7 +206,7 @@ jobs:
           overwrite: true
           retention-days: 90
 
-      - name: Detach the builder keeping its cache, and remove registry credentials and build outputs
+      - name: Detach the builder keeping its cache
         if: ${{ always() }}
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
@@ -210,4 +216,8 @@ jobs:
             docker buildx rm --keep-state "$BUILDER" >/dev/null 2>&1 || true
             docker context rm -f "${BUILDER}-ctx" >/dev/null 2>&1 || true
           fi
-          rm -rf "$DOCKER_CONFIG" "$RUNNER_TEMP/cli" out
+      # Private job files must still be removed when the host interlock refuses a step.
+      - name: Remove registry credentials and build outputs
+        if: ${{ always() }}
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/docker-config" "$RUNNER_TEMP/cli" out

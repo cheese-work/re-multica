@@ -12,6 +12,7 @@ name: CD deploy to E5
 # Known additive migrations keep digest rollback; manual dispatch retains its existing policy.
 # Stop slots: gh variable set CD_SCHEDULE -R cheese-work/re-multica -b off
 # The e5-production environment should allow only refs/heads/main.
+# Install and configure the host activity launcher before applying this workflow.
 on:
   # GitHub starts timers hours late here, but a finished CI run starts this at once. Whichever comes
   # first after a slot begins serves it; the others end in the authorize job. A CI run may belong to
@@ -48,6 +49,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CD_ACTIVITY_REQUIRED: "true"
   TRUSTED_REPOSITORY: ${{ vars.CD_DEPLOY_REPOSITORY }}
   DEPLOY_MERGERS: ${{ vars.CD_DEPLOY_MERGERS }}
   DEPLOY_OWNERS: ${{ vars.CD_DEPLOY_OWNERS }}
@@ -96,6 +98,9 @@ jobs:
     needs: authorize
     if: ${{ needs.authorize.outputs.deploy == 'true' && github.event_name != 'workflow_dispatch' }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    defaults:
+      run:
+        shell: bash scripts/cd-activity.sh {0}
     timeout-minutes: 5
     outputs:
       state: ${{ steps.plan.outputs.state }}
@@ -141,6 +146,9 @@ jobs:
     needs: [authorize, plan, build]
     if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    defaults:
+      run:
+        shell: bash scripts/cd-activity.sh {0}
     environment:
       name: e5-production
       # Keep environment access. The record job publishes the verified SHA.
@@ -202,6 +210,9 @@ jobs:
     needs: [authorize, deploy]
     if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    defaults:
+      run:
+        shell: bash scripts/cd-activity.sh {0}
     environment:
       name: e5-production
       # Keep environment access. The record job publishes the verified SHA.
@@ -248,6 +259,9 @@ jobs:
     needs: [authorize, deploy, verify]
     if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    defaults:
+      run:
+        shell: bash scripts/cd-activity.sh {0}
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
@@ -326,6 +340,9 @@ jobs:
     needs: [verify, daemon-pin-grace]
     if: ${{ always() && needs.verify.result == 'success' && needs.daemon-pin-grace.result == 'success' }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    defaults:
+      run:
+        shell: bash scripts/cd-activity.sh {0}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6.1.0

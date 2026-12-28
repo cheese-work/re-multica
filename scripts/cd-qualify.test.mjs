@@ -498,7 +498,9 @@ function extractWorkflowBlock(startPattern, endPattern) {
 
 function replayBuilderAndCleanup({ dockerEnv = {}, failBuildxCreate = false } = {}) {
   const setupStep = extractWorkflowBlock(/^ *export DOCKER_CONFIG="\$RUNNER_TEMP\/docker-config"/m, /\n\n      - name: Build or reuse/);
-  const cleanupStep = extractWorkflowBlock(/^ *if \[ -d "\$DOCKER_CONFIG" \]; then$/m, null);
+  const cleanupStep = extractWorkflowBlock(/^ *if \[ -d "\$DOCKER_CONFIG" \]; then$/m, /\n *# Private job files/);
+  const removeFiles = extractWorkflowBlock(/^ *run: rm -rf "\$RUNNER_TEMP\/docker-config"/m, null)
+    .replace(/^run: /, "");
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-builder-"));
   const bin = join(dir, "bin");
   const runnerTemp = join(dir, "runner-temp");
@@ -540,7 +542,7 @@ exit 0
   writeFileSync(logFile, "");
   mkdirSync(join(runnerTemp, "cli"), { recursive: true });
   mkdirSync(join(dir, "out"), { recursive: true });
-  const cleanup = spawnSync("bash", ["-euo", "pipefail", "-c", cleanupStep], {
+  const cleanup = spawnSync("bash", ["-euo", "pipefail", "-c", [cleanupStep, removeFiles].join("\n")], {
     cwd: dir,
     encoding: "utf8",
     env: { ...env, DOCKER_CONFIG: join(runnerTemp, "docker-config") },
