@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/agentreview"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
+	"github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/runpreset"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
@@ -59,63 +61,63 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 			return e
 		}
 		// Infrastructure retries do not establish a model-quality failure.
-		failed = p.Status == "failed" && (p.FailureReason.String == string(taskfailure.ReasonAgentProcessFailure) || p.FailureReason.String == string(taskfailure.ReasonAgentEmptyOrUnparseableOutput))
+		failed = rerunSourceMatchesTaskScope(*task, p) && p.Status == "failed" && (p.FailureReason.String == string(taskfailure.ReasonAgentProcessFailure) || p.FailureReason.String == string(taskfailure.ReasonAgentEmptyOrUnparseableOutput))
 	}
 	work, rule := runpreset.Difficulty(issue.Title, "", pin, failed)
-	actual := runpreset.Candidate{Runtime: uuidToString(runtime.ID), Lab: agentreview.LabForModel(resp.Agent.Model), Model: resp.Agent.Model}
+	actual := struct{ Runtime, Lab, Model string }{Runtime: uuidToString(runtime.ID), Lab: agentreview.LabForModel(resp.Agent.Model), Model: resp.Agent.Model}
 	if actual.Lab == "" {
 		actual.Lab = agentreview.LabForProvider(runtime.Provider)
 	}
-	proposed, reason := actual, "runtime_order"
-	// The connector currently has no account-to-runtime identity binding. A
-	// platform total cannot prove the quota of any particular runtime account.
-	// Keep today's order until that binding exists; never invent one from lab.
-	if work == runpreset.Protected {
-		reason = "quota_account_binding_missing"
-	}
+	proposed, reason := actual, "preset_not_configured"
+	var tier runpreset.Tier
+	var family string
 	resumed := (resp.PriorSessionID != "" || task.SessionID.Valid && task.SessionID.String != "") && !task.ForceFreshSession
 	if resumed {
 		reason = "session_affinity"
-	} else if raw, ok := settings.Policies[uuidToString(agent.ID)]; ok {
-		d, e := runpreset.DecodeDocument(raw)
+	} else {
 		var models []ModelEntry
-		if c, _ := h.currentModelCatalog(ctx, uuidToString(runtime.ID), runtime.Provider); c != nil {
+		if c, _ := h.currentModelCatalog(ctx, actual.Runtime, runtime.Provider); c != nil {
 			models = c.Models
 		}
-		if e == nil {
-			b, bindErr := runpreset.BindWork(d, uuidToString(agent.WorkspaceID), uuidToString(agent.ID), actual.Runtime, work, nil, false, catalogSupports(models))
-			if bindErr == nil && sameLabTier(agent.Model.String, runtime.Provider, b.Option.Model) {
-				proposed.Model = b.Option.Model
-			} else if bindErr != nil {
-				reason = bindErr.Error()
+		if raw, ok := settings.Policies[uuidToString(agent.ID)]; ok {
+			d, e := runpreset.DecodeDocument(raw)
+			if e != nil {
+				reason = "preset_invalid"
+			} else if b, e := runpreset.BindWork(d, uuidToString(agent.WorkspaceID), uuidToString(agent.ID), actual.Runtime, work, nil, false, catalogSupports(models)); e != nil {
+				reason = e.Error()
+			} else if sameLabTier(agent.Model.String, runtime.Provider, b.Option.Model) {
+				proposed.Model, tier, reason = b.Option.Model, b.Option.Tier, "configured_preset"
+			} else {
+				reason = "preset_lab_mismatch"
 			}
-		} else {
-			reason = "preset_invalid"
+		} else if claudeFamily(actual.Model) != "" {
+			ordered, e := h.Queries.AgentHasRuntimeOrder(ctx, agent.ID)
+			if e != nil {
+				return e
+			}
+			if !ordered {
+				tier = runpreset.ClaudeDifficultyTier(work, rule)
+				family = "sonnet"
+				if tier == runpreset.Deep {
+					family = "opus"
+				}
+				actual.Lab, proposed.Lab = "anthropic", "anthropic"
+				proposed.Model, reason = claudeTierModel(actual.Model, family, models), "catalog_tier"
+				if proposed.Model == "" {
+					reason = "catalog_tier_unavailable"
+				}
+			}
 		}
-	} else {
-		reason = "preset_not_configured"
 	}
 	difficulty := map[runpreset.Work]string{runpreset.Routine: "easy", runpreset.Standard: "medium", runpreset.Protected: "hard"}[work]
-	log := map[string]any{"run": id, "difficulty": difficulty, "rule": rule, "reason": reason, "actual_model": actual.Model, "actual_lab": actual.Lab, "proposed_model": proposed.Model, "proposed_lab": proposed.Lab, "applied": false, "usd_difference": nil, "usd_reason": "token_and_price_evidence_missing", "observed_at": time.Now().UTC(), "quota_reason": "account_binding_missing", "quota": []map[string]any{}}
-	if work == runpreset.Protected && h.ConnectedApps != nil {
-		bounded, cancel := context.WithTimeout(ctx, time.Second)
-		workspace, rows, ok, readErr := h.ConnectedApps.AccountQuota(bounded)
-		cancel()
-		if ok && readErr == nil && workspace == issue.WorkspaceID {
-			evidence := []map[string]any{}
-			for _, row := range rows {
-				e := map[string]any{}
-				for _, key := range []string{"account_id", "platform", "window", "used_percent", "observed_at", "resets_at", "traffic_unavailable"} {
-					e[key] = row[key]
-				}
-				evidence = append(evidence, e)
-			}
-			log["quota"] = evidence
-		} else {
-			log["quota_reason"] = "reading_unavailable"
-		}
+	log := map[string]any{
+		"run": id, "difficulty": difficulty, "rule": rule, "reason": reason,
+		"actual_model": actual.Model, "actual_lab": actual.Lab,
+		"proposed_model": proposed.Model, "proposed_lab": proposed.Lab, "proposed_family": family, "proposed_tier": tier,
+		"applied": false, "usd_difference": nil, "usd_reason": "token_and_price_evidence_missing",
+		"observed_at": time.Now().UTC(), "quota_reason": "account_binding_missing",
 	}
-	if actual.Model == proposed.Model {
+	if actual.Model != "" && actual.Model == proposed.Model {
 		log["usd_difference"], log["usd_reason"] = 0, "same_model"
 	}
 	raw, err := json.Marshal(log)
@@ -127,4 +129,86 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 		return fmt.Errorf("record difficulty routing: %w", err)
 	}
 	return nil
+}
+
+func claudeFamily(model string) string {
+	model = model[strings.LastIndexAny(model, ":/")+1:]
+	for _, family := range []string{"sonnet", "opus", "haiku", "fable"} {
+		if strings.HasPrefix(model, "claude-"+family+"-") {
+			return family
+		}
+	}
+	return ""
+}
+
+func claudeTierModel(actual, family string, models []ModelEntry) string {
+	if claudeFamily(actual) == family {
+		return actual
+	}
+	// A custom route can only use candidates under the same route prefix.
+	route := actual[:strings.LastIndexAny(actual, ":/")+1]
+	var first string
+	for _, model := range models {
+		if model.ID[:strings.LastIndexAny(model.ID, ":/")+1] != route || claudeFamily(model.ID) != family {
+			continue
+		}
+		if model.Default {
+			return model.ID
+		}
+		if first == "" {
+			first = model.ID
+		}
+	}
+	return first
+}
+
+func difficultyCostDelta(actual, proposed string, usage []TaskUsagePayload) (*float64, string) {
+	if actual == "" || proposed == "" {
+		return nil, "model_unavailable"
+	}
+	if len(usage) != 1 {
+		return nil, "single_model_usage_unavailable"
+	}
+	u := usage[0]
+	if u.InputTokens < 0 || u.OutputTokens < 0 || u.CacheReadTokens < 0 || u.CacheWriteTokens < 0 ||
+		(u.InputTokens == 0 && u.OutputTokens == 0 && u.CacheReadTokens == 0 && u.CacheWriteTokens == 0) || u.CreditsMicros != nil {
+		return nil, "token_evidence_missing"
+	}
+	from, fromOK := metrics.PriceForRuntimeModel(u.Provider, actual)
+	to, toOK := metrics.PriceForRuntimeModel(u.Provider, proposed)
+	reported, reportedOK := metrics.PriceForRuntimeModel(u.Provider, u.Model)
+	if !fromOK || !toOK || !reportedOK {
+		return nil, "price_evidence_missing"
+	}
+	if reported != from {
+		return nil, "usage_model_mismatch"
+	}
+	delta := (float64(u.InputTokens)*(to.InputPerM-from.InputPerM) +
+		float64(u.OutputTokens)*(to.OutputPerM-from.OutputPerM) +
+		float64(u.CacheReadTokens)*(to.CacheReadPerM-from.CacheReadPerM) +
+		float64(u.CacheWriteTokens)*(to.CacheWritePerM-from.CacheWritePerM)) / 1_000_000
+	return &delta, "same_tokens_list_rates"
+}
+
+func (h *Handler) recordDifficultyCost(ctx context.Context, task db.AgentTaskQueue, usage []TaskUsagePayload) error {
+	var observation struct {
+		Routing struct {
+			Run      string `json:"run"`
+			Actual   string `json:"actual_model"`
+			Proposed string `json:"proposed_model"`
+		} `json:"difficulty_routing"`
+	}
+	if json.Unmarshal(task.Context, &observation) != nil {
+		return nil
+	}
+	routing := observation.Routing
+	if routing.Run != uuidToString(task.ID) || routing.Actual == routing.Proposed {
+		return nil
+	}
+	delta, reason := difficultyCostDelta(routing.Actual, routing.Proposed, usage)
+	_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue
+		SET context = jsonb_set(context, '{difficulty_routing}', context->'difficulty_routing'
+			|| jsonb_build_object('usd_difference', $2::float8, 'usd_reason', $3::text))
+		WHERE id=$1 AND context->'difficulty_routing'->>'run'=$4`, task.ID, delta, reason, routing.Run)
+	return err
 }

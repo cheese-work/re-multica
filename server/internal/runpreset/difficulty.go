@@ -44,3 +44,11 @@ func Difficulty(text, specialty string, pin Tier, failed bool) (Work, string) {
 	}
 	return Standard, "default"
 }
+
+// ClaudeDifficultyTier is the catalog fallback for a single-runtime Claude agent.
+func ClaudeDifficultyTier(work Work, rule string) Tier {
+	if rule == "irreversible" || rule == "failed_attempt" || rule == "explicit_preset" && work == Protected {
+		return Deep
+	}
+	return Balanced
+}

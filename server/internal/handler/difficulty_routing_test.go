@@ -2,8 +2,12 @@ package handler
 
 import (
 	"encoding/json"
-	"github.com/multica-ai/multica/server/internal/util"
+	"math"
 	"testing"
+
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestDifficultyRoutingLogOnly(t *testing.T) {
@@ -123,5 +127,116 @@ func TestDifficultyRoutingResumedSession(t *testing.T) {
 	}
 	if model != "gpt-frontier" || reason != "session_affinity" {
 		t.Fatalf("%s/%s", model, reason)
+	}
+}
+
+func TestDifficultyRoutingClaudeRetryAndRerun(t *testing.T) {
+	const sonnet = "custom:test:claude-sonnet-5-6"
+	const opus = "custom:test:claude-opus-5-6"
+	fx := newStepPresetFixture(t, "Claude difficulty", map[string]string{"in_progress": ""},
+		"gpt-small", "gpt-normal", "gpt-large")
+	dbfx.Exec(t, `UPDATE workspace SET settings=settings #- ARRAY['run_presets', $2::text] WHERE id=$1`, testWorkspaceID, fx.AgentID)
+	dbfx.Exec(t, `UPDATE agent SET model=$2 WHERE id=$1`, fx.AgentID, sonnet)
+	if err := withModelListStores(t).Put(t.Context(), fx.RuntimeID,
+		[]ModelEntry{{ID: sonnet}, {ID: "other:claude-opus-5-6", Default: true}, {ID: opus}}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	source := claimStep(t, fx, "in_progress")
+	if source == nil || source.Agent.Model != sonnet {
+		t.Fatal("default dispatch changed")
+	}
+	var defaultModel string
+	dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'proposed_model' FROM agent_task_queue WHERE id=$1`, source.ID).Scan(&defaultModel)
+	if defaultModel != sonnet {
+		t.Fatalf("default proposal %q, want Sonnet", defaultModel)
+	}
+	sourceID := parseUUID(source.ID)
+	child, err := testHandler.Queries.CreateRetryTask(t.Context(), db.CreateRetryTaskParams{ID: sourceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := testHandler.Queries.GetAgent(t.Context(), child.AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := testHandler.Queries.GetAgentRuntime(t.Context(), child.RuntimeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := testHandler.Queries.GetIssue(t.Context(), child.IssueID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, sourceStatus, sourceReason, title, model, rule string
+		rerun                                                bool
+	}{
+		{"process failure retry", "failed", string(taskfailure.ReasonAgentProcessFailure), "Update setup", opus, "failed_attempt", false},
+		{"offline retry", "failed", "runtime_offline", "Update setup", sonnet, "default", false},
+		{"empty output rerun", "failed", string(taskfailure.ReasonAgentEmptyOrUnparseableOutput), "Update setup", opus, "failed_attempt", true},
+		{"manual rerun of a success", "completed", "", "Update setup", sonnet, "default", true},
+		{"irreversible work", "completed", "", "drop the backup volume", opus, "irreversible", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status=$2,failure_reason=$3 WHERE id=$1`, sourceID, tc.sourceStatus, tc.sourceReason)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status='dispatched',dispatched_at=now(),
+				context=context-'difficulty_routing',
+				retry_of_task_id=CASE WHEN $3 THEN NULL ELSE $2::uuid END,
+				rerun_of_task_id=CASE WHEN $3 THEN $2::uuid ELSE NULL END WHERE id=$1`, child.ID, sourceID, tc.rerun)
+			queued, err := testHandler.Queries.GetAgentTask(t.Context(), child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			issue.Title = tc.title
+			source.ID = uuidToString(child.ID)
+			if err := testHandler.recordDifficultyRouting(t.Context(), &queued, issue, agent, runtime, source); err != nil {
+				t.Fatal(err)
+			}
+			var model, rule string
+			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'proposed_model',context->'difficulty_routing'->>'rule'
+				FROM agent_task_queue WHERE id=$1`, child.ID).Scan(&model, &rule)
+			if model != tc.model || rule != tc.rule || source.Agent.Model != sonnet {
+				t.Fatalf("model=%s rule=%s launch=%s", model, rule, source.Agent.Model)
+			}
+		})
+	}
+
+	queued, err := testHandler.Queries.GetAgentTask(t.Context(), child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testHandler.recordDifficultyCost(t.Context(), queued, []TaskUsagePayload{
+		{Provider: "hermes", Model: sonnet, InputTokens: 1_000, OutputTokens: 500, CacheReadTokens: 2_000, CacheWriteTokens: 100},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var delta float64
+	var reason string
+	dbfx.QueryRow(t, `SELECT (context->'difficulty_routing'->>'usd_difference')::float8,context->'difficulty_routing'->>'usd_reason'
+		FROM agent_task_queue WHERE id=$1`, child.ID).Scan(&delta, &reason)
+	if math.Abs(delta-0.00745) > 1e-9 || reason != "same_tokens_list_rates" {
+		t.Fatalf("delta=%g reason=%s", delta, reason)
+	}
+}
+
+func TestDifficultyRoutingCostEvidence(t *testing.T) {
+	const actual = "claude-sonnet-5-6"
+	const proposed = "claude-opus-5-6"
+	tokens := TaskUsagePayload{Provider: "claude", Model: actual, OutputTokens: 100}
+	for _, tc := range []struct {
+		proposal string
+		usage    []TaskUsagePayload
+		reason   string
+	}{
+		{proposed, nil, "single_model_usage_unavailable"},
+		{proposed, []TaskUsagePayload{tokens, tokens}, "single_model_usage_unavailable"},
+		{proposed, []TaskUsagePayload{{Model: actual}}, "token_evidence_missing"},
+		{"unpriced", []TaskUsagePayload{tokens}, "price_evidence_missing"},
+		{"", []TaskUsagePayload{tokens}, "model_unavailable"},
+		{proposed, []TaskUsagePayload{{Model: proposed, OutputTokens: 100}}, "usage_model_mismatch"},
+	} {
+		if delta, reason := difficultyCostDelta(actual, tc.proposal, tc.usage); delta != nil || reason != tc.reason {
+			t.Errorf("expected unknown (%s), got %v (%s)", tc.reason, delta, reason)
+		}
 	}
 }

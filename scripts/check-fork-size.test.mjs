@@ -626,6 +626,8 @@ test("RC-356 grants PR #354 at most 300 lines and stays spent after a revert", (
   f.git("checkout", "--detach", granted);
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.git("revert", "--no-edit", granted);
+  f.git("rm", "server/new.go");
+  f.commit();
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   putReceipt(1);
   f.put("server/new.go", 1);

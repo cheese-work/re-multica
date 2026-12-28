@@ -27,3 +27,19 @@ func TestDifficultyRules(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeDifficultyTier(t *testing.T) {
+	for _, tc := range []struct {
+		rule string
+		tier Tier
+	}{
+		{"default", Balanced},
+		{"hard_keyword", Balanced},
+		{"irreversible", Deep},
+		{"failed_attempt", Deep},
+	} {
+		if got := ClaudeDifficultyTier(Protected, tc.rule); got != tc.tier {
+			t.Errorf("%s: got %s, want %s", tc.rule, got, tc.tier)
+		}
+	}
+}
