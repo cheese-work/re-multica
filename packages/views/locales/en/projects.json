@@ -347,6 +347,8 @@
     "failed": "Could not save access changes.",
     "load_failed": "Could not load project members.",
     "publish_title": "Make this project visible to the workspace?",
+    "confirm_move": "More people will be able to see this content. Continue?",
+    "release_archived_autopilots": "Delete this project and make its archived autopilots and their history visible to everyone in the workspace?",
     "publish_description": "All workspace members will be able to see this project and its issues, comments, and attachments.",
     "done": "Done",
     "retry": "Retry"
