@@ -63,6 +63,15 @@ export interface HookResult {
   attempts: number;
 }
 
+export interface MetricPoint {
+  metric: string;
+  scope_type: string;
+  scope_id: string;
+  at: string;
+  value: number | null;
+  source: string;
+}
+
 export interface StorageKey {
   key: string;
   size_bytes: number;
@@ -90,17 +99,12 @@ type Pending = {
 class Bridge {
   private port: MessagePort | null = null;
   private readonly pending = new Map<string, Pending>();
-  private readonly queued: BridgeRequest[] = [];
-  private ready: Promise<void>;
-  private markReady!: () => void;
+  private readonly ready: Promise<void>;
   private sequence = 0;
   private theme: ThemeTokens = {};
   private readonly themeListeners = new Set<(theme: ThemeTokens) => void>();
 
   constructor() {
-    this.ready = new Promise((resolve) => {
-      this.markReady = resolve;
-    });
     const guestPort = (globalThis as Record<string, unknown>)[BRIDGE_PORT_GLOBAL];
     if (guestPort && typeof (guestPort as MessagePort).postMessage === "function" &&
         typeof (guestPort as MessagePort).close === "function") {
@@ -111,8 +115,8 @@ class Bridge {
       this.port = guestPort as MessagePort;
       this.port.onmessage = this.onPortMessage;
       this.port.start?.();
-      this.markReady();
     }
+    this.ready = this.port ? Promise.resolve() : new Promise(() => {});
   }
 
   private onPortMessage = (event: MessageEvent) => {
@@ -153,8 +157,7 @@ class Bridge {
 
   /** Fire-and-forget: the host never answers these. */
   notify(request: BridgeRequest) {
-    if (this.port) this.port.postMessage(request);
-    else this.queued.push(request);
+    this.port?.postMessage(request);
   }
 
   async request<T>(method: BridgeMethod, path: string, body?: unknown): Promise<T> {
@@ -232,6 +235,12 @@ export const multica = {
         content: input.body,
         parent_id: input.parentId,
       });
+    },
+  },
+
+  metrics: {
+    query(name: string): Promise<MetricPoint[]> {
+      return bridge.request("GET", `/metrics/${encodeURIComponent(name)}`);
     },
   },
 

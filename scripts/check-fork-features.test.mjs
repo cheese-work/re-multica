@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -173,6 +173,58 @@ function repo(t, ...steps) {
 
 const file = (name, status = "planned", note = "g") =>
   `### ${name} · ${name}\n\n- **Status:** ${status}\n- **Verdict:** public\n- **PR:** ${status === "planned" ? "—" : "#7"}\n- **Gap:** ${note}\n`;
+
+function prCheck(r, title, body) {
+  const script = fileURLToPath(new URL("./check-fork-features.mjs", import.meta.url));
+  const eventPath = join(dirname(r.ledger), "event.json");
+  writeFileSync(eventPath, JSON.stringify({ pull_request: { title, body } }));
+  return spawnSync(process.execPath, [script, r.ledger, "--base", "base", "--pr-event", eventPath], { encoding: "utf8" });
+}
+
+test("the PR check requires a real ledger entry for a product feature", (t) => {
+  const entry = (name) => file(name, "delivered") +
+    "- **Verdict:** public\n- **Reproduce:** r\n- **Retire when:** w\n- **Rollback:** b\n";
+  const r = repo(t, {
+    "FORK-FEATURES.md": fixture(),
+    "fork-features/existing.md": entry("existing"),
+    "fork-features/removed.md": entry("removed"),
+    "server/a.go": "package server\n",
+  });
+  r.git("tag", "base");
+  r.git("rm", "fork-features/removed.md");
+  r.commit({
+    "server/a.go": "package server // change\n",
+    "fork-features/README.md": "New ledger instructions\n",
+    "FORK-FEATURES.md": fixture().replace("# Fork features", "# Fork features and instructions"),
+  });
+
+  const title = "[squash] feat(server)!: new behavior";
+  for (const body of [null, "Fork-Feature: missing", "Fork-Feature: removed", "<!-- Fork-Feature: S0 -->"]) {
+    const result = prCheck(r, title, body);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /needs a fork ledger entry/);
+  }
+  for (const body of ["Fork-Feature: S0", "Fork-Feature: `existing`\r\n"]) {
+    const result = prCheck(r, title, body);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  assert.equal(prCheck(r, "fix(server): repair behavior", null).status, 0);
+
+  r.commit({ "fork-features/new.md": entry("new") });
+  assert.equal(prCheck(r, title, null).status, 0);
+});
+
+test("the PR check lets a feature title through with only docs and tests", (t) => {
+  const r = repo(t, { "FORK-FEATURES.md": fixture() });
+  r.git("tag", "base");
+  r.commit({
+    "apps/docs/client.tsx": "export const Example = null;\n",
+    "server/a_test.go": "package server\n",
+    "packages/views/view.test.tsx": "export const Test = null;\n",
+  });
+  const result = prCheck(r, "feat: documentation example", null);
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test("a touched planned entry whose code is already on the base fails", (t) => {
   const r = repo(

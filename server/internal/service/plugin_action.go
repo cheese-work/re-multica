@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -65,7 +66,7 @@ func (s *PluginService) AuthorizePluginAction(ctx context.Context, installationI
 	}
 
 	scopes := decodeScopes(installation.GrantedScopes)
-	if scope != "" && !hasScope(scopes, scope) {
+	if scope != "" && !slices.Contains(scopes, scope) {
 		return PluginActionCaller{}, &PluginError{
 			Kind:    PluginErrorForbidden,
 			Message: "this Plugin was not granted the " + scope + " scope",
@@ -78,15 +79,6 @@ func (s *PluginService) AuthorizePluginAction(ctx context.Context, installationI
 		UserID:       userID,
 		Scopes:       scopes,
 	}, nil
-}
-
-func hasScope(scopes []string, want string) bool {
-	for _, scope := range scopes {
-		if scope == want {
-			return true
-		}
-	}
-	return false
 }
 
 func parseInstallationID(value string) (pgtype.UUID, error) {

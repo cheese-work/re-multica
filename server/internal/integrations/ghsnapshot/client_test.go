@@ -253,7 +253,9 @@ func TestRESTDelayedUnauthorized(t *testing.T) {
 		close(release)
 		t.Fatal("first GET failed before reaching server")
 	}
-	_, err := c.restGet(t.Context(), 1, "/pulls")
+	// Use a distinct resource so the second request can refresh the token
+	// while the first request is in flight.
+	_, err := c.restGet(t.Context(), 1, "/issues")
 	close(release)
 	if delayedErr := <-done; err != nil || delayedErr != nil {
 		t.Fatalf("refresh=%v delayed=%v", err, delayedErr)

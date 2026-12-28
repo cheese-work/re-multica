@@ -19,10 +19,7 @@ import (
 
 // ListPluginPackages — GET /api/workspaces/{id}/plugins/packages
 func (h *Handler) ListPluginPackages(w http.ResponseWriter, r *http.Request) {
-	if !h.requirePluginsV1(w, r) {
-		return
-	}
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDFromURL(r, "id"), "workspace_id")
+	workspaceID, ok := h.pluginWorkspaceFromURL(w, r)
 	if !ok {
 		return
 	}
@@ -40,19 +37,7 @@ func (h *Handler) ListPluginPackages(w http.ResponseWriter, r *http.Request) {
 // file it names. Validated in full before anything is stored, so a surface whose
 // entry is missing fails here rather than in a reader's browser weeks later.
 func (h *Handler) PublishPluginPackage(w http.ResponseWriter, r *http.Request) {
-	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
-		return
-	}
-	if !h.requirePluginsV1(w, r) {
-		return
-	}
-	workspaceIDString := workspaceIDFromURL(r, "id")
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDString, "workspace_id")
-	if !ok {
-		return
-	}
-	member, ok := h.workspaceMember(w, r, workspaceIDString)
+	workspaceID, member, ok := h.pluginManagementMember(w, r)
 	if !ok {
 		return
 	}
@@ -113,19 +98,7 @@ type publishLocalPluginRequest struct {
 // live-reload path that would make "is this code frozen?" depend on how the
 // plugin was installed.
 func (h *Handler) PublishLocalPluginPackage(w http.ResponseWriter, r *http.Request) {
-	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
-		return
-	}
-	if !h.requirePluginsV1(w, r) {
-		return
-	}
-	workspaceIDString := workspaceIDFromURL(r, "id")
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDString, "workspace_id")
-	if !ok {
-		return
-	}
-	member, ok := h.workspaceMember(w, r, workspaceIDString)
+	workspaceID, member, ok := h.pluginManagementMember(w, r)
 	if !ok {
 		return
 	}
@@ -144,10 +117,7 @@ func (h *Handler) PublishLocalPluginPackage(w http.ResponseWriter, r *http.Reque
 
 // DeletePluginPackage — DELETE /api/workspaces/{id}/plugins/packages/{packageId}
 func (h *Handler) DeletePluginPackage(w http.ResponseWriter, r *http.Request) {
-	if !h.requirePluginsV1(w, r) {
-		return
-	}
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDFromURL(r, "id"), "workspace_id")
+	workspaceID, ok := h.pluginWorkspaceFromURL(w, r)
 	if !ok {
 		return
 	}

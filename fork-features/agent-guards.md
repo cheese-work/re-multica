@@ -3,6 +3,7 @@
 - **Status:** delivered
 - **Verdict:** public
 - **PR:** #46
+- **Related PRs:** #66, #68, #72. Pre-tool CI wait refusal, runtime shims, polling watchdog and timeout checkpoint.
 - **Gap:** Nothing stops an agent from opening a pull request with a title or close-intent line that the repository rejects, opening it in the upstream instead of the fork, leaking workspace identifiers into a public repository, or polling CI from a shell loop until the run ends.
 - **Reproduce:** At the pin, `server/internal/prtitle`, `server/internal/upstreampr`, `server/internal/repoleak` and `server/internal/ciguard` do not exist, so their tests fail to build.
 - **Scope:** `server/internal/prtitle`, `server/internal/upstreampr`, `server/internal/repoleak`, `server/internal/ciguard`, the `gh-guard` command and the daemon hooks that install them. Later: #63, #74. RC-971: `ciguard/simbox.go` refuses installing or starting `simbox`/`x86sim` on Linux (Apple licence).

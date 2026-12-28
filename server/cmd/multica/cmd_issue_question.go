@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -143,11 +142,7 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	timeout := cli.APITimeout()
-	if len(attachments) > 0 {
-		timeout = cli.AtLeastAPITimeout(60 * time.Second)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := issueAttachmentContext(attachments)
 	defer cancel()
 
 	issueRef, err := resolveIssueRef(ctx, client, args[0])
@@ -231,11 +226,7 @@ func finishIssueQuestionAsk(cmd *cobra.Command, issueDisplay string, result map[
 	// Agents read stdout; the instruction rides along with the result.
 	result["next_action"] = nextAction
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "table" {
-		return nil
-	}
-	return cli.PrintJSON(os.Stdout, result)
+	return printIssueCommentResult(cmd, result)
 }
 
 // What the agent does after a card is posted. A run that answers several

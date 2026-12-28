@@ -210,29 +210,3 @@ func dingTalkPlainLabel(value string) string {
 func dingTalkDisplayName(name string) string {
 	return dingTalkPlainLabel(cleanDingTalkFilename(name))
 }
-
-// dingTalkSummaryLines splits a chat-history summary, which is either a JSON
-// array of lines or one newline-separated string.
-func dingTalkSummaryLines(summary string) []string {
-	var lines []string
-	if json.Unmarshal([]byte(summary), &lines) != nil {
-		lines = strings.Split(summary, "\n")
-	}
-	out := lines[:0]
-	for _, line := range lines {
-		if line = strings.TrimSpace(line); line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
-}
-
-// decodeDingTalkEmbeddedJSON decodes a value DingTalk may deliver either as
-// JSON or as a JSON string that contains JSON.
-func decodeDingTalkEmbeddedJSON(raw json.RawMessage, out any) bool {
-	var embedded string
-	if json.Unmarshal(raw, &embedded) == nil {
-		return json.Unmarshal([]byte(embedded), out) == nil
-	}
-	return json.Unmarshal(raw, out) == nil
-}

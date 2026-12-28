@@ -94,7 +94,7 @@ func TestClaudeSettingsAlwaysCarryCIWaitHook(t *testing.T) {
 			t.Fatal(err)
 		}
 		pre := got.Hooks.PreToolUse
-		if len(pre) != 1 || pre[0].Matcher != "Bash" || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Type != "command" || pre[0].Hooks[0].Command != `"$MULTICA_CLI_PATH" ci-wait-hook` {
+		if len(pre) != 1 || pre[0].Matcher != "Bash|Read|Grep" || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Type != "command" || pre[0].Hooks[0].Command != `"$MULTICA_CLI_PATH" ci-wait-hook` {
 			t.Fatalf("settings %s lack the CI wait hook", data)
 		}
 	}

@@ -51,8 +51,9 @@ function isCanonicalPath(path: string): boolean {
   }
 }
 
-function isAllowedPath(path: string): boolean {
-  return isCanonicalPath(path) && ALLOWED_PATHS.some((pattern) => pattern.test(path));
+function isAllowedPath(method: BridgeMethod, path: string): boolean {
+  const readsMetric = method === "GET" && /^\/metrics\/[a-z0-9_]+$/.test(path);
+  return isCanonicalPath(path) && (readsMetric || ALLOWED_PATHS.some((pattern) => pattern.test(path)));
 }
 
 const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH", "PUT", "DELETE"]);
@@ -107,7 +108,7 @@ export function createSurfaceBridge(options: SurfaceBridgeOptions): SurfaceBridg
       return;
     }
 
-    if (!isAllowedPath(request.path)) {
+    if (!isAllowedPath(request.method, request.path)) {
       port.postMessage({ id: request.id, ok: false, status: 400, error: `unsupported path ${request.path}` });
       return;
     }

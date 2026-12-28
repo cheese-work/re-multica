@@ -464,8 +464,8 @@ vi.mock("@multica/core/connected-apps", () => ({
   }),
 }));
 
-vi.mock("../common/use-composio-available", () => ({
-  useComposioAvailable: () => true,
+vi.mock("../common/use-apps-available", () => ({
+  useAppsAvailable: () => true,
 }));
 
 vi.mock("../common/use-viewer-apps-overview", () => ({

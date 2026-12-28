@@ -56,7 +56,10 @@ func TestThreadSourceOptionalFailuresPreserveHistory(t *testing.T) {
 				var timeout bool
 				switch r.URL.Path {
 				case "/conversations.replies":
-					w.Write([]byte(`{"ok":true,"messages":[{"ts":"101.000000","text":"retained"}]}`))
+					w.Write([]byte(`{"ok":true,"messages":[{"ts":"101.000000","text":"retained","user":"U1"}]}`))
+					return
+				case "/users.info":
+					w.Write([]byte(`{"ok":true,"user":{"id":"U1","real_name":"Author"}}`))
 					return
 				case "/chat.getPermalink":
 					linkCalls.Add(1)

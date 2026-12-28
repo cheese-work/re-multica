@@ -8,7 +8,7 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { appCatalogOptions, appsOverviewOptions } from "@multica/core/connected-apps";
 import { ComposioToolkitLogo } from "../../common/composio-toolkit-logo";
-import { useComposioAvailable } from "../../common/use-composio-available";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { CollectionPageState } from "../../layout/collection-page";
 import { OBJECT_PAGE_BODY, ObjectIdentity, ObjectPage } from "../../layout/object-page";
 import { useT } from "../../i18n";
@@ -27,9 +27,9 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
   const { t: tl } = useT("layout");
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const available = useComposioAvailable();
-  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: available });
-  const catalog = useQuery({ ...appCatalogOptions(wsId), enabled: available });
+  const available = useAppsAvailable(wsId);
+  const overview = useQuery({ ...appsOverviewOptions(wsId), enabled: available === true });
+  const catalog = useQuery({ ...appCatalogOptions(wsId), enabled: available === true });
   const categoryLabel = useAppCategoryLabel();
   useAppConnectReturn();
 
@@ -43,7 +43,12 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
   if (!available) {
     return (
       <ObjectPage type="app" layoutId={LAYOUT_ID} segments={[listSegment]} leaf={leaf}>
-        <CollectionPageState icon={Plug} title={t(($) => $.connected_apps.hub.unavailable)} />
+        <CollectionPageState
+          icon={Plug}
+          title={available === undefined
+            ? t(($) => $.connected_apps.loading)
+            : t(($) => $.connected_apps.hub.unavailable)}
+        />
       </ObjectPage>
     );
   }

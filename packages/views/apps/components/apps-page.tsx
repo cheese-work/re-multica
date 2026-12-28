@@ -20,7 +20,7 @@ import type { AppAccountScope } from "@multica/core/types";
 import { isImeComposing } from "@multica/core/utils";
 import { ConnectAppDialog } from "../../common/connect-app-dialog";
 import { SavedAppRestriction } from "../../common/saved-app-restriction";
-import { useComposioAvailable } from "../../common/use-composio-available";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { InfiniteScrollSentinel } from "../../issues/components/infinite-scroll-sentinel";
 import { CollectionPageState } from "../../layout/collection-page";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
@@ -55,12 +55,17 @@ type ConnectTarget = { slug: string; name: string; logo?: string; scope: AppAcco
 /** The workspace's apps: what agents use, what needs someone, and the catalog. */
 export function AppsPage() {
   const { t } = useT("settings");
-  const available = useComposioAvailable();
+  const available = useAppsAvailable(useWorkspaceId());
   if (available) return <AppsDirectory />;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <AppsPageHeader />
-      <CollectionPageState icon={Plug} title={t(($) => $.connected_apps.hub.unavailable)} />
+      <CollectionPageState
+        icon={Plug}
+        title={available === undefined
+          ? t(($) => $.connected_apps.loading)
+          : t(($) => $.connected_apps.hub.unavailable)}
+      />
     </div>
   );
 }

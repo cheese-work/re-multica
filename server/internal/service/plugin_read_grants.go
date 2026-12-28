@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
+	"slices"
 	"strings"
 )
 
@@ -42,11 +43,11 @@ func (s *PluginService) installationReadScopes(ctx context.Context, workspaceID,
 		}
 		if base != "" {
 			named = true
-			if !hasScope(manifestScopes, base) {
+			if !slices.Contains(manifestScopes, base) {
 				return nil, pluginErrf(PluginErrorInvalid, "named read grants require %s in the manifest", base)
 			}
 		}
-		if base == "" || hasScope(manifestScopes, scope) {
+		if base == "" || slices.Contains(manifestScopes, scope) {
 			declared = append(declared, scope)
 		}
 	}
@@ -88,8 +89,8 @@ func canonicalReadScopes(scopes []string) ([]string, error) {
 func retainedReadGrants(manifestScopes, stored []string) []string {
 	kept := []string{}
 	for _, scope := range stored {
-		if (strings.HasPrefix(scope, "projects:read:") && hasScope(manifestScopes, plugincontract.ScopeIssuesRead)) ||
-			(strings.HasPrefix(scope, "docs:read:") && hasScope(manifestScopes, plugincontract.ScopeDocsRead)) {
+		if (strings.HasPrefix(scope, "projects:read:") && slices.Contains(manifestScopes, plugincontract.ScopeIssuesRead)) ||
+			(strings.HasPrefix(scope, "docs:read:") && slices.Contains(manifestScopes, plugincontract.ScopeDocsRead)) {
 			kept = append(kept, scope)
 		}
 	}

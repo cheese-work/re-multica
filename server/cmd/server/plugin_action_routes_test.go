@@ -55,6 +55,26 @@ func TestPluginActionRouteTrustBoundaries(t *testing.T) {
 			wantProblem:   true,
 		},
 		{
+			name:          "public API does not expose viewer metrics",
+			path:          "/v1/metrics/usd_per_merged_pr",
+			authorization: "Bearer mpi_invalid",
+			wantStatus:    http.StatusNotFound,
+			wantProblem:   true,
+		},
+		{
+			name:          "surface bridge routes viewer metric reads",
+			path:          "/api/plugin-bridge/v1/metrics/usd_per_merged_pr",
+			authorization: "Bearer " + testToken,
+			wantHandler:   true,
+		},
+		{
+			name:          "surface bridge refuses metric writes",
+			method:        http.MethodPost,
+			path:          "/api/plugin-bridge/v1/metrics/usd_per_merged_pr",
+			authorization: "Bearer " + testToken,
+			wantStatus:    http.StatusMethodNotAllowed,
+		},
+		{
 			name:          "public API empty resource path uses the problem contract",
 			path:          "/v1/issues/",
 			authorization: "Bearer mpi_invalid",

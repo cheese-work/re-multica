@@ -78,7 +78,7 @@ func TestInboundFromCallback_ForwardedCommandsNeverRun(t *testing.T) {
 				t.Fatalf("chat record = %+v, ok=%v", msg, ok)
 			}
 			assertNotACommand(t, msg)
-			if want := channel.FormatQuotedMessage("Forwarded chat history", quoted); msg.Text != want {
+			if want := channel.FormatQuotedMessage("Forwarded chat history", dingtalkRecordUnavailable); msg.Text != want {
 				t.Fatalf("text = %q, want %q", msg.Text, want)
 			}
 		})

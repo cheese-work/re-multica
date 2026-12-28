@@ -1583,6 +1583,10 @@ type RegisterResponse struct {
 }
 
 func (c *Client) Register(ctx context.Context, req map[string]any) (*RegisterResponse, error) {
+	workspaceID, _ := req["workspace_id"].(string)
+	if hostID := runtimeHostID(readMachineIDOnce(), workspaceID); hostID != "" {
+		req["host_id"] = hostID
+	}
 	var resp RegisterResponse
 	if err := c.postJSON(ctx, "/api/daemon/register", req, &resp); err != nil {
 		return nil, err

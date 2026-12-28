@@ -6119,7 +6119,7 @@ func (d *Daemon) installUpdate(targetVersion string) (string, error) {
 		d.logger.Info("updating CLI from the server release mirror...", "target_version", targetVersion)
 		return updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
 	}
-	if cli.IsBrewInstall() {
+	if !cli.UsesForkCLIRelease() && cli.IsBrewInstall() {
 		d.logger.Info("updating CLI via Homebrew...")
 		out, err := cli.UpdateViaBrew()
 		if err != nil {
@@ -10946,6 +10946,12 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		return TaskResult{}, err
 	}
 	agentEnv := taskMulticaEnvironment(task, provider, agentName, agentToken, env.MulticaConfigRoot, d.cfg.WorkspacesRoot, d.cfg.ServerBaseURL, d.cfg.HealthPort, slot, taskTempDir)
+	for _, skill := range taskCtx.AgentSkills {
+		if dir := env.SkillDirectories[skill.ID]; skill.Name == "i-have-adhd" && dir != "" {
+			agentEnv[agent.CommentLintScriptEnv] = filepath.Join(dir, "scripts", "ste_pipeline.py")
+			break
+		}
+	}
 	if d.goCacheDir != "" {
 		// custom_env is layered on later, so an agent that sets its own
 		// GOCACHE keeps it.
@@ -10958,7 +10964,11 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	}
 	tooloutput.TakeCounts(toolOutputs.dir) // left by a run that did not end
 	defer func() {
-		if c := tooloutput.TakeCounts(toolOutputs.dir); c != (tooloutput.Counts{}) {
+		c := tooloutput.TakeCounts(toolOutputs.dir)
+		if c.CommentPosts > 0 {
+			taskLog.Info("task comment readability", "posts", c.CommentPosts, "checked", c.CommentsChecked, "warnings", c.CommentWarnings)
+		}
+		if c.Cut != 0 || c.Read != 0 || c.Repeated != 0 {
 			taskLog.Info("task tool output savings", "results_cut", c.Cut, "characters_removed", c.Removed,
 				"characters_read_back", c.Read, "net_characters_saved", c.Removed-c.Read, "repeated_calls", c.Repeated)
 		}

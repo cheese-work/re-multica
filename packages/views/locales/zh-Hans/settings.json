@@ -818,6 +818,7 @@
       "secret_set": "已保存 — 输入新值可替换"
     },
     "scopes": {
+      "metrics_read": "读取查看者有权访问的工作区命名指标",
       "docs_read": "读取工作区文档",
       "private_doc_read": "读取私密文档 {{id}}",
       "private_project_read": "读取私密项目 {{id}} 的议题",
@@ -1100,6 +1101,7 @@
         "prompt": "按照浏览器的提示创建通行密钥。",
         "saving": "正在保存通行密钥...",
         "dismissed": "通行密钥尚未创建。准备好后请重试。",
+        "address_not_configured": "此地址（{{host}}）尚未配置通行密钥。",
         "create_failed": "无法在此设备上创建通行密钥。",
         "try_again": "重试",
         "exists": "账号中已有此通行密钥。",

@@ -237,7 +237,7 @@ test("admit refuses tampered, mismatched and untrusted records", () => {
 // ---- cutover against a simulated E5 (fake podman, compose and health at the process and HTTP boundary) ----
 
 const git = (dir, ...args) => execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" }).trim();
-function history(largeHistory = false) {
+function history(largeHistory = false, appliedSQL = "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);") {
   const dir = mkdtempSync(join(tmpdir(), "cd-deploy-git-"));
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "t@t");
@@ -250,7 +250,7 @@ function history(largeHistory = false) {
     git(dir, "add", ".");
     git(dir, "commit", "-qm", "large history");
   }
-  const live = commit("server/migrations/990050_y.up.sql", "create table y (id int); ALTER TABLE y ADD CONSTRAINT y_fk FOREIGN KEY (id) REFERENCES y(id);");
+  const live = commit("server/migrations/990050_y.up.sql", appliedSQL);
   const plain = commit("b.txt", "plain");
   const migrating = commit("server/migrations/990100_x.up.sql", "migration");
   git(dir, "checkout", "-q", "-b", "side", base);
@@ -275,8 +275,8 @@ function history(largeHistory = false) {
 
 const ref = (kind, c) => `ghcr.io/acme/fork-${kind}@${dg(c)}`;
 
-function e5({ largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
-  const h = history(largeHistory);
+function e5({ appliedSQL, largeHistory = false, marker = "clear", backup = true, broken = [], exited = [], unready = [], unpullable = [] } = {}) {
+  const h = history(largeHistory, appliedSQL);
   const state = mkdtempSync(join(tmpdir(), "cd-deploy-state-"));
   const config = join(state, "host.env");
   writeFileSync(config, ["COMPOSE=/opt/e5/compose", "PODMAN=/opt/e5/podman", "HEALTH_URL=https://e5.test/health", "READY_URL=https://e5.test/readyz", `STATE_DIR=${join(state, "cd")}`,
@@ -327,9 +327,16 @@ function e5({ largeHistory = false, marker = "clear", backup = true, broken = []
   const logs = [];
   const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: s => logs.push(s) };
   const served = [];
-  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, { ...deps, served: (sha) => served.push(sha) });
+  const rollbacks = [];
+  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, {
+    ...deps,
+    served: (sha, rolledBack) => {
+      served.push(sha);
+      if (rolledBack) rollbacks.push(sha);
+    },
+  });
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
-  return { h, host, go, read, state, served, logs };
+  return { h, host, go, read, state, served, rollbacks, logs };
 }
 
 // Every host command that is not a read.
@@ -498,6 +505,13 @@ test("stale candidates and unfinished or missing baselines are refused", async (
   assert.equal(await same.go({ sha: same.h.live, backend: ref("backend", "a"), web: ref("web", "a") }), "current");
 });
 
+test("adopting the already-serving candidate returns current without changing containers", async () => {
+  const { h, go, host, read } = e5({ marker: "suspended" });
+  assert.equal(await go({ sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true }), "current");
+  assert.equal(read().adopted, true);
+  assert.deepEqual(mutations(host), []);
+});
+
 test("adopt records the healthy running stack as the baseline, then deploys", async () => {
   const { h, go, read, state } = e5({ marker: null });
   assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), "deployed");
@@ -612,6 +626,9 @@ test("after a successful rollback verify reports the commit now served, and noth
   await assert.rejects(back.go(release(back, back.h.plain)), /rolled back to/);
   await assert.rejects(back.go({ sha: back.h.plain, verify: true }), /suspended/);
   assert.deepEqual(back.served, [back.h.live]);
+  assert.deepEqual(back.rollbacks, [back.h.live]);
+  await assert.rejects(back.go({ sha: back.h.plain, verify: true, run: "300" }), /suspended/);
+  assert.deepEqual(back.rollbacks, [back.h.live], "a later run did not perform the old rollback");
   const lost = e5({ broken: [dg("1")] });
   lost.host.onCall = (args) => { if (args[0] === "pull" && args[1].endsWith(dg("a"))) lost.host.dead.add("fe"); };
   lost.host.stuck = true;
@@ -705,29 +722,35 @@ test("only the record job may write deployments, and it runs no repository code"
   assert.equal((wf.match(/deployments: write/g) ?? []).length, 1);
   const record = job("record").replace(/^ *#.*$/gm, "");
   assert.match(record, /^ {4}permissions:\n {6}deployments: write\n {4}steps:$/m);
-  assert.match(record, /^ {4}needs: verify$/m);
   assert.match(record, /^ {4}runs-on: ubuntu-24\.04$/m);
   assert.doesNotMatch(record, /uses:|checkout|node |scripts\//);
   assert.match(job("verify"), /^ {4}outputs:\n {6}served: \$\{\{ steps\.verify\.outputs\.served \}\}$/m);
   assert.match(job("verify"), /id: verify\n[\s\S]*cd-deploy\.mjs verify/);
   assert.match(job("verify"), /!inputs\.dry_run/);
-  const runs = (served) => new Function("needs", "always", `return ${record.match(/^ {4}if: \$\{\{ (.*) \}\}$/m)[1]}`)({ verify: { outputs: { served } } }, () => true);
-  assert.equal(runs(SHA), true);
-  assert.equal(runs(""), false, "a failed verify or a dry run reports nothing");
 });
 
-test("the record job creates a successful live deployment of the served commit", { skip: workflowSkip }, () => {
+test("the record job writes the served SHA to live and to E5 history for a forward cutover", { skip: workflowSkip }, () => {
   const script = job("record").split("        run: |\n")[1].replace(/^ {10}/gm, "");
   const dir = mkdtempSync(join(tmpdir(), "cd-record-"));
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncase "$*" in *--input*) cat > "${dir}/body"; echo 42;; esac\nexit \${GH_EXIT:-0}\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncase "$*" in *--input*) jq -c . >> "${dir}/bodies"; echo 42;; esac\nexit \${GH_EXIT:-0}\n`, { mode: 0o755 });
   const env = { PATH: `${dir}:${process.env.PATH}`, SERVED_SHA: SHA, GITHUB_REPOSITORY: "acme/fork", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "77" };
-  execFileSync("bash", ["-c", script], { env });
-  const body = JSON.parse(readFileSync(join(dir, "body"), "utf8"));
-  assert.deepEqual([body.ref, body.environment, body.auto_merge, body.required_contexts], [SHA, "live", false, []]);
-  const [create, status] = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
-  assert.match(create, /^api repos\/acme\/fork\/deployments /);
-  assert.match(status, /^api repos\/acme\/fork\/deployments\/42\/statuses .*state=success/);
-  assert.notEqual(spawnSync("bash", ["-c", script], { env: { ...env, GH_EXIT: "1" } }).status, 0, "an API failure turns the run red");
+  for (const [verified, environments] of [["true", ["live", "e5-production"]], ["false", ["live"]]]) {
+    writeFileSync(join(dir, "calls"), "");
+    writeFileSync(join(dir, "bodies"), "");
+    execFileSync("bash", ["-c", script], { env: { ...env, VERIFIED_CUTOVER: verified } });
+    const bodies = readFileSync(join(dir, "bodies"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(bodies, environments.map(environment => ({
+      ref: SHA, environment, auto_merge: false, required_contexts: [], production_environment: true,
+    })));
+    const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+    assert.equal(calls.length, environments.length * 2);
+    for (let i = 0; i < calls.length; i += 2) {
+      assert.match(calls[i], /^api repos\/acme\/fork\/deployments /);
+      assert.match(calls[i + 1], /^api repos\/acme\/fork\/deployments\/42\/statuses .*state=success/);
+      assert.ok(calls[i + 1].includes("log_url=https://github.test/acme/fork/actions/runs/77 "));
+    }
+  }
+  assert.notEqual(spawnSync("bash", ["-c", script], { env: { ...env, VERIFIED_CUTOVER: "true", GH_EXIT: "1" } }).status, 0, "an API failure turns the run red");
 });
 
 // ---- review findings on the first head: each case fails without its guard; the healthy control is the deploy test above ----
@@ -959,4 +982,64 @@ test("review P2: migration notice uses the same known foreign keys as slot plann
   git(h.dir, "add", ".");
   git(h.dir, "commit", "-qm", "unknown constraint drop");
   assert.match(notice(), /::notice::.*990501_unknown_fk.up.sql/);
+});
+
+test("comment-only migration modifications pass the slot and CI notice", async () => {
+  const e = e5();
+  const path = "server/migrations/990050_y.up.sql";
+  // Use the already-applied migration as the baseline, as in PR #387.
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  const sql = readFileSync(join(e.h.dir, path), "utf8");
+  writeFileSync(join(e.h.dir, path), "-- old-version-safe: comment only\n" + sql + " -- trailing note\n");
+  git(e.h.dir, "commit", "-qam", "annotate applied migration");
+  assert.equal(await e.go({ sha: git(e.h.dir, "rev-parse", "HEAD"), automatic: true, slot: true, plan: true, dryRun: true }), "planned");
+  assert.deepEqual(JSON.parse(e.logs.at(-1)).migrations, []);
+  const output = execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", e.h.live], { cwd: e.h.dir, encoding: "utf8" });
+  assert.doesNotMatch(output, /::notice::/);
+});
+
+test("slot and CI notice block SQL changes in applied migrations", async () => {
+  const path = "server/migrations/990050_y.up.sql";
+  const notice = e => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", e.h.live], { cwd: e.h.dir, encoding: "utf8" });
+  const check = async (e, expected) => {
+    e.logs.length = 0;
+    const sha = git(e.h.dir, "rev-parse", "HEAD");
+    assert.equal(await e.go({ sha, automatic: true, slot: true, plan: true, dryRun: true }), expected);
+    if (expected === "approval") {
+      assert.ok(e.logs.at(-1).includes(path));
+      assert.match(notice(e), /::notice::.*990050_y\.up\.sql/);
+    } else {
+      assert.doesNotMatch(notice(e), /::notice::/);
+    }
+  };
+
+  const cases = [
+    ["SELECT 'it''s -- keep';", "SELECT 'it''s -- changed';"],
+    ["SELECT \"column--keep\";", "SELECT \"column--changed\";"],
+    ["SELECT $$-- keep\n42$$;", "SELECT $$-- changed\n42$$;"],
+    ["SELECT $Body$-- $body$ keep\n42$Body$;", "SELECT $Body$-- $body$ changed\n42$Body$;"],
+    ["SELECT 1 - /* nested /* note */ comment */ -2;", "SELECT 1 --2;"],
+    ["SELECT 'a'\n'b';", "SELECT 'a' /* note */\n'b';"],
+  ];
+  for (const [before, after] of cases) {
+    const e = e5({ appliedSQL: before + "\n" });
+    git(e.h.dir, "checkout", "-q", e.h.live);
+    const sqlPath = join(e.h.dir, path);
+    writeFileSync(sqlPath, "-- migration note\n" + before + "\n/* outer /* nested */ comment */\n");
+    git(e.h.dir, "commit", "-qam", "annotate SQL");
+    await check(e, "planned");
+    writeFileSync(sqlPath, "-- old-version-safe: SQL changed\n" + after + "\n");
+    git(e.h.dir, "commit", "-qam", "change SQL");
+    await check(e, "approval");
+  }
+
+  const e = e5();
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  git(e.h.dir, "rm", path);
+  git(e.h.dir, "commit", "-qm", "delete migration");
+  await check(e, "approval");
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  git(e.h.dir, "mv", path, "server/migrations/990200_y.up.sql");
+  git(e.h.dir, "commit", "-qm", "rename migration");
+  await check(e, "approval");
 });

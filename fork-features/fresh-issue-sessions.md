@@ -3,6 +3,7 @@
 - **Status:** delivered
 - **Verdict:** public
 - **PR:** #310
+- **Related PRs:** #55. Daemon-wide idle limit for dropping a stale Codex issue session.
 - **Gap:** Upstream main reuses the previous issue session and managed work directory; its opt-in issue session policy is still an open pull request.
 - **Reproduce:** Set `runtime_config.issue_session_policy` to `fresh`, complete an issue run with a session and work directory, then claim another run, rerun or automatic retry. Without this patch the prior pointers are still offered.
 - **Retire when:** Upstream merges [multica-ai/multica#11343](https://github.com/multica-ai/multica/pull/11343) and this fork incorporates it. Remove this port when that happens.

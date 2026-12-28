@@ -1,11 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { pluginInstallationsOptions } from "@multica/core/plugins";
-import { useCurrentWorkspace } from "@multica/core/paths";
-import { useFeatureEnabled } from "@multica/core/config";
-import { PLUGINS_V1_FLAG } from "@multica/core/feature-flags";
+import { useState } from "react";
+import { usePluginSurfaces } from "./plugin-modal-surface";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { isDesktopShell } from "../platform/local-directory";
@@ -24,27 +20,8 @@ export function PluginPanelSection({ issueId }: { issueId: string }) {
   const { t } = useT("issues");
   const [open, setOpen] = useState(true);
   const platform = isDesktopShell() ? "desktop" : "web";
-  const workspace = useCurrentWorkspace();
-  const wsId = workspace?.id ?? "";
-  const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
-
-  const { data } = useQuery({ ...pluginInstallationsOptions(wsId), enabled: pluginsEnabled && wsId.length > 0 });
-
-  const panels = useMemo(() => {
-    const installations = data?.plugins ?? [];
-    return installations
-      .filter((installation) => installation.enabled === true)
-      .flatMap((installation) =>
-        installation.surfaces
-          .filter((surface) => surface.type === "issue_panel")
-          // An empty list means "anywhere"; a declared list is a filter, not a
-          // hint, or a desktop-only panel renders on web anyway.
-          .filter((surface) => (surface.platforms ?? []).length === 0 || (surface.platforms ?? []).includes(platform))
-          .map((surface) => ({ installation, surface })),
-      );
-  }, [data, platform]);
-
-  if (!pluginsEnabled || panels.length === 0) return null;
+  const { wsId, surfaces: panels } = usePluginSurfaces("issue_panel", platform);
+  if (panels.length === 0) return null;
 
   return (
     <section>
