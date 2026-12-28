@@ -5,9 +5,10 @@ import (
 	"strings"
 )
 
+// Any short target name may sit between the verb and the noun, within one
+// sentence. A false hit only proposes a stronger model, so prefer it to a miss.
 var destructive = regexp.MustCompile(`(?i)\b(?:irreversible|data\s+deletion|(?:drop|delete|wipe|destroy)\s+` +
-	`(?:(?:the|an?|all|old|stale|expired|unused|existing|customer|user|production|test|database|backup)\s+)*` +
-	`(?:data|tables?|volumes?|backups?|databases?))\b`)
+	`(?:(?:[^\s.!?;]|\.[^\s.!?;])+\s+){0,6}?(?:data|tables?|volumes?|backups?|databases?))\b`)
 var codePath = regexp.MustCompile(`(?i)\.(go|ts|tsx|js|py|rs|sql|java|kt)\b`)
 
 // Difficulty classifies a title and checks additional request text for irreversible work.

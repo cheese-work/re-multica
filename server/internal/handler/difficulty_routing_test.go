@@ -251,7 +251,8 @@ func TestDifficultyRoutingClaimRequest(t *testing.T) {
 	}{
 		{"description", "Delete the old database volume.", "", "hard", "irreversible", opus},
 		{"trigger comment", "Clean up host resources.", "Wipe the backups.", "hard", "irreversible", opus},
-		{"benign control", "Fix the Delete button in table view. Update migration docs.", "Review the label.", "medium", "default", sonnet},
+		{"named target", "Drop the users table.", "", "hard", "irreversible", opus},
+		{"benign control", "Fix the Delete button label. Update migration docs.", "Review the label.", "medium", "default", sonnet},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newSquadBriefingClaimFixture(t, t.Context(), "Difficulty "+tc.name)

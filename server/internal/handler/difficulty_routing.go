@@ -63,7 +63,7 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 		// Infrastructure retries do not establish a model-quality failure.
 		failed = rerunSourceMatchesTaskScope(*task, p) && p.Status == "failed" && (p.FailureReason.String == string(taskfailure.ReasonAgentProcessFailure) || p.FailureReason.String == string(taskfailure.ReasonAgentEmptyOrUnparseableOutput))
 	}
-	request := []string{issue.Description.String, resp.TriggerCommentContent}
+	request := []string{issue.Description.String, resp.TriggerCommentContent, resp.HandoffNote}
 	for _, comment := range resp.CoalescedComments {
 		request = append(request, comment.Content)
 	}

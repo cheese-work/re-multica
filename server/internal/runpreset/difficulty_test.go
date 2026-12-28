@@ -12,7 +12,13 @@ func TestDifficultyRules(t *testing.T) {
 	}{
 		{"drop the backup volume", "", "", false, Protected, "irreversible"},
 		{"destroy databases", "", "", false, Protected, "irreversible"},
-		{"delete button in table view", "", "", false, Standard, "default"},
+		{"delete button in table view", "", "", false, Protected, "irreversible"}, // accepted false hit
+		{"delete button label", "", "", false, Standard, "default"},
+		{"Drop the users table", "", "", false, Protected, "irreversible"},
+		{"Delete the postgres volume", "", "", false, Protected, "irreversible"},
+		{"Delete `sub2api-postgres` volume", "", "", false, Protected, "irreversible"},
+		{"drop all of the old public.user_tokens table", "", "", false, Protected, "irreversible"},
+		{"Delete the button. Update the table.", "", "", false, Standard, "default"},
 		{"README and worker.go", "", "", false, Standard, "default"},
 		{"embrace change", "", "", false, Standard, "default"},
 		{"README typo", "", "", false, Routine, "easy_keyword"},
