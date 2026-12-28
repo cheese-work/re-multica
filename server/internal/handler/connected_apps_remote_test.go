@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -241,9 +242,13 @@ func TestRemoteApps_ConnectMountAndRun(t *testing.T) {
 	var catalog struct {
 		Apps []AppCatalogEntry `json:"apps"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &catalog)
-	if len(catalog.Apps) == 0 || catalog.Apps[0].Slug != "mobbin" || !catalog.Apps[0].Curated || catalog.Apps[0].RecommendedScope != "personal" {
-		t.Fatalf("catalog = %+v", catalog.Apps)
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("list catalog: %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+	if !slices.ContainsFunc(catalog.Apps, func(app AppCatalogEntry) bool {
+		return app.Slug == "mobbin" && app.Curated && app.RecommendedScope == connectedapps.ScopePersonal && !app.TeamOnly
+	}) {
+		t.Fatalf("catalog lacks a featured personal Mobbin entry: %+v", catalog.Apps)
 	}
 
 	if loc := f.connect(t, testUserID); !strings.Contains(loc, "tab=apps") || !strings.Contains(loc, "connected=mobbin") {
