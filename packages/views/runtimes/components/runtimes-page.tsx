@@ -34,7 +34,8 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
+import { SandboxReadings } from "./sandbox-reading";
+import { daemonSlotsRefetchInterval, runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -201,7 +202,10 @@ export function RuntimesPage({
   const restoreScrollRef = useRestoredScrollRef("runtimes");
 
   const { data: runtimes = [], isLoading: runtimesLoading } = useQuery(
-    runtimeListWithSlotsOptions(wsId),
+    {
+    ...runtimeListWithSlotsOptions(wsId),
+    refetchInterval: (query) => daemonSlotsRefetchInterval(query.state.data) || 30_000,
+  },
   );
   const { data: runtimeProfiles = [], isLoading: profilesLoading } = useQuery(
     runtimeProfileListOptions(wsId),
@@ -421,7 +425,7 @@ export function RuntimesPage({
       {
         key: "status",
         header: t(($) => $.page.columns.status),
-        width: 136,
+        width: 120,
         core: true,
         cell: (row) => <RuntimeStatusCell row={row} bootstrapping={bootstrapping} />,
       },
@@ -774,13 +778,20 @@ function RuntimeNameCell({
       return (
         <CollectionNameCell
           icon={<Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />}
-          title={machine.title}
+          title={
+            <span className="flex min-w-0 flex-col leading-4">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate">{machine.title}</span>
+                <span className="truncate font-normal text-muted-foreground">{description}</span>
+              </span>
+              <SandboxReadings scope="machine" compact entries={machine.runtimes.map((runtime) => ({ runtime }))} />
+            </span>
+          }
           badges={
             machine.isCurrent ? (
               <CollectionTag>{t(($) => $.machine.this_machine)}</CollectionTag>
             ) : undefined
           }
-          description={description}
         />
       );
     }

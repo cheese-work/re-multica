@@ -425,8 +425,9 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 // Daemon Registration & Heartbeat
 
 type DaemonRegisterRequest struct {
-	WorkspaceID string `json:"workspace_id"`
-	DaemonID    string `json:"daemon_id"`
+	Sandboxes   map[string]*protocol.SandboxReport `json:"sandboxes,omitempty"`
+	WorkspaceID string                             `json:"workspace_id"`
+	DaemonID    string                             `json:"daemon_id"`
 	// LegacyDaemonIDs lists prior hostname-derived daemon_ids this machine
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
@@ -938,6 +939,9 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			metaMap["update_source"] = source
 		}
 		req.addHostMetadata(metaMap)
+		if report := req.Sandboxes[runtime.Type]; runtime.ProfileID == "" && validSandboxReport(report, time.Now()) {
+			metaMap["sandbox"] = report
+		}
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -1614,6 +1618,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 // not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
 // only counted, and daemons that predate it omit it.
 type DaemonHeartbeatRequest struct {
+	Sandboxes     map[string]*protocol.SandboxReport     `json:"sandboxes,omitempty"`
 	ProviderHolds map[string]protocol.ProviderHoldReport `json:"provider_holds,omitempty"`
 	protocol.DaemonHeartbeatRequestPayload
 	RuntimeIDs []string `json:"runtime_ids"`
@@ -1956,6 +1961,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 		if report, ok := req.ProviderHolds[entry.sentID]; ok {
 			payload.ProviderHold = &report
 		}
+		payload.Sandbox = req.Sandboxes[entry.sentID]
 		payload.RuntimeID = entry.canonicalID
 		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
 		if err != nil || ack == nil {
@@ -2232,6 +2238,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	var m heartbeatMetrics
 
 	// All transports reach here only after runtime authorization.
+	if err := h.saveSandboxReport(ctx, runtimeID, req.Sandbox); err != nil {
+		slog.Warn("record runtime sandbox report", "runtime_id", runtimeID, "error", err)
+	}
 	if req.ProviderHold != nil {
 		var since pgtype.Timestamptz
 		if at := req.ProviderHold.Since; at != nil && !at.IsZero() {
