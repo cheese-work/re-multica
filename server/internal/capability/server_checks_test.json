@@ -151,7 +151,7 @@
   {"path":"server/internal/handler/workspace.go","source":"if target.Role == \"owner\" && requester.Role != \"owner\" {","capability":"role.manage","roles":"O","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"if target.Role == \"owner\" {","invariant":"Last-owner deletion invariant.","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"if member.Role == \"owner\" {","invariant":"Owner-leave invariant.","occurrence":1},
-  {"path":"server/internal/handler/workspace.go","source":"if requester.Role != \"owner\" {","capability":"workspace.delete","roles":"O","occurrence":1},
+  {"path":"server/internal/handler/workspace.go","source":"if !capability.Can(requester.Role, capability.WorkspaceDelete, capability.Resource{Visible: true}) {","capability":"workspace.delete","roles":"O","occurrence":1},
   {"path":"server/internal/handler/workspace_mcp_api.go","source":"if !roleAllowed(member.Role, \"owner\", \"admin\") {","capability":"mcp.configure","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/workspace_setup_stage.go","source":"_, err = th.Queries.CreateMember(r.Context(), db.CreateMemberParams{WorkspaceID: parseUUID(receipt.TargetID), UserID: parseUUID(requestUserID(r)), Role: \"owner\"})","invariant":"New workspace owner assignment.","occurrence":1},
   {"path":"server/internal/handler/workspace_template.go","source":"if _, ok := h.requireWorkspaceRole(w, r, source, \"workspace not found\", \"owner\"); !ok {","capability":"workspace.setup.export","roles":"O","occurrence":1},
