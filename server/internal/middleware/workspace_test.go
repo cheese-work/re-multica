@@ -242,3 +242,26 @@ func TestRequireWorkspaceRoleExplainsCappedMachineRole(t *testing.T) {
 		t.Fatalf("own-role refusal = %d %s, want the plain insufficient permissions", w.Code, w.Body.String())
 	}
 }
+
+func TestWorkspaceMiddlewareMissingURLParam(t *testing.T) {
+	for _, gate := range []struct {
+		name string
+		wrap func(http.Handler) http.Handler
+	}{
+		{"member", RequireWorkspaceMemberFromURL(nil, "id")},
+		{"role", RequireWorkspaceRoleFromURL(nil, "id", "owner", "admin")},
+	} {
+		t.Run(gate.name, func(t *testing.T) {
+			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				t.Fatal("the handler ran without a workspace URL parameter")
+			})
+			req := httptest.NewRequest(http.MethodGet, "/api/workspaces", nil)
+			req.Header.Set("X-Workspace-ID", "00000000-0000-0000-0000-000000000001")
+			response := httptest.NewRecorder()
+			gate.wrap(next).ServeHTTP(response, req)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "workspace_id or workspace_slug is required") {
+				t.Fatalf("missing workspace parameter = %d %s, want 400", response.Code, response.Body.String())
+			}
+		})
+	}
+}
