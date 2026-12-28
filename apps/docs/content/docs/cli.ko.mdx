@@ -14,13 +14,7 @@ Multica CLI는 로컬 런타임을 연결할 뿐 아니라 터미널에서 워�
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-Homebrew가 설치되어 있다면 다음 명령도 사용할 수 있습니다.
-
-```bash
-brew install multica-ai/tap/multica
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>
