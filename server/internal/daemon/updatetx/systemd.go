@@ -39,12 +39,13 @@ var (
 )
 
 type health struct {
-	Status string `json:"status"`
-	PID    int    `json:"pid"`
-	Tasks  int64  `json:"active_task_count"`
-	Claims int    `json:"claims_in_flight"`
-	Ready  string `json:"update_ready"`
-	Ack    *Ack   `json:"update_ack"`
+	Status  string `json:"status"`
+	PID     int    `json:"pid"`
+	Tasks   int64  `json:"active_task_count"`
+	Claims  int    `json:"claims_in_flight"`
+	Ready   string `json:"update_ready"`
+	Settled *bool  `json:"update_work_settled"`
+	Ack     *Ack   `json:"update_ack"`
 }
 
 func readHealth(ctx context.Context, url string) (h health, err error) {
@@ -149,7 +150,9 @@ wait:
 		return fmt.Errorf("update: the daemon on %s is not the one %s runs", url, unit)
 	case h.Status != "running" || h.Ready != journal:
 		return errors.New("update: the daemon cannot acknowledge a release: it needs this journal, a runtime, and a recent server answer for each")
-	case h.Tasks != 0 || h.Claims != 0:
+	case h.Settled == nil:
+		return errors.New("update: daemon does not report update_work_settled; upgrade the running daemon before enabling automatic updates")
+	case h.Tasks != 0 || h.Claims != 0 || !*h.Settled:
 		return ErrNotIdle
 	}
 	return nil
