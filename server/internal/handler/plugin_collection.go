@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -171,7 +172,7 @@ func (h *Handler) pluginHiddenProjects(r *http.Request, caller service.PluginAct
 	ids, err := h.Queries.ListPrivateProjectIDs(r.Context(), caller.WorkspaceID)
 	hidden := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
-		if r.Method != http.MethodGet || !hasGrantedScope(caller.Scopes, "projects:read:"+uuidToString(id)) {
+		if r.Method != http.MethodGet || !slices.Contains(caller.Scopes, "projects:read:"+uuidToString(id)) {
 			hidden = append(hidden, id)
 		}
 	}

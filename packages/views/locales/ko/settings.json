@@ -818,6 +818,7 @@
       "secret_set": "저장됨 — 새 값을 입력하면 교체됩니다"
     },
     "scopes": {
+      "metrics_read": "뷰어가 볼 수 있는 워크스페이스의 이름 지정 메트릭 읽기",
       "docs_read": "워크스페이스 문서 읽기",
       "private_doc_read": "비공개 문서 {{id}} 읽기",
       "private_project_read": "비공개 프로젝트 {{id}}의 이슈 읽기",

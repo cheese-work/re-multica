@@ -2052,6 +2052,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// ui / manual only. `event` is dispatched by the host off the event
 			// bus; `agent` arrives over MCP rather than this HTTP endpoint.
 			r.Post("/hooks/{key}", h.InvokePluginHook)
+			r.Get("/metrics/{name}", h.GetPluginMetric)
 		})
 	})
 

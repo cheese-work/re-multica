@@ -13,6 +13,7 @@ export {
   PluginModalMenuItems,
   PluginModalSurface,
   collectModalSurfaces,
+  usePluginSurfaces,
   pluginModalKey,
   usePluginModalSurfaces,
 } from "./plugin-modal-surface";

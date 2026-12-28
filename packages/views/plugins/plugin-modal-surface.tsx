@@ -36,37 +36,28 @@ export function pluginModalKey(target: PluginModalTarget): string {
   return `${target.installation.id}:${target.surface.key}`;
 }
 
-/**
- * Collects modal surfaces from enabled installations.
- *
- * Exported for its own test: the filter is the product rule and belongs in one
- * place rather than re-derived by each menu that offers these.
- */
+function collectSurfaces(installations: readonly PluginInstallation[], type: string, platform?: string): PluginModalTarget[] {
+  return installations.filter(({ enabled }) => enabled === true).flatMap((installation) =>
+    (installation.surfaces ?? [])
+      .filter((surface) => surface.type === type && (!platform || !surface.platforms?.length || surface.platforms.includes(platform)))
+      .map((surface) => ({ installation, surface })),
+  );
+}
+
 export function collectModalSurfaces(installations: readonly PluginInstallation[]): PluginModalTarget[] {
-  const targets: PluginModalTarget[] = [];
-  for (const installation of installations) {
-    // Explicit === true: a backend that stops sending the field must read as
-    // off, not as truthy enough to open a third party's UI.
-    if (installation.enabled !== true) continue;
-    for (const surface of installation.surfaces ?? []) {
-      if (surface.type === "modal") targets.push({ installation, surface });
-    }
-  }
-  return targets;
+  return collectSurfaces(installations, "modal");
+}
+
+export function usePluginSurfaces(type: string, platform?: string) {
+  const enabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const { data, isPending } = useQuery({ ...pluginInstallationsOptions(wsId), enabled: enabled && wsId.length > 0 });
+  const surfaces = useMemo(() => enabled ? collectSurfaces(data?.plugins ?? [], type, platform) : [], [data, enabled, type, platform]);
+  return { wsId, surfaces, pending: enabled && wsId.length > 0 && isPending };
 }
 
 export function usePluginModalSurfaces(): PluginModalTarget[] {
-  const pluginsEnabled = useFeatureEnabled(PLUGINS_V1_FLAG, false);
-  const wsId = useCurrentWorkspace()?.id ?? "";
-  const { data } = useQuery({
-    ...pluginInstallationsOptions(wsId),
-    enabled: pluginsEnabled && wsId.length > 0,
-  });
-
-  return useMemo(
-    () => (pluginsEnabled ? collectModalSurfaces(data?.plugins ?? []) : []),
-    [data, pluginsEnabled],
-  );
+  return usePluginSurfaces("modal").surfaces;
 }
 
 interface PluginModalSurfaceProps {

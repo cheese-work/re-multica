@@ -56,6 +56,7 @@
     "./settings/components/wecom-mark": "./settings/components/wecom-mark.tsx",
     "./billing": "./billing/index.ts",
     "./dashboard": "./dashboard/index.ts",
+    "./plugins": "./plugins/index.ts",
     "./squads": "./squads/index.ts",
     "./squads/components": "./squads/components/index.ts",
     "./workspace/dispatch-pause-banner": "./workspace/dispatch-pause-banner.tsx",
