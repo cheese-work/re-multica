@@ -14,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // telegramChannel is ONE installation's getUpdates long-polling loop. Telegram
@@ -32,7 +33,8 @@ type telegramChannel struct {
 	moveChat    ChatMover
 	// recent buffers the group messages this loop has seen so an @-mention can
 	// carry the surrounding conversation (see recent_context.go). Nil disables.
-	recent *recentContextBuffer
+	recent     *recentContextBuffer
+	membership recentMembership
 	// acceptsMedia says a photo or file a member sends can actually be
 	// stored (see ChannelDeps.AcceptsMedia). Without it media keeps getting
 	// the unsupported notice instead of a placeholder nothing stands behind.
@@ -262,12 +264,20 @@ func (c *telegramChannel) dispatch(ctx context.Context, u Update) error {
 // location, …), they get a courteous notice in a private chat or when
 // explicitly addressed to the bot in a group.
 func (c *telegramChannel) deliver(ctx context.Context, items []Update, followUp bool) (msg channel.InboundMessage, handled bool, err error) {
-	msg, ok := inboundFromUpdates(items, c.botID, c.botUsername, c.recent, followUp)
+	var recent recentContextSource
+	var member func(int64) pgtype.UUID
+	if c.recent != nil && c.membership.installation != nil {
+		member = c.membership.lookup(ctx, c.installationID, c.botID)
+		recent = memberRecentContext{buffer: c.recent, member: member}
+	}
+	msg, ok := inboundFromUpdates(items, c.botID, c.botUsername, recent, followUp)
 	if !ok {
 		return msg, false, nil
 	}
-	for _, u := range items {
-		c.recordRecent(u.Message, msg)
+	if member != nil && msg.Source.ChatType == channel.ChatTypeGroup {
+		for _, u := range items {
+			c.recordRecent(u.Message, member)
+		}
 	}
 	if msg.Type != channel.MsgTypeText {
 		if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
@@ -307,20 +317,23 @@ func chatMigration(m *Message) (from, to string, ok bool) {
 	return "", "", false
 }
 
-// recordRecent buffers a human group message after it has been translated,
-// so the window an @-mention reads never contains the mention itself. Runs
-// for every group message the loop sees — addressed or not, text or media —
-// because the next @-mention wants the conversation as members saw it. p2p
-// messages are never buffered: a 1:1 chat is already one continuous session.
-func (c *telegramChannel) recordRecent(m *Message, msg channel.InboundMessage) {
-	if c.recent == nil || m == nil || msg.Source.ChatType != channel.ChatTypeGroup {
+// recordRecent buffers original group messages from linked members after translation.
+func (c *telegramChannel) recordRecent(m *Message, member func(int64) pgtype.UUID) {
+	if m == nil || m.From == nil || m.From.IsBot || m.From.ID == c.botID ||
+		m.SenderChat != nil || m.ForwardOrigin != nil {
+		return
+	}
+	userID := member(m.From.ID)
+	if !userID.Valid {
 		return
 	}
 	var threadID int64
 	if m.IsTopicMessage {
 		threadID = m.MessageThreadID
 	}
-	c.recent.Record(m.Chat.ID, threadID, recentEntryFromMessage(m))
+	entry := recentEntryFromMessage(m)
+	entry.senderID, entry.userID = m.From.ID, userID
+	c.recent.Record(m.Chat.ID, threadID, entry)
 }
 
 const (
@@ -425,6 +438,8 @@ type ChannelDeps struct {
 	// wiring sets DefaultRecentContextSize. Mirrors
 	// lark.InboundEnricherConfig.RecentContextSize.
 	RecentContextSize int
+	// Queries verifies current membership for recent context.
+	Queries *db.Queries
 	// AcceptsMedia says the deployment stores what members send: object
 	// storage is configured and a media resolver is registered. The wiring
 	// sets it from the same condition, so the loop never accepts a photo the
@@ -452,6 +467,14 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	var membership recentMembership
+	if deps.Queries != nil {
+		installations := &installationResolver{q: deps.Queries}
+		membership = recentMembership{
+			installation: installations.resolveByBotID,
+			identity:     &identityResolver{q: deps.Queries},
+		}
+	}
 	return func(cfg channel.Config) (channel.Channel, error) {
 		var ic installConfig
 		if err := json.Unmarshal(cfg.Raw, &ic); err != nil {
@@ -477,6 +500,7 @@ func newTelegramFactory(deps ChannelDeps) channel.Factory {
 			handler:        cfg.Handler,
 			logger:         logger,
 			recent:         newRecentContextBuffer(deps.RecentContextSize),
+			membership:     membership,
 			acceptsMedia:   deps.AcceptsMedia,
 			moveChat:       deps.MoveChat,
 		}, nil

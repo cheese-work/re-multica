@@ -1,5 +1,10 @@
 # Migration runner operations
 
+For a direct `go run ./cmd/migrate down` invocation, set `DATABASE_URL` to a
+`postgres://` or `postgresql://` URL with an explicit port for every host.
+A nonempty `port` query parameter can supply the ports. The Makefile uses the
+`DATABASE_URL` from its selected environment file or its configured defaults.
+
 ## Prebuild the per-agent active task index
 
 Migration 789 builds `idx_agent_task_queue_agent_active`, a partial index on

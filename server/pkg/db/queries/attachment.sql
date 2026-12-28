@@ -11,15 +11,16 @@
 -- wait there.
 WITH inserted AS (
   INSERT INTO attachment (
-    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id,
+    id, workspace_id, issue_id, comment_id, chat_session_id, task_id, source_context_id, doc_id,
     uploader_type, uploader_id, filename, url, content_type, size_bytes,
     width, height
   )
   SELECT
-    $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id),
+    $1, $2, sqlc.narg(issue_id), sqlc.narg(comment_id), sqlc.narg(chat_session_id), sqlc.narg(task_id), sqlc.narg(source_context_id), sqlc.narg(doc_id),
     $3, $4, $5, $6, $7, $8,
     sqlc.narg(width), sqlc.narg(height)
   WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
+    AND (sqlc.narg(doc_id)::uuid IS NULL OR EXISTS (SELECT 1 FROM doc WHERE doc.id = sqlc.narg(doc_id) AND doc.workspace_id = $2 FOR SHARE))
     AND (sqlc.narg(chat_session_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM chat_session WHERE chat_session.id = sqlc.narg(chat_session_id) FOR KEY SHARE
     ))
@@ -129,6 +130,7 @@ WHERE workspace_id = sqlc.arg(workspace_id)
     AND uploader_id = sqlc.arg(uploader_id)
   ))
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[]);
 
@@ -167,6 +169,7 @@ UPDATE attachment
 SET issue_id = sqlc.arg(issue_id)
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_session_id IS NULL
@@ -184,6 +187,7 @@ UPDATE attachment
 SET chat_message_id = sqlc.arg(chat_message_id),
     chat_session_id = sqlc.arg(chat_session_id)
 WHERE attachment.workspace_id = sqlc.arg(workspace_id)
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
@@ -232,6 +236,7 @@ RETURNING *;
 SELECT COUNT(*) FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND task_id = sqlc.arg(task_id)
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
@@ -247,6 +252,7 @@ UPDATE attachment
 SET chat_message_id = sqlc.arg(chat_message_id)
 WHERE attachment.workspace_id = sqlc.arg(workspace_id)
   AND attachment.task_id = sqlc.arg(task_id)
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_message_id IS NULL
@@ -285,6 +291,7 @@ ORDER BY created_at ASC;
 -- LockAttachmentsForCommentLink.
 SELECT id FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
@@ -298,6 +305,7 @@ FOR UPDATE;
 -- Only the comment author's own uploads qualify (see LinkAttachmentsToComment).
 SELECT id FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
+  AND doc_id IS NULL
   AND issue_id IS NULL
   AND comment_id IS NULL
   AND chat_session_id IS NULL
@@ -330,6 +338,7 @@ SELECT id FROM attachment
 WHERE workspace_id = sqlc.arg(workspace_id)
   AND issue_id = sqlc.arg(issue_id)
   AND comment_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL
   AND id = ANY(sqlc.arg(attachment_ids)::uuid[])
 ORDER BY id
@@ -355,6 +364,7 @@ WITH linked AS (
   UPDATE attachment
   SET issue_id = sqlc.arg(issue_id)
   WHERE attachment.workspace_id = sqlc.arg(workspace_id)
+    AND attachment.doc_id IS NULL
     AND attachment.issue_id IS NULL
     AND attachment.source_context_id IS NULL
     AND attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
@@ -400,16 +410,16 @@ SELECT EXISTS(SELECT 1 FROM deleted) AS changed,
 
 -- name: ListAttachmentsByIDs :many
 SELECT * FROM attachment
-WHERE id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND workspace_id = sqlc.arg(workspace_id)
+WHERE doc_id IS NULL AND id = ANY(sqlc.arg(attachment_ids)::uuid[]) AND workspace_id = sqlc.arg(workspace_id)
 ORDER BY created_at ASC;
 
 -- name: ListProjectChatAttachmentIDsAmong :many
 -- Which of attachment_ids belong to somebody's project chat.
 SELECT attachment.id FROM attachment
-JOIN chat_session ON chat_session.id = attachment.chat_session_id
+LEFT JOIN chat_session ON chat_session.id = attachment.chat_session_id
 WHERE attachment.id = ANY(sqlc.arg(attachment_ids)::uuid[])
   AND attachment.workspace_id = sqlc.arg(workspace_id)
-  AND chat_session.is_project_main;
+  AND (chat_session.is_project_main OR attachment.doc_id IS NOT NULL);
 
 -- name: CreateSourceContextAttachment :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete).

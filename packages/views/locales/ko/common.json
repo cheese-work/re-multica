@@ -58,6 +58,10 @@
     "hours_ago": "{{count}}시간 전",
     "days_ago": "{{count}}일 전"
   },
+  "channel_bind": {
+    "confirm_button": "{{platform}} 계정 연결",
+    "confirm_description": "이 {{platform}} 계정으로 Multica에서 내 이름으로 에이전트를 실행할 수 있게 됩니다. 봇에 이 링크를 직접 요청한 경우에만 계속하세요."
+  },
   "lark_bind": {
     "page_title": "Feishu / Lark 계정 연결",
     "redeeming": "계정을 연결하는 중...",

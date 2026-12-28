@@ -149,27 +149,26 @@ func (q *Queries) GetLastRuntimeMove(ctx context.Context, arg GetLastRuntimeMove
 	return i, err
 }
 
-const hasProviderOutageNotice = `-- name: HasProviderOutageNotice :one
+const hasRuntimeManagerNotice = `-- name: HasRuntimeManagerNotice :one
 SELECT EXISTS (
     SELECT 1 FROM inbox_item i
-    WHERE i.workspace_id = $1 AND i.details->>'exhausted_provider' = $2::text
-      AND NOT EXISTS (
+    WHERE i.workspace_id = $1 AND i.details @> $2::jsonb
+      AND ($2::jsonb->>'exhausted_provider' IS NULL OR NOT EXISTS (
           SELECT 1 FROM agent_task_queue t
           JOIN agent_runtime rt ON rt.id = t.runtime_id
           WHERE t.status = 'completed' AND t.completed_at > i.created_at
-            AND rt.workspace_id = i.workspace_id AND rt.provider = $2::text)
+            AND rt.workspace_id = i.workspace_id AND rt.provider = $2::jsonb->>'exhausted_provider'))
 )
 `
 
-type HasProviderOutageNoticeParams struct {
+type HasRuntimeManagerNoticeParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	Provider    string      `json:"provider"`
+	Details     []byte      `json:"details"`
 }
 
-// An outage ends when the provider completes a run again. Until then one notice
-// is enough, also across a reset time or a quiet hour.
-func (q *Queries) HasProviderOutageNotice(ctx context.Context, arg HasProviderOutageNoticeParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasProviderOutageNotice, arg.WorkspaceID, arg.Provider)
+// Cache notices are keyed by the triggering run. A provider outage ends on a successful run.
+func (q *Queries) HasRuntimeManagerNotice(ctx context.Context, arg HasRuntimeManagerNoticeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasRuntimeManagerNotice, arg.WorkspaceID, arg.Details)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
@@ -269,7 +268,7 @@ WITH failed AS (
         OR count(*) FILTER (WHERE f.completed_at > $1::timestamptz - interval '1 hour') >= 3
         OR bool_or(f.capped)
 )
-SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model,
+SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
        p.healthy, p.health_changed_at, p.authorized_by,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL)::bool AS runtime_present,
@@ -280,6 +279,7 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
        COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
                 < $1::timestamptz - interval '60 seconds', false)::bool AS provider_held,
+       COALESCE(runtime_prompt_cache_held(rt.id, p.workspace_id, $1::timestamptz), false)::bool AS cache_held,
        rt.owner_id, rt.visibility, rt.shared_with,
        EXISTS (SELECT 1 FROM member m
                WHERE m.workspace_id = p.workspace_id AND m.user_id = p.authorized_by) AS authorizer_is_member,
@@ -306,6 +306,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
 	Position           int32              `json:"position"`
 	Model              pgtype.Text        `json:"model"`
+	ExclusiveTags      []string           `json:"exclusive_tags"`
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
@@ -317,6 +318,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	Provider           string             `json:"provider"`
 	Exhausted          bool               `json:"exhausted"`
 	ProviderHeld       bool               `json:"provider_held"`
+	CacheHeld          bool               `json:"cache_held"`
 	OwnerID            pgtype.UUID        `json:"owner_id"`
 	Visibility         pgtype.Text        `json:"visibility"`
 	SharedWith         []pgtype.UUID      `json:"shared_with"`
@@ -352,6 +354,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.WorkspaceID,
 			&i.Position,
 			&i.Model,
+			&i.ExclusiveTags,
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,
@@ -363,6 +366,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Provider,
 			&i.Exhausted,
 			&i.ProviderHeld,
+			&i.CacheHeld,
 			&i.OwnerID,
 			&i.Visibility,
 			&i.SharedWith,

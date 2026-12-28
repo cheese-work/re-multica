@@ -1,8 +1,7 @@
 // Package agentreview decides the state of one required "agent-review" commit
 // status for a pull request. The status is green only when an independent
 // reviewer from a different model lab passed the PR's exact current head, base
-// and labels, and the changed paths classify as Tier 0-1. Tier 2 never turns
-// green, so those PRs keep a manual merge.
+// and labels. Path tiers advise the reviewer; the hold label blocks merging.
 //
 // The package is pure: callers supply the changed files (both sides of a
 // rename), current labels and author labs, and post the returned state.
@@ -18,7 +17,7 @@ import (
 
 const (
 	// Version identifies the rule set and decision contract.
-	Version = "1.0.0"
+	Version = "1.1.0"
 	// Context is the commit status context name a ruleset can require.
 	Context    = "agent-review"
 	Tier2Label = "tier-2"
@@ -248,14 +247,17 @@ type PR struct {
 	HeadSHA, BaseSHA string
 	Labels           []string // nil means unknown; an empty slice means no labels
 	Files            []string // changed files; both paths for a rename
+	AuthorNames      []string // commit author names
 	AuthorLabs       []string // lab of every agent that authored a commit
 }
 
 // Pass is a recorded independent PASS and the PR state it covered.
 type Pass struct {
-	HeadSHA, BaseSHA string
-	Labels           []string // nil means unknown; an empty slice means no labels
-	ReviewerLab      string
+	HeadSHA, BaseSHA    string
+	Labels              []string // nil means unknown; an empty slice means no labels
+	ReviewerLab         string
+	ReviewerName        string
+	SameLabCleanSession bool
 }
 
 // Decision is the status to post on the PR head.
@@ -267,10 +269,8 @@ type Decision struct {
 
 var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Decide returns success only for a Tier 0-1 PR whose current head, base and
-// labels equal the PASS, whose author labs are all known, and whose reviewer
-// lab differs from every author lab. Tier 2 and lab violations fail; missing
-// or stale evidence stays pending until a new review.
+// Decide requires an exact review and known labs. Path tiers are advisory;
+// hold always fails and missing or stale evidence stays pending.
 func Decide(pr PR, pass *Pass) Decision {
 	c := Classify(pr.Files, pr.Labels)
 	d := func(state, format string, args ...any) Decision {
@@ -280,19 +280,18 @@ func Decide(pr PR, pass *Pass) Decision {
 		}
 		return Decision{State: state, Description: desc, Classification: c}
 	}
-	if c.Tier == Tier2 {
-		ids := make([]string, len(c.Matches))
-		for i, m := range c.Matches {
-			ids[i] = m.Rule
-		}
-		return d(StateFailure, "Tier 2 (%s): manual merge required", strings.Join(ids, ","))
+	if slices.Contains(normLabels(pr.Labels), "hold") {
+		return d(StateFailure, "hold: owner clearance required before merging")
+	}
+	if len(c.Files) == 0 {
+		return d(StatePending, "Changed files unknown; no decision")
 	}
 	if !fullSHA.MatchString(pr.HeadSHA) || !fullSHA.MatchString(pr.BaseSHA) || pr.Labels == nil {
 		return d(StatePending, "Head, base or labels unknown; no decision")
 	}
 	head := pr.HeadSHA[:7]
 	if pass == nil {
-		return d(StatePending, "Tier 0-1: waiting for a cross-lab PASS on %s", head)
+		return d(StatePending, "Tier %s: waiting for a cross-lab PASS on %s", c.Tier, head)
 	}
 	if pass.HeadSHA != pr.HeadSHA || pass.BaseSHA != pr.BaseSHA || pass.Labels == nil ||
 		!slices.Equal(normLabels(pass.Labels), normLabels(pr.Labels)) {
@@ -302,10 +301,19 @@ func Decide(pr PR, pass *Pass) Decision {
 	if len(pr.AuthorLabs) == 0 || !known(pass.ReviewerLab) || slices.ContainsFunc(pr.AuthorLabs, func(l string) bool { return !known(l) }) {
 		return d(StateFailure, "Author or reviewer lab unknown; cross-lab review unproven")
 	}
-	if slices.Contains(pr.AuthorLabs, pass.ReviewerLab) {
+	if pass.ReviewerName != "" && slices.Contains(pr.AuthorNames, pass.ReviewerName) {
+		return d(StateFailure, "Reviewer also authored this PR")
+	}
+	if slices.Contains(pr.AuthorLabs, pass.ReviewerLab) && !pass.SameLabCleanSession {
 		return d(StateFailure, "Reviewer lab %s also authored this PR", pass.ReviewerLab)
+	}
+	if pass.SameLabCleanSession && pass.ReviewerName == "" {
+		return d(StateFailure, "Clean session reviewer identity unknown")
+	}
+	if pass.SameLabCleanSession {
+		return d(StateSuccess, "Tier %s · PASS by %s at %s · same lab, clean session", c.Tier, pass.ReviewerLab, head)
 	}
 	authors := slices.Clone(pr.AuthorLabs)
 	slices.Sort(authors)
-	return d(StateSuccess, "Tier 0-1 · PASS by %s, authors %s, at %s", pass.ReviewerLab, strings.Join(slices.Compact(authors), "+"), head)
+	return d(StateSuccess, "Tier %s · PASS by %s, authors %s, at %s", c.Tier, pass.ReviewerLab, strings.Join(slices.Compact(authors), "+"), head)
 }

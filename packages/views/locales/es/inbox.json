@@ -142,6 +142,7 @@
     "issue_snoozed": "Recordatorio pospuesto"
   },
   "labels": {
+    "question_suggested": "Sugerido: {{option}}",
     "set_status_to": "Establecer estado en",
     "set_priority_to": "Establecer prioridad en",
     "assigned_to": "Asignada a {{name}}",

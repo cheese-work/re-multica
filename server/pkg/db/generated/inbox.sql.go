@@ -406,6 +406,8 @@ func (q *Queries) BackfillInboxSnoozeReturns(ctx context.Context, arg BackfillIn
 const countUnreadInbox = `-- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = $1
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   AND i.recipient_type = $2
   AND i.recipient_id = $3
   AND i.read = false
@@ -446,6 +448,8 @@ FROM (
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
     WHERE i.recipient_type = 'member'
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
@@ -848,8 +852,10 @@ func (q *Queries) FollowUpDismissedQuestion(ctx context.Context, arg FollowUpDis
 }
 
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
-SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, settled_at, result_at FROM inbox_item
-WHERE id = $1 AND workspace_id = $2
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at FROM inbox_item i
+WHERE i.id = $1 AND i.workspace_id = $2
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
 `
 
 type GetInboxItemInWorkspaceParams struct {
@@ -953,6 +959,17 @@ func (q *Queries) HandInboxReturnToRow(ctx context.Context, arg HandInboxReturnT
 	return err
 }
 
+const hasDocInbox = `-- name: HasDocInbox :one
+SELECT EXISTS (SELECT 1 FROM inbox_item WHERE recipient_id = $1 AND recipient_type = 'member' AND type IN ('doc_comment', 'doc_mentioned'))
+`
+
+func (q *Queries) HasDocInbox(ctx context.Context, recipientID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasDocInbox, recipientID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const inboxOverflows = `-- name: InboxOverflows :one
 SELECT count(*) > 0 FROM (
     SELECT 1 FROM inbox_item i
@@ -1053,6 +1070,8 @@ WITH active_issue AS MATERIALIZED (
            i.details
     FROM inbox_item i
     WHERE i.workspace_id = $1
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = $2
       AND i.recipient_id = $3
       AND i.archived = true
@@ -1239,6 +1258,8 @@ SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severit
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.

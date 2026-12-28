@@ -1302,6 +1302,7 @@
     "in_use": "En uso",
     "ready": "Listo",
     "blocked": {
+      "cache_held": "En pausa por la caché",
       "provider_held": "Proveedor en espera",
       "offline": "Desconectado",
       "paused": "En pausa",
@@ -1317,6 +1318,7 @@
     "last_move": "Último cambio: de {{from}} a {{to}}.",
     "last_move_logged": "Habría pasado de {{from}} a {{to}}.",
     "reason": {
+      "cache_held": "{{from}} perdió la caché de prompts.",
       "provider_held": "El daemon de {{from}} detuvo temporalmente al proveedor.",
       "offline": "{{from}} estaba desconectado.",
       "paused": "{{from}} estaba en pausa.",

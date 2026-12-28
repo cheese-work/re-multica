@@ -178,13 +178,15 @@ func (r *installationResolver) ResolveInstallation(ctx context.Context, msg chan
 
 // ---- identity ----
 
-// identityQueries is the slice of generated queries the identityResolver needs.
-// It is an interface (not *db.Queries) so the cross-installation reuse path is
-// unit-tested with fakes, mirroring slashQueries. *db.Queries satisfies it.
-type identityQueries interface {
+// linkedIdentityQueries is the read-only account-link and membership lookup.
+type linkedIdentityQueries interface {
 	GetChannelUserBindingByUserID(ctx context.Context, arg db.GetChannelUserBindingByUserIDParams) (db.ChannelUserBinding, error)
 	FindReusableChannelUserBinding(ctx context.Context, arg db.FindReusableChannelUserBindingParams) (db.ChannelUserBinding, error)
 	GetMemberByUserAndWorkspace(ctx context.Context, arg db.GetMemberByUserAndWorkspaceParams) (db.Member, error)
+}
+
+type identityQueries interface {
+	linkedIdentityQueries
 	CreateChannelUserBinding(ctx context.Context, arg db.CreateChannelUserBindingParams) (db.ChannelUserBinding, error)
 }
 
@@ -192,42 +194,8 @@ type identityResolver struct{ q identityQueries }
 
 func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) (engine.ResolvedIdentity, error) {
 	senderID := msg.Source.SenderID
-	binding, err := r.q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
-		InstallationID: inst.ID,
-		ChannelUserID:  senderID,
-	})
-	reused := false
+	binding, reused, err := lookupLinkedMember(ctx, r.q, inst, senderID)
 	if err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return engine.ResolvedIdentity{}, err
-		}
-		// Not linked to THIS installation. Before prompting, reuse a link the same
-		// Slack user already made to another installation of the same team in this
-		// workspace (MUL-3911): one link per Slack workspace, not per app.
-		cand, ok, ferr := r.reusableBinding(ctx, inst, senderID)
-		if ferr != nil {
-			return engine.ResolvedIdentity{}, ferr
-		}
-		if !ok {
-			return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
-		}
-		binding, reused = cand, true
-	}
-	// Binding existence no longer proves membership (no FK); re-check. For a
-	// reused link this also gates materialization: we never persist a binding for
-	// a user who has since left the workspace.
-	if _, err := r.q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
-		UserID:      binding.MulticaUserID,
-		WorkspaceID: inst.WorkspaceID,
-	}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			if reused {
-				// Same human, no longer a member: prompt a fresh link rather than
-				// surface "not a member" for an app they never linked.
-				return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
-			}
-			return engine.ResolvedIdentity{}, engine.ErrSenderNotMember
-		}
 		return engine.ResolvedIdentity{}, err
 	}
 	if reused {
@@ -249,12 +217,55 @@ func (r *identityResolver) ResolveSender(ctx context.Context, inst engine.Resolv
 	return engine.ResolvedIdentity{UserID: binding.MulticaUserID}, nil
 }
 
+// lookupLinkedMember checks current membership without materializing reused links.
+func lookupLinkedMember(ctx context.Context, q linkedIdentityQueries, inst engine.ResolvedInstallation, senderID string) (db.ChannelUserBinding, bool, error) {
+	binding, err := q.GetChannelUserBindingByUserID(ctx, db.GetChannelUserBindingByUserIDParams{
+		InstallationID: inst.ID,
+		ChannelUserID:  senderID,
+	})
+	reused := false
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return db.ChannelUserBinding{}, false, err
+		}
+		// Not linked to THIS installation. Before prompting, reuse a link the same
+		// Slack user already made to another installation of the same team in this
+		// workspace (MUL-3911): one link per Slack workspace, not per app.
+		cand, ok, ferr := reusableBinding(ctx, q, inst, senderID)
+		if ferr != nil {
+			return db.ChannelUserBinding{}, false, ferr
+		}
+		if !ok {
+			return db.ChannelUserBinding{}, false, engine.ErrSenderUnbound
+		}
+		binding, reused = cand, true
+	}
+	// Binding existence no longer proves membership (no FK); re-check. For a
+	// reused link this also gates materialization: we never persist a binding for
+	// a user who has since left the workspace.
+	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      binding.MulticaUserID,
+		WorkspaceID: inst.WorkspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			if reused {
+				// Same human, no longer a member: prompt a fresh link rather than
+				// surface "not a member" for an app they never linked.
+				return db.ChannelUserBinding{}, false, engine.ErrSenderUnbound
+			}
+			return db.ChannelUserBinding{}, false, engine.ErrSenderNotMember
+		}
+		return db.ChannelUserBinding{}, false, err
+	}
+	return binding, reused, nil
+}
+
 // reusableBinding looks for a link the same Slack user already made to ANOTHER
 // installation of the SAME workspace + SAME Slack team, so a second app in one
 // Slack workspace need not re-prompt (MUL-3911). ok=false (nil error) means "no
 // reuse — prompt to link": the installation records no team (legacy), its
 // Platform is not a ChannelInstallation, or no matching binding exists.
-func (r *identityResolver) reusableBinding(ctx context.Context, inst engine.ResolvedInstallation, senderID string) (db.ChannelUserBinding, bool, error) {
+func reusableBinding(ctx context.Context, q linkedIdentityQueries, inst engine.ResolvedInstallation, senderID string) (db.ChannelUserBinding, bool, error) {
 	ci, ok := inst.Platform.(db.ChannelInstallation)
 	if !ok {
 		return db.ChannelUserBinding{}, false, nil
@@ -263,7 +274,7 @@ func (r *identityResolver) reusableBinding(ctx context.Context, inst engine.Reso
 	if teamID == "" {
 		return db.ChannelUserBinding{}, false, nil
 	}
-	cand, err := r.q.FindReusableChannelUserBinding(ctx, db.FindReusableChannelUserBindingParams{
+	cand, err := q.FindReusableChannelUserBinding(ctx, db.FindReusableChannelUserBindingParams{
 		WorkspaceID:   inst.WorkspaceID,
 		ChannelType:   string(TypeSlack),
 		ChannelUserID: senderID,

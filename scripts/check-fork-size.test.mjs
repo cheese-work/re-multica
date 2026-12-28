@@ -26,14 +26,14 @@ function fixture(t) {
   commit();
   git("update-ref", "refs/remotes/upstream/main", "HEAD");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const check = (args = [], body = "", title = "fix: repair regression") => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
-    cwd, env: { ...env, PR_BODY: body, PR_TITLE: title }, encoding: "utf8",
+  const check = (args = [], body = "", title = "fix: repair regression", extraEnv = {}) => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
+    cwd, env: { ...env, GITHUB_EVENT_PATH: "", PR_BODY: body, PR_TITLE: title, ...extraEnv }, encoding: "utf8",
   });
   const workflow = readFileSync(new URL("../.github/workflows/upstream-conflicts.yml", import.meta.url), "utf8");
   const block = workflow.split("      - name: Check fork size")[1].split("      - name: Check fork entries")[0]
     .split("        run: |\n")[1].split("\n").map(line => line.replace(/^          /, "")).join("\n");
-  const workflowCheck = (body = "", title = "fix: repair regression") => spawnSync("bash", ["-e", "-o", "pipefail", "-c", block], { cwd, env: { ...env,
-    PR_BODY: body, PR_TITLE: title, GITHUB_STEP_SUMMARY: join(cwd, "summary.md"), BASE_SHA: git("rev-parse", "origin/main"), HEAD_SHA: git("rev-parse", "HEAD") }, encoding: "utf8" });
+  const workflowCheck = (body = "", title = "fix: repair regression", extraEnv = {}) => spawnSync("bash", ["-e", "-o", "pipefail", "-c", block], { cwd, env: { ...env,
+    PR_BODY: body, PR_TITLE: title, GITHUB_STEP_SUMMARY: join(cwd, "summary.md"), BASE_SHA: git("rev-parse", "origin/main"), HEAD_SHA: git("rev-parse", "HEAD"), ...extraEnv }, encoding: "utf8" });
   const receipt = (lines) => {
     mkdirSync(join(cwd, "fork-features/size-exemptions"), { recursive: true });
     writeFileSync(join(cwd, "fork-features/size-exemptions/test.json"), JSON.stringify({ lines, repayment: "Remove adapter after upstream acceptance" }));
@@ -549,4 +549,333 @@ test("RC-774 foundation grant stays spent after reverting its receipt", (t) => {
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.put("server/new.go", 230); receipt(); f.commit();
   assert.equal(f.check([], "", "feat: reuse after revert").status, 1);
+});
+
+test("RC-973 Discord grant requires the exact approval and stays spent after revert", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/rc-973-discord-port.json");
+  const approval = "01a2baed-2321-716e-85d2-5e0904c734ad";
+  const title = "feat(discord): port Discord (RC-973) [squash]";
+  const receipt = (lines, approvedBy = approval) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ lines, approval: approvedBy, repayment: "Upstream adoption" }));
+  };
+  f.put("server/discord.go", 3701); receipt(3701); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "cap is 3700");
+  f.put("server/discord.go", 3700); receipt(3700, "wrong"); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "approval must match");
+  receipt(3699); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "receipt must cover the measured debt");
+  receipt(3700); f.commit();
+  assert.equal(f.check([], "", "feat(discord): port Discord (RC-974) [squash]").status, 1);
+  const accepted = f.check([], "", title);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-973 one-time/);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("rm", "server/discord.go", "fork-features/size-exemptions/rc-973-discord-port.json");
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/discord.go", 3700); receipt(3700); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "the receipt remains spent after revert");
+});
+
+test("RC-356 grants PR #354 at most 300 lines and stays spent after a revert", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const event = join(cwd, ".git/event.json");
+  const receipt = join(cwd, "fork-features/size-exemptions/rc-356-difficulty-routing.json");
+  const putReceipt = (lines, approval = "01a2bc32-0126-73b6-b182-4fe786a000a5") => {
+    mkdirSync(dirname(receipt), { recursive: true });
+    writeFileSync(receipt, JSON.stringify({ lines, approval, repayment: "Upstream adoption or equivalent production removal" }));
+  };
+  const check = (number = 354, ref = "main") => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref } } }));
+    return f.check([], "", "feat(dispatch): observe deterministic run difficulty (RC-356) [squash]", { GITHUB_EVENT_PATH: event });
+  };
+
+  f.put("server/new.go", 300);
+  f.commit();
+  assert.equal(check().status, 1, "receipt required");
+  putReceipt(300);
+  const granted = f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-356 one-time/);
+  assert.equal(check(355).status, 1, "different PR");
+  assert.equal(check(354, "release").status, 1, "different base");
+  assert.equal(f.check([], "", "feat(dispatch): log (RC-356)", { GITHUB_EVENT_PATH: "" }).status, 1, "missing PR identity");
+
+  putReceipt(300, "wrong");
+  f.commit();
+  assert.equal(check().status, 1, "wrong approval");
+  putReceipt(299);
+  f.commit();
+  assert.equal(check().status, 1, "wrong measured debt");
+  f.put("server/new.go", 301);
+  putReceipt(301);
+  f.commit();
+  assert.equal(check().status, 1, "301 net lines");
+
+  f.git("checkout", "--detach", granted);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("revert", "--no-edit", granted);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  putReceipt(1);
+  f.put("server/new.go", 1);
+  f.commit();
+  assert.equal(check().status, 1, "previously consumed receipt");
+});
+
+test("RC-1037 question card grant is exact, bounded and stays spent after revert", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = "fork-features/size-exemptions";
+  const receiptPath = `${directory}/rc-1037-question-card-quality.json`;
+  const title = "feat(questions): require context on decision cards (RC-1037) [squash]";
+  const approval = "01a2bc0c-997d-769e-ba6d-99beeb26d47d";
+  const record = (lines, approvedBy = approval, path = receiptPath) => {
+    mkdirSync(join(cwd, directory), { recursive: true });
+    writeFileSync(join(cwd, path), JSON.stringify({ lines, approval: approvedBy, repayment: "Upstream adoption" }));
+  };
+  const eventPath = join(cwd, ".git", "event.json");
+  const check = (prTitle = title, number = 414) => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { number } }));
+    return f.check([], "", prTitle, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/questions.go", 201);
+  record(201);
+  f.commit();
+  assert.equal(check().status, 1, "201 net lines exceed the grant");
+  f.put("server/questions.go", 200);
+  record(200, "unapproved");
+  f.commit();
+  assert.equal(check().status, 1, "approval must match");
+  f.git("rm", receiptPath);
+  record(200, approval, `${directory}/rc-1037-other.json`);
+  f.commit();
+  assert.equal(check().status, 1, "receipt path must match");
+  f.git("rm", `${directory}/rc-1037-other.json`);
+  record(199);
+  f.commit();
+  assert.equal(check().status, 1, "receipt must record measured debt");
+  f.git("reset", "--mixed", "origin/main");
+  record(200);
+  const grant = f.commit();
+  assert.equal(check(title.replace("feat(questions)", "feat(other)")).status, 1);
+  assert.equal(check(title.replace("RC-1037", "RC-1038")).status, 1);
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-1037 one-time/);
+  assert.equal(check(title, 415).status, 1, "approval is for PR #414");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("revert", "--no-edit", grant);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/questions.go", 200);
+  record(200);
+  f.commit();
+  assert.equal(check().status, 1, "grant stays spent when its receipt is removed");
+});
+
+function rc768Fixture(t) {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const budget = join(cwd, "fork-features/fork-size-budget.md");
+  const marker = (value) => {
+    mkdirSync(dirname(budget), { recursive: true });
+    writeFileSync(budget, `- **Last RC-768 grant PR:** ${value}\n`);
+  };
+  marker("none");
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const event = join(cwd, ".git/event.json");
+  const receipt = (pr, lines, overrides = {}) => {
+    marker(`#${pr}`);
+    const path = join(cwd, `fork-features/size-exemptions/rc-768-pr-${pr}.json`);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ approval: "01a2bbf6-632f-773b-bb7f-fea0665c345e",
+      issue: "RC-1019", slice: "F", netLines: lines, lines, repayment: "Upstream adoption", ...overrides }));
+  };
+  const title = "feat(workspace-setup): copy inert drafts (RC-1019) [squash]";
+  const check = (pr = 500, prTitle = title) => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number: pr, base: { ref: "main" } } }));
+    return f.check([], "Part of RC-768", prTitle, { GITHUB_EVENT_PATH: event });
+  };
+  return { ...f, cwd, event, receipt, title, check, marker };
+}
+
+test("RC-768 authorizes the ceiling only for a matching PR and approved slice", (t) => {
+  const f = rc768Fixture(t);
+  f.put("server/internal/handler/workspace_setup_stage.go", 300);
+  f.receipt(500, 300, { slice: "E" }); f.commit();
+  assert.match(f.check().stderr, /RC-768.*scope/);
+  f.receipt(500, 300, { approval: "wrong" }); f.commit();
+  assert.match(f.check().stderr, /RC-768.*approval/);
+  f.receipt(500, 300); f.commit();
+  assert.match(f.check(501).stderr, /RC-768.*PR number/);
+  assert.match(f.check(500, "feat(workspace-setup): unrelated (RC-999) [squash]").stderr, /RC-768.*scope/);
+  f.marker("none"); f.commit();
+  assert.match(f.check().stderr, /RC-768.*last-grant PR marker/);
+  f.marker("#500"); f.commit();
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /RC-768.*300\/3000/);
+  const workflow = f.workflowCheck("Part of RC-768", f.title, { GITHUB_EVENT_PATH: f.event });
+  assert.equal(workflow.status, 0, workflow.stderr);
+  f.put("server/internal/handler/workspace_setup_stage.go", 301);
+  f.receipt(500, 301); f.commit();
+  assert.match(f.check().stderr, /RC-768.*300-line PR limit/);
+});
+
+test("RC-768 requires one immutable receipt and measures net growth separately from debt", (t) => {
+  const f = rc768Fixture(t);
+  // A stale fixture with headroom models a PR whose net growth exceeds new debt.
+  f.put("server/existing.go", 90); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/internal/handler/workspace_setup_stage.go", 20);
+  f.receipt(500, 10); f.commit();
+  assert.match(f.check().stderr, /RC-768.*net production lines/);
+  f.receipt(500, 10, { netLines: 20 });
+  f.receipt(501, 10); f.commit();
+  assert.match(f.check().stderr, /RC-768.*one receipt/);
+  f.git("rm", "fork-features/size-exemptions/rc-768-pr-501.json");
+  f.marker("#500"); f.commit();
+  const result = f.check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /RC-768.*20\/3000/);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.receipt(500, 10, { netLines: 20, repayment: "Changed" }); f.commit();
+  assert.match(f.check().stderr, /immutable/);
+});
+
+test("RC-768 uses current main history and spent lines survive a revert", (t) => {
+  const f = rc768Fixture(t);
+  const base = f.git("rev-parse", "HEAD");
+  for (let pr = 500; pr < 510; pr++) {
+    f.put(`server/internal/handler/workspace_setup_part_${pr}.go`, 300);
+    f.receipt(pr, 300);
+    const grant = f.commit();
+    const result = f.check(pr);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`RC-768.*${(pr - 499) * 300}/3000`));
+    f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+    f.git("revert", "--no-edit", grant);
+    const revert = f.check(pr);
+    assert.equal(revert.status, 0, revert.stderr);
+    f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  }
+  const main = f.git("rev-parse", "HEAD");
+  f.git("checkout", "--detach", base);
+  f.put("server/internal/handler/workspace_setup_stage.go", 1);
+  f.receipt(511, 1); f.commit();
+  assert.match(f.check(511).stderr, /RC-768.*3000-line cumulative limit/);
+  f.git("rm", "fork-features/size-exemptions/rc-768-pr-511.json");
+  f.receipt(500, 1); f.commit();
+  assert.match(f.check().stderr, /RC-768.*already spent/);
+  assert.equal(f.git("rev-parse", "origin/main"), main);
+});
+
+test("two RC-768 grants checked on the same base conflict on the shared marker", (t) => {
+  const f = rc768Fixture(t);
+  const base = f.git("rev-parse", "HEAD");
+  f.put("server/internal/handler/workspace_setup_agents.go", 10);
+  f.receipt(500, 10);
+  const first = f.commit();
+  const firstCheck = f.check();
+  assert.equal(firstCheck.status, 0, firstCheck.stderr);
+  f.git("checkout", "--detach", base);
+  f.put("server/internal/handler/workspace_setup_squads.go", 10);
+  f.receipt(501, 10);
+  const second = f.commit();
+  const secondCheck = f.check(501);
+  assert.equal(secondCheck.status, 0, secondCheck.stderr);
+  assert.throws(() => f.git("merge-tree", "--write-tree", first, second), {
+    status: 1,
+    stdout: /CONFLICT .*fork-features\/fork-size-budget\.md/,
+  });
+});
+
+test("RC-1058 allows one matching Pull requests PR to add at most 1,000 production lines", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = "fork-features/size-exemptions";
+  const receiptPath = join(cwd, directory, "rc-1058-pull-requests.json");
+  const title = "feat(pull-requests): list linked PRs (RC-1058) [squash]";
+  const approval = "01a2bc3c-2ce0-74f2-a9de-23d8ed99280d";
+  const receipt = (lines, overrides = {}) => {
+    mkdirSync(join(cwd, directory), { recursive: true });
+    writeFileSync(receiptPath, JSON.stringify({ lines, approval, pr: 500, repayment: "Upstream adoption", ...overrides }));
+  };
+  const eventPath = join(cwd, ".git", "event.json");
+  const check = (prTitle = title, number = 500, ref = "main") => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { number, base: { ref } } }));
+    return f.check([], "", prTitle, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/pull_requests.go", 1000);
+  receipt(1000);
+  const grant = f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-1058 one-time/);
+  const workflow = f.workflowCheck("", title, { GITHUB_EVENT_PATH: eventPath });
+  assert.equal(workflow.status, 0, workflow.stderr);
+
+  assert.equal(check(title.replace("feat(pull-requests)", "feat(other)")).status, 1);
+  assert.equal(check(title.replace("RC-1058", "RC-1059")).status, 1);
+  assert.equal(check(title, 501).status, 1);
+  assert.equal(check(title, 500, "release").status, 1);
+  assert.equal(f.check([], "", title).status, 1);
+
+  receipt(1000, { approval: "wrong" });
+  f.commit();
+  assert.equal(check().status, 1, "approval must match");
+  receipt(999);
+  f.commit();
+  assert.equal(check().status, 1, "receipt must record measured debt");
+  f.receipt(1);
+  f.commit();
+  assert.equal(check().status, 1, "the grant must be the only new receipt");
+  f.git("rm", "fork-features/size-exemptions/test.json");
+  f.put("server/pull_requests.go", 1001);
+  receipt(1001);
+  f.commit();
+  assert.equal(check().status, 1, "1,001 net lines exceed the grant");
+
+  f.git("checkout", "--detach", "origin/main");
+  f.put("server/pull_requests_alt.go", 1000);
+  receipt(1000, { pr: 501 });
+  const concurrent = f.commit();
+  assert.equal(check(title, 501).status, 0);
+  assert.throws(() => f.git("merge-tree", "--write-tree", grant, concurrent), {
+    status: 1,
+    stdout: /CONFLICT .*rc-1058-pull-requests\.json/,
+  });
+
+  f.git("checkout", "--detach", grant);
+  f.git("update-ref", "refs/remotes/origin/main", grant);
+  f.git("revert", "--no-edit", grant);
+  assert.equal(check().status, 0, "reverting the feature repays its debt");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/pull_requests.go", 1000);
+  receipt(1000, { pr: 501 });
+  f.commit();
+  assert.equal(check(title, 501).status, 1, "reverting the feature does not refund the grant");
 });

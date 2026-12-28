@@ -818,6 +818,7 @@
       "secret_set": "저장됨 — 새 값을 입력하면 교체됩니다"
     },
     "scopes": {
+      "metrics_read": "뷰어가 볼 수 있는 워크스페이스의 이름 지정 메트릭 읽기",
       "docs_read": "워크스페이스 문서 읽기",
       "private_doc_read": "비공개 문서 {{id}} 읽기",
       "private_project_read": "비공개 프로젝트 {{id}}의 이슈 읽기",
@@ -1100,6 +1101,7 @@
         "prompt": "브라우저의 안내에 따라 패스키를 만드세요.",
         "saving": "패스키를 저장하는 중...",
         "dismissed": "패스키가 만들어지지 않았습니다. 준비되면 다시 시도하세요.",
+        "address_not_configured": "이 주소({{host}})에 패스키가 설정되어 있지 않습니다.",
         "create_failed": "이 기기에서 패스키를 만들지 못했습니다.",
         "try_again": "다시 시도",
         "exists": "이 패스키는 이미 계정에 추가되어 있습니다.",

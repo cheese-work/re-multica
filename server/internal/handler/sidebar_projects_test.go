@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -82,4 +83,36 @@ func TestSidebarProjects(t *testing.T) {
 	existing := dbfx.Project(t, "Preexisting", testutil.Cols{"creator_type": "member", "creator_id": other})
 	put(other, "v1_sidebar", sidebarList{Order: []string{chatted, task}, Added: []string{chatted, task}, Removed: []string{existing}})
 	check(get(other), chatted, task)
+}
+
+func TestSidebarProjectsPreferenceAccessParity(t *testing.T) {
+	h, _ := newWorkbenchHandler(t, true)
+	const path = "/api/issue-view-preferences"
+	for _, tc := range []struct {
+		role string
+		want int
+	}{
+		{"owner", http.StatusOK},
+		{"admin", http.StatusOK},
+		{"member", http.StatusOK},
+		{"guest", http.StatusForbidden},
+		{"outsider", http.StatusForbidden},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			userID := dbfx.User(t, "Sidebar "+tc.role, "sidebar-access-"+tc.role+"@example.org")
+			if tc.role != "outsider" {
+				dbfx.Member(t, testWorkspaceID, userID, tc.role)
+			}
+			dbfx.Cleanup(t, "DELETE FROM issue_view_preference WHERE user_id = $1", userID)
+			testutil.Call(t, h.GetIssueViewPreference, newRequestAs(
+				userID, http.MethodGet, path+"?scope_type="+sidebarProjects, nil,
+			)).Want(tc.want)
+			testutil.Call(t, h.PutIssueViewPreference, newRequestAs(
+				userID, http.MethodPut, path, map[string]any{
+					"scope_type": sidebarProjects,
+					"prefs":      sidebarList{},
+				},
+			)).Want(tc.want)
+		})
+	}
 }

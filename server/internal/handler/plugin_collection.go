@@ -13,6 +13,7 @@ import (
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -171,7 +172,7 @@ func (h *Handler) pluginHiddenProjects(r *http.Request, caller service.PluginAct
 	ids, err := h.Queries.ListPrivateProjectIDs(r.Context(), caller.WorkspaceID)
 	hidden := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
-		if r.Method != http.MethodGet || !hasGrantedScope(caller.Scopes, "projects:read:"+uuidToString(id)) {
+		if r.Method != http.MethodGet || !slices.Contains(caller.Scopes, "projects:read:"+uuidToString(id)) {
 			hidden = append(hidden, id)
 		}
 	}
@@ -179,7 +180,6 @@ func (h *Handler) pluginHiddenProjects(r *http.Request, caller service.PluginAct
 }
 
 // Docs callbacks are refused: an issue grant never implies workspace Docs access.
-func (h *Handler) GetPluginDoc(w http.ResponseWriter, r *http.Request) { h.ListPluginDocs(w, r) }
 func (h *Handler) ListPluginDocs(w http.ResponseWriter, r *http.Request) {
 	caller, actor, ok := h.pluginCaller(w, r, plugincontract.ScopeDocsRead)
 	if !ok {
@@ -190,6 +190,24 @@ func (h *Handler) ListPluginDocs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params := db.ListPluginActionDocsParams{WorkspaceID: caller.WorkspaceID, GrantedDocIds: []pgtype.UUID{}, Limit: publicapiv1.DefaultPageSize + 1}
+	params.ProjectIds = []pgtype.UUID{}
+	if actor.isMember() {
+		projects, err := h.Queries.ListProjects(r.Context(), db.ListProjectsParams{WorkspaceID: caller.WorkspaceID, IncludeArchived: true})
+		if err != nil {
+			publicapiv1.WriteProblem(w, r, 500, "internal_error", "failed to resolve doc projects")
+			return
+		}
+		for _, p := range projects {
+			allowed, err := projectaccess.DocMayRead(r.Context(), h.Queries, db.Doc{WorkspaceID: caller.WorkspaceID, Visibility: "project", ProjectID: p.ID}, actor.Member.UserID, actor.Member.UserID)
+			if err != nil {
+				publicapiv1.WriteProblem(w, r, 500, "internal_error", "failed to resolve doc access")
+				return
+			}
+			if allowed {
+				params.ProjectIds = append(params.ProjectIds, p.ID)
+			}
+		}
+	}
 	if actor.isMember() {
 		params.OwnerID = actor.Member.UserID
 	}

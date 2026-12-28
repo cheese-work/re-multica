@@ -142,6 +142,7 @@
     "issue_snoozed": "Rappel reporté"
   },
   "labels": {
+    "question_suggested": "Suggestion : {{option}}",
     "set_status_to": "Statut défini sur",
     "set_priority_to": "Priorité définie sur",
     "assigned_to": "Assigné à {{name}}",

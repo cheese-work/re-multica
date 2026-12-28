@@ -1976,6 +1976,9 @@ type QuickCreateContext struct {
 // QuickCreateContextType marks a task as a quick-create job.
 const QuickCreateContextType = "quick_create"
 
+// ErrQuickCreateInvokeNotAllowed means the requester may not run the selected agent.
+var ErrQuickCreateInvokeNotAllowed = errors.New("quick-create: invocation not allowed")
+
 // EnqueueQuickCreateTask creates a queued task that has no issue / chat /
 // autopilot link — the user's natural-language prompt is stored in the
 // task's context JSONB and the agent is expected to translate it into a
@@ -2004,9 +2007,21 @@ func (s *TaskService) EnqueueQuickCreateTaskWithSourceContext(ctx context.Contex
 }
 
 func (s *TaskService) enqueueQuickCreateTask(ctx context.Context, workspaceID, requesterID pgtype.UUID, agentID, squadID pgtype.UUID, prompt, priority, dueDate string, projectID, parentIssueID pgtype.UUID, attachmentIDs []pgtype.UUID, capture *SourceContextCapture) (db.AgentTaskQueue, error) {
-	agent, err := s.Queries.GetAgent(ctx, agentID)
+	agent, err := s.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+		ID: agentID, WorkspaceID: workspaceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.AgentTaskQueue{}, ErrQuickCreateInvokeNotAllowed
+	}
 	if err != nil {
 		return db.AgentTaskQueue{}, fmt.Errorf("load agent: %w", err)
+	}
+	allowed, err := s.quickCreateMayInvokeAgent(ctx, agent, requesterID)
+	if err != nil {
+		return db.AgentTaskQueue{}, fmt.Errorf("check quick-create invocation: %w", err)
+	}
+	if !allowed {
+		return db.AgentTaskQueue{}, ErrQuickCreateInvokeNotAllowed
 	}
 	if agent.ArchivedAt.Valid {
 		return db.AgentTaskQueue{}, fmt.Errorf("agent is archived")
@@ -9442,7 +9457,7 @@ func (s *TaskService) ResolveTaskScopeChecked(ctx context.Context, task db.Agent
 			} else {
 				doc, err := s.Queries.GetDoc(ctx, db.GetDocParams{ID: task.DocID, WorkspaceID: wsUUID})
 				if err == nil {
-					if doc.Visibility == "private" {
+					if doc.Visibility != "workspace" && doc.Visibility != "project" {
 						scope.DocPrivate = true
 						scope.DocOwnerID = util.UUIDToString(doc.OwnerID)
 					}

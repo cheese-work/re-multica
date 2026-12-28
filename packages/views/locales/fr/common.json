@@ -58,6 +58,10 @@
     "hours_ago": "il y a {{count}} h",
     "days_ago": "il y a {{count}} j"
   },
+  "channel_bind": {
+    "confirm_button": "Associer le compte {{platform}}",
+    "confirm_description": "Ce compte {{platform}} pourra exécuter des agents dans Multica en votre nom. Continuez uniquement si vous avez demandé ce lien au bot."
+  },
   "lark_bind": {
     "page_title": "Associer votre compte Feishu / Lark",
     "redeeming": "Association de votre compte...",

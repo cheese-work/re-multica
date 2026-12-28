@@ -1173,7 +1173,7 @@ const platformSkillName = "multica-platform"
 // description, repeated in the brief's recall hint for agents that never read
 // the skill listing. TestPlatformSkillDomainsMatchDescription keeps it equal to
 // the description, so a new reference cannot ship without reaching the brief.
-const platformSkillDomains = "issue/PR contracts, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes"
+const platformSkillDomains = "issue/PR contracts, agent review, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes"
 
 // platformReference returns how the brief should refer to one reference file of
 // the skill carrying the platform contracts, and whether any such skill is

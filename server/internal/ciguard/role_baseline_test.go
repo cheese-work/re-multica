@@ -19,7 +19,9 @@ var roleSource = regexp.MustCompile(`(?i)\b\w*role\w*\b|IsWorkspaceAdmin|["'](?:
 var literalRoleAttribute = regexp.MustCompile(`\brole\s*=\s*["']([a-zA-Z-]+)["']`)
 
 // Strip only provenance comparisons so membership on the same line stays guarded.
-var memberActorComparison = regexp.MustCompile(`(?i)\b\w*(?:actor_?type|author_?type)\s*(?:===?|!==?|=|<>)\s*["']member["']|["']member["']\s*(?:===?|!==?|=|<>)\s*(?:\w+\.)*\w*(?:actor_?type|author_?type)\b`)
+var memberActorComparison = regexp.MustCompile(`(?i)\b\w*(?:actor_?type|author_?type|recipient_?type)\s*(?:===?|!==?|=|<>)\s*["']member["']|["']member["']\s*(?:===?|!==?|=|<>)\s*(?:\w+\.)*\w*(?:actor_?type|author_?type|recipient_?type)\b`)
+
+var capabilitySubject = regexp.MustCompile(`\bcapability\.Can\(\s*(?:\w+\.)*\w*[Rr]ole\w*\s*,`)
 
 func roleLines(data string) map[string]int {
 	out := map[string]int{}
@@ -36,6 +38,7 @@ func roleLines(data string) map[string]int {
 		})
 		original := line
 		line = memberActorComparison.ReplaceAllString(line, "")
+		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
 		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
 			continue
 		}
@@ -62,7 +65,42 @@ func TestRoleBaseline(t *testing.T) {
 	if err := json.Unmarshal(raw, &baseline); err != nil {
 		t.Fatal(err)
 	}
+	// Historical migrations are frozen separately; the live-source baseline only shrinks.
+	raw, err = os.ReadFile("role_migrations_test.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrations map[string]map[string]int
+	if err := json.Unmarshal(raw, &migrations); err != nil {
+		t.Fatal(err)
+	}
+	for path, lines := range migrations {
+		if !strings.HasPrefix(path, "server/migrations/") || baseline[path] != nil {
+			t.Fatalf("invalid historical migration path %s", path)
+		}
+		baseline[path] = lines
+	}
 	root := filepath.Clean("../../..")
+	actual := roleSources(t, root)
+	for path, lines := range actual {
+		for hash, count := range lines {
+			if count > baseline[path][hash] {
+				t.Errorf("new role-dependent source in %s (%s); review the diff and use server capability.Can; clients mirror server decisions. See TestRoleBaseline maintenance steps", path, hash)
+			}
+		}
+	}
+	// Deleted checks must be removed from the baseline; it only shrinks.
+	for path, lines := range baseline {
+		for hash, count := range lines {
+			if count > actual[path][hash] {
+				t.Errorf("shrink stale role baseline in %s (%s): remove only deleted fingerprints/counts from role_baseline.json; map moved checks in capability/server_checks_test.json; run go test -count=1 ./internal/capability ./internal/ciguard from server. See TestRoleBaseline maintenance steps", path, hash)
+			}
+		}
+	}
+}
+
+func roleSources(t *testing.T, root string) map[string]map[string]int {
+	t.Helper()
 	actual := map[string]map[string]int{}
 	for _, dir := range []string{"server", "packages", "apps/web", "apps/desktop", "apps/mobile"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
@@ -74,7 +112,7 @@ func TestRoleBaseline(t *testing.T) {
 					return filepath.SkipDir
 				}
 				switch d.Name() {
-				case "node_modules", ".next", "generated", "migrations":
+				case "node_modules", ".next", "generated":
 					return filepath.SkipDir
 				}
 				return nil
@@ -106,24 +144,35 @@ func TestRoleBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for path, lines := range actual {
-		for hash, count := range lines {
-			if count > baseline[path][hash] {
-				t.Errorf("new role-dependent source in %s (%s); review the diff and use server capability.Can; clients mirror server decisions. See TestRoleBaseline maintenance steps", path, hash)
-			}
+	return actual
+}
+
+func TestRoleMigrationSources(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"server/migrations", "packages", "apps/web", "apps/desktop", "apps/mobile"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
 		}
 	}
-	// Deleted checks must be removed from the baseline; it only shrinks.
-	for path, lines := range baseline {
-		for hash, count := range lines {
-			if count > actual[path][hash] {
-				t.Errorf("shrink stale role baseline in %s (%s): remove only deleted fingerprints/counts from role_baseline.json; map moved checks in capability/server_checks_test.json; run go test -count=1 ./internal/capability ./internal/ciguard from server. See TestRoleBaseline maintenance steps", path, hash)
-			}
+	path := "server/migrations/999999_policy.up.sql"
+	for _, source := range []string{"SELECT role = 'admin' FROM member;", "CREATE OR REPLACE FUNCTION policy() RETURNS bool LANGUAGE sql AS $$ SELECT role IN ('owner', 'admin') FROM member $$;"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(roleSources(t, root)[path], roleLines(source)) {
+			t.Fatal("migration role decision not scanned")
 		}
 	}
 }
 
 func TestRoleScanner(t *testing.T) {
+	if len(roleLines(`capability.Can(member.Role, capability.AgentManageAny, resource)`)) != 0 {
+		t.Fatal("central decision treated as legacy role policy")
+	}
+	if len(roleLines(`capability.Can(member.Role, capability.AgentManageAny, resource) || member.Role == "guest"`)) == 0 {
+		t.Fatal("central decision hid a legacy comparison")
+	}
+
 	for _, source := range []string{`if task.TriggerAuthorType == "member" {}`, `WHERE c.author_type = 'member'`, `if "member" != event.ActorType {}`, `if (event.actor_type === "member") {}`} {
 		if len(roleLines(source)) != 0 {
 			t.Errorf("actor kind treated as membership: %s", source)
@@ -180,5 +229,18 @@ func TestRoleGuardWorkflowCoversClients(t *testing.T) {
 	}
 	if regexp.MustCompile(`(?m)^\s*(?:paths(?:-ignore)?|if|needs):`).MatchString(workflow) {
 		t.Fatal("cross-surface guard must not depend on path or backend job selection")
+	}
+}
+
+func TestRoleScannerCapabilityAndRecipientBoundaries(t *testing.T) {
+	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) {}`, `WHERE i.recipient_type = 'member'`} {
+		if len(roleLines(source)) != 0 {
+			t.Errorf("capability/provenance treated as a raw role check: %s", source)
+		}
+	}
+	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) && m.Role == "guest" {}`, `WHERE i.recipient_type = 'member' AND m.role = 'admin'`, `if other.Can(m.Role, action, resource) {}`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("raw role check escaped: %s", source)
+		}
 	}
 }

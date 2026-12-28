@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -479,13 +480,6 @@ func (h *Handler) quickActionViewer(r *http.Request, userID string, workspaceID 
 	return viewer
 }
 
-// requirePublicQuickActionRole gates writes that leave an action `public`.
-// Returns false having already written the error response.
-func (h *Handler) requirePublicQuickActionRole(w http.ResponseWriter, r *http.Request, workspaceID string) bool {
-	_, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin")
-	return ok
-}
-
 // Handlers
 
 // ListQuickActions returns the workspace catalog. It performs NO permission
@@ -548,7 +542,7 @@ func (h *Handler) CreateQuickAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if visibility == "public" && !h.requirePublicQuickActionRole(w, r, workspaceID) {
+	if visibility == "public" && !h.requireWorkspaceCapability(w, r, workspaceID, capability.QuickActionManage) {
 		return
 	}
 	name, err := validateQuickActionName(req.Name)
@@ -632,6 +626,7 @@ func (h *Handler) UpdateQuickAction(w http.ResponseWriter, r *http.Request) {
 	// The resulting visibility decides the role needed, so resolve it first.
 	// Editing an already-public action also requires the role, otherwise a
 	// member could rewrite the prompt behind a workspace-wide button.
+	params := db.UpdateQuickActionParams{ID: idUUID, WorkspaceID: wsUUID}
 	visibility := existing.Visibility
 	if req.Visibility != nil {
 		normalized, err := normalizeQuickActionVisibility(*req.Visibility)
@@ -640,14 +635,10 @@ func (h *Handler) UpdateQuickAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		visibility = normalized
-	}
-	if (visibility == "public" || existing.Visibility == "public") && !h.requirePublicQuickActionRole(w, r, workspaceID) {
-		return
-	}
-
-	params := db.UpdateQuickActionParams{ID: idUUID, WorkspaceID: wsUUID}
-	if req.Visibility != nil {
 		params.Visibility = pgtype.Text{String: visibility, Valid: true}
+	}
+	if (visibility == "public" || existing.Visibility == "public") && !h.requireWorkspaceCapability(w, r, workspaceID, capability.QuickActionManage) {
+		return
 	}
 
 	if req.Name != nil {
@@ -749,7 +740,7 @@ func (h *Handler) DeleteQuickAction(w http.ResponseWriter, r *http.Request) {
 	// A public action is workspace furniture; a private one belongs to its
 	// creator and nobody else may remove it.
 	if existing.Visibility == "public" {
-		if !h.requirePublicQuickActionRole(w, r, workspaceID) {
+		if !h.requireWorkspaceCapability(w, r, workspaceID, capability.QuickActionManage) {
 			return
 		}
 	} else if uuidToString(existing.CreatedByID) != userID {

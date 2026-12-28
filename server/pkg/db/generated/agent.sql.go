@@ -2006,6 +2006,35 @@ UPDATE agent_task_queue
 SET status = 'dispatched',
     dispatched_at = now(),
     first_dispatched_at = now(),
+    -- New comment and generic wakeup runs can follow the direct assignee's step.
+    -- Retries retain their inherited binding (MUL-7420), including legacy rows.
+    workflow_step = COALESCE(
+        (SELECT i.status FROM issue i
+         WHERE i.id = agent_task_queue.issue_id
+           AND i.assignee_type = 'agent' AND i.assignee_id = agent_task_queue.agent_id
+           AND agent_task_queue.squad_id IS NULL
+           AND agent_task_queue.parent_task_id IS NULL AND agent_task_queue.retry_of_task_id IS NULL
+           AND CASE
+               WHEN agent_task_queue.context->>'wakeup_id' IS NOT NULL THEN EXISTS (
+                   SELECT 1 FROM issue_wakeup w
+                   WHERE w.id = (agent_task_queue.context->>'wakeup_id')::uuid
+                     AND w.issue_id = i.id
+                     -- Status waits deliberately bind to the awaited status
+                     -- (RC-474). Merge/deployment waits obey the delivery gate
+                     -- at enqueue (RC-308). Preserve those bindings.
+                     AND NOT COALESCE(
+                         w.condition @> '{"type":"issue_field","field":"status"}'
+                         OR w.condition @> '{"type":"pull_request","event":"merged"}'
+                         OR w.condition->>'type' = 'deployed',
+                         FALSE
+                     )
+               )
+               ELSE agent_task_queue.comment_thread_id IS NOT NULL
+                   OR agent_task_queue.trigger_comment_id IS NOT NULL
+                   OR cardinality(agent_task_queue.coalesced_comment_ids) > 0
+           END),
+        agent_task_queue.workflow_step
+    ),
     prepare_lease_expires_at = now() + make_interval(secs => $1::double precision)
 WHERE id = (
     SELECT atq.id FROM agent_task_queue atq
@@ -2032,6 +2061,7 @@ WHERE id = (
                 OR r.visibility = 'private'
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
             -- A paused runtime finishes what it holds and takes nothing new.
             AND r.paused_at IS NULL
             AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
@@ -7281,6 +7311,7 @@ LEFT JOIN LATERAL (
       AND atq.runtime_id = r.id
       AND atq.status = 'queued'
       AND r.status = 'online'
+      AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       -- A paused runtime takes nothing new, nor does a held run.
       AND r.paused_at IS NULL
       AND NOT runtime_fallback_holds_task(atq.agent_id, atq.runtime_id, atq.issue_id, atq.chat_session_id, atq.autopilot_run_id)
@@ -10681,6 +10712,7 @@ WHERE id = (
                 )
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT 1
@@ -10817,6 +10849,7 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT $6::int
@@ -11082,6 +11115,7 @@ WITH candidates AS MATERIALIZED (
                 )
             )
             AND r.status = 'online'
+            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
     LIMIT $5::int

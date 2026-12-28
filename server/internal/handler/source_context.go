@@ -1030,6 +1030,9 @@ func (h *Handler) writeSourceContextError(w http.ResponseWriter, err error, limi
 	case errors.Is(err, service.ErrProjectAccessDenied):
 		status, code = http.StatusForbidden, string(ReasonProjectAccessBlocked)
 		message = dispatchBlockedFallbackMessage(ReasonProjectAccessBlocked)
+	case errors.Is(err, service.ErrQuickCreateInvokeNotAllowed):
+		status, code = http.StatusForbidden, string(ReasonInvocationNotAllowed)
+		message = dispatchBlockedFallbackMessage(ReasonInvocationNotAllowed)
 	case err == nil:
 		return
 	}

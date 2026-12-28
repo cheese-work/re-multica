@@ -20,7 +20,7 @@ func TestRecentMediaStaysPlaceholderAcrossRepeatedTurns(t *testing.T) {
 				if quote {
 					in.ParentID = "parent"
 				}
-				out := enrich(t, fake, in, InboundEnricherConfig{RecentContextSize: 10})
+				out := enrich(t, fake, in, groupCfg())
 				want := 0
 				if quote {
 					want = 1
@@ -68,7 +68,7 @@ func TestInlineClearKeepsBareResetSeparateFromExplicitMedia(t *testing.T) {
 			if tc.content != "" {
 				in.MessageType = "image"
 			}
-			out := enrich(t, fake, in, InboundEnricherConfig{RecentContextSize: 10})
+			out := enrich(t, fake, in, groupCfg())
 			resolver := NewFeishuMediaResolver(nil, nil, nil, nil, newDiscardLogger())
 			if !out.ForceFreshSession || resolver.HasMedia(channelMessageFromLark(out)) != tc.wantMedia {
 				t.Fatalf("reset intent/media changed: %+v", out)

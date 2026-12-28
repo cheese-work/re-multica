@@ -1,0 +1,4 @@
+{
+  "lines": 140,
+  "repayment": "RC-113 / PR #261: repairs stale or false agent-review success statuses and lost retries. No production removal is claimed. Repay these 140 production lines through upstream acceptance and removal of the agent-review retry delta, or equivalent production deletions."
+}

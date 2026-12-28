@@ -588,24 +588,29 @@ UPDATE workspace SET
     name = COALESCE($2, name),
     description = COALESCE($3, description),
     context = COALESCE($4, context),
-    settings = COALESCE($5, settings),
-    repos = COALESCE($6, repos),
-    issue_prefix = COALESCE($7, issue_prefix),
-    avatar_url = COALESCE($8, avatar_url),
+    settings = CASE WHEN $5::bool IS NULL
+        THEN COALESCE($6::jsonb, settings)
+        ELSE jsonb_set(COALESCE($6::jsonb, settings, '{}'::jsonb),
+                       '{runtime_capacity_spill_observe}', to_jsonb($5::bool))
+    END,
+    repos = COALESCE($7, repos),
+    issue_prefix = COALESCE($8, issue_prefix),
+    avatar_url = COALESCE($9, avatar_url),
     updated_at = now()
 WHERE id = $1
 RETURNING id, name, slug, description, settings, created_at, updated_at, context, repos, issue_prefix, issue_counter, avatar_url, attribution_fail_closed, deletion_pending_at
 `
 
 type UpdateWorkspaceParams struct {
-	ID          pgtype.UUID `json:"id"`
-	Name        pgtype.Text `json:"name"`
-	Description pgtype.Text `json:"description"`
-	Context     pgtype.Text `json:"context"`
-	Settings    []byte      `json:"settings"`
-	Repos       []byte      `json:"repos"`
-	IssuePrefix pgtype.Text `json:"issue_prefix"`
-	AvatarUrl   pgtype.Text `json:"avatar_url"`
+	ID                          pgtype.UUID `json:"id"`
+	Name                        pgtype.Text `json:"name"`
+	Description                 pgtype.Text `json:"description"`
+	Context                     pgtype.Text `json:"context"`
+	RuntimeCapacitySpillObserve pgtype.Bool `json:"runtime_capacity_spill_observe"`
+	Settings                    []byte      `json:"settings"`
+	Repos                       []byte      `json:"repos"`
+	IssuePrefix                 pgtype.Text `json:"issue_prefix"`
+	AvatarUrl                   pgtype.Text `json:"avatar_url"`
 }
 
 func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams) (Workspace, error) {
@@ -614,6 +619,7 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		arg.Name,
 		arg.Description,
 		arg.Context,
+		arg.RuntimeCapacitySpillObserve,
 		arg.Settings,
 		arg.Repos,
 		arg.IssuePrefix,

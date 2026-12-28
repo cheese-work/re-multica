@@ -144,6 +144,7 @@ function scopeDescription(scope: string, t: Translate): string {
     return t(($) => $.plugins.scopes.net, { domain: scope.slice("net:".length) });
   }
   switch (scope) {
+    case "metrics:read": return t(($) => $.plugins.scopes.metrics_read);
     case "docs:read": return t(($) => $.plugins.scopes.docs_read);
     case "issues:read": return t(($) => $.plugins.scopes.issues_read);
     case "issues:write": return t(($) => $.plugins.scopes.issues_write);
@@ -567,6 +568,7 @@ function InstalledPlugin({
   canManage: boolean;
 }) {
   const { t } = useT("settings");
+  const slug = useCurrentWorkspace()?.slug;
   const enabledMutation = useSetPluginEnabled(wsId);
   const uninstallMutation = useUninstallPlugin(wsId);
   const isMutating = enabledMutation.isPending || uninstallMutation.isPending;
@@ -668,6 +670,14 @@ function InstalledPlugin({
             ))}
           </div>
         ) : null}
+
+        {installation.enabled && slug && installation.surfaces
+          .filter((surface) => surface.type === "workspace_page")
+          .map((surface) => (
+            <a key={surface.key} className="block w-fit text-caption underline"
+              href={`/${encodeURIComponent(slug)}/plugins/${encodeURIComponent(installation.id)}/${encodeURIComponent(surface.key)}`}
+            >{surface.name}</a>
+          ))}
 
         {contributions.length > 0 ? (
           <div className="space-y-1">

@@ -58,6 +58,10 @@
     "hours_ago": "{{count}}時間前",
     "days_ago": "{{count}}日前"
   },
+  "channel_bind": {
+    "confirm_button": "{{platform}} アカウントを連携",
+    "confirm_description": "この {{platform}} アカウントから、あなたの代わりに Multica のエージェントを実行できるようになります。ご自身でボットにこのリンクをリクエストした場合のみ、続行してください。"
+  },
   "lark_bind": {
     "page_title": "Feishu / Lark アカウントを連携",
     "redeeming": "アカウントを連携しています...",

@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/issueproperty"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -381,10 +382,7 @@ func (h *Handler) requirePropertyAdmin(w http.ResponseWriter, r *http.Request) (
 		writeError(w, http.StatusForbidden, "agents cannot manage property definitions")
 		return "", "", false
 	}
-	if _, roleOK := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin"); !roleOK {
-		return "", "", false
-	}
-	return workspaceID, userID, true
+	return workspaceID, userID, h.requireWorkspaceCapability(w, r, workspaceID, capability.PropertyManage)
 }
 
 func (h *Handler) ListProperties(w http.ResponseWriter, r *http.Request) {

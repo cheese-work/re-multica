@@ -83,6 +83,17 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 	return &DaemonSlots{Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
 }
 
+// ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
+func (h *Handler) ObserveRuntimeCapacity(ctx context.Context) error {
+	return h.TaskService.ObserveRuntimeCapacity(ctx, func(ctx context.Context, rt db.AgentRuntime) (int64, int) {
+		slots := h.daemonSlots(ctx, restartKey(rt))
+		if slots == nil || slots.PendingMax != 0 {
+			return 0, 0
+		}
+		return slots.Active, slots.Max
+	})
+}
+
 func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 	var metadata any
 	if rt.Metadata != nil {

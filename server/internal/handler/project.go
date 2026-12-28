@@ -1378,6 +1378,15 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to lock project")
 		return
 	}
+	hasDocs, err := qtx.ProjectHasDocs(r.Context(), db.ProjectHasDocsParams{WorkspaceID: project.WorkspaceID, ProjectID: project.ID})
+	if err != nil {
+		writeError(w, 500, "failed to check project docs")
+		return
+	}
+	if hasDocs {
+		writeErrorCode(w, 409, "project_has_docs", "move or delete project docs and folders first")
+		return
+	}
 	// Deactivate every member's chat with their lead in lock order
 	// `project -> chat_session -> agent -> agent_task_queue`: cancel active
 	// tasks and archive the session so no background turn or wakeup can

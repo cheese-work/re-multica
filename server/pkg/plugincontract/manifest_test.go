@@ -587,3 +587,27 @@ func TestEventSubscriptionRequiresTheMatchingReadScope(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkspacePageMetricsManifest(t *testing.T) {
+	raw := mutate(t, func(doc map[string]any) {
+		doc["scopes"] = []string{"metrics:read"}
+		contributions := doc["contributes"].(map[string]any)
+		surface := contributions["surfaces"].([]any)[0].(map[string]any)
+		surface["type"] = "workspace_page"
+		surface["platforms"] = []string{"web"}
+		delete(contributions, "hooks")
+	})
+	manifest, _, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.CheckCapabilities(HostCapabilities()); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []string{"net:example.com", "storage:workspace", "comments:write"} {
+		manifest.Scopes = []string{"metrics:read", scope}
+		if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+			t.Fatalf("metrics plus %s: %v", scope, err)
+		}
+	}
+}

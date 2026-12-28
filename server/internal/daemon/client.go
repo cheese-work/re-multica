@@ -1583,6 +1583,10 @@ type RegisterResponse struct {
 }
 
 func (c *Client) Register(ctx context.Context, req map[string]any) (*RegisterResponse, error) {
+	workspaceID, _ := req["workspace_id"].(string)
+	if hostID := runtimeHostID(readMachineIDOnce(), workspaceID); hostID != "" {
+		req["host_id"] = hostID
+	}
 	var resp RegisterResponse
 	if err := c.postJSON(ctx, "/api/daemon/register", req, &resp); err != nil {
 		return nil, err
@@ -1624,15 +1628,15 @@ type GitHubRepoTokenResponse struct {
 // IssueGitHubRepoToken requests a short-lived single-repository GitHub App
 // installation token for Managed Bot Git identity. Older servers that predate
 // the endpoint return 404/405, which degrades cleanly to Managed=false.
-func (c *Client) IssueGitHubRepoToken(ctx context.Context, workspaceID, repoURL string) (*GitHubRepoTokenResponse, error) {
-	return c.IssueGitHubReposToken(ctx, workspaceID, []string{repoURL})
+func (c *Client) IssueGitHubRepoToken(ctx context.Context, workspaceID, taskID, repoURL string) (*GitHubRepoTokenResponse, error) {
+	return c.IssueGitHubReposToken(ctx, workspaceID, taskID, []string{repoURL})
 }
 
 // IssueGitHubReposToken requests a short-lived GitHub App installation token
 // scoped to one or more repositories sharing the same workspace installation.
-func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID string, repoURLs []string) (*GitHubRepoTokenResponse, error) {
+func (c *Client) IssueGitHubReposToken(ctx context.Context, workspaceID, taskID string, repoURLs []string) (*GitHubRepoTokenResponse, error) {
 	var resp GitHubRepoTokenResponse
-	body := map[string]any{}
+	body := map[string]any{"task_id": taskID}
 	if len(repoURLs) == 1 {
 		body["repo_url"] = repoURLs[0]
 	} else {

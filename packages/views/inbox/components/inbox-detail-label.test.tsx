@@ -1,9 +1,10 @@
-import { render } from "@testing-library/react";
+import { render, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { InboxItem } from "@multica/core/types";
 import en from "../../locales/en/inbox.json";
+import zhHansInbox from "../../locales/zh-Hans/inbox.json";
 import zhHansIssues from "../../locales/zh-Hans/issues.json";
-import { InboxDetailLabel } from "./inbox-detail-label";
+import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
 
 vi.mock("../../issues/components/status-icon", () => ({ StatusIcon: () => null }));
 vi.mock("../../issues/components/priority-icon", () => ({ PriorityIcon: () => null }));
@@ -41,12 +42,13 @@ vi.mock("../../issues/utils/status-label", () => ({
 // Resolve accessors against the REAL en locale rather than a stub, so this
 // test fails if the unconfirmed case is ever re-pointed at a label that
 // carries failure wording.
+const questionLocale = vi.hoisted(() => ({ chinese: false }));
 vi.mock("../../i18n", () => ({
   useLocale: () => "zh-Hans",
   useT: (namespace: string) => ({
     t: (accessor: (dict: unknown) => string, params?: Record<string, string>) => {
-      const template = accessor(namespace === "issues" ? zhHansIssues : en);
-      if (!params) return template;
+      const template = accessor(namespace === "issues" ? zhHansIssues : questionLocale.chinese ? zhHansInbox : en);
+      if (!params || typeof template !== "string") return template;
       return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => params[key] ?? "");
     },
   }),
@@ -174,5 +176,50 @@ describe("InboxDetailLabel in a truncated row", () => {
 
     expect(label.className).not.toMatch(/\b(inline-)?flex\b/);
     expect(label.textContent).toMatch(/\S\s+\S/);
+  });
+});
+
+
+describe("InboxDetailLabel agent questions", () => {
+  it.each([
+    [{ question_title: "Approve mock-up r3?", question_recommendation: "Approve", question_count: "1" }, "Approve mock-up r3? · Suggested: Approve"],
+    [{ question_title: "Approve mock-up r3?", question_recommendation: "Approve", question_count: "2" }, "Approve mock-up r3? +1 · Suggested: Approve"],
+    [{ question_title: "Which scope?", question_count: "4" }, "Which scope? +3"],
+    [{ question_title: "Which scope?", question_count: "1" }, "Which scope?"],
+    [{}, en.types.agent_question],
+  ])("renders the question before optional recommendation: %j", (details, expected) => {
+    const { container } = render(<InboxDetailLabel item={item({ type: "agent_question", details })} />);
+    expect(container.textContent).toBe(expected);
+    expect(container.firstElementChild?.className).not.toMatch(/\b(inline-)?flex\b/);
+  });
+});
+
+it("localizes the suggested answer label in Chinese", () => {
+  questionLocale.chinese = true;
+  try {
+    const { container } = render(<InboxDetailLabel item={item({ type: "agent_question", details: { question_title: "是否批准？", question_recommendation: "批准", question_count: "1" } })} />);
+    expect(container.textContent).toBe("是否批准？ · 建议：批准");
+  } finally {
+    questionLocale.chinese = false;
+  }
+});
+
+describe("inbox label refactor compatibility", () => {
+  it("keeps the complete localized type map", () => {
+    expect(renderHook(() => useTypeLabels()).result.current).toEqual(en.types);
+    questionLocale.chinese = true;
+    try {
+      expect(renderHook(() => useTypeLabels()).result.current).toEqual(zhHansInbox.types);
+    } finally { questionLocale.chinese = false; }
+  });
+  it.each(["issue_assigned", "assignee_changed"] as const)("keeps %s with and without a named assignee", (type) => {
+    const named = render(<InboxDetailLabel item={item({ type, details: { new_assignee_id: "person" } })} />);
+    expect(named.container.textContent).toBe("Assigned to Someone");
+    const unnamed = render(<InboxDetailLabel item={item({ type })} />);
+    expect(unnamed.container.textContent).toBe(en.types[type]);
+  });
+  it.each(["start_date_changed", "due_date_changed"] as const)("keeps %s localized", (type) => {
+    const { container } = render(<InboxDetailLabel item={item({type, details: {to: "2026-08-21"}})} />);
+    expect(container.textContent).toContain("8月21日");
   });
 });

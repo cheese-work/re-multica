@@ -58,6 +58,10 @@
     "hours_ago": "{{count}}h ago",
     "days_ago": "{{count}}d ago"
   },
+  "channel_bind": {
+    "confirm_button": "Link {{platform}} account",
+    "confirm_description": "This {{platform}} account will be able to run agents on your behalf in Multica. Continue only if you requested this link from the bot."
+  },
   "lark_bind": {
     "page_title": "Link your Feishu / Lark account",
     "redeeming": "Linking your account...",

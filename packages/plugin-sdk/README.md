@@ -65,6 +65,27 @@ A comment you post is authored by **the user**, recorded as having been made
 through your plugin. It does not run `@mention` trigger dispatch — a surface
 cannot start agent runs as a side effect of posting text.
 
+## Workspace pages and metrics
+
+Declare a surface of type `workspace_page` in `contributes.surfaces`. The enabled
+installation links to the page in **Settings → Plugins**. The page URL is
+`/{workspaceSlug}/plugins/{installationId}/{surfaceKey}`.
+
+With `metrics:read` granted, call
+`multica.metrics.query("usd_per_merged_pr")`. The host checks the signed-in
+viewer's access on each call. Results contain daily points for the most recent
+30 ICT days, oldest first. Missing observations may have a null value.
+
+| Available queries | Viewer access |
+| --- | --- |
+| `usd_per_merged_pr`, `runs_per_merged_pr`, `hours_start_to_merge`, `wasted_usd_pct`, `reverted_or_reopened_pct` | Workspace members who can see every private project |
+| `sub2api_quota_used_percent_5h`, `sub2api_quota_used_percent_7d` | Workspace owners and admins who can see every private project |
+
+Unknown query names return 404. Insufficient access returns 403. A manifest
+requesting `metrics:read` may also use `storage:user` for per-viewer state.
+The contract refuses combinations with network access, workspace storage, or
+write scopes so results stay within the viewer's access.
+
 ## Theme
 
 The host sends design tokens over the private port when the surface connects

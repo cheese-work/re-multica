@@ -1,0 +1,4 @@
+{
+  "lines": 63,
+  "repayment": "RC-968 / PR #380 prevents migration rollback from implicitly selecting the default PostgreSQL port. Repay through upstream adoption and removal of the equivalent fork guard or equivalent production deletions."
+}

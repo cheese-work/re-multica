@@ -40,6 +40,8 @@ WITH active_issue AS MATERIALIZED (
                 ELSE i.actor_type || ':' || i.actor_id::text END AS actor
     FROM inbox_item i
     WHERE i.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = 'member'
       AND i.recipient_id = sqlc.arg(recipient_id)::uuid
       AND i.archived = true
@@ -162,6 +164,8 @@ WITH active_issue AS MATERIALIZED (
                 ELSE i.actor_type || ':' || i.actor_id::text END AS actor
     FROM inbox_item i
     WHERE i.workspace_id = sqlc.arg(workspace_id)::uuid
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = 'member'
       AND i.recipient_id = sqlc.arg(recipient_id)::uuid
       AND i.archived = true

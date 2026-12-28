@@ -58,6 +58,10 @@
     "hours_ago": "{{count}} 小时前",
     "days_ago": "{{count}} 天前"
   },
+  "channel_bind": {
+    "confirm_button": "绑定 {{platform}} 账号",
+    "confirm_description": "此 {{platform}} 账号将能以你的身份在 Multica 中运行智能体。请仅在你亲自向机器人请求此链接时继续。"
+  },
   "lark_bind": {
     "page_title": "关联飞书 / Lark 账号",
     "redeeming": "正在关联账号...",

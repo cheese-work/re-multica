@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -30,7 +31,7 @@ func (h *Handler) resolvePreferenceScope(
 			return pgtype.UUID{}, false
 		}
 		member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(wsUUID))
-		if err != nil || member.Role == "guest" {
+		if err != nil || !capability.Can(member.Role, capability.ViewManageOwn, capability.Resource{Visible: true, Listed: true, Owned: true}) {
 			writeError(w, http.StatusForbidden, "members only")
 			return pgtype.UUID{}, false
 		}
@@ -69,6 +70,15 @@ type IssueViewPreferenceResponse struct {
 	ScopeID   *string         `json:"scope_id"`
 	Prefs     json.RawMessage `json:"prefs"`
 	UpdatedAt string          `json:"updated_at"`
+}
+
+func issueViewPreferenceToResponse(pref db.IssueViewPreference) IssueViewPreferenceResponse {
+	return IssueViewPreferenceResponse{
+		ScopeType: pref.ScopeType,
+		ScopeID:   uuidToPtr(pref.ScopeID),
+		Prefs:     json.RawMessage(pref.Prefs),
+		UpdatedAt: timestampToString(pref.UpdatedAt),
+	}
 }
 
 func (h *Handler) GetIssueViewPreference(w http.ResponseWriter, r *http.Request) {
@@ -112,12 +122,7 @@ func (h *Handler) GetIssueViewPreference(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to load preference")
 		return
 	}
-	writeJSON(w, http.StatusOK, IssueViewPreferenceResponse{
-		ScopeType: pref.ScopeType,
-		ScopeID:   uuidToPtr(pref.ScopeID),
-		Prefs:     json.RawMessage(pref.Prefs),
-		UpdatedAt: timestampToString(pref.UpdatedAt),
-	})
+	writeJSON(w, http.StatusOK, issueViewPreferenceToResponse(pref))
 }
 
 type PutIssueViewPreferenceRequest struct {
@@ -180,12 +185,7 @@ func (h *Handler) PutIssueViewPreference(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.publishPreference(wsUUID, userID, pref.ScopeType, pref.ScopeID)
-	writeJSON(w, http.StatusOK, IssueViewPreferenceResponse{
-		ScopeType: pref.ScopeType,
-		ScopeID:   uuidToPtr(pref.ScopeID),
-		Prefs:     json.RawMessage(pref.Prefs),
-		UpdatedAt: timestampToString(pref.UpdatedAt),
-	})
+	writeJSON(w, http.StatusOK, issueViewPreferenceToResponse(pref))
 }
 
 func (h *Handler) publishPreference(wsUUID pgtype.UUID, userID, scope string, id pgtype.UUID) {

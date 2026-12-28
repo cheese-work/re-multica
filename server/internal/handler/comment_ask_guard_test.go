@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"net/http"
 	"strings"
 	"testing"
@@ -92,5 +94,42 @@ func TestUpdateWorkspaceRejectsInvalidAskGuardMode(t *testing.T) {
 	}
 	if n := dbfx.Count(t, stored, testWorkspaceID); n != 0 {
 		t.Fatal("the invalid mode was stored")
+	}
+}
+
+// The new classifier records the case in the saved card even when legacy guard mode is off.
+func TestQuestionGuardLogOnly(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
+	var previous []byte
+	if err := testPool.QueryRow(context.Background(), `SELECT settings FROM workspace WHERE id = $1`, testWorkspaceID).Scan(&previous); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `UPDATE workspace SET settings = $2 WHERE id = $1`, testWorkspaceID, previous)
+	})
+	dbfx.Exec(t, `UPDATE workspace SET settings = '{"ask_guard_mode":"off"}'::jsonb WHERE id = $1`, testWorkspaceID)
+	for _, gate := range []string{"", "access", "permissions", "secrets", "spend", "production_deploy", "destructive", "client_release", "design", "unclear_request"} {
+		body := exportQuestionBody(f.triggerID)
+		q := body["question"].(map[string]any)
+		q["gate"] = gate
+		q["review_candidate"] = gate != "" // Client cannot forge the observation.
+		var asked CommentResponse
+		req := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body, f.agentID, f.taskID)
+		testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusCreated).JSON(&asked)
+		var saved agentquestion.Payload
+		if err := json.Unmarshal(asked.Question, &saved); err != nil {
+			t.Fatal(err)
+		}
+		if saved.ReviewCandidate != (gate == "") {
+			t.Fatalf("gate %q: saved %s", gate, asked.Question)
+		}
+		var stored []byte
+		if err := testPool.QueryRow(context.Background(), `SELECT question FROM comment WHERE id = $1`, asked.ID).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(stored), `"review_candidate":`) {
+			t.Fatalf("audit missing: %s", stored)
+		}
 	}
 }

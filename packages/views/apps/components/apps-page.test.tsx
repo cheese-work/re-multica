@@ -30,8 +30,8 @@ vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "me" } };
   return { useAuthStore: (selector: (s: typeof state) => unknown) => selector(state) };
 });
-const composio = vi.hoisted(() => ({ available: true }));
-vi.mock("../../common/use-composio-available", () => ({ useComposioAvailable: () => composio.available }));
+const apps = vi.hoisted(() => ({ available: true }));
+vi.mock("../../common/use-apps-available", () => ({ useAppsAvailable: () => apps.available }));
 
 let overview: AppsOverview;
 const nav = { search: "" };
@@ -45,7 +45,7 @@ const directoryNav = () => screen.getByRole("navigation", { name: "Apps" });
 const navLink = (name: RegExp) => within(directoryNav()).getByRole("link", { name });
 
 beforeEach(() => {
-  composio.available = true;
+  apps.available = true;
   nav.search = "";
   overview = {
     catalog_mode: "all", can_manage: false,
@@ -342,7 +342,7 @@ describe("AppsPage", () => {
   });
 
   it("says Apps are unavailable when the server has no Composio", () => {
-    composio.available = false;
+    apps.available = false;
     renderPage();
     expect(screen.getByText("Apps aren't available on this server.")).toBeInTheDocument();
     expect(api.getAppsOverview).not.toHaveBeenCalled();

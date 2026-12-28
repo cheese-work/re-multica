@@ -39,7 +39,7 @@ ORDER BY i.number DESC LIMIT sqlc.arg('limit')::int;
 -- name: ListPluginActionDocs :many
 WITH visible AS (
  SELECT d.* FROM doc d WHERE d.workspace_id = sqlc.arg('workspace_id')::uuid
- AND (d.visibility = 'workspace' OR (d.visibility = 'private' AND
+ AND (d.visibility = 'workspace' OR (d.visibility = 'project' AND d.project_id = ANY(sqlc.arg('project_ids')::uuid[])) OR (d.visibility = 'private' AND
    (d.id = ANY(sqlc.arg('granted_doc_ids')::uuid[]) OR d.owner_id = sqlc.narg('owner_id')::uuid)))
  AND (sqlc.narg('doc_id')::uuid IS NULL OR d.id = sqlc.narg('doc_id')::uuid)
 )

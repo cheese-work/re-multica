@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -54,7 +55,9 @@ func eachReplicaInboxRead(t *testing.T, check func(t *testing.T, read func(repli
 	for _, endpoint := range replicaInboxReads {
 		t.Run(endpoint.name, func(t *testing.T) {
 			workspaceID := limitInboxWorkspace(t, "Inbox replica "+endpoint.name)
-			seedInboxRows(t, workspaceID, testUserID, 2, time.Now().UTC(), time.Millisecond)
+			userID := dbfx.User(t, "Replica reader", uuid.NewString()+"@example.test")
+			dbfx.Member(t, workspaceID, userID, "member")
+			seedInboxRows(t, workspaceID, userID, 2, time.Now().UTC(), time.Millisecond)
 			if endpoint.archived {
 				dbfx.Exec(t, `UPDATE inbox_item SET archived = true WHERE workspace_id = $1`, workspaceID)
 			}
@@ -63,7 +66,7 @@ func eachReplicaInboxRead(t *testing.T, check func(t *testing.T, read func(repli
 				h := *testHandler
 				h.ReadSelector = dbreader.New(h.Queries, replica, nil)
 				serve := func(w http.ResponseWriter, r *http.Request) { endpoint.handler(&h, w, r) }
-				res := testutil.Call(t, inboxWorkspaceHandler(serve), inboxRequest(http.MethodGet, endpoint.path, workspaceID)).Want(http.StatusOK)
+				res := testutil.Call(t, inboxWorkspaceHandler(serve), asUser(inboxRequest(http.MethodGet, endpoint.path, workspaceID), userID)).Want(http.StatusOK)
 				if endpoint.summary {
 					var summary []InboxWorkspaceUnreadResponse
 					res.JSON(&summary)

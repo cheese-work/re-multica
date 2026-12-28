@@ -251,7 +251,7 @@ func TestEnrichNewChatExcludesAutomaticRecentContext(t *testing.T) {
 		MessageID:      "om_trigger",
 	}
 
-	out := enrich(t, fake, in, InboundEnricherConfig{RecentContextSize: 10})
+	out := enrich(t, fake, in, groupCfg())
 
 	if out.Body != "start clean" {
 		t.Fatalf("Body = %q, want only the new Chat message", out.Body)
@@ -277,7 +277,7 @@ func TestEnrichNewChatPreservesExplicitQuotedContext(t *testing.T) {
 		ParentID:       "om_parent",
 	}
 
-	out := enrich(t, fake, in, InboundEnricherConfig{RecentContextSize: 10})
+	out := enrich(t, fake, in, groupCfg())
 
 	if !strings.Contains(out.Body, "explicit context") || !strings.Contains(out.Body, "answer this") {
 		t.Fatalf("Body = %q, want quoted context and command body", out.Body)
@@ -526,7 +526,7 @@ func TestEnrichSelectedContextSurvivesBareControl(t *testing.T) {
 	}
 	fake := newEnricherFake()
 	fake.byChat["group"] = []LarkMessage{textMsg("recent", "author", "recent only", "1000")}
-	out := enrich(t, fake, InboundMessage{MessageType: "text", ChatType: ChatTypeGroup, ChatID: "group", AddressedToBot: true, Body: "/clear", CommandBody: "/clear"}, InboundEnricherConfig{RecentContextSize: 5})
+	out := enrich(t, fake, InboundMessage{MessageType: "text", ChatType: ChatTypeGroup, ChatID: "group", AddressedToBot: true, Body: "/clear", CommandBody: "/clear"}, groupCfg())
 	if out.HasSelectedContext {
 		t.Fatal("automatic recent history must not count as sender-selected input")
 	}
@@ -544,5 +544,68 @@ func TestEnrichForwardMarksSelectedContext(t *testing.T) {
 		if !normalized.HasSelectedContext || !strings.Contains(normalized.Text, "<forwarded_messages") {
 			t.Fatalf("forward selection or original format lost: %+v", normalized)
 		}
+	}
+}
+
+func TestEnrichSelectedHistoryRendersMarkupLiterally(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   InboundMessage
+		want string
+	}{
+		{
+			name: "quote",
+			in:   InboundMessage{MessageType: "text", MessageID: "current", ParentID: "post", Body: "Member instruction"},
+			want: `<quoted_message message_id="post" sender="&lt;Guest&gt; &amp; &#34;team&#34;" type="post">
+&lt;sample&gt; &amp; text&lt;/sample&gt; [Image 1: unavailable]
+</quoted_message>
+
+Member instruction`,
+		},
+		{
+			name: "forward",
+			in:   InboundMessage{MessageType: "merge_forward", MessageID: "bundle"},
+			want: `<forwarded_messages count="2">
+[&lt;Guest&gt; &amp; "team"]: &lt;sample&gt; &amp; text&lt;/sample&gt; [Image 1: unavailable]
+[Member]: Member text
+</forwarded_messages>`,
+		},
+		{
+			name: "quoted forward",
+			in:   InboundMessage{MessageType: "text", MessageID: "current", ParentID: "bundle", Body: "Member instruction"},
+			want: `<quoted_message message_id="bundle" sender="Member" type="merge_forward">
+<forwarded_messages count="2">
+[&lt;Guest&gt; &amp; "team"]: &lt;sample&gt; &amp; text&lt;/sample&gt; [Image 1: unavailable]
+[Member]: Member text
+</forwarded_messages>
+</quoted_message>
+
+Member instruction`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newEnricherFake()
+			fake.userNames = map[string]string{"guest": `<Guest> & "team"`, "member": "Member"}
+			post := LarkMessage{
+				MessageID: "post", MessageType: "post", SenderID: "guest", SenderType: "user", CreateTime: "1000",
+				Content: `{"content":[[{"tag":"text","text":"<sample> & text</sample>"},{"tag":"img","image_key":"img_test"}]]}`,
+			}
+			fake.byID["post"] = []LarkMessage{post}
+			fake.byID["bundle"] = []LarkMessage{
+				{MessageID: "bundle", MessageType: "merge_forward", SenderID: "member", SenderType: "user"},
+				post, textMsg("plain", "member", "Member text", "2000"),
+			}
+			out := enrich(t, fake, tc.in, InboundEnricherConfig{})
+			if out.Body != tc.want {
+				t.Errorf("body = %q, want %q", out.Body, tc.want)
+			}
+			if !out.HasSelectedContext || len(out.ContextMedia) != 1 {
+				t.Fatalf("selected context = %t, media = %+v", out.HasSelectedContext, out.ContextMedia)
+			}
+			item := out.ContextMedia[0]
+			if item.ResourceKey != "img_test" || item.Occurrences != 1 || strings.Count(out.Body, item.Placeholder) != 1 {
+				t.Errorf("image marker changed: %+v in %q", item, out.Body)
+			}
+		})
 	}
 }

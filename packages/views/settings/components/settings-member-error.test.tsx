@@ -30,7 +30,7 @@ vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
 vi.mock("@multica/core/paths", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@multica/core/paths")>()),
   useCurrentWorkspace: () => ({ id: "ws-1", name: "Acme", slug: "acme", feature_flags: {} }),
-  useWorkspacePaths: () => ({ autopilots: () => "/acme/autopilots", apps: () => "/acme/apps" }),
+  useWorkspacePaths: () => ({ autopilots: () => "/acme/autopilots", apps: () => "/acme/apps", skills: () => "/acme/skills" }),
 }));
 vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "user-1", name: "Ada Lovelace", avatar_url: null } };
@@ -41,7 +41,7 @@ vi.mock("@multica/core/auth", () => {
   return { useAuthStore };
 });
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => <span /> }));
-vi.mock("../../common/use-composio-available", () => ({ useComposioAvailable: () => false }));
+vi.mock("../../common/use-apps-available", () => ({ useAppsAvailable: () => false }));
 vi.mock("../../navigation", () => ({
   AppLink: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
     <a href={href} {...rest}>

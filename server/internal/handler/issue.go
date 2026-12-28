@@ -3457,6 +3457,10 @@ func (h *Handler) QuickCreateIssue(w http.ResponseWriter, r *http.Request) {
 			h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
 			return
 		}
+		if errors.Is(err, service.ErrQuickCreateInvokeNotAllowed) {
+			writeError(w, http.StatusForbidden, "you do not have permission to assign work to this agent")
+			return
+		}
 		slog.Warn("quick-create enqueue failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to enqueue quick-create task")
 		return

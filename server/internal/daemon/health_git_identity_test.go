@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
@@ -62,8 +64,10 @@ func TestGitCredentialHandler_ReturnsManagedToken(t *testing.T) {
 		}
 		var req map[string]string
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req["repo_url"] != "https://github.com/acme/demo.git" {
-			t.Fatalf("unexpected repo_url: %q", req["repo_url"])
+		if req["repo_url"] != "https://github.com/acme/demo.git" || req["task_id"] != "task-1" {
+			t.Errorf("unexpected Git credential request fields: %v", req)
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
@@ -109,7 +113,21 @@ func TestGitCredentialHandler_ReturnsManagedToken(t *testing.T) {
 // A pooled provider process has no MULTICA_TOKEN of its own: the token of the
 // running task is only in the file MULTICA_TASK_ENV_FILE points at.
 func TestManagedBotCheckout_GitCredentialInPooledSession(t *testing.T) {
+	isolateHostGitCredentials(t)
+	var tokenRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			TaskID string `json:"task_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.TaskID != "task-2" {
+			t.Errorf("pooled Git credential request task_id = %q, want task-2", request.TaskID)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if tokenRequests.Add(1) == 1 {
+			http.Error(w, "temporary gateway error", http.StatusBadGateway)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: true, Token: "ghs_pooled_push"})
 	}))
@@ -162,6 +180,49 @@ func TestManagedBotCheckout_GitCredentialInPooledSession(t *testing.T) {
 	if err := agent.WriteTaskEnvFile(envFile, map[string]string{"MULTICA_TOKEN": "mat_current", "MULTICA_TASK_ID": "task-2"}); err != nil {
 		t.Fatal(err)
 	}
+	// Push to a local smart HTTP server acting as the proxy for github.com.
+	// Keeping github.com in the Git URL exercises the real credential helper.
+	projectRoot := t.TempDir()
+	remote := filepath.Join(projectRoot, "acme", "demo.git")
+	runGit("init", "-q", "--bare", remote)
+	runGit("-C", remote, "config", "http.receivepack", "true")
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &cgi.Handler{
+		Path: gitPath,
+		Args: []string{"http-backend"},
+		Env:  []string{"GIT_PROJECT_ROOT=" + projectRoot, "GIT_HTTP_EXPORT_ALL=1"},
+	}
+	gitProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "x-access-token" || password != "ghs_pooled_push" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	defer gitProxy.Close()
+
+	helper, err := exec.Command("git", "-C", wt.Path, "config", "--get", "credential.https://github.com.helper").Output()
+	if err != nil {
+		t.Fatalf("read installed credential helper: %v", err)
+	}
+	push := exec.CommandContext(t.Context(), "git", "-C", wt.Path, "-c", "http.proxy="+gitProxy.URL,
+		"-c", "credential.http://github.com.helper="+strings.TrimSpace(string(helper)),
+		"-c", "credential.http://github.com.useHttpPath=true", "push", "http://github.com/acme/demo.git", "HEAD:refs/heads/retry-test")
+	push.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "NO_PROXY=127.0.0.1", "no_proxy=127.0.0.1",
+		"MULTICA_TOKEN=", agent.TaskEnvFileEnv+"="+envFile)
+	if out, err := push.CombinedOutput(); err != nil {
+		t.Fatalf("push after transient token error: %v\n%s", err, out)
+	}
+	if got := tokenRequests.Load(); got != 2 {
+		t.Fatalf("token requests for push = %d, want 2", got)
+	}
+	runGit("-C", remote, "show-ref", "--verify", "refs/heads/retry-test")
+
 	for _, staleToken := range []string{"", "mat_earlier_task"} {
 		if out := credential(staleToken); !strings.Contains(out, "password=ghs_pooled_push") {
 			t.Fatalf("MULTICA_TOKEN=%q: expected the running task's credential, got:\n%s", staleToken, out)
@@ -349,11 +410,14 @@ func TestConfigureCodexTaskShellEnvironment_AllowsDaemonManagedGHToken(t *testin
 func TestResolveTaskManagedGitHubToken_MultiRepoWorkspace(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			TaskID   string   `json:"task_id"`
 			RepoURLs []string `json:"repo_urls"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		if len(req.RepoURLs) != 2 {
-			t.Fatalf("expected 2 repo_urls, got %v", req.RepoURLs)
+		if req.TaskID != "task-1" || len(req.RepoURLs) != 2 {
+			t.Errorf("unexpected bootstrap token request: %+v", req)
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
@@ -370,6 +434,7 @@ func TestResolveTaskManagedGitHubToken_MultiRepoWorkspace(t *testing.T) {
 	}, json.RawMessage(`{"agent_git_identity_mode":"bot"}`))
 
 	tok, botMode := d.resolveTaskManagedGitHubToken(context.Background(), Task{
+		ID:                   "task-1",
 		WorkspaceID:          "ws-1",
 		AgentGitIdentityMode: "bot",
 	})

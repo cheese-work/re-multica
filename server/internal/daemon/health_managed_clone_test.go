@@ -64,7 +64,8 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	managedGitHubRemoteBase = gitSrv.URL
 	t.Cleanup(func() { managedGitHubRemoteBase = prevBase })
 
-	var tokenMints atomic.Int32
+	var tokenRequests atomic.Int32
+	var expectedTask atomic.Value
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -76,7 +77,21 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 				Settings:     json.RawMessage(`{"agent_git_identity_mode":"bot"}`),
 			})
 		case "/api/daemon/workspaces/ws-1/github/repo-token":
-			tokenMints.Add(1)
+			var body struct {
+				TaskID string `json:"task_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error("could not decode checkout credential request")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if want := expectedTask.Load(); body.TaskID != want {
+				t.Errorf("checkout credential request task_id = %q, want %q", body.TaskID, want)
+			}
+			if tokenRequests.Add(1) == 1 {
+				http.Error(w, "temporary gateway error", http.StatusBadGateway)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
 				Managed:  true,
 				Token:    token,
@@ -101,6 +116,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	checkout := func(taskID, mode string) repocache.WorktreeResult {
 		t.Helper()
 		workDir := t.TempDir()
+		expectedTask.Store(taskID)
 		tokenName := "mat_" + taskID
 		d.registerActiveRepoCheckoutTask(tokenName, activeRepoCheckoutTask{
 			WorkspaceID:          "ws-1",
@@ -144,8 +160,8 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	if got := readFile(first.Path, "README.md"); got != "first version\n" {
 		t.Fatalf("first checkout README.md = %q", got)
 	}
-	if got := tokenMints.Load(); got != 1 {
-		t.Fatalf("token mints for one checkout = %d, want 1 (clone and identity share one token)", got)
+	if got := tokenRequests.Load(); got != 2 {
+		t.Fatalf("token requests for one checkout = %d, want 2 (one retry, then clone and identity share the token)", got)
 	}
 
 	// Warm cache: the refresh fetch and the checkout of a new file version
@@ -168,8 +184,8 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 		}
 		later = append(later, res)
 	}
-	if got := tokenMints.Load(); got != 3 {
-		t.Fatalf("token mints for three checkouts = %d, want 3", got)
+	if got := tokenRequests.Load(); got != 4 {
+		t.Fatalf("token requests for three checkouts = %d, want 4", got)
 	}
 
 	// The token is passed per command only: it must not be written into the

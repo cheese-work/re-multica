@@ -273,6 +273,7 @@ WHERE id = sqlc.arg(id)
   AND chat_session_id IS NULL
   AND chat_message_id IS NULL
   AND task_id IS NULL
+  AND doc_id IS NULL
   AND source_context_id IS NULL;
 
 -- name: AppendAccountDeletionPendingObjects :exec
