@@ -256,7 +256,8 @@ install_cli_binary() (
   if [ -w "$bin_dir" ]; then
     mv "$tmp_dir/multica" "$bin_dir/multica"
   else
-    sudo mv "$tmp_dir/multica" "$bin_dir/multica"
+    sudo mv "$tmp_dir/multica" "$bin_dir/multica" ||
+      fail "Could not install to $bin_dir. Choose a writable directory via MULTICA_BIN_DIR."
   fi
   ok "Re-Multica CLI installed to $bin_dir/multica"
 )
@@ -290,7 +291,7 @@ add_to_path() {
   esac
   line="$(printf 'export PATH=%q:$PATH' "$dir")"
   if [ -n "$rc" ] && ! grep -Fqx "$line" "$rc" 2>/dev/null; then
-    printf '\n# Added by Multica installer\n%s\n' "$line" >>"$rc"
+    { printf '\n# Added by Multica installer\n%s\n' "$line" >>"$rc"; } 2>/dev/null || true
   fi
   warn "To use the installed CLI in this terminal, run: $line"
 }
@@ -359,8 +360,7 @@ pull_official_selfhost_images() {
 
 install_cli() {
   local bin_dir="${MULTICA_BIN_DIR:-/usr/local/bin}" latest current=""
-  if [ -z "${MULTICA_BIN_DIR:-}" ] && { [ "$OS" = darwin ] ||
-    { [ ! -w "$bin_dir" ] && ! command_exists sudo; }; }; then
+  if [ -z "${MULTICA_BIN_DIR:-}" ] && { [ "$OS" = darwin ] || [ ! -w "$bin_dir" ]; }; then
     bin_dir="$HOME/.local/bin"
   fi
 
@@ -622,7 +622,8 @@ main() {
         echo "                        (default: \$HOME/.multica/server)"
         echo "  MULTICA_BIN_DIR       Target directory for the CLI binary when"
         echo "                        installing from GitHub Releases"
-        echo "                        (default: /usr/local/bin, then \$HOME/.local/bin)"
+        echo "                        (default: \$HOME/.local/bin on macOS or when"
+        echo "                        /usr/local/bin is not writable on Linux)"
         echo "  MULTICA_SELFHOST_REF  Git ref to check out for self-host assets"
         echo "                        (default: latest release tag, falling back to main)"
         echo ""
