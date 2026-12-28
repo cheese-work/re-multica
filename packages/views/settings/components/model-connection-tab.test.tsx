@@ -42,7 +42,7 @@ const runtimes = [
 ];
 
 function button(name: string) {
-  return screen.getByRole("button", { name, exact: true }) as HTMLButtonElement;
+  return screen.getByRole("button", { name }) as HTMLButtonElement;
 }
 
 function show() {
