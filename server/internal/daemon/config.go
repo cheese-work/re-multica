@@ -104,8 +104,11 @@ const (
 	DefaultAutoUpdateCheckInterval = 6 * time.Hour // how often the daemon polls GitHub for a newer CLI release
 )
 
+const pnpmStoreArtifactPattern = ".pnpm-store"
+
 // DefaultGCArtifactPatterns lists basename matches that the GC loop treats as
-// regenerable build and dependency caches. Removal always protects Git-tracked
+// regenerable build and dependency caches. An enabled .pnpm-store also
+// matches at the task root. Removal always protects Git-tracked
 // files (`git ls-files`), nested Git checkouts, and symlinks/Windows junctions.
 // Generic names (`dist`, `build`, `out`, `target`, `venv`, `coverage`) inside a
 // Git checkout additionally require positive `.gitignore` confirmation
@@ -125,7 +128,7 @@ var DefaultGCArtifactPatterns = []string{
 	".svelte-kit",
 	"coverage",
 	".parcel-cache",
-	".pnpm-store",
+	pnpmStoreArtifactPattern,
 	// Rust
 	"target",
 	// Python

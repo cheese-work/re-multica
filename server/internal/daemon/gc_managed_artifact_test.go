@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -150,6 +151,32 @@ func TestGC_IdleChatSweepsOncePerCompletionAndPatternSet(t *testing.T) {
 	assertGone(t, taskDir, "workdir/repo/node_modules")
 }
 
+func TestGC_IdleChatResweepsV1MarkerForRunRootPnpmStore(t *testing.T) {
+	t.Parallel()
+	const chatID = "aaaaaaaa-0000-0000-0000-00000000000b"
+	d := newGCTestDaemon(t, chatGCMux(chatID, "active"))
+	d.cfg.GCArtifactPatterns = []string{".pnpm-store"}
+	meta := execenv.GCMeta{
+		Kind: execenv.GCKindChat, ChatSessionID: chatID, WorkspaceID: "ws",
+		CompletedAt: time.Now().Add(-24 * time.Hour),
+	}
+	taskDir := createTaskDir(t, d.cfg.WorkspacesRoot, "ws", "idle-chat", &meta)
+	writeFile(t, filepath.Join(taskDir, ".pnpm-store", "cache"), 32)
+
+	matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
+	oldMarker := sha256.Sum256(fmt.Appendf(nil, "v1:%q:%q:%q:%q:%q:%q", meta.WorkspaceID, meta.ChatSessionID,
+		meta.TaskID, meta.CompletedAt.UTC().Format(time.RFC3339Nano), d.cfg.GCArtifactPatterns, matcher.managedSubpaths()))
+	if err := writeChatArtifactSweep(filepath.Join(taskDir, chatArtifactSweepFile), oldMarker[:]); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	d.gcWorkspace(ctx, filepath.Dir(taskDir), &gcStats{})
+	assertGone(t, taskDir, ".pnpm-store")
+	if action := d.shouldCleanTaskDir(ctx, taskDir); action != gcActionSkip {
+		t.Fatalf("expected sweep to be recorded, got %v", action)
+	}
+}
+
 func TestGC_IdleChatSkipsChangedCompletion(t *testing.T) {
 	t.Parallel()
 	chatID := "aaaaaaaa-0000-0000-0000-000000000009"
@@ -242,9 +269,11 @@ func TestManagedArtifact_FreshActiveChatKeepsSandboxBin(t *testing.T) {
 	})
 	writeFile(t, filepath.Join(taskDir, sandboxBinRel, "codex"), 4096)
 	writeFile(t, filepath.Join(taskDir, chatCacheFile), 32)
+	writeFile(t, filepath.Join(taskDir, ".pnpm-store", "cache"), 32)
+	d.cfg.GCArtifactPatterns = DefaultGCArtifactPatterns
 
 	d.gcWorkspace(context.Background(), filepath.Dir(taskDir), &gcStats{})
-	assertKept(t, taskDir, sandboxBinRel+"/codex", chatCacheFile)
+	assertKept(t, taskDir, sandboxBinRel+"/codex", chatCacheFile, ".pnpm-store/cache")
 }
 
 // MULTICA_GC_ARTIFACT_TTL=0 disables the managed reclaim along with the rest of
