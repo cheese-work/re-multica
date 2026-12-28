@@ -56,6 +56,7 @@ type Option struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
+	WeakPoint   string `json:"weak_point,omitempty"`
 	Recommended bool   `json:"recommended,omitempty"`
 }
 
@@ -93,6 +94,8 @@ type Payload struct {
 	// waiting on its questions, empty when a person moved it instead. Only the
 	// server sets it (RC-424).
 	ReleasedStatus string `json:"released_status,omitempty"`
+
+	Details *Details `json:"details,omitempty"`
 
 	// Gate names the decision this card asks for that only a person can make.
 	Gate string `json:"gate,omitempty"`
@@ -145,6 +148,15 @@ func Normalize(p Payload) (Payload, error) {
 	out := Payload{HoldsStep: strings.TrimSpace(p.HoldsStep), DecisionKind: kind, Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
 	if err := checkText("holds_step", out.HoldsStep, 0, MaxTitleRunes); err != nil {
 		return Payload{}, err
+	}
+	if p.Details != nil {
+		details := *p.Details
+		for _, field := range details.Fields() {
+			if err := normalizeDetail("details."+field.Name, field.Value, MaxDescriptionRunes); err != nil {
+				return Payload{}, err
+			}
+		}
+		out.Details = &details
 	}
 	if err := out.setGate(p.Gate); err != nil {
 		return Payload{}, err
@@ -206,6 +218,9 @@ func Normalize(p Payload) (Payload, error) {
 			}
 			o.Description = strings.TrimSpace(o.Description)
 			if err := checkText(oat+".description", o.Description, 0, MaxOptionDescriptionRunes); err != nil {
+				return Payload{}, err
+			}
+			if err := normalizeDetail(oat+".weak_point", &o.WeakPoint, MaxOptionDescriptionRunes); err != nil {
 				return Payload{}, err
 			}
 			if o.Recommended {

@@ -291,13 +291,33 @@ try {
     }
   }
 
+  // Only the approved workspace dashboard PR can claim this receipt.
+  const dashboardGrantPath = "fork-features/size-exemptions/rc-661-workspace-dashboard.json";
+  const dashboardGrant = addedReceipts.find(([path]) => path === dashboardGrantPath)?.[1];
+  if (dashboardGrant) {
+    const title = /^feat\(dashboards\): .+ \(RC-661\)(?: \[(?:squash|merge)\])?$/;
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (!title.test(process.env.PR_TITLE ?? "") || pr?.number !== 235 || pr.base?.ref !== "main") {
+      throw new Error("RC-661 grant is restricted to dashboard PR #235 into main");
+    }
+    if (dashboardGrant.approval !== "01a2bc4a-df99-77ba-9fdc-3093b6d807bf" ||
+        addedReceipts.length !== 1 || dashboardGrant.lines !== debtIncrease || size <= 0 || size > 300 || changed) {
+      throw new Error("RC-661 requires one approved receipt for the measured debt and 1–300 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", dashboardGrantPath)) {
+      throw new Error("RC-661 grant is already spent");
+    }
+    console.log("RC-661 one-time owner-approved workspace dashboard receipt (300-line maximum); independent review required.");
+  }
+
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
   if (slice1Grant) {
     console.log("RC-422 one-time owner-approved model connections Slice 1 receipt (3,000-line maximum); independent review required.");
   } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
+    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && !dashboardGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
     if (pullRequestsGrant) console.log("RC-1058 one-time owner-approved Pull requests receipt (1,000-line maximum); independent review required.");
@@ -312,7 +332,7 @@ try {
     else if (rc774Once) console.log("RC-774 one-time owner-approved PR #316 receipt (230-line maximum); independent review required.");
     else if (rc890Once) console.log("RC-890 one-time owner-approved server receipt (750-line maximum); independent review required.");
     else if (rc762Once) console.log("RC-762 one-time owner-approved receipt (207-line maximum); independent review required.");
-    else console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
+    else if (!dashboardGrant) console.log(`PR description carries a ${exemption[1]} exemption; independent review must assess the diff.`);
   }
   if (addedDebt !== debtIncrease) throw new Error(`debt receipt must record ${debtIncrease} new production lines (found ${addedDebt})`);
 } catch (error) {
