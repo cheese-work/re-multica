@@ -253,7 +253,7 @@ describe("issue-undo", () => {
     setApiInstance({ batchUpdateIssues } as unknown as ApiClient);
     pushBatchIssueUndo({
       qc, wsId: WS,
-      snapshot: { groups: [{ ids: ["i1", "i2"], updates: { project_id: null } }] },
+      snapshot: { count: 2, groups: [{ ids: ["i1", "i2"], updates: { project_id: null } }] },
       message: "Moved", undoLabel: "Undo", undoFailedMessage: "Failed to undo",
     });
     try {
