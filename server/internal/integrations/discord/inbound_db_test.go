@@ -35,6 +35,9 @@ func TestDiscordInboundGateDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	if err := pool.Ping(ctx); err != nil {
+		t.Skipf("test database unavailable: %v", err)
+	}
 
 	fx := testutil.New(pool, "", "")
 	tag := uuid.NewString()
