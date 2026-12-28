@@ -16,7 +16,8 @@ import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
-import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
+import { SandboxReadings } from "./sandbox-reading";
+import { daemonSlotsRefetchInterval, runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
 import {
   agentListOptions,
   memberListOptions,
@@ -142,7 +143,10 @@ export function RuntimeDetailPage({
   const navigation = useNavigation();
   const healthLabel = useHealthLabel();
   const currentUserId = useAuthStore((state) => state.user?.id);
-  const { data: runtimes = [], isLoading } = useQuery(runtimeListWithSlotsOptions(wsId));
+  const { data: runtimes = [], isLoading } = useQuery({
+    ...runtimeListWithSlotsOptions(wsId),
+    refetchInterval: (query) => daemonSlotsRefetchInterval(query.state.data) || 30_000,
+  });
   const { data: agents = [] } = useQuery(agentListOptions(wsId));
   const { data: tasks = [] } = useQuery(agentTaskSnapshotOptions(wsId));
   const { data: members = [] } = useQuery(memberListOptions(wsId));
@@ -361,6 +365,7 @@ export function RuntimeDetailPage({
             }
             description={summary}
           />
+          <SandboxReadings scope="machine" recovery entries={machine.runtimes.map((runtime) => ({ runtime, name: runtime.name }))} />
 
           {cliRuntime ? (
             <CliRestartSection

@@ -38,7 +38,7 @@ func cleanupCLILoginCodes(t *testing.T) {
 func mintCLILoginCode(t *testing.T, challenge string) CreateCLILoginCodeResponse {
 	t.Helper()
 	w := httptest.NewRecorder()
-	testHandler.CreateCLILoginCode(w, newRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": challenge}))
+	testHandler.CreateCLILoginCode(w, originSessionRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": challenge}))
 	if w.Code != http.StatusOK {
 		t.Fatalf("CreateCLILoginCode status = %d, want 200 (body: %s)", w.Code, w.Body.String())
 	}
@@ -181,7 +181,7 @@ func TestCLILoginCode_LinkIsUsedUpAfterLogin(t *testing.T) {
 		return n
 	}
 	w := httptest.NewRecorder()
-	testHandler.CreateCLILoginCode(w, newRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": challenge}))
+	testHandler.CreateCLILoginCode(w, originSessionRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": challenge}))
 	if w.Code != http.StatusGone {
 		t.Fatalf("mint on a used link status = %d, want 410 (body: %s)", w.Code, w.Body.String())
 	}
@@ -310,7 +310,7 @@ func TestCreateCLILoginCode_RejectsBadChallengeAndMachineActors(t *testing.T) {
 		"padded base64": base64.URLEncoding.EncodeToString(make([]byte, 32)),
 	} {
 		w := httptest.NewRecorder()
-		testHandler.CreateCLILoginCode(w, newRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": c}))
+		testHandler.CreateCLILoginCode(w, originSessionRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": c}))
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("%s challenge: status = %d, want 400 (body: %s)", name, w.Code, w.Body.String())
 		}
@@ -379,7 +379,7 @@ func TestCLILoginCode_RejectsOversizedBodies(t *testing.T) {
 	huge := strings.Repeat("a", cliLoginRequestBodyLimit)
 
 	w := httptest.NewRecorder()
-	testHandler.CreateCLILoginCode(w, newRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": huge}))
+	testHandler.CreateCLILoginCode(w, originSessionRequest("POST", "/api/cli-login-code", map[string]any{"code_challenge": huge}))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid request body") {
 		t.Fatalf("oversized mint status = %d, want 400 invalid request body (body: %s)", w.Code, w.Body.String())
 	}

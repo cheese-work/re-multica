@@ -99,6 +99,28 @@ func TestRoleBaseline(t *testing.T) {
 	}
 }
 
+// These exact lines carry role data without deciding access. Squad roster
+// labels are free text. The realtime membership query projects the role
+// for the capability check in Go.
+var roleDataLines = map[string]string{
+	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
+	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
+SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
+}
+
+func rolePolicyLines(path, data string) map[string]int {
+	lines := roleLines(data)
+	for hash, count := range roleLines(roleDataLines[path]) {
+		if lines[hash] <= count {
+			delete(lines, hash)
+		} else {
+			lines[hash] -= count
+		}
+	}
+	return lines
+}
+
 func roleSources(t *testing.T, root string) map[string]map[string]int {
 	t.Helper()
 	actual := map[string]map[string]int{}
@@ -130,13 +152,13 @@ func roleSources(t *testing.T, root string) map[string]map[string]int {
 			if err != nil {
 				return err
 			}
-			lines := roleLines(string(data))
-			if len(lines) > 0 {
-				rel, err := filepath.Rel(root, path)
-				if err != nil {
-					return err
-				}
-				actual[filepath.ToSlash(rel)] = lines
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if lines := rolePolicyLines(rel, string(data)); len(lines) > 0 {
+				actual[rel] = lines
 			}
 			return nil
 		})
@@ -145,6 +167,21 @@ func roleSources(t *testing.T, root string) map[string]map[string]int {
 		}
 	}
 	return actual
+}
+
+func TestRoleScannerRoleDataLines(t *testing.T) {
+	for path, data := range roleDataLines {
+		if len(rolePolicyLines(path, data)) != 0 {
+			t.Errorf("role data flagged in %s", path)
+		}
+		if len(rolePolicyLines("server/pkg/db/queries/other.sql", data)) == 0 {
+			t.Errorf("role data exception leaked outside %s", path)
+		}
+		policy := "WHERE m.role = 'admin'"
+		if !reflect.DeepEqual(rolePolicyLines(path, data+"\n"+policy), roleLines(policy)) {
+			t.Errorf("role data hid a role decision in %s", path)
+		}
+	}
 }
 
 func TestRoleMigrationSources(t *testing.T) {

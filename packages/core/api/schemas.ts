@@ -6198,6 +6198,7 @@ const AppConnectionSchema = z.object({
 }).loose();
 
 const AgentAppSchema = z.object({
+  team_only: z.boolean().optional().catch(undefined),
   agent_id: z.string(),
   toolkit_slug: z.string(),
   account_scope: AppAccountScopeSchema,
@@ -6206,6 +6207,7 @@ const AgentAppSchema = z.object({
 
 export const AppsOverviewSchema = z.object({
   catalog_mode: AppCatalogModeSchema,
+  team_only_toolkits: z.array(z.string()).optional().catch(undefined),
   allowed_toolkits: z.array(z.string()).default([]).catch([]),
   can_manage: z.boolean().default(false).catch(false),
   team: z.array(AppConnectionSchema).default([]),
@@ -6238,6 +6240,7 @@ const AppCatalogEntrySchema = z.object({
   category_id: z.string().optional().catch(undefined),
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
+  team_only: z.boolean().default(false).catch(false),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
   provider: z.string().optional().catch(undefined),
@@ -6309,6 +6312,7 @@ export const AppRequestSchema = z.object({
   // Withhold the details unless the server said otherwise.
   redacted: z.boolean().default(true).catch(true),
   adds_app: z.boolean().default(false).catch(false),
+  team_only: z.boolean().optional().catch(undefined),
   can_decide: z.boolean().optional().catch(undefined),
   expires_at: z.string(),
   decided_by: appNullableString,
@@ -6434,6 +6438,13 @@ export const WorkspaceListItemSchema = z.object({
   slug: z.string(),
   created_at: z.string(),
   pinned_at: z.iso.datetime({ offset: true }).nullable().optional().catch(null).default(null),
+  action_access: z.object({
+    create_agent: z.boolean().optional().catch(undefined),
+    create_squad: z.boolean().optional().catch(undefined),
+    bulk_export: z.boolean().optional().catch(undefined),
+    connect_app: z.boolean().optional().catch(undefined),
+    create_token: z.boolean().optional().catch(undefined),
+  }).optional().catch(undefined),
 }).loose();
 
 export const WorkspacePinnedSchema = z.object({

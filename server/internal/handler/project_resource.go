@@ -1151,6 +1151,9 @@ func projectResourcesForClaim(rows []db.ProjectResource) ([]ProjectResourceData,
 	resources := make([]ProjectResourceData, 0, len(rows))
 	var repos []RepoData
 	for _, row := range rows {
+		if row.ResourceType == "connector" {
+			continue
+		}
 		label := ""
 		if row.Label.Valid {
 			label = row.Label.String

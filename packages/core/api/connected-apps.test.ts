@@ -41,6 +41,7 @@ describe("Connected Apps API parsing", () => {
     let { client } = respondWith({
       catalog_mode: "custom",
       allowed_toolkits: ["gmail"],
+      team_only_toolkits: ["apify"],
       can_manage: true,
       team: [],
       personal: [{ id: "c1", toolkit_slug: "gmail", status: "active", connected_at: "t", last_used_at: null }],
@@ -48,6 +49,7 @@ describe("Connected Apps API parsing", () => {
     });
     const overview = await client.getAppsOverview();
     expect(overview.catalog_mode).toBe("custom");
+    expect(overview.team_only_toolkits).toEqual(["apify"]);
     expect(overview.personal[0]?.connected_by).toBeNull();
     expect(overview.personal[0]?.actions_blocked).toBe(false);
     expect(overview.agent_apps[0]?.level).toBe("write");
@@ -58,13 +60,14 @@ describe("Connected Apps API parsing", () => {
 
   it("reads saved account restrictions and tolerates malformed optional flags", async () => {
     const { client } = respondWith({
-      catalog_mode: "all", team: [], agent_apps: [],
+      catalog_mode: "all", team: [], agent_apps: [], team_only_toolkits: "apify",
       personal: [
         { id: "c1", toolkit_slug: "gmail", actions_blocked: true },
         { id: "c2", toolkit_slug: "notion", actions_blocked: "yes" },
       ],
     });
     const overview = await client.getAppsOverview();
+    expect(overview.team_only_toolkits).toBeUndefined();
     expect(overview.personal.map((c) => c.actions_blocked)).toEqual([true, false]);
   });
 
@@ -79,6 +82,21 @@ describe("Connected Apps API parsing", () => {
     expect(overview.catalog_mode).toBe("curated");
     expect(overview.can_manage).toBe(false);
     expect(overview.agent_apps[0]).toMatchObject({ account_scope: "personal", level: "confirm_writes" });
+  });
+
+  it("treats only an explicit boolean catalog flag as team-only", async () => {
+    const { client } = respondWith({
+      catalog_mode: "curated",
+      apps: [
+        { slug: "apify", curated: true, recommended_scope: "team", team_only: true },
+        { slug: "notion", recommended_scope: "team" },
+        { slug: "slack", team_only: "true" },
+      ],
+    });
+    const catalog = await client.listAppCatalog();
+    expect(catalog.apps.map(({ slug, team_only }) => [slug, team_only])).toEqual([
+      ["apify", true], ["notion", false], ["slack", false],
+    ]);
   });
 
   it("keeps request details hidden unless the server says otherwise", async () => {

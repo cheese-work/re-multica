@@ -56,6 +56,9 @@ var ciWaitHookCmd = &cobra.Command{
 		case "Bash":
 			reason = ciguard.CheckGradleBashRead(in.ToolInput.Command, cwd)
 			if reason == "" {
+				reason = ciguard.CheckEnvDump(in.ToolInput.Command)
+			}
+			if reason == "" {
 				reason = ciguard.CheckSecrets(in.ToolInput.Command, cwd)
 			}
 			if reason == "" {

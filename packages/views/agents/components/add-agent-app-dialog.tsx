@@ -82,9 +82,18 @@ export function AddAgentAppDialog({
 
   const ready = appsQuery.isSuccess && overview.isSuccess;
 
+  const scopeFor = (app: AppCatalogEntry) => scopeForNewApp(
+    overview.data,
+    app.slug,
+    app.recommended_scope,
+    teamAccess.canAdd && app.provider !== "multica_cli" && app.slug !== "feishu",
+    app.team_only,
+  );
+
   const add = (app: AppCatalogEntry) => {
     const current = appsQuery.data;
-    if (!current || !overview.data || adding) return;
+    const scope = scopeFor(app);
+    if (!current || !overview.data || !scope || adding) return;
     const name = app.name || app.slug;
     setAdding(app.slug);
     update
@@ -97,12 +106,7 @@ export function AddAgentAppDialog({
           })),
           {
             toolkit_slug: app.slug,
-            account_scope: scopeForNewApp(
-              overview.data,
-              app.slug,
-              app.recommended_scope,
-              teamAccess.canAdd && app.provider !== "multica_cli" && app.slug !== "feishu",
-            ),
+            account_scope: scope,
             level: "write",
           },
         ],
@@ -119,12 +123,11 @@ export function AddAgentAppDialog({
   };
 
   const hint = (app: AppCatalogEntry) => {
-    const scope = scopeForNewApp(
-      overview.data,
-      app.slug,
-      app.recommended_scope,
-      teamAccess.canAdd && app.provider !== "multica_cli" && app.slug !== "feishu",
-    );
+    if (app.team_only) {
+      return [ts(($) => $.connected_apps.owner.team), overview.isSuccess
+        ? statusLabel(appAccountStatus(overview.data, "team", app.slug)) : null].filter(Boolean).join(" · ");
+    }
+    const scope = scopeFor(app);
     const status = scope === "team"
       ? t(($) => $.add_app_dialog.team_connected)
       : statusLabel(appAccountStatus(overview.data, "personal", app.slug));
@@ -179,7 +182,7 @@ export function AddAgentAppDialog({
                     size="xs"
                     variant="outline"
                     className="shrink-0"
-                    disabled={!ready || adding !== null}
+                    disabled={!ready || !scopeFor(app) || adding !== null}
                     aria-busy={adding === app.slug}
                     aria-label={t(($) => $.add_app_dialog.add_aria, { app: app.name || app.slug })}
                     onClick={() => add(app)}

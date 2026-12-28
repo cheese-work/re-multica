@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
-	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/capability"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -80,21 +80,20 @@ type CreatePATRequest struct {
 	WorkspaceID   *string  `json:"workspace_id,omitempty"`
 }
 
-// CreatePersonalAccessToken mints a PAT for the caller. Machine credentials
-// are refused here as a backstop to the router guard (MUL-8154): a PAT may be
-// non-expiring, so minting one from an agent task token would escalate a
-// 24-hour scoped credential into permanent account access.
+// CreatePersonalAccessToken mints a PAT for the caller.
 func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Request) {
-	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
-		return
-	}
-	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
-		writeError(w, http.StatusForbidden, "workspace-scoped tokens cannot create new personal access tokens")
-		return
-	}
-	userID, ok := requireUserID(w, r)
+	userID, ok := requireSessionMintingUser(w, r)
 	if !ok {
+		return
+	}
+
+	workspaces, err := h.Queries.ListWorkspaces(r.Context(), parseUUID(userID))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check workspace access")
+		return
+	}
+	if len(workspaces) > 0 && !hasWorkspaceAction(workspaces, capability.TokenCreate) {
+		writeError(w, http.StatusForbidden, "Guest-only accounts cannot create personal access tokens.")
 		return
 	}
 

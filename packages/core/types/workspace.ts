@@ -21,6 +21,13 @@ export interface Workspace {
   issue_prefix: string;
   avatar_url: string | null;
   feature_flags?: Record<string, boolean>;
+  action_access?: {
+    create_agent?: boolean;
+    create_squad?: boolean;
+    bulk_export?: boolean;
+    connect_app?: boolean;
+    create_token?: boolean;
+  };
   created_at: string;
   updated_at: string;
   pinned_at?: string | null;

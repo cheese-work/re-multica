@@ -914,6 +914,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "Что изменится",
+      "weak_point": "Слабая сторона",
+      "permission_need": "Зачем нужно разрешение",
+      "permission_risk": "Риск при выдаче разрешения",
+      "without_permission": "Как действовать без разрешения",
       "holds_step": "Ожидает только этот шаг: {{step}}",
       "multiple_hint": "Можно выбрать несколько.",
       "other": "Другое",

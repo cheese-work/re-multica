@@ -403,6 +403,19 @@ describe("AppsPage › Accounts", () => {
     expect(within(yours).queryByText("Slack")).not.toBeInTheDocument();
   });
 
+  it("uses overview scope restrictions for account requests missing from the catalog", async () => {
+    overview.team_only_toolkits = ["apify"];
+    vi.mocked(api.listAppRequests).mockResolvedValue({
+      requests: [connectRequest({ toolkit_slug: "apify" }), connectRequest({ id: "r2" })],
+      next_before: null,
+    });
+    renderPage();
+    const yours = await screen.findByRole("region", { name: "Your accounts" });
+    await within(yours).findByText("Linear");
+    expect(row("personal", "apify")).toBeNull();
+    expect(within(row("personal", "linear")).getByRole("button", { name: "Connect" })).toBeVisible();
+  });
+
   it("names only agents that act through the viewer's account under Your accounts", async () => {
     overview.agent_apps = [
       ...overview.agent_apps,

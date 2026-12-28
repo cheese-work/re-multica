@@ -608,9 +608,12 @@ export function applyWorkspaceUpdatedToCache(
       invalidateAutopilotSchedules(qc, next.id);
     }
     if (cached && list) {
+      // The broadcast is shared by all viewers. Action access is per viewer.
       qc.setQueryData<Workspace[]>(
         workspaceKeys.list(),
-        list.map((workspace) => (workspace.id === next.id ? next : workspace)),
+        list.map((workspace) => workspace.id === next.id
+          ? { ...next, action_access: workspace.action_access }
+          : workspace),
       );
       return;
     }

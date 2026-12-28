@@ -109,11 +109,6 @@ var guestRoutes = compileGuestRoutes([]string{
 	"GET /api/issue-view-preferences",
 	"PUT /api/issue-view-preferences",
 
-	// Local search over what the guest can see.
-	"GET /api/search-index/manifest",
-	"GET /api/search-index/snapshot",
-	"POST /api/search-index/changes",
-
 	// User-scoped routes that check membership in the handler.
 	"POST /api/upload-file",
 	"GET /api/attachments/*/download",

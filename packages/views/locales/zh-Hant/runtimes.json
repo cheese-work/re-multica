@@ -1,4 +1,17 @@
 {
+  "sandbox": {
+    "on": "沙箱已開啟",
+    "off": "沙箱已關閉",
+    "inside": "在沙箱內",
+    "outside": "在沙箱外",
+    "maintenance_machine": "沙箱已關閉 · 主機維護",
+    "maintenance": "主機維護，在沙箱外",
+    "unknown": "沙箱狀態未知",
+    "mixed": "沙箱狀態不一致",
+    "mixed_compact": "混合",
+    "maintenance_compact": "主機維護 · 已關閉",
+    "recovery": "暫停啟動新的執行，並在這台機器的 rc-run.toml 中設定 sandbox = \"on\"。"
+  },
   "page": {
     "title": "執行時",
     "scope_mine": "我的",
