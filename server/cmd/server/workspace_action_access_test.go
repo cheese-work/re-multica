@@ -66,6 +66,7 @@ func TestWorkspaceActionAccess(t *testing.T) {
 	}))
 	defer upstream.Close()
 	t.Setenv("COMPOSIO_API_KEY", "test")
+	t.Setenv("COMPOSIO_STATE_SECRET", "workspace-action-test-state-secret")
 	t.Setenv("COMPOSIO_BASE_URL", upstream.URL)
 	t.Setenv("COMPOSIO_CALLBACK_BASE_URL", "https://multica.example.test")
 	flags := featureflag.NewStaticProvider()
