@@ -710,9 +710,9 @@ function rc768Fixture(t) {
       issue: "RC-1019", slice: "F", netLines: lines, lines, repayment: "Upstream adoption", ...overrides }));
   };
   const title = "feat(workspace-setup): copy inert drafts (RC-1019) [squash]";
-  const check = (pr = 500, prTitle = title) => {
-    writeFileSync(event, JSON.stringify({ pull_request: { number: pr, base: { ref: "main" } } }));
-    return f.check([], "Part of RC-768", prTitle, { GITHUB_EVENT_PATH: event });
+  const check = (pr = 500, prTitle = title, base = "main", body = "Part of RC-768") => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number: pr, base: { ref: base } } }));
+    return f.check([], body, prTitle, { GITHUB_EVENT_PATH: event });
   };
   return { ...f, cwd, event, receipt, title, check, marker };
 }
@@ -738,6 +738,25 @@ test("RC-768 authorizes the ceiling only for a matching PR and approved slice", 
   f.put("server/internal/handler/workspace_setup_stage.go", 301);
   f.receipt(500, 301); f.commit();
   assert.match(f.check().stderr, /RC-768.*300-line PR limit/);
+});
+
+test("RC-768 rejects an otherwise valid receipt on a non-main PR", (t) => {
+  const f = rc768Fixture(t);
+  f.put("server/internal/handler/workspace_setup_stage.go", 20);
+  f.receipt(500, 20);
+  f.commit();
+  assert.equal(f.check().status, 0);
+  assert.match(f.check(500, f.title, "release").stderr, /RC-768.*scope/);
+});
+
+test("RC-768 requires the parent attribution on its own line", (t) => {
+  const f = rc768Fixture(t);
+  f.put("server/internal/handler/workspace_setup_stage.go", 20);
+  f.receipt(500, 20);
+  f.commit();
+  assert.equal(f.check().status, 0);
+  assert.match(f.check(500, f.title, "main", "").stderr, /RC-768.*scope/);
+  assert.match(f.check(500, f.title, "main", "Also Part of RC-768").stderr, /RC-768.*scope/);
 });
 
 test("RC-768 requires one immutable receipt and measures net growth separately from debt", (t) => {
