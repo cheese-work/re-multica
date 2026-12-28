@@ -3,6 +3,7 @@
 - **Status:** delivered
 - **Verdict:** public
 - **PR:** #61
+- **Related PRs:** #83, #147, #155, #160, #280. Deployment record API, live merge holds, deployment-based acceptance and server self-observation.
 - **Gap:** Upstream moves an issue when its pull request merges, but does not hand it to the next handler, wait for a deployment, close a merge that needs no follow-up, or find issues left in the merge status.
 - **Reproduce:** At the pin, `server/internal/handler/delivery_reconcile.go` and `server/internal/handler/deployment.go` do not exist, and their tests fail to build.
 - **Scope:** The `delivery_gate` workspace setting (off by default), deployment records and the deployed wakeup condition, `delivery.toml`, merge reconciliation, and daily delivery metrics in `scripts/metrics`. Later: #65, #92, #154, #200.

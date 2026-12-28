@@ -3,6 +3,7 @@
 - **Status:** delivered
 - **Verdict:** public
 - **PR:** #248
+- **Related PRs:** #190 added the earlier agent-run CLI placement guard.
 - **Gap:** The agent CLI guard does not cover token callers outside agent runs. Repository mentions do not show when no project has that resource.
 - **Reproduce:** POST an issue using a token without project_id or parent_issue_id; run issue create with an unattached repository in its description.
 - **Scope:** Issue HTTP creation and CLI repository warnings. Explicit null placement, human web, parent inheritance, autopilot and quick-create remain supported.

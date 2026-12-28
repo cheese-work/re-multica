@@ -23,7 +23,7 @@ import { memberListOptions, skillListOptions } from "@multica/core/workspace/que
 import { cn } from "@multica/ui/lib/utils";
 import { buildAppDirectory } from "../apps/lib/directory";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
-import { useComposioAvailable } from "../common/use-composio-available";
+import { useAppsAvailable } from "../common/use-apps-available";
 import { useAppShell } from "./app-shell-context";
 import { useViewerAppsOverview } from "../common/use-viewer-apps-overview";
 import { useT } from "../i18n";
@@ -111,10 +111,10 @@ export function V1SettingsSidebar({
     ...skillListOptions(memberWsId ?? ""),
     enabled: !!memberWsId,
   });
-  const appsAvailable = useComposioAvailable();
+  const appsAvailable = useAppsAvailable(memberWsId ?? "");
   const { data: appsRaw } = useQuery({
     ...appsOverviewOptions(memberWsId ?? ""),
-    enabled: !!memberWsId && appsAvailable,
+    enabled: !!memberWsId && appsAvailable === true,
   });
   const appsOverview = useViewerAppsOverview(memberWsId ?? "", appsRaw);
   const appsAttention = useMemo(() => {

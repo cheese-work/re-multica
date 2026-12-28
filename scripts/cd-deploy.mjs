@@ -334,7 +334,8 @@ export async function cutover(o, deps = {}) {
     }
     // `served` goes to the record job: this candidate after a passed check, or the commit its
     // rollback restored. That second case still fails, because deployments are suspended.
-    if (same(s, m) && (!errors.length || m.rolledBackFrom === o.sha)) served(m.sha);
+    const rolledBack = m.rolledBackFrom === o.sha;
+    if (same(s, m) && (!errors.length || rolledBack)) served(m.sha, rolledBack && m.job?.run === o.run);
     if (same(s, m)) return (fail(errors), "verified");
     const dead = `E5 does not serve its baseline after the deploy job ended: ${found(s)}`;
     if (errors.length) fail([dead, ...errors, "not recreated: only a finished deployment of this candidate is"]);
@@ -469,8 +470,24 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       return output({ run: found?.id ?? "" });
     },
     admit: async () => output(admit(JSON.parse(readFileSync(arg, "utf8")), await buildRun(env, env.QUALIFY_RUN, fetch), { sha: env.CANDIDATE_SHA, repository: env.GITHUB_REPOSITORY })),
-    cutover: () => cutover({ ...slotOptions, config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, backend: env.BACKEND_REF, web: env.WEB_REF, adopt: env.ADOPT === "true", dryRun: env.DRY_RUN === "true", run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, runner: env.RUNNER_NAME }),
-    verify: () => cutover({ config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true }, { served: (sha) => output({ served: sha }) }),
+    cutover: async () => {
+      const state = await cutover({
+        ...slotOptions,
+        config: env.HOST_CONFIG,
+        sha: env.CANDIDATE_SHA,
+        backend: env.BACKEND_REF,
+        web: env.WEB_REF,
+        adopt: env.ADOPT === "true",
+        dryRun: env.DRY_RUN === "true",
+        attempt: env.GITHUB_RUN_ATTEMPT,
+        runner: env.RUNNER_NAME,
+      });
+      return output({ state });
+    },
+    verify: () => cutover(
+      { config: env.HOST_CONFIG, sha: env.CANDIDATE_SHA, verify: true, run: env.GITHUB_RUN_ID },
+      { served: (sha, rolledBack) => output({ served: sha, rolled_back: rolledBack }) },
+    ),
   };
   try {
     if (!commands[cmd]) throw new GateError("usage: cd-deploy.mjs migrations <base>|authorize|plan|find|admit <record>|cutover|verify");

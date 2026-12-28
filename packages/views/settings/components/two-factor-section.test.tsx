@@ -30,14 +30,12 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
   },
 }));
 
-// The browser's side of a passkey never runs here: the module that talks to
-// WebAuthn is replaced whole.
-vi.mock("../../auth/passkey", () => ({
+// Replace the browser calls and keep the production error classifiers.
+vi.mock("../../auth/passkey", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../auth/passkey")>()),
   passkeysUsable: vi.fn(),
   createPasskey: vi.fn(),
   getPasskey: vi.fn(),
-  isPasskeyPromptDismissed: (err: unknown) => err instanceof Error && err.name === "NotAllowedError",
-  isPasskeyAlreadyOnDevice: (err: unknown) => err instanceof Error && err.name === "InvalidStateError",
 }));
 
 let reducedMotion = false;
@@ -913,6 +911,24 @@ describe("TwoFactorSection", () => {
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
         expect(api.finishTwoFactorPasskeyRegistration).not.toHaveBeenCalled();
         expect(await screen.findByText("7 unused")).toBeInTheDocument();
+      });
+
+      it("shows the page host when the browser rejects passkey setup for this address", async () => {
+        vi.mocked(api.getTwoFactorStatus).mockResolvedValue(onAuthenticatorOnly);
+        vi.mocked(createPasskey).mockRejectedValueOnce(
+          new DOMException("The relying party ID is invalid", "SecurityError"),
+        );
+        const user = userEvent.setup();
+        renderSection();
+
+        await user.click(await screen.findByRole("button", { name: "Add passkey" }));
+        await user.type(dialog().getByLabelText("Authenticator code"), "654321");
+        await user.click(dialog().getByRole("button", { name: "Continue" }));
+
+        expect(await dialog().findByRole("status")).toHaveTextContent(
+          `Passkeys aren’t set up for this address (${window.location.host}).`,
+        );
+        expect(api.finishTwoFactorPasskeyRegistration).not.toHaveBeenCalled();
       });
 
       it("stops when this device already holds a passkey for the account", async () => {

@@ -1,11 +1,8 @@
--- An issue without a stage has no stage relation, but the view still read all
--- of its siblings to find that out: "s.stage < i.stage" is only a filter on the
--- rows idx_issue_workspace_parent returns. Requiring both stages up front stops
--- at the issue itself, from either side. "<" already rejects a NULL stage, so
--- the rows are the same as in 762 (MUL-12363).
---
--- Replacing the view waits for the queries reading it, and new ones queue
--- behind that wait, so give up early; a retry is safe.
+-- old-version-safe: Keeps the effective_issue_blocker columns and rows used by e2c7a9ee.
+-- Explicit stage checks avoid sibling scans for unstaged issues. The
+-- comparison already rejects NULL, so the result still matches 762
+-- (MUL-12363). Replacing the view can block readers, so use short
+-- timeouts and retry if the replacement cannot acquire the lock.
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '10s';
 

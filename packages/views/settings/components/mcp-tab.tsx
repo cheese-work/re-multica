@@ -40,7 +40,7 @@ import {
   SettingsTab,
 } from "./settings-layout";
 import { AppLink, useOptionalNavigation } from "../../navigation";
-import { useComposioAvailable } from "../../common/use-composio-available";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { settingsHref } from "./settings-navigation";
 
 /**
@@ -383,9 +383,10 @@ export function McpTab() {
 function ToolSourcesOverview() {
   const { t } = useT("settings");
   const { t: tl } = useT("layout");
-  const workspaceSlug = useCurrentWorkspace()?.slug;
+  const workspace = useCurrentWorkspace();
+  const workspaceSlug = workspace?.slug;
   const navigation = useOptionalNavigation();
-  const appsAvailable = useComposioAvailable();
+  const appsAvailable = useAppsAvailable(workspace?.id ?? "");
   const tabHref = (tab: string) =>
     navigation
       ? settingsHref(navigation.pathname, navigation.searchParams, tab)

@@ -155,6 +155,7 @@ merging or deployment.
 
 ### S11 · MCP `get_issue` returns each file once and the latest comments
 
+- **Related PRs:** #73. Report linked PRs and the merge auto-complete decision in MCP issue reads.
 - **Gap:** `get_issue` returns the issue's attachment list and root comment summaries side by side, and both carry the full record of every comment file, so each file is sent twice. Its default read lists only root summaries and ignores `comment_limit`, so recent replies in an older thread are not shown.
 - **Reproduce:** Serve `get_issue` an issue whose comments carry six files. Each file appears as two full records, and a reply newer than every root is missing from the default result.
 - **Retire when:** On upstream without the patch, the same fixture returns each attachment once and the newest comments across roots and replies.
@@ -239,6 +240,7 @@ merging or deployment.
 
 ### S23 · Run a workflow step on the run preset tier it names
 
+- **Related PRs:** #179. Show the effective run tier and model on agent comments.
 - **Gap:** A workflow step can name a handler and instructions but not the compute its run uses. Every run of an agent uses the agent's one stored model and thinking level, so a routine step and a protected step cost the same unless the workspace keeps several copies of the agent. The stored `run_presets` policy (S17) has no caller that applies a tier.
 - **Reproduce:** At the pin, `PUT /api/issue-workflows/{id}/handoffs/{status}` drops `preset`, and a claimed run of a step-bound task carries the agent's own model. `server/internal/runpreset/step_test.go`, `server/internal/issueworkflow/preset_test.go` and `TestWorkflowStepPresetPicksTheRunModel` fail without the patch.
 - **Scope:** A step that runs an agent stores `preset` (`eco`, `balanced`, `deep`). At claim, a task bound to that step gets the tier `BindWork` picks for the step's work class on the agent's own runtime, when the workspace sets `run_preset_steps`, the agent has a policy, the runtime catalog lists the model and level, the model is in the agent's own lab (`agentreview.LabForModel`). Only model and thinking level change. `multica workflow handoff set --preset` sets it. `multica workspace run-preset` reads and writes `run_preset_steps` and `run_presets`, keeping every other setting; the server takes these writes from a signed-in owner or admin only.
