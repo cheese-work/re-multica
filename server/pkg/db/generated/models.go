@@ -1013,6 +1013,13 @@ type CommentReaction struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type CommentSearchBody struct {
+	CommentID     pgtype.UUID `json:"comment_id"`
+	IssueID       pgtype.UUID `json:"issue_id"`
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	FoldedContent string      `json:"folded_content"`
+}
+
 type ConfirmedAnswer struct {
 	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
 	ScopeRepo       string             `json:"scope_repo"`

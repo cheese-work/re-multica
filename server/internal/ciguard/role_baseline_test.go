@@ -99,9 +99,12 @@ func TestRoleBaseline(t *testing.T) {
 	}
 }
 
-// Squad member roles are free-text roster labels, separate from workspace membership roles.
-// Exempt only the exact projection and insert lines that carry them through inert setup.
-var setupRosterLabelLines = map[string]string{
+// These exact lines carry role data without deciding access. Squad roster
+// labels are free text. The realtime membership query projects the role
+// for the capability check in Go.
+var roleDataLines = map[string]string{
+	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
+	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
@@ -112,11 +115,7 @@ const anthropicMessageField = `"messages": {"role", "content"},`
 
 func rolePolicyLines(path, data string) map[string]int {
 	lines := roleLines(data)
-	exempt := setupRosterLabelLines[path]
-	if path == "server/internal/modelconnection/proxy.go" {
-		exempt = anthropicMessageField
-	}
-	for hash, count := range roleLines(exempt) {
+	for hash, count := range roleLines(roleDataLines[path]) {
 		if lines[hash] <= count {
 			delete(lines, hash)
 		} else {
@@ -174,17 +173,17 @@ func roleSources(t *testing.T, root string) map[string]map[string]int {
 	return actual
 }
 
-func TestRoleScannerSetupRosterLabels(t *testing.T) {
-	for path, labels := range setupRosterLabelLines {
-		if len(rolePolicyLines(path, labels)) != 0 {
-			t.Errorf("roster labels flagged in %s", path)
+func TestRoleScannerRoleDataLines(t *testing.T) {
+	for path, data := range roleDataLines {
+		if len(rolePolicyLines(path, data)) != 0 {
+			t.Errorf("role data flagged in %s", path)
 		}
-		if len(rolePolicyLines("server/pkg/db/queries/other.sql", labels)) == 0 {
-			t.Errorf("roster label exception leaked outside %s", path)
+		if len(rolePolicyLines("server/pkg/db/queries/other.sql", data)) == 0 {
+			t.Errorf("role data exception leaked outside %s", path)
 		}
 		policy := "WHERE m.role = 'admin'"
-		if !reflect.DeepEqual(rolePolicyLines(path, labels+"\n"+policy), roleLines(policy)) {
-			t.Errorf("roster labels hid a role decision in %s", path)
+		if !reflect.DeepEqual(rolePolicyLines(path, data+"\n"+policy), roleLines(policy)) {
+			t.Errorf("role data hid a role decision in %s", path)
 		}
 	}
 }

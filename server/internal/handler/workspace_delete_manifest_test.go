@@ -77,6 +77,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"comment_idempotency_receipt":        workspaceDelete,
 	"comment_delivery_obligation":        workspaceDelete,
 	"comment_reaction":                   workspaceDelete,
+	"comment_search_body":                workspaceDelete,
 	"contact_sales_inquiry":              workspaceDeleteKeep,
 	"daemon_connection":                  workspaceDelete,
 	"daemon_token":                       workspaceDelete,

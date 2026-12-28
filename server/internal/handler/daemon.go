@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonmirror"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -425,8 +426,9 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 // Daemon Registration & Heartbeat
 
 type DaemonRegisterRequest struct {
-	WorkspaceID string `json:"workspace_id"`
-	DaemonID    string `json:"daemon_id"`
+	Sandboxes   map[string]*protocol.SandboxReport `json:"sandboxes,omitempty"`
+	WorkspaceID string                             `json:"workspace_id"`
+	DaemonID    string                             `json:"daemon_id"`
 	// LegacyDaemonIDs lists prior hostname-derived daemon_ids this machine
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
@@ -793,7 +795,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if !roleAllowed(member.Role, "owner", "admin") {
+			if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 				writeError(w, http.StatusForbidden, "workspace administrator required")
 				return
 			}
@@ -938,6 +940,9 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			metaMap["update_source"] = source
 		}
 		req.addHostMetadata(metaMap)
+		if report := req.Sandboxes[runtime.Type]; runtime.ProfileID == "" && validSandboxReport(report, time.Now()) {
+			metaMap["sandbox"] = report
+		}
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -1493,13 +1498,10 @@ func (h *Handler) GetDaemonWorkspaceRepos(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, workspaceReposResponse(workspaceID, ws.Repos, ws.Settings, h.cfg.GitExtraCACerts))
 }
 
-// daemonCredentialSeesWorkspaceConfig reports whether a daemon request may
-// read the workspace's repositories and settings. They configure the
-// workspace, which a guest is not shown (MUL-9420), so the person the
-// credential acts for (a PAT or JWT user, or the owner a daemon token is bound
-// to) must hold a non-guest role now. The membership cache cannot answer this:
-// it holds no role. Qoder-managed and pre-owner daemon tokens act for no
-// person and keep their access.
+// daemonCredentialSeesWorkspaceConfig checks current membership for a user
+// credential or owner-bound daemon token. The cache only tracks membership.
+// Qoder-managed and legacy tokens have no bound owner and keep their
+// workspace-scoped access.
 func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspaceID string) bool {
 	userID := requestUserID(r)
 	if middleware.DaemonWorkspaceIDFromContext(r.Context()) != "" {
@@ -1509,7 +1511,7 @@ func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspace
 		}
 	}
 	member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
-	return err == nil && !projectaccess.IsGuestRole(member.Role)
+	return err == nil && capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true})
 }
 
 // setRuntimeOffline flips a runtime offline, recording the daemon's reason when
@@ -1617,6 +1619,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 // not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
 // only counted, and daemons that predate it omit it.
 type DaemonHeartbeatRequest struct {
+	Sandboxes     map[string]*protocol.SandboxReport     `json:"sandboxes,omitempty"`
 	ProviderHolds map[string]protocol.ProviderHoldReport `json:"provider_holds,omitempty"`
 	protocol.DaemonHeartbeatRequestPayload
 	RuntimeIDs []string `json:"runtime_ids"`
@@ -1959,6 +1962,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 		if report, ok := req.ProviderHolds[entry.sentID]; ok {
 			payload.ProviderHold = &report
 		}
+		payload.Sandbox = req.Sandboxes[entry.sentID]
 		payload.RuntimeID = entry.canonicalID
 		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
 		if err != nil || ack == nil {
@@ -2073,7 +2077,7 @@ func (h *Handler) daemonConnectionPrincipalIsMember(ctx context.Context, identit
 	if err != nil {
 		return false, err
 	}
-	if projectaccess.IsGuestRole(member.Role) {
+	if !capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true}) {
 		return false, nil
 	}
 	h.cacheMembership(ctx, member)
@@ -2235,6 +2239,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	var m heartbeatMetrics
 
 	// All transports reach here only after runtime authorization.
+	if err := h.saveSandboxReport(ctx, runtimeID, req.Sandbox); err != nil {
+		slog.Warn("record runtime sandbox report", "runtime_id", runtimeID, "error", err)
+	}
 	if req.ProviderHold != nil {
 		var since pgtype.Timestamptz
 		if at := req.ProviderHold.Since; at != nil && !at.IsZero() {

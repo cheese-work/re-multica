@@ -120,7 +120,7 @@ func runSearchQuery(
 	args []any,
 	rowsFn func(pgx.Rows) error,
 ) error {
-	return runSearchQueryWithTimeout(ctx, txStarter, effectiveSearchStatementTimeout(), sql, args, rowsFn)
+	return runSearchQueryWithTimeout(ctx, txStarter, effectiveSearchStatementTimeout(), sql, args, false, rowsFn)
 }
 
 // searchStatementTimeoutMs caps timeout at the time left before ctx expires, so
@@ -147,6 +147,7 @@ func runSearchQueryWithTimeout(
 	timeout time.Duration,
 	sql string,
 	args []any,
+	parallelCommentScan bool,
 	rowsFn func(pgx.Rows) error,
 ) error {
 	tx, err := txStarter.Begin(ctx)
@@ -176,8 +177,14 @@ func runSearchQueryWithTimeout(
 		}
 	}
 	// LIKE selectivity depends on the search text; a generic prepared plan
-	// can scan every long comment. The fuzzy index must use the score threshold.
-	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL pg_trgm.word_similarity_threshold = 0.4"); err != nil {
+	// can scan every long comment.
+	settings := "SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL pg_trgm.word_similarity_threshold = 0.4"
+	if parallelCommentScan {
+		// The exact comment scan is CPU-bound. Scope the planner costs to
+		// this statement; PostgreSQL still enforces its server-wide worker cap.
+		settings += "; SET LOCAL max_parallel_workers_per_gather = 6; SET LOCAL min_parallel_table_scan_size = 0; SET LOCAL min_parallel_index_scan_size = 0; SET LOCAL parallel_setup_cost = 0; SET LOCAL parallel_tuple_cost = 0"
+	}
+	if _, err := tx.Exec(ctx, settings); err != nil {
 		return fmt.Errorf("set search planner settings: %w", err)
 	}
 	// The read-only mode is applied here rather than via TxOptions so we

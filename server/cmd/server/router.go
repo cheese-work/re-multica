@@ -48,7 +48,6 @@ import (
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/modelconnection"
-	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -2485,16 +2484,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/api/share-links/join", h.JoinByShareLink)
 		})
 
-		// PAT management is human-only (MUL-8154): a machine credential must
-		// not mint a non-expiring PAT, enumerate the owner's PATs, or revoke
-		// them. /current/renew already accepts only mul_ PATs, which are human
-		// credentials, so the group-wide guard does not change its behavior.
 		r.Route("/api/tokens", func(r chi.Router) {
 			r.Use(handler.RequireHumanActor)
-			r.Get("/", h.ListPersonalAccessTokens)
+			r.With(handler.RequireLoginSession).Get("/", h.ListPersonalAccessTokens)
 			r.Post("/", h.CreatePersonalAccessToken)
 			r.Post("/current/renew", h.RenewCurrentPersonalAccessToken)
-			r.Delete("/{id}", h.RevokePersonalAccessToken)
+			r.With(handler.RequireLoginSession).Delete("/{id}", h.RevokePersonalAccessToken)
 		})
 
 		// Public MCP OAuth 2.1 consent & grant management is human-only:
@@ -3366,8 +3361,7 @@ type membershipChecker struct {
 	queries *db.Queries
 }
 
-// IsMember answers for realtime, which guests (MUL-9420) do not get: see
-// GetRealtimeMemberships.
+// IsMember checks access to the workspace-wide realtime stream.
 func (mc *membershipChecker) IsMember(ctx context.Context, userID, workspaceID string) (bool, error) {
 	member, err := mc.queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      parseUUID(userID),
@@ -3379,7 +3373,7 @@ func (mc *membershipChecker) IsMember(ctx context.Context, userID, workspaceID s
 	if err != nil {
 		return false, err
 	}
-	return !projectaccess.IsGuestRole(member.Role), nil
+	return capability.Can(member.Role, capability.RealtimeConnect, capability.Resource{Visible: true}), nil
 }
 
 func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.MembershipIdentity) (map[realtime.MembershipIdentity]bool, error) {
@@ -3403,7 +3397,7 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 	type pair struct{ workspaceID, userID pgtype.UUID }
 	current := make(map[pair]bool, len(rows))
 	for _, row := range rows {
-		current[pair{row.WorkspaceID, row.UserID}] = true
+		current[pair{row.WorkspaceID, row.UserID}] = capability.Can(row.Role, capability.RealtimeConnect, capability.Resource{Visible: true})
 	}
 	// Return the exact request keys, including valid UUID spellings that are
 	// different from the database's canonical lowercase rendering.

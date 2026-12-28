@@ -54,15 +54,12 @@ func TestCredentialMintHandlers_RejectMachineCredentials(t *testing.T) {
 	}
 }
 
-// TestCredentialMintHandlers_AllowHumanActors guards against the backstop
-// over-blocking: a request with no machine actor source (JWT / mul_ PAT)
-// still mints credentials.
-func TestCredentialMintHandlers_AllowHumanActors(t *testing.T) {
+func TestCredentialMintHandlers_AllowLoginSession(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("no database connection")
 	}
 
-	req := newRequest("POST", "/api/tokens", map[string]any{"name": "human-pat"})
+	req := originSessionRequest("POST", "/api/tokens", map[string]any{"name": "human-pat"})
 	w := httptest.NewRecorder()
 	testHandler.CreatePersonalAccessToken(w, req)
 	if w.Code != http.StatusCreated {
@@ -72,7 +69,7 @@ func TestCredentialMintHandlers_AllowHumanActors(t *testing.T) {
 		testPool.Exec(context.Background(), `DELETE FROM personal_access_token WHERE user_id = $1 AND name = 'human-pat'`, parseUUID(testUserID))
 	})
 
-	req = newRequest("POST", "/api/cli-token", nil)
+	req = originSessionRequest("POST", "/api/cli-token", nil)
 	w = httptest.NewRecorder()
 	testHandler.IssueCliToken(w, req)
 	if w.Code != http.StatusOK {

@@ -209,17 +209,9 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// requireSessionMintingUser admits only a person's own session to routes that
-// mint session credentials: machine credentials (agent task tokens) are
-// refused here as well as at the router (MUL-8154), and so are
-// workspace-scoped personal access tokens.
 func requireSessionMintingUser(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if isMachineCredentialActor(r) {
+	if !middleware.IsLoginSession(r.Context()) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
-		return "", false
-	}
-	if pat, ok := middleware.PersonalAccessTokenFromContext(r.Context()); ok && pat.WorkspaceID != "" {
-		writeError(w, http.StatusForbidden, "workspace-scoped tokens cannot issue session tokens")
 		return "", false
 	}
 	return requireUserID(w, r)
