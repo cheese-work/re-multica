@@ -56,6 +56,13 @@ describe("Connected Apps availability", () => {
     await waitFor(() => expect(result.current).toBe(false));
   });
 
+  it("hides Apps when the Apps API denies workspace access", async () => {
+    mockEndpoints(Response.json({ error: "insufficient permissions" }, { status: 403 }));
+    const { result } = renderAvailability();
+
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
   it("keeps Apps visible when a refresh fails transiently", async () => {
     const fetchMock = mockEndpoints();
     const { result, client } = renderAvailability();

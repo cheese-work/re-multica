@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { errorCode } from "@multica/core/api";
+import { ApiError, errorCode } from "@multica/core/api";
 import { appsOverviewOptions } from "@multica/core/connected-apps";
 import { useFeatureEnabled } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
@@ -23,6 +23,7 @@ export function useAppsAvailable(wsId: string): boolean | undefined {
         await client.fetchQuery(overview);
         return true;
       } catch (error) {
+        if (error instanceof ApiError && error.status === 403) return false;
         return errorCode(error) !== "apps_not_configured";
       }
     },
