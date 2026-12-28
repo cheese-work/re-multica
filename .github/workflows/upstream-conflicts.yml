@@ -47,6 +47,25 @@ jobs:
           git checkout origin/main -- scripts/check-fork-size.mjs
           node scripts/check-fork-size.mjs --base "$BASE_SHA" --head "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Check fork CLI release before changing the installer
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          paths=(
+            scripts/install.sh
+            packages/views/common/cli-install-command.tsx
+            apps/web/features/landing/site/cli-page.tsx
+          )
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- "${paths[@]}"; then
+            exit 0
+          fi
+          if git grep -Fq 'cheese-work/re-multica' "$HEAD_SHA" -- "${paths[@]}"; then
+            gh api repos/cheese-work/re-multica/releases/latest | bash scripts/check-fork-cli-release.sh
+          fi
+
       - name: Check fork entries
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

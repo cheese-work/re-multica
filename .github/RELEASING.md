@@ -100,5 +100,6 @@ public release. The version comes from the web package version and the
 commit's time in ICT, using the same format as CD qualification.
 
 The installer and public CLI updater both use this repository's latest
-release. Keep the latest marker on a complete CLI release. Publish the first
-CLI release before deploying the web commands that link to the fork installer.
+release. Publish the first CLI release before merging the installer and web
+command changes. Keep the latest marker on a complete CLI release. Create
+other releases with `--latest=false`.
