@@ -45,7 +45,7 @@ SELECT * FROM member
 WHERE user_id = $1 AND workspace_id = $2
   AND role IN ('owner', 'admin', 'member', 'guest');
 
--- name: GetRealtimeMembershipRoles :many
+-- name: GetRealtimeMemberships :many
 SELECT m.user_id, m.workspace_id, m.role
 FROM member m
 JOIN (

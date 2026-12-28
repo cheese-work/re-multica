@@ -315,7 +315,7 @@ func TestUnknownMemberRoleGrantsNothing(t *testing.T) {
 			t.Error("workspace list includes a workspace where the role is unknown")
 		}
 	}
-	rows, err := testHandler.Queries.GetRealtimeMembershipRoles(ctx, db.GetRealtimeMembershipRolesParams{
+	rows, err := testHandler.Queries.GetRealtimeMemberships(ctx, db.GetRealtimeMembershipsParams{
 		UserIds: []pgtype.UUID{parseUUID(user)}, WorkspaceIds: []pgtype.UUID{parseUUID(testWorkspaceID)},
 	})
 	if err != nil {

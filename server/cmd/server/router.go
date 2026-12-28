@@ -3364,7 +3364,7 @@ func (mc *membershipChecker) IsMember(ctx context.Context, userID, workspaceID s
 }
 
 func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.MembershipIdentity) (map[realtime.MembershipIdentity]bool, error) {
-	params := db.GetRealtimeMembershipRolesParams{}
+	params := db.GetRealtimeMembershipsParams{}
 	for _, identity := range identities {
 		userID, err := util.ParseUUID(identity.UserID)
 		if err != nil {
@@ -3377,7 +3377,7 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 		params.UserIds = append(params.UserIds, userID)
 		params.WorkspaceIds = append(params.WorkspaceIds, workspaceID)
 	}
-	rows, err := mc.queries.GetRealtimeMembershipRoles(ctx, params)
+	rows, err := mc.queries.GetRealtimeMemberships(ctx, params)
 	if err != nil {
 		return nil, err
 	}

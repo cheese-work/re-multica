@@ -144,7 +144,7 @@ func (q *Queries) GetMemberForUpdate(ctx context.Context, id pgtype.UUID) (Membe
 	return i, err
 }
 
-const getRealtimeMembershipRoles = `-- name: GetRealtimeMembershipRoles :many
+const getRealtimeMemberships = `-- name: GetRealtimeMemberships :many
 SELECT m.user_id, m.workspace_id, m.role
 FROM member m
 JOIN (
@@ -154,26 +154,26 @@ JOIN (
     ON m.user_id = requested.user_id AND m.workspace_id = requested.workspace_id
 `
 
-type GetRealtimeMembershipRolesParams struct {
+type GetRealtimeMembershipsParams struct {
 	UserIds      []pgtype.UUID `json:"user_ids"`
 	WorkspaceIds []pgtype.UUID `json:"workspace_ids"`
 }
 
-type GetRealtimeMembershipRolesRow struct {
+type GetRealtimeMembershipsRow struct {
 	UserID      pgtype.UUID `json:"user_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	Role        string      `json:"role"`
 }
 
-func (q *Queries) GetRealtimeMembershipRoles(ctx context.Context, arg GetRealtimeMembershipRolesParams) ([]GetRealtimeMembershipRolesRow, error) {
-	rows, err := q.db.Query(ctx, getRealtimeMembershipRoles, arg.UserIds, arg.WorkspaceIds)
+func (q *Queries) GetRealtimeMemberships(ctx context.Context, arg GetRealtimeMembershipsParams) ([]GetRealtimeMembershipsRow, error) {
+	rows, err := q.db.Query(ctx, getRealtimeMemberships, arg.UserIds, arg.WorkspaceIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []GetRealtimeMembershipRolesRow{}
+	items := []GetRealtimeMembershipsRow{}
 	for rows.Next() {
-		var i GetRealtimeMembershipRolesRow
+		var i GetRealtimeMembershipsRow
 		if err := rows.Scan(&i.UserID, &i.WorkspaceID, &i.Role); err != nil {
 			return nil, err
 		}
