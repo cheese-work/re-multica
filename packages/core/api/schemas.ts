@@ -621,6 +621,28 @@ export const IssuePullRequestSummariesResponseSchema = z.object({
   pull_requests: lenientArray(IssuePullRequestSummarySchema),
 }).loose();
 
+const workspacePullRequestSchema = IssuePullRequestSummarySchema.extend({
+  issue_identifier: z.string(),
+  project_id: z.string(),
+  project_name: z.string(),
+  author_login: z.string().nullish(),
+  author_avatar_url: z.string().nullish(),
+  branch: z.string().nullish(),
+  pr_created_at: z.string(),
+  pr_updated_at: z.string(),
+  queue_state: z.enum(["queued", "dequeued"]).nullable().catch(null),
+  dequeue_reason: z.string().nullish(),
+  review_decision: z.enum(["approved", "changes_requested", "review_required"]).nullable().catch(null),
+  checks_rollup: z.enum(["success", "failure", "error", "pending", "expected"]).nullable().catch(null),
+  snapshot_available: z.boolean().optional(),
+  snapshot_stale: z.boolean().optional(),
+});
+
+export type WorkspacePullRequest = z.infer<typeof workspacePullRequestSchema>;
+export const WorkspacePullRequestsSchema = z.object({
+  pull_requests: lenientArray(workspacePullRequestSchema),
+});
+
 export const EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE: IssuePullRequestSummariesResponse = {
   pull_requests: [],
 };

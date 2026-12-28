@@ -17,7 +17,7 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-// Only the REST endpoints covered by the App's existing permissions are served.
+// Only the endpoints covered by the App's existing permissions are served.
 // Fork PRs deliberately have a head repository outside the installation.
 func snapshotServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
@@ -36,7 +36,8 @@ func snapshotServerWithPermissions(t *testing.T, permissions map[string]string, 
 			})
 			return
 		}
-		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer ghs_secret" {
+		if (r.Method != http.MethodGet && !(r.Method == http.MethodPost && r.URL.Path == "/graphql")) ||
+			r.Header.Get("Authorization") != "Bearer ghs_secret" {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -108,6 +109,43 @@ func TestFetchPRSnapshotRESTPagination(t *testing.T) {
 	}
 	if last := snap.Contexts[202]; last.Status != "in_progress" || !last.IsStatusContext {
 		t.Fatalf("legacy pending status = %+v", last)
+	}
+}
+
+func TestFetchPRSnapshotReviewDecisionForMatchingHead(t *testing.T) {
+	for _, head := range []string{"sha1", "sha2"} {
+		t.Run(head, func(t *testing.T) {
+			srv := snapshotServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/o/r/pulls/5":
+					fmt.Fprint(w, `{"head":{"sha":"sha1"},"mergeable":true,"mergeable_state":"clean","state":"open"}`)
+				case "/repos/o/r/commits/sha1/check-runs":
+					fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
+				case "/repos/o/r/commits/sha1/status":
+					fmt.Fprint(w, `{"total_count":0,"statuses":[]}`)
+				case "/graphql":
+					if r.Method != http.MethodPost {
+						t.Errorf("GraphQL method = %s", r.Method)
+					}
+					fmt.Fprintf(w, `{"data":{"repository":{"pullRequest":{"headRefOid":%q,"reviewDecision":"CHANGES_REQUESTED"}}}}`, head)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			defer srv.Close()
+			got, err := FetchPRSnapshot(t.Context(), newTestClient(t, srv.URL), 1, "o", "r", 5)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if head == "sha1" {
+				want = "CHANGES_REQUESTED"
+			}
+			if got.ReviewDecision != want {
+				t.Errorf("review decision = %q, want %q", got.ReviewDecision, want)
+			}
+		})
 	}
 }
 

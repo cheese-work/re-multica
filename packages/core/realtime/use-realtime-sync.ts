@@ -51,7 +51,7 @@ import {
   agentTasksKeys,
   taskUsageKeys,
 } from "../agents/queries";
-import { githubKeys } from "../github/queries";
+import { githubKeys, workspacePullRequestsOptions } from "../github/queries";
 import { useGitHubConnectionStore } from "../github/connection-store";
 import { larkKeys } from "../lark/queries";
 import { slackKeys } from "../slack/queries";
@@ -1685,7 +1685,14 @@ export function useRealtimeSync(
     const unsubProjectAccessRevoked = ws.on("project:access_revoked", (payload) => {
       const wsId = getCurrentWsId();
       const projectId = (payload as { project_id?: unknown } | null)?.project_id;
-      if (wsId && typeof projectId === "string" && projectId) dropRevokedProject(qc, wsId, projectId);
+      if (wsId && typeof projectId === "string" && projectId) {
+        dropRevokedProject(qc, wsId, projectId);
+        const pullRequests = workspacePullRequestsOptions(wsId);
+        void qc.cancelQueries(pullRequests).then(() => {
+          qc.setQueryData(pullRequests.queryKey, (rows) => rows?.filter((pr) => pr.project_id !== projectId));
+          return qc.invalidateQueries(pullRequests);
+        });
+      }
       invalidateWorkspaceScopedQueries(qc);
     });
 

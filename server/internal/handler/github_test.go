@@ -1951,7 +1951,7 @@ func TestDerivePRMergeableState(t *testing.T) {
 // firePullRequestWebhookWithHead is like firePullRequestWebhook but lets the
 // caller control the head SHA and mergeable_state on the payload. The CI
 // tests need both knobs to exercise head-change semantics.
-func firePullRequestWebhookWithHead(t *testing.T, secret, identifier string, installationID int64, repo string, prNumber int32, action, headSHA, mergeableState string) {
+func firePullRequestWebhookWithHead(t *testing.T, secret, identifier string, installationID int64, repo string, prNumber int32, action, headSHA, mergeableState string, edit ...func(map[string]any)) {
 	t.Helper()
 	payload := map[string]any{
 		"action": action,
@@ -1977,6 +1977,9 @@ func firePullRequestWebhookWithHead(t *testing.T, secret, identifier string, ins
 		},
 		"installation": map[string]any{"id": installationID},
 	}
+	for _, apply := range edit {
+		apply(payload)
+	}
 	raw, _ := json.Marshal(payload)
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(raw)
@@ -1992,11 +1995,107 @@ func firePullRequestWebhookWithHead(t *testing.T, secret, identifier string, ins
 	}
 }
 
+func TestWorkspacePullRequestsRespectsProjectVisibility(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	for i, issueID := range []string{f.publicIssue, f.secretIssue} {
+		var prID string
+		dbfx.QueryRow(t, `INSERT INTO github_pull_request
+			(workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, pr_created_at, pr_updated_at)
+			VALUES ($1, 0, 'example', $2, $3, 'Test PR', 'open', 'https://github.com/example/widget/pull/1', now(), now())
+			RETURNING id`, testWorkspaceID, f.marker, i+1).Scan(&prID)
+		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM github_pull_request WHERE id = $1`, prID) })
+		dbfx.InsertNoID(t, "issue_pull_request", testutil.Cols{
+			"issue_id": issueID, "pull_request_id": prID,
+		}, "issue_id = $1 AND pull_request_id = $2", issueID, prID)
+	}
+
+	for _, tc := range []struct {
+		user        string
+		showPrivate bool
+	}{
+		{f.outsider, false}, {f.outsideAdmin, false}, {f.insider, true},
+	} {
+		req := asUser(newRequest(http.MethodGet, "/api/issues/pull-requests?details=true&workspace_id="+testWorkspaceID, nil), tc.user)
+		var body struct {
+			PullRequests []IssuePullRequestSummaryResponse `json:"pull_requests"`
+		}
+		testutil.Call(t, testHandler.ListIssuePullRequestSummaries, req).Want(http.StatusOK).JSON(&body)
+		var public, private bool
+		for _, pr := range body.PullRequests {
+			if pr.IssueID == f.publicIssue {
+				public = true
+			}
+			if pr.IssueID == f.secretIssue {
+				private = true
+				if pr.WorkspacePullRequestDetails == nil || pr.ProjectID != f.projectID {
+					t.Fatalf("private PR omitted its authorized project: %+v", pr)
+				}
+			}
+		}
+		if !public || private != tc.showPrivate {
+			t.Errorf("user %s: public=%t, private=%t (want %t)", tc.user, public, private, tc.showPrivate)
+		}
+	}
+}
+
+func TestWorkspacePullRequestsShowsMergeQueue(t *testing.T) {
+	const secret = "pull-requests-queue-test"
+	issue, installation := setupPRTestIssue(t, t.Context(), secret)
+	list := func() (string, string) {
+		t.Helper()
+		req := newRequest("GET", "/api/issues/pull-requests?details=true&workspace_id="+testWorkspaceID, nil)
+		w := testutil.Call(t, testHandler.ListIssuePullRequestSummaries, req).Want(http.StatusOK)
+		var result struct {
+			PullRequests []struct {
+				IssueID string `json:"issue_id"`
+				Queue   string `json:"queue_state"`
+				Reason  string `json:"dequeue_reason"`
+			} `json:"pull_requests"`
+		}
+		if err := json.NewDecoder(w.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range result.PullRequests {
+			if row.IssueID == issue.ID {
+				return row.Queue, row.Reason
+			}
+		}
+		t.Fatal("linked PR is missing")
+		return "", ""
+	}
+	for _, step := range []struct {
+		action, updatedAt, state, reason string
+	}{
+		{"opened", "2026-04-29T00:00:00Z", "", ""},
+		{"enqueued", "2026-04-29T00:00:01Z", "queued", ""},
+		{"dequeued", "2026-04-29T00:00:02Z", "dequeued", "CI_FAILURE"},
+		{"labeled", "2026-04-29T00:00:03Z", "dequeued", "CI_FAILURE"},
+		{"enqueued", "2026-04-29T00:00:01Z", "dequeued", "CI_FAILURE"},
+		{"closed", "2026-04-29T00:00:04Z", "", ""},
+	} {
+		firePullRequestWebhookWithHead(t, secret, issue.Identifier, installation, "queue-test", 71, step.action, "head", "", func(payload map[string]any) {
+			pr := payload["pull_request"].(map[string]any)
+			pr["updated_at"] = step.updatedAt
+			if step.action == "dequeued" {
+				payload["reason"] = step.reason
+			}
+			if step.action == "closed" {
+				pr["state"] = "closed"
+				pr["closed_at"] = step.updatedAt
+			}
+		})
+		gotState, gotReason := list()
+		if gotState != step.state || gotReason != step.reason {
+			t.Fatalf("%s: queue = (%q, %q), want (%q, %q)", step.action, gotState, gotReason, step.state, step.reason)
+		}
+	}
+}
+
 func setupPRTestIssue(t *testing.T, ctx context.Context, secret string) (IssueResponse, int64) {
 	t.Helper()
 	t.Setenv("GITHUB_WEBHOOK_SECRET", secret)
 	req := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
-		"title":  "PR CI test",
+		"title":  "PR CI test " + secret,
 		"status": "in_progress",
 	})
 	w := testutil.Call(t, testHandler.CreateIssue, req).Want(http.StatusCreated)
