@@ -75,6 +75,13 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 	})
 
 	path := "/api/daemon/workspaces/" + testWorkspaceID + "/github/repo-token"
+	assertFixtureToken := func(t *testing.T, w *httptest.ResponseRecorder) {
+		t.Helper()
+		var grant daemonGitHubRepoTokenResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &grant); err != nil || !grant.Managed || grant.Token != fakeRepositoryToken {
+			t.Fatal("authorized run did not receive its fixture token")
+		}
+	}
 	for _, tc := range []struct {
 		name, user string
 		body       daemonGitHubRepoTokenRequest
@@ -112,12 +119,16 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 				t.Fatalf("status = %d, want %d", w.Code, tc.want)
 			}
 			if tc.want == http.StatusOK {
-				var grant daemonGitHubRepoTokenResponse
-				if err := json.Unmarshal(w.Body.Bytes(), &grant); err != nil || !grant.Managed || grant.Token != fakeRepositoryToken {
-					t.Fatal("authorized run did not receive its fixture token")
-				}
+				assertFixtureToken(t, w)
 			}
 		})
+	}
+	requestAsMember := func(taskID, repoURL string) *httptest.ResponseRecorder {
+		r := newRequest(http.MethodPost, path, daemonGitHubRepoTokenRequest{RepoURL: repoURL, TaskID: taskID})
+		r.Header.Set("X-User-ID", member)
+		w := httptest.NewRecorder()
+		testHandler.IssueDaemonGitHubRepoToken(w, withURLParam(r, "workspaceId", testWorkspaceID))
+		return w
 	}
 	assertRefusedBeforeMint := func(t *testing.T, taskID, repoURL string) {
 		t.Helper()
@@ -125,10 +136,7 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 		before := len(fake.requests)
 		fake.mu.Unlock()
 
-		r := newRequest(http.MethodPost, path, daemonGitHubRepoTokenRequest{RepoURL: repoURL, TaskID: taskID})
-		r.Header.Set("X-User-ID", member)
-		w := httptest.NewRecorder()
-		testHandler.IssueDaemonGitHubRepoToken(w, withURLParam(r, "workspaceId", testWorkspaceID))
+		w := requestAsMember(taskID, repoURL)
 
 		fake.mu.Lock()
 		requests := len(fake.requests) - before
@@ -146,14 +154,40 @@ func TestManagedRepoTokenRequiresAuthorizedRun(t *testing.T) {
 		t.Cleanup(func() { dbfx.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", issueID, project) })
 		assertRefusedBeforeMint(t, taskID, other)
 	})
-	t.Run("running issue without a claim snapshot", func(t *testing.T) {
-		legacyIssue := dbfx.Issue(t, "Legacy token scope", testutil.Cols{"project_id": project})
-		legacyTask := dbfx.Task(t, agentID, testutil.Cols{
-			"issue_id": legacyIssue, "runtime_id": runtimeID, "status": "running",
-			"started_at": testutil.Raw("now()"), "originator_user_id": member, "accountable_user_id": member,
+	t.Run("projectless claim", func(t *testing.T) {
+		projectlessIssue := dbfx.Issue(t, "Workspace token scope")
+		projectlessTask := dbfx.Task(t, agentID, testutil.Cols{
+			"issue_id": projectlessIssue, "runtime_id": runtimeID, "originator_user_id": member, "accountable_user_id": member,
 		})
-		assertRefusedBeforeMint(t, legacyTask, repo)
+		claimAndStartManagedRepoTestTask(t, agentID, runtimeID, projectlessTask)
+		t.Run("workspace repo", func(t *testing.T) {
+			w := requestAsMember(projectlessTask, repo)
+			if w.Code != http.StatusOK {
+				t.Fatalf("projectless claim: HTTP %d, want HTTP 200", w.Code)
+			}
+			assertFixtureToken(t, w)
+		})
+		t.Run("project added later", func(t *testing.T) {
+			dbfx.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", projectlessIssue, project)
+			assertRefusedBeforeMint(t, projectlessTask, repo)
+		})
 	})
+	for _, tc := range []struct {
+		name      string
+		projectID any
+	}{
+		{"running issue without a claim snapshot", project},
+		{"running projectless issue without a claim snapshot", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			legacyIssue := dbfx.Issue(t, "Legacy token scope", testutil.Cols{"project_id": tc.projectID})
+			legacyTask := dbfx.Task(t, agentID, testutil.Cols{
+				"issue_id": legacyIssue, "runtime_id": runtimeID, "status": "running",
+				"started_at": testutil.Raw("now()"), "originator_user_id": member, "accountable_user_id": member,
+			})
+			assertRefusedBeforeMint(t, legacyTask, repo)
+		})
+	}
 }
 
 func claimAndStartManagedRepoTestTask(t *testing.T, agentID, runtimeID, taskID string) {

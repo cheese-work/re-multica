@@ -112,7 +112,7 @@ func (h *Handler) managedRepoTokenScope(ctx context.Context, ws db.Workspace, ta
 func (h *Handler) managedRepoTokenProject(ctx context.Context, wsID pgtype.UUID, task db.AgentTaskQueue, people *[]pgtype.UUID) (pgtype.UUID, bool) {
 	switch {
 	case task.IssueID.Valid:
-		if !task.ClaimedProjectID.Valid {
+		if !task.IssueProjectCaptured {
 			return pgtype.UUID{}, false
 		}
 		issue, err := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: task.IssueID, WorkspaceID: wsID})
