@@ -29,7 +29,9 @@ export function useAgentApps(agentId: string, { enabled = true }: { enabled?: bo
   const rows = useMemo<AgentAppRow[]>(() => {
     const bySlug = new Map<string, AppCatalogEntry>();
     for (const entry of catalog.data?.apps ?? []) bySlug.set(entry.slug, entry);
-    return (appsQuery.data ?? []).map((app) => {
+    return (appsQuery.data ?? []).filter((app) =>
+      app.account_scope === "team" || (!app.team_only && !bySlug.get(app.toolkit_slug)?.team_only),
+    ).map((app) => {
       const entry = bySlug.get(app.toolkit_slug);
       return {
         app,
@@ -45,7 +47,7 @@ export function useAgentApps(agentId: string, { enabled = true }: { enabled?: bo
     apps: appsQuery.data,
     overview: overview.data,
     catalog: catalog.data?.apps,
-    isLoading: appsQuery.isLoading || overview.isLoading,
+    isLoading: appsQuery.isLoading || overview.isLoading || catalog.isLoading,
     isError: appsQuery.isError || overview.isError,
   };
 }

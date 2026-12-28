@@ -6174,6 +6174,7 @@ const AppConnectionSchema = z.object({
 }).loose();
 
 const AgentAppSchema = z.object({
+  team_only: z.boolean().optional().catch(undefined),
   agent_id: z.string(),
   toolkit_slug: z.string(),
   account_scope: AppAccountScopeSchema,
@@ -6214,6 +6215,7 @@ const AppCatalogEntrySchema = z.object({
   category_id: z.string().optional().catch(undefined),
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
+  team_only: z.boolean().default(false).catch(false),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),
   provider: z.string().optional().catch(undefined),
@@ -6285,6 +6287,7 @@ export const AppRequestSchema = z.object({
   // Withhold the details unless the server said otherwise.
   redacted: z.boolean().default(true).catch(true),
   adds_app: z.boolean().default(false).catch(false),
+  team_only: z.boolean().optional().catch(undefined),
   can_decide: z.boolean().optional().catch(undefined),
   expires_at: z.string(),
   decided_by: appNullableString,

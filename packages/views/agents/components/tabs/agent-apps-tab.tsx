@@ -148,17 +148,21 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
             const name = entry?.name || slug;
             const isCLI = entry?.provider === "multica_cli" || slug === "feishu";
             const hasTeam = !isCLI && connected.has(`team:${slug}`);
-            const hasPersonal = connected.has(`personal:${slug}`);
-            const availableScopes = SCOPES.filter((scope) => (scope !== "team" || !isCLI) && connected.has(`${scope}:${slug}`));
+            const teamOnly = app?.team_only || entry?.team_only;
+            const hasPersonal = !teamOnly && connected.has(`personal:${slug}`);
+            const availableScopes = SCOPES.filter((scope) => scope === "team" ? hasTeam : hasPersonal);
             const canUseTeam = !isCLI && canManageTeam && (canAddTeam || app?.account_scope === "team");
-            const defaultScope = scopeForNewApp(overview.data, slug, entry?.recommended_scope, canAddTeam && !isCLI);
-            const scope = app?.account_scope ?? defaultScope;
-            const accountStatus = appAccountStatus(overview.data, scope, slug);
+            const defaultScope = scopeForNewApp(overview.data, slug, entry?.recommended_scope, canAddTeam && !isCLI, teamOnly);
+            const invalidPersonal = teamOnly && app?.account_scope === "personal";
+            const scope = teamOnly ? "team" : app?.account_scope ?? defaultScope ?? "personal";
+            const accountStatus = invalidPersonal ? "not_connected" : appAccountStatus(overview.data, scope, slug);
             const isConnected = accountStatus === "connected";
-            const lockedTeam = scope === "team" && !canManageTeam;
-            const canEnable = catalog.isSuccess && !!entry && entry.allowed !== false;
+            const lockedTeam = app?.account_scope === "team" && !canManageTeam;
+            const canEnable = !!entry && entry.allowed !== false;
             const canRaiseLevel = scope !== "team" || canAddTeam;
-            const canConnect = !!app && !isConnected && (scope === "personal" || (canManageTeam && (canAddTeam || accountStatus === "needs_reconnecting")));
+            const canConnect = !!app && !invalidPersonal && !isConnected && (
+              scope === "personal" || (canManageTeam && (canAddTeam || accountStatus === "needs_reconnecting"))
+            );
             const AccountIcon = scope === "team" ? Users : User;
             return (
               <li key={slug} className="space-y-2 p-3">
@@ -229,16 +233,16 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
                   )}
                   <Switch
                     checked={!!app}
-                    disabled={update.isPending || (app ? lockedTeam : !canEnable)}
+                    disabled={update.isPending || (app ? lockedTeam : !canEnable || !defaultScope)}
                     aria-label={t(($) => $.tab_body.connected_apps.enable, { app: name })}
                     title={lockedTeam ? t(($) => $.tab_body.connected_apps.team_admin_only) : undefined}
                     onCheckedChange={(checked) => {
-                      if (checked && canEnable) save([...apps, { agent_id: agent.id, toolkit_slug: slug, account_scope: defaultScope, level: "write" }]);
+                      if (checked && canEnable && defaultScope) save([...apps, { agent_id: agent.id, toolkit_slug: slug, account_scope: defaultScope, level: "write" }]);
                       else if (!checked && app && !lockedTeam) save(apps.filter((item) => item.toolkit_slug !== slug));
                     }}
                   />
                 </div>
-                {app?.level === "read" && (
+                {app?.level === "read" && !invalidPersonal && (
                   <div className="w-full">
                     <SavedAppRestriction
                       kind="agent"

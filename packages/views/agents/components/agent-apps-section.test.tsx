@@ -158,6 +158,28 @@ describe("AgentAppsSection", () => {
 });
 
 describe("AddAgentAppDialog", () => {
+  it.each([false, true])("only offers a team-only app with a usable team account (admin %s)", async (admin) => {
+    overview.can_manage = admin;
+    if (admin) overview.team.push(active("apify"));
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "curated", apps: [
+      { slug: "apify", name: "Apify", curated: true, recommended_scope: "team", team_only: true },
+    ] });
+    const user = userEvent.setup();
+    renderSection();
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    const add = await screen.findByRole("button", { name: "Add Apify" });
+    if (admin) {
+      await user.click(add);
+      await waitFor(() => expect(api.updateAgentApps).toHaveBeenCalledWith("a1", {
+        apps: expect.arrayContaining([{ toolkit_slug: "apify", account_scope: "team", level: "write" }]),
+      }));
+    } else {
+      expect(add).toBeDisabled();
+      await user.click(add);
+      expect(api.updateAgentApps).not.toHaveBeenCalled();
+    }
+  });
+
   it("lists the catalog apps not on the agent and adds one, keeping the others", async () => {
     const user = userEvent.setup();
     renderSection();

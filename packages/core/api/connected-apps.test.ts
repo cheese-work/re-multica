@@ -81,6 +81,21 @@ describe("Connected Apps API parsing", () => {
     expect(overview.agent_apps[0]).toMatchObject({ account_scope: "personal", level: "confirm_writes" });
   });
 
+  it("treats only an explicit boolean catalog flag as team-only", async () => {
+    const { client } = respondWith({
+      catalog_mode: "curated",
+      apps: [
+        { slug: "apify", curated: true, recommended_scope: "team", team_only: true },
+        { slug: "notion", recommended_scope: "team" },
+        { slug: "slack", team_only: "true" },
+      ],
+    });
+    const catalog = await client.listAppCatalog();
+    expect(catalog.apps.map(({ slug, team_only }) => [slug, team_only])).toEqual([
+      ["apify", true], ["notion", false], ["slack", false],
+    ]);
+  });
+
   it("keeps request details hidden unless the server says otherwise", async () => {
     const { redacted: _redacted, arguments: _args, ...rest } = request;
     const { client } = respondWith({ requests: [{ ...rest, action_class: "transfer_funds" }], next_before: "2026-11-01T00:00:00Z" });

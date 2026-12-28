@@ -103,6 +103,21 @@ function renderPage(slug = "notion") {
 const agentSwitch = (agent: string) => screen.getByRole("switch", { name: `Let ${agent} use Notion` });
 
 describe("AppDetailPage", () => {
+  it("offers only the team account on the Apify page", async () => {
+    viewer.role = "admin";
+    overview.can_manage = true;
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "apify", name: "Apify", curated: true, recommended_scope: "team", team_only: true },
+    ] });
+
+    renderPage("apify");
+
+    await screen.findByRole("heading", { name: "Apify" });
+    const team = document.querySelector('[data-account-row="team:apify"]') as HTMLElement;
+    expect(within(team).getByRole("button", { name: "Connect" })).toBeVisible();
+    expect(document.querySelector('[data-account-row="personal:apify"]')).not.toBeInTheDocument();
+  });
+
   it("keeps domain management with the connected account actions and opens the saved app", async () => {
     const user = userEvent.setup();
     const metadata = { brand: "lark", account_name: "Alex", app_id: "cli_demo", granted_domains: ["docs", "wiki"] };
@@ -130,6 +145,9 @@ describe("AppDetailPage", () => {
 
   it("offers reconnection instead of managing expired Feishu grants", async () => {
     overview.personal = [{ id: "p1", toolkit_slug: "feishu", status: "expired", connected_at: "", last_used_at: null }];
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "feishu", name: "Feishu / Lark", curated: true, provider: "multica_cli" },
+    ] });
     renderPage("feishu");
     expect(await screen.findByRole("button", { name: "Reconnect" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Manage domains" })).not.toBeInTheDocument();

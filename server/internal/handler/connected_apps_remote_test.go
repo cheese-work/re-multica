@@ -577,3 +577,57 @@ func TestRemoteApps_PersonalDisconnectImpact(t *testing.T) {
 		t.Fatalf("another member's impact check: %d, want 404", w.Code)
 	}
 }
+
+func TestRemoteApps_ApifyInCuratedCatalogAndTeamOnly(t *testing.T) {
+	f := newRemoteAppsFixture(t)
+	w := httptest.NewRecorder()
+	f.h.UpdateAppSettings(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/settings", map[string]string{"catalog_mode": "curated"}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("set curated catalog: %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	f.h.ListAppCatalog(w, appsReqAs(t, f.member, http.MethodGet, "/api/apps/catalog", nil))
+	var catalog struct{ Apps []AppCatalogEntry }
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("list curated catalog: %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+	var apify, mobbin AppCatalogEntry
+	for _, app := range catalog.Apps {
+		switch app.Slug {
+		case "apify":
+			apify = app
+		case "mobbin":
+			mobbin = app
+		}
+	}
+	if !apify.Allowed || !apify.Curated || !apify.TeamOnly || apify.RecommendedScope != connectedapps.ScopeTeam {
+		t.Fatalf("Apify catalog entry = %+v, want a curated team-only app", apify)
+	}
+	if !mobbin.Allowed || mobbin.TeamOnly {
+		t.Fatalf("Mobbin catalog entry = %+v, want a remote app with personal scope", mobbin)
+	}
+
+	w = f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "apify", "account_scope": "personal"}})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("attach Apify as personal: %d %s", w.Code, w.Body.String())
+	}
+	token := f.token(t)
+	args := map[string]any{"app": "apify"}
+	if _, result, isErr := f.gateway(t, token, "apps_request_connection", args); !isErr || !strings.Contains(result, "requires a team account") {
+		t.Fatalf("unattached Apify ask = %s (error %v)", result, isErr)
+	}
+	if got := f.listRequests(t, testUserID); len(got) != 0 {
+		t.Fatalf("unattached Apify ask created requests: %+v", got)
+	}
+
+	w = f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "apify", "account_scope": "team"}})
+	if w.Code != http.StatusOK {
+		t.Fatalf("attach Apify as team: %d %s", w.Code, w.Body.String())
+	}
+	if _, result, isErr := f.gateway(t, token, "apps_request_connection", args); isErr || !strings.Contains(result, "workspace admins") {
+		t.Fatalf("team Apify ask = %s (error %v)", result, isErr)
+	}
+	if got := f.listRequests(t, testUserID); len(got) != 1 || got[0].AccountScope != "team" {
+		t.Fatalf("team Apify asks = %+v", got)
+	}
+}

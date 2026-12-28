@@ -214,6 +214,21 @@ func (s *Service) RemoteApp(slug string) (RemoteApp, bool) {
 	return app, ok
 }
 
+// TeamOnlyApp reports whether the app requires a workspace account, including
+// saved grants and requests for built-ins that are currently disabled.
+func (s *Service) TeamOnlyApp(slug string) bool {
+	if app, ok := s.RemoteApp(slug); ok {
+		return app.TeamOnly()
+	}
+	slug = NormalizeSlug(slug)
+	for _, app := range BuiltinRemoteApps {
+		if app.Slug == slug {
+			return app.TeamOnly()
+		}
+	}
+	return false
+}
+
 // RemoteApps lists the enabled remote apps in catalog order.
 func (s *Service) RemoteApps() []RemoteApp {
 	if s.remote == nil {

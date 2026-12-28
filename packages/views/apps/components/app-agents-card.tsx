@@ -117,12 +117,16 @@ function AgentAppRow({
   const paidFeatureError = usePaidFeatureErrorMessage();
   const isCLI = entry?.provider === "multica_cli" || slug === "feishu";
   const current = overview.agent_apps.find((a) => a.agent_id === agent.id && a.toolkit_slug === slug);
+  const teamOnly = current?.team_only || entry?.team_only;
+  const scope = teamOnly && current ? "team" : current?.account_scope;
+  const invalidPersonal = teamOnly && current?.account_scope === "personal";
   const teamLocked = current?.account_scope === "team" && !overview.can_manage;
+  const defaultScope = scopeForNewApp(overview, slug, entry?.recommended_scope, teamAccess.canAdd && !isCLI, teamOnly);
   const disabled = !canEdit || update.isPending || teamLocked;
-  const status = current ? appAccountStatus(overview, current.account_scope, slug) : null;
+  const status = invalidPersonal ? "not_connected" : scope ? appAccountStatus(overview, scope, slug) : null;
   const readiness = !current || !status
     ? undefined
-    : current.account_scope === "team"
+    : scope === "team"
       ? status === "connected"
         ? t(($) => $.connected_apps.app_page.ready_team)
         : t(($) => $.connected_apps.app_page.needs_team)
@@ -154,8 +158,8 @@ function AgentAppRow({
           {agent.name}
         </span>
         <div className="min-w-0 flex-1">
-          {current && isCLI ? (
-            <span className="text-caption text-muted-foreground">{sourceItems[current.account_scope]}</span>
+          {scope && (isCLI || teamOnly) ? (
+            <span className="text-caption text-muted-foreground">{sourceItems[scope]}</span>
           ) : current ? (
             <Select
               items={sourceItems}
@@ -222,8 +226,10 @@ function AgentAppRow({
       )}
       <Switch
         checked={!!current}
-        disabled={disabled}
-        onCheckedChange={(on) => save(on ? scopeForNewApp(overview, slug, entry?.recommended_scope, teamAccess.canAdd && !isCLI) : null)}
+        disabled={disabled || (!current && (!entry || !defaultScope))}
+        onCheckedChange={(on) => {
+          if (!on || defaultScope) save(on ? defaultScope : null);
+        }}
         aria-label={t(($) => $.connected_apps.app_page.enable, { agent: agent.name, app: appName })}
       />
     </div>

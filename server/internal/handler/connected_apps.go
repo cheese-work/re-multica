@@ -46,6 +46,7 @@ type AgentAppResponse struct {
 	ToolkitSlug  string `json:"toolkit_slug"`
 	AccountScope string `json:"account_scope"`
 	Level        string `json:"level"`
+	TeamOnly     bool   `json:"team_only,omitempty"`
 }
 
 // AppTeamRequestResponse is one app members asked the admins to connect a
@@ -80,6 +81,7 @@ type AppCatalogEntry struct {
 	Category         string `json:"category,omitempty"`
 	CategoryID       string `json:"category_id,omitempty"`
 	Curated          bool   `json:"curated"`
+	TeamOnly         bool   `json:"team_only,omitempty"`
 	RecommendedScope string `json:"recommended_scope,omitempty"`
 	// ConnectMethod is "oauth" or "key" (the member enters an API key or
 	// token); empty for apps that are not Composio toolkits.
@@ -164,6 +166,7 @@ type AppRequestResponse struct {
 	Reason            *string         `json:"reason"`
 	Redacted          bool            `json:"redacted"`
 	AddsApp           bool            `json:"adds_app"`
+	TeamOnly          bool            `json:"team_only,omitempty"`
 	// CanDecide is whether the viewer may answer the request: any admin for a
 	// team account request, otherwise its approver. The member waiting on a
 	// team account request can still withdraw it.
@@ -221,12 +224,13 @@ func connectionFromPersonal(row db.UserComposioConnection) AppConnectionResponse
 	}
 }
 
-func agentAppResponse(row db.AgentApp) AgentAppResponse {
+func (h *Handler) agentAppResponse(row db.AgentApp) AgentAppResponse {
 	return AgentAppResponse{
 		AgentID:      uuidToString(row.AgentID),
 		ToolkitSlug:  row.ToolkitSlug,
 		AccountScope: row.AccountScope,
 		Level:        row.Level,
+		TeamOnly:     h.ConnectedApps.TeamOnlyApp(row.ToolkitSlug),
 	}
 }
 
@@ -348,7 +352,7 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 		resp.Personal = append(resp.Personal, connection)
 	}
 	for _, row := range agentApps {
-		resp.AgentApps = append(resp.AgentApps, agentAppResponse(row))
+		resp.AgentApps = append(resp.AgentApps, h.agentAppResponse(row))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -400,7 +404,8 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 		if curated, ok := connectedapps.Curated(app.Slug); ok {
 			entry.Curated, entry.RecommendedScope = true, curated.Scope
 		}
-		if app.TeamOnly() {
+		entry.TeamOnly = app.TeamOnly()
+		if entry.TeamOnly {
 			entry.RecommendedScope = connectedapps.ScopeTeam
 		}
 		out = append(out, entry)
@@ -1191,7 +1196,7 @@ func (h *Handler) ListAgentApps(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]AgentAppResponse, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, agentAppResponse(row))
+		out = append(out, h.agentAppResponse(row))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
 }
@@ -1257,6 +1262,10 @@ func (h *Handler) UpdateAgentApps(w http.ResponseWriter, r *http.Request) {
 		seen[slug] = true
 		prev, had := current[slug]
 		changed := !had || prev.AccountScope != app.AccountScope || prev.Level != app.Level
+		if changed && app.AccountScope == connectedapps.ScopePersonal && h.ConnectedApps.TeamOnlyApp(slug) {
+			writeError(w, http.StatusBadRequest, "this app requires a team account")
+			return
+		}
 		if changed && !catalog.Allows(slug) {
 			writeError(w, http.StatusForbidden, "this workspace does not allow this app")
 			return
@@ -1361,6 +1370,7 @@ func (h *Handler) requestResponse(req db.AppActionRequest, viewer pgtype.UUID, v
 		ApproverUserID: uuidToString(req.ApproverUserID), AccountScope: req.AccountScope,
 		ToolkitSlug: req.ToolkitSlug, ToolSlug: req.ToolSlug, ActionClass: req.ActionClass, Summary: req.Summary,
 		Error: textToPtr(req.Error), Reason: textToPtr(req.Reason),
+		TeamOnly:  h.ConnectedApps.TeamOnlyApp(req.ToolkitSlug),
 		ExpiresAt: timestampToString(req.ExpiresAt), DecidedBy: uuidToPtr(req.DecidedBy),
 		DecidedAt: timestampToPtr(req.DecidedAt), CreatedAt: timestampToString(req.CreatedAt),
 	}

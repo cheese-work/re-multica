@@ -103,11 +103,13 @@ function describeApp(
   overview: AppsOverview,
   viewerId: string | null,
 ): DirectoryApp {
-  const uses = overview.agent_apps.filter((a) => a.toolkit_slug === slug);
+  const saved = overview.agent_apps.filter((a) => a.toolkit_slug === slug);
+  const teamOnly = entry?.team_only || saved.some((a) => a.team_only);
+  const uses = teamOnly ? saved.filter((a) => a.account_scope === "team") : saved;
   const usedScopes = new Set(uses.map((a) => a.account_scope));
   const request = teamRequestFor(overview, slug);
   const hasTeam = !!accountFor(overview, "team", slug);
-  const hasPersonal = !!accountFor(overview, "personal", slug);
+  const hasPersonal = !teamOnly && !!accountFor(overview, "personal", slug);
   const scopes: AppAccountScope[] = [];
   if (hasTeam || usedScopes.has("team") || (request && !hasTeam)) scopes.push("team");
   if (hasPersonal || usedScopes.has("personal")) scopes.push("personal");
@@ -128,7 +130,7 @@ function describeApp(
     blocked("team") ||
     blocked("personal") ||
     appAccountStatus(overview, "team", slug) === "needs_reconnecting" ||
-    appAccountStatus(overview, "personal", slug) === "needs_reconnecting" ||
+    (!teamOnly && appAccountStatus(overview, "personal", slug) === "needs_reconnecting") ||
     (overview.can_manage && !!request && !hasTeam);
 
   return {
