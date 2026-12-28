@@ -42,10 +42,7 @@ var ciWaitHookCmd = &cobra.Command{
 		if strings.TrimSpace(os.Getenv(cli.TaskConfigRootEnv)) == "" || json.NewDecoder(cmd.InOrStdin()).Decode(&in) != nil {
 			return nil
 		}
-		cwd := in.ToolInput.Workdir
-		if cwd == "" {
-			cwd = in.Cwd
-		}
+		cwd := cmp.Or(in.ToolInput.Workdir, in.Cwd)
 		if cwd == "" {
 			cwd, _ = os.Getwd()
 		}
