@@ -171,16 +171,12 @@ func agentAccessFromAnyKindRows(rows []db.ListAgentAccessRowsAnyKindRow) []agent
 // agent owner see everything; a regular member sees a public_to agent only
 // when on its allow-list, and never sees other members' private agents.
 func memberAllowedToViewAgentAccess(agent agentAccessProjection, targets []db.AgentInvocationTarget, userID string, canReadAll bool) bool {
-	if canReadAll {
-		return true
-	}
-	if uuidToString(agent.OwnerID) == userID {
-		return true
-	}
-	if agent.PermissionMode != "public_to" {
-		return false
-	}
-	return memberHitsInvocationTargets(targets, userID)
+	return canReadAll || memberOwnsAgentOrMatchesTargets(agent.OwnerID, agent.PermissionMode, targets, userID)
+}
+
+func memberOwnsAgentOrMatchesTargets(ownerID pgtype.UUID, permissionMode string, targets []db.AgentInvocationTarget, userID string) bool {
+	return uuidToString(ownerID) == userID ||
+		(permissionMode == "public_to" && memberHitsInvocationTargets(targets, userID))
 }
 
 // memberAllowedToViewAgent is the full-row wrapper used by callers that
@@ -477,7 +473,7 @@ func (h *Handler) canReadAgentSetup(r *http.Request, a db.Agent, actorType, acto
 		actorType, actorID = "member", uuidToString(task.OriginatorUserID)
 	}
 	member, err := h.getWorkspaceMember(r.Context(), actorID, workspaceID)
-	if actorType == "member" && (err != nil || member.Role == "guest") {
+	if actorType == "member" && (err != nil || !capability.Can(member.Role, capability.AgentInstructionsRead, capability.Resource{Visible: true, Listed: true})) {
 		return false
 	}
 	return h.canAccessPrivateAgent(r.Context(), a, actorType, actorID, workspaceID)
