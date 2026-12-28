@@ -1,3 +1,4 @@
+-- old-version-safe: Existing daemon and task token inserts default to purpose='standard' with NULL pilot fields and satisfy both CHECKs. No issuer creates pilot tokens yet.
 ALTER TABLE agent_runtime
     ADD COLUMN pilot_generation bigint CHECK (pilot_generation > 0);
 
