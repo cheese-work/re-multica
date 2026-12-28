@@ -51,9 +51,26 @@ FOR KEY SHARE;
 -- SHARE) and autopilot saves (LockAutopilotProject). The handler locks, clears
 -- every reference (DetachProjectReferences), and deletes the project in one
 -- transaction.
-SELECT id FROM project
+SELECT visibility FROM project
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
+
+-- name: LockProjectsForAudienceCheck :many
+SELECT id, visibility FROM project
+WHERE workspace_id = sqlc.arg('workspace_id') AND id = ANY(sqlc.arg('project_ids')::uuid[])
+ORDER BY id
+FOR SHARE;
+
+-- name: ProjectMoveAddsReaders :one
+SELECT EXISTS (
+    SELECT user_id FROM project_member WHERE project_member.workspace_id = @workspace_id AND project_member.project_id = @target_project_id
+    EXCEPT
+    SELECT user_id FROM project_member WHERE project_member.workspace_id = @workspace_id AND project_member.project_id = @source_project_id
+);
+
+-- name: ProjectHasIssuesOrAutopilots :one
+SELECT (EXISTS (SELECT 1 FROM issue WHERE issue.workspace_id = @workspace_id AND issue.project_id = @project_id)
+    OR EXISTS (SELECT 1 FROM autopilot WHERE autopilot.workspace_id = @workspace_id AND autopilot.project_id = @project_id))::boolean;
 
 -- name: CreateProject :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete).

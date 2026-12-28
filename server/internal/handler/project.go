@@ -328,15 +328,16 @@ type CreateProjectResourceRequestPayload struct {
 }
 
 type UpdateProjectRequest struct {
-	Title       *string `json:"title"`
-	Description *string `json:"description"`
-	Icon        *string `json:"icon"`
-	Status      *string `json:"status"`
-	Priority    *string `json:"priority"`
-	LeadType    *string `json:"lead_type"`
-	LeadID      *string `json:"lead_id"`
-	StartDate   *string `json:"start_date"`
-	DueDate     *string `json:"due_date"`
+	ConfirmAudienceExpansion bool    `json:"confirm_audience_expansion"`
+	Title                    *string `json:"title"`
+	Description              *string `json:"description"`
+	Icon                     *string `json:"icon"`
+	Status                   *string `json:"status"`
+	Priority                 *string `json:"priority"`
+	LeadType                 *string `json:"lead_type"`
+	LeadID                   *string `json:"lead_id"`
+	StartDate                *string `json:"start_date"`
+	DueDate                  *string `json:"due_date"`
 	// Visibility switches between "workspace" and "private" (MUL-8472).
 	// MemberIDs adds project members to a project that is or becomes
 	// "private"; see prepareProjectAccessUpdate.
@@ -1013,6 +1014,11 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if access.visibility == projectaccess.VisibilityWorkspace &&
+		writeAudienceError(w, audienceApproval(r, req.ConfirmAudienceExpansion)) {
+		return
+	}
+
 	var admission featureAdmission
 	if access.privateAddition != "" {
 		if admission, ok = h.requireFeatureAddition(w, r, prevProject.WorkspaceID, entitlement.FeaturePrivateProjects, access.privateAddition); !ok {
@@ -1367,16 +1373,34 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
-	if _, err := qtx.LockProjectForDelete(r.Context(), db.LockProjectForDeleteParams{
+	visibility, err := qtx.LockProjectForDelete(r.Context(), db.LockProjectForDeleteParams{
 		ID:          project.ID,
 		WorkspaceID: project.WorkspaceID,
-	}); err != nil {
+	})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "project not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to lock project")
 		return
+	}
+	if visibility != project.Visibility {
+		writeError(w, http.StatusConflict, "project visibility changed; reload and try again")
+		return
+	}
+	if visibility == projectaccess.VisibilityPrivate {
+		hasContent, err := qtx.ProjectHasIssuesOrAutopilots(r.Context(), db.ProjectHasIssuesOrAutopilotsParams{
+			WorkspaceID: project.WorkspaceID, ProjectID: project.ID,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check project contents")
+			return
+		}
+		if hasContent {
+			writeErrorCode(w, http.StatusConflict, "project_has_content", "move or delete the project's issues and autopilots first")
+			return
+		}
 	}
 	hasDocs, err := qtx.ProjectHasDocs(r.Context(), db.ProjectHasDocsParams{WorkspaceID: project.WorkspaceID, ProjectID: project.ID})
 	if err != nil {

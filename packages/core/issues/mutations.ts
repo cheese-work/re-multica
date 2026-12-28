@@ -14,6 +14,7 @@ import {
   workspaceWorkingAgentsKeys,
 } from "../agents/queries";
 import { projectKeys } from "../projects/queries";
+import { audienceConfirmationCode, retryWithAudienceConfirmation } from "../projects/audience";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
   cancelInboxLists,
@@ -402,9 +403,11 @@ export function useUpdateIssue() {
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
     mutationFn: ({ id, move_intent: moveIntent, ...data }: UpdateIssueMutationInput) => {
-      if (!moveIntent) return api.updateIssue(id, data);
-      const { position: _optimisticPosition, ...target } = data;
-      return api.moveIssue(id, { ...target, ...moveIntent });
+      return retryWithAudienceConfirmation(data, (patch) => {
+        if (!moveIntent) return api.updateIssue(id, patch);
+        const { position: _optimisticPosition, ...target } = patch;
+        return api.moveIssue(id, { ...target, ...moveIntent });
+      });
     },
     onMutate: ({ id, move_intent: _moveIntent, ...data }) => {
       // suppress_run is a write-time control field, not an Issue column.
@@ -778,7 +781,7 @@ export function useBatchUpdateIssues() {
   };
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
-    mutationFn: ({
+    mutationFn: async ({
       ids,
       updates,
       labels,
@@ -788,10 +791,24 @@ export function useBatchUpdateIssues() {
       updates: UpdateIssueRequest;
       labels?: BatchIssueLabelOps;
       properties?: BatchIssuePropertyOps;
-    }) =>
-      labels || properties
-        ? api.batchUpdateIssues(ids, updates, { labels, properties })
-        : api.batchUpdateIssues(ids, updates),
+    }) => {
+      const send = (issueIds: string[], patch: UpdateIssueRequest) =>
+        labels || properties
+          ? api.batchUpdateIssues(issueIds, patch, { labels, properties })
+          : api.batchUpdateIssues(issueIds, patch);
+      const result = await send(ids, updates);
+      const pending = result.results?.filter((item) => item.code === audienceConfirmationCode);
+      if (!pending?.length || !window.confirm(pending[0]!.message ?? "Confirm the change in audience.")) {
+        return result;
+      }
+      const confirmed = await send(pending.map((item) => item.issue_id), { ...updates, confirm_audience_expansion: true });
+      if (!confirmed.results) return { ...confirmed, updated: result.updated + confirmed.updated };
+      const retried = new Map(confirmed.results.map((item) => [item.issue_id, item]));
+      return {
+        updated: result.updated + confirmed.updated,
+        results: result.results?.map((item) => retried.get(item.issue_id) ?? item),
+      };
+    },
     onMutate: async ({ ids, updates }) => {
       // Control and description-merge fields are not safe optimistic cache
       // patches. The server resolves description against description_base, so

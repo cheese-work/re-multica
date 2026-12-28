@@ -863,7 +863,7 @@ func (q *Queries) LockProjectForCheckin(ctx context.Context, id pgtype.UUID) (Pr
 }
 
 const lockProjectForDelete = `-- name: LockProjectForDelete :one
-SELECT id FROM project
+SELECT visibility FROM project
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE
 `
@@ -878,11 +878,11 @@ type LockProjectForDeleteParams struct {
 // SHARE) and autopilot saves (LockAutopilotProject). The handler locks, clears
 // every reference (DetachProjectReferences), and deletes the project in one
 // transaction.
-func (q *Queries) LockProjectForDelete(ctx context.Context, arg LockProjectForDeleteParams) (pgtype.UUID, error) {
+func (q *Queries) LockProjectForDelete(ctx context.Context, arg LockProjectForDeleteParams) (string, error) {
 	row := q.db.QueryRow(ctx, lockProjectForDelete, arg.ID, arg.WorkspaceID)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
+	var visibility string
+	err := row.Scan(&visibility)
+	return visibility, err
 }
 
 const lockProjectForDescriptionUpdate = `-- name: LockProjectForDescriptionUpdate :one
@@ -944,6 +944,81 @@ func (q *Queries) LockProjectForDescriptionUpdate(ctx context.Context, arg LockP
 		&i.ChannelCheckinUserID,
 	)
 	return i, err
+}
+
+const lockProjectsForAudienceCheck = `-- name: LockProjectsForAudienceCheck :many
+SELECT id, visibility FROM project
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+ORDER BY id
+FOR SHARE
+`
+
+type LockProjectsForAudienceCheckParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ProjectIds  []pgtype.UUID `json:"project_ids"`
+}
+
+type LockProjectsForAudienceCheckRow struct {
+	ID         pgtype.UUID `json:"id"`
+	Visibility string      `json:"visibility"`
+}
+
+func (q *Queries) LockProjectsForAudienceCheck(ctx context.Context, arg LockProjectsForAudienceCheckParams) ([]LockProjectsForAudienceCheckRow, error) {
+	rows, err := q.db.Query(ctx, lockProjectsForAudienceCheck, arg.WorkspaceID, arg.ProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockProjectsForAudienceCheckRow{}
+	for rows.Next() {
+		var i LockProjectsForAudienceCheckRow
+		if err := rows.Scan(&i.ID, &i.Visibility); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const projectHasIssuesOrAutopilots = `-- name: ProjectHasIssuesOrAutopilots :one
+SELECT (EXISTS (SELECT 1 FROM issue WHERE issue.workspace_id = $1 AND issue.project_id = $2)
+    OR EXISTS (SELECT 1 FROM autopilot WHERE autopilot.workspace_id = $1 AND autopilot.project_id = $2))::boolean
+`
+
+type ProjectHasIssuesOrAutopilotsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+func (q *Queries) ProjectHasIssuesOrAutopilots(ctx context.Context, arg ProjectHasIssuesOrAutopilotsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, projectHasIssuesOrAutopilots, arg.WorkspaceID, arg.ProjectID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const projectMoveAddsReaders = `-- name: ProjectMoveAddsReaders :one
+SELECT EXISTS (
+    SELECT user_id FROM project_member WHERE project_member.workspace_id = $1 AND project_member.project_id = $2
+    EXCEPT
+    SELECT user_id FROM project_member WHERE project_member.workspace_id = $1 AND project_member.project_id = $3
+)
+`
+
+type ProjectMoveAddsReadersParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	TargetProjectID pgtype.UUID `json:"target_project_id"`
+	SourceProjectID pgtype.UUID `json:"source_project_id"`
+}
+
+func (q *Queries) ProjectMoveAddsReaders(ctx context.Context, arg ProjectMoveAddsReadersParams) (bool, error) {
+	row := q.db.QueryRow(ctx, projectMoveAddsReaders, arg.WorkspaceID, arg.TargetProjectID, arg.SourceProjectID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const recordProjectCheckinResult = `-- name: RecordProjectCheckinResult :one
