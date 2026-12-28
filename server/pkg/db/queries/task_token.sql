@@ -13,13 +13,26 @@ RETURNING *;
 -- delete it, and the per-task deletes are best-effort (GitHub #11378).
 -- originator_user_id, accountable_user_id and agent_owner_id are the other
 -- people behind the run; authorization caps the token's authority at theirs.
-SELECT tt.*, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id
+SELECT tt.id, tt.token_hash, tt.task_id, tt.agent_id, tt.workspace_id, tt.user_id,
+       tt.expires_at, tt.created_at, q.originator_user_id, q.accountable_user_id,
+       a.owner_id AS agent_owner_id, tt.purpose
 FROM task_token tt
 JOIN agent_task_queue q ON q.id = tt.task_id
 JOIN agent a ON a.id = tt.agent_id
 WHERE tt.token_hash = $1
   AND tt.expires_at > now()
-  AND q.status NOT IN ('completed', 'failed', 'cancelled');
+  AND q.status NOT IN ('completed', 'failed', 'cancelled')
+  AND (
+    tt.purpose = 'standard'
+    OR (tt.purpose = 'pilot' AND q.runtime_id = tt.pilot_runtime_id
+        AND q.agent_id = tt.agent_id AND a.workspace_id = tt.workspace_id AND EXISTS (
+        SELECT 1 FROM agent_runtime r
+        WHERE r.id = tt.pilot_runtime_id
+          AND r.workspace_id = tt.workspace_id
+          AND r.owner_id = tt.user_id
+          AND r.pilot_generation = tt.pilot_generation
+    ))
+  );
 
 -- name: DeleteTaskTokensByTask :exec
 DELETE FROM task_token WHERE task_id = $1;
