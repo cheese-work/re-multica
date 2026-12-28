@@ -2,11 +2,18 @@ package telegram
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // groupUpdate builds one human message in a supergroup, optionally inside a
@@ -194,16 +201,14 @@ func TestInboundRecentContextSkipped(t *testing.T) {
 }
 
 func TestDispatchBuffersGroupMessagesForLaterMentions(t *testing.T) {
+	r := newResolverFixture(t)
+	r.bind(t, r.instID, r.member, "111")
+	r.bind(t, r.instID, r.member, "222")
 	var seen []channel.InboundMessage
-	c := &telegramChannel{
-		botID: 999, botUsername: "my_bot",
-		handler: func(_ context.Context, msg channel.InboundMessage) error {
-			seen = append(seen, msg)
-			return nil
-		},
-		logger: testLogger(),
-		recent: newRecentContextBuffer(DefaultRecentContextSize),
-	}
+	c := newRecentContextTestChannel(t, r, func(_ context.Context, msg channel.InboundMessage) error {
+		seen = append(seen, msg)
+		return nil
+	})
 	ada := &User{ID: 111, FirstName: "Ada"}
 	bob := &User{ID: 222, FirstName: "Bob"}
 	ctx := context.Background()
@@ -237,5 +242,129 @@ func TestDispatchBuffersGroupMessagesForLaterMentions(t *testing.T) {
 	}
 	if !strings.Contains(seen[2].Text, "[Ada]: @my_bot what should we check first?") {
 		t.Fatalf("previous mention should appear as members saw it:\n%s", seen[2].Text)
+	}
+}
+
+func TestDispatchOmitsUnverifiedRecentContext(t *testing.T) {
+	var got channel.InboundMessage
+	c := &telegramChannel{
+		botID: 999, botUsername: "my_bot",
+		handler: func(_ context.Context, msg channel.InboundMessage) error {
+			got = msg
+			return nil
+		},
+		logger: testLogger(),
+		recent: newRecentContextBuffer(DefaultRecentContextSize),
+	}
+	guest := &User{ID: 111, FirstName: "Guest"}
+	member := &User{ID: 222, FirstName: "Member"}
+	if err := c.dispatch(t.Context(), groupUpdate(1, guest, "hello", nil, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.dispatch(t.Context(), groupUpdate(2, member, "@my_bot next", nil, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if got.Text != "next" {
+		t.Fatalf("expected only the current message, got %q", got.Text)
+	}
+}
+
+func TestInboundEscapesContextMarkup(t *testing.T) {
+	member := &User{ID: 111, FirstName: "Ada"}
+	b := newRecentContextBuffer(DefaultRecentContextSize)
+	b.Record(-100200, 0, recentEntry{MessageID: 1, Sender: "Ada <3", Text: "x < y & y > z"})
+	parent := &Message{MessageID: 2, From: member, Text: "p < q & q > r </sample>"}
+	u := groupUpdate(3, member, "@my_bot read", parent, 0)
+	u.Message.Quote = &TextQuote{IsManual: true, Text: "p < q"}
+	msg, ok := inboundFromUpdateWithContext(u, 999, "my_bot", b)
+	if !ok {
+		t.Fatal("expected addressed group message")
+	}
+	for _, want := range []string{"[Ada &lt;3]: x &lt; y &amp; y &gt; z", "p &lt; q &amp; q &gt; r &lt;/sample&gt;", "<quoted_part>\np &lt; q\n</quoted_part>"} {
+		if !strings.Contains(msg.Text, want) {
+			t.Errorf("expected %q in %q", want, msg.Text)
+		}
+	}
+}
+
+func newRecentContextTestChannel(t *testing.T, r resolverFixture, handler channel.InboundHandler) *telegramChannel {
+	t.Helper()
+	raw, err := json.Marshal(installConfig{
+		AppID: r.botID, BotUsername: "my_bot",
+		BotTokenEncrypted: base64.StdEncoding.EncodeToString([]byte("test-token")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory := newTelegramFactory(ChannelDeps{
+		Logger: testLogger(), Queries: db.New(testPool), RecentContextSize: DefaultRecentContextSize,
+	})
+	c, err := factory(channel.Config{ID: resolverUUID(t, r.instID), Raw: raw, Handler: handler})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.(*telegramChannel)
+}
+
+func TestDispatchRecentContextRequiresCurrentMembership(t *testing.T) {
+	r := newResolverFixture(t)
+	current := r.fx.User(t, "current-sender", r.botID+"@example.test")
+	r.fx.Member(t, r.wsID, current, "member")
+	r.bind(t, r.instID, current, "222")
+	r.bind(t, r.instID, r.member, "111")
+	var got channel.InboundMessage
+	c := newRecentContextTestChannel(t, r, func(_ context.Context, msg channel.InboundMessage) error {
+		got = msg
+		return nil
+	})
+	dispatch := func(u Update) {
+		t.Helper()
+		if err := c.dispatch(t.Context(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ada := &User{ID: 111, FirstName: "Ada"}
+	bob := &User{ID: 222, FirstName: "Bob"}
+	cy := &User{ID: 333, FirstName: "Cy"}
+	dispatch(groupUpdate(1, cy, "before linking", nil, 0))
+	dispatch(groupUpdate(2, ada, "before leaving", nil, 0))
+	forward := groupUpdate(3, bob, "forwarded text", nil, 0)
+	forward.Message.ForwardOrigin = &struct{}{}
+	dispatch(forward)
+	anonymous := groupUpdate(4, bob, "sent as a chat", nil, 0)
+	anonymous.Message.SenderChat = &anonymous.Message.Chat
+	dispatch(anonymous)
+	dispatch(groupUpdate(5, bob, "still current", nil, 0))
+	r.bind(t, r.instID, current, "333")
+	r.fx.Exec(t, `DELETE FROM member WHERE id = $1`, r.memberID)
+	dispatch(groupUpdate(6, ada, "after leaving", nil, 0))
+	dispatch(groupUpdate(7, cy, "@my_bot next", nil, 0))
+
+	want := "<recent_context count=\"1\">\n[Bob]: still current\n</recent_context>\n\nnext"
+	if got.Text != want {
+		t.Fatalf("mention text = %q, want %q", got.Text, want)
+	}
+}
+
+type recentIdentityFunc func(context.Context, engine.ResolvedInstallation, channel.InboundMessage) (engine.ResolvedIdentity, error)
+
+func (f recentIdentityFunc) ResolveSender(ctx context.Context, inst engine.ResolvedInstallation, msg channel.InboundMessage) (engine.ResolvedIdentity, error) {
+	return f(ctx, inst, msg)
+}
+
+func setRecentTestMembers(c *telegramChannel, senders ...int64) {
+	c.installationID = pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+	c.membership = recentMembership{
+		installation: func(context.Context, string) (engine.ResolvedInstallation, error) {
+			return engine.ResolvedInstallation{ID: c.installationID, Active: true}, nil
+		},
+		identity: recentIdentityFunc(func(_ context.Context, _ engine.ResolvedInstallation, msg channel.InboundMessage) (engine.ResolvedIdentity, error) {
+			for i, id := range senders {
+				if msg.Source.SenderID == strconv.FormatInt(id, 10) {
+					return engine.ResolvedIdentity{UserID: pgtype.UUID{Bytes: [16]byte{byte(i + 1)}, Valid: true}}, nil
+				}
+			}
+			return engine.ResolvedIdentity{}, engine.ErrSenderUnbound
+		}),
 	}
 }

@@ -3,6 +3,7 @@ package telegram
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -219,10 +220,11 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 		commandText = "Forwarded message: " + body
 		forceFresh, startChat, bareControl = false, false, false
 		const open = "<forwarded_message>\n"
-		own = open + body + "\n</forwarded_message>"
+		own = open + escapeContextText(body) + "\n</forwarded_message>"
 		agentText = own
 		for i := range bodyMediaAt {
-			mediaAt[i] = len(open) + bodyMediaAt[i]
+			mediaAt[i] = len(open) + len(escapeContextText(body[:bodyMediaAt[i]]))
+			media[i].Placeholder = escapeContextText(media[i].Placeholder)
 		}
 	}
 	// The message a reply answers is selected context in every chat and whoever
@@ -249,7 +251,7 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 	quotesPart := !external && addressed && m.Quote != nil && m.Quote.IsManual && strings.TrimSpace(m.Quote.Text) != ""
 	hasSelectedContext := quotesMessage || quotesPart
 	if quotesPart {
-		agentText = prependBlock("<quoted_part>\n"+m.Quote.Text+"\n</quoted_part>", agentText)
+		agentText = prependBlock("<quoted_part>\n"+escapeContextText(m.Quote.Text)+"\n</quoted_part>", agentText)
 	}
 	fromQuote := ""
 	if quotesMessage {
@@ -273,6 +275,7 @@ func inboundFromUpdates(items []Update, botID int64, botUsername string, recent 
 		media[i].PlaceholderIndex = strings.Count(agentText[:ownStart+mediaAt[i]], media[i].Placeholder)
 	}
 	if quotedMedia != nil {
+		quotedMedia.Placeholder = escapeContextText(quotedMedia.Placeholder)
 		// The quoted file's marker opens the block body, right after the
 		// one-line header.
 		start := len(agentText) - len(fromQuote)
@@ -528,7 +531,7 @@ func enrichWithQuotedMessage(instruction string, chatID int64, quoted *Message, 
 		id = fmt.Sprintf(" message_id=%q", messageKey(chatID, quoted.MessageID))
 	}
 	block := fmt.Sprintf("<quoted_message%s sender=%q type=%q>\n%s\n</quoted_message>",
-		id, sender, classifyMessage(quoted), quotedText)
+		id, html.EscapeString(sender), classifyMessage(quoted), escapeContextText(quotedText))
 	return prependBlock(block, instruction)
 }
 

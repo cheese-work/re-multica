@@ -132,6 +132,7 @@ func TestInboundPlaceholderIndexSkipsLiteralsInRecentContext(t *testing.T) {
 	}
 	ada := &User{ID: 111, FirstName: "Ada"}
 	bob := &User{ID: 222, FirstName: "Bob"}
+	setRecentTestMembers(c, ada.ID, bob.ID)
 	ctx := context.Background()
 	if err := c.dispatch(ctx, groupUpdate(1, ada, "I pasted [Image] in the doc, not here", nil, 0)); err != nil {
 		t.Fatal(err)
@@ -297,6 +298,7 @@ func TestInboundReplyWithFileToFileCarriesBoth(t *testing.T) {
 		logger:  testLogger(),
 		recent:  newRecentContextBuffer(DefaultRecentContextSize),
 	}
+	setRecentTestMembers(c, 111, 222, 333)
 	ctx := context.Background()
 	if err := c.dispatch(ctx, groupUpdate(1, &User{ID: 111, FirstName: "Ada"}, "the [Video] tag broke the page", nil, 0)); err != nil {
 		t.Fatal(err)
