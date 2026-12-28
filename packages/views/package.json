@@ -22,6 +22,7 @@
     "./editor": "./editor/index.ts",
     "./editor/schema": "./editor/schema/index.ts",
     "./editor/schema/codec": "./editor/schema/codec.ts",
+    "./pull-requests": "./pull-requests/page.tsx",
     "./issue-views": "./issue-views/index.ts",
     "./issues/components": "./issues/components/index.ts",
     "./issues/components/status-icon": "./issues/components/status-icon.tsx",

@@ -1352,6 +1352,9 @@ type GithubPullRequest struct {
 	Deployments              []byte             `json:"deployments"`
 	DeliveryClass            pgtype.Text        `json:"delivery_class"`
 	DeliveryClassAttemptedAt pgtype.Timestamptz `json:"delivery_class_attempted_at"`
+	QueueState               pgtype.Text        `json:"queue_state"`
+	DequeueReason            pgtype.Text        `json:"dequeue_reason"`
+	ReviewDecision           pgtype.Text        `json:"review_decision"`
 }
 
 type GithubPullRequestCheckRun struct {

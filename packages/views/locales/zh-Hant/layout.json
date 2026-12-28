@@ -14,8 +14,59 @@
     "skills": "Skills",
     "apps": "應用程式",
     "settings": "設定",
+    "pull_requests": "提取請求",
     "views": "檢視",
     "docs": "知識庫"
+  },
+  "pr_page": {
+    "denied": "你無權查看此處的提取請求",
+    "load_failed": "無法載入提取請求",
+    "back_to_issues": "返回議題",
+    "retry": "重試",
+    "loading": "正在載入提取請求…",
+    "all_states": "所有狀態",
+    "stale": "正在顯示最近一次取得的狀態。",
+    "refresh": "重新整理",
+    "filtered_empty": "沒有符合篩選條件的提取請求",
+    "empty": "尚無連結的提取請求",
+    "empty_description": "將提取請求連結至議題後即可在此查看。",
+    "clear_filters": "清除篩選條件",
+    "open_issues": "開啟議題",
+    "state_label": "狀態",
+    "dequeue_reason": "移出佇列的原因",
+    "ci": "CI",
+    "review_label": "審查",
+    "branch": "分支",
+    "author": "作者",
+    "linked_issues": "連結的議題",
+    "open_github": "在 GitHub 上開啟",
+    "open_repository": "在儲存庫託管平台上開啟",
+    "summary_other": "{{count}} 個連結的提取請求 · 更新於 {{time}}",
+    "state": {
+      "open": "已開啟",
+      "draft": "草稿",
+      "queued": "已加入佇列",
+      "dequeued": "已移出佇列",
+      "merged": "已合併",
+      "closed": "已關閉"
+    },
+    "group": {
+      "needs_attention": "需要處理",
+      "in_progress": "進行中",
+      "merged": "已合併"
+    },
+    "checks": {
+      "failed": "失敗",
+      "pending": "執行中",
+      "passed": "通過",
+      "none": "無檢查",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "已核准",
+      "changes_requested": "已要求變更",
+      "review_required": "需要審查"
+    }
   },
   "tab": {
     "issue": "任務",

@@ -611,11 +611,17 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 	if snap.HasChecks {
 		rollup = textOrNull(snap.RollupState)
 	}
+	reviewDecision := pgtype.Text{}
+	if snap.ReviewDecision != nil {
+		reviewDecision = textOrNull(*snap.ReviewDecision)
+	} else if stored.SnapshotHeadSha == snap.HeadSHA {
+		reviewDecision = stored.ReviewDecision
+	}
 
 	if !lifecycleChanged && stored.SnapshotFetchedAt.Valid && stored.SnapshotHeadSha == snap.HeadSHA &&
 		stored.ApiMergeable == mergeable &&
 		stored.ApiMergeStateStatus == mergeState &&
-		stored.ChecksRollupState == rollup {
+		stored.ChecksRollupState == rollup && stored.ReviewDecision == reviewDecision {
 		runs, err := q.ListGitHubPRCheckRunsForCompare(ctx, prID)
 		if err != nil {
 			return applyDiscarded, false, err
@@ -646,6 +652,7 @@ func (m *Manager) applySnapshot(ctx context.Context, prID pgtype.UUID, snap *PRS
 		ApiMergeable:        mergeable,
 		ApiMergeStateStatus: mergeState,
 		ChecksRollupState:   rollup,
+		ReviewDecision:      reviewDecision,
 		HeadSha:             snap.HeadSHA,
 		FetchedAt:           tsFromTime(now),
 		PrID:                prID,

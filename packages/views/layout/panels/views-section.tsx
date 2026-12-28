@@ -6,7 +6,7 @@ import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type D
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
-import { Copy, EyeOff, Filter, Layers, Link2, MoreHorizontal, Pencil, Plus, Trash2 } from "@multica/ui/icons";
+import { Copy, EyeOff, Filter, GitPullRequest, Layers, Link2, MoreHorizontal, Pencil, Plus, Trash2 } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -59,6 +59,7 @@ import { ViewVisibilityMenuItems } from "../../issue-views/view-visibility-menu-
 import { BUILTIN_VIEW_ICON, useBuiltinViewLabel, useBuiltinViewNavigation } from "../../issue-views/builtin-views";
 import { shouldOpenRowMenu, useRowMenu } from "../../common/point-menu";
 import { useT } from "../../i18n";
+import { useNavigation } from "../../navigation";
 import { PANEL_ROW_CLASS, PanelCount, PanelDisclosure, PanelLink, PanelList, PanelSection, isPathWithin, panelRowAnchor, panelRowStateClass } from "../panel-nav";
 import { useDragClickGuard } from "../use-drag-click-guard";
 import { SECTION_SETTINGS_REVEAL_CLASS, ViewsSectionSettings } from "./sidebar-settings";
@@ -111,6 +112,7 @@ export function ViewsSection({
 }: ViewsSectionProps) {
   const { t } = useT("layout");
   const p = useWorkspacePaths();
+  const { openInNewTab } = useNavigation();
   const { items, reorder } = actions.sidebar;
   const { data: allViews = EMPTY_VIEWS } = useQuery(issueViewEverywhereOptions(wsId));
   const [deleteTarget, setDeleteTarget] = useState<IssueView | null>(null);
@@ -205,6 +207,14 @@ export function ViewsSection({
         </SortableContext>
       </DndContext>
       <PanelList className="mt-px">
+        {!openInNewTab && (
+          <PanelLink
+            href={p.pullRequests()}
+            icon={<GitPullRequest />}
+            label={t(($) => $.nav.pull_requests)}
+            active={pathname === p.pullRequests()}
+          />
+        )}
         <PanelLink
           href={p.views()}
           icon={<span className="size-4" aria-hidden />}

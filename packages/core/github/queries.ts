@@ -10,6 +10,7 @@ export const githubKeys = {
   pullRequests: (issueId: string) => ["github", "pull-requests", issueId] as const,
   /** Shares the `pullRequests` prefix; realtime sync and link/unlink refresh
    *  it by its own key. */
+  workspacePullRequests: (wsId: string) => [...githubKeys.pullRequestSummaries(wsId), "details"] as const,
   pullRequestSummaries: (wsId: string) => ["github", "pull-requests", "summaries", wsId] as const,
 };
 
@@ -57,6 +58,14 @@ export const issuePullRequestSummariesOptions = (wsId: string) =>
       return byIssue;
     },
     enabled: !!wsId,
+  });
+
+export const workspacePullRequestsOptions = (wsId: string) =>
+  queryOptions({
+    queryKey: githubKeys.workspacePullRequests(wsId),
+    queryFn: async ({ signal }) => (await api.listWorkspacePullRequests(wsId, signal)).pull_requests,
+    enabled: !!wsId,
+    refetchInterval: 30_000,
   });
 
 export const issuePullRequestsOptions = (issueId: string) =>
