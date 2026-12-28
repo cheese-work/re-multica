@@ -579,6 +579,7 @@ var featureDisabledCodes = map[string]bool{
 	"cloud_runtime_not_configured":              true,
 	"composio_not_configured":                   true,
 	"dingtalk_not_configured":                   true,
+	"discord_not_configured":                    true,
 	"file_upload_not_configured":                true,
 	"github_repository_browsing_not_configured": true,
 	"google_login_not_configured":               true,
