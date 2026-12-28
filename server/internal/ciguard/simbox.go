@@ -28,6 +28,8 @@ var (
 	packageManager  = regexp.MustCompile(`^(?:uvx?|pipx|pip[0-9.]*|cargo)$`)
 
 	installVerbs = map[string]bool{"install": true, "run": true, "add": true, "inject": true, "upgrade": true, "reinstall": true}
+	// The uv subcommands that sync the project, and the two that share their names.
+	uvCommands = map[string]bool{"sync": true, "run": true, "add": true, "remove": true, "pip": true, "tool": true}
 	// Flags whose next word is their value, not the command `run` starts.
 	runValueFlags = map[string]bool{"--with": true, "--from": true, "--spec": true, "--python": true, "-p": true, "--package": true, "--bin": true, "--directory": true, "--project": true, "--index-url": true, "--manifest-path": true}
 )
@@ -78,7 +80,7 @@ func usesSimbox(command, dir string, hasShell bool, depth int) bool {
 		case slices.Contains(SimboxBinaries, name) || strings.HasPrefix(name, "x86sim-") && strings.HasSuffix(name, ".AppImage"):
 			return true
 		case packageManager.MatchString(name):
-			if installsSimbox(name, args, dir) {
+			if installsSimbox(name, args, dir) || name == "uv" && syncsSimbox(args, dir) {
 				return true
 			}
 		case name == "curl" || name == "wget":
@@ -130,6 +132,34 @@ func installsSimbox(manager string, args []string, dir string) bool {
 		}
 	}
 	return false
+}
+
+// syncsSimbox reports a uv project command that installs the checkout it runs
+// in: sync, add, remove, and run unless told not to sync.
+func syncsSimbox(args []string, dir string) bool {
+	i := slices.IndexFunc(args, func(a string) bool { return uvCommands[a] })
+	if i < 0 || args[i] == "pip" || args[i] == "tool" {
+		return false
+	}
+	run := args[i] == "run"
+	for j := 0; j < len(args); j++ {
+		flag, value, joined := strings.Cut(args[j], "=")
+		switch {
+		case flag == "--directory" || flag == "--project":
+			if !joined && j+1 < len(args) {
+				value = args[j+1]
+			}
+			dir = resolveDir(dir, value)
+		case flag == "--no-sync" || flag == "--no-project" || flag == "--no-install-project":
+			return false
+		}
+		if runValueFlags[args[j]] {
+			j++ // its value is not the command `run` starts
+		} else if run && j > i && !strings.HasPrefix(args[j], "-") {
+			break // the rest belongs to that command
+		}
+	}
+	return simboxCheckout.MatchString(dir)
 }
 
 func resolveDir(dir, target string) string {

@@ -52,6 +52,47 @@ func TestCheckSimbox(t *testing.T) {
 			t.Errorf("linux: %q refused", command)
 		}
 	}
+	// uv installs the project it syncs, so these depend on where they run.
+	syncs := []string{
+		"uv sync",
+		"uv sync --frozen",
+		"uv run pytest",
+		"uv run --locked python -m pytest --no-sync",
+		"uv add requests",
+		"uv remove requests",
+	}
+	for _, command := range syncs {
+		for _, dir := range []string{"/work/simbox", "/work/x86sim/tools"} {
+			if CheckSimbox(command, dir, "linux") != SimboxRefusal {
+				t.Errorf("linux %s: %q allowed", dir, command)
+			}
+		}
+		for _, dir := range []string{"/work", "/work/other", "/work/simbox-notes"} {
+			if CheckSimbox(command, dir, "linux") != "" {
+				t.Errorf("linux %s: %q refused", dir, command)
+			}
+		}
+		if CheckSimbox("cd simbox && "+command, "/work", "linux") != SimboxRefusal {
+			t.Errorf("linux: cd simbox then %q allowed", command)
+		}
+	}
+	for command, refused := range map[string]bool{
+		"uv --directory /work/simbox sync":          true,
+		"uv sync --project=simbox":                  true,
+		"uv run --directory simbox pytest":          true,
+		"python3 -m uv --project simbox sync":       true,
+		"uv --directory /work/other sync":           false,
+		"cd simbox && uv run --no-sync pytest":      false,
+		"cd simbox && uv run --no-project x.py":     false,
+		"cd simbox && uv sync --no-install-project": false,
+		"cd simbox && uv lock && uv tree":           false,
+		"cd simbox && uv tool run ruff check":       false,
+		"cd simbox && uv pip sync requirements.txt": false,
+	} {
+		if got := CheckSimbox(command, "/work", "linux") != ""; got != refused {
+			t.Errorf("linux: %q refused=%v, want %v", command, got, refused)
+		}
+	}
 	for _, name := range SimboxBinaries {
 		if CheckArgs([]string{"/guard/" + name, "setup"}) != SimboxRefusal {
 			t.Errorf("shim argv %s allowed", name)
