@@ -447,16 +447,17 @@ type CreateAutopilotRequest struct {
 }
 
 type UpdateAutopilotRequest struct {
-	Title               *string                    `json:"title"`
-	Description         *string                    `json:"description"`
-	ProjectID           *string                    `json:"project_id"`
-	AssigneeType        *string                    `json:"assignee_type"`
-	AssigneeID          *string                    `json:"assignee_id"`
-	Status              *string                    `json:"status"`
-	ExecutionMode       *string                    `json:"execution_mode"`
-	TargetChatSessionID *string                    `json:"target_chat_session_id"`
-	QuietHours          *service.CheckinQuietHours `json:"quiet_hours"`
-	IssueTitleTemplate  *string                    `json:"issue_title_template"`
+	ConfirmAudienceExpansion bool                       `json:"confirm_audience_expansion"`
+	Title                    *string                    `json:"title"`
+	Description              *string                    `json:"description"`
+	ProjectID                *string                    `json:"project_id"`
+	AssigneeType             *string                    `json:"assignee_type"`
+	AssigneeID               *string                    `json:"assignee_id"`
+	Status                   *string                    `json:"status"`
+	ExecutionMode            *string                    `json:"execution_mode"`
+	TargetChatSessionID      *string                    `json:"target_chat_session_id"`
+	QuietHours               *service.CheckinQuietHours `json:"quiet_hours"`
+	IssueTitleTemplate       *string                    `json:"issue_title_template"`
 	// Wholesale replacement when present; omit to leave subscribers untouched.
 	Subscribers []SubscriberInput `json:"subscribers"`
 }
@@ -1371,6 +1372,16 @@ func (h *Handler) UpdateAutopilot(w http.ResponseWriter, r *http.Request) {
 	// one or resuming one that still targets one is refused. Editing a
 	// paused autopilot in place stays allowed.
 	projectChanged := params.ProjectID != prev.ProjectID
+	if projectChanged {
+		err := checkProjectMove(r.Context(), qtx, prev.WorkspaceID, prev.ProjectID, params.ProjectID,
+			audienceApproval(r, req.ConfirmAudienceExpansion))
+		if err != nil {
+			if !writeAudienceError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to check project audience")
+			}
+			return
+		}
+	}
 	resuming := nextStatus == "active" && prev.Status != "active"
 	if (projectChanged || resuming || nextExecutionMode == "chat_turn") && !lockAutopilotProject(w, r, qtx, params.ProjectID, prev.WorkspaceID) {
 		return

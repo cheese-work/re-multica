@@ -14,6 +14,7 @@ import {
   workspaceWorkingAgentsKeys,
 } from "../agents/queries";
 import { projectKeys } from "../projects/queries";
+import { retryBatchAudienceConfirmation, retryWithAudienceConfirmation } from "../projects/audience";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
   cancelInboxLists,
@@ -402,9 +403,11 @@ export function useUpdateIssue() {
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
     mutationFn: ({ id, move_intent: moveIntent, ...data }: UpdateIssueMutationInput) => {
-      if (!moveIntent) return api.updateIssue(id, data);
-      const { position: _optimisticPosition, ...target } = data;
-      return api.moveIssue(id, { ...target, ...moveIntent });
+      return retryWithAudienceConfirmation(data, (patch) => {
+        if (!moveIntent) return api.updateIssue(id, patch);
+        const { position: _optimisticPosition, ...target } = patch;
+        return api.moveIssue(id, { ...target, ...moveIntent });
+      });
     },
     onMutate: ({ id, move_intent: _moveIntent, ...data }) => {
       // suppress_run is a write-time control field, not an Issue column.
@@ -778,7 +781,7 @@ export function useBatchUpdateIssues() {
   };
   return useMutation({
     mutationKey: issueWriteMutationKey(wsId),
-    mutationFn: ({
+    mutationFn: async ({
       ids,
       updates,
       labels,
@@ -788,10 +791,14 @@ export function useBatchUpdateIssues() {
       updates: UpdateIssueRequest;
       labels?: BatchIssueLabelOps;
       properties?: BatchIssuePropertyOps;
-    }) =>
-      labels || properties
-        ? api.batchUpdateIssues(ids, updates, { labels, properties })
-        : api.batchUpdateIssues(ids, updates),
+    }) => {
+      return retryBatchAudienceConfirmation(ids, (issueIds, confirmed) => {
+        const patch = confirmed ? { ...updates, confirm_audience_expansion: true } : updates;
+        return labels || properties
+          ? api.batchUpdateIssues(issueIds, patch, { labels, properties })
+          : api.batchUpdateIssues(issueIds, patch);
+      });
+    },
     onMutate: async ({ ids, updates }) => {
       // Control and description-merge fields are not safe optimistic cache
       // patches. The server resolves description against description_base, so
