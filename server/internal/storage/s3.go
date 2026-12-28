@@ -272,9 +272,6 @@ func (s *S3Storage) storageClass() types.StorageClass {
 //
 //	"https://my-bucket.s3.us-east-1.amazonaws.com/uploads/x/y.png" → "uploads/x/y.png"
 func (s *S3Storage) KeyFromURL(rawURL string) string {
-	if key, ok := s.LocalURLKey(rawURL); ok {
-		return key
-	}
 	if s.endpointURL != "" {
 		for _, prefix := range []string{
 			customEndpointObjectPrefix(s.endpointURL, s.bucket, true),
@@ -309,6 +306,9 @@ func (s *S3Storage) KeyFromURL(rawURL string) string {
 		if strings.HasPrefix(rawURL, prefix) {
 			return strings.TrimPrefix(rawURL, prefix)
 		}
+	}
+	if key, ok := s.LocalURLKey(rawURL); ok {
+		return key
 	}
 	// Fallback: take everything after the last "/".
 	if i := strings.LastIndex(rawURL, "/"); i >= 0 {
