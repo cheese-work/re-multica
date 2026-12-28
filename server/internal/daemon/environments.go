@@ -65,7 +65,7 @@ type environmentService struct {
 	// server started inside it is attributed before .gc_meta.json exists.
 	tasks    map[string]localenv.Task
 	detected []localenv.Environment
-	owned    map[localenv.Owned]bool // from the last detection
+	owned    map[localenv.Owned][]localenv.Listener // from the last detection
 	// sticky keeps a detected server on the task that first reported it when
 	// a later task reuses the same directory.
 	sticky map[string]string
@@ -147,12 +147,13 @@ var localAddress = func(ip net.IP) bool {
 	return slices.ContainsFunc(addrs, func(a net.Addr) bool { n, ok := a.(*net.IPNet); return ok && n.IP.Equal(ip) })
 }
 
-// bridgePorts lists the loopback ports of running environments that their own
-// processes listen on, so a URL naming another server here is never bridged.
-func bridgePorts(envs []localenv.Environment, owned map[localenv.Owned]bool) (out []int) {
+// bridgeTargets pairs each running loopback preview with its last observed listeners.
+func bridgeTargets(envs []localenv.Environment, owned map[localenv.Owned][]localenv.Listener) (out []localenv.BridgeTarget) {
 	for _, env := range envs {
-		if port := localenv.LoopbackPort(env.URL); port > 0 && env.State == localenv.StateRunning && owned[localenv.Owned{Key: env.Key, Port: port}] {
-			out = append(out, port)
+		port := localenv.LoopbackPort(env.URL)
+		listeners := owned[localenv.Owned{Key: env.Key, Port: port}]
+		if port > 0 && env.State == localenv.StateRunning && len(listeners) > 0 {
+			out = append(out, localenv.BridgeTarget{URL: env.URL, Listeners: listeners})
 		}
 	}
 	return out
@@ -419,7 +420,7 @@ func (s *environmentService) report(ctx context.Context, now time.Time) {
 			}
 		}
 		if s.bridge != nil {
-			s.bridge.Sync(bridgePorts(all, owned))
+			s.bridge.Sync(bridgeTargets(all, owned))
 		}
 	}
 	for taskID := range s.reported {

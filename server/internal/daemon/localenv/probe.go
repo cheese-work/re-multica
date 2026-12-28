@@ -46,13 +46,17 @@ func probeWeb(ctx context.Context, port int) string {
 }
 
 func answers(ctx context.Context, url string) bool {
+	return answersWith(ctx, webProbeClient, url)
+}
+
+func answersWith(ctx context.Context, client *http.Client, url string) bool {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return false
 	}
-	resp, err := webProbeClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
