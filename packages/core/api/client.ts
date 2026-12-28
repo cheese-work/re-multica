@@ -40,7 +40,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import { DaemonMirrorSummarySchema, type DaemonMirrorSummary } from "../runtimes/mirror";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, SystemWakeupInput, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
@@ -1066,6 +1066,13 @@ type WorkspaceScope = string | { workspaceId: string };
  * is for a save that others wait behind; see `answerOrTimeout`.
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
+
+const ModelConnectionSchema = z.object({
+  available: z.boolean().catch(false),
+  configured: z.boolean().catch(false),
+  enabled: z.boolean().catch(false),
+  runtime_id: z.string().catch(""),
+});
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -4404,6 +4411,31 @@ export class ApiClient {
       { receipt: null },
       { endpoint: "GET /api/tasks/:id/context-receipt" },
     );
+  }
+
+  async getModelConnection(workspaceId: string) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`));
+  }
+
+  async saveModelConnection(workspaceId: string, input: {
+    enabled: boolean;
+    runtime_id?: string;
+    credential?: string;
+  }) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }));
+  }
+
+  async testModelConnection(workspaceId: string): Promise<boolean> {
+    const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
+    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+  }
+
+  async getTaskModelSource(taskId: string): Promise<string> {
+    const raw = await this.fetch(`/api/tasks/${taskId}/model-source`);
+    return z.object({ source: z.string().catch("") }).parse(raw).source;
   }
 
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {

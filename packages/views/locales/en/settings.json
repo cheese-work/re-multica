@@ -1,4 +1,24 @@
 {
+  "model_connections": {
+    "title": "Model connections",
+    "loading": "Loading model connection…",
+    "load_failed": "Could not load model connection settings.",
+    "enabled": "Multica is the default source on the selected Claude runtime.",
+    "disabled": "Claude uses credentials on the runtime.",
+    "unavailable": "Model connections are unavailable on this server.",
+    "runtime": "Claude runtime",
+    "choose_runtime": "Choose an enrolled runtime",
+    "key": "Sub2API key",
+    "save": "Save",
+    "enable": "Use as default",
+    "test": "Test",
+    "disable": "Disable",
+    "save_failed": "Could not save. Check the key and runtime enrollment.",
+    "testing": "Testing the saved key…",
+    "test_failed": "Could not access the configured Claude model.",
+    "test_passed": "The connection can see the configured Claude model.",
+    "run_source": "Model source: Multica"
+  },
   "issue_statuses": {
     "title": "Issue statuses",
     "loading": "Loading statuses...",

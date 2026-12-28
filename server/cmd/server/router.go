@@ -46,6 +46,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/mcpoauth"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
@@ -511,6 +512,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	h.InboxReads.Metrics = opts.InboxReadMetrics
 	h.FeatureFlags = opts.FeatureFlags
 	h.AgentSecrets = opts.AgentSecrets
+	modelConnections, modelConnectionErr := modelconnection.FromEnvironment(pool, opts.AgentSecrets.DataKeys())
+	if modelConnectionErr != nil {
+		slog.Error("model connection configuration unavailable", "error", modelConnectionErr)
+	}
+	h.ModelConnections = modelConnections
 	if h.TaskService != nil {
 		h.TaskService.AgentSecrets = opts.AgentSecrets
 	}
@@ -1880,6 +1886,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.Get("/api/integrations/composio/callback", h.ComposioCallback)
 	// Apps MCP gateway (MUL-8516). Outside the Auth group: a run presents its
 	// task-scoped bearer token, verified by the gateway itself.
+	r.Post(modelconnection.ProxyPath+"/v1/messages", h.ModelConnections.ServeHTTP)
+	r.Post(modelconnection.ProxyPath+"/v1/messages/count_tokens", h.ModelConnections.ServeHTTP)
 	r.Post("/api/apps/mcp", h.AppsGateway)
 	r.Post("/api/apps/mcp/{app}", h.AppsRemoteGateway)
 	// Native Lark/Feishu CLI app proxy (MUL-11014). Authenticated by the
@@ -1941,6 +1949,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 		r.Get("/tasks/{taskId}/status", h.GetTaskStatus)
 		r.Post("/tasks/{taskId}/start", h.StartTask)
+		r.Post("/tasks/{taskId}/model-lease", h.ControlModelLease)
 		r.Post("/tasks/{taskId}/supplements/claim", h.ClaimTaskSupplement)
 		r.Post("/tasks/{taskId}/supplements/{commentId}/ack", h.AckTaskSupplement)
 		r.Post("/tasks/{taskId}/wait-local-directory", h.MarkTaskWaitingLocalDirectory)
@@ -2235,6 +2244,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be
 					// steered by the content it works on.
+					r.With(handler.RequireHumanActor).Get("/model-connection", h.GetModelConnection)
+					r.With(handler.RequireHumanActor).Put("/model-connection", h.PutModelConnection)
+					r.With(handler.RequireHumanActor).Post("/model-connection/test", h.TestModelConnection)
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					// Drains merges stranded before or despite the delivery gate (RC-308).
@@ -2689,6 +2701,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.With(handler.RequireHumanActor).Delete("/api/tasks/{taskId}/messages", h.PurgeTaskTranscript)
 			r.Get("/api/tasks/{taskId}/context-receipt", h.GetTaskContextReceipt)
 			r.Get("/api/tasks/{taskId}/usage", h.GetTaskUsageByUser)
+			r.Get("/api/tasks/{taskId}/model-source", h.ModelSource)
 			r.With(handler.RequireHumanActor).Post("/api/tasks/{taskId}/retry-source-context", h.RetrySourceContextQuickCreate)
 
 			// Issue quick actions (definitions; running one lives under

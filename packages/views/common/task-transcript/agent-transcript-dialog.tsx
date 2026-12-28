@@ -135,6 +135,7 @@ import {
   type WaterfallWindow,
 } from "./waterfall";
 import { ContextReceiptButton } from "./context-receipt";
+import { TaskModelSource } from "./task-model-source";
 import {
   base64ByteLength,
   readImageResult,
@@ -1217,6 +1218,7 @@ export function AgentTranscriptDialog({
           {statusBadge}
 
           <div className="flex shrink-0 items-center gap-0.5">
+            <TaskModelSource taskId={task.id} open={open} />
             <ContextReceiptButton taskId={task.id} open={open} />
             {hasRunDetails && (
               <Popover>
