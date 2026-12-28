@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -56,7 +57,7 @@ func TestGitHubRateLimitWorkspaceScope(t *testing.T) {
 		t.Fatalf("installations = %+v, configured = %v", result.Installations, result.Configured)
 	}
 	row := result.Installations[0]
-	if row.InstallationID == nil || *row.InstallationID != f.installationID || row.Quota == nil ||
+	if row.AccountLogin != "acme-"+strings.TrimPrefix(f.repo, "agent-review-") || row.Quota == nil ||
 		row.Quota.Remaining != 550 || row.Quota.Limit != 6000 || !row.Quota.Throttled || row.Quota.ObservedAt.IsZero() {
 		t.Fatalf("unexpected installation row: %+v, quota: %+v", row, row.Quota)
 	}

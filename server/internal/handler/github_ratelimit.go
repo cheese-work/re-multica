@@ -9,14 +9,13 @@ import (
 )
 
 type githubQuotaInstallation struct {
-	AccountLogin   string                 `json:"account_login"`
-	InstallationID *int64                 `json:"installation_id,omitempty"`
-	Quota          *ghsnapshot.RateStatus `json:"quota"`
+	AccountLogin string                 `json:"account_login"`
+	Quota        *ghsnapshot.RateStatus `json:"quota"`
 }
 
 func (h *Handler) GetGitHubRateLimit(w http.ResponseWriter, r *http.Request) {
 	id := h.resolveWorkspaceID(r)
-	member, ok := h.requireWorkspaceMember(w, r, id, "workspace not found")
+	_, ok := h.requireWorkspaceMember(w, r, id, "workspace not found")
 	if !ok {
 		return
 	}
@@ -33,7 +32,6 @@ func (h *Handler) GetGitHubRateLimit(w http.ResponseWriter, r *http.Request) {
 	if h.PRRefresh != nil {
 		client = h.PRRefresh.Client()
 	}
-	canManage := roleAllowed(member.Role, "owner", "admin")
 	ids := make([]int64, len(installs))
 	for i, in := range installs {
 		ids[i] = in.InstallationID
@@ -44,9 +42,6 @@ func (h *Handler) GetGitHubRateLimit(w http.ResponseWriter, r *http.Request) {
 	rows := make([]githubQuotaInstallation, 0, len(installs))
 	for _, in := range installs {
 		row := githubQuotaInstallation{AccountLogin: in.AccountLogin}
-		if canManage {
-			row.InstallationID = &in.InstallationID
-		}
 		if quota, known := windows[in.InstallationID]; known {
 			row.Quota = &quota
 		}

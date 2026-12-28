@@ -13,9 +13,8 @@ import (
 type githubRateLimitResponse struct {
 	Configured    bool `json:"configured"`
 	Installations []struct {
-		AccountLogin   string                 `json:"account_login"`
-		InstallationID *int64                 `json:"installation_id,omitempty"`
-		Quota          *ghsnapshot.RateStatus `json:"quota"`
+		AccountLogin string                 `json:"account_login"`
+		Quota        *ghsnapshot.RateStatus `json:"quota"`
 	} `json:"installations"`
 	Callers []ghsnapshot.CallerStat `json:"callers"`
 }
