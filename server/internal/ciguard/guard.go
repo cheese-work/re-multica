@@ -74,6 +74,9 @@ func CheckAppleSim(command, cwd, goos string) string {
 func syncsAppleSim(command, cwd string) bool {
 	for _, segment := range segments(command) {
 		words, _ := commandWords(segment)
+		if _, args := gradleShellWords(segment); gradleNestedScript(args) != "" && syncsAppleSim(gradleNestedScript(args), cwd) {
+			return true
+		}
 		if len(words) > 1 && words[0] == "cd" {
 			cwd = gradlePath(words[1], cwd, "", "")
 		}
