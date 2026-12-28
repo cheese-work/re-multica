@@ -256,4 +256,32 @@ func TestStoppedCheeseDecisionCheck(t *testing.T) {
 	assertState(mentioned, 2, false)
 	assertState(waiting, 1, false)
 	check(true, 0)
+
+	// Dismissing a holds_step card changes the card but leaves the issue idle timestamp alone.
+	quietIssue := newIssue("Quiet issue with a dismissed card", agent)
+	quietCard := addCard(quietIssue)
+	f.Exec(t, `UPDATE comment SET question='{"holds_step":"cheese_decision"}'::jsonb,
+		created_at=now() - interval '1 day' WHERE id=$1`, quietCard)
+	f.Exec(t, "UPDATE issue SET updated_at=now() - interval '1 day' WHERE id=$1", quietIssue)
+	_, err := s.Tasks.Queries.DismissCommentQuestion(ctx, db.DismissCommentQuestionParams{
+		ID: parseTestUUID(t, quietCard), WorkspaceID: ws,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	quietSince := time.Now().Add(-stoppedIssueQuiet)
+	sweep := func() {
+		t.Helper()
+		if _, err := s.checkStoppedIssues(ctx, ws, true, quietSince); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	assertState(quietIssue, 0, false)
+
+	f.Exec(t, "UPDATE comment SET question_answered_at=$2 WHERE id=$1", quietCard, quietSince.Add(-time.Minute))
+	sweep()
+	sweep()
+	assertState(quietIssue, 1, false)
 }

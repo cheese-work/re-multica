@@ -74,7 +74,7 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		}}
 	}
 	payload := map[string]any{"hooks": map[string]any{
-		"PreToolUse":  hook("Bash", "ci-wait-hook"),
+		"PreToolUse":  hook("Bash|Read|Grep", "ci-wait-hook"),
 		"PostToolUse": hook("Bash|Grep|WebFetch|TaskOutput|mcp__.*", "tool-spool-hook"),
 	}}
 	if len(overrides) > 0 || len(deny) > 0 {

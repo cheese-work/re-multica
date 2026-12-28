@@ -58,7 +58,7 @@ WHERE i.workspace_id = @workspace_id
   AND NOT issue_has_open_blockers(i.workspace_id, i.id)
   AND NOT EXISTS (SELECT 1 FROM comment c
                   WHERE c.issue_id = i.id AND c.workspace_id = i.workspace_id AND c.deleted_at IS NULL
-                    AND (c.created_at >= @quiet_since::timestamptz
+                    AND (GREATEST(c.created_at, c.question_answered_at) >= @quiet_since::timestamptz
                          OR (c.question IS NOT NULL AND c.question_answered_at IS NULL)))
 ORDER BY i.id;
 
