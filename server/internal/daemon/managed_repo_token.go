@@ -13,28 +13,26 @@ import (
 // workspace GitHub App token to. Tests point it at a local Git server.
 var managedGitHubRemoteBase = "https://github.com"
 
-// managedRepoToken mints the Managed Bot GitHub App token for one checkout at
-// most once, so the cache clone or fetch and the worktree identity share it.
+// managedRepoToken shares a successful Managed Bot GitHub App response
+// between the cache clone or fetch and the worktree identity.
 type managedRepoToken struct {
-	client      *Client
-	workspaceID string
-	taskID      string
+	client *Client
+	task   activeRepoCheckoutTask
 
 	mu      sync.Mutex
-	fetched bool
 	repoURL string
 	resp    *GitHubRepoTokenResponse
-	err     error
+	lastErr error
 }
 
 func (t *managedRepoToken) get(ctx context.Context, repoURL string) (*GitHubRepoTokenResponse, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.fetched && t.repoURL == repoURL {
-		return t.resp, t.err
+	if t.resp != nil && t.repoURL == repoURL {
+		return t.resp, nil
 	}
-	resp, err := t.client.IssueGitHubRepoToken(ctx, t.workspaceID, t.taskID, repoURL)
-	t.fetched, t.repoURL, t.resp, t.err = true, repoURL, resp, err
+	resp, err := t.client.issueGitHubRepoTokenWithRetry(ctx, t.task, repoURL)
+	t.repoURL, t.resp, t.lastErr = repoURL, resp, err
 	return resp, err
 }
 
@@ -45,10 +43,7 @@ func (t *managedRepoToken) failure() error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.fetched {
-		return nil
-	}
-	return t.err
+	return t.lastErr
 }
 
 // managedCacheRemoteAuth lets the repo cache authenticate its clone and fetch

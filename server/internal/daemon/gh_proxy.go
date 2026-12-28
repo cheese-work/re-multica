@@ -282,23 +282,7 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 			return ghAuthResponse{Mode: "bot", Token: tok}, true
 		}
 
-		// Bind the upstream repo-token call to both the HTTP request context
-		// and the turn's lifetime context so clearActiveRepoCheckoutTask
-		// immediately aborts any in-flight minting call.
-		parentCtx := ctx
-		if task.TaskCtx != nil {
-			parentCtx = task.TaskCtx
-		}
-		tokCtx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
-		var stopReqCancel func() bool
-		if task.TaskCtx != nil && ctx != nil {
-			stopReqCancel = context.AfterFunc(ctx, cancel)
-		}
-		tokenResp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, task.TaskID, repoURL)
-		if stopReqCancel != nil {
-			stopReqCancel()
-		}
-		cancel()
+		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(ctx, task, repoURL)
 
 		if !checkActive() {
 			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false

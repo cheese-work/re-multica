@@ -898,11 +898,11 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		// ensureRepoReady has refreshed the workspace settings: the clone asks
 		// for credentials from inside readiness, after that refresh, and the
 		// worktree below uses the same refreshed mode. The token is minted at
-		// most once per checkout and reused for the worktree's identity.
+		// once on success and reused for the worktree's identity.
 		var managedToken *managedRepoToken
 		checkoutCtx := r.Context()
 		if d.client != nil {
-			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID, taskID: activeTask.TaskID}
+			managedToken = &managedRepoToken{client: d.client, task: activeTask}
 			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, activeTask, req.URL))
 		}
 
@@ -965,7 +965,13 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 
 		var gitIdentity *repocache.GitIdentityConfig
 		if effectiveGitMode == "bot" && managedToken != nil {
-			tokenResp, tokenErr := managedToken.get(r.Context(), req.URL)
+			// A cold checkout may already have exhausted the token retries
+			// during cache sync, even if Git could clone without the token.
+			var tokenResp *GitHubRepoTokenResponse
+			tokenErr := managedToken.failure()
+			if tokenErr == nil {
+				tokenResp, tokenErr = managedToken.get(r.Context(), req.URL)
+			}
 			if tokenErr != nil {
 				d.logger.Warn("repo checkout: failed to resolve managed GitHub App token",
 					"workspace_id", req.WorkspaceID,
@@ -1151,7 +1157,7 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			return
 		}
 		repoURL := "https://github.com/" + repoPath
-		tokenResp, err := d.client.IssueGitHubRepoToken(r.Context(), activeTask.WorkspaceID, activeTask.TaskID, repoURL)
+		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(r.Context(), activeTask, repoURL)
 		if err != nil {
 			d.logger.Warn("git credential helper: token fetch failed",
 				"workspace_id", activeTask.WorkspaceID,
