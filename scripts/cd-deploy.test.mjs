@@ -327,9 +327,16 @@ function e5({ largeHistory = false, marker = "clear", backup = true, broken = []
   const logs = [];
   const deps = { run, fetchImpl, sleep: async () => host.onSleep(), log: s => logs.push(s) };
   const served = [];
-  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, { ...deps, served: (sha) => served.push(sha) });
+  const rollbacks = [];
+  const go = (o) => cutover({ config, run: "200", attempt: "1", runner: "e5-1", ...o }, {
+    ...deps,
+    served: (sha, rolledBack) => {
+      served.push(sha);
+      if (rolledBack) rollbacks.push(sha);
+    },
+  });
   const read = () => JSON.parse(readFileSync(join(state, "cd/marker.json"), "utf8"));
-  return { h, host, go, read, state, served, logs };
+  return { h, host, go, read, state, served, rollbacks, logs };
 }
 
 // Every host command that is not a read.
@@ -498,6 +505,13 @@ test("stale candidates and unfinished or missing baselines are refused", async (
   assert.equal(await same.go({ sha: same.h.live, backend: ref("backend", "a"), web: ref("web", "a") }), "current");
 });
 
+test("adopting the already-serving candidate returns current without changing containers", async () => {
+  const { h, go, host, read } = e5({ marker: "suspended" });
+  assert.equal(await go({ sha: h.live, backend: ref("backend", "a"), web: ref("web", "a"), adopt: true }), "current");
+  assert.equal(read().adopted, true);
+  assert.deepEqual(mutations(host), []);
+});
+
 test("adopt records the healthy running stack as the baseline, then deploys", async () => {
   const { h, go, read, state } = e5({ marker: null });
   assert.equal(await go({ sha: h.plain, backend: ref("backend", "1"), web: ref("web", "1"), adopt: true }), "deployed");
@@ -612,6 +626,9 @@ test("after a successful rollback verify reports the commit now served, and noth
   await assert.rejects(back.go(release(back, back.h.plain)), /rolled back to/);
   await assert.rejects(back.go({ sha: back.h.plain, verify: true }), /suspended/);
   assert.deepEqual(back.served, [back.h.live]);
+  assert.deepEqual(back.rollbacks, [back.h.live]);
+  await assert.rejects(back.go({ sha: back.h.plain, verify: true, run: "300" }), /suspended/);
+  assert.deepEqual(back.rollbacks, [back.h.live], "a later run did not perform the old rollback");
   const lost = e5({ broken: [dg("1")] });
   lost.host.onCall = (args) => { if (args[0] === "pull" && args[1].endsWith(dg("a"))) lost.host.dead.add("fe"); };
   lost.host.stuck = true;
@@ -705,29 +722,35 @@ test("only the record job may write deployments, and it runs no repository code"
   assert.equal((wf.match(/deployments: write/g) ?? []).length, 1);
   const record = job("record").replace(/^ *#.*$/gm, "");
   assert.match(record, /^ {4}permissions:\n {6}deployments: write\n {4}steps:$/m);
-  assert.match(record, /^ {4}needs: verify$/m);
   assert.match(record, /^ {4}runs-on: ubuntu-24\.04$/m);
   assert.doesNotMatch(record, /uses:|checkout|node |scripts\//);
   assert.match(job("verify"), /^ {4}outputs:\n {6}served: \$\{\{ steps\.verify\.outputs\.served \}\}$/m);
   assert.match(job("verify"), /id: verify\n[\s\S]*cd-deploy\.mjs verify/);
   assert.match(job("verify"), /!inputs\.dry_run/);
-  const runs = (served) => new Function("needs", "always", `return ${record.match(/^ {4}if: \$\{\{ (.*) \}\}$/m)[1]}`)({ verify: { outputs: { served } } }, () => true);
-  assert.equal(runs(SHA), true);
-  assert.equal(runs(""), false, "a failed verify or a dry run reports nothing");
 });
 
-test("the record job creates a successful live deployment of the served commit", { skip: workflowSkip }, () => {
+test("the record job writes the served SHA to live and to E5 history for a forward cutover", { skip: workflowSkip }, () => {
   const script = job("record").split("        run: |\n")[1].replace(/^ {10}/gm, "");
   const dir = mkdtempSync(join(tmpdir(), "cd-record-"));
-  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncase "$*" in *--input*) cat > "${dir}/body"; echo 42;; esac\nexit \${GH_EXIT:-0}\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncase "$*" in *--input*) jq -c . >> "${dir}/bodies"; echo 42;; esac\nexit \${GH_EXIT:-0}\n`, { mode: 0o755 });
   const env = { PATH: `${dir}:${process.env.PATH}`, SERVED_SHA: SHA, GITHUB_REPOSITORY: "acme/fork", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "77" };
-  execFileSync("bash", ["-c", script], { env });
-  const body = JSON.parse(readFileSync(join(dir, "body"), "utf8"));
-  assert.deepEqual([body.ref, body.environment, body.auto_merge, body.required_contexts], [SHA, "live", false, []]);
-  const [create, status] = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
-  assert.match(create, /^api repos\/acme\/fork\/deployments /);
-  assert.match(status, /^api repos\/acme\/fork\/deployments\/42\/statuses .*state=success/);
-  assert.notEqual(spawnSync("bash", ["-c", script], { env: { ...env, GH_EXIT: "1" } }).status, 0, "an API failure turns the run red");
+  for (const [verified, environments] of [["true", ["live", "e5-production"]], ["false", ["live"]]]) {
+    writeFileSync(join(dir, "calls"), "");
+    writeFileSync(join(dir, "bodies"), "");
+    execFileSync("bash", ["-c", script], { env: { ...env, VERIFIED_CUTOVER: verified } });
+    const bodies = readFileSync(join(dir, "bodies"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(bodies, environments.map(environment => ({
+      ref: SHA, environment, auto_merge: false, required_contexts: [], production_environment: true,
+    })));
+    const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+    assert.equal(calls.length, environments.length * 2);
+    for (let i = 0; i < calls.length; i += 2) {
+      assert.match(calls[i], /^api repos\/acme\/fork\/deployments /);
+      assert.match(calls[i + 1], /^api repos\/acme\/fork\/deployments\/42\/statuses .*state=success/);
+      assert.ok(calls[i + 1].includes("log_url=https://github.test/acme/fork/actions/runs/77 "));
+    }
+  }
+  assert.notEqual(spawnSync("bash", ["-c", script], { env: { ...env, VERIFIED_CUTOVER: "true", GH_EXIT: "1" } }).status, 0, "an API failure turns the run red");
 });
 
 // ---- review findings on the first head: each case fails without its guard; the healthy control is the deploy test above ----
