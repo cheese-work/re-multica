@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -174,6 +175,11 @@ func (h *Handler) resolveMikaAgent(w http.ResponseWriter, r *http.Request, works
 		return refuseArchivedMika(w, existing)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusInternalServerError, "failed to look up the workspace agent")
+		return db.Agent{}, false, false
+	}
+
+	if !capability.Can(member.Role, capability.AgentCreate, capability.Resource{Visible: true}) {
+		writeError(w, http.StatusForbidden, workspaceManagerOnlyMessage)
 		return db.Agent{}, false, false
 	}
 

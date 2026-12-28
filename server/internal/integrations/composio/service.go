@@ -155,7 +155,15 @@ type Service struct {
 	tools           toolCache
 	// teamConnectGate decides whether a completed team handshake may write
 	// its account; see SetTeamConnectGate.
-	teamConnectGate TeamConnectGate
+	teamConnectGate     TeamConnectGate
+	personalConnectGate PersonalConnectGate
+}
+
+// PersonalConnectGate checks the role of the person who authorized an account.
+type PersonalConnectGate func(ctx context.Context, userID, workspaceID pgtype.UUID) error
+
+func (s *Service) SetPersonalConnectGate(gate PersonalConnectGate) {
+	s.personalConnectGate = gate
 }
 
 // NewService validates its inputs and returns a ready Service. It errors when a
@@ -430,6 +438,11 @@ func (s *Service) CompleteCallback(ctx context.Context, state, status, connected
 	if claims.PersonalWorkspaceID != "" {
 		if workspaceID, err = util.ParseUUID(claims.PersonalWorkspaceID); err != nil {
 			return result, fmt.Errorf("composio: state has invalid workspace id: %w", err)
+		}
+	}
+	if s.personalConnectGate != nil {
+		if err := s.personalConnectGate(ctx, userID, workspaceID); err != nil {
+			return result, err
 		}
 	}
 	if _, err := s.store.UpsertUserComposioConnection(ctx, db.UpsertUserComposioConnectionParams{

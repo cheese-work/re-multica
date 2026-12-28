@@ -222,8 +222,10 @@ function toUnifiedConnections(
 
 export function MulticaMcpTab({
   embeddedView,
+  canCreateToken = true,
 }: {
   embeddedView?: McpSettingsView;
+  canCreateToken?: boolean;
 } = {}) {
   const { t } = useT("settings");
   const locale = useLocale();
@@ -369,7 +371,7 @@ export function MulticaMcpTab({
     currentProvisioned.workspaceId === currentWorkspaceId;
 
   const handleGenerateStaticToken = async () => {
-    if (connecting || client === "cli") return;
+    if (!canCreateToken || connecting || client === "cli") return;
     setConnecting(true);
     try {
       const clientLabel = t(($) => $.multica_mcp.clients[client]);
@@ -669,7 +671,7 @@ export function MulticaMcpTab({
                           </SelectContent>
                         </Select>
 
-                        <Button
+                        {canCreateToken && <Button
                           type="button"
                           size="sm"
                           disabled={connecting}
@@ -679,7 +681,7 @@ export function MulticaMcpTab({
                             <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
                           ) : null}
                           {t(($) => $.multica_mcp.connect_action)}
-                        </Button>
+                        </Button>}
                       </div>
                     </div>
 

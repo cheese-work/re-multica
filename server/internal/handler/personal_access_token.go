@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -95,6 +96,16 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 	}
 	userID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+
+	workspaces, err := h.Queries.ListWorkspaces(r.Context(), parseUUID(userID))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to check workspace access")
+		return
+	}
+	if len(workspaces) > 0 && !hasWorkspaceAction(workspaces, capability.TokenCreate) {
+		writeError(w, http.StatusForbidden, "Guest-only accounts cannot create personal access tokens.")
 		return
 	}
 

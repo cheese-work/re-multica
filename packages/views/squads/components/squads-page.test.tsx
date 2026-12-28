@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { Squad } from "@multica/core/types";
+import type { Squad, Workspace } from "@multica/core/types";
 import {
   useSquadImportHandoffStore,
   type SquadsScope,
@@ -13,6 +13,7 @@ import { SquadsPage } from "./squads-page";
 const mocks = vi.hoisted(() => ({
   v1Enabled: false,
   squads: [] as Squad[],
+  actionAccess: undefined as Workspace["action_access"],
   openModal: vi.fn(),
   viewState: {
     scope: "all" as SquadsScope | null,
@@ -45,7 +46,7 @@ vi.mock("@multica/core/workspace/queries", () => ({
   workspaceKeys: { squads: () => ["squads"] },
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme" }),
+  useCurrentWorkspace: () => ({ id: "ws-1", slug: "acme", action_access: mocks.actionAccess }),
   useWorkspacePaths: () => ({
     squadDetail: (id: string) => `/acme/squads/${id}`,
     agentDetail: (id: string) => `/acme/agents/${id}`,
@@ -106,6 +107,7 @@ function renderPage() {
 beforeEach(() => {
   mocks.squads = [squad("s1", "Strike Team", "me"), squad("s2", "Design Crew", "someone")];
   mocks.v1Enabled = false;
+  mocks.actionAccess = undefined;
   mocks.viewState.scope = "all";
   mocks.viewState.filters = { leaders: [], creators: [] };
   mocks.viewState.setScope.mockReset();
@@ -177,6 +179,24 @@ describe("SquadsPage header", () => {
     await user.click(screen.getByRole("button", { name: "New squad" }));
     await user.click(await screen.findByRole("menuitem", { name: /Import squad/ }));
     expect(mocks.openModal).toHaveBeenCalledWith("import-squad");
+  });
+
+  it("offers blank creation without import for an owner under the workspace policy", async () => {
+    const user = userEvent.setup();
+    mocks.squads = [];
+    mocks.actionAccess = { create_squad: true };
+    useSquadImportHandoffStore.getState().setPending({
+      targetSlug: "acme",
+      file: new File(["zip"], "example.squad"),
+      squadName: "Example",
+      sourceWorkspaceName: "Origin",
+    });
+    renderPage();
+
+    expect(screen.queryByRole("button", { name: "Import squad" })).not.toBeInTheDocument();
+    expect(mocks.openModal).not.toHaveBeenCalled();
+    await user.click(within(screen.getByRole("banner")).getByRole("button", { name: "New squad" }));
+    expect(mocks.openModal).toHaveBeenCalledWith("create-squad");
   });
 
   it("opens export squad from the row menu", async () => {

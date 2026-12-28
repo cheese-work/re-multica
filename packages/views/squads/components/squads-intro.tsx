@@ -26,7 +26,7 @@ export function SquadsIntro({
   onCreate,
   onImport,
 }: {
-  onCreate: () => void;
+  onCreate?: () => void;
   onImport?: () => void;
 }) {
   const { t } = useT("squads");
@@ -47,10 +47,12 @@ export function SquadsIntro({
       ]}
       action={
         <>
-          <Button onClick={onCreate}>
-            <Plus aria-hidden="true" />
-            {t(($) => $.page.new_button)}
-          </Button>
+          {onCreate && (
+            <Button onClick={onCreate}>
+              <Plus aria-hidden="true" />
+              {t(($) => $.page.new_button)}
+            </Button>
+          )}
           {onImport ? (
             <Button variant="outline" onClick={onImport}>
               <Upload aria-hidden="true" />
