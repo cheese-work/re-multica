@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -33,19 +34,9 @@ func (h *Handler) requireDocDeletion(w http.ResponseWriter, r *http.Request, wor
 	if !ok {
 		return false
 	}
-	if roleAllowed(member.Role, "owner", "admin") {
+	if capability.Can(member.Role, capability.DocDeleteAny, capability.Resource{Visible: true, Listed: true}) ||
+		h.isDocItemCreatorOrAgentOwner(r, h.Queries, workspaceID, actorID, creatorType, creatorID) {
 		return true
-	}
-	switch creatorType {
-	case "member":
-		if uuidToString(creatorID) == actorID {
-			return true
-		}
-	case "agent":
-		agent, err := h.Queries.GetAgent(r.Context(), creatorID)
-		if err == nil && agent.WorkspaceID == workspaceID && uuidToString(agent.OwnerID) == actorID {
-			return true
-		}
 	}
 	writeError(w, http.StatusForbidden, noun+" deletion is restricted to its creator, the creating agent's owner, and workspace owners or admins")
 	return false
