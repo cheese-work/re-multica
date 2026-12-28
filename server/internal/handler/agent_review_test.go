@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,7 @@ type fakeReviewGitHub struct {
 	failStatus   bool
 	loseReply    bool          // accept status writes but answer 502
 	stallPost    chan struct{} // the next status write waits for a receive, then a close
+	etags        bool          // attach validators to PR reads
 	nullLabels   bool          // the PR read returns "labels": null
 	posted       []postedReviewStatus
 	statusPosts  atomic.Int32
@@ -93,6 +95,12 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		w.WriteHeader(http.StatusCreated)
 		write(w, map[string]any{"token": "ghs_review_fixture", "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
 			"permissions": map[string]string{"pull_requests": "read", "statuses": g.statusPerm}})
+	})
+	mux.HandleFunc("GET /rate_limit", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Limit", "6000")
+		w.Header().Set("X-RateLimit-Remaining", "550")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+		write(w, map[string]any{})
 	})
 	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
@@ -176,6 +184,11 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.calls.Add(1)
+		g.mu.Lock()
+		if g.etags && strings.Contains(r.URL.Path, "/pulls/") {
+			w.Header().Set("ETag", `"fixture"`)
+		}
+		g.mu.Unlock()
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -314,6 +327,38 @@ func TestAgentReviewPassThenTier2LabelFails(t *testing.T) {
 	f.gh.set(func(g *fakeReviewGitHub) { g.labels = []string{} })
 	f.webhook(t, "unlabeled", nil)
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+}
+
+func TestAgentReviewMergeGateBelowWriteHeadroom(t *testing.T) {
+	t.Setenv("GITHUB_API_HEADROOM_FLOOR", "600")
+	probe := func(t *testing.T, f agentReviewFixture) {
+		t.Helper()
+		var result map[string]any
+		if err := testHandler.PRRefresh.Client().GetFreshJSON(t.Context(), f.installationID, "/rate_limit", &result); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("cold PASS posts success", func(t *testing.T) {
+		f := newAgentReviewFixture(t, "codex")
+		probe(t, f)
+		if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "success" || !out.Posted {
+			t.Fatalf("PASS below floor = %+v, want posted success", out)
+		}
+		wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+	})
+
+	t.Run("hold invalidates warm PASS", func(t *testing.T) {
+		f := newAgentReviewFixture(t, "codex")
+		f.gh.set(func(g *fakeReviewGitHub) { g.etags = true })
+		f.recordPass(t, reviewHeadH, reviewBaseB)
+		wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+
+		probe(t, f)
+		f.gh.set(func(g *fakeReviewGitHub) { g.labels = []string{"hold"} })
+		f.webhook(t, "labeled", nil)
+		wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "hold")
+	})
 }
 
 func TestAgentReviewBaseEditAtSameHeadTurnsPending(t *testing.T) {
