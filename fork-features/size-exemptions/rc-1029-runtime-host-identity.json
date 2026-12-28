@@ -1,0 +1,4 @@
+{
+  "lines": 68,
+  "repayment": "RC-1029 fixes duplicate machine rows for hosts with multiple daemon accounts. Repay through upstream adoption or equivalent production deletions. No committed removal yet."
+}
