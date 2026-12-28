@@ -1019,7 +1019,13 @@ func (h *Handler) ListAppActivity(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "insufficient permissions")
 			return
 		}
-		rows, err = h.Queries.ListTeamAppToolCalls(r.Context(), db.ListTeamAppToolCallsParams{WorkspaceID: workspaceID, ToolkitSlug: slug, Limit: limit})
+		hidden, ok := h.requestHiddenProjects(w, r, uuidToString(workspaceID))
+		if !ok {
+			return
+		}
+		rows, err = h.Queries.ListTeamAppToolCalls(r.Context(), db.ListTeamAppToolCallsParams{
+			WorkspaceID: workspaceID, ToolkitSlug: slug, Limit: limit, HiddenProjectIds: hidden.Param(),
+		})
 	} else {
 		rows, err = h.Queries.ListPersonalAppToolCalls(r.Context(), db.ListPersonalAppToolCallsParams{WorkspaceID: workspaceID, ToolkitSlug: slug, AccountOwnerUserID: owner, Limit: limit})
 	}

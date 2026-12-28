@@ -162,12 +162,16 @@ func (h *Handler) GetRuntimeUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(rt.WorkspaceID))
+	if !ok {
+		return
+	}
 
 	// All runtime reports render in the viewer's tz.
 	viewTZ := h.resolveViewingTZ(r)
 	since := parseSinceParamInTZ(r, 90, viewTZ)
 
-	resp, err := h.listRuntimeUsage(r.Context(), rt.ID, viewTZ, since)
+	resp, err := h.listRuntimeUsage(r.Context(), rt.ID, viewTZ, since, hidden.Param())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list usage")
 		return
@@ -178,12 +182,13 @@ func (h *Handler) GetRuntimeUsage(w http.ResponseWriter, r *http.Request) {
 
 // listRuntimeUsage reads the daily-bucketed trend from task_usage_hourly,
 // applying the viewer's tz to project bucket_hour into local days.
-func (h *Handler) listRuntimeUsage(ctx context.Context, runtimeID pgtype.UUID, tz string, since pgtype.Timestamptz) ([]RuntimeUsageResponse, error) {
+func (h *Handler) listRuntimeUsage(ctx context.Context, runtimeID pgtype.UUID, tz string, since pgtype.Timestamptz, hiddenProjectIDs []pgtype.UUID) ([]RuntimeUsageResponse, error) {
 	resolvedRuntimeID := uuidToString(runtimeID)
 	rows, err := h.Queries.ListRuntimeUsage(ctx, db.ListRuntimeUsageParams{
-		RuntimeID: runtimeID,
-		Since:     since,
-		Tz:        tz,
+		RuntimeID:        runtimeID,
+		Since:            since,
+		HiddenProjectIds: hiddenProjectIDs,
+		Tz:               tz,
 	})
 	if err != nil {
 		return nil, err
@@ -216,11 +221,16 @@ func (h *Handler) GetRuntimeTaskActivity(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(rt.WorkspaceID))
+	if !ok {
+		return
+	}
 
 	viewTZ := h.resolveViewingTZ(r)
 	rows, err := h.Queries.GetRuntimeTaskHourlyActivity(r.Context(), db.GetRuntimeTaskHourlyActivityParams{
-		RuntimeID: rt.ID,
-		Tz:        viewTZ,
+		RuntimeID:        rt.ID,
+		HiddenProjectIds: hidden.Param(),
+		Tz:               viewTZ,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get task activity")
@@ -274,6 +284,10 @@ func (h *Handler) GetRuntimeUsageByAgent(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(rt.WorkspaceID))
+	if !ok {
+		return
+	}
 
 	// No date bucketing — tz only sets the cutoff boundary so "last 30
 	// days" means 30 of the viewer's days. Without a date column the client
@@ -282,8 +296,9 @@ func (h *Handler) GetRuntimeUsageByAgent(w http.ResponseWriter, r *http.Request)
 	since := parseExactSinceParamInTZ(r, 30, viewTZ)
 
 	rows, err := h.Queries.ListRuntimeUsageByAgent(r.Context(), db.ListRuntimeUsageByAgentParams{
-		RuntimeID: rt.ID,
-		Since:     since,
+		RuntimeID:        rt.ID,
+		HiddenProjectIds: hidden.Param(),
+		Since:            since,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list usage by agent")
@@ -347,14 +362,19 @@ func (h *Handler) GetRuntimeUsageByHour(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(rt.WorkspaceID))
+	if !ok {
+		return
+	}
 
 	viewTZ := h.resolveViewingTZ(r)
 	since := parseSinceParamInTZ(r, 30, viewTZ)
 
 	rows, err := h.Queries.GetRuntimeUsageByHour(r.Context(), db.GetRuntimeUsageByHourParams{
-		RuntimeID: rt.ID,
-		Since:     since,
-		Tz:        viewTZ,
+		RuntimeID:        rt.ID,
+		HiddenProjectIds: hidden.Param(),
+		Since:            since,
+		Tz:               viewTZ,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get usage by hour")
