@@ -23,7 +23,11 @@ func runtimeBindingVisibilityRequest(t *testing.T, h *Handler, entry string) (*t
 	ownerID := dbfx.User(t, "Runtime binding owner", uuid.NewString()+"@multica.test")
 	memberID := dbfx.User(t, "Runtime binding member", uuid.NewString()+"@multica.test")
 	dbfx.Member(t, workspaceID, ownerID, "member")
-	dbfx.Member(t, workspaceID, memberID, "member")
+	role := "member"
+	if entry == "mika create" {
+		role = "admin"
+	}
+	dbfx.Member(t, workspaceID, memberID, role)
 	fx := testutil.New(testPool, workspaceID, memberID)
 	runtimeID := fx.Runtime(t, "Shared binding runtime", testutil.Cols{
 		"owner_id": ownerID, "visibility": "public",

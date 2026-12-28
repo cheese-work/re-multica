@@ -107,6 +107,8 @@ Under the list, one line says what happens next: for example *Moves to Done when
 
 Click an entry to open the PR on GitHub. Turning off the **PR sidebar** only hides this block; it doesn't disconnect anything.
 
+In the web app, open **Work → Pull requests** to track linked PRs across the projects you can view. Filter by project or merge queue state, then select a row for its linked issues, checks and review status. If GitHub removes a PR from the merge queue, the detail panel shows the reason when GitHub supplies one.
+
 ## When merged PRs move an issue
 
 A merged PR doesn't necessarily mean the issue is finished, so the workspace decides what a merge does: **Settings → Code → After PRs merge, move the issue to**. Pick `Done` (the default for new workspaces), another started or done status (a custom one such as *Awaiting regression* works too), or **Don't change**. Workspaces that existed before this setting keep their behavior: if merging didn't always complete their issues, they start on **Don't change**.

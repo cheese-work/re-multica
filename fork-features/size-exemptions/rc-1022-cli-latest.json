@@ -1,0 +1,4 @@
+{
+  "lines": 33,
+  "repayment": "RC-1022: remove the fork-specific release lookup when the upstream updater can select a CLI release independently of GitHub Latest, or repay through equivalent production deletions."
+}

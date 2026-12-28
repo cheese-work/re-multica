@@ -111,6 +111,8 @@ export function SquadDetailPage() {
   const { t: tLayout } = useT("layout");
   const { t: tCommon } = useT("common");
   const workspace = useCurrentWorkspace();
+  const canExport = workspace?.action_access?.bulk_export !== false;
+  const canCreateAgent = workspace?.action_access?.create_agent !== false;
   const wsId = useWorkspaceId();
   const p = useWorkspacePaths();
   const router = useNavigation();
@@ -368,7 +370,7 @@ export function SquadDetailPage() {
                 <Link2 className="size-3.5" />
                 {t(($) => $.detail.copy_link)}
               </DropdownMenuItem>
-              {!archived && myRole !== "guest" && (
+              {!archived && canExport && (
                 <DropdownMenuItem
                   onClick={() =>
                     useModalStore.getState().open("export-squad", {
@@ -383,10 +385,10 @@ export function SquadDetailPage() {
               )}
               {canManage && !archived && (
                 <>
-                  <DropdownMenuItem onClick={() => push(createAgentHref)}>
+                  {canCreateAgent && <DropdownMenuItem onClick={() => push(createAgentHref)}>
                     <Bot className="size-3.5" />
                     {t(($) => $.members_tab.create_agent_button)}
-                  </DropdownMenuItem>
+                  </DropdownMenuItem>}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" onClick={() => setConfirmArchive(true)}>
                     <Trash2 className="size-3.5" />

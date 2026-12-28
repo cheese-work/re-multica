@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -133,9 +134,7 @@ func (h *Handler) writeMachineRuns(w http.ResponseWriter, r *http.Request, rt db
 func (h *Handler) machineRuns(r *http.Request, rt db.AgentRuntime, member db.Member, move func(db.AgentTaskQueue) bool) ([]machineRunResponse, error) {
 	ctx, wsID := r.Context(), uuidToString(rt.WorkspaceID)
 	params := db.ListMachineRunsParams{WorkspaceID: rt.WorkspaceID, DaemonID: rt.DaemonID.String}
-	if !roleAllowed(member.Role, "owner", "admin") {
-		params.OwnerID = member.UserID
-	}
+	params.OwnerID = machineRuntimeOwnerFilter(member, capability.RunReadAny)
 	hidden, err := h.hiddenProjects(r, wsID)
 	if err != nil {
 		return nil, err

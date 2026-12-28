@@ -58,7 +58,7 @@ func projectMemberIDs(t *testing.T, projectID string) map[string]bool {
 func updateProjectAs(t *testing.T, userID, projectID string, body map[string]any) *testutil.Response {
 	t.Helper()
 	req := withURLParam(asUser(newRequest(http.MethodPut, "/api/projects/"+projectID, body), userID), "id", projectID)
-	return testutil.Call(t, testHandler.UpdateProject, req)
+	return testutil.Call(t, testHandler.UpdateProject, withAudienceTestSession(req))
 }
 
 // The unread badge is computed in SQL, apart from the request-level hidden
@@ -643,7 +643,7 @@ func TestProjectUpdateMemberIDsAreNeverDropped(t *testing.T) {
 			t.Fatal("a refused switch still changed the project")
 		}
 		// The web app's access dialog restates the current list.
-		updateProjectAs(t, testUserID, f.projectID, map[string]any{"visibility": "workspace", "member_ids": []string{testUserID, f.insider, plain}}).
+		updateProjectAs(t, testUserID, f.projectID, map[string]any{"visibility": "workspace", "confirm_audience_expansion": true, "member_ids": []string{testUserID, f.insider, plain}}).
 			Want(http.StatusOK)
 		if visibility() != projectaccess.VisibilityWorkspace {
 			t.Fatal("project did not turn workspace-visible")

@@ -677,6 +677,8 @@ import {
   IssueEnvironmentCommandSchema,
   EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
   IssuePullRequestSummariesResponseSchema,
+  WorkspacePullRequestsSchema,
+  type WorkspacePullRequest,
   ResourceLabelsResponseSchema,
   EMPTY_LABEL,
   EMPTY_LIST_LABELS_RESPONSE,
@@ -6145,8 +6147,9 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/description/edits" });
   }
 
-  async deleteProject(id: string): Promise<void> {
-    await this.fetch(`/api/projects/${id}`, { method: "DELETE" });
+  async deleteProject(id: string, releaseArchivedAutopilots = false): Promise<void> {
+    const query = releaseArchivedAutopilots ? "?release_archived_autopilots=true" : "";
+    await this.fetch(`/api/projects/${id}${query}`, { method: "DELETE" });
   }
 
   async archiveProject(id: string): Promise<ArchiveProjectResponse> {
@@ -7240,6 +7243,12 @@ export class ApiClient {
       EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
       { endpoint: "GET /api/issues/pull-requests" },
     );
+  }
+
+  async listWorkspacePullRequests(workspaceId: string, signal?: AbortSignal) {
+    const path = "/api/issues/pull-requests?details=true";
+    const raw = await this.fetch<unknown>(path, { headers: workspaceHeader({ workspaceId }), signal });
+    return parseWithFallback<{ pull_requests: WorkspacePullRequest[] }>(raw, WorkspacePullRequestsSchema, { pull_requests: [] }, { endpoint: "GET " + path });
   }
 
   /** Link a PR the workspace already mirrors, by pasted URL or by id (undo). */

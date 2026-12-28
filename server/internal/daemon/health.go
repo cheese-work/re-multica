@@ -34,6 +34,9 @@ type HealthResponse struct {
 	UpdateAck *UpdateAck `json:"update_ack,omitempty"`
 	// UpdateReady tells the helper this daemon could acknowledge a release.
 	UpdateReady string `json:"update_ready,omitempty"`
+	// UpdateWorkSettled is the managed updater's work check. A false value
+	// is explicit, and an absent field means the daemon cannot confirm it.
+	UpdateWorkSettled *bool `json:"update_work_settled,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -673,6 +676,11 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 		// Read before the task count: a claim becomes a task before it ends.
 		d.claimMu.Lock()
 		claims := d.claimsInFlight
+		var updateWorkSettled *bool
+		if d.updateGate != nil {
+			settled := d.workSettledLocked()
+			updateWorkSettled = &settled
+		}
 		d.claimMu.Unlock()
 
 		resp := HealthResponse{
@@ -704,6 +712,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			ClaimsPausedReason:  d.claimsPausedReason(),
 			UpdateAck:           d.updateGate.ack(d.allRuntimeIDs()),
 			UpdateReady:         d.updateGate.ready(d.allRuntimeIDs(), d.wsHeartbeatFreshness()),
+			UpdateWorkSettled:   updateWorkSettled,
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,
@@ -898,11 +907,11 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		// ensureRepoReady has refreshed the workspace settings: the clone asks
 		// for credentials from inside readiness, after that refresh, and the
 		// worktree below uses the same refreshed mode. The token is minted at
-		// most once per checkout and reused for the worktree's identity.
+		// once on success and reused for the worktree's identity.
 		var managedToken *managedRepoToken
 		checkoutCtx := r.Context()
 		if d.client != nil {
-			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID, taskID: activeTask.TaskID}
+			managedToken = &managedRepoToken{client: d.client, task: activeTask}
 			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, activeTask, req.URL))
 		}
 
@@ -965,7 +974,13 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 
 		var gitIdentity *repocache.GitIdentityConfig
 		if effectiveGitMode == "bot" && managedToken != nil {
-			tokenResp, tokenErr := managedToken.get(r.Context(), req.URL)
+			// A cold checkout may already have exhausted the token retries
+			// during cache sync, even if Git could clone without the token.
+			var tokenResp *GitHubRepoTokenResponse
+			tokenErr := managedToken.failure()
+			if tokenErr == nil {
+				tokenResp, tokenErr = managedToken.get(r.Context(), req.URL)
+			}
 			if tokenErr != nil {
 				d.logger.Warn("repo checkout: failed to resolve managed GitHub App token",
 					"workspace_id", req.WorkspaceID,
@@ -1151,7 +1166,7 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			return
 		}
 		repoURL := "https://github.com/" + repoPath
-		tokenResp, err := d.client.IssueGitHubRepoToken(r.Context(), activeTask.WorkspaceID, activeTask.TaskID, repoURL)
+		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(r.Context(), activeTask, repoURL, gitCredentialRepoTokenLimits)
 		if err != nil {
 			d.logger.Warn("git credential helper: token fetch failed",
 				"workspace_id", activeTask.WorkspaceID,

@@ -89,3 +89,17 @@ upload and dispatch the workflow again. Do not bypass the gate with a direct
 For a faulty release, publish a higher patch version through the same gate.
 Do not move Latest backwards. Removing `make_latest: false` reintroduces the
 incomplete-release window and is not a version rollback.
+
+## Re-Multica CLI releases
+
+Run [Release](https://github.com/cheese-work/re-multica/actions/workflows/release.yml)
+from protected `main`. The default dispatch builds and runs the CLI on the four
+macOS and Linux targets and uploads Actions artifacts. Select
+`publish_fork_cli` to publish those builds with `checksums.txt` as the latest
+public release. The version comes from the web package version and the
+commit's time in ICT, using the same format as CD qualification.
+
+The installer and public CLI updater both use this repository's latest
+release. Publish the first CLI release before merging the installer and web
+command changes. Keep the latest marker on a complete CLI release. Create
+other releases with `--latest=false`.

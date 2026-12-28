@@ -551,12 +551,12 @@ export function isV1SettingsPath(
  */
 export function isV1IssuesPath(
   pathname: string,
-  paths: Pick<WorkspacePaths, "issues" | "myIssues" | "views">,
+  paths: Pick<WorkspacePaths, "issues" | "myIssues" | "views" | "pullRequests">,
 ): boolean {
   return (
     pathWithin(pathname, paths.issues()) ||
     pathWithin(pathname, paths.myIssues()) ||
-    pathWithin(pathname, paths.views())
+    pathWithin(pathname, paths.views()) || pathname === paths.pullRequests()
   );
 }
 

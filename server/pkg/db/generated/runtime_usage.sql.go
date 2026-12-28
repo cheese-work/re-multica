@@ -14,15 +14,17 @@ import (
 const getRuntimeTaskHourlyActivity = `-- name: GetRuntimeTaskHourlyActivity :many
 SELECT EXTRACT(HOUR FROM started_at AT TIME ZONE $2::text)::int AS hour,
        COUNT(*)::int AS count
-FROM agent_task_queue
+FROM agent_task_queue atq
 WHERE runtime_id = $1 AND started_at IS NOT NULL
+  AND ($3::uuid[] IS NULL OR rollup_task_visible(atq, $3::uuid[]))
 GROUP BY hour
 ORDER BY hour
 `
 
 type GetRuntimeTaskHourlyActivityParams struct {
-	RuntimeID pgtype.UUID `json:"runtime_id"`
-	Tz        string      `json:"tz"`
+	RuntimeID        pgtype.UUID   `json:"runtime_id"`
+	Tz               string        `json:"tz"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
 }
 
 type GetRuntimeTaskHourlyActivityRow struct {
@@ -34,7 +36,7 @@ type GetRuntimeTaskHourlyActivityRow struct {
 // tz so "this runtime is busy in the afternoon" actually means
 // the operator's afternoon, not UTC's.
 func (q *Queries) GetRuntimeTaskHourlyActivity(ctx context.Context, arg GetRuntimeTaskHourlyActivityParams) ([]GetRuntimeTaskHourlyActivityRow, error) {
-	rows, err := q.db.Query(ctx, getRuntimeTaskHourlyActivity, arg.RuntimeID, arg.Tz)
+	rows, err := q.db.Query(ctx, getRuntimeTaskHourlyActivity, arg.RuntimeID, arg.Tz, arg.HiddenProjectIds)
 	if err != nil {
 		return nil, err
 	}
@@ -70,15 +72,17 @@ SELECT
 FROM task_usage tu
 JOIN agent_task_queue atq ON atq.id = tu.task_id
 WHERE atq.runtime_id = $1
-  AND tu.created_at >= $3::timestamptz
+  AND ($3::uuid[] IS NULL OR rollup_task_visible(atq, $3::uuid[]))
+  AND tu.created_at >= $4::timestamptz
 GROUP BY EXTRACT(HOUR FROM tu.created_at AT TIME ZONE $2::text), tu.model
 ORDER BY hour, tu.model
 `
 
 type GetRuntimeUsageByHourParams struct {
-	RuntimeID pgtype.UUID        `json:"runtime_id"`
-	Tz        string             `json:"tz"`
-	Since     pgtype.Timestamptz `json:"since"`
+	RuntimeID        pgtype.UUID        `json:"runtime_id"`
+	Tz               string             `json:"tz"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	Since            pgtype.Timestamptz `json:"since"`
 }
 
 type GetRuntimeUsageByHourRow struct {
@@ -105,7 +109,12 @@ type GetRuntimeUsageByHourRow struct {
 // Hours are extracted in the viewer's tz via @tz so afternoon
 // work bucketed at UTC 06:00 lands in 14:00 for a UTC+8 viewer.
 func (q *Queries) GetRuntimeUsageByHour(ctx context.Context, arg GetRuntimeUsageByHourParams) ([]GetRuntimeUsageByHourRow, error) {
-	rows, err := q.db.Query(ctx, getRuntimeUsageByHour, arg.RuntimeID, arg.Tz, arg.Since)
+	rows, err := q.db.Query(ctx, getRuntimeUsageByHour,
+		arg.RuntimeID,
+		arg.Tz,
+		arg.HiddenProjectIds,
+		arg.Since,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +148,7 @@ func (q *Queries) GetRuntimeUsageByHour(ctx context.Context, arg GetRuntimeUsage
 
 const listRuntimeUsage = `-- name: ListRuntimeUsage :many
 SELECT
-    DATE(bucket_hour AT TIME ZONE $2::text) AS date,
+    DATE(bucket_hour AT TIME ZONE $1::text) AS date,
     LOWER(provider) AS provider,
     model,
     SUM(input_tokens)::bigint        AS input_tokens,
@@ -151,17 +160,16 @@ SELECT
     SUM(COALESCE(uncosted_output_tokens, output_tokens))::bigint         AS uncosted_output_tokens,
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens
-FROM task_usage_hourly
-WHERE runtime_id = $1
-  AND bucket_hour >= $3::timestamptz
-GROUP BY DATE(bucket_hour AT TIME ZONE $2::text), LOWER(provider), model
-ORDER BY DATE(bucket_hour AT TIME ZONE $2::text) DESC, LOWER(provider), model
+FROM rollup_usage_hourly(NULL, $2::uuid, $3::timestamptz, $4::uuid[]) AS u
+GROUP BY DATE(bucket_hour AT TIME ZONE $1::text), LOWER(provider), model
+ORDER BY DATE(bucket_hour AT TIME ZONE $1::text) DESC, LOWER(provider), model
 `
 
 type ListRuntimeUsageParams struct {
-	RuntimeID pgtype.UUID        `json:"runtime_id"`
-	Tz        string             `json:"tz"`
-	Since     pgtype.Timestamptz `json:"since"`
+	Tz               string             `json:"tz"`
+	RuntimeID        pgtype.UUID        `json:"runtime_id"`
+	Since            pgtype.Timestamptz `json:"since"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
 }
 
 type ListRuntimeUsageRow struct {
@@ -191,7 +199,12 @@ type ListRuntimeUsageRow struct {
 // provider is LOWER()-normalized so mixed-case historical rows merge
 // (same reason as ListRuntimeUsageByAgent below).
 func (q *Queries) ListRuntimeUsage(ctx context.Context, arg ListRuntimeUsageParams) ([]ListRuntimeUsageRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeUsage, arg.RuntimeID, arg.Tz, arg.Since)
+	rows, err := q.db.Query(ctx, listRuntimeUsage,
+		arg.Tz,
+		arg.RuntimeID,
+		arg.Since,
+		arg.HiddenProjectIds,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -241,14 +254,16 @@ SELECT
 FROM task_usage tu
 JOIN agent_task_queue atq ON atq.id = tu.task_id
 WHERE atq.runtime_id = $1
-  AND tu.created_at >= $2::timestamptz
+  AND ($2::uuid[] IS NULL OR rollup_task_visible(atq, $2::uuid[]))
+  AND tu.created_at >= $3::timestamptz
 GROUP BY atq.agent_id, LOWER(tu.provider), tu.model
 ORDER BY atq.agent_id, LOWER(tu.provider), tu.model
 `
 
 type ListRuntimeUsageByAgentParams struct {
-	RuntimeID pgtype.UUID        `json:"runtime_id"`
-	Since     pgtype.Timestamptz `json:"since"`
+	RuntimeID        pgtype.UUID        `json:"runtime_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	Since            pgtype.Timestamptz `json:"since"`
 }
 
 type ListRuntimeUsageByAgentRow struct {
@@ -279,7 +294,7 @@ type ListRuntimeUsageByAgentRow struct {
 // provider is LOWER()-normalized so mixed-case historical rows merge with
 // new rows (see ListDashboardUsageDaily in task_usage.sql).
 func (q *Queries) ListRuntimeUsageByAgent(ctx context.Context, arg ListRuntimeUsageByAgentParams) ([]ListRuntimeUsageByAgentRow, error) {
-	rows, err := q.db.Query(ctx, listRuntimeUsageByAgent, arg.RuntimeID, arg.Since)
+	rows, err := q.db.Query(ctx, listRuntimeUsageByAgent, arg.RuntimeID, arg.HiddenProjectIds, arg.Since)
 	if err != nil {
 		return nil, err
 	}

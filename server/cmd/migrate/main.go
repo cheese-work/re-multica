@@ -179,6 +179,7 @@ var concurrentIndexCleanups = map[string]string{
 	"990026_preview_proof_issue_index":                          "idx_preview_proof_issue",
 	"990032_workspace_setup_target_index":                       "workspace_setup_target_idx",
 	"990030_workspace_setup_source_index":                       "workspace_setup_source_idx",
+	"990052_comment_search_body_index":                          "idx_comment_search_body_fold",
 	"990036_comment_search_fold_index":                          "idx_comment_search_fold",
 	"990041_doc_project_idx":                                    "doc_project_idx",
 	"990044_doc_attachment_idx":                                 "doc_attachment_idx",
@@ -639,6 +640,13 @@ var preMigrationHooks = func() map[string]preMigrationHook {
 	}
 	for version, index := range concurrentIndexCleanups {
 		hooks[version] = cleanupInvalidConcurrentIndexHook(index)
+	}
+	prepareCommentSearchIndex := hooks["990052_comment_search_body_index"]
+	hooks["990052_comment_search_body_index"] = func(ctx context.Context, pool *pgxpool.Pool) error {
+		if err := backfillCommentSearchBody(ctx, pool); err != nil {
+			return err
+		}
+		return prepareCommentSearchIndex(ctx, pool)
 	}
 	return hooks
 }()

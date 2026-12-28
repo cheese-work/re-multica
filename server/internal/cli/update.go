@@ -32,6 +32,13 @@ import (
 const ChecksumManifestName = "checksums.txt"
 
 const defaultReleaseAPIBaseURL = "https://api.github.com"
+const upstreamReleaseRepository = "multica-ai/multica"
+
+// Set by the fork's public CLI build. Source and server-qualified builds keep
+// their existing release source.
+var releaseRepository = upstreamReleaseRepository
+
+func UsesForkCLIRelease() bool { return releaseRepository != upstreamReleaseRepository }
 
 // MULTICA_RELEASE_API_BASE_URL points at a GitHub Releases API-compatible
 // mirror. MULTICA_RELEASE_DOWNLOAD_BASE_URL points at an artifact mirror
@@ -62,9 +69,11 @@ func releaseAssetDownloadURL(assetName, targetVersion, fallback string) string {
 
 // GitHubRelease is the subset of the GitHub releases API response we need.
 type GitHubRelease struct {
-	TagName string               `json:"tag_name"`
-	HTMLURL string               `json:"html_url"`
-	Assets  []GitHubReleaseAsset `json:"assets"`
+	TagName    string               `json:"tag_name"`
+	HTMLURL    string               `json:"html_url"`
+	Draft      bool                 `json:"draft"`
+	Prerelease bool                 `json:"prerelease"`
+	Assets     []GitHubReleaseAsset `json:"assets"`
 }
 
 // IsReleaseVersion reports whether v looks like a tagged release version
@@ -253,54 +262,75 @@ func verifyAssetSHA256(data []byte, expectedHex, assetName string) error {
 }
 
 func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
-	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
-	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/tags/"+url.PathEscape(tag), nil)
-	if err != nil {
-		return nil, err
+	if UsesForkCLIRelease() && !IsMirrorVersion(tag) {
+		return nil, fmt.Errorf("invalid fork CLI release tag %q", tag)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
+	return fetchRelease("tags/" + url.PathEscape(tag))
+}
 
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("release API returned %d", resp.StatusCode)
+// FetchLatestRelease fetches the latest release from the build's repository.
+func FetchLatestRelease() (*GitHubRelease, error) {
+	release, err := fetchRelease("latest")
+	if err != nil || !UsesForkCLIRelease() || isForkCLIRelease(release) {
+		return release, err
 	}
 
+	// Deploy artifacts can claim GitHub Latest. Find a published CLI release
+	// in that case, keeping the archive and manifest on the same tag.
+	const pageSize = 100
+	for page := 1; ; page++ {
+		var releases []GitHubRelease
+		if err := fetchReleaseJSON(fmt.Sprintf("?per_page=%d&page=%d", pageSize, page), &releases); err != nil {
+			return nil, err
+		}
+		for i := range releases {
+			if isForkCLIRelease(&releases[i]) {
+				return &releases[i], nil
+			}
+		}
+		if len(releases) < pageSize {
+			break
+		}
+	}
+	return nil, fmt.Errorf("no published fork CLI release found (GitHub Latest is %q)", release.TagName)
+}
+
+func isForkCLIRelease(release *GitHubRelease) bool {
+	if release.Draft || release.Prerelease || !IsMirrorVersion(release.TagName) {
+		return false
+	}
+	_, archiveErr := findReleaseAsset(release.Assets, release.TagName, runtime.GOOS, runtime.GOARCH)
+	_, manifestErr := findChecksumManifestAsset(release.Assets)
+	return archiveErr == nil && manifestErr == nil
+}
+
+func fetchRelease(path string) (*GitHubRelease, error) {
 	var release GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := fetchReleaseJSON("/"+path, &release); err != nil {
 		return nil, err
 	}
 	return &release, nil
 }
 
-// FetchLatestRelease fetches the latest release tag from the multica GitHub repo.
-func FetchLatestRelease() (*GitHubRelease, error) {
+func fetchReleaseJSON(path string, target any) error {
 	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
-	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/latest", nil)
+	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/"+releaseRepository+"/releases"+path, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("release API returned %d", resp.StatusCode)
+		return fmt.Errorf("release API returned %d", resp.StatusCode)
 	}
 
-	var release GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return nil, err
-	}
-	return &release, nil
+	return json.NewDecoder(resp.Body).Decode(target)
 }
 
 // knownBrewPrefixes lists the install roots Homebrew uses on each platform.

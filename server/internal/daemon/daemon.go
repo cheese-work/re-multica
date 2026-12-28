@@ -1096,6 +1096,7 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.runUpdateFn = d.runUpdate
 	d.updateGate = newUpdateGate(cfg.UpdateJournalDir)
 	client.holdSince = d.providerHoldSince
+	client.sandboxReport = d.runtimeSandboxReport
 	return d
 }
 
@@ -3364,6 +3365,7 @@ func (d *Daemon) registerRuntimesForWorkspaceBatchLocked(ctx context.Context, wo
 		"failed_profiles":   failedProfiles,
 	}
 
+	req["sandboxes"] = d.registerSandboxReports(runtimes)
 	resp, err := d.client.Register(ctx, req)
 	if err != nil {
 		return nil, "", fmt.Errorf("register runtimes: %w", err)
@@ -3414,6 +3416,7 @@ func (d *Daemon) registerBuiltinRuntimesForWorkspaceLocked(ctx context.Context, 
 		// report profile failures either.
 		"failed_profiles": []map[string]string{},
 	}
+	req["sandboxes"] = d.registerSandboxReports(runtimes)
 	resp, err := d.client.Register(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("register builtin runtimes: %w", err)
@@ -6059,7 +6062,8 @@ const (
 // tryBeginServerUpdate atomically claims update ownership, pauses new claims,
 // and lets any claim already in flight finish its handoff. An empty claim can
 // therefore never starve an update; a claim that returns work increments
-// activeTasks before exitClaim, so the final check still defers safely.
+// activeTasks before exitClaim. The final check also catches a lost reply
+// or a terminal report still awaiting delivery.
 func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireResult {
 	if !d.updating.CompareAndSwap(false, true) {
 		return serverUpdateAlreadyRunning
@@ -6079,7 +6083,7 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 	for {
 		d.claimMu.Lock()
 		if d.claimsInFlight == 0 {
-			if d.activeTasks.Load() == 0 {
+			if d.workSettledLocked() {
 				d.claimMu.Unlock()
 				return serverUpdateAcquired
 			}
@@ -6119,7 +6123,7 @@ func (d *Daemon) installUpdate(targetVersion string) (string, error) {
 		d.logger.Info("updating CLI from the server release mirror...", "target_version", targetVersion)
 		return updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
 	}
-	if cli.IsBrewInstall() {
+	if !cli.UsesForkCLIRelease() && cli.IsBrewInstall() {
 		d.logger.Info("updating CLI via Homebrew...")
 		out, err := cli.UpdateViaBrew()
 		if err != nil {
@@ -6223,9 +6227,25 @@ func (d *Daemon) exitClaim() {
 	d.claimsInFlight--
 }
 
-// trySetClaimBarrier atomically pauses new ClaimTask calls if the daemon is
-// fully idle (no claims in flight, no tasks running). Returns true if the
-// caller now holds the barrier and must release it with releaseClaimBarrier
+// workSettledLocked requires claimMu to be held so a new claim cannot slip
+// in between checking for unsettled work and acquiring the barrier.
+func (d *Daemon) workSettledLocked() bool {
+	if d.claimsInFlight > 0 || d.activeTasks.Load() > 0 {
+		return false
+	}
+	d.claimRecoveryMu.Lock() // order: claimMu, then claimRecoveryMu
+	recoveryPending := d.claimRecoveryPending
+	d.claimRecoveryMu.Unlock()
+	if recoveryPending {
+		return false
+	}
+
+	return d.terminalReports == nil || d.terminalReports.settled()
+}
+
+// trySetClaimBarrier atomically pauses new ClaimTask calls if the daemon has
+// no unsettled work. Returns true if the caller now holds the barrier and
+// must release it with releaseClaimBarrier
 // on every non-restart exit path; false if the daemon is busy and the caller
 // should defer to the next tick. Used by tryAutoUpdate to close the race
 // where a task slips in between the cheap pre-fetch idle check and the
@@ -6237,7 +6257,7 @@ func (d *Daemon) trySetClaimBarrier() bool {
 	// double-acquires: two holders both believe they own it, and whichever
 	// finishes first releases it out from under the other. tryBeginServerUpdate
 	// makes the same check for the same reason.
-	if d.pauseClaims || d.claimsInFlight > 0 || d.activeTasks.Load() > 0 {
+	if d.pauseClaims || !d.workSettledLocked() {
 		return false
 	}
 	d.pauseClaims = true

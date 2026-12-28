@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -103,20 +104,29 @@ func normalizeIssuePrefix(raw string) (string, bool) {
 
 const issuePrefixFormatError = "issue prefix must be 1-10 uppercase letters or digits"
 
+type WorkspaceActionAccess struct {
+	CreateAgent bool `json:"create_agent"`
+	CreateSquad bool `json:"create_squad"`
+	BulkExport  bool `json:"bulk_export"`
+	ConnectApp  bool `json:"connect_app"`
+	CreateToken bool `json:"create_token"`
+}
+
 type WorkspaceResponse struct {
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Slug         string          `json:"slug"`
-	Description  *string         `json:"description"`
-	Context      *string         `json:"context"`
-	Settings     any             `json:"settings"`
-	Repos        any             `json:"repos"`
-	IssuePrefix  string          `json:"issue_prefix"`
-	AvatarURL    *string         `json:"avatar_url"`
-	FeatureFlags map[string]bool `json:"feature_flags,omitempty"`
-	CreatedAt    string          `json:"created_at"`
-	UpdatedAt    string          `json:"updated_at"`
-	PinnedAt     *string         `json:"pinned_at,omitempty"`
+	ActionAccess *WorkspaceActionAccess `json:"action_access,omitempty"`
+	ID           string                 `json:"id"`
+	Name         string                 `json:"name"`
+	Slug         string                 `json:"slug"`
+	Description  *string                `json:"description"`
+	Context      *string                `json:"context"`
+	Settings     any                    `json:"settings"`
+	Repos        any                    `json:"repos"`
+	IssuePrefix  string                 `json:"issue_prefix"`
+	AvatarURL    *string                `json:"avatar_url"`
+	FeatureFlags map[string]bool        `json:"feature_flags,omitempty"`
+	CreatedAt    string                 `json:"created_at"`
+	UpdatedAt    string                 `json:"updated_at"`
+	PinnedAt     *string                `json:"pinned_at,omitempty"`
 }
 
 func (h *Handler) evaluateWorkspaceFeatureFlags(ctx context.Context, workspaceID, userID string) map[string]bool {
@@ -173,7 +183,15 @@ var guestWorkspaceSettings = []string{
 // The fields stay present, empty, so every client parses the same shape.
 func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceResponse {
 	resp := h.workspaceToResponse(w)
-	if !projectaccess.IsGuestRole(role) {
+	visible := capability.Resource{Visible: true, Listed: true}
+	resp.ActionAccess = &WorkspaceActionAccess{
+		CreateAgent: capability.Can(role, capability.AgentCreate, visible),
+		CreateSquad: capability.Can(role, capability.SquadCreate, visible),
+		BulkExport:  capability.Can(role, capability.BulkExport, visible),
+		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
+		CreateToken: capability.Can(role, capability.TokenCreate, visible),
+	}
+	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
 	}
 	settings := map[string]any{}
@@ -752,8 +770,8 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 	// A guest sees the members, itself, and only those guests it shares a
 	// project with: guests are often outside people who should not learn of
 	// each other. Nobody's projects are listed to a guest.
-	requester, _ := ctxMember(r.Context())
-	requesterIsGuest := projectaccess.IsGuestRole(requester.Role)
+	requester, hasRequester := ctxMember(r.Context())
+	requesterIsGuest := hasRequester && !capability.Can(requester.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true})
 	includeGuests := clientRendersGuestRole(r)
 	// Everyone else sees a guest's grants only on projects they can see
 	// themselves: a private project's id is not shown outside its members,

@@ -2,10 +2,10 @@
 # Multica installer — installs the CLI and optionally provisions a self-host server.
 #
 # Install / upgrade CLI only:
-#   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash
 #
 # Install CLI + provision self-host server:
-#   curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server
+#   curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --with-server
 #
 # After installation, run `multica setup` to configure your environment.
 #
@@ -17,7 +17,7 @@ set -euo pipefail
 REPO_URL="https://github.com/multica-ai/multica.git"
 REPO_WEB_URL="https://github.com/multica-ai/multica"  # without .git, for GitHub web APIs
 INSTALL_DIR="${MULTICA_INSTALL_DIR:-$HOME/.multica/server}"
-BREW_PACKAGE="multica-ai/tap/multica"
+CLI_REPO_URL="https://github.com/cheese-work/re-multica"
 
 # Host ports Compose reported after `up -d`; set by setup_server and reused by
 # the summary so the health check and the printed URLs cannot diverge.
@@ -218,88 +218,63 @@ detect_os() {
 # ---------------------------------------------------------------------------
 # CLI Installation
 # ---------------------------------------------------------------------------
-_dump_brew_log() {
-  local log="$1"
-  if [ -s "$log" ]; then
-    warn "Homebrew output (last 80 lines):"
-    tail -n 80 "$log" | sed 's/^/  /' >&2
+latest_cli_tag() {
+  local tag entries
+  local pattern='^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{8}-[0-9]{4}$'
+  tag="$(curl -fsSI "$CLI_REPO_URL/releases/latest" |
+    awk -v prefix="$CLI_REPO_URL/releases/tag/" '
+      tolower($1) == "location:" && index($2, prefix) == 1 {
+        sub(/\r$/, "", $2); print substr($2, length(prefix) + 1)
+      }')" || tag=""
+  if [[ "$tag" =~ $pattern ]]; then
+    printf '%s' "$tag"
+    return
   fi
-}
 
-install_cli_brew() {
-  info "Installing Multica CLI via Homebrew..."
-  local brew_log
-  brew_log=$(mktemp)
-  if ! brew tap multica-ai/tap >"$brew_log" 2>&1; then
-    warn "Failed to add Homebrew tap. Falling back to GitHub Releases binary install."
-    _dump_brew_log "$brew_log"
-    rm -f "$brew_log"
-    return 1
-  fi
-  # brew install exits non-zero if already installed on older Homebrew versions
-  if ! brew install "$BREW_PACKAGE" >"$brew_log" 2>&1; then
-    if brew list "$BREW_PACKAGE" >/dev/null 2>&1; then
-      rm -f "$brew_log"
-      ok "Multica CLI already installed via Homebrew"
-    else
-      warn "Failed to install multica via Homebrew. Falling back to GitHub Releases binary install."
-      _dump_brew_log "$brew_log"
-      rm -f "$brew_log"
-      return 1
+  # The public release feed is also available on systems without a JSON parser.
+  entries="$(curl -fsSL "$CLI_REPO_URL/releases.atom" |
+    sed -n 's|^[[:space:]]*<id>tag:github.com,2008:Repository/[0-9][0-9]*/\([^<]*\)</id>[[:space:]]*$|\1|p')" || return 1
+  while IFS= read -r tag; do
+    if [[ "$tag" =~ $pattern ]]; then
+      printf '%s' "$tag"
+      return
     fi
-  else
-    rm -f "$brew_log"
-    ok "Multica CLI installed via Homebrew"
-  fi
+  done <<<"$entries"
+  return 1
 }
 
-install_cli_binary() {
-  info "Installing Multica CLI from GitHub Releases..."
-
-  # Get latest release tag
-  local latest
-  latest=$(curl -sI "$REPO_WEB_URL/releases/latest" 2>/dev/null | grep -i '^location:' | sed 's/.*tag\///' | tr -d '\r\n' || true)
-  if [ -z "$latest" ]; then
-    fail "Could not determine latest release. Check your network connection."
-  fi
-
-  local version="${latest#v}"
-  local url="https://github.com/multica-ai/multica/releases/download/${latest}/multica-cli-${version}-${OS}-${ARCH}.tar.gz"
-  local tmp_dir
-  tmp_dir=$(mktemp -d)
-
-  info "Downloading $url ..."
-  if ! curl -fsSL "$url" -o "$tmp_dir/multica.tar.gz"; then
-    rm -rf "$tmp_dir"
-    fail "Failed to download CLI binary."
-  fi
-
-  tar -xzf "$tmp_dir/multica.tar.gz" -C "$tmp_dir" multica
-
-  # Try /usr/local/bin first, fall back to ~/.local/bin. Tests and scripted
-  # installs can override the first choice with MULTICA_BIN_DIR.
-  local bin_dir="${MULTICA_BIN_DIR:-/usr/local/bin}"
+install_cli_binary() (
+  local tag="$1" bin_dir="$2" tmp_dir
+  local asset="multica-cli-${tag#v}-$OS-$ARCH.tar.gz"
+  local download="$CLI_REPO_URL/releases/download/$tag"
   refuse_managed "$bin_dir/multica"
+
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "$tmp_dir"' EXIT
+
+  curl -fsSL "$download/checksums.txt" -o "$tmp_dir/checksums.txt" ||
+    fail "Could not download the Re-Multica CLI checksum manifest."
+  awk -v asset="$asset" '$2 == asset { print $1 "  " asset }' "$tmp_dir/checksums.txt" >"$tmp_dir/checksum"
+  [ -s "$tmp_dir/checksum" ] || fail "Release $tag has no checksum for $OS/$ARCH."
+  info "Downloading $asset from Re-Multica..."
+  curl -fsSL "$download/$asset" -o "$tmp_dir/$asset" || fail "Failed to download CLI binary."
+  local -a check=(shasum -a 256)
+  if command_exists sha256sum; then check=(sha256sum); fi
+  (cd "$tmp_dir" && "${check[@]}" -c checksum) || fail "Checksum verification failed for $asset."
+  tar -xzf "$tmp_dir/$asset" -C "$tmp_dir" multica
+  chmod +x "$tmp_dir/multica"
+
+  if [ "$bin_dir" = "$HOME/.local/bin" ]; then
+    mkdir -p "$bin_dir"
+  fi
   if [ -w "$bin_dir" ]; then
     mv "$tmp_dir/multica" "$bin_dir/multica"
-  elif command_exists sudo; then
-    sudo mv "$tmp_dir/multica" "$bin_dir/multica"
   else
-    bin_dir="$HOME/.local/bin"
-    refuse_managed "$bin_dir/multica"
-    mkdir -p "$bin_dir"
-    mv "$tmp_dir/multica" "$bin_dir/multica"
-    chmod +x "$bin_dir/multica"
-    # Add to PATH if not already there
-    if ! echo "$PATH" | tr ':' '\n' | grep -q "^$bin_dir$"; then
-      export PATH="$bin_dir:$PATH"
-      add_to_path "$bin_dir"
-    fi
+    sudo mv "$tmp_dir/multica" "$bin_dir/multica" ||
+      fail "Could not install to $bin_dir. Choose a writable directory via MULTICA_BIN_DIR."
   fi
-
-  rm -rf "$tmp_dir"
-  ok "Multica CLI installed to $bin_dir/multica"
-}
+  ok "Re-Multica CLI installed to $bin_dir/multica"
+)
 
 # An update helper owns a marked binary and replaces it only under its own lock.
 # The marker sits beside the binary itself, so follow links to it. No
@@ -319,13 +294,20 @@ refuse_managed() {
 }
 
 add_to_path() {
-  local dir="$1"
-  local line="export PATH=\"$dir:\$PATH\""
-  for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-    if [ -f "$rc" ] && ! grep -qF "$dir" "$rc"; then
-      printf '\n# Added by Multica installer\n%s\n' "$line" >> "$rc"
-    fi
-  done
+  local dir="$1" rc line
+  case "${SHELL:-}" in
+    */zsh) rc="$HOME/.zshrc" ;;
+    */bash)
+      rc="$HOME/.bashrc"
+      [ "$OS" != darwin ] || rc="$HOME/.bash_profile"
+      ;;
+    *) rc="" ;;
+  esac
+  line="$(printf 'export PATH=%q:$PATH' "$dir")"
+  if [ -n "$rc" ] && ! grep -Fqx "$line" "$rc" 2>/dev/null; then
+    { printf '\n# Added by Multica installer\n%s\n' "$line" >>"$rc"; } 2>/dev/null || true
+  fi
+  warn "To use the installed CLI in this terminal, run: $line"
 }
 
 get_latest_version() {
@@ -390,65 +372,36 @@ pull_official_selfhost_images() {
   exit 1
 }
 
-upgrade_cli_brew() {
-  info "Upgrading Multica CLI via Homebrew..."
-  brew update 2>/dev/null || true
-  if brew upgrade "$BREW_PACKAGE" 2>/dev/null; then
-    ok "Multica CLI upgraded via Homebrew"
-  else
-    # brew upgrade exits non-zero if already up to date
-    ok "Multica CLI is already the latest version"
-  fi
-}
-
 install_cli() {
-  if command_exists multica; then
-    local current_ver
-    # `multica version` outputs "multica 0.3.23 (commit: f46b929eb, built: 2026-06-16T10:11:56Z)" — extract just the version
-    current_ver=$(multica version 2>/dev/null | awk 'NR==1{print $2}' || echo "unknown")
-
-    local latest_ver
-    latest_ver=$(get_latest_version)
-
-    if [ -z "$latest_ver" ]; then
-      # An empty lookup (offline, 500, no redirect) used to fall into the
-      # "versions are equal" branch below and print "up to date". The installed
-      # CLI still works, so keep it — but say what actually happened.
-      warn "Could not determine the latest Multica CLI release; keeping the installed $current_ver. Check your network connection and re-run the installer to upgrade."
-      return 0
-    fi
-
-    # Normalize: strip leading 'v' for comparison
-    local current_cmp="${current_ver#v}"
-    local latest_cmp="${latest_ver#v}"
-
-    if [ "$current_cmp" = "$latest_cmp" ]; then
-      ok "Multica CLI is up to date ($current_ver)"
-      return 0
-    fi
-
-    info "Multica CLI $current_ver installed, latest is $latest_ver — upgrading..."
-    if command_exists brew && brew list "$BREW_PACKAGE" >/dev/null 2>&1; then
-      upgrade_cli_brew
-    else
-      install_cli_binary
-    fi
-
-    local new_ver
-    new_ver=$(multica version 2>/dev/null | awk 'NR==1{print $2}' || echo "unknown")
-    ok "Multica CLI upgraded ($current_ver → $new_ver)"
-    return 0
+  local print_bin_dir="${1:-}"
+  local bin_dir="${MULTICA_BIN_DIR:-/usr/local/bin}" latest current=""
+  if [ -z "${MULTICA_BIN_DIR:-}" ] && [ ! -x "$bin_dir/multica" ] &&
+    { [ "$OS" = darwin ] || [ ! -w "$bin_dir" ]; }; then
+    bin_dir="$HOME/.local/bin"
   fi
 
-  if command_exists brew; then
-    install_cli_brew || install_cli_binary
+  if ! latest="$(latest_cli_tag)"; then
+    if [ -z "$print_bin_dir" ] && command_exists multica; then
+      warn "Could not determine the latest Multica CLI release; keeping the installed CLI. Re-run the installer when the fork release is available."
+      return
+    fi
+    fail "Could not determine the latest Multica CLI release for Re-Multica."
+  fi
+
+  if [ -x "$bin_dir/multica" ]; then
+    current="$("$bin_dir/multica" version 2>/dev/null | awk 'NR==1 {print $2}' || true)"
+  fi
+  if [ "${current#v}" = "${latest#v}" ]; then
+    ok "Multica CLI is up to date ($current)"
   else
-    install_cli_binary
+    install_cli_binary "$latest" "$bin_dir"
   fi
 
-  # Verify
-  if ! command_exists multica; then
-    fail "CLI installed but 'multica' not found on PATH. You may need to restart your shell."
+  if [ "$(command -v multica || true)" != "$bin_dir/multica" ]; then
+    add_to_path "$bin_dir"
+  fi
+  if [ "$print_bin_dir" = "--print-bin-dir" ]; then
+    printf '%s\n' "$bin_dir" >&3
   fi
 }
 
@@ -572,13 +525,18 @@ setup_server() {
 # ---------------------------------------------------------------------------
 # Main: Default mode (install / upgrade CLI only)
 # ---------------------------------------------------------------------------
-run_default() {
+run_default() (
+  if [ "${1:-}" = "--print-bin-dir" ]; then
+    # Keep the installer messages visible and put only the path on stdout.
+    exec 3>&1 1>&2
+  fi
+
   printf "\n"
   printf "${BOLD}  Multica — Installer${RESET}\n"
   printf "\n"
 
   detect_os
-  install_cli
+  install_cli "$@"
 
   printf "\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
@@ -592,9 +550,9 @@ run_default() {
   printf "\n"
   print_remote_server_token_hint
   printf "  ${BOLD}Self-hosting?${RESET} Install the server first:\n"
-  printf "     curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --with-server\n"
+  printf "     curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --with-server\n"
   printf "\n"
-}
+)
 
 # ---------------------------------------------------------------------------
 # Main: With-server mode (provision self-host infrastructure + install CLI)
@@ -635,7 +593,7 @@ run_with_server() {
   printf "  or read the generated code from backend logs when Resend is unset.\n"
   printf "\n"
   printf "  ${BOLD}To stop all services:${RESET}\n"
-  printf "     curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash -s -- --stop\n"
+  printf "     curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --stop\n"
   printf "\n"
 }
 
@@ -674,21 +632,24 @@ main() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --with-server) mode="with-server" ;;
+      --print-bin-dir) mode="print-bin-dir" ;;
       --local)       mode="with-server" ;;  # backwards compat alias
       --stop)        mode="stop" ;;
       --help|-h)
-        echo "Usage: install.sh [--with-server | --stop]"
+        echo "Usage: install.sh [--with-server | --stop | --print-bin-dir]"
         echo ""
         echo "  (default)       Install / upgrade the Multica CLI"
         echo "  --with-server   Install CLI + provision a self-host server (Docker)"
         echo "  --stop          Stop a self-hosted installation"
+        echo "  --print-bin-dir Install CLI and print its bin directory to stdout"
         echo ""
         echo "Environment variables:"
         echo "  MULTICA_INSTALL_DIR   Self-host server install directory"
         echo "                        (default: \$HOME/.multica/server)"
         echo "  MULTICA_BIN_DIR       Target directory for the CLI binary when"
         echo "                        installing from GitHub Releases"
-        echo "                        (default: /usr/local/bin, then \$HOME/.local/bin)"
+        echo "                        (uses an existing /usr/local/bin/multica;"
+        echo "                        new macOS installs use \$HOME/.local/bin)"
         echo "  MULTICA_SELFHOST_REF  Git ref to check out for self-host assets"
         echo "                        (default: latest release tag, falling back to main)"
         echo ""
@@ -702,6 +663,7 @@ main() {
 
   case "$mode" in
     default)     run_default ;;
+    print-bin-dir) run_default --print-bin-dir ;;
     with-server) run_with_server ;;
     stop)        run_stop ;;
   esac

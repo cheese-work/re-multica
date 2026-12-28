@@ -1172,7 +1172,7 @@ func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusNotFound, notFoundMsg)
 		return db.Member{}, false
 	}
-	if projectaccess.IsGuestRole(member.Role) && !middleware.GuestMayRequest(r) {
+	if !capability.Can(member.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true}) && !middleware.GuestMayRequest(r) {
 		middleware.RefuseGuest(w, r)
 		return db.Member{}, false
 	}

@@ -302,6 +302,9 @@ func (c *Client) restDo(ctx context.Context, installationID int64, method, path 
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("Authorization", "Bearer "+token)
+		if len(payload) != 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 		if cached.etag != "" {
 			req.Header.Set("If-None-Match", cached.etag)
@@ -310,12 +313,14 @@ func (c *Client) restDo(ctx context.Context, installationID int64, method, path 
 		if err != nil {
 			return cachedRead{}, err
 		}
-		c.observeRate(installationID, resp.Header)
-		if path != "/rate_limit" {
-			if resp.StatusCode == http.StatusNotModified && cached.etag != "" {
-				c.countCaller(installationID, method, path, CallerStat{NotModified: 1})
-			} else {
-				c.countCaller(installationID, method, path, CallerStat{Network: 1})
+		if path != "/graphql" {
+			c.observeRate(installationID, resp.Header)
+			if path != "/rate_limit" {
+				if resp.StatusCode == http.StatusNotModified && cached.etag != "" {
+					c.countCaller(installationID, method, path, CallerStat{NotModified: 1})
+				} else {
+					c.countCaller(installationID, method, path, CallerStat{Network: 1})
+				}
 			}
 		}
 		if resp.StatusCode != http.StatusUnauthorized {

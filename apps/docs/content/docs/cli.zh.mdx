@@ -14,13 +14,7 @@ Multica CLI 既负责连接本机运行时，也可以在终端中管理工作�
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-安装了 Homebrew 时也可以运行：
-
-```bash
-brew install multica-ai/tap/multica
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>
@@ -189,6 +183,14 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
 ```
+
+当 `ask_guard_mode` 为 `block` 时，卡片的必填内容由顶层 `gate` 决定。
+
+- `preview` 需要通过 `--attachment` 附上一张图片，并提供 `--change-summary` 和 `--weak-point`。
+- `design` 和 `product` 要求在 `--file` 中为每个选项填写说明做法的 `description` 和说明缺点的 `weak_point`。每个问题必须有且仅有一个选项设为 `recommended: true`。
+- `permissions`、`access` 和 `secrets` 需要 `--permission-need`、`--permission-risk` 和 `--without-permission`。每个问题必须有且仅有一个选项设为 `recommended: true`。
+
+这五个 flag 分别对应 `--file` 中的 `details.change_summary`、`details.weak_point`、`details.permission_need`、`details.permission_risk` 和 `details.without_permission`。flag 会覆盖对应的 JSON 字段。缺少必填内容时，服务器会返回 HTTP 422，并列出缺少的内容。
 
 同一项目、同一父任务下已有标题相同（不区分大小写，忽略多余空格）且未关闭的任务时，`issue create` 会拒绝创建并给出那个任务。确实要再建一个，加 `--allow-duplicate`；要把一个任务标为另一个的重复，用 `multica issue status MUL-124 cancelled --duplicate-of MUL-123`。
 

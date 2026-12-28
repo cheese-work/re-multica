@@ -22,3 +22,16 @@ func TestAppLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestCuratedCatalogAllowsApify(t *testing.T) {
+	catalog := Catalog{Mode: CatalogCurated}
+	if !catalog.Allows("apify") {
+		t.Fatal("curated catalog excludes Apify")
+	}
+	if app, ok := Curated("apify"); !ok || app.Scope != ScopeTeam {
+		t.Fatalf("curated Apify must recommend team scope: %+v", app)
+	}
+	if catalog.Allows("unfeatured") || (Catalog{Mode: CatalogCustom}).Allows("apify") {
+		t.Fatal("catalog allowed an app outside its selection")
+	}
+}
