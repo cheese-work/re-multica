@@ -19,7 +19,7 @@ import {
  */
 export const CLI_INSTALL_COMMANDS = {
   macosLinux:
-    "curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash",
+    'curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash && export PATH="$PATH:$HOME/.local/bin"',
   windows:
     "irm https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.ps1 | iex",
 } as const;

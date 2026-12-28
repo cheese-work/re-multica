@@ -75,7 +75,7 @@ Tous les outils du tableau se connectent de la même façon : le daemon Multica 
 2. Sur le même ordinateur, ouvrez [Multica Desktop](/desktop-app), qui connecte l'ordinateur automatiquement, ou installez la CLI et démarrez le daemon :
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash && export PATH="$PATH:$HOME/.local/bin"
    multica setup
    ```
 
