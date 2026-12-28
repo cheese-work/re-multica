@@ -868,6 +868,7 @@ printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|HOST_CFG=%s\n' \
 	t.Setenv("PATH", realGHBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	var repoARevoked atomic.Bool
+	var repoARequests atomic.Int32
 	var repoBSeq atomic.Int32
 	var syncMu sync.Mutex
 	var syncedPRs []SyncGitHubPRItem
@@ -881,6 +882,10 @@ printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|HOST_CFG=%s\n' \
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			switch strings.ToLower(req.RepoURL) {
 			case "https://github.com/org-a/repo-a":
+				if repoARequests.Add(1) == 1 {
+					http.Error(w, "temporary gateway error", http.StatusBadGateway)
+					return
+				}
 				if repoARevoked.Load() {
 					_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
 					return
