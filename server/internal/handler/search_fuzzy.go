@@ -23,10 +23,10 @@ func shouldRunFuzzyFallback(query string, offset, results int) bool {
 	return results == 0 && offset == 0 && !hasNum && utf8.RuneCountInString(query) >= fuzzySearchMinRunes
 }
 
-// withTypoFallback adds near matches per source; a slow one keeps the earlier hits.
-func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, query string, offset, limit int, workspaceID pgtype.UUID, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) []searchResult {
+// withTypoFallback returns completed sources' hits alongside any error.
+func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, query string, offset, limit int, workspaceID pgtype.UUID, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) ([]searchResult, error) {
 	if !shouldRunFuzzyFallback(query, offset, len(found)) {
-		return found
+		return found, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, fuzzySearchTimeout)
 	defer cancel()
@@ -41,7 +41,7 @@ func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, qu
 			})
 		if err != nil {
 			slog.Warn("typo-tolerant issue search failed", "error", err, "source", source.name, "workspace_id", uuidToString(workspaceID))
-			break
+			return found, err
 		}
 		for _, hit := range near {
 			if len(found) < limit && !slices.ContainsFunc(found, func(r searchResult) bool { return r.issue.ID == hit.issue.ID }) {
@@ -49,7 +49,7 @@ func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, qu
 			}
 		}
 	}
-	return found
+	return found, nil
 }
 
 func fuzzyScore(column string) string {
