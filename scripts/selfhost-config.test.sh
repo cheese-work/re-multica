@@ -131,6 +131,12 @@ fi
 kill_switch_env="$tmp_dir/.env.kill-switch"
 sed 's/^# FF_LOCAL_SEARCH_INDEX=off$/FF_LOCAL_SEARCH_INDEX=off/' "$tmp_env" >"$kill_switch_env"
 require_env "$(backend_flags "$kill_switch_env")" 'FF_LOCAL_SEARCH_INDEX=off'
+agent_review_env="$tmp_dir/.env.agent-review"
+for value in true false; do
+  cp "$tmp_env" "$agent_review_env"
+  printf 'FF_AGENT_REVIEW_STATUS=%s\n' "$value" >>"$agent_review_env"
+  require_env "$(backend_flags "$agent_review_env")" "FF_AGENT_REVIEW_STATUS=$value"
+done
 collab_config="$(env -u COLLAB_SECRET -u COLLAB_INTERNAL_URL -u COMPOSE_PROFILES -u FF_ISSUE_DESCRIPTION_LIVE \
   docker compose --env-file "$collab_env" -f docker-compose.selfhost.yml config --format json)"
 node -e '

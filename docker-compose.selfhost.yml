@@ -283,6 +283,7 @@ services:
       # FF_ISSUE_DESCRIPTION_LIVE=true; the others are kill switches for
       # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
+      FF_AGENT_REVIEW_STATUS:
       FF_LOCAL_SEARCH_INDEX:
       FF_DASHBOARD_HISTORY_365D:
       FF_COMPOSIO_MCP_APPS:
