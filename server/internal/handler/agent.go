@@ -3760,7 +3760,25 @@ func (h *Handler) GetWorkspaceAgentRunCounts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	rows, err := h.Queries.GetWorkspaceAgentRunCounts(r.Context(), parseUUID(workspaceID))
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	wsID := parseUUID(workspaceID)
+	var rows []db.GetWorkspaceAgentRunCountsRow
+	var err error
+	if hidden.Empty() {
+		rows, err = h.Queries.GetWorkspaceAgentRunCounts(r.Context(), wsID)
+	} else {
+		var scoped []db.GetWorkspaceAgentRunCountsScopedRow
+		scoped, err = h.Queries.GetWorkspaceAgentRunCountsScoped(r.Context(), db.GetWorkspaceAgentRunCountsScopedParams{
+			WorkspaceID: wsID, HiddenProjectIds: hidden.Param(),
+		})
+		rows = make([]db.GetWorkspaceAgentRunCountsRow, len(scoped))
+		for i, row := range scoped {
+			rows[i] = db.GetWorkspaceAgentRunCountsRow(row)
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get agent run counts")
 		return
@@ -3801,7 +3819,25 @@ func (h *Handler) GetWorkspaceAgentActivity30d(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	rows, err := h.Queries.GetWorkspaceAgentActivity30d(r.Context(), parseUUID(workspaceID))
+	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	wsID := parseUUID(workspaceID)
+	var rows []db.GetWorkspaceAgentActivity30dRow
+	var err error
+	if hidden.Empty() {
+		rows, err = h.Queries.GetWorkspaceAgentActivity30d(r.Context(), wsID)
+	} else {
+		var scoped []db.GetWorkspaceAgentActivity30dScopedRow
+		scoped, err = h.Queries.GetWorkspaceAgentActivity30dScoped(r.Context(), db.GetWorkspaceAgentActivity30dScopedParams{
+			WorkspaceID: wsID, HiddenProjectIds: hidden.Param(),
+		})
+		rows = make([]db.GetWorkspaceAgentActivity30dRow, len(scoped))
+		for i, row := range scoped {
+			rows[i] = db.GetWorkspaceAgentActivity30dRow(row)
+		}
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to get agent activity")
 		return

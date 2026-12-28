@@ -134,7 +134,7 @@ func TestDashboardUsageLegacyViewerTZMatchesLeaderboard(t *testing.T) {
 		t.Logf("this Postgres accepts %s; the pre-fix failure cannot be replayed here", alias)
 	} else {
 		since := pgtype.Timestamptz{Time: sinceFromDays(now, 35, loc), Valid: true}
-		if _, err := testHandler.listDashboardUsageDaily(ctx, parseUUID(testWorkspaceID), alias, since, pgtype.UUID{}, "", pgtype.UUID{}); err == nil {
+		if _, err := testHandler.listDashboardUsageDaily(ctx, parseUUID(testWorkspaceID), alias, since, dashboardScope{}); err == nil {
 			t.Fatalf("raw %s reached SQL without error; the fixture no longer reproduces RC-225", alias)
 		}
 	}
