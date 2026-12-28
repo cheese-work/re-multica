@@ -3058,19 +3058,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Dashboard — workspace-wide token + run-time rollups for the
 			// "/{slug}/dashboard" page. Optional ?project_id filter scopes
 			// the rollup to a single project.
-			r.Route("/api/dashboard", func(r chi.Router) {
-				r.Get("/usage/daily", h.GetDashboardUsageDaily)
-				r.Get("/usage/by-agent", h.GetDashboardUsageByAgent)
-				r.Get("/usage/by-squad", h.GetDashboardUsageBySquad)
-				r.Get("/agent-runtime", h.GetDashboardAgentRunTime)
-				r.Get("/squad-runtime", h.GetDashboardSquadRunTime)
-				r.Get("/runtime/daily", h.GetDashboardRunTimeDaily)
-				r.Get("/delivery/daily", h.GetDashboardDeliveryDaily)
-				r.Get("/failures/daily", h.GetDashboardFailuresDaily)
-				r.Get("/failures/by-agent", h.GetDashboardFailuresByAgent)
-				r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
-				r.Get("/metrics", h.GetDashboardMetrics)
-			})
+			r.Route("/api/dashboard", h.MountDashboardRoutes)
 
 			// Runtimes
 			r.Route("/api/runtimes", func(r chi.Router) {

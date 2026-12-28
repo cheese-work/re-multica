@@ -150,10 +150,8 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= sqlc.arg('since')::timestamptz
-  AND (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
+FROM rollup_usage_hourly(sqlc.arg('workspace_id')::uuid, NULL, sqlc.arg('since')::timestamptz, sqlc.narg('hidden_project_ids')::uuid[]) AS u
+WHERE (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND squad_id IS NULL)
@@ -191,10 +189,8 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= @since::timestamptz
-  AND (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
+FROM rollup_usage_hourly(sqlc.arg('workspace_id')::uuid, NULL, sqlc.arg('since')::timestamptz, sqlc.narg('hidden_project_ids')::uuid[]) AS u
+WHERE (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND squad_id IS NULL)
@@ -223,10 +219,8 @@ SELECT
     SUM(COALESCE(uncosted_cache_read_tokens, cache_read_tokens))::bigint AS uncosted_cache_read_tokens,
     SUM(COALESCE(uncosted_cache_write_tokens, cache_write_tokens))::bigint AS uncosted_cache_write_tokens,
     SUM(task_count)::int             AS task_count
-FROM task_usage_hourly
-WHERE workspace_id = $1
-  AND bucket_hour >= @since::timestamptz
-  AND (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
+FROM rollup_usage_hourly(sqlc.arg('workspace_id')::uuid, NULL, sqlc.arg('since')::timestamptz, sqlc.narg('hidden_project_ids')::uuid[]) AS u
+WHERE (sqlc.narg('project_id')::uuid IS NULL OR project_id = sqlc.narg('project_id'))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND squad_id IS NULL)
@@ -274,6 +268,7 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= sqlc.arg('since')::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
@@ -318,11 +313,13 @@ SELECT
 FROM merged m
 JOIN issue i ON i.id = m.issue_id AND i.workspace_id = $1
 WHERE (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND rollup_project_visible(i.project_id, sqlc.narg('hidden_project_ids')::uuid[])
   AND EXISTS (
       SELECT 1
       FROM agent_task_queue atq
       JOIN agent a ON a.id = atq.agent_id AND a.workspace_id = $1
       WHERE atq.issue_id = i.id
+        AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
         AND atq.status IN ('completed', 'failed', 'cancelled')
         AND atq.started_at IS NOT NULL
         AND atq.completed_at IS NOT NULL
@@ -374,6 +371,7 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= @since::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
@@ -407,6 +405,7 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= @since::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
@@ -453,6 +452,7 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= sqlc.arg('since')::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
@@ -485,6 +485,7 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= @since::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
@@ -513,6 +514,7 @@ WHERE a.workspace_id = $1
   AND atq.completed_at IS NOT NULL
   AND atq.completed_at >= @since::timestamptz
   AND (sqlc.narg('project_id')::uuid IS NULL OR i.project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR rollup_task_visible(atq, sqlc.narg('hidden_project_ids')::uuid[]))
   AND (
       sqlc.arg('squad_scope')::text = ''
       OR (sqlc.arg('squad_scope')::text = 'standalone' AND COALESCE(atq.usage_squad_id, atq.squad_id) IS NULL)
