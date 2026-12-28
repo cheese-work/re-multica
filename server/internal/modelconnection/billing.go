@@ -10,10 +10,14 @@ import (
 const maxResponse = 16 << 20
 
 type tokenUsage struct {
-	Input      *int64 `json:"input_tokens"`
-	Output     *int64 `json:"output_tokens"`
-	CacheWrite *int64 `json:"cache_creation_input_tokens"`
-	CacheRead  *int64 `json:"cache_read_input_tokens"`
+	Input         *int64 `json:"input_tokens"`
+	Output        *int64 `json:"output_tokens"`
+	CacheWrite    *int64 `json:"cache_creation_input_tokens"`
+	CacheRead     *int64 `json:"cache_read_input_tokens"`
+	CacheCreation *struct {
+		FiveMinutes int64 `json:"ephemeral_5m_input_tokens"`
+		OneHour     int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 }
 
 func (u tokenUsage) charge() int {
@@ -23,12 +27,21 @@ func (u tokenUsage) charge() int {
 	var cacheWrite, cacheRead int64
 	if u.CacheWrite != nil {
 		cacheWrite = *u.CacheWrite
+		if cacheWrite < 0 {
+			return Reservation
+		}
+	}
+	if detail := u.CacheCreation; detail != nil {
+		if detail.FiveMinutes < 0 || detail.FiveMinutes > 200000 || detail.OneHour < 0 || detail.OneHour > 200000 {
+			return Reservation
+		}
+		cacheWrite = max(cacheWrite, detail.FiveMinutes+detail.OneHour)
 	}
 	if u.CacheRead != nil {
 		cacheRead = *u.CacheRead
 	}
 	input, output := *u.Input, *u.Output
-	if input < 0 || input > 200000 || cacheWrite < 0 || cacheWrite > 200000 ||
+	if input < 0 || input > 200000 || cacheWrite > 200000 ||
 		cacheRead < 0 || cacheRead > 200000 || input+cacheWrite+cacheRead > 200000 ||
 		output < 0 || output > 64000 || input+output+cacheWrite+cacheRead == 0 {
 		return Reservation
@@ -94,6 +107,15 @@ func (s *modelStreamUsage) observe(line []byte) {
 				}
 				*field.total = field.current
 			}
+		}
+		if event.Usage.CacheCreation != nil {
+			// A final snapshot must not discard a larger breakdown from the start.
+			detail := event.Usage.CacheCreation
+			if previous := s.usage.CacheCreation; previous != nil &&
+				(detail.FiveMinutes < previous.FiveMinutes || detail.OneHour < previous.OneHour) {
+				s.invalid = true
+			}
+			s.usage.CacheCreation = detail
 		}
 		if event.Delta.StopReason != "" {
 			s.final = event.Usage.Output != nil

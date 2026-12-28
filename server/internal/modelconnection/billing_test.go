@@ -19,6 +19,7 @@ func TestRelayModelResponseSettlesOnlyCompleteUsage(t *testing.T) {
 		want       int
 	}{
 		{"JSON", message, false, 151},
+		{"JSON with cache breakdown only", strings.Replace(message, `"cache_read_input_tokens":9`, `"cache_creation":{"ephemeral_5m_input_tokens":7,"ephemeral_1h_input_tokens":3}`, 1), false, 170},
 		{"truncated JSON", message[:len(message)-1], false, Reservation},
 		{"missing usage", fmt.Sprintf(`{"type":"message","model":%q,"stop_reason":"end_turn"}`, Model), false, Reservation},
 		{"unexpected model", strings.Replace(message, Model, "foreign", 1), false, Reservation},
