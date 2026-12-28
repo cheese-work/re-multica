@@ -47,7 +47,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/mcpoauth"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
-	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/publicmcp"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -3349,8 +3348,7 @@ type membershipChecker struct {
 	queries *db.Queries
 }
 
-// IsMember answers for realtime, which guests (MUL-9420) do not get: see
-// GetRealtimeMemberships.
+// IsMember checks access to the workspace-wide realtime stream.
 func (mc *membershipChecker) IsMember(ctx context.Context, userID, workspaceID string) (bool, error) {
 	member, err := mc.queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 		UserID:      parseUUID(userID),
@@ -3362,7 +3360,7 @@ func (mc *membershipChecker) IsMember(ctx context.Context, userID, workspaceID s
 	if err != nil {
 		return false, err
 	}
-	return !projectaccess.IsGuestRole(member.Role), nil
+	return capability.Can(member.Role, capability.RealtimeConnect, capability.Resource{Visible: true}), nil
 }
 
 func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.MembershipIdentity) (map[realtime.MembershipIdentity]bool, error) {
@@ -3386,7 +3384,7 @@ func (mc *membershipChecker) Members(ctx context.Context, identities []realtime.
 	type pair struct{ workspaceID, userID pgtype.UUID }
 	current := make(map[pair]bool, len(rows))
 	for _, row := range rows {
-		current[pair{row.WorkspaceID, row.UserID}] = true
+		current[pair{row.WorkspaceID, row.UserID}] = capability.Can(row.Role, capability.RealtimeConnect, capability.Resource{Visible: true})
 	}
 	// Return the exact request keys, including valid UUID spellings that are
 	// different from the database's canonical lowercase rendering.

@@ -145,14 +145,13 @@ func (q *Queries) GetMemberForUpdate(ctx context.Context, id pgtype.UUID) (Membe
 }
 
 const getRealtimeMemberships = `-- name: GetRealtimeMemberships :many
-SELECT m.user_id, m.workspace_id
+SELECT m.user_id, m.workspace_id, m.role
 FROM member m
 JOIN (
     SELECT unnest($1::uuid[]) AS user_id,
            unnest($2::uuid[]) AS workspace_id
 ) AS requested
     ON m.user_id = requested.user_id AND m.workspace_id = requested.workspace_id
-WHERE m.role IN ('owner', 'admin', 'member')
 `
 
 type GetRealtimeMembershipsParams struct {
@@ -163,11 +162,9 @@ type GetRealtimeMembershipsParams struct {
 type GetRealtimeMembershipsRow struct {
 	UserID      pgtype.UUID `json:"user_id"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Role        string      `json:"role"`
 }
 
-// Guests (MUL-9420) get no realtime stream: workspace fanout is not narrowed
-// to their projects, so a socket that becomes a guest's is closed. Neither
-// does a role this build does not know (see GetMemberByUserAndWorkspace).
 func (q *Queries) GetRealtimeMemberships(ctx context.Context, arg GetRealtimeMembershipsParams) ([]GetRealtimeMembershipsRow, error) {
 	rows, err := q.db.Query(ctx, getRealtimeMemberships, arg.UserIds, arg.WorkspaceIds)
 	if err != nil {
@@ -177,7 +174,7 @@ func (q *Queries) GetRealtimeMemberships(ctx context.Context, arg GetRealtimeMem
 	items := []GetRealtimeMembershipsRow{}
 	for rows.Next() {
 		var i GetRealtimeMembershipsRow
-		if err := rows.Scan(&i.UserID, &i.WorkspaceID); err != nil {
+		if err := rows.Scan(&i.UserID, &i.WorkspaceID, &i.Role); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
