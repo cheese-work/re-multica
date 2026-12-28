@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -23,12 +25,14 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 		dbfx.Exec(t, "DELETE FROM dashboard_spec WHERE workspace_id = $1", other)
 	})
 
+	dashboard := chi.NewRouter()
+	dashboard.Route("/api/dashboard", testHandler.MountDashboardRoutes)
 	pagePath := "/api/dashboard/page"
 	good := `root = Column([Number("Cost", "delivery.usd_per_merged_pr"), Status("Pace", "sub2api.quota_pace_7d")])`
 	put := func(r *http.Request, code int) dashboardPage {
 		t.Helper()
 		w := httptest.NewRecorder()
-		testHandler.PutDashboardPage(w, r)
+		dashboard.ServeHTTP(w, r)
 		if w.Code != code {
 			t.Fatalf("save: got %d, want %d: %s", w.Code, code, w.Body)
 		}
@@ -57,7 +61,7 @@ func TestDashboardPageSaveAndRead(t *testing.T) {
 	put(task, http.StatusForbidden)
 
 	w := httptest.NewRecorder()
-	testHandler.GetDashboardPage(w, newRequest(http.MethodGet, pagePath, nil))
+	dashboard.ServeHTTP(w, newRequest(http.MethodGet, pagePath, nil))
 	var stored dashboardPage
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &stored) != nil || stored.Source != good {
 		t.Fatalf("refused saves changed the page: %d %s", w.Code, w.Body)

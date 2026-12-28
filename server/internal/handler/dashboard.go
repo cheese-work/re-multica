@@ -75,6 +75,23 @@ func foldRestrictedAgents[T any, K comparable](
 	return out
 }
 
+// dashboardRestrictedAgents resolves the agents this request may not see. On
+// failure it writes a 500 and returns ok=false: an unfiltered rollup is the one
+// outcome this must never degrade to.
+func (h *Handler) dashboardRestrictedAgents(
+	w http.ResponseWriter,
+	r *http.Request,
+	workspaceID, role string,
+) (map[string]struct{}, bool) {
+	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
+	restricted, ok := h.restrictedAgentIDs(r.Context(), workspaceID, actorType, actorID, role)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "failed to resolve agent access")
+		return nil, false
+	}
+	return restricted, true
+}
+
 // parseProjectIDParam reads ?project_id=<uuid> off the URL. Returns a
 // pgtype.UUID with Valid=false when the param is absent so sqlc's nullable
 // argument resolves to SQL NULL and the WHERE clause degrades to "no
@@ -117,7 +134,7 @@ func parseSquadScopeParam(w http.ResponseWriter, r *http.Request) (string, pgtyp
 }
 
 type dashboardScope struct {
-	role             string
+	member           db.Member
 	projectID        pgtype.UUID
 	squadScope       string
 	squadID          pgtype.UUID
@@ -147,7 +164,7 @@ func (h *Handler) resolveDashboardScope(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusOK, []struct{}{})
 		return dashboardScope{}, false
 	}
-	return dashboardScope{member.Role, projectID, squadScope, squadID, hidden.Param()}, true
+	return dashboardScope{member, projectID, squadScope, squadID, hidden.Param()}, true
 }
 
 // resolveDashboardAgentScope also resolves which agent IDs must be folded.
@@ -156,13 +173,9 @@ func (h *Handler) resolveDashboardAgentScope(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return dashboardScope{}, nil, false
 	}
-	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
-	restricted, ok := h.restrictedAgentIDs(r.Context(), workspaceID, actorType, actorID, scope.role)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "failed to resolve agent access")
-		return dashboardScope{}, nil, false
-	}
-	return scope, restricted, true
+	member := scope.member
+	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
+	return scope, restricted, ok
 }
 
 // DashboardUsageDailyResponse is one (date, provider, model) bucket. Cost-side
