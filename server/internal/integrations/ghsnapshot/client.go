@@ -80,6 +80,8 @@ type Client struct {
 
 	floorOverride *int
 	rates         map[int64]rateWindow // Guarded by mu.
+	callers       map[int64]map[string]CallerStat
+	quotaProbes   map[int64]time.Time
 	reads         readCache
 }
 
@@ -309,6 +311,13 @@ func (c *Client) restDo(ctx context.Context, installationID int64, method, path 
 			return cachedRead{}, err
 		}
 		c.observeRate(installationID, resp.Header)
+		if path != "/rate_limit" {
+			if resp.StatusCode == http.StatusNotModified && cached.etag != "" {
+				c.countCaller(installationID, method, path, CallerStat{NotModified: 1})
+			} else {
+				c.countCaller(installationID, method, path, CallerStat{Network: 1})
+			}
+		}
 		if resp.StatusCode != http.StatusUnauthorized {
 			break
 		}
