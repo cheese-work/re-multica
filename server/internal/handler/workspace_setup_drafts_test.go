@@ -55,13 +55,26 @@ func TestWorkspaceSetupStage_InertDrafts(t *testing.T) {
 	}
 	squad := dbfx.Insert(t, "squad", squadColumns)
 	secondSquad := dbfx.Insert(t, "squad", squadColumns)
+	roles := map[string]string{agent: "lead reviewer", peer: "observer"}
 	for kind, members := range map[string][]string{"agent": {agent, peer, excluded}, "member": {testUserID}} {
 		for _, id := range members {
-			dbfx.Insert(t, "squad_member", testutil.Cols{"squad_id": squad, "member_type": kind, "member_id": id})
+			dbfx.Insert(t, "squad_member", testutil.Cols{"squad_id": squad, "member_type": kind, "member_id": id, "role": roles[id]})
 		}
 	}
 	choice := strings.Replace(draftChoice(agent, peer, skill, squad, secondSquad), `"overrides":{}`,
 		`"overrides":{"`+agent+`":{"name":"renamed leader"}}`, 1)
+	t.Run("role edit makes plan stale", func(t *testing.T) {
+		receipt, body := stageFixture(t, choice)
+		roles[agent] = "incident lead"
+		if _, err := testPool.Exec(t.Context(), "UPDATE squad_member SET role=$1 WHERE squad_id=$2 AND member_type='agent' AND member_id=$3", roles[agent], squad, agent); err != nil {
+			t.Fatal(err)
+		}
+		if w := stageSetup(t, testUserID, receipt.ID, body); w.Code != 409 || !strings.Contains(w.Body.String(), "stale plan") {
+			t.Fatalf("stage after role-only edit: want 409 stale plan, got %d %s", w.Code, w.Body.String())
+		}
+		assertDraftState(t, `SELECT staged_copy IS NULL AND NOT EXISTS(SELECT 1 FROM workspace WHERE id=$2)
+			FROM workspace_setup WHERE id=$1`, receipt.ID, receipt.TargetID)
+	})
 	receipt, body := stageFixture(t, choice)
 	out := make(chan *httptest.ResponseRecorder, 2)
 	var wg sync.WaitGroup
@@ -115,6 +128,10 @@ func TestWorkspaceSetupStage_InertDrafts(t *testing.T) {
 	assertDraftState(t, `SELECT count(*)=1 FROM skill_file WHERE skill_id=$1 AND path='notes.md' AND content='supporting file'`, dstSkill)
 	assertDraftState(t, `SELECT leader_id=$2 AND handoff_mode='leader' FROM squad WHERE id=$1 AND workspace_id=$3`, dstSquad, dstAgent, target)
 	assertDraftState(t, `SELECT count(*)=2 AND bool_and(member_type='agent' AND member_id IN ($2,$3)) FROM squad_member WHERE squad_id=$1`, dstSquad, dstAgent, dstPeer)
+	assertDraftState(t, `SELECT role=$3 FROM squad_member WHERE squad_id=$1 AND member_type='agent' AND member_id=$2`, dstSquad, dstAgent, roles[agent])
+	assertDraftState(t, `SELECT role=$3 FROM squad_member WHERE squad_id=$1 AND member_type='agent' AND member_id=$2`, dstSquad, dstPeer, roles[peer])
+	assertDraftState(t, `SELECT count(*)=1 AND bool_and(member_type='agent' AND member_id=$2 AND role='')
+		FROM squad_member WHERE squad_id=$1`, stage.Mapping["squad"][secondSquad], dstAgent)
 	assertDraftState(t, `SELECT NOT workspace_execution_ready(ARRAY[$1::uuid])
 		AND NOT EXISTS(SELECT 1 FROM autopilot WHERE workspace_id=$1)
 		AND NOT EXISTS(SELECT 1 FROM agent_task_queue WHERE agent_id IN ($2,$3))`, target, dstAgent, dstPeer)

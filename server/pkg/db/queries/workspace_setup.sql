@@ -46,10 +46,12 @@ agents AS (
  AND s.archived_at IS NULL AND sqlc.arg(kind)::text='squad' AND sqlc.arg(agent_map)::jsonb ? s.leader_id::text
  RETURNING id,leader_id
 ), roster AS (
- INSERT INTO squad_member(squad_id,member_type,member_id)
- SELECT id,'agent',leader_id FROM squads
- UNION
- SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid
+ INSERT INTO squad_member(squad_id,member_type,member_id,role)
+ SELECT squads.id,'agent',squads.leader_id,'' FROM squads
+ WHERE NOT EXISTS (SELECT 1 FROM squad_member sm JOIN squad s ON s.id=sm.squad_id
+                   WHERE s.id=sqlc.arg(source_id)::uuid AND sm.member_type='agent' AND sm.member_id=s.leader_id)
+ UNION ALL
+ SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role
  FROM squads CROSS JOIN squad_member sm WHERE sm.squad_id=sqlc.arg(source_id)::uuid
  AND sm.member_type='agent' AND sqlc.arg(agent_map)::jsonb ? sm.member_id::text
 )
