@@ -550,3 +550,33 @@ test("RC-774 foundation grant stays spent after reverting its receipt", (t) => {
   f.put("server/new.go", 230); receipt(); f.commit();
   assert.equal(f.check([], "", "feat: reuse after revert").status, 1);
 });
+
+test("RC-973 Discord grant requires the exact approval and stays spent after revert", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110); f.ceiling(100); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/rc-973-discord-port.json");
+  const approval = "01a2baed-2321-716e-85d2-5e0904c734ad";
+  const title = "feat(discord): port Discord (RC-973) [squash]";
+  const receipt = (lines, approvedBy = approval) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ lines, approval: approvedBy, repayment: "Upstream adoption" }));
+  };
+  f.put("server/discord.go", 3701); receipt(3701); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "cap is 3700");
+  f.put("server/discord.go", 3700); receipt(3700, "wrong"); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "approval must match");
+  receipt(3699); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "receipt must cover the measured debt");
+  receipt(3700); f.commit();
+  assert.equal(f.check([], "", "feat(discord): port Discord (RC-974) [squash]").status, 1);
+  const accepted = f.check([], "", title);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-973 one-time/);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("rm", "server/discord.go", "fork-features/size-exemptions/rc-973-discord-port.json");
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/discord.go", 3700); receipt(3700); f.commit();
+  assert.equal(f.check([], "", title).status, 1, "the receipt remains spent after revert");
+});
