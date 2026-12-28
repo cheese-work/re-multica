@@ -112,6 +112,10 @@ func TestTerminalReportStoreRecoversFlushedTempFileAfterCrash(t *testing.T) {
 		t.Fatalf("close interrupted temp: %v", err)
 	}
 
+	if store.settled() {
+		t.Fatal("a recoverable temporary report must defer updates")
+	}
+
 	items, err := store.list()
 	if err != nil {
 		t.Fatalf("recover interrupted report: %v", err)
@@ -344,6 +348,11 @@ func TestTerminalReportPermanentRejectionQuarantinesOriginalAndStopsReplay(t *te
 	if record.PermanentRejectionCount != terminalReportPermanentRejectionLimit || record.QuarantinedAt == nil {
 		t.Fatalf("quarantine metadata = %+v", record)
 	}
+	if !d.trySetClaimBarrier() {
+		t.Fatal("a quarantined report must not block the claim barrier")
+	}
+	d.releaseClaimBarrier()
+
 	// failed/ is not part of list(), so another replay pass cannot hot-loop it.
 	if pending, delivered := d.replayPendingTerminalReports(context.Background()); pending != 0 || delivered != 0 {
 		t.Fatalf("post-quarantine replay = pending:%d delivered:%d, want 0/0", pending, delivered)
@@ -469,6 +478,10 @@ func TestTerminalReportFutureVersionIsRetainedAcrossDowngrade(t *testing.T) {
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatalf("write future report: %v", err)
 	}
+	if store.settled() {
+		t.Fatal("updates must defer while a report may still be valid under a newer version")
+	}
+
 	for pass := 1; pass <= 2; pass++ {
 		items, listErr := store.list()
 		if listErr == nil || !strings.Contains(listErr.Error(), "unsupported terminal report version") {
