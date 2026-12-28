@@ -3,9 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Build a self-contained sandbox with stub `curl` and a tarball that the
-# release-binary fallback path will download. Each test supplies its own
-# `brew` stub to model a specific Homebrew failure mode.
+# Serve one fixture archive through the same URL contract as the release.
 _setup_sandbox() {
   local tmp="$1"
   local stub_bin="$tmp/stub-bin"
@@ -15,119 +13,78 @@ _setup_sandbox() {
 
   cat >"$payload_dir/multica" <<'STUB'
 #!/usr/bin/env bash
-echo "multica v0.3.2 (commit: test)"
+echo "multica 0.3.2-20261228-1500 (commit: test)"
 STUB
   chmod +x "$payload_dir/multica"
   tar -czf "$tmp/multica.tar.gz" -C "$payload_dir" multica
+  local sha
+  sha="$(shasum -a 256 "$tmp/multica.tar.gz" | awk '{print $1}')"
+  for platform in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
+    printf '%s  multica-cli-0.3.2-20261228-1500-%s.tar.gz\n' "$sha" "$platform"
+  done >"$tmp/checksums.txt"
 
   cat >"$stub_bin/curl" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$*" == *"-sI"* ]]; then
-  printf 'HTTP/2 302\r\nlocation: https://github.com/multica-ai/multica/releases/tag/v0.3.2\r\n'
-  exit 0
-fi
-
-out=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    -o)
-      out="$2"
-      shift 2
-      ;;
-    *)
-      shift
-      ;;
-  esac
-done
-
-if [[ -z "$out" ]]; then
-  echo "stub curl expected -o" >&2
-  exit 2
-fi
-cp "$MULTICA_TEST_ARCHIVE" "$out"
+repo=https://github.com/cheese-work/re-multica
+tag=v0.3.2-20261228-1500
+case "$2" in
+  "$repo/releases/latest")
+    printf 'HTTP/2 302\r\nlocation: %s/releases/tag/%s\r\n' "$repo" "$tag"
+    ;;
+  "$repo/releases/download/$tag/checksums.txt")
+    cp "$MULTICA_TEST_FIXTURE/checksums.txt" "$4"
+    ;;
+  "$repo/releases/download/$tag/multica-cli-${tag#v}-$MULTICA_TEST_PLATFORM.tar.gz")
+    cp "$MULTICA_TEST_FIXTURE/multica.tar.gz" "$4"
+    ;;
+  *)
+    echo "Unexpected curl URL $2" >&2
+    exit 1
+    ;;
+esac
 STUB
-  chmod +x "$stub_bin/curl"
+
+  cat >"$stub_bin/brew" <<'STUB'
+#!/usr/bin/env bash
+echo "Unexpected brew invocation" >&2
+touch "$MULTICA_TEST_FIXTURE/brew-called"
+exit 1
+STUB
+  chmod +x "$stub_bin/curl" "$stub_bin/brew"
 }
 
 _run_installer() {
   local tmp="$1"
-  local out="$tmp/install.out"
-  local err="$tmp/install.err"
-  if ! PATH="$tmp/stub-bin:$tmp/install-bin:/usr/bin:/bin" \
+  local os arch
+  case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; esac
+  case "$(uname -m)" in x86_64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; esac
+  PATH="$tmp/stub-bin:$tmp/install-bin:/usr/bin:/bin" \
     MULTICA_BIN_DIR="$tmp/install-bin" \
-    MULTICA_TEST_ARCHIVE="$tmp/multica.tar.gz" \
-    bash "$ROOT_DIR/scripts/install.sh" >"$out" 2>"$err"; then
-    echo "install.sh exited non-zero" >&2
-    cat "$out" >&2 || true
-    cat "$err" >&2 || true
-    return 1
-  fi
-
-  if [[ ! -x "$tmp/install-bin/multica" ]]; then
-    echo "expected fallback binary at $tmp/install-bin/multica" >&2
-    cat "$out" >&2 || true
-    cat "$err" >&2 || true
-    return 1
-  fi
-
-  if ! grep -q "Homebrew output (last 80 lines):" "$err"; then
-    echo "expected diagnostic tail in stderr" >&2
-    cat "$err" >&2 || true
-    return 1
-  fi
+    MULTICA_TEST_FIXTURE="$tmp" MULTICA_TEST_PLATFORM="${os}-${arch}" \
+    bash "$ROOT_DIR/scripts/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"
 }
 
-test_brew_install_failure_falls_back_to_release_binary() {
+test_download_verifies_checksum_before_replacing_cli() {
   local tmp
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
+  printf '#!/usr/bin/env bash\necho "multica 0.3.1"\n' >"$tmp/install-bin/multica"
+  chmod +x "$tmp/install-bin/multica"
+  printf 'modified download' >>"$tmp/multica.tar.gz"
 
-  _run_installer "$tmp"
-}
-
-test_brew_tap_failure_falls_back_to_release_binary() {
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
+  if _run_installer "$tmp"; then
+    echo "installer accepted an archive with a bad checksum" >&2
+    return 1
+  fi
+  grep -q "Checksum verification failed" "$tmp/install.err"
+  [ "$("$tmp/install-bin/multica")" = "multica 0.3.1" ]
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    echo "simulated brew tap failure" >&2
-    exit 17
-    ;;
-  *)
-    echo "brew $* should not be reached after tap failure" >&2
-    exit 99
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
-
   _run_installer "$tmp"
+  [ "$("$tmp/install-bin/multica" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
+  [ ! -e "$tmp/brew-called" ]
 }
 
 test_remote_ssh_install_prints_token_login_hint() {
@@ -136,26 +93,6 @@ test_remote_ssh_install_prints_token_login_hint() {
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
-
   (
     export SSH_CONNECTION="192.0.2.10 54321 198.51.100.20 22"
     _run_installer "$tmp"
@@ -199,26 +136,6 @@ test_local_install_does_not_print_token_login_hint() {
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
-
   (
     unset SSH_CONNECTION SSH_CLIENT SSH_TTY
     _run_installer "$tmp"
@@ -900,12 +817,12 @@ test_managed_binary_is_not_replaced() {
   echo managed >"$tmp/install-bin/multica"
   : >"$tmp/install-bin/multica.update-journal"
 
-  if _run_installer "$tmp" >"$tmp/out" 2>&1; then
+  if _run_installer "$tmp"; then
     echo "installer replaced a managed binary" >&2
     return 1
   fi
-  if ! grep -q "managed by an update helper" "$tmp/out" || [ "$(cat "$tmp/install-bin/multica")" != managed ]; then
-    cat "$tmp/out" >&2
+  if ! grep -q "managed by an update helper" "$tmp/install.err" || [ "$(cat "$tmp/install-bin/multica")" != managed ]; then
+    cat "$tmp/install.err" >&2
     return 1
   fi
 }
@@ -924,20 +841,19 @@ test_link_to_a_managed_binary_is_not_replaced() {
   ln -s ../managed/multica "$tmp/managed/hop"
   ln -s "$tmp/managed/hop" "$tmp/install-bin/multica"
 
-  if _run_installer "$tmp" >"$tmp/out" 2>&1; then
+  if _run_installer "$tmp"; then
     echo "installer replaced a link to a managed binary" >&2
     return 1
   fi
-  if ! grep -q "managed by an update helper" "$tmp/out" || [ ! -L "$tmp/install-bin/multica" ]; then
-    cat "$tmp/out" >&2
+  if ! grep -q "managed by an update helper" "$tmp/install.err" || [ ! -L "$tmp/install-bin/multica" ]; then
+    cat "$tmp/install.err" >&2
     return 1
   fi
 }
 
 test_managed_binary_is_not_replaced
 test_link_to_a_managed_binary_is_not_replaced
-test_brew_install_failure_falls_back_to_release_binary
-test_brew_tap_failure_falls_back_to_release_binary
+test_download_verifies_checksum_before_replacing_cli
 test_remote_ssh_install_prints_token_login_hint
 test_local_install_does_not_print_token_login_hint
 test_with_server_uses_compose_published_ports

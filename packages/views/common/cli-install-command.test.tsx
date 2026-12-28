@@ -32,7 +32,9 @@ describe("CliInstallCommand", () => {
       "true",
     );
     expect(
-      screen.getByText(CLI_INSTALL_COMMANDS.macosLinux),
+      screen.getByText(
+        "curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash",
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText(CLI_INSTALL_COMMANDS.windows)).toBeNull();
   });
