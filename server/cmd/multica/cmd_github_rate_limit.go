@@ -19,16 +19,16 @@ type githubRateLimitResponse struct {
 	Callers []ghsnapshot.CallerStat `json:"callers"`
 }
 
+var githubCmd = &cobra.Command{Use: "github", Short: "Inspect GitHub integration"}
+
 func init() {
-	github := &cobra.Command{Use: "github", Short: "Inspect GitHub integration"}
 	rate := &cobra.Command{
 		Use: "rate-limit", Short: "Show GitHub App quota and top API callers",
 		Long: "Show the last observed GitHub App quota for this workspace and API caller counts since server startup. The server refreshes each installation's quota at most once every 30 seconds.",
 		Args: exactArgs(0), RunE: runGitHubRateLimit,
 	}
 	rate.Flags().String("output", "table", "Output format: table or json")
-	github.AddCommand(rate)
-	rootCmd.AddCommand(github)
+	githubCmd.AddCommand(rate)
 }
 
 func runGitHubRateLimit(cmd *cobra.Command, _ []string) error {
