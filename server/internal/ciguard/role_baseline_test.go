@@ -107,9 +107,16 @@ var setupRosterLabelLines = map[string]string{
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
 
+// Anthropic's message field is input to protocol validation, independent of workspace authorization.
+const anthropicMessageField = `const messageRoleField = "role"`
+
 func rolePolicyLines(path, data string) map[string]int {
 	lines := roleLines(data)
-	for hash, count := range roleLines(setupRosterLabelLines[path]) {
+	exempt := setupRosterLabelLines[path]
+	if path == "server/internal/modelconnection/proxy.go" {
+		exempt = anthropicMessageField
+	}
+	for hash, count := range roleLines(exempt) {
 		if lines[hash] <= count {
 			delete(lines, hash)
 		} else {
@@ -179,6 +186,17 @@ func TestRoleScannerSetupRosterLabels(t *testing.T) {
 		if !reflect.DeepEqual(rolePolicyLines(path, labels+"\n"+policy), roleLines(policy)) {
 			t.Errorf("roster labels hid a role decision in %s", path)
 		}
+	}
+}
+
+func TestAnthropicMessageFieldDoesNotMaskMembership(t *testing.T) {
+	path := "server/internal/modelconnection/proxy.go"
+	policy := `if m.Role == "admin" {}`
+	if !reflect.DeepEqual(rolePolicyLines(path, anthropicMessageField+"\n"+policy), roleLines(policy)) {
+		t.Fatal("Anthropic field exception masked a membership decision")
+	}
+	if len(rolePolicyLines("server/internal/modelconnection/other.go", anthropicMessageField)) != 1 {
+		t.Fatal("Anthropic field exception leaked to another file")
 	}
 }
 

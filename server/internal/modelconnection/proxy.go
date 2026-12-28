@@ -99,9 +99,12 @@ func ValidateRequest(route string, body []byte) ([]byte, error) {
 	return sanitized, nil
 }
 
+// Anthropic message protocol field.
+const messageRoleField = "role"
+
 func validWrappers(request map[string]json.RawMessage) bool {
 	for field, keys := range map[string][]string{
-		"messages": {"role", "content"},
+		"messages": {messageRoleField, "content"},
 		"tools":    {"name", "type", "description", "input_schema", "cache_control", "strict", "defer_loading"},
 	} {
 		var entries []map[string]json.RawMessage

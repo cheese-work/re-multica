@@ -1068,6 +1068,7 @@ type WorkspaceScope = string | { workspaceId: string };
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
 const ModelConnectionSchema = z.object({
+  can_manage: z.boolean().catch(false),
   available: z.boolean().catch(false),
   configured: z.boolean().catch(false),
   enabled: z.boolean().catch(false),

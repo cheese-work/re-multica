@@ -15,6 +15,6 @@ export function TaskModelSource({ taskId, open }: { taskId: string; open: boolea
     retry: false,
   });
   return data === "multica"
-    ? <span className="text-xs text-muted-foreground">{t(($) => $.model_connections.run_source)}</span>
+    ? <span className="text-caption text-muted-foreground">{t(($) => $.model_connections.run_source)}</span>
     : null;
 }

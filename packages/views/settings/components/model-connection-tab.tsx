@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@multica/core/api";
 import { useCurrentWorkspace } from "@multica/core/paths";
-import { useCurrentMember } from "@multica/core/permissions";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { Label } from "@multica/ui/components/ui/label";
@@ -12,14 +11,8 @@ import { useT } from "../../i18n";
 import { SettingsCard, SettingsReadOnlyNotice, SettingsTab } from "./settings-layout";
 
 export function ModelConnectionTab() {
-  const { t } = useT("settings");
   const workspace = useCurrentWorkspace();
-  const { role } = useCurrentMember(workspace?.id ?? "");
-
   if (!workspace) return null;
-  if (role !== "owner" && role !== "admin") {
-    return <SettingsTab title={t(($) => $.model_connections.title)}><SettingsReadOnlyNotice wsId={workspace.id} /></SettingsTab>;
-  }
 
   return <ModelConnectionForm key={workspace.id} workspace={workspace} />;
 }
@@ -63,6 +56,14 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
   const runtimeId = runtimeChoice ?? current?.runtime_id ?? "";
   const needsKey = !current?.configured || current.runtime_id !== runtimeId;
 
+  if (current?.can_manage === false) {
+    return (
+      <SettingsTab title={t(($) => $.model_connections.title)}>
+        <SettingsReadOnlyNotice wsId={workspace.id} />
+      </SettingsTab>
+    );
+  }
+
   return (
     <SettingsTab title={t(($) => $.model_connections.title)}>
         <SettingsCard>
@@ -82,7 +83,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                   <Label htmlFor="model-connection-runtime">{t(($) => $.model_connections.runtime)}</Label>
                   <select
                     id="model-connection-runtime"
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-body"
                     value={runtimeId}
                     disabled={busy || runtimes.isPending || runtimes.isError}
                     onChange={(event) => setRuntimeChoice(event.target.value)}

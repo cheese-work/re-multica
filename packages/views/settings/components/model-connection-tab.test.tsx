@@ -7,7 +7,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import en from "../../locales/en/settings.json";
 
 const fixture = vi.hoisted(() => ({
-  role: "owner",
   get: vi.fn(),
   save: vi.fn(),
   test: vi.fn(),
@@ -25,9 +24,6 @@ vi.mock("@multica/core/api", () => ({
 vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => ({ id: "workspace-fixture", slug: "fixture" }),
 }));
-vi.mock("@multica/core/permissions", () => ({
-  useCurrentMember: () => ({ role: fixture.role }),
-}));
 vi.mock("./settings-layout", () => ({
   SettingsTab: ({ title, children }: { title: ReactNode; children: ReactNode }) => <section><h1>{title}</h1>{children}</section>,
   SettingsReadOnlyNotice: () => <p>Read only</p>,
@@ -37,7 +33,7 @@ vi.mock("./settings-layout", () => ({
 import { ModelConnectionTab } from "./model-connection-tab";
 
 const copy = en.model_connections;
-const initial = { available: true, configured: false, enabled: false, runtime_id: "" };
+const initial = { can_manage: true, available: true, configured: false, enabled: false, runtime_id: "" };
 const configured = { ...initial, configured: true, runtime_id: "claude-fixture" };
 
 function show() {
@@ -53,7 +49,6 @@ function show() {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
-  fixture.role = "owner";
 });
 
 it("saves a write-only key, tests it, enables the default and disables it", async () => {
@@ -82,10 +77,10 @@ it("saves a write-only key, tests it, enables the default and disables it", asyn
   expect(fixture.save).toHaveBeenLastCalledWith("workspace-fixture", { enabled: false });
 });
 
-it("keeps the connector and controls out of the member view", () => {
-  fixture.role = "member";
+it("keeps the connector and controls out of the member view", async () => {
+  fixture.get.mockResolvedValue({ can_manage: false });
   show();
-  expect(screen.getByText("Read only")).toBeTruthy();
+  expect(await screen.findByText("Read only")).toBeTruthy();
   expect(screen.queryByRole("button", { name: copy.test })).toBeNull();
-  expect(fixture.get).not.toHaveBeenCalled();
+  expect(fixture.list).not.toHaveBeenCalled();
 });

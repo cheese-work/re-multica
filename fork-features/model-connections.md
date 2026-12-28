@@ -5,7 +5,7 @@
 - **PR:** —
 - **Gap:** A Claude daemon needs credentials on its machine or separate connection settings for each agent.
 - **Reproduce:** Open workspace Settings on the upstream pin. An owner cannot pick a default model connection and run a Claude agent through a task-scoped inference lease.
-- **Scope:** One workspace default on an enrolled Claude runtime. The server seals the inference key, checks the run claim on every request, and reserves the configured upper charge before dispatch. Host credentials remain available when the connection is disabled.
+- **Scope:** `server/internal/modelconnection` provides one workspace default on an enrolled Claude runtime. The server seals the inference key, checks the run claim on every request, and reserves the configured upper charge before dispatch. Host credentials remain available when the connection is disabled.
 - **Configuration:** `MULTICA_MODEL_CONNECTION_UPSTREAM` pins the HTTPS Sub2API inference base. `MULTICA_MODEL_CONNECTION_PROFILE=haiku-4-5-standard-single-dispatch` requires a verified Haiku 4.5 route with standard pricing, no more than one billable dispatch per request and a matching group credential. `MULTICA_MODEL_CONNECTION_KEYS_FILE` accepts a private JSON file mapping positive key versions to base64-encoded 32-byte keys. Existing KMS keys are used when the file is absent. Retain earlier versions while their ciphertext is in use.
 - **Retire when:** Upstream delivers workspace-owned model credentials, per-run inference authorization and source attribution independently of host auth.
 - **Rollback:** Disable the workspace default to revoke leases. Retain the key versions and database rows for re-enabling the connection.

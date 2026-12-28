@@ -9,11 +9,22 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 )
 
 func (h *Handler) GetModelConnection(w http.ResponseWriter, r *http.Request) {
 	workspace, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
 	if !ok {
+		return
+	}
+	member, ok := h.requireWorkspaceMember(w, r, uuidToString(workspace), "workspace not found")
+	if !ok {
+		return
+	}
+	canManage := capability.Can(member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})
+	if !canManage {
+		writeJSON(w, http.StatusOK, map[string]bool{"can_manage": false})
 		return
 	}
 	connection, err := h.ModelConnections.Get(r.Context(), workspace)
@@ -22,12 +33,18 @@ func (h *Handler) GetModelConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, connection)
+	writeJSON(w, http.StatusOK, struct {
+		modelconnection.Connection
+		CanManage bool `json:"can_manage"`
+	}{connection, true})
 }
 
 func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 	workspace, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
 	if !ok {
+		return
+	}
+	if !h.requireWorkspaceCapability(w, r, uuidToString(workspace), capability.AppConnectionManage) {
 		return
 	}
 	if h.ModelConnections == nil {
@@ -70,6 +87,9 @@ func (h *Handler) PutModelConnection(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) TestModelConnection(w http.ResponseWriter, r *http.Request) {
 	workspace, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "workspace_id")
 	if !ok {
+		return
+	}
+	if !h.requireWorkspaceCapability(w, r, uuidToString(workspace), capability.AppConnectionManage) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{

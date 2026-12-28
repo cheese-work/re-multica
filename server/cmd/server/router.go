@@ -2216,6 +2216,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// for the same reason as GitHub installations; connect /
 					// disconnect are admin-gated in the group below.
 					r.Get("/vcs/connections", h.ListVCSConnections)
+					r.With(handler.RequireHumanActor).Get("/model-connection", h.GetModelConnection)
+					r.With(handler.RequireHumanActor).Put("/model-connection", h.PutModelConnection)
+					r.With(handler.RequireHumanActor).Post("/model-connection/test", h.TestModelConnection)
 					r.Get("/qoder", h.GetQoderConnection)
 					r.Get("/qoder/agents", h.ListQoderAgents)
 					// Custom runtime profiles — listing/reading is member-visible
@@ -2244,9 +2247,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be
 					// steered by the content it works on.
-					r.With(handler.RequireHumanActor).Get("/model-connection", h.GetModelConnection)
-					r.With(handler.RequireHumanActor).Put("/model-connection", h.PutModelConnection)
-					r.With(handler.RequireHumanActor).Post("/model-connection/test", h.TestModelConnection)
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					// Drains merges stranded before or despite the delivery gate (RC-308).
