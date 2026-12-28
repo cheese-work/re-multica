@@ -1053,6 +1053,10 @@ func main() {
 	}
 
 	dbURL := os.Getenv("DATABASE_URL")
+	if direction == "down" && !hasExplicitMigrationPort(dbURL) {
+		slog.Error("migrate down requires DATABASE_URL with an explicit PostgreSQL port")
+		os.Exit(1)
+	}
 	if dbURL == "" {
 		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
 	}
