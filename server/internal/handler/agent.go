@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attribution"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -1432,8 +1433,9 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 	// manage that agent.
 	var manageable []db.Agent
 	if !actsAsAgent(r, actorType) {
+		canManageAny := capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true})
 		for _, a := range agents {
-			if roleAllowed(member.Role, "owner", "admin") || uuidToString(a.OwnerID) == userID {
+			if canManageAny || uuidToString(a.OwnerID) == userID {
 				manageable = append(manageable, a)
 			}
 		}
@@ -2162,10 +2164,8 @@ func workspaceAlwaysRedactSecrets(settings []byte) bool {
 // resource response (see MUL-2600), so this predicate is shared only by
 // the remaining mcp_config redaction path.
 func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool {
-	if roleAllowed(memberRole, "owner", "admin") {
-		return true
-	}
-	return uuidToString(agent.OwnerID) == userID
+	return capability.Can(memberRole, capability.AgentSecretsReadAny, capability.Resource{Visible: true, Listed: true}) ||
+		uuidToString(agent.OwnerID) == userID
 }
 
 // broadcastAgentResponse publishes identity only. Subscribers refetch setup
@@ -2286,9 +2286,8 @@ func (h *Handler) canManageAgent(w http.ResponseWriter, r *http.Request, agent d
 	if !ok {
 		return false
 	}
-	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	isAgentOwner := h.requestIsUser(r, agent.OwnerID)
-	if !isAdmin && !isAgentOwner {
+	if !capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true}) &&
+		!h.requestIsUser(r, agent.OwnerID) {
 		writeError(w, http.StatusForbidden, "only the agent owner can manage this agent")
 		return false
 	}
