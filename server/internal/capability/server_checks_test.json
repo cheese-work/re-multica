@@ -162,7 +162,7 @@
   {"path":"server/internal/mcpoauth/service.go","source":"if err != nil || member.Role == \"guest\" {","capability":"token.create","roles":"OAM","occurrence":1},
   {"path":"server/internal/middleware/api_ratelimit.go","source":"if !projectaccess.IsGuestRole(member.Role) {","invariant":"Rate-limit classification, not an access grant.","occurrence":1},
   {"path":"server/internal/middleware/workspace.go","source":"func RequireWorkspaceRole(queries *db.Queries, roles ...string) func(http.Handler) http.Handler {","invariant":"Parameterized middleware: action belongs to each registered route.","occurrence":1},
-  {"path":"server/internal/middleware/workspace.go","source":"if member.Role == \"guest\" && !GuestMayRequest(r) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
+  {"path":"server/internal/middleware/workspace.go","source":"if !capability.Can(member.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true}) && !GuestMayRequest(r) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
   {"path":"server/internal/projectaccess/projectaccess.go","source":"func IsGuestRole(role string) bool {","invariant":"Guest classifier; callers choose the action.","occurrence":1},
   {"path":"server/internal/projectaccess/projectaccess.go","source":"return role == RoleGuest","invariant":"Guest classifier, not an access grant.","occurrence":1},
   {"path":"server/internal/projectaccess/projectaccess.go","source":"func IsManagerRole(role string) bool {","invariant":"Manager classifier; callers choose the action.","occurrence":1},
