@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/mattn/go-shellwords"
 )
 
 const gradlePropertiesName = "gradle.properties"
@@ -14,14 +16,13 @@ const propertyKey = `\^?[A-Za-z_][A-Za-z0-9_-]*=?`
 const pathPrefix = `(?:\$\{(?:HOME|GRADLE_USER_HOME)\}|\$(?:HOME|GRADLE_USER_HOME)|~)?`
 
 const countKey = `(?:` + propertyKey + `|'` + propertyKey + `'|"` + propertyKey + `")`
-const countFile = `(?:` + pathPrefix + `[[:alnum:]_./-]+|'` + pathPrefix + `[[:alnum:]_./ -]+'|"` + pathPrefix + `[[:alnum:]_./ -]+")`
+const countFile = `(?:` + pathPrefix + `[[:alnum:]_./-]+|'` + pathPrefix + `[[:alnum:]_./ -]+'|"` + pathPrefix + `[[:alnum:]_./ -]*")+`
 
 var gradleCount = regexp.MustCompile(`^[\t ]*grep[\t ]+-c[\t ]+(?:--[\t ]+)?` + countKey + `[\t ]+` + countFile + `[\t ]*$`)
 var gradleKey = regexp.MustCompile(`^` + propertyKey + `$`)
 var pathWords = regexp.MustCompile(`(?:\\ |[^\s"'<>|;&()\x60=])+`)
 var quotedPathWords = regexp.MustCompile(`"[^"\r\n]+"|'[^'\r\n]+'`)
 
-var gradleCD = regexp.MustCompile(`^cd(?:[\t ]+(?:--[\t ]+)?([^()<>|;&\x60]+))?$`)
 var gradleCommitMessage = regexp.MustCompile(`^git[\t ]+commit[\t ]+(?:-m|--message)[\t ]+(?:'[^']*'|"[^"$\\\x60]*")$`)
 
 // CheckGradleBashRead checks explicit file and search arguments before the shell runs.
@@ -34,18 +35,27 @@ func CheckGradleBashRead(command, cwd string) string {
 		if segment == "" || gradleCount.MatchString(segment) || gradleCommitMessage.MatchString(segment) {
 			continue
 		}
-		if dir := gradleCD.FindStringSubmatch(segment); dir != nil {
-			target := strings.TrimSpace(dir[1])
-			if target == "" {
-				target = "~"
+		parsed, beforeRedirect := gradleShellWords(segment)
+		args, _ := unwrapCommandWords(beforeRedirect)
+		if script := gradleNestedScript(args); script != "" {
+			if refusal := CheckGradleBashRead(script, current); refusal != "" {
+				return refusal
 			}
-			current = gradlePath(gradleWord(target), current, home, custom)
+		}
+		if len(args) > 0 && (args[0] == "cd" || args[0] == "pushd") {
+			current = gradlePath(gradleChangeDirTarget(args[1:]), current, home, custom)
 			continue
 		}
 
-		args, _ := commandWords(segment)
 		recursive := gradleRecursiveSearch(args)
+		// The regexps also see paths nested in a quoted script; the parsed
+		// words join the quoted and unquoted parts of one path.
 		words := append(pathWords.FindAllString(segment, -1), quotedPathWords.FindAllString(segment, -1)...)
+		words = append(words, parsed...)
+		if recursive && !gradleHasSearchPath(args[1:], current, home, custom) &&
+			targetsGradleProperties(current, gradlePropertiesPaths(current, home, custom), true) {
+			return gradlePropertiesRefusal
+		}
 		for _, dir := range []string{current, cwd} {
 			paths := gradlePropertiesPaths(dir, home, custom)
 			for _, word := range words {
@@ -108,6 +118,67 @@ func targetsGradleProperties(path string, properties []string, recursive bool) b
 		}
 		if recursive {
 			if rel, err := filepath.Rel(path, file); err == nil && filepath.IsLocal(rel) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// gradleShellWords removes shell quoting. The parser stops at a redirect: all
+// holds every word, first only those before it, so a redirect target such as
+// /dev/null is not taken for a search path.
+func gradleShellWords(segment string) (all, first []string) {
+	for {
+		parser := shellwords.NewParser()
+		parsed, err := parser.Parse(segment)
+		if all == nil {
+			first = parsed
+		}
+		all = append(all, parsed...)
+		if err != nil || parser.Position < 0 {
+			return all, first
+		}
+		segment = segment[parser.Position+1:]
+	}
+}
+
+// gradleNestedScript returns the script of a `sh -c` style call.
+func gradleNestedScript(args []string) string {
+	if len(args) < 3 || !strings.HasSuffix(filepath.Base(args[0]), "sh") {
+		return ""
+	}
+	for i, arg := range args[1 : len(args)-1] {
+		if strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "c") {
+			return args[i+2]
+		}
+	}
+	return ""
+}
+
+func gradleChangeDirTarget(args []string) string {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			return arg
+		}
+	}
+	return "~"
+}
+
+// gradleHasSearchPath reports whether a search names an existing path. Without
+// one it reads the current directory. A flag value counts as the pattern, which
+// can only add a check of the current directory.
+func gradleHasSearchPath(args []string, current, home, custom string) bool {
+	pattern := true
+	for _, arg := range args {
+		switch {
+		case arg == "-e" || arg == "-f" || strings.HasPrefix(arg, "--regexp") || strings.HasPrefix(arg, "--file="):
+			pattern = false
+		case strings.HasPrefix(arg, "-"):
+		case pattern:
+			pattern = false
+		default:
+			if _, err := os.Stat(gradlePath(arg, current, home, custom)); err == nil {
 				return true
 			}
 		}
