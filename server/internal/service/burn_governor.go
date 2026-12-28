@@ -54,14 +54,20 @@ func readQuota(rows []map[string]any, seen map[string]time.Time, now time.Time) 
 		at, _ := row["resets_at"].(string)
 		resets, err := time.Parse(time.RFC3339, at)
 		length := burnWindows[window]
+		id, _ := row["account_id"].(int64)
+		account := strconv.FormatInt(id, 10) + "/" + window
 		// Sub2API can report 0% for an active 5h window it has no reading of.
 		if !ok || (window == "5h" && percent == 0) || err != nil || length == 0 || !resets.After(now) {
-			complete = false
+			// Keep the row as evidence that this account still exists.
+			// A usable reading always wins over temporary unavailability.
+			if unavailable, _ := row["traffic_unavailable"].(bool); unavailable {
+				delete(seen, account)
+			} else {
+				complete = false
+			}
 			continue
 		}
 		passed := max(1-float64(resets.Sub(now))/float64(length), burnMinElapsed) * 100
-		id, _ := row["account_id"].(int64)
-		account := strconv.FormatInt(id, 10) + "/" + window
 		paces[account], seen[account] = percent/passed, resets
 	}
 	for account, resets := range seen {

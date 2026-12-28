@@ -34,10 +34,17 @@ export function passkeysUsable(): boolean {
  * again after a dismissed prompt.
  */
 export async function createPasskey(options: PasskeyCeremony["options"]): Promise<PasskeyCredentialJSON> {
-  const response = await startRegistration({
-    optionsJSON: options as unknown as PublicKeyCredentialCreationOptionsJSON,
-  });
-  return response as unknown as PasskeyCredentialJSON;
+  try {
+    const response = await startRegistration({
+      optionsJSON: options as unknown as PublicKeyCredentialCreationOptionsJSON,
+    });
+    return response as unknown as PasskeyCredentialJSON;
+  } catch (err) {
+    if (!isPasskeyPromptDismissed(err) && !isPasskeyAlreadyOnDevice(err)) {
+      logPasskeyError("registration", err);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -45,10 +52,27 @@ export async function createPasskey(options: PasskeyCeremony["options"]): Promis
  * has and resolves with its answer for the server.
  */
 export async function getPasskey(options: PasskeyCeremony["options"]): Promise<PasskeyCredentialJSON> {
-  const response = await startAuthentication({
-    optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON,
-  });
-  return response as unknown as PasskeyCredentialJSON;
+  try {
+    const response = await startAuthentication({
+      optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON,
+    });
+    return response as unknown as PasskeyCredentialJSON;
+  } catch (err) {
+    if (!isPasskeyPromptDismissed(err)) {
+      logPasskeyError("authentication", err);
+    }
+    throw err;
+  }
+}
+
+function logPasskeyError(operation: "registration" | "authentication", err: unknown): void {
+  const name = err instanceof Error ? err.name : "UnknownError";
+  const message = err instanceof Error ? err.message : String(err);
+  console.warn(`Passkey ${operation} failed: ${name}: ${message}`);
+}
+
+export function isPasskeySecurityError(err: unknown): boolean {
+  return errorName(err) === "SecurityError";
 }
 
 function errorName(err: unknown): string {

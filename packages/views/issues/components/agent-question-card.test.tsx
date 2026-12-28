@@ -87,6 +87,22 @@ function render(entry: TimelineEntry, timeline: TimelineEntry[] = [entry], issue
 }
 
 describe("agent question card", () => {
+  it("shows decision details and the option weak point", () => {
+    const entry = questionEntry();
+    entry.question!.details = { permission_risk: "Extra writes", without_permission: "Use a manual draft" };
+    entry.question!.questions[0]!.options[1]!.weak_point = "Takes longer";
+    render(entry);
+    expect(screen.getByText("Permission risk").parentElement).toHaveTextContent("Extra writes");
+    expect(screen.getByText("Way forward without the permission").parentElement).toHaveTextContent("Use a manual draft");
+    expect(screen.getByRole("radio", { name: /All orders.*Takes longer/ })).toBeVisible();
+  });
+
+  it("shows the step that waits as plain text", () => {
+    const entry = questionEntry();
+    entry.question!.holds_step = "Preview <script>";
+    render(entry);
+    expect(screen.getByText("Only this step waits: Preview <script>")).toBeInTheDocument();
+  });
   beforeEach(() => {
     setCurrentWorkspace("ws-a", "ws-id-a");
     resetAllRegisteredDrafts();
@@ -405,6 +421,13 @@ describe("agent question card", () => {
     render(questionEntry());
     fireEvent.click(screen.getByRole("button", { name: "Dismiss all" }));
     await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("This question was already dismissed."));
+  });
+
+  it("labels automatic issue closure without claiming a human answered or dismissed", () => {
+    render(questionEntry({ question_answered_at: "2026-12-16T08:01:00Z", question_closed_by_issue: true }));
+    expect(screen.getByRole("button", { name: /Closed because the issue closed/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Submit answer/ })).toBeNull();
+    expect(screen.queryByText("Dismissed")).toBeNull();
   });
 
   it("collapses a dismissed question to what it asked and opens to its options", async () => {

@@ -215,3 +215,53 @@ func decodeAgentEventResponse(t *testing.T, payload any) AgentResponse {
 	}
 	return agent
 }
+
+func TestMikaReplyMarkerVisibility(t *testing.T) {
+	cleanupMika(t)
+	f := newGuestFixture(t)
+	runtimeID := handlerTestRuntimeID(t)
+	body := map[string]any{"runtime_id": runtimeID, "language": "en"}
+	created := createMika(t, body)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create = %d: %s", created.Code, created.Body.String())
+	}
+	mikaID := decodeAgent(t, created).ID
+	const marker = "MikaReplyCanary751"
+	member := createPlainMember(t, f.marker+"-mika@multica.test")
+	caller := dbfx.Agent(t, "Reply reader", runtimeID)
+	for _, tc := range []struct {
+		name, originator, mode string
+		wantSetup              bool
+	}{
+		{"restricted", member, "private", false},
+		{"limited", f.guest, "public_to", false},
+		{"shared", member, "public_to", true},
+		{"owner", testUserID, "private", true},
+		{"automation", "", "private", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dbfx.Exec(t, `UPDATE agent SET instructions=$2, permission_mode=$3 WHERE id=$1`, mikaID, marker, tc.mode)
+			cols := testutil.Cols{"status": "running", "runtime_id": runtimeID}
+			if tc.originator != "" {
+				cols["originator_user_id"] = tc.originator
+				cols["accountable_user_id"] = tc.originator
+			}
+			task := dbfx.Task(t, caller, cols)
+			req := agentMutationRequest(t, "POST", "/api/agents/mika", "", caller, task, body)
+			rec := testutil.Call(t, inboxWorkspaceHandler(testHandler.CreateMikaAgent), req).Want(http.StatusOK)
+			var reply mikaAgentResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.ID != mikaID || reply.OnboardingSession == nil || reply.OnboardingSession.ID == "" {
+				t.Fatalf("missing identity or onboarding conversation: %s", rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), marker) != tc.wantSetup || reply.SetupRedacted == tc.wantSetup {
+				t.Fatalf("unexpected setup projection for %s", tc.name)
+			}
+			if !tc.wantSetup && reply.SystemInstructions != "" {
+				t.Fatal("partial reply includes system instructions")
+			}
+		})
+	}
+}

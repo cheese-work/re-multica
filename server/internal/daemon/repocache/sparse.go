@@ -63,8 +63,10 @@ func readSparseCheckoutPathsContext(ctx context.Context, checkoutPath string) ([
 // bare cache, callers must enable extensions.worktreeConfig first so the
 // sparse settings stay scoped to this worktree's private config.worktree.
 func applySparseCheckoutContext(ctx context.Context, checkoutPath string, sparsePaths []string) error {
-	if out, err := runGitCombinedOutputContext(ctx, "-C", checkoutPath, "sparse-checkout", "init", "--cone"); err != nil {
-		return fmt.Errorf("git sparse-checkout init --cone: %s: %w", strings.TrimSpace(string(out)), err)
+	// Set the mode first: `sparse-checkout init` would also turn on
+	// worktreeConfig, which the callers have already decided.
+	if err := setSparseModeContext(ctx, checkoutPath, "true", "true"); err != nil {
+		return err
 	}
 	args := make([]string, 0, len(sparsePaths)+5)
 	args = append(args, "-C", checkoutPath, "sparse-checkout", "set", "--")
@@ -75,11 +77,25 @@ func applySparseCheckoutContext(ctx context.Context, checkoutPath string, sparse
 	return nil
 }
 
+func setSparseModeContext(ctx context.Context, checkoutPath, enabled, cone string) error {
+	for _, kv := range [][2]string{{"core.sparseCheckoutCone", cone}, {"core.sparseCheckout", enabled}} {
+		if out, err := runGitCombinedOutputContext(ctx, "-C", checkoutPath, "config", kv[0], kv[1]); err != nil {
+			return fmt.Errorf("set %s: %s: %w", kv[0], strings.TrimSpace(string(out)), err)
+		}
+	}
+	return nil
+}
+
 // disableSparseCheckoutContext restores a full working tree on a checkout that
 // previously had sparse checkout enabled.
 func disableSparseCheckoutContext(ctx context.Context, checkoutPath string) error {
-	if out, err := runGitCombinedOutputContext(ctx, "-C", checkoutPath, "sparse-checkout", "disable"); err != nil {
-		return fmt.Errorf("git sparse-checkout disable: %s: %w", strings.TrimSpace(string(out)), err)
+	// Not `sparse-checkout disable`: that turns worktreeConfig on halfway and
+	// then reads the checkout's config.worktree, which a run can write.
+	if err := setSparseModeContext(ctx, checkoutPath, "true", "false"); err != nil {
+		return err
 	}
-	return nil
+	if out, err := runGitCombinedOutputContext(ctx, "-C", checkoutPath, "sparse-checkout", "set", "--", "/*"); err != nil {
+		return fmt.Errorf("git sparse-checkout set: %s: %w", strings.TrimSpace(string(out)), err)
+	}
+	return setSparseModeContext(ctx, checkoutPath, "false", "false")
 }

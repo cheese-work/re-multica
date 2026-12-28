@@ -8,6 +8,7 @@
 # installed pnpm dependencies. It migrates the database, runs the backend guard
 # (statement counts per read must not grow with the workspace) and the board
 # and thread render guards (mounted rows and commits must not grow with data),
+# plus the daemon claim plan guard (no queue sequential scan at 1,000 tasks),
 # and writes report.json, board-report.json, thread-report.json and
 # timing.json to report-dir.
 #
@@ -63,6 +64,7 @@ if [ "$inject" = 1 ]; then
   # prints that guard's own failure: a missing tool, a compile or import error
   # or a database crash also exits non-zero, and must not certify the proof.
   cases=(
+    "go|inject-claim-seq-scan.patch|server/internal/handler/perf_regression_test.go|daemon_claim: sequential scan of agent_task_queue at 1000 tasks"
     "go|inject-pr-summaries-n-plus-one.patch|server/internal/handler/github.go|pull_request_summaries: [0-9]+ statements at 10 issues but [0-9]+ at 1000 issues \(N\+1\)"
     "board-view|inject-board-mount-all.patch|packages/views/issues/components/board-column.tsx|AssertionError: mounted cards at 1000: expected [0-9]+ to be less than or equal to"
     "board-view|inject-board-blank.patch|packages/views/issues/components/board-column.tsx|AssertionError: blank column at 1000: expected 0 to be greater than 0"

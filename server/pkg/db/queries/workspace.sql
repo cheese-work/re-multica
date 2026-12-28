@@ -72,7 +72,11 @@ UPDATE workspace SET
     name = COALESCE(sqlc.narg('name'), name),
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
-    settings = COALESCE(sqlc.narg('settings'), settings),
+    settings = CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+        THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
+        ELSE jsonb_set(COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb),
+                       '{runtime_capacity_spill_observe}', to_jsonb(sqlc.narg('runtime_capacity_spill_observe')::bool))
+    END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
     avatar_url = COALESCE(sqlc.narg('avatar_url'), avatar_url),
@@ -271,6 +275,7 @@ cleared_agent_mcp_bindings AS (
     WHERE server_id IN (SELECT id FROM ws_mcp_servers)
        OR agent_id IN (SELECT id FROM ws_agents)
 ),
+cleared_workspace_setups AS (DELETE FROM workspace_setup WHERE target_id = $1 OR (workspace_id = $1 AND staged_at IS NULL)),
 cleared_workspace_mcp_servers AS (
     DELETE FROM workspace_mcp_server WHERE workspace_id = $1
 ),

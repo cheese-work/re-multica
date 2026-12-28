@@ -29,6 +29,8 @@ const questionFileJSON = `{
 func newIssueQuestionAskTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ask"}
 	cmd.Flags().String("file", "", "")
+	cmd.Flags().String("decision-kind", "", "")
+	cmd.Flags().String("change-summary", "", "")
 	cmd.Flags().String("content", "", "")
 	cmd.Flags().Bool("content-stdin", false, "")
 	cmd.Flags().String("content-file", "", "")
@@ -81,6 +83,8 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		_ = cmd.Flags().Set("file", "questions.json")
 		_ = cmd.Flags().Set("content-file", "why.md")
 		_ = cmd.Flags().Set("parent", parentID)
+		_ = cmd.Flags().Set("decision-kind", "gate2_preview")
+		_ = cmd.Flags().Set("change-summary", "  Hai bản xem trước  ")
 		_ = cmd.Flags().Set("output", output)
 		stderr := captureStderr(t)
 		stdout, err := captureStdout(t, func() error { return runIssueQuestionAsk(cmd, []string{issueID}) })
@@ -105,6 +109,13 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		t.Fatalf("unexpected body: %+v", gotBody)
 	}
 	question, _ := gotBody["question"].(map[string]any)
+	if question["decision_kind"] != "gate2_preview" {
+		t.Fatalf("decision kind lost: %v", question)
+	}
+	details, _ := question["details"].(map[string]any)
+	if details["change_summary"] != "Hai bản xem trước" {
+		t.Fatalf("missing normalized flag in request: %v", details)
+	}
 	questions, _ := question["questions"].([]any)
 	if len(questions) != 1 {
 		t.Fatalf("question not sent: %+v", gotBody["question"])
@@ -332,5 +343,17 @@ func TestScopeFromCheckoutRecordsRepoPathAndBlob(t *testing.T) {
 	want := agentquestion.Scope{Repo: "https://example.com/acme/app", Path: "sub/a.go", BlobSHA: git("rev-parse", "HEAD:sub/a.go")}
 	if err != nil || *got != want {
 		t.Fatalf("scope = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestQuestionStepReceiptContinuesWork(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.Flags().String("output", "table", "")
+	result := map[string]any{"question": map[string]any{"holds_step": "preview"}}
+	if err := finishIssueQuestionAsk(cmd, "TEST-1", result, false); err != nil {
+		t.Fatal(err)
+	}
+	if result["next_action"] != "continue_other_work" {
+		t.Fatalf("receipt stopped independent work: %v", result)
 	}
 }

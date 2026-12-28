@@ -42,6 +42,7 @@ func TestIsolatedCheckoutSyncMissingBlobs(t *testing.T) {
 						t.Fatalf("cache unexpectedly enables filtering: %s", out)
 					}
 					baseRef := "refs/remotes/origin/" + git(source, "branch", "--show-current")
+					knownRemotes.Store(sourceURL, struct{}{})
 					checkout := filepath.Join(t.TempDir(), "checkout")
 					create := func() {
 						t.Helper()

@@ -18,13 +18,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
-	"github.com/multica-ai/multica/server/internal/middleware"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -78,6 +80,7 @@ type CommentResponse struct {
 	QuestionAnswer          json.RawMessage `json:"question_answer,omitempty"`
 	QuestionAnsweredAt      *string         `json:"question_answered_at,omitempty"`
 	QuestionAnswerCommentID *string         `json:"question_answer_comment_id,omitempty"`
+	QuestionClosedByIssue   bool            `json:"question_closed_by_issue,omitempty"`
 	QuestionDismissed       bool            `json:"question_dismissed,omitempty"`
 	QuestionOpen            bool            `json:"question_open,omitempty"`
 	// ReplyActions are 1..3 deterministic built-in issue actions attached by an
@@ -188,6 +191,7 @@ func commentToResponse(c db.Comment, reactions []ReactionResponse, attachments [
 		QuestionAnsweredAt:      timestampToPtr(c.QuestionAnsweredAt),
 		QuestionAnswerCommentID: uuidToPtr(c.QuestionAnswerCommentID),
 		QuestionDismissed:       questionDismissed(c),
+		QuestionClosedByIssue:   questionClosedByIssue(c),
 		QuestionOpen:            c.Question != nil && !c.QuestionAnsweredAt.Valid,
 		ReplyActions:            jsonOrNil(c.ReplyActions),
 		ActorSource:             textToPtr(c.ActorSource),
@@ -2218,6 +2222,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		questionJSON = encoded
+		req.Question = &question
 		req.Content = agentquestion.RenderQuestion(question)
 		if req.Type != "" && req.Type != "comment" {
 			writeError(w, http.StatusBadRequest, "a question must be a comment")
@@ -2422,7 +2427,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.replayIdempotentComment(w, r, idem) {
+	if h.replayIdempotentComment(w, r, idem) || h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
 		return
 	}
 
@@ -2455,6 +2460,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	var created db.CreateCommentRow
 	// A question waits on a person: its transaction moves the issue to
 	// cheese_decision (RC-345).
+	if authorType == "agent" {
+		r = r.WithContext(transitiongate.WithMovingAgent(r.Context(), parseUUID(authorID)))
+	}
 	var parking questionParking
 	var err error
 	if len(attachmentIDs) > 0 {
@@ -2534,6 +2542,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			}
 			return q.CreateComment(r.Context(), createParams)
 		})
+	}
+	if writeTransitionGateError(w, err) {
+		return
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {
 		// A concurrent request with the same key committed first. Its
@@ -4241,7 +4252,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		msg := "only the comment author can edit"
 		// Older clients show Edit to moderators on other members' comments
 		// and display the error text verbatim when the save fails.
-		if actorType == "member" && existing.AuthorType == "member" && roleAllowed(member.Role, "owner", "admin") {
+		if actorType == "member" && existing.AuthorType == "member" && capability.Can(member.Role, capability.CommentModerate, capability.Resource{Visible: true, Listed: true}) {
 			msg = "Only the author can edit this comment. You can still delete it. Refresh the page or update the app to see the current menu."
 		}
 		writeErrorCode(w, http.StatusForbidden, "comment_author_required", msg)
@@ -4688,8 +4699,8 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	isAuthor := comment.AuthorType == actorType && uuidToString(comment.AuthorID) == actorID
-	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	if !isAuthor && !isAdmin {
+	canModerate := capability.Can(member.Role, capability.CommentModerate, capability.Resource{Visible: true, Listed: true})
+	if !isAuthor && !canModerate {
 		writeError(w, http.StatusForbidden, "only comment author or admin can delete")
 		return
 	}

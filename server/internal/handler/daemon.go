@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemonws"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
@@ -430,6 +431,7 @@ type DaemonRegisterRequest struct {
 	// handler merges any matching runtime rows into the new row so agents
 	// and tasks keep working without manual intervention.
 	LegacyDaemonIDs []string                          `json:"legacy_daemon_ids"`
+	HostID          string                            `json:"host_id,omitempty"`
 	DeviceName      string                            `json:"device_name"`
 	CLIVersion      string                            `json:"cli_version"`   // multica CLI version
 	LaunchedBy      string                            `json:"launched_by"`   // "desktop" when spawned by the Electron app
@@ -462,6 +464,17 @@ type daemonWorkspaceReposResponse struct {
 	// CACerts carries the backend's extra CA certificates (PEM) for the
 	// daemon's git. Older daemons ignore it.
 	CACerts string `json:"ca_certs,omitempty"`
+}
+
+// HostID is a daemon-reported display hint. Runtime authorization and routing
+// continue to use the existing daemon and runtime identities.
+func (req DaemonRegisterRequest) addHostMetadata(metadata map[string]any) {
+	if len(req.HostID) != sha256.Size*2 {
+		return
+	}
+	if _, err := hex.DecodeString(req.HostID); err == nil {
+		metadata["host_id"] = strings.ToLower(req.HostID)
+	}
 }
 
 func normalizeWorkspaceRepos(repos []RepoData) []RepoData {
@@ -923,6 +936,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 		if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
 			metaMap["update_source"] = source
 		}
+		req.addHostMetadata(metaMap)
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -1181,6 +1195,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				if source := daemonmirror.ReportedUpdateSource(req.UpdateSource); source != "" {
 					metaMap["update_source"] = source
 				}
+				req.addHostMetadata(metaMap)
 				metadata, _ := json.Marshal(metaMap)
 				return db.UpsertAgentRuntimeWithProfileParams{
 					WorkspaceID:     wsUUID,
@@ -1601,6 +1616,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 // not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
 // only counted, and daemons that predate it omit it.
 type DaemonHeartbeatRequest struct {
+	ProviderHolds map[string]protocol.ProviderHoldReport `json:"provider_holds,omitempty"`
 	protocol.DaemonHeartbeatRequestPayload
 	RuntimeIDs []string `json:"runtime_ids"`
 	Reason     string   `json:"reason"`
@@ -1938,6 +1954,10 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 			slog.Warn("heartbeat batch: record liveness failed", "runtime_id", entry.canonicalID, "error", err)
 			continue
 		}
+		payload.ProviderHold = nil
+		if report, ok := req.ProviderHolds[entry.sentID]; ok {
+			payload.ProviderHold = &report
+		}
 		payload.RuntimeID = entry.canonicalID
 		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
 		if err != nil || ack == nil {
@@ -2212,6 +2232,19 @@ type heartbeatMetrics struct {
 // in turn under heartbeatHasPendingTimeout.
 func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req protocol.DaemonHeartbeatRequestPayload, redisRound *heartbeatRedisRound) (*protocol.DaemonHeartbeatAckPayload, heartbeatMetrics, error) {
 	var m heartbeatMetrics
+
+	// All transports reach here only after runtime authorization.
+	if req.ProviderHold != nil {
+		var since pgtype.Timestamptz
+		if at := req.ProviderHold.Since; at != nil && !at.IsZero() {
+			since = pgtype.Timestamptz{Time: *at, Valid: true}
+		}
+		if err := h.Queries.SetRuntimeProviderHold(ctx, db.SetRuntimeProviderHoldParams{
+			ID: parseUUID(runtimeID), Since: since,
+		}); err != nil {
+			return nil, m, fmt.Errorf("record provider hold: %w", err)
+		}
+	}
 
 	slog.Debug("daemon heartbeat", "runtime_id", runtimeID)
 
@@ -2722,6 +2755,9 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	claimed, forceRechecked, err := h.TaskService.ClaimTasksForRuntimesWithRecovery(r.Context(), authorized, maxTasks, recovery, forceRecheck...)
 	if err != nil {
 		slog.Warn("claim tasks failed", append(logger.RequestAttrs(r), "error", err)...)
+		if writeSetupQuarantineError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to claim tasks")
 		return
 	}
@@ -2797,7 +2833,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			WorkspaceID: parseUUID(resp.WorkspaceID),
 			UserID:      rt.OwnerID,
 			ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true},
-		}, deliveredCommentIDs, commentBackedTask, issueSnapshot, requestHasClientCapability(r, protocol.DaemonCapabilityRunPresetV1), daemonTokens...)
+		}, deliveredCommentIDs, commentBackedTask, issueSnapshot, daemonTokens...)
 		if ferr != nil {
 			slog.Error("batch claim: finalize task claim failed; requeueing claim",
 				"task_id", uuidToString(task.ID), "error", ferr)
@@ -3017,7 +3053,6 @@ func (h *Handler) finalizeClaimDelivery(
 	deliveredCommentIDs []pgtype.UUID,
 	recordCommentReceipt bool,
 	issueSnapshot []byte,
-	runPresetCapable bool,
 	daemonTokens ...db.CreateDaemonTokenParams,
 ) (receipt []pgtype.UUID, deliveryFailure *claimBuildFailure, err error) {
 	var agentOwnerID pgtype.UUID
@@ -3068,19 +3103,12 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
 			return err
 		}
-		attempt, perr := service.FreezeRunPreset(ctx, qtx, *task, runPresetCapable, time.Now(), h.agentCustomArgs)
-		if perr != nil {
-			return perr
+		if response != nil && response.stepPreset != nil {
+			if err := qtx.RecordWorkflowStepPresetAttempt(ctx, *response.stepPreset); err != nil {
+				return fmt.Errorf("record workflow step preset: %w", err)
+			}
 		}
 		if response != nil {
-			response.RunPreset = nil
-			if attempt != nil {
-				response.RunPreset = &RunPresetReceipt{
-					Attempt: attempt.DispatchedAt.Time, ConsumesBudget: attempt.ConsumesBudget, Tier: attempt.Tier, Model: attempt.Model, Effort: attempt.Effort,
-					Servers: attempt.Servers, Limits: attempt.Limits, LaunchDigest: attempt.LaunchDigest,
-					PolicyRevision: attempt.PolicyRevision, PresetRevision: attempt.PresetRevision,
-				}
-			}
 			response.RuntimeOwnerID = uuidToString(locked.OwnerID)
 			response.RuntimeMode = locked.RuntimeMode
 		}
@@ -4043,7 +4071,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		legacyRuntimeRules := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusRulesV1)
 		stepCommands := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusMapV1)
 		projectWorkflow := h.claimProjectWorkflow(r.Context(), issue, task, legacyRuntimeRules, stepCommands)
-		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, resp.Agent); err != nil {
+		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "step run preset", task.WorkflowStep.String)
 		} else if denied != "" {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task,
@@ -4329,8 +4357,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			resp.TriggerCommentContent = "The newest triggering comment is no longer available. Address every earlier comment included below."
 		}
 
-		// Resolve the prior agent session / workdir to resume.
-		if task.RerunOfTaskID.Valid && !service.IsFreshRerun(*task) {
+		// Resolve the prior agent session / workdir to resume when the
+		// agent's issue session policy allows it.
+		allowIssueResume := !agentStartsFreshIssueSessions(agent.RuntimeConfig)
+		if allowIssueResume && task.RerunOfTaskID.Valid && !service.IsFreshRerun(*task) {
 			// Manual retry: resume precisely from the source task the user
 			// clicked, NOT the most-recent (agent, issue) row — a parallel task
 			// on the same issue must never hijack the resume (MUL-4869). The
@@ -4393,7 +4423,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				)
 				resp.PriorSessionResumeUnavailable = true
 			}
-		} else if !task.ForceFreshSession {
+		} else if allowIssueResume && !task.ForceFreshSession {
 			// Non-rerun follow-up on the same issue: resume the most recent
 			// (agent, issue) session so the agent keeps the issue's conversation
 			// context across turns. The "Focus on the comment below" guard in
@@ -4432,7 +4462,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}); err == nil && missing {
 				resp.PriorSessionResumeUnavailable = true
 			}
-		} else if task.RetryOfTaskID.Valid {
+		} else if allowIssueResume && task.RetryOfTaskID.Valid {
 			// Automatic retry that must start a fresh session: continue in the
 			// parent's workdir, never its session. A force_fresh task with no
 			// retry lineage still resumes nothing.
@@ -4516,9 +4546,18 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		// record with the claim, in place of its opening reads (MUL-11514).
 		// Decided after the resume source, since only a run that resumes
 		// nothing opens with those reads.
-		if claimNeedsFirstTurnIssue(r, task, &resp) {
+		needsPack := claimNeedsFirstTurnIssue(r, task, &resp)
+		if !featureflags.IssueStartPackEnabled(r.Context(), h.FeatureFlags) {
+			needsPack = legacyClaimNeedsFirstTurnIssue(r, task, &resp)
+		}
+		if needsPack {
 			var handed db.Issue
-			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue)
+			resp.FirstTurnIssue, handed = h.firstTurnIssue(r, task, issue, func() *resumedRunAnchor {
+				if resp.PriorSessionResumeUnavailable {
+					return nil
+				}
+				return resumeAnchor
+			}())
 			// The record may carry a description flushed from the live
 			// session after the snapshot above was taken; the snapshot must
 			// describe what this run was handed.
@@ -5405,6 +5444,9 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		outcome = "error_claim"
 		slog.Warn("claim task failed", append(logger.RequestAttrs(r), "error", err)...)
+		if writeSetupQuarantineError(w, err) {
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to claim task")
 		return
 	}
@@ -5503,7 +5545,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: parseUUID(resp.WorkspaceID),
 		UserID:      runtime.OwnerID,
 		ExpiresAt:   pgtype.Timestamptz{Time: time.Now().Add(24 * time.Hour), Valid: true},
-	}, deliveredCommentIDs, commentBackedTask, issueSnapshot, requestHasClientCapability(r, protocol.DaemonCapabilityRunPresetV1), daemonTokens...)
+	}, deliveredCommentIDs, commentBackedTask, issueSnapshot, daemonTokens...)
 	if ferr != nil {
 		outcome = "error_claim_finalize"
 		slog.Error("task claim: failed to finalize token and comment delivery receipt",
@@ -5846,12 +5888,26 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("start task failed", "task_id", taskID, "error", err)
 		if errors.Is(err, pgx.ErrNoRows) {
+			if !startTask.StartedAt.Valid {
+				cacheHeld, checkErr := h.Queries.RuntimeCacheHeld(r.Context(), db.RuntimeCacheHeldParams{ID: startTask.RuntimeID})
+				if checkErr == nil && cacheHeld {
+					if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+						writeError(w, http.StatusInternalServerError, "failed to requeue task during prompt cache hold")
+						return
+					}
+					writeError(w, http.StatusConflict, "runtime prompt cache is low; task was requeued")
+					return
+				}
+			}
 			status := http.StatusConflict
 			if legacy {
 				status = http.StatusBadRequest
 			}
 			writeError(w, status, "task claim is stale or task is no longer startable")
 		} else {
+			if writeSetupQuarantineError(w, err) {
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "failed to start task")
 		}
 		return
@@ -6121,6 +6177,10 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
+	// Reconcile deliberate inputs first: their follow-up is already a next step.
+	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).RecoverFinishedIssue(r.Context(), *task); err != nil {
+		slog.Warn("finished-issue recovery failed; stopped-issue check remains available", "error", err, "task_id", taskID)
+	}
 	// The terminal transaction and completion reconciliation are committed.
 	// Wake the owning runtime now so queued work that was blocked by this
 	// task's agent capacity or serialization key is re-claimed immediately.
@@ -7703,6 +7763,7 @@ func (h *Handler) ListTasksByIssue(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.hydrateTaskUsage(r.Context(), issue.ID, resp)
 		}
+		h.hydrateWorkflowStepPresets(r.Context(), tasks, resp)
 	}
 
 	if scope == "subtree" {

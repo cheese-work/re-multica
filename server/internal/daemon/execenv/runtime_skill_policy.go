@@ -64,9 +64,9 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		addDeny("Skill(" + invocationName + ")")
 		addDeny("Skill(" + invocationName + " *)")
 	}
-	// Every task run gets the CI wait guard (`multica ci-wait-hook`) and the
+	// Every task run gets the command/secret guard (`multica ci-wait-hook`) and the
 	// tool output spool (`multica tool-spool-hook`). Both act only in task runs
-	// and allow what they cannot read. Read is not spooled: an edit has to
+	// with secret scan failures refusing commit/push. Read is not spooled: an edit has to
 	// match the file's real text.
 	hook := func(matcher, name string) []any {
 		return []any{map[string]any{
@@ -74,7 +74,7 @@ func prepareClaudeSkillSettings(envRoot string, disabled []RuntimeSkillRefForEnv
 		}}
 	}
 	payload := map[string]any{"hooks": map[string]any{
-		"PreToolUse":  hook("Bash", "ci-wait-hook"),
+		"PreToolUse":  hook("Bash|Read|Grep", "ci-wait-hook"),
 		"PostToolUse": hook("Bash|Grep|WebFetch|TaskOutput|mcp__.*", "tool-spool-hook"),
 	}}
 	if len(overrides) > 0 || len(deny) > 0 {

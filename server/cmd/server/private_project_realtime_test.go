@@ -701,3 +701,10 @@ func TestPrivateProjectAudienceRejectsInvalidOutboundFrame(t *testing.T) {
 		t.Fatal("could not determine reference readers from incomplete frame")
 	}
 }
+
+func (fakeAudienceQuerier) ListDocProjectIDs(context.Context, []pgtype.UUID) ([]db.ListDocProjectIDsRow, error) {
+	return nil, nil
+}
+func (*countingTaskAudienceQuerier) ListDocProjectIDs(context.Context, []pgtype.UUID) ([]db.ListDocProjectIDsRow, error) {
+	return nil, nil
+}

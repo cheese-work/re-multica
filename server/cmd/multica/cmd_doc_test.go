@@ -19,7 +19,7 @@ func TestDocCommandsExposeOnlyAgentReadWrite(t *testing.T) {
 	expected := map[string]bool{
 		"list": true, "search": true, "get": true, "create": true,
 		"edit": true, "update": true, "move": true, "history": true,
-		"restore": true, "comment": true, "folder": true,
+		"restore": true, "comment": true, "folder": true, "delete": true,
 	}
 	for _, command := range docCmd.Commands() {
 		if !expected[command.Name()] {
@@ -41,9 +41,10 @@ func TestDocCommandsExposeOnlyAgentReadWrite(t *testing.T) {
 	if len(expectedFolder) != 0 {
 		t.Fatalf("missing doc folder commands: %v", expectedFolder)
 	}
-	// Agents reply in doc discussions; resolving and deleting stay with people.
-	if names := commandNames(docCommentCmd); len(names) != 2 || names[0] != "add" || names[1] != "list" {
-		t.Fatalf("doc comment commands = %v, want add and list", names)
+	// Agents reply in doc discussions; resolving and deleting stay with people,
+	// which the server enforces on the resolve, reopen and doc delete routes.
+	if names := strings.Join(commandNames(docCommentCmd), " "); names != "add list reopen resolve" {
+		t.Fatalf("doc comment commands = %q, want add, list, reopen and resolve", names)
 	}
 	if !docFolderUpdateCmd.HasAlias("rename") {
 		t.Fatal("doc folder update should accept rename as an alias")
@@ -856,5 +857,51 @@ func TestDocScopeAndVisibilityFlags(t *testing.T) {
 	}
 	if gotMethod != http.MethodPost || gotPath != "/api/doc-folders/"+folderID+"/move" || gotBody["visibility"] != "workspace" {
 		t.Fatalf("doc folder move sent %s %s %v", gotMethod, gotPath, gotBody)
+	}
+}
+
+func TestDocProjectFlagsReachAPI(t *testing.T) {
+	const project = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	var requests []string
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.URL.String())
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "POST" {
+			json.NewDecoder(r.Body).Decode(&body)
+			json.NewEncoder(w).Encode(map[string]any{"id": project, "visibility": "project"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"docs": []any{}, "folders": []any{}})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws-1")
+	t.Setenv("MULTICA_TOKEN", "mat_test-token")
+	for _, cmd := range []*cobra.Command{docListCmd, docSearchCmd, docCreateCmd, docFolderListCmd, docFolderCreateCmd, docMoveCmd, docFolderMoveCmd} {
+		if err := cmd.Flags().Set("project", project); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Flags().Set("project", "") })
+	}
+	docCreateCmd.Flags().Set("title", "Project notes")
+	t.Cleanup(func() { docCreateCmd.Flags().Set("title", "") })
+	if _, err := captureStdout(t, func() error { return runDocCreate(docCreateCmd, nil) }); err != nil {
+		t.Fatal(err)
+	}
+	if body["project_id"] != project || body["visibility"] != "project" {
+		t.Fatalf("create body: %+v", body)
+	}
+	if _, err := captureStdout(t, func() error { return runDocList(docListCmd, nil) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := captureStdout(t, func() error { return runDocSearch(docSearchCmd, []string{"canary"}) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range requests[1:] {
+		u, err := url.Parse(request)
+		if err != nil || u.Query().Get("project_id") != project {
+			t.Fatalf("project filter lost: %s", request)
+		}
 	}
 }

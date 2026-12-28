@@ -1,9 +1,17 @@
 package telegram
 
 import (
+	"context"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 )
 
 // This file holds the Telegram counterpart of Lark's <recent_context>
@@ -22,13 +30,9 @@ import (
 // of the database.
 //
 // Retention contract: a non-addressed group message never creates a session
-// or a turn on its own (MUL-2671). It is held in this in-memory ring, and once
-// an addressed turn pulls it into its <recent_context> block it is persisted
-// with that turn — the rewritten Text becomes the turn's
-// chat_message.content, exactly as Lark's enricher documents for its own
-// block. What the ring can hold depends on what Telegram delivers: with Group
-// Privacy on, only commands, explicit @-mentions and replies to the bot; with
-// it off, or for a bot that is a group admin, every group message.
+// or a turn on its own (MUL-2671). Original messages from linked workspace
+// members can be held in the ring. When an addressed turn includes them in
+// its <recent_context> block, the rewritten Text is persisted with that turn.
 
 // DefaultRecentContextSize is the window the production wiring uses: the
 // number of preceding group messages kept per chat and inlined on an
@@ -49,6 +53,8 @@ type recentEntry struct {
 	MessageID int64
 	Sender    string
 	Text      string
+	senderID  int64
+	userID    pgtype.UUID
 }
 
 // recentContextSource is what the inbound translation needs from the buffer:
@@ -58,7 +64,54 @@ type recentContextSource interface {
 	Snapshot(chatID, threadID int64, exclude ...int64) []recentEntry
 }
 
-// recentContextBuffer keeps the last N human group messages per chat/topic.
+// recentMembership reuses Telegram's inbound identity checks. The lookup
+// memoizes results only for one delivery and fails closed if routing or
+// membership cannot be confirmed.
+type recentMembership struct {
+	installation func(context.Context, string) (engine.ResolvedInstallation, error)
+	identity     engine.IdentityResolver
+}
+
+func (r recentMembership) lookup(ctx context.Context, installationID pgtype.UUID, botID int64) func(int64) pgtype.UUID {
+	installation := sync.OnceValue(func() engine.ResolvedInstallation {
+		inst, err := r.installation(ctx, strconv.FormatInt(botID, 10))
+		if err != nil || !inst.Active || !installationID.Valid || inst.ID != installationID {
+			return engine.ResolvedInstallation{}
+		}
+		return inst
+	})
+	members := make(map[int64]pgtype.UUID)
+	return func(senderID int64) pgtype.UUID {
+		inst := installation()
+		if !inst.ID.Valid {
+			return pgtype.UUID{}
+		}
+		if id, ok := members[senderID]; ok {
+			return id
+		}
+		identity, err := r.identity.ResolveSender(ctx, inst, channel.InboundMessage{
+			Source: channel.Source{SenderID: strconv.FormatInt(senderID, 10)},
+		})
+		if err != nil {
+			identity = engine.ResolvedIdentity{}
+		}
+		members[senderID] = identity.UserID
+		return identity.UserID
+	}
+}
+
+type memberRecentContext struct {
+	buffer *recentContextBuffer
+	member func(int64) pgtype.UUID
+}
+
+func (r memberRecentContext) Snapshot(chatID, threadID int64, exclude ...int64) []recentEntry {
+	return slices.DeleteFunc(r.buffer.Snapshot(chatID, threadID, exclude...), func(entry recentEntry) bool {
+		return !entry.userID.Valid || r.member(entry.senderID) != entry.userID
+	})
+}
+
+// recentContextBuffer keeps the last N messages per chat/topic.
 // Safe for concurrent use; the polling loop is single-goroutine but tests and
 // future fan-out should not depend on that.
 type recentContextBuffer struct {
@@ -179,13 +232,15 @@ func recentEntryFromMessage(m *Message) recentEntry {
 	return recentEntry{MessageID: m.MessageID, Sender: sender, Text: text}
 }
 
-// renderRecentContextBlock formats the window exactly like Lark's enricher:
-// one "[<speaker>]: <text>" line per message, oldest-first, so an agent
-// prompt reads the same across channels. Callers pass a non-empty slice.
+// escapeContextText keeps literal markup inside the adapter's context blocks.
+var escapeContextText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
+
+// renderRecentContextBlock renders one "[<speaker>]: <text>" line per
+// message, oldest-first. Callers pass a non-empty slice.
 func renderRecentContextBlock(entries []recentEntry) string {
 	lines := make([]string, 0, len(entries))
 	for _, e := range entries {
-		lines = append(lines, fmt.Sprintf("[%s]: %s", e.Sender, e.Text))
+		lines = append(lines, fmt.Sprintf("[%s]: %s", escapeContextText(e.Sender), escapeContextText(e.Text)))
 	}
 	return fmt.Sprintf("<recent_context count=\"%d\">\n%s\n</recent_context>",
 		len(entries), strings.Join(lines, "\n"))

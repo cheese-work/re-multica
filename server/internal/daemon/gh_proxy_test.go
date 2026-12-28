@@ -25,6 +25,7 @@ import (
 
 func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 	var tokenRequests atomic.Int32
+	var requestedTask atomic.Value
 	var appDisconnected atomic.Bool
 	var serverBroken atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,8 +39,14 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 		}
 		var body struct {
 			RepoURL string `json:"repo_url"`
+			TaskID  string `json:"task_id"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error("could not decode GitHub credential request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requestedTask.Store(body.TaskID)
 		tokenRequests.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		if appDisconnected.Load() {
@@ -139,6 +146,9 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 	if r1.Mode != "bot" || r1.Token != "ghs_org_a_token" {
 		t.Fatalf("r1 = %+v, want bot ghs_org_a_token", r1)
 	}
+	if got := requestedTask.Load(); got != "task-owner" {
+		t.Errorf("first GitHub credential request task_id = %q, want task-owner", got)
+	}
 	r2 := call(ownerToken, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "repo"})
 	if r2.Mode != "bot" || r2.Token != "ghs_org_a_token" {
 		t.Fatalf("r2 = %+v", r2)
@@ -197,6 +207,10 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 	})
 	if got := call(nextCrossToken, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "repo"}); got.Mode != "blocked" {
 		t.Fatalf("post-disconnect cross-user task = %+v, want blocked (must not reuse cached bot token)", got)
+	}
+
+	if got := requestedTask.Load(); got != "task-next-cross" {
+		t.Errorf("next GitHub credential request task_id = %q, want task-next-cross", got)
 	}
 
 	// 6. Pausing GitHub features mid-task on a Managed Bot workspace MUST NOT
@@ -854,6 +868,7 @@ printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|HOST_CFG=%s\n' \
 	t.Setenv("PATH", realGHBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	var repoARevoked atomic.Bool
+	var repoARequests atomic.Int32
 	var repoBSeq atomic.Int32
 	var syncMu sync.Mutex
 	var syncedPRs []SyncGitHubPRItem
@@ -867,6 +882,10 @@ printf 'GH_TOKEN=%s|GITHUB_TOKEN=%s|GH_ENT=%s|GITHUB_ENT=%s|HOST_CFG=%s\n' \
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			switch strings.ToLower(req.RepoURL) {
 			case "https://github.com/org-a/repo-a":
+				if repoARequests.Add(1) == 1 {
+					http.Error(w, "temporary gateway error", http.StatusBadGateway)
+					return
+				}
 				if repoARevoked.Load() {
 					_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{Managed: false})
 					return

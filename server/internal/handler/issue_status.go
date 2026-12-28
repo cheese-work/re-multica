@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -98,15 +99,29 @@ type UpdateIssueStatusRequest struct {
 	ParksAgent  *bool    `json:"parks_agent,omitempty"`
 }
 
-// ListIssueStatuses returns the workspace's status catalog in display order.
-// Any member may read it.
-func (h *Handler) ListIssueStatuses(w http.ResponseWriter, r *http.Request) {
+// requireIssueStatusCatalog resolves membership and checks write access for catalog mutations.
+func (h *Handler) requireIssueStatusCatalog(w http.ResponseWriter, r *http.Request, write bool) (string, pgtype.UUID, db.Member, bool) {
 	workspaceID := h.resolveWorkspaceID(r)
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok {
-		return
+		return "", pgtype.UUID{}, db.Member{}, false
 	}
-	if _, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found"); !ok {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if !ok {
+		return "", pgtype.UUID{}, db.Member{}, false
+	}
+	if write && !capability.Can(member.Role, capability.StatusManage, capability.Resource{Visible: true}) {
+		writeError(w, http.StatusForbidden, "insufficient permissions")
+		return "", pgtype.UUID{}, db.Member{}, false
+	}
+	return workspaceID, wsUUID, member, true
+}
+
+// ListIssueStatuses returns the workspace's status catalog in display order.
+// Any member may read it.
+func (h *Handler) ListIssueStatuses(w http.ResponseWriter, r *http.Request) {
+	_, wsUUID, _, ok := h.requireIssueStatusCatalog(w, r, false)
+	if !ok {
 		return
 	}
 
@@ -142,12 +157,7 @@ func (h *Handler) ListIssueStatuses(w http.ResponseWriter, r *http.Request) {
 
 // CreateIssueStatus adds a custom status to the workspace catalog.
 func (h *Handler) CreateIssueStatus(w http.ResponseWriter, r *http.Request) {
-	workspaceID := h.resolveWorkspaceID(r)
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
-	if !ok {
-		return
-	}
-	member, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin")
+	workspaceID, wsUUID, member, ok := h.requireIssueStatusCatalog(w, r, true)
 	if !ok {
 		return
 	}
@@ -616,12 +626,7 @@ func (h *Handler) ArchiveIssueStatus(w http.ResponseWriter, r *http.Request) {
 // workspace and enforces the owner/admin gate. The member it resolved is
 // returned so the write can name its actor on the realtime event.
 func (h *Handler) loadIssueStatusForAdmin(w http.ResponseWriter, r *http.Request) (db.IssueStatus, pgtype.UUID, db.Member, bool) {
-	workspaceID := h.resolveWorkspaceID(r)
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
-	if !ok {
-		return db.IssueStatus{}, pgtype.UUID{}, db.Member{}, false
-	}
-	member, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin")
+	_, wsUUID, member, ok := h.requireIssueStatusCatalog(w, r, true)
 	if !ok {
 		return db.IssueStatus{}, pgtype.UUID{}, db.Member{}, false
 	}
@@ -681,12 +686,7 @@ type ReorderIssueStatusesRequest struct {
 //     UPDATE declines to touch fails the whole request instead of committing a
 //     prefix.
 func (h *Handler) ReorderIssueStatuses(w http.ResponseWriter, r *http.Request) {
-	workspaceID := h.resolveWorkspaceID(r)
-	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
-	if !ok {
-		return
-	}
-	member, ok := h.requireWorkspaceRole(w, r, workspaceID, "workspace not found", "owner", "admin")
+	workspaceID, wsUUID, member, ok := h.requireIssueStatusCatalog(w, r, true)
 	if !ok {
 		return
 	}

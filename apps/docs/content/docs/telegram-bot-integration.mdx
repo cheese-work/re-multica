@@ -51,7 +51,7 @@ Multica calls Telegram to verify the Bot, checks that no outgoing webhook confli
 
 ## First use [#first-use-and-account-binding]
 
-The first time a member messages the Bot, it sends a single-use Multica account-binding link. Open it, sign in to the same Multica workspace, then return to Telegram and send the message again. The link expires after 15 minutes; message the Bot again to get a new link.
+The first time a member messages the Bot, it sends a single-use Multica account-binding link. Open it, sign in to the same Multica workspace and confirm the link, then return to Telegram and send the message again. The link expires after 15 minutes; message the Bot again to get a new link.
 
 In a group, the Bot never posts the bearer link publicly. It asks the sender to start a private chat first.
 
@@ -74,7 +74,7 @@ When you reply to the Bot, the message you reply to is included with your text, 
 <Accordions type="multiple">
 <Accordion title="Group messages not addressed to the Bot" id="unaddressed-group-messages">
 
-A group message that does not address the Bot never starts a conversation or a turn on its own. It is, however, held in a short in-memory buffer: the last 10 messages per group (or per forum topic) that the Bot has received, cleared whenever the server restarts. When a member then addresses the Bot, by @-mention or by replying to one of its messages, those buffered messages are prepended to that turn as read-only context and saved with the turn as part of the conversation.
+A group message that does not address the Bot never starts a conversation or a turn on its own. The Bot keeps up to 10 original messages from linked workspace members per group or forum topic in memory until the server restarts. When a member then addresses the Bot, by @-mention or by replying to one of its messages, those buffered messages are prepended to that turn as read-only context and saved with the turn as part of the conversation.
 
 A buffered photo or file appears there only as a marker such as `[Image]` followed by its caption; the file itself is not fetched. `/new` starts a fresh chat without that context.
 

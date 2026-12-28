@@ -14,11 +14,13 @@ func TestConfirmedAnswerReachesOnlyMatchingClaims(t *testing.T) {
 	dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
 
 	body := exportQuestionBody(f.triggerID)
-	body["question"].(map[string]any)["scope"] = map[string]any{
-		"repo": "https://example.com/acme/app.git", "path": "server/export.go", "blob_sha": strings.Repeat("a", 40),
+	card := body["question"].(map[string]any)
+	card["questions"].([]map[string]any)[0]["title"] = "What should server/order_export.go export?"
+	card["scope"] = map[string]any{
+		"repo": "https://example.com/acme/app.git", "path": "server/order_export.go", "blob_sha": strings.Repeat("a", 40),
 	}
 	question := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
-	if !strings.Contains(question.Content, "`server/export.go` until the file changes") {
+	if !strings.Contains(question.Content, "`server/order_export.go` until the file changes") {
 		t.Fatalf("the card must say the answer is kept: %q", question.Content)
 	}
 	t.Cleanup(func() {
@@ -36,7 +38,7 @@ func TestConfirmedAnswerReachesOnlyMatchingClaims(t *testing.T) {
 		}
 		return testHandler.claimConfirmedAnswers(t.Context(), task, parseUUID(testWorkspaceID), trigger, data)
 	}
-	const repo, named = "https://example.com/acme/app", "Please check server/export.go."
+	const repo, named = "https://example.com/acme/app", "Please check server/order_export.go."
 	answers := []map[string]any{{"question_id": "scope", "option_ids": []string{"filtered"}}}
 
 	// An agent cannot confirm its own question.
@@ -52,10 +54,18 @@ func TestConfirmedAnswerReachesOnlyMatchingClaims(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0].Answer, "Current filter") || got[0].Repo != repo {
 		t.Fatalf("kept answer = %+v", got)
 	}
+	var trigger string
+	dbfx.QueryRow(t, "SELECT content FROM comment WHERE id = $1", got[0].SourceCommentID).Scan(&trigger)
+	if !strings.Contains(trigger, "server/order\\_export.go") {
+		t.Fatalf("answer comment did not escape the path: %q", trigger)
+	}
+	if escaped := claimed(trigger, repo); len(escaped) != 1 || escaped[0] != got[0] {
+		t.Fatalf("escaped path in answer comment: %+v", escaped)
+	}
 	if got := claimed(named, "https://example.com/acme/other"); len(got) != 0 {
 		t.Fatalf("repository no longer attached: %+v", got)
 	}
-	if got := claimed("see old/server/export.go and server/export.go.bak", repo); len(got) != 0 {
+	if got := claimed("see old/server/order_export.go and server/order_export.go.bak", repo); len(got) != 0 {
 		t.Fatalf("a longer path matched: %+v", got)
 	}
 
@@ -95,6 +105,7 @@ func TestClaimTaskByRuntime_CarriesConfirmedAnswers(t *testing.T) {
 	dbfx.Exec(t, `UPDATE issue SET title = 'Change server/export.go' WHERE id = $1`, issueID)
 	dbfx.Exec(t, `INSERT INTO confirmed_answer (workspace_id, scope_repo, scope_path, anchor_blob_sha, source_comment_id, content_md5)
 		VALUES ($1, 'https://example.com/acme/app', 'server/export.go', 'abc', $2, '')`, testWorkspaceID, dbfx.Comment(t, issueID, "an answer"))
+	dbfx.Exec(t, `UPDATE comment SET question_answer = '{"answers":[{"other":"an answer"}]}' WHERE issue_id = $1 AND content = 'an answer'`, issueID)
 
 	createCommentTriggeredClaimTask(t, ctx, agentID, runtimeID, issueID, nil)
 	code, task, body := claimTaskForTest(t, runtimeID)
@@ -116,6 +127,7 @@ func TestClaimConfirmedAnswers_RespectPrivateProjects(t *testing.T) {
 		dbfx.Exec(t, `UPDATE workspace SET repos = '[]' WHERE id = $1`, testWorkspaceID)
 		dbfx.Exec(t, `DELETE FROM confirmed_answer WHERE workspace_id = $1`, testWorkspaceID)
 	})
+	dbfx.Exec(t, `UPDATE comment SET question_answer = '{"answers":[{"other":"private answer"}]}' WHERE id = $1`, f.secretComment)
 	dbfx.Exec(t, `INSERT INTO confirmed_answer (workspace_id, scope_repo, scope_path, anchor_blob_sha, source_comment_id, content_md5)
 		SELECT workspace_id, 'https://example.com/acme/app', 'server/private.go', 'abc', id, md5(content) FROM comment WHERE id = $1`, f.secretComment)
 

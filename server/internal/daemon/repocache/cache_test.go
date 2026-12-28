@@ -1904,25 +1904,18 @@ func TestRemovePartialWorktreeKeepsCheckoutOfAnotherCache(t *testing.T) {
 	}
 }
 
-// A `git worktree add` cancelled before it returns must not leave its tree or
-// registration behind; the next checkout then starts clean. The slow
-// post-checkout hook runs after git has written both, so this covers cleanup
-// after a cancelled add rather than a half-written tree.
+// A checkout cancelled before it returns must not leave its tree or
+// registration behind; the next checkout then starts clean.
 func TestCreateWorktreeContextRemovesPartialCheckoutWhenCancelled(t *testing.T) {
 	t.Parallel()
 	sourceRepo := createTestRepo(t)
+	commitTestFile(t, sourceRepo)
 	cache := New(t.TempDir(), testLogger())
 	if err := cache.Sync("ws-1", []RepoInfo{{URL: sourceRepo}}); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}
 	barePath := cache.Lookup("ws-1", sourceRepo)
-	hook := filepath.Join(barePath, "hooks", "post-checkout")
-	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	setCheckoutFilter(t, barePath, "sleep 30")
 	workDir := t.TempDir()
 	params := WorktreeParams{
 		WorkspaceID: "ws-1",
@@ -1949,7 +1942,7 @@ func TestCreateWorktreeContextRemovesPartialCheckoutWhenCancelled(t *testing.T) 
 		t.Fatalf("registration for the partial checkout survived:\n%s", out)
 	}
 
-	if err := os.Remove(hook); err != nil {
+	if err := os.Remove(filepath.Join(barePath, "info", "attributes")); err != nil {
 		t.Fatal(err)
 	}
 	result, err := cache.CreateWorktree(params)

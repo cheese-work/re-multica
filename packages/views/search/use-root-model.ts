@@ -15,7 +15,7 @@ import { WORKSPACE_PAGES, type WorkspacePageKey } from "@multica/core/paths";
 import { useIsGuest } from "@multica/core/permissions";
 import { isIssueDirectHit, partitionAggregatedSearchResults } from "@multica/core/search/cancelled-rank";
 import type { SearchDocResult, SearchIssueResult, SearchProjectResult } from "@multica/core/types";
-import { useComposioAvailable } from "../common/use-composio-available";
+import { useAppsAvailable } from "../common/use-apps-available";
 import { useT } from "../i18n";
 import { useAgentCommandGroup, useAutopilotCommandGroup, useChatCommandGroup, useInboxCommandGroup, useProjectCommandGroup } from "./commands/context-commands";
 import { useGlobalCommands } from "./commands/global-commands";
@@ -227,7 +227,7 @@ export function useRootModel(
   const recentVisits = useRecentVisitsStore(selectRecentVisits(wsId));
   const frecency = useCommandFrecencyStore(selectCommandFrecencyEntries);
 
-  const appsAvailable = useComposioAvailable();
+  const appsAvailable = useAppsAvailable(wsId);
   const navPages = useMemo<NavPage[]>(
     () =>
       NAV_PAGE_KEYS.filter((key) => key !== "apps" || appsAvailable).map((key) => ({

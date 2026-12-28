@@ -1,8 +1,8 @@
 ### search-diacritics-web · Web search ignores diacritics
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #210
 - **Gap:** The web client searches its local index by lowercased text, so Vietnamese typed without diacritics finds nothing.
 - **Reproduce:** Without this change, the `diacritics` tests in `packages/core/search-index/engine.test.ts` fail.
 - **Scope:** Matching, ranking, snippets and highlighting of the web local search index, following server search. No typo fallback.

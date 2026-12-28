@@ -380,6 +380,12 @@ func prepareCodexHomeWithOpts(codexHome string, opts CodexHomeOptions, logger *s
 			*opts.HooksFallback = codexHookFallbackNotice(err)
 		}
 	}
+	// The optional command guard must not make otherwise valid user config
+	// prevent task startup (for example, hooks declared as inline TOML values).
+	// Installation is atomic, so failure leaves the prepared config intact.
+	if err := ensureCodexTaskGuard(codexHome); err != nil {
+		logger.Warn("execenv: skipping Codex command guard", "error", err)
+	}
 	return nil
 }
 

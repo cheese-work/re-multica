@@ -877,17 +877,7 @@ RETURNING *;
 -- an empty question_answer_comment_id is what marks the question dismissed.
 -- Deleting a comment never reopens it, since ReopenCommentQuestion matches on
 -- the answer's id.
-UPDATE comment
-SET question_answered_at = now(),
-    question_answer_comment_id = NULL,
-    revision = revision + 1,
-    updated_at = now()
-WHERE id = @id
-  AND workspace_id = @workspace_id
-  AND question IS NOT NULL
-  AND question_answered_at IS NULL
-  AND deleted_at IS NULL
-RETURNING *;
+SELECT * FROM dismiss_comment_question(@id::uuid, @workspace_id::uuid);
 
 -- name: ReopenCommentQuestion :many
 -- Opens an agent question again after its accepted answer was deleted: the
@@ -911,7 +901,8 @@ UPDATE comment
 SET question = jsonb_set(question, '{released_status}', to_jsonb(@status::text))
 WHERE issue_id = @issue_id
   AND workspace_id = @workspace_id
-  AND question IS NOT NULL;
+  AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = '';
 
 -- name: BumpCommentRevision :one
 -- An edit of the attachments alone. It takes the editor's origin like a text
@@ -1299,6 +1290,7 @@ SELECT count(*) FROM comment
 WHERE issue_id = @issue_id
   AND workspace_id = @workspace_id
   AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = ''
   AND question_answered_at IS NULL
   AND deleted_at IS NULL;
 
@@ -1309,6 +1301,7 @@ SELECT question FROM comment
 WHERE issue_id = @issue_id
   AND workspace_id = @workspace_id
   AND question IS NOT NULL
+  AND COALESCE(question->>'holds_step', '') = ''
   AND question_answered_at IS NULL
   AND deleted_at IS NULL
 ORDER BY created_at, id

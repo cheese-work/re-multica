@@ -523,7 +523,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | Visualizar ou atualizar o perfil do usuário atual |
 | `auth`, `login`, `setup` | Fazer login, conferir status de autenticação e inicializar uma conexão |
 | `config` | Visualizar ou editar a configuração local do perfil atual da CLI |
+| `api` | Chamar qualquer endpoint da API ao qual você já tem acesso |
 | `update`, `version` | Atualizar a CLI ou imprimir a versão |
+
+## Chamar a API diretamente [#api]
+
+`multica api <method> <path>` envia uma requisição com o perfil, o workspace e o login atuais e imprime a resposta. Use quando nenhum comando específico cobrir a ação. O servidor aplica as mesmas verificações de acesso de sempre.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+O caminho deve começar com `/api/`; redirecionamentos não são seguidos, um status fora de 2xx encerra com código diferente de zero, e todo método diferente de `GET` pede confirmação, a menos que você passe `--yes` (obrigatório quando o corpo vem da entrada padrão). Envie o corpo com `--field key=value` (strings) ou `--input <file|->` (JSON). Dentro de uma execução de agente, somente `GET` é permitido.
+
+## Outras ações [#more-actions]
+
+Esses comandos imprimem JSON. Os que removem algo, assim como `agent cancel-tasks`, pedem confirmação; `--yes` pula. Alguns são reservados a pessoas, e o servidor os recusa para agentes.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## IDs e formatos de saída
 
@@ -691,6 +738,7 @@ Migração da análise em CSV: substitua `--attachment a,b` por `--attachment a 
 | | `autostart enable/disable/status` | Registrar ou remover início automático no login para o perfil atual | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | Ver e gerenciar runtimes | `usage`: `--days` (padrão 90, máx. 365); `update`: `--target-version` (obrigatório), `--wait`; `delete`: `--cascade` desvincula os agentes, preserva seus dados e cancela suas execuções. A opção não está disponível para instâncias de um perfil personalizado existente. |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | Alterar sem reiniciar o máximo de tarefas simultâneas (1–100) do daemon de um runtime, em qualquer máquina; o daemon salva o valor no perfil. Vale para todos os runtimes dessa máquina. Só o dono do runtime, conectado como pessoa, pode fazer isso (administradores do workspace não podem), e o daemon precisa estar online | `--output` |
+| | `pause/resume/drain <runtime-id>` | Pausar toda a máquina de um runtime (`--reason` adiciona uma nota), deixá-la receber execuções de novo ou mover as execuções para máquinas reserva antes de desligá-la. Veja [Pausar e drenar uma máquina](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | Gerenciar perfis personalizados de runtime | `create`: `--display-name`, `--command-name` (ambos obrigatórios), `--runtime-type` (ou o antigo `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (array JSON); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` remove) |
 | | `profile set-path/unset-path <profile-id>` | Fixar um caminho de executável local (apenas local, nunca enviado ao servidor) | `set-path` exige um caminho absoluto em `--path` |
 | `env` | `start <name>` / `stop <name>` / `list` | Iniciar, parar ou listar os ambientes declarados desta tarefa; apenas dentro de uma execução de agente. Veja [Ambientes](/environments) | `start`: `--wait` (padrão `true`); todos: `--output` (`table` ou `json`) |
@@ -722,3 +770,5 @@ Ela executa inteiramente pela sua CLI autenticada e não concede nenhum acesso p
 - [Autenticação e tokens](/auth-tokens) — criação, renovação e revogação de PATs.
 - [Solução de problemas](/troubleshooting) — diagnóstico de erros de comando e execuções que não iniciam.
 - [Criar e configurar um agente](/agents-create) — a semântica completa de cada campo de `agent create`.
+
+Com `holds_step`, apenas a etapa indicada aguarda a resposta. O agente continua o restante e muda para `cheese_decision` somente quando não há trabalho independente. Sem o campo, toda a tarefa aguarda. Fechar um cartão limitado não altera o status. Ao retomar, o agente verifica as aprovações restantes e define o status.

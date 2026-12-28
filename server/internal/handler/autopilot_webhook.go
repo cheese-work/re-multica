@@ -492,6 +492,9 @@ func (h *Handler) HandleAutopilotWebhook(w http.ResponseWriter, r *http.Request)
 		Delay:           slot.Delay,
 	})
 	if err != nil {
+		if writeSetupQuarantineError(w, err) {
+			return
+		}
 		slog.Error("webhook: persist delivery failed",
 			"error", err,
 			"trigger_id", uuidToString(trigRow.ID),

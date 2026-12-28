@@ -142,6 +142,7 @@
     "issue_snoozed": "Lembrete adiado"
   },
   "labels": {
+    "question_suggested": "Sugestão: {{option}}",
     "set_status_to": "Definiu o status para",
     "set_priority_to": "Definiu a prioridade para",
     "assigned_to": "Atribuída a {{name}}",

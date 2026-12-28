@@ -272,7 +272,12 @@ func TestMembershipStaleHandshakeCannotReceiveContent(t *testing.T) {
 	server := membershipServer(t, hub, mc)
 	conn := connectWS(t, server)
 	defer conn.Close()
-	waitFor(t, "stale handshake registration", func() bool { return totalClients(hub) == 1 })
+	// registerClient publishes the client before subscribing it to rooms.
+	// Wait for the broadcast destination: the client count alone can become
+	// visible before this socket can receive the event that triggers denial.
+	waitFor(t, "stale handshake workspace subscription", func() bool {
+		return hub.HasLocalSubscribers(ScopeWorkspace, testWorkspaceID)
+	})
 	if checks.Load() != 1 {
 		t.Fatal("registration rechecked membership instead of leaving it to the writer")
 	}

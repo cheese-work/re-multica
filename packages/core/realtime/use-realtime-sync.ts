@@ -1737,7 +1737,12 @@ export function useRealtimeSync(
           if (payload.parent_changed) refreshSystemWakeups(wsId, payload.prev_parent_issue_id);
         }
         // Closing an issue disables its rules without wakeup activity.
-        if (payload.status_changed) refreshIssueWakeups(wsId, issue.id);
+        if (payload.status_changed) {
+          refreshIssueWakeups(wsId, issue.id);
+          // Status writes also close/reopen question cards and their inbox reminders.
+          qc.invalidateQueries({ queryKey: issueKeys.timeline(issue.id) });
+          void onInboxInvalidate(qc, wsId);
+        }
         else if (payload.assignee_changed) refreshSystemWakeups(wsId, issue.id);
         const overviews: QueryFilters[] = [];
         // Only open issues count, so the summary refreshes when an issue it

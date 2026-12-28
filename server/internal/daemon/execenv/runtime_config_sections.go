@@ -1084,7 +1084,7 @@ const (
 	issueStatusClosedRule          = "- The work won't be done — out of scope, not reproducible → comment why first, then a status in the closed category that fits (`cancelled` when there are no custom statuses)." + issueStatusDuplicateRule
 	issueStatusClosedRuleStatusMap = "- The work won't be done — out of scope, not reproducible → comment why first, then a closed-category status from the map that fits." + issueStatusDuplicateRule
 	issueStatusDuplicateRule       = " A duplicate → the same comment, then always `cancelled` with `--duplicate-of <original>`, even where a custom closed status looks closer (see `## Available Commands`).\n"
-	issueStatusNoWriteRule         = "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch status. This no-write default is what keeps concurrent runs from flapping the board.\n\n"
+	issueStatusNoWriteRule         = "- Your turn produced none of the issue's own deliverable — you answered a question or consulted on work owned elsewhere → write nothing, at any point; questions, discussion, and acknowledgements never touch status. This no-write default is what keeps concurrent runs from flapping the board. A comment trigger does not forbid a workflow handoff: when you deliver this issue's assigned work, follow its status and review routes just as in an assignment-started run.\n\n"
 )
 
 // writeIssueStatusRulesForWorkflow replaces the built-in status rules for an
@@ -1173,7 +1173,7 @@ const platformSkillName = "multica-platform"
 // description, repeated in the brief's recall hint for agents that never read
 // the skill listing. TestPlatformSkillDomainsMatchDescription keeps it equal to
 // the description, so a new reference cannot ship without reaching the brief.
-const platformSkillDomains = "issue/PR contracts, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes"
+const platformSkillDomains = "issue/PR contracts, agent review, sub-issues, batch changes, saved views, comment charts/files, mentions, inbox, docs, agents, squads, autopilots, projects, runtimes, local environments, connected apps, skill import, themes"
 
 // platformReference returns how the brief should refer to one reference file of
 // the skill carrying the platform contracts, and whether any such skill is

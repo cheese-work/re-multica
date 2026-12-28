@@ -13,13 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 )
 
 // Agent questions (MUL-7067). `issue question ask` posts a comment that the
@@ -39,7 +39,8 @@ var issueQuestionAskCmd = &cobra.Command{
 		"and submit the whole card at once. Their answer is posted as a reply under the question and starts your next run, " +
 		"naming each question and the chosen option ids. They may leave questions unanswered: go with your recommended option " +
 		"or your own judgment on those and say what you chose, but an unanswered question is not approval.\n\n" +
-		"A posted question is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
+		"Set top-level holds_step to the step that needs the answer; continue other work, and set cheese_decision yourself only when nothing else is left. Without it, the card parks the issue as before. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status.\n\n" +
+		"A posted question without holds_step is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
 		"threads, once every thread has its reply. Do not post another comment in that thread, change the issue status, " +
 		"wait for the answer, or continue on a guessed answer.\n\n" +
 		"--file is a UTF-8 JSON file inside the current working directory:\n\n" +
@@ -59,11 +60,11 @@ var issueQuestionAskCmd = &cobra.Command{
 		"    ]\n" +
 		"  }\n\n" +
 		fmt.Sprintf("Rules: 1 to %d questions per card; each has an id unique on the card, a title, type \"single\" (default) or \"multiple\", "+
-			"and %d to %d options, each with an id unique within its question and a label (keep labels distinct so answers read clearly). "+
+			"and %d to %d options, each with an id unique within its question and a label (keep labels distinct so answers read clearly). Each option may include description and weak_point. "+
 			"An id is 1 to %d ASCII letters, digits, '_', '.' or '-', starting with a letter or digit. "+
 			"\"recommended\" marks an option you suggest (at most one for a single-choice question). "+
 			"\"allow_other\" (default true) offers a written answer. "+
-			"A workspace with the ask guard also wants a top-level \"gate\" naming the decision that is the person's: %s.\n\n",
+			"Name why a person must decide with a top-level \"gate\" naming the decision that is the person's: %s. Ungated recommendations are recorded for manual review (log-only; no new refusal).\n\n",
 			agentquestion.MaxQuestions, agentquestion.MinOptions, agentquestion.MaxOptions, agentquestion.MaxIDLen, strings.Join(agentquestion.Gates, ", ")) +
 		"Put any explanation shown above the card in --content-file, and attach its screenshots and files here with --attachment " +
 		"instead of posting them in a separate comment first: the inbox opens at the question. Ask under the same --parent your reply in that thread would use: " +
@@ -78,6 +79,10 @@ func init() {
 	issueQuestionCmd.AddCommand(issueQuestionRevokeCmd)
 
 	f := issueQuestionAskCmd.Flags()
+	f.String("decision-kind", "", "Decision route: gate1_design, gate2_preview or risk (required when parking under the evidence gate)")
+	for _, field := range (&agentquestion.Details{}).Fields() {
+		f.String(strings.ReplaceAll(field.Name, "_", "-"), "", field.Label)
+	}
 	f.String("file", "", "UTF-8 JSON file with the questions (see the format above). The path must be inside the current working directory unless --allow-external-file is set.")
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
@@ -99,11 +104,29 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	details := agentquestion.Details{}
+	if payload.Details != nil {
+		details = *payload.Details
+	}
+	for _, field := range details.Fields() {
+		if flag := strings.ReplaceAll(field.Name, "_", "-"); cmd.Flags().Changed(flag) {
+			*field.Value, _ = cmd.Flags().GetString(flag)
+			payload.Details = &details
+		}
+	}
 	text, _, err := resolveTextFlag(cmd, "content")
 	if err != nil {
 		return err
 	}
 	payload.Text = text
+	if cmd.Flags().Changed("decision-kind") {
+		raw, _ := cmd.Flags().GetString("decision-kind")
+		kind, err := transitiongate.ParseDecisionKind(raw)
+		if err != nil {
+			return err
+		}
+		payload.DecisionKind = kind
+	}
 	if file, _ := cmd.Flags().GetString("scope-file"); file != "" {
 		if payload.Scope, err = scopeFromCheckout(file); err != nil {
 			return fmt.Errorf("--scope-file: %w", err)
@@ -132,11 +155,7 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	timeout := cli.APITimeout()
-	if len(attachments) > 0 {
-		timeout = cli.AtLeastAPITimeout(60 * time.Second)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := issueAttachmentContext(attachments)
 	defer cancel()
 
 	issueRef, err := resolveIssueRef(ctx, client, args[0])
@@ -165,14 +184,8 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	body := map[string]any{
-		"content": content,
-		"question": agentquestion.Payload{
-			Gate:      normalized.Gate,
-			Scope:     normalized.Scope,
-			Questions: normalized.Questions,
-		},
-	}
+	normalized.Text = ""
+	body := map[string]any{"content": content, "question": normalized}
 	if parentID != "" {
 		body["parent_id"] = parentID
 	}
@@ -207,15 +220,19 @@ func finishIssueQuestionAsk(cmd *cobra.Command, issueDisplay string, result map[
 		fmt.Fprintf(os.Stderr, "Question posted to issue %s.\n", issueDisplay)
 	}
 	reportAskGuardNotice(os.Stderr, result)
-	fmt.Fprintln(os.Stderr, questionPostedNextStep)
-	// Agents read stdout; the instruction rides along with the result.
-	result["next_action"] = questionNextAction
-
-	output, _ := cmd.Flags().GetString("output")
-	if output == "table" {
-		return nil
+	nextStep, nextAction := questionPostedNextStep, questionNextAction
+	var card agentquestion.Payload
+	raw, _ := json.Marshal(result["question"])
+	_ = json.Unmarshal(raw, &card)
+	if card.HoldsStep != "" {
+		nextStep = "Continue other work; set cheese_decision yourself only when nothing else is left. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status."
+		nextAction = "continue_other_work"
 	}
-	return cli.PrintJSON(os.Stdout, result)
+	fmt.Fprintln(os.Stderr, nextStep)
+	// Agents read stdout; the instruction rides along with the result.
+	result["next_action"] = nextAction
+
+	return printIssueCommentResult(cmd, result)
 }
 
 // What the agent does after a card is posted. A run that answers several

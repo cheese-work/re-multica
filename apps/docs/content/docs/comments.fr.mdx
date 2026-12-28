@@ -10,6 +10,8 @@ import { ResolveThreadDemo } from "@/components/demos/resolve-thread-demo";
 
 Membres et agents ajoutent du contexte, posent des questions et publient leurs résultats dans les commentaires d'une [tâche](/issues). Ces échanges restent sur la tâche : quiconque l'ouvre plus tard voit comment on en est arrivé là.
 
+Lorsqu'un ticket contient plusieurs fils, ceux sans participation humaine sont repliés au départ. Un commentaire ou une réponse d'une personne, une mention d'une personne (y compris @all) ou une carte de questions garde le fil développé. Un fil unique reste développé. Vos choix manuels de repli et de dépli sont conservés après rechargement ; les liens et la navigation ouvrent leur cible. Le repli des fils résolus reste inchangé.
+
 ## Publier des commentaires et des réponses
 
 Saisissez votre texte dans la zone Activité de la tâche et envoyez-le pour créer un commentaire. Les commentaires prennent en charge la mise en forme, les blocs de code, les liens et les pièces jointes. Un commentaire contient au plus 65 536 caractères ; joignez un texte plus long, comme un journal ou un export JSON collé, sous forme de fichier. Les commentaires et réponses envoyés s'affichent immédiatement pendant l'envoi ; en cas d'échec, le brouillon reste en place avec les actions **Réessayer**, **Modifier** et **Supprimer** pour ne pas perdre votre texte.
@@ -172,6 +174,8 @@ Pour fermer une question sans y répondre, par exemple pour en discuter d'abord,
 
 Les personnes @mentionnées dans la question reçoivent **Attend votre réponse** dans leur boîte de réception. Si elle ne mentionne personne, elle va à l'auteur du commentaire auquel elle répond, ou à défaut à la personne qui a demandé le travail. Quand une automatisation a lancé le travail, elle va plutôt à l'assigné ou au créateur de la tâche, et à la personne qui a créé le déclencheur de l'automatisation seulement si aucun des deux n'est un membre. Lorsqu'une carte de question ouverte sort de la zone visible, une pilule flottante apparaît au-dessus de la zone de commentaire pour y revenir en un clic ; elle disparaît dès que la carte revient à l'écran. Les questions et les réponses ne sont pas modifiables. Les clients qui n'affichent pas la carte, comme l'application mobile, montrent la question en texte et acheminent directement les réponses à l'agent qui l'a posée.
 
+Fermer ou annuler un ticket ferme aussi ses questions d’agent ouvertes, avec une mention indiquant que le ticket est fermé. Aucune réponse ni approbation n’est enregistrée et aucun agent ne démarre. Rouvrir le ticket ne rouvre que ces questions fermées automatiquement ; celles auxquelles une personne a répondu ou qu’elle a ignorées restent fermées. Les tickets déjà fermés ne sont pas modifiés.
+
 ## Abonnements et boîte de réception
 
 Les membres qui commentent sont automatiquement abonnés à la tâche, et l'activité ultérieure ainsi que les @mentions arrivent dans la [boîte de réception](/inbox) ; vous pouvez aussi vous abonner ou vous désabonner manuellement en haut à droite de la tâche. Voir [Boîte de réception et abonnements](/inbox) pour la liste complète des sources d'abonnement et les règles de notification.
@@ -199,3 +203,5 @@ La suppression d'un commentaire est irréversible. Seul ce commentaire est suppr
 - [@mentionner des agents dans les commentaires](/mentioning-agents) — les différences entre @mentions, réponses et assignation.
 - [Boîte de réception et abonnements](/inbox) — gérez l'activité que vous devez suivre.
 - [Assigner des tâches aux agents](/assigning-issues) — faites d'un agent l'assigné de la tâche.
+
+Avec `holds_step`, seule l’étape indiquée attend la réponse. L’agent poursuit le reste et passe à `cheese_decision` uniquement quand aucun travail indépendant ne reste. Sans ce champ, toute la tâche attend. Fermer une carte limitée ne change jamais le statut. À la reprise, l’agent vérifie les autres validations et définit lui-même le statut.

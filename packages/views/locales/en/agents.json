@@ -1038,6 +1038,7 @@
       "iteration_limit": "Hit the iteration limit",
       "agent_blocked": "Waiting on human input",
       "api_invalid_request": "Rejected by the model API",
+      "managed_mcp_unavailable": "Required MCP tools unavailable",
       "skill_bundle_unavailable": "Couldn't download the agent's skills",
       "runtime_cli_timeout": "Local runtime CLI timed out",
       "environment_prepare_failed": "Couldn't prepare the execution environment",
@@ -1301,6 +1302,8 @@
     "in_use": "In use",
     "ready": "Ready",
     "blocked": {
+      "cache_held": "Prompt cache held",
+      "provider_held": "Provider held",
       "offline": "Offline",
       "paused": "Paused",
       "removed": "Removed",
@@ -1315,6 +1318,8 @@
     "last_move": "Last move: from {{from}} to {{to}}.",
     "last_move_logged": "Would have moved from {{from}} to {{to}}.",
     "reason": {
+      "cache_held": "{{from}} lost its prompt cache.",
+      "provider_held": "{{from}} was held by its daemon.",
       "offline": "{{from}} was offline.",
       "paused": "{{from}} was paused.",
       "removed": "{{from}} was removed.",

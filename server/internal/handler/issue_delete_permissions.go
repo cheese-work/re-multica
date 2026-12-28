@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -13,22 +14,12 @@ import (
 // agent may delete only issues it created. Agent requests never inherit the
 // role or ownership rights of their token's user.
 func (h *Handler) requireIssueDeletion(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, issues []db.Issue) bool {
-	// Cloud PATs have a user but no bound agent. They cannot claim that user's
-	// deletion rights; only task tokens identify a machine creator reliably.
-	if isMachineCredentialActor(r) && r.Header.Get("X-Actor-Source") != "task_token" {
-		writeError(w, http.StatusForbidden, "issue deletion requires a human or a bound agent identity")
+	actorType, actorID, canDeleteAny, ok := h.resolveDeletionActor(w, r, workspaceID, "issue", capability.IssueDeleteAny)
+	if !ok {
 		return false
 	}
-	wsID := uuidToString(workspaceID)
-	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
-	if actorType == "member" {
-		member, ok := h.workspaceMember(w, r, wsID)
-		if !ok {
-			return false
-		}
-		if roleAllowed(member.Role, "owner", "admin") {
-			return true
-		}
+	if canDeleteAny {
+		return true
 	}
 	ownedAgents := make(map[pgtype.UUID]bool)
 	for _, issue := range issues {
@@ -50,4 +41,20 @@ func (h *Handler) requireIssueDeletion(w http.ResponseWriter, r *http.Request, w
 		return false
 	}
 	return true
+}
+
+// resolveDeletionActor evaluates the actor and workspace role for already visible issues and projects.
+func (h *Handler) resolveDeletionActor(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, noun string, action capability.Capability) (actorType, actorID string, canDeleteAny, ok bool) {
+	// Cloud PATs have no bound agent. Only task tokens identify machine creators.
+	if isMachineCredentialActor(r) && r.Header.Get("X-Actor-Source") != "task_token" {
+		writeError(w, http.StatusForbidden, noun+" deletion requires a human or a bound agent identity")
+		return "", "", false, false
+	}
+	wsID := uuidToString(workspaceID)
+	actorType, actorID = h.resolveActor(r, requestUserID(r), wsID)
+	if actorType != "member" {
+		return actorType, actorID, false, true
+	}
+	member, ok := h.workspaceMember(w, r, wsID)
+	return actorType, actorID, ok && capability.Can(member.Role, action, capability.Resource{Visible: true, Listed: true}), ok
 }

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
 )
 
 const (
@@ -52,54 +54,45 @@ func isolateWorktreeIdentityContext(ctx context.Context, barePath, checkoutPath 
 		// copy the cache's identity. Clean up any Managed Bot artifacts left by
 		// an earlier run (e.g. when a workspace switches back to host mode) so
 		// commits and git push return cleanly to host behavior.
-		if gitDir, err := resolveAbsoluteGitDirContext(ctx, checkoutPath); err == nil && gitDir != "" {
-			_ = os.Remove(filepath.Join(gitDir, commitTrailerFileName))
-			_ = os.Remove(filepath.Join(gitDir, credentialHelperFileName))
-			_ = os.Remove(filepath.Join(gitDir, "multica-identity.config"))
-			_ = editGitConfigFile(filepath.Join(gitDir, "config"), func(contents []byte, _ string) ([]byte, error) {
-				s := strings.ReplaceAll(string(contents), identityConfigInclude, "")
-				return []byte(s), nil
+		if gitguard.IsCheckout(checkoutPath) {
+			for _, name := range []string{commitTrailerFileName, credentialHelperFileName, "multica-identity.config"} {
+				_ = gitguard.RemoveFile(checkoutPath, name)
+			}
+			_ = gitguard.EditConfig(checkoutPath, "config", func(contents []byte) ([]byte, error) {
+				return []byte(strings.ReplaceAll(string(contents), identityConfigInclude, "")), nil
 			})
 		}
 		return nil
 	}
+	repo, err := gitguard.Resolve(checkoutPath)
+	if err != nil {
+		return fmt.Errorf("resolve worktree config directory: %w", err)
+	}
 	if linked {
-		out, err := runGitOutputContext(ctx, "-C", checkoutPath, "rev-parse", "--git-common-dir")
-		if err != nil {
-			return fmt.Errorf("resolve linked worktree common dir: %w", err)
-		}
-		commonDir := strings.TrimSpace(string(out))
-		if !filepath.IsAbs(commonDir) {
-			commonDir = filepath.Join(checkoutPath, commonDir)
-		}
-		if !sameResolvedPath(commonDir, barePath) {
-			return fmt.Errorf("linked worktree common dir %s does not match cache %s", commonDir, barePath)
+		if !sameResolvedPath(repo.CommonDir, barePath) {
+			return fmt.Errorf("linked worktree common dir %s does not match cache %s", repo.CommonDir, barePath)
 		}
 		if err := enableWorktreeConfigContext(ctx, barePath); err != nil {
 			return err
 		}
 	}
-	gitDir, err := resolveAbsoluteGitDirContext(ctx, checkoutPath)
-	if err != nil {
-		return fmt.Errorf("resolve worktree config directory: %w", err)
-	}
 
 	var config strings.Builder
 	if gitID != nil {
-		writeManagedGitIdentityConfig(&config, gitDir, gitID)
-		if err := writeManagedCommitTrailer(gitDir, gitID.CoAuthorTrailer); err != nil {
+		writeManagedGitIdentityConfig(&config, repo.GitDir, gitID)
+		if err := writeManagedCommitTrailer(checkoutPath, gitID.CoAuthorTrailer); err != nil {
 			return fmt.Errorf("write worktree commit trailer: %w", err)
 		}
 		if gitID.CredentialHelperURL != "" {
-			if err := writeManagedCredentialHelper(gitDir, gitID.CredentialHelperURL); err != nil {
+			if err := writeManagedCredentialHelper(checkoutPath, gitID.CredentialHelperURL); err != nil {
 				return fmt.Errorf("write worktree credential helper: %w", err)
 			}
 		} else {
-			_ = os.Remove(filepath.Join(gitDir, credentialHelperFileName))
+			_ = gitguard.RemoveFile(checkoutPath, credentialHelperFileName)
 		}
 	} else {
-		_ = os.Remove(filepath.Join(gitDir, commitTrailerFileName))
-		_ = os.Remove(filepath.Join(gitDir, credentialHelperFileName))
+		_ = gitguard.RemoveFile(checkoutPath, commitTrailerFileName)
+		_ = gitguard.RemoveFile(checkoutPath, credentialHelperFileName)
 		out, err := runGitOutputContext(ctx, "-C", checkoutPath, "config", "--null", "--show-scope", "--includes", "--get-regexp", `^(user|author|committer)\.(name|email)$`)
 		var exitErr *exec.ExitError
 		if err != nil && !(errors.As(err, &exitErr) && exitErr.ExitCode() == 1) {
@@ -123,16 +116,16 @@ func isolateWorktreeIdentityContext(ctx context.Context, barePath, checkoutPath 
 		}
 	}
 
-	if err := editGitConfigFile(filepath.Join(gitDir, "multica-identity.config"), func(_ []byte, _ string) ([]byte, error) {
+	if err := gitguard.EditConfig(checkoutPath, "multica-identity.config", func([]byte) ([]byte, error) {
 		return []byte(config.String()), nil
 	}); err != nil {
 		return err
 	}
-	targetConfig := filepath.Join(gitDir, "config.worktree")
+	targetConfig := "config.worktree"
 	if !linked {
-		targetConfig = filepath.Join(gitDir, "config")
+		targetConfig = "config"
 	}
-	return editGitConfigFile(targetConfig, func(contents []byte, _ string) ([]byte, error) {
+	return gitguard.EditConfig(checkoutPath, targetConfig, func(contents []byte) ([]byte, error) {
 		if strings.Contains(string(contents), "path = multica-identity.config") {
 			return contents, nil
 		}
@@ -146,14 +139,6 @@ func isolateWorktreeIdentityContext(ctx context.Context, barePath, checkoutPath 
 		}
 		return append(contents, []byte(identityConfigInclude)...), nil
 	})
-}
-
-func resolveAbsoluteGitDirContext(ctx context.Context, checkoutPath string) (string, error) {
-	out, err := runGitOutputContext(ctx, "-C", checkoutPath, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 func writeManagedGitIdentityConfig(b *strings.Builder, gitDir string, gitID *GitIdentityConfig) {
@@ -219,17 +204,12 @@ func writeManagedGitIdentityConfig(b *strings.Builder, gitDir string, gitID *Git
 	}
 }
 
-func writeManagedCommitTrailer(gitDir, trailer string) error {
+func writeManagedCommitTrailer(checkoutPath, trailer string) error {
 	content := strings.TrimSpace(trailer)
 	if content == "" {
 		content = CoAuthorTrailerNone
 	}
-	path := filepath.Join(gitDir, commitTrailerFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content+"\n"), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return gitguard.WriteFile(checkoutPath, commitTrailerFileName, []byte(content+"\n"), 0o644)
 }
 
 func hasActiveManagedTrailerValue(trailer string) bool {
@@ -292,7 +272,7 @@ func bareHasManagedCommitTrailer(barePath string) bool {
 	return false
 }
 
-func writeManagedCredentialHelper(gitDir, endpointURL string) error {
+func writeManagedCredentialHelper(checkoutPath, endpointURL string) error {
 	script := fmt.Sprintf(`#!/bin/sh
 # Multica managed Bot credential helper. Fetches a short-lived repository token
 # from the local daemon using MULTICA_TOKEN; no repository token is stored on disk.
@@ -310,12 +290,7 @@ exec curl -fsS --max-time 10 -X POST \
   --data-binary @- \
   %s
 `, shellSingleQuoted(endpointURL))
-	path := filepath.Join(gitDir, credentialHelperFileName)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(script), 0o700); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return gitguard.WriteFile(checkoutPath, credentialHelperFileName, []byte(script), 0o700)
 }
 
 func quoteGitConfig(value string) string {

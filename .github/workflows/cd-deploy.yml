@@ -5,9 +5,12 @@ name: CD deploy to E5
 # that had green CI by then, once: it stops when E5 runs that commit or no image would change, else
 # builds it once and deploys it. Slots are off until CD_SCHEDULE is `on`, and need
 # the variables of cd-qualification.yml. All runs are off until repository variables are set:
-# CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (whose merges deploy on schedule),
+# CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (owners), CD_DEPLOY_MERGERS (additional slot mergers only),
 # CD_DEPLOY_ACTORS (who else may start or rerun runs), CD_DEPLOY_RUNNER_LABEL
 # and CD_DEPLOY_HOST_CONFIG (path of the host's private config).
+# Slots stop before building on destructive or unknown migrations; an allowed actor may rerun.
+# Known additive migrations keep digest rollback; manual dispatch retains its existing policy.
+# Stop slots: gh variable set CD_SCHEDULE -R cheese-work/re-multica -b off
 # The e5-production environment should allow only refs/heads/main.
 on:
   # GitHub starts timers hours late here, but a finished CI run starts this at once. Whichever comes
@@ -46,6 +49,7 @@ concurrency:
 
 env:
   TRUSTED_REPOSITORY: ${{ vars.CD_DEPLOY_REPOSITORY }}
+  DEPLOY_MERGERS: ${{ vars.CD_DEPLOY_MERGERS }}
   DEPLOY_OWNERS: ${{ vars.CD_DEPLOY_OWNERS }}
   DEPLOY_ACTORS: ${{ vars.CD_DEPLOY_ACTORS }}
   DISPATCH_SHA: ${{ inputs.sha }}
@@ -132,16 +136,21 @@ jobs:
       sha: ${{ needs.authorize.outputs.sha }}
 
   deploy:
-    # The changelog reads the deployed commit from this name: a deployment names the workflow's.
+    # Name the candidate in the workflow run.
     name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
     if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
-    environment: e5-production
+    environment:
+      name: e5-production
+      # Keep environment access. The record job publishes the verified SHA.
+      deployment: false
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
     timeout-minutes: 30
+    outputs:
+      state: ${{ steps.cutover.outputs.state }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
       QUALIFY_RUN: ${{ needs.authorize.outputs.run || github.run_id }}
@@ -171,6 +180,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs admit "$RUNNER_TEMP/record/cd-qualification.json"
       - name: Cut over, read back, observe and roll back on failure
+        id: cutover
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
           BACKEND_REF: ${{ steps.admit.outputs.backend }}
@@ -192,13 +202,18 @@ jobs:
     needs: [authorize, deploy]
     if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
-    environment: e5-production
+    environment:
+      name: e5-production
+      # Keep environment access. The record job publishes the verified SHA.
+      deployment: false
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
     timeout-minutes: 15
     outputs:
       served: ${{ steps.verify.outputs.served }}
+      cutover: ${{ steps.verify.outcome == 'success' && needs.deploy.outputs.state == 'deployed' }}
+      rolled_back: ${{ steps.verify.outputs.rolled_back }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
     steps:
@@ -219,28 +234,63 @@ jobs:
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
         run: node scripts/cd-deploy.mjs verify
+      - name: Publish the signed daemon policy for the served build
+        # Rollback reports its served predecessor. Never publish a failed candidate.
+        if: ${{ always() && steps.verify.outputs.served != '' }}
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+          SERVED_SHA: ${{ steps.verify.outputs.served }}
+        run: node scripts/daemon-release.mjs "$HOST_CONFIG" "$SERVED_SHA"
 
-  # Records what E5 serves now as a `live` GitHub deployment, which releases work waiting for a
-  # deployment: the candidate after a passed verify, or the commit a rollback restored. It checks
-  # nothing out, and only this job may write deployments.
+  # Renewal must also run when an unchanged commit makes authorize skip the deploy.
+  # Use the runner host config, like plan: an environment here would record a false deployment.
+  renew-policy:
+    needs: [authorize, deploy, verify]
+    if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    concurrency:
+      group: cd-deploy-e5
+      cancel-in-progress: false
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Renew the served daemon approval when less than twelve hours remain
+        env:
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+        run: node scripts/daemon-release.mjs "$HOST_CONFIG" --renew
+
+  # Only this job writes deployment records. Both environments track verified cutovers;
+  # live also tracks a verified rollback to the predecessor.
   record:
     needs: verify
-    if: ${{ always() && needs.verify.outputs.served != '' }}
+    if: ${{ always() && needs.verify.outputs.served != '' && (needs.verify.outputs.cutover == 'true' || needs.verify.outputs.rolled_back == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       deployments: write
     steps:
-      - name: Record the live deployment
+      - name: Record the verified deployment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SERVED_SHA: ${{ needs.verify.outputs.served }}
+          VERIFIED_CUTOVER: ${{ needs.verify.outputs.cutover }}
         # The default required_contexts would refuse a commit that has any check not green.
         run: |
           set -euo pipefail
-          id="$(jq -n --arg ref "$SERVED_SHA" '{ref: $ref, environment: "live", auto_merge: false, required_contexts: [], production_environment: true}' |
-            gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
-          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          environments=(live)
+          if [[ "$VERIFIED_CUTOVER" == true ]]; then
+            environments+=(e5-production)
+          fi
+          for environment in "${environments[@]}"; do
+            id="$(jq -n --arg ref "$SERVED_SHA" --arg environment "$environment" '{ref: $ref, environment: $environment, auto_merge: false, required_contexts: [], production_environment: true}' |
+              gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
+            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          done
 
   # Red here means the deploy is fine but the design canvas is behind: the run names the UI commits
   # that the Doop Baseline page does not show. See scripts/doop-baseline.mjs.
@@ -261,3 +311,32 @@ jobs:
         env:
           CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
         run: node scripts/doop-baseline.mjs "$CANDIDATE_SHA"
+
+  # Independent of cutover/verify/record: red is an alert, never a rollback gate.
+  daemon-pin-grace:
+    needs: verify
+    if: ${{ always() && needs.verify.result == 'success' && needs.verify.outputs.served != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Allow idle-only updates without occupying the deploy runner
+        run: sleep 1800
+
+  daemon-pin:
+    needs: [verify, daemon-pin-grace]
+    if: ${{ always() && needs.verify.result == 'success' && needs.daemon-pin-grace.result == 'success' }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Observe daemon pin and release mirror (30 minute idle-only grace)
+        env:
+          CANDIDATE_SHA: ${{ needs.verify.outputs.served }}
+          HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
+        run: node scripts/cd-daemon-check.mjs

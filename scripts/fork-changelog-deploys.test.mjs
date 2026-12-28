@@ -64,6 +64,15 @@ test("the deployed commit is the one the deploy job ran, not the workflow's", as
   assert.deepEqual(result.map((d) => [d.sha, d.jobId]), [[previous, "10"], [previous, "20"], [older, "30"]]);
 });
 
+test("verified cutover records use the recorded SHA without looking up Actions jobs", async () => {
+  const cutover = node(live, 1, 10, "SUCCESS");
+  cutover.statuses.nodes[0].logUrl = "https://github.com/o/r/actions/runs/1";
+  const legacy = node(live, 2, 20, "SUCCESS");
+  const fetchImpl = github([cutover, legacy], { 2: jobs(20, "success", `deploy ${previous}`) });
+  const result = await fetchDeployments({ token: "t", repository: "o/r", fetchImpl });
+  assert.deepEqual(result.map((d) => d.sha), [live, previous]);
+});
+
 test("an expired log drops that deploy and the older ones; any other unknown commit fails the list", async () => {
   const nodes = [node(live, 1, 10, "SUCCESS"), node(live, 2, 20, "SUCCESS"), node(live, 3, 30, "SUCCESS")];
   const runs = { 1: jobs(10, "success"), 2: jobs(20, "success"), 3: jobs(30, "success") };

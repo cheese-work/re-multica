@@ -416,3 +416,35 @@ func TestRunAttachmentDownloadChecksCompleteness(t *testing.T) {
 		})
 	}
 }
+
+func TestRunAttachmentUploadDocIgnoresAmbientChatTask(t *testing.T) {
+	const doc = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1024); err != nil {
+			t.Error(err)
+		}
+		if r.FormValue("doc_id") != doc || r.FormValue("task_id") != "" {
+			t.Errorf("incorrect owner: %v", r.Form)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "file", "content_type": "text/plain", "markdown_url": "/api/attachments/file/download"})
+	}))
+	defer srv.Close()
+	t.Setenv("MULTICA_SERVER_URL", srv.URL)
+	t.Setenv("MULTICA_WORKSPACE_ID", "ws")
+	t.Setenv("MULTICA_TOKEN", "mat_test")
+	t.Setenv("MULTICA_TASK_ID", "ambient-chat")
+	path := filepath.Join(t.TempDir(), "scope.txt")
+	if err := os.WriteFile(path, []byte("canary"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	cmd.Flags().String("doc", doc, "")
+	cmd.Flags().String("task", "", "")
+	if _, err := captureStdout(t, func() error { return runAttachmentUpload(cmd, []string{path}) }); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Flags().Set("task", "explicit-chat")
+	if err := runAttachmentUpload(cmd, []string{path}); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+		t.Fatalf("conflicting owners: %v", err)
+	}
+}

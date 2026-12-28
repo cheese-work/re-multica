@@ -19,9 +19,11 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/pkg/eventcontract"
 	"github.com/robfig/cron/v3"
 )
@@ -42,9 +44,10 @@ const (
 
 // Surface types. A surface is an iframe the host mounts at a fixed location.
 const (
-	SurfaceIssuePanel   = "issue_panel"
-	SurfaceSidebarPanel = "sidebar_panel"
-	SurfaceModal        = "modal"
+	SurfaceIssuePanel    = "issue_panel"
+	SurfaceSidebarPanel  = "sidebar_panel"
+	SurfaceModal         = "modal"
+	SurfaceWorkspacePage = "workspace_page"
 )
 
 // Hook triggers. Declaring a trigger says who may invoke the hook, never what
@@ -88,8 +91,10 @@ const (
 )
 
 // Scopes. This list is complete and closed; anything else is rejected at parse
-// time. `net:<domain>` is the only parameterized form.
+// time. Network domains and admin-approved private resource IDs are parameterized.
 const (
+	ScopeDocsRead         = "docs:read"
+	ScopeMetricsRead      = "metrics:read"
 	ScopeIssuesRead       = "issues:read"
 	ScopeIssuesWrite      = "issues:write"
 	ScopeCommentsRead     = "comments:read"
@@ -121,6 +126,8 @@ const (
 )
 
 var fixedScopes = map[string]bool{
+	ScopeDocsRead:         true,
+	ScopeMetricsRead:      true,
 	ScopeIssuesRead:       true,
 	ScopeIssuesWrite:      true,
 	ScopeCommentsRead:     true,
@@ -132,15 +139,6 @@ var fixedScopes = map[string]bool{
 	ScopeStorageUser:      true,
 	ScopeStorageWorkspace: true,
 	ScopeRepositoriesRead: true,
-}
-
-func hasScope(scopes []string, want string) bool {
-	for _, scope := range scopes {
-		if scope == want {
-			return true
-		}
-	}
-	return false
 }
 
 // eventReadScope maps each event onto the scope a plugin would have needed to
@@ -457,8 +455,12 @@ func (m Manifest) validateScopes() error {
 	if len(m.Scopes) > 64 {
 		return fmt.Errorf("scopes must not exceed 64 entries")
 	}
+	readsMetrics := slices.Contains(m.Scopes, ScopeMetricsRead)
 	seen := map[string]bool{}
 	for index, scope := range m.Scopes {
+		if readsMetrics && (scope == ScopeStorageWorkspace || strings.HasPrefix(scope, ScopeNetPrefix) || strings.HasSuffix(scope, ":write")) {
+			return fmt.Errorf("metrics:read cannot be combined with %q", scope)
+		}
 		if seen[scope] {
 			return fmt.Errorf("scopes contains duplicate value %q", scope)
 		}
@@ -472,6 +474,11 @@ func (m Manifest) validateScopes() error {
 
 // ValidateScope reports whether a single scope string is one this host defines.
 func ValidateScope(scope string) error {
+	if strings.HasPrefix(scope, "docs:read:") || strings.HasPrefix(scope, "projects:read:") {
+		raw := strings.TrimPrefix(strings.TrimPrefix(scope, "docs:read:"), "projects:read:")
+		_, err := uuid.Parse(raw)
+		return err
+	}
 	if fixedScopes[scope] {
 		return nil
 	}
@@ -569,7 +576,7 @@ func (m Manifest) validateContributions() error {
 		}
 		surfaceKeys[surface.Key] = true
 		switch surface.Type {
-		case SurfaceIssuePanel, SurfaceSidebarPanel, SurfaceModal:
+		case SurfaceIssuePanel, SurfaceSidebarPanel, SurfaceModal, SurfaceWorkspacePage:
 		default:
 			return fmt.Errorf("%s.type is unsupported: %q", field, surface.Type)
 		}
@@ -589,7 +596,7 @@ func (m Manifest) validateContributions() error {
 		}
 		platformSeen := map[string]bool{}
 		for _, platform := range surface.Platforms {
-			if platform != "web" && platform != "desktop" {
+			if platform != "web" && (platform != "desktop" || surface.Type == SurfaceWorkspacePage) {
 				return fmt.Errorf("%s.platforms contains unsupported platform %q", field, platform)
 			}
 			if platformSeen[platform] {
@@ -660,7 +667,7 @@ func (m Manifest) validateContributions() error {
 				// a way to receive what reading was not granted — one dataset
 				// with two standards. Enforced at install, so the consent screen
 				// shows the read scope the subscription actually implies.
-				if required := eventReadScope[event]; required != "" && !hasScope(m.Scopes, required) {
+				if required := eventReadScope[event]; required != "" && !slices.Contains(m.Scopes, required) {
 					return fmt.Errorf("%s.events subscribes to %q, which delivers content requiring the %s scope", field, event, required)
 				}
 			}

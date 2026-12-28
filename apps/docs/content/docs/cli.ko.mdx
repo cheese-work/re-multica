@@ -376,6 +376,10 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-args`는 JSON 배열이며 실행 인수의 맨 끝에 붙습니다. 모델은 `--model`로 고르세요. 사용자 지정 인수 안의 `--model`을 거부하는 도구도 있습니다.
 - 에이전트를 호출할 수 있는 사람은 `--permission-mode`로 정합니다. `private`은 소유자만, `public_to`는 `--public-to-workspace` 또는 `--public-to-member <user-id>`와 함께 씁니다. `--visibility private|workspace`는 예전 방식이며 `--permission-mode`로 변환됩니다. 둘 다 지정하면 `--permission-mode`가 우선합니다. Multica Cloud에서 `--public-to-member`를 쓰려면 Business 또는 Scale 요금제가 필요합니다. [요금제와 결제](/billing#business-features)를 참고하세요.
 
+에이전트의 `--runtime-config` JSON에 `"issue_session_policy": "fresh"`를 설정하면 태스크를 실행할 때 이전 실행의 세션과 관리되는 작업 디렉터리를 재사용하지 않습니다. 태스크를 다시 실행할 때도 적용됩니다. 기존 에이전트를 업데이트할 때는 다른 런타임 설정 키를 유지하세요. 이 키를 제거하면 기본 세션 재사용 동작으로 돌아갑니다.
+
+연결된 로컬 디렉터리에서 `in_place`는 설정된 폴더를 계속 사용하고, `worktree`는 같은 태스크와 에이전트의 기존 브랜치에서 작업을 이어갈 수 있습니다.
+
 ### 에이전트 실행 기록
 
 `multica agent tasks <agent-id> --limit 200`은 최신 실행 페이지를 반환합니다. 기본 및 최대 페이지 크기는 200입니다. 실행 기록이 더 있으면 stderr에 커서가 출력되며, 이를 그대로 `--before '<cursor>'`에 넘겨 다음 페이지를 읽습니다. `--output json`은 배열 출력을 유지하며 해당 페이지의 사용량만 포함합니다. 각 행의 `result`는 항상 `null`입니다. 실행 이력은 실행의 최종 출력을 반환하지 않습니다. 접근할 수 있는 태스크에 연결된 실행은 `multica issue runs <issue-id> --output json`으로 해당 태스크의 실행을 조회해 읽습니다. 채팅에서 시작된 실행처럼 태스크가 없는 실행은 `result`를 반환하는 명령이 없습니다. `multica issue run-messages <run-id>`는 전체 실행 UUID를 받아 그 실행의 메시지를 반환합니다.
@@ -523,7 +527,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | 현재 사용자 profile 확인 또는 업데이트 |
 | `auth`, `login`, `setup` | 로그인, 인증 상태 확인, 연결 초기화 |
 | `config` | 현재 CLI profile의 로컬 설정 확인 또는 변경 |
+| `api` | 이미 권한이 있는 모든 API 엔드포인트 호출 |
 | `update`, `version` | CLI 업데이트 또는 버전 확인 |
+
+## API 직접 호출 [#api]
+
+`multica api <method> <path>`는 현재 프로필, 워크스페이스, 로그인으로 요청 하나를 보내고 응답을 출력합니다. 해당하는 전용 명령이 없는 작업에 사용하세요. 서버의 접근 권한 검사는 평소와 동일하게 적용됩니다.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+경로는 `/api/`로 시작해야 합니다. 리디렉션은 따라가지 않고, 2xx가 아닌 상태는 0이 아닌 값으로 종료하며, `GET` 이외의 메서드는 `--yes`를 주지 않으면 먼저 확인합니다(본문을 표준 입력에서 읽을 때는 필수입니다). 본문은 `--field key=value`(문자열) 또는 `--input <file|->`(JSON)로 보냅니다. 에이전트 실행 안에서는 `GET`만 허용됩니다.
+
+## 기타 작업 [#more-actions]
+
+모두 JSON을 출력합니다. 제거하는 명령과 `agent cancel-tasks`는 먼저 확인하며 `--yes`로 건너뜁니다. 일부는 사람 전용이며 서버가 에이전트의 요청을 거부합니다.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## ID와 출력 형식
 
@@ -683,6 +734,7 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | | `autostart enable/disable/status` | 현재 profile의 로그인 시 자동 시작 등록 또는 해제 | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | 런타임 확인 및 관리 | `usage`: `--days`(기본값 90, 최대 365). `update`: `--target-version`(필수), `--wait`. `delete`: `--cascade`는 에이전트의 연결을 해제하고 데이터를 보존하며 실행을 취소합니다. 기존 커스텀 프로필의 인스턴스에는 사용할 수 없습니다. |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | 어느 머신에서든 런타임을 담당하는 데몬의 최대 동시 작업 수(1–100)를 재시작 없이 변경하며, 데몬이 프로필에 저장합니다. 해당 머신의 모든 런타임에 적용됩니다. 직접 로그인한 런타임 소유자만 사용할 수 있으며(워크스페이스 관리자는 불가), 데몬이 온라인이어야 합니다 | `--output` |
+| | `pause/resume/drain <runtime-id>` | 런타임이 속한 머신 전체를 일시 중지하거나(`--reason`으로 메모 추가), 다시 실행을 받게 하거나, 끄기 전에 실행을 예비 머신으로 옮깁니다. [머신 일시중지와 드레인](/fork-runtimes#pause-and-drain) 참고 | `--output` |
 | | `profile list/create/update/delete` | 사용자 지정 런타임 profile 관리 | `create`: `--display-name`, `--command-name`(모두 필수), `--runtime-type`(또는 예전 `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args`(JSON 배열). `update`: `--daemon-id`, `--enabled`, `--fixed-args`(`'[]'`로 지움) |
 | | `profile set-path/unset-path <profile-id>` | 로컬 실행 파일 경로 고정(로컬에만 적용되고 서버에 업로드되지 않음) | `set-path`는 `--path`에 절대 경로 필수 |
 | `env` | `start <name>` / `stop <name>` / `list` | 이 태스크의 선언된 환경을 시작, 중지, 나열. 에이전트의 실행 안에서만 사용할 수 있습니다. [환경](/environments) 참고 | `start`: `--wait`(기본값 `true`). 모두: `--output`(`table` 또는 `json`) |
@@ -714,3 +766,5 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 - [인증과 토큰](/auth-tokens) — PAT 생성, 갱신, 취소를 알아봅니다.
 - [문제 해결](/troubleshooting) — 명령 오류와 실행이 시작되지 않는 문제를 해결합니다.
 - [에이전트 생성 및 설정](/agents-create) — `agent create` 각 필드의 전체 의미를 알아봅니다.
+
+`holds_step`을 지정하면 해당 단계만 답변을 기다립니다. 에이전트는 다른 작업을 계속하고 독립적인 작업이 없을 때만 `cheese_decision`으로 전환합니다. 생략하면 기존처럼 이슈 전체가 대기합니다. 단계 카드가 닫혀도 이슈 상태는 바뀌지 않습니다. 재개 시 에이전트가 남은 승인을 확인하고 상태를 설정합니다.

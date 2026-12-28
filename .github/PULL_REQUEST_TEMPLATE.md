@@ -10,6 +10,8 @@
 
 <!-- What should be true after this change? State the intended outcome concisely without restating ELI5. -->
 
+- [ ] For `-- old-version-safe: <reason>` migrations, ReviewMan confirms the reason against the previous version’s code, or returns CHANGES NEEDED.
+
 ## Proposal
 
 <!-- Explain the high-level design and why it achieves the goal. Make it understandable to a reader without much project background. Keep implementation details to a minimum. -->
@@ -25,6 +27,8 @@
 <!-- Shown on this server's /changelog. Write one short sentence for users (140 characters at most),
      or "none". A PR with no line here is missing from the changelog. -->
 Changelog:
+
+<!-- If a product feature extends a ledger entry, add a standalone Fork-Feature: <entry-id> line. See fork-features/README.md. -->
 
 <!-- Link the issue this PR resolves so it closes on merge. -->
 Closes #

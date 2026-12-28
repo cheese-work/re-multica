@@ -124,9 +124,10 @@ func (f *taskCheckFixture) watch(t *testing.T, taskID string) <-chan struct{} {
 
 func (f *taskCheckFixture) waitForStatusGet(t *testing.T, taskID string) {
 	t.Helper()
-	before := f.statusCounter(taskID).Load()
+	// Each caller waits for the fixture's first confirmation. It may already
+	// have completed before checkRunningTasks returned; no second poll is owed.
 	deadline := time.Now().Add(2 * time.Second)
-	for f.statusCounter(taskID).Load() == before {
+	for f.statusCounter(taskID).Load() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("task %s was not polled over HTTP", taskID)
 		}

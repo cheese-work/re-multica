@@ -10,9 +10,19 @@ import (
 // sees.
 func RenderQuestion(p Payload) string {
 	var b strings.Builder
+	if p.HoldsStep != "" {
+		b.WriteString("Only this step waits: " + escapeInline(p.HoldsStep) + "\n\n")
+	}
 	if t := strings.TrimSpace(p.Text); t != "" {
 		b.WriteString(t)
 		b.WriteString("\n\n")
+	}
+	if p.Details != nil {
+		for _, field := range p.Details.Fields() {
+			if *field.Value != "" {
+				b.WriteString("**" + field.Label + "** " + escapeInline(*field.Value) + "\n\n")
+			}
+		}
 	}
 	for i, q := range p.Questions {
 		if i > 0 {
@@ -37,6 +47,9 @@ func RenderQuestion(p Payload) string {
 			if o.Description != "" {
 				b.WriteString(": ")
 				b.WriteString(escapeInline(o.Description))
+			}
+			if o.WeakPoint != "" {
+				b.WriteString(" (Weak point: " + escapeInline(o.WeakPoint) + ")")
 			}
 		}
 		if q.OtherAllowed() {

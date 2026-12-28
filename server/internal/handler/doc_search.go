@@ -37,7 +37,7 @@ type SearchDocResponse struct {
 
 // buildDocSearchQuery builds the doc search SQL. Placeholders the caller
 // fills: the workspace id at args[1], limit and offset as the last two.
-func buildDocSearchQuery(phrase string, terms []string, scope string, viewer pgtype.UUID) (string, []any) {
+func buildDocSearchQuery(phrase string, terms []string, scope string, viewer pgtype.UUID, projects ...[]pgtype.UUID) (string, []any) {
 	phrase = strings.ToLower(phrase)
 	lowered := make([]string, len(terms))
 	for i, t := range terms {
@@ -75,6 +75,14 @@ func buildDocSearchQuery(phrase string, terms []string, scope string, viewer pgt
 		visibilityClause = "d.visibility = 'workspace'"
 	}
 
+	if len(projects) > 0 && (scope == docScopeAll || scope == "project") {
+		clause := "(d.visibility = 'project' AND d.project_id = ANY(" + nextArg(projects[0]) + "::uuid[]))"
+		if scope == "project" {
+			visibilityClause = clause
+		} else {
+			visibilityClause = "(" + visibilityClause + " OR " + clause + ")"
+		}
+	}
 	var termParams []string
 	if len(lowered) > 1 {
 		for _, t := range lowered {
@@ -126,7 +134,7 @@ func buildDocSearchQuery(phrase string, terms []string, scope string, viewer pgt
 	limitParam := nextArg(nil)
 	offsetParam := nextArg(nil)
 	query := fmt.Sprintf(`SELECT d.id, d.workspace_id, d.folder_id, d.title, d.revision, d.version_count,
-		d.visibility, d.owner_id,
+		d.visibility, d.owner_id, d.project_id,
 		d.created_by_type, d.created_by_id, d.updated_by_type, d.updated_by_id, d.created_at, d.updated_at,
 		CASE %s ELSE 'content' END AS match_source,
 		%s AS content_window
@@ -145,7 +153,7 @@ func (h *Handler) SearchDocs(w http.ResponseWriter, r *http.Request) {
 	}
 	scope, ok := parseDocScope(r)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "scope must be all, workspace, or private")
+		writeError(w, http.StatusBadRequest, "scope must be all, workspace, private or project")
 		return
 	}
 	ctx := r.Context()
@@ -169,7 +177,11 @@ func (h *Handler) SearchDocs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sqlQuery, args := buildDocSearchQuery(q, splitSearchTerms(q), scope, viewer)
+	projects, ok := h.visibleDocProjects(w, r, wsUUID)
+	if !ok {
+		return
+	}
+	sqlQuery, args := buildDocSearchQuery(q, splitSearchTerms(q), scope, viewer, projects)
 	args[1] = wsUUID
 	args[len(args)-2] = limit
 	args[len(args)-1] = offset
@@ -178,15 +190,15 @@ func (h *Handler) SearchDocs(w http.ResponseWriter, r *http.Request) {
 	err := runSearchQuery(ctx, h.TxStarter, sqlQuery, args, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var (
-				id, ws, folder, ownerID, createdBy, updatedBy pgtype.UUID
-				createdAt, updatedAt                          pgtype.Timestamptz
-				title, visibility, createdType, updatedType   string
-				matchSource, window                           string
-				revision                                      int64
-				versionCount                                  int32
+				id, ws, folder, ownerID, projectID, createdBy, updatedBy pgtype.UUID
+				createdAt, updatedAt                                     pgtype.Timestamptz
+				title, visibility, createdType, updatedType              string
+				matchSource, window                                      string
+				revision                                                 int64
+				versionCount                                             int32
 			)
 			if err := rows.Scan(&id, &ws, &folder, &title, &revision, &versionCount,
-				&visibility, &ownerID,
+				&visibility, &ownerID, &projectID,
 				&createdType, &createdBy, &updatedType, &updatedBy, &createdAt, &updatedAt,
 				&matchSource, &window); err != nil {
 				return fmt.Errorf("scan: %w", err)
@@ -195,7 +207,7 @@ func (h *Handler) SearchDocs(w http.ResponseWriter, r *http.Request) {
 				DocSummaryResponse: DocSummaryResponse{
 					ID: uuidToString(id), WorkspaceID: uuidToString(ws), FolderID: uuidToPtr(folder),
 					Title: title, Revision: revision, VersionCount: versionCount,
-					Visibility: visibility, OwnerID: uuidToPtr(ownerID),
+					Visibility: visibility, OwnerID: uuidToPtr(ownerID), ProjectID: uuidToPtr(projectID),
 					CreatedByType: createdType, CreatedByID: uuidToString(createdBy),
 					UpdatedByType: updatedType, UpdatedByID: uuidToString(updatedBy),
 					CreatedAt: timestampToString(createdAt), UpdatedAt: timestampToString(updatedAt),

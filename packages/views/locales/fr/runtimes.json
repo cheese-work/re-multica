@@ -821,5 +821,26 @@
     "stale_hint": "La version installée est plus ancienne que la version épinglée du serveur. Cette vue indique seulement l'état de la version.",
     "unavailable_hint": "Aucune version ne peut être confirmée. Vérifiez à nouveau ou contactez l'opérateur du serveur.",
     "check_again": "Vérifier à nouveau"
+  },
+  "server": {
+    "kind": "Type de machine",
+    "computer": "Ordinateur",
+    "tab": "Serveur Linux",
+    "requirements": "Ubuntu 24.04, x86-64. Connectez d’abord ce serveur au tailnet de l’espace de travail.",
+    "signin": "Le terminal demande sudo, une clé de modèle saisie en mode masqué et une connexion. Ne collez jamais de clé ici.",
+    "loading": "Chargement du paquet serveur",
+    "copy": "Copier la commande",
+    "copied": "Copié",
+    "copy_failed": "Échec de la copie. Sélectionnez la commande ci-dessus et copiez-la manuellement.",
+    "offline": "Impossible de charger le paquet serveur. Vérifiez votre connexion ou demandez à l’administrateur de vérifier la configuration du paquet, puis réessayez.",
+    "unavailable": "Paquet serveur indisponible. Demandez à l’administrateur de le configurer, puis réessayez.",
+    "retry": "Réessayer",
+    "footer": "Aucun agent existant ne migre vers ce serveur. Le bac à sable est vérifié avant la mise à disposition. Les outils de compilation peuvent être ajoutés après la configuration.",
+    "connected": "Machine connectée. Pour un serveur avec paquet, attendez DONE dans le terminal avant de lui attribuer du travail.",
+    "description": "Exécutez une commande dans le terminal du serveur. Nous le détecterons quand son service sera en ligne.",
+    "run": "Exécuter dans le terminal du serveur",
+    "stopped": "L’installation s’est arrêtée ?",
+    "recovery": "Cette machine n’est pas prête. Corrigez l’étape en échec dans le terminal, puis relancez la même commande. Conservez la sortie du terminal. Ne partagez ni clés de modèle ni jetons.",
+    "use_computer": "Vous pouvez toujours utiliser l’onglet Ordinateur."
   }
 }

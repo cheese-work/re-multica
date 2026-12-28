@@ -125,7 +125,9 @@ func TestToolSpoolHookReadsPersistedBashOutput(t *testing.T) {
 // what is missing. No part of a secret that a cut splits is kept, however long
 // it is or how many lines it spans.
 func TestToolSpoolHookTruncatesSavedOutputWithoutSplittingSecrets(t *testing.T) {
-	const limit = 256 << 10
+	// Keep room for the 40 KiB secret and 34 KiB assignment prefix below.
+	// More filler only adds redaction work, especially under the race detector.
+	const limit = 128 << 10
 	previous := maxSavedOutputBytes
 	maxSavedOutputBytes = limit
 	t.Cleanup(func() { maxSavedOutputBytes = previous })

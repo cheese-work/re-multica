@@ -151,6 +151,9 @@ func newSecretBox(envVar string, key []byte) (*secretbox.Box, error) {
 func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
 	r.Get(publicapiv1.PathContext, h.GetPluginContext)
 	r.Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
+	r.Get(publicapiv1.PathIssues, h.ListPluginIssues)
+	r.Get("/docs", h.ListPluginDocs)
+	r.Get("/docs/{doc_id}", h.ListPluginDocs)
 	r.Get(publicapiv1.PathIssue, h.GetPluginIssue)
 	r.Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
 	r.Get(publicapiv1.PathIssueComments, h.ListPluginComments)
@@ -1420,6 +1423,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				Decrypt:           box.Open,
 				Logger:            slog.Default(),
 				RecentContextSize: telegram.DefaultRecentContextSize,
+				Queries:           queries,
 				AcceptsMedia:      store != nil,
 				MoveChat:          telegram.NewChatMover(queries),
 				AlbumLedger:       telegram.NewAlbumLedger(queries),
@@ -2048,6 +2052,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// ui / manual only. `event` is dispatched by the host off the event
 			// bus; `agent` arrives over MCP rather than this HTTP endpoint.
 			r.Post("/hooks/{key}", h.InvokePluginHook)
+			r.Get("/metrics/{name}", h.GetPluginMetric)
 		})
 	})
 
@@ -2069,6 +2074,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes", h.ListStoreThemes)
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
+		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
@@ -2172,6 +2178,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
+					r.Get("/setup-manifest", h.InspectWorkspaceTemplate)
+					r.Post("/setup-plans", h.PlanWorkspaceSetup)
+					r.With(h.RequireSelf).Post("/setups", h.ApplyWorkspaceSetup)
+					r.With(h.RequireSelf).Post("/setups/{setupID}/stage", h.StageWorkspaceSetup)
+					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
 					// Paid-feature states for read-only and upgrade UI; the
@@ -2567,6 +2578,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// A person's attestation that a commit is deployed (RC-308).
+			r.Get("/api/deployments", h.ListDeployments)
 			r.With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
 
 			// Issues
@@ -3320,8 +3332,9 @@ func buildLarkConnector(installSvc *lark.InstallationService, apiClient lark.API
 	// connector's resolved credentials and runs under the connector's
 	// EnrichTimeout so it cannot overrun the Lark long-conn ACK budget.
 	enricher := lark.NewInboundEnricher(apiClient, lark.InboundEnricherConfig{
-		RecentContextSize: lark.DefaultRecentContextSize,
-		Logger:            slog.Default(),
+		RecentContextSize:    lark.DefaultRecentContextSize,
+		RecentContextMembers: installSvc.RecentContextMembers,
+		Logger:               slog.Default(),
 	})
 	conn, err := lark.NewWSLongConnConnector(lark.WSConnectorConfig{
 		Dialer:              dialer,

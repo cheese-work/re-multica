@@ -52,7 +52,7 @@ Abra a página **Credentials & Basic Information** e copie o **Client ID (AppKey
 
 ### Vincule suas contas do DingTalk e do Multica [#5-link-your-dingtalk-and-multica-accounts]
 
-Envie uma DM ao bot no DingTalk ou mencione-o com `@` em um grupo para acionar uma solicitação de vínculo. O bot envia a você um link em uma DM (válido por cerca de 15 minutos); abra-o, e o vínculo estará concluído quando a mensagem de sucesso aparecer.
+Envie uma DM ao bot no DingTalk ou mencione-o com `@` em um grupo para acionar uma solicitação de vínculo. O bot envia a você um link em uma DM (válido por cerca de 15 minutos); abra-o e confirme o vínculo. O vínculo estará concluído quando a mensagem de sucesso aparecer.
 
 </Step>
 </Steps>
@@ -83,13 +83,13 @@ Em mensagens de grupo que combinam texto e imagens, o texto gerado pela menção
 
 ### Continuar a conversa com uma mensagem citada
 
-Use a ação de citar do DingTalk para selecionar uma mensagem e digite sua entrada atual. Em grupos, você ainda precisa mencionar o bot com `@`. O Multica adiciona o conteúdo citado suportado fornecido pelo callback do DingTalk antes da sua mensagem atual como contexto para o agente. Um `/issue`, `/new` ou `/clear` dentro da citação é tratado como conteúdo citado, e não como um comando do turno atual. Arquivos, mensagens de voz e vídeos citados são anexados quando o DingTalk os fornece. Um histórico de chat mesclado citado chega apenas como título e resumo.
+Use a ação de citar do DingTalk para selecionar uma mensagem e digite sua entrada atual. Em grupos, você ainda precisa mencionar o bot com `@`. O Multica adiciona o conteúdo citado suportado fornecido pelo callback do DingTalk antes da sua mensagem atual como contexto para o agente. Um `/issue`, `/new` ou `/clear` dentro da citação é tratado como conteúdo citado, e não como um comando do turno atual. Arquivos, mensagens de voz e vídeos citados são anexados quando o DingTalk os fornece.
 
 ### Encaminhar mensagens ao bot
 
-Mensagens encaminhadas, históricos de chat mesclados e cartões compartilhados chegam ao agente como contexto marcado como encaminhado. Um comando como `/issue` dentro de um conteúdo encaminhado não é executado.
+Mensagens encaminhadas e cartões compartilhados chegam ao agente como contexto marcado como encaminhado. Um comando como `/issue` dentro de um conteúdo encaminhado não é executado.
 
-Em um histórico de chat mesclado, o agente recebe, em ordem, as mensagens de texto e as imagens incorporadas a elas. O DingTalk não fornece aos bots as imagens, mensagens de voz, vídeos e arquivos enviados separadamente em um histórico mesclado; o agente vê um marcador no lugar deles. Encaminhe esses itens um a um. Em um cartão de documento compartilhado, o agente recebe apenas o link.
+O agente vê um aviso de indisponibilidade para históricos de chat mesclados encaminhados ou citados. Encaminhe as mensagens uma por uma para compartilhá-las. Em um cartão de documento compartilhado, o agente recebe apenas o link.
 
 ### Feedback de processamento de mensagens
 

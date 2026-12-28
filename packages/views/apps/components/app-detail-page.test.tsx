@@ -33,7 +33,7 @@ vi.mock("@multica/core/auth", () => {
   const state = { user: { id: "me" } };
   return { useAuthStore: (selector: (s: typeof state) => unknown) => selector(state) };
 });
-vi.mock("../../common/use-composio-available", () => ({ useComposioAvailable: () => true }));
+vi.mock("../../common/use-apps-available", () => ({ useAppsAvailable: () => true }));
 vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 
 let overview: AppsOverview;

@@ -203,7 +203,7 @@ To manage existing rules:
 
 ## Issues that stop without a wakeup [#stopped-check]
 
-The server can check for issues in **In progress** that nothing will move: no unfinished run, no wakeup that can still fire, no open blocker, no unanswered question card, no activity for 6 hours, and no member as assignee. The check is off by default. A workspace owner or admin turns it on by setting `stopped_issue_check` to `true` in the workspace settings with `PATCH /api/workspaces/{id}`. The request replaces the whole settings object, so send the current settings with the key added.
+The server can check for issues in **In progress** or **Cheese Decision** that nothing will move: no unfinished run, no wakeup that can still fire, no open blocker, no unanswered question card, no activity for 6 hours, and no member as assignee. The check is off by default. A workspace owner or admin turns it on by setting `stopped_issue_check` to `true` in the workspace settings with `PATCH /api/workspaces/{id}`. The request replaces the whole settings object, so send the current settings with the key added.
 
 - The check first starts one run of the assigned agent or squad leader, which is told to continue, add a wakeup, ask with a question card or change the status.
 - An issue that is still stopped afterwards, or has no agent to start, gets the **Stopped (auto)** label. Board cards and list rows show it even when labels are hidden. The label is removed once the issue moves again.
@@ -219,3 +219,5 @@ An [autopilot](/autopilots) starts new work again and again from a schedule or w
 - [Autopilots](/autopilots) — start recurring work from a schedule or webhook.
 - [Runs](/tasks) — see the runs a wakeup starts.
 - [Issues](/issues) — sub-issues and stages.
+
+For timers longer than two hours, the CLI suggests `--until-pr`, `--until-deployed` or `--until-issue` when waiting for a stored fact. The requested timer is preserved. With `stopped_issue_check` enabled, a completed run with no next step can wake the assignee once immediately. Active runs, armed wakeups, open questions, blockers and open sub-issues prevent recovery. Recovery runs do not restart themselves.

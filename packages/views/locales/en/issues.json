@@ -857,6 +857,7 @@
   },
   "comment": {
     "question": {
+      "holds_step": "Only this step waits: {{step}}",
       "multiple_hint": "Choose one or more.",
       "other": "Other",
       "other_placeholder": "Write your answer",
@@ -887,6 +888,7 @@
       "dismiss": "Dismiss question",
       "dismiss_all": "Dismiss all",
       "dismiss_hint": "{{name}} won't be started, and this can't be answered later",
+      "closed_by_issue": "Closed because the issue closed",
       "dismissed": "Dismissed",
       "dismiss_failed": "Couldn't dismiss the question. Try again.",
       "dismiss_not_allowed": "You can't start {{name}}, so you can't dismiss this question. Ask someone who can.",
@@ -1140,6 +1142,16 @@
     "fallback_name": "Agent",
     "stop_tooltip": "Stop agent",
     "cancel_failed": "Failed to stop run"
+  },
+  "run_label": {
+    "button": "Run details: {{label}}",
+    "title": "This run used",
+    "preset": "Preset",
+    "model": "Model",
+    "also": "Also",
+    "effort": "Effort",
+    "model_id": "Model ID",
+    "no_preset": "No run preset. Effort was not recorded."
   },
   "execution_log": {
     "latest": "Latest",

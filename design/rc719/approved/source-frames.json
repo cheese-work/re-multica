@@ -1,0 +1,332 @@
+[
+  {
+    "id": "csz1mQTJG4",
+    "name": "RC-719 · data-doop-tokens · Sandbox states · light",
+    "width": 1060,
+    "height": 850,
+    "updatedAt": "2026-12-26T15:10:54.365Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 6426,
+    "path": "frames/data-doop-tokens-sandbox-states-light.html"
+  },
+  {
+    "id": "yozrL_FQ3L",
+    "name": "RC-719 · data-doop-tokens · Sandbox states · dark",
+    "width": 1060,
+    "height": 850,
+    "updatedAt": "2026-12-26T15:10:54.633Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 6448,
+    "path": "frames/data-doop-tokens-sandbox-states-dark.html"
+  },
+  {
+    "id": "B8JHDJzFXe",
+    "name": "RC-719 · motion",
+    "width": 1024,
+    "height": 660,
+    "updatedAt": "2026-12-26T15:10:56.899Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 3959,
+    "path": "frames/motion.html"
+  },
+  {
+    "id": "SBcbUt82tl",
+    "name": "RC-719 · A · Transcript · 390 dark",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T08:10:37.040Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13116,
+    "path": "frames/transcript-390-dark.html"
+  },
+  {
+    "id": "4c2hwAmc4m",
+    "name": "RC-719 · A · Issue runs · 390 dark",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:22.611Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 14759,
+    "path": "frames/issue-runs-390-dark.html"
+  },
+  {
+    "id": "pzMPYvWPM6",
+    "name": "RC-719 · A · Machine · 390 dark",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:22.895Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 14780,
+    "path": "frames/machine-390-dark.html"
+  },
+  {
+    "id": "J-yN_39lsC",
+    "name": "RC-719 · A · Agent detail · 390 dark",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:23.464Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 16102,
+    "path": "frames/agent-detail-390-dark.html"
+  },
+  {
+    "id": "LA2KtZD_9I",
+    "name": "RC-719 · A · Agents · 390 dark",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:24.022Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 16804,
+    "path": "frames/agents-390-dark.html"
+  },
+  {
+    "id": "VrpkThL_F2",
+    "name": "RC-719 · A · Transcript · 1440 light",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T08:11:54.108Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13489,
+    "path": "frames/transcript-1440-light.html"
+  },
+  {
+    "id": "Y0cmDvpQH_",
+    "name": "RC-719 · A · Issue runs · 1440 light",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:24.484Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 15132,
+    "path": "frames/issue-runs-1440-light.html"
+  },
+  {
+    "id": "Wiq9sy2DcH",
+    "name": "RC-719 · A · Machine · 1440 light",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:24.802Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 15153,
+    "path": "frames/machine-1440-light.html"
+  },
+  {
+    "id": "dnYfU8khwp",
+    "name": "RC-719 · A · Agent detail · 1440 light",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:25.098Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 16475,
+    "path": "frames/agent-detail-1440-light.html"
+  },
+  {
+    "id": "fHJTS0baL4",
+    "name": "RC-719 · A · Agents · 1440 light",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:25.823Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 17177,
+    "path": "frames/agents-1440-light.html"
+  },
+  {
+    "id": "sLANpsV1Dg",
+    "name": "RC-719 · A · Transcript · 390 light",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T08:12:02.010Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13489,
+    "path": "frames/transcript-390-light.html"
+  },
+  {
+    "id": "YeGT-85h1q",
+    "name": "RC-719 · A · Transcript · 1440 dark",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T08:12:02.276Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13512,
+    "path": "frames/transcript-1440-dark.html"
+  },
+  {
+    "id": "tlvUqTZK0E",
+    "name": "RC-719 · A · Issue runs · 390 light",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:26.134Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 15132,
+    "path": "frames/issue-runs-390-light.html"
+  },
+  {
+    "id": "d5zKbfrE24",
+    "name": "RC-719 · A · Issue runs · 1440 dark",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:26.652Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 15155,
+    "path": "frames/issue-runs-1440-dark.html"
+  },
+  {
+    "id": "YE2BKGt9mA",
+    "name": "RC-719 · A · Machine · 390 light",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:26.982Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 15153,
+    "path": "frames/machine-390-light.html"
+  },
+  {
+    "id": "KXF4Y4hcdk",
+    "name": "RC-719 · A · Machine · 1440 dark",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:27.322Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 15176,
+    "path": "frames/machine-1440-dark.html"
+  },
+  {
+    "id": "qKYm5a7YQ7",
+    "name": "RC-719 · A · Agent detail · 390 light",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:27.616Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 16475,
+    "path": "frames/agent-detail-390-light.html"
+  },
+  {
+    "id": "ymZ9tP2rvg",
+    "name": "RC-719 · A · Agent detail · 1440 dark",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:27.917Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 16498,
+    "path": "frames/agent-detail-1440-dark.html"
+  },
+  {
+    "id": "yfl_SGA-ea",
+    "name": "RC-719 · A · Agents · 390 light",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:08:28.187Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 17177,
+    "path": "frames/agents-390-light.html"
+  },
+  {
+    "id": "XzPYzqErk_",
+    "name": "RC-719 · A · Agents · 1440 dark",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:08:31.351Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 17200,
+    "path": "frames/agents-1440-dark.html"
+  },
+  {
+    "id": "1Hj97HKB98",
+    "name": "RC-719 · Agents · doc",
+    "width": 630,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:10:55.440Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 4440,
+    "path": "frames/agents-doc.html"
+  },
+  {
+    "id": "hgeHbVyBM9",
+    "name": "RC-719 · Agent detail · doc",
+    "width": 630,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:10:55.703Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 4369,
+    "path": "frames/agent-detail-doc.html"
+  },
+  {
+    "id": "Huei8bZpYM",
+    "name": "RC-719 · Machine · doc",
+    "width": 630,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:10:56.146Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 4478,
+    "path": "frames/machine-doc.html"
+  },
+  {
+    "id": "cRRSNut8u8",
+    "name": "RC-719 · Issue runs · doc",
+    "width": 630,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:10:56.388Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 4451,
+    "path": "frames/issue-runs-doc.html"
+  },
+  {
+    "id": "9Vnd1f1fhI",
+    "name": "RC-719 · Transcript · doc",
+    "width": 630,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:10:56.649Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 4239,
+    "path": "frames/transcript-doc.html"
+  },
+  {
+    "id": "VU5hcIPT1o",
+    "name": "RC-719 · A · Runtimes · 1440 light",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:15:08.108Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13209,
+    "path": "frames/runtimes-1440-light.html"
+  },
+  {
+    "id": "MknWjEbZmT",
+    "name": "RC-719 · A · Runtimes · 390 light",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:15:08.665Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13209,
+    "path": "frames/runtimes-390-light.html"
+  },
+  {
+    "id": "iDart16XhP",
+    "name": "RC-719 · A · Runtimes · 1440 dark",
+    "width": 1440,
+    "height": 900,
+    "updatedAt": "2026-12-26T15:15:09.236Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13232,
+    "path": "frames/runtimes-1440-dark.html"
+  },
+  {
+    "id": "M6JzdN1-yR",
+    "name": "RC-719 · A · Runtimes · 390 dark",
+    "width": 390,
+    "height": 844,
+    "updatedAt": "2026-12-26T15:15:10.046Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 13232,
+    "path": "frames/runtimes-390-dark.html"
+  },
+  {
+    "id": "ZgI7_WeGQN",
+    "name": "RC-719 · Runtimes · doc",
+    "width": 780,
+    "height": 1040,
+    "updatedAt": "2026-12-26T15:15:10.597Z",
+    "updatedBy": "Designer",
+    "htmlBytes": 4699,
+    "path": "frames/runtimes-doc.html"
+  }
+]

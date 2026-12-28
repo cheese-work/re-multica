@@ -17,6 +17,8 @@ description: 此分支在上游 Multica 之上新增的執行行為。
 
 想關機又不想等很長的執行結束，請選擇**騰空**。它同樣會暫停這臺電腦，並移動有備用電腦的執行：該執行會收到請求，儲存工作、在任務中留言並結束，然後由新執行在備用電腦上繼續。無法移動的執行在原處完成。如果某個執行只是因為代理程式沒有可用的備用電腦而留下，請選擇它旁邊的**移到 …**：所示的電腦會成為該代理程式的備用電腦，這個執行隨即移動。頁面會顯示每個執行的進度，不會取消任何執行。電腦恢復使用後，選擇**恢復**。
 
+在終端機中，用這臺電腦上的任一執行環境執行 `multica runtime pause <runtime-id>`、`multica runtime resume <runtime-id>` 或 `multica runtime drain <runtime-id>`。`drain` 會列出每個執行及其去向，並說明能否安全關機；再次執行即可查看進度。代理程式的執行不能騰空電腦。`multica daemon drain` 則不同：它把工作交接給同一臺電腦上的新守護程序。
+
 ## 大型工具輸出 [#large-tool-output]
 
 在 Claude Code 執行任務中，超過 10,000 個字元的 Bash、Grep、WebFetch、背景任務或 MCP 工具結果不會整段進入模型上下文。守護程序會遮蔽已知格式的金鑰，把文字儲存到該智能體工作階段的私有目錄，並只把開頭和結尾各 1,500 個字元連同一個代號交給智能體。智能體用 `multica tool-output read <handle>` 讀取其餘內容；加上 `--grep "文字"` 可尋找相符的行，並顯示行號和上下文。代號只在建立它的智能體工作階段中有效，之後恢復該工作階段的執行也能使用。儲存的文字會在 7 天後刪除；總量超過 1 GiB 時，會提前從最舊的開始刪除。
@@ -36,3 +38,23 @@ description: 此分支在上游 Multica 之上新增的執行行為。
 | 資料 | 位置 | 保留 |
 |---|---|---|
 | 智慧代理的設定、日誌和重用工作階段目錄 | 系統臨時目錄下的 `multica-mcp-*`、`multica-claude-w-*` 等 | 執行或守護程序結束後刪除；守護程序被強制結束時，24 小時沒有改動後，由下次守護程序啟動或 `multica daemon gc` 刪除；MCP 和供應商憑證不等 24 小時；Windows 上不刪除 |
+
+## 環境變數 [#environment-variables]
+
+| 變數 | 預設值 | 說明 |
+|---|---|---|
+| `MULTICA_COMMENT_QUIET_WINDOW` | `10s` | 由評論新建的執行在常駐程式認領前等待的靜默時間，讓連續評論合併為一次執行。每合併一則評論重新計時，最長一分鐘。緊急任務不等待；`0` 表示關閉 |
+| `MULTICA_DAEMON_RELEASE_MIRROR_DIR` | 空 | daemon 發佈鏡像目錄，存放 `manifest.json`（固定的帶時間戳版本、來源 `owner/repo`、各目標的檔名和 `sha256`）及對應檔案。未設定時 `/api/daemon/releases/*` 回傳 `503`。fork 的 backend 映像自帶鏡像並自行設定此變數。 |
+| `MULTICA_DAEMON_RELEASE_SOURCE` | 空 | 鏡像 manifest 唯一允許的 `owner/repo`。未設定時拒絕所有 manifest。上游倉庫一律拒絕。fork 的 backend 映像會設為建置它的倉庫。 |
+| `MULTICA_DAEMON_MIN_FREE_MEMORY` | `4GiB` | 當主機可用記憶體低於此值時，守護程序停止認領新任務。執行中的任務會繼續，佔用仍可能增加。上限為總記憶體的 10%；可用記憶體高出該值四分之一後恢復認領。僅限 Linux；`0` 表示停用 |
+| `MULTICA_ENV_PUBLIC_HOST` | — | 其他機器存取此 daemon 環境所用的主機，例如 Tailscale MagicDNS 名稱。回送位址 URL（`localhost`、`127.0.0.1`）會以此主機回報給側欄；只接受主機名稱或 IP，帶協定、埠或回送位址時 daemon 拒絕啟動 |
+| `MULTICA_ENV_TAILSCALE` | `false` | 設為 `true` 時從 `tailscale status` 取得公開主機，並在環境結束前，從本機的 Tailscale `100.x` 位址（絕不是所有位址）轉發只監聽回送位址的伺服器 |
+| `MULTICA_AGENT_TOOL_WATCHDOG` | `30m`，若 `MULTICA_AGENT_IDLE_WATCHDOG` 更短則取其值 | 單個工具呼叫持續靜默的上限；只有真實建置需要更長的靜默步驟時才調高，`0` 表示工具執行期間永不強制停止。Cursor 的後臺 shell 在它啟動的程序退出前一直算作執行中；到達這個上限時，守護程序會停止這些程序，並給 Cursor 一段新的 watchdog 預算來產出終態結果。若程序歸屬或清理無法驗證，則回到普通的執行取消策略 |
+| `MULTICA_AGENT_MAX_PROCESSES` | `1000` | 僅 Linux 和 macOS。單次執行的程序數超過此值時會被停止，該次執行會失敗，daemon 日誌會指出此限制，以避免它耗盡其他所有執行的工作數上限。每 5 秒檢查一次。`0` 表示關閉 |
+| `MULTICA_CODEX_RESUME_MAX_IDLE` | `0` | 僅限 Codex。若工作階段閒置超過此時長（例如 `1h`），Issue 執行改為開新執行緒而不恢復，因為這麼久的恢復已失去提示快取，會把整段歷史重新計為未快取輸入。該次執行會帶上一般的工作階段連續性提示並重新閱讀 Issue。聊天與文件討論執行一律恢復。`0` 保留所有恢復 |
+| `MULTICA_DAEMON_UPDATE_SOURCE` | 空 | 設為 `server` 時，daemon 只從伺服器發佈鏡像更新並校驗 SHA-256，不回退到 Homebrew 或公開發佈。為空時使用公開發佈。帶時間戳的 fork 版本（`X.Y.Z-YYYYMMDD-HHMM`）一律使用伺服器鏡像，`multica daemon update` 也一樣。 |
+| `MULTICA_TASK_CACHE_ISOLATION` | `false` | 設為 `true` 時，每次執行會在其執行目錄下取得私有快取目錄。除非代理程式的自訂環境變數已設定，`XDG_CACHE_HOME`、`GOCACHE`、`GOMODCACHE`、`npm_config_cache`、`GRADLE_USER_HOME` 和 `PIP_CACHE_DIR` 都會指向該目錄；執行結束後會刪除該目錄，常駐程式日誌會記錄回收的位元組數。執行從空快取開始，建置會更慢、下載更多。`GRADLE_USER_HOME` 也會讓 Gradle 的 `gradle.properties` 和 init 指令碼改用該目錄 |
+| `MULTICA_GH_GUARD` | 開啟 | 每次執行的 `PATH` 最前都會放一個 `gh` 包裝器。在 `gh` 連線 GitHub 之前，如果分支向 `.github/workflows/` 或 `.github/actions/` 新增了智能體 PR 規則（`[squash]`/`[merge]` 標題檢查、`pr-title-strategy`、`merge-admission`），它會拒絕 `gh pr create`，因為這類規則應放在 Multica 中，而不是每個倉庫裡。當執行的工作區或專案倉庫包含智能體分叉 `owner/name-fork` 時，它也會拒絕以 `owner/name` 為目標的 `gh pr create` 和對 `repos/{owner}/{repo}/pulls` 的 `gh api` POST：智能體 PR 應提交到分叉。刪除這類規則是允許的；其他 `gh` 命令照常執行。針對某個 issue 的 `gh pr create`（標題中有 `(MUL-123)` 這樣的鍵，或設定了 `MULTICA_ISSUE_IDENTIFIER`），如果 `--body` 或 `--body-file` 中沒有以 `Closes`、`Fixes`、`Resolves`（部分工作用 `Part of`）加該鍵開頭的行，也會被拒絕。它還會拒絕 `gh run watch` 和 `gh pr checks --watch`；在 Linux 和 macOS 上還會放置 `sleep`、`watch` 和 `timeout` 包裝器，拒絕 `watch`、20 秒及以上的 sleep、包住等待命令且不短於 60 秒的 `timeout`，以及 shell 輪詢迴圈中的 sleep（並停止該迴圈的 shell），引導智能體改用 `multica issue wakeup create`。設為 `off` 可不使用包裝器。它用於引導智能體，不是安全邊界：建立 PR 之後的 `git push`、其他 `gh api` 呼叫和絕對路徑的 `gh` 可以繞過它 |
+| `MULTICA_PR_TITLE_STRATEGY` | `required` | `gh` 包裝器會拒絕沒有 `--title`（或帶有 `--editor`、`--web`、`--recover`）的 `gh pr create`、`gh` 2.108 未為 `pr create`/`pr edit` 定義的任何參數，以及標題不以約定式 `type(scope): subject` 開頭（type 為 `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `chore`, `ci`, `build`, `style`, `revert` 之一）或不是恰好一個小寫 `[squash]` 或 `[merge]` 作為首詞或末詞的 `gh pr create` 或 `gh pr edit --title`。目標倉庫無需任何 workflow 檔案。設為 `off` 可取消標題規則；`MULTICA_GH_GUARD=off` 時無效 |
+| `MULTICA_GC_TASK_TEMP_LEGACY_TTL` | `0` | 只針對舊版守護程序留下、沒有執行鎖的臨時目錄：多久沒有改動後刪除。`0` 表示不刪。帶執行鎖的臨時目錄在執行結束後就會刪除，不受它影響。也適用於舊版守護程序留下的其他 `multica-*` 臨時檔案，至少 24 小時。Windows 上不會刪除這些其他檔案 |
+| `MULTICA_RESOURCE_METRICS` | `false` | 設為 `true` 後，回報主機的 CPU、記憶體和可用磁碟（CPU 和記憶體僅限 Linux）、守護程序自身的記憶體，以及它寫入的各目錄大小。資料隨心跳傳送：主機每分鐘取樣一次，目錄每六小時測量一次。只傳送數字，不傳送路徑；伺服器設定 `METRICS_ADDR` 後以 `multica_daemon_*` 指標公開 |

@@ -108,9 +108,7 @@ type wantMedia struct {
 
 func TestInboundFromCallback_RealCaptures(t *testing.T) {
 	const cardURL = "https://alidocs.dingtalk.com/i/nodes/EXAMPLE?corpId=<chatbotCorpId-1>&utm_medium=im_card&iframeQuery=utm_medium%3Dim_card%26utm_source%3Dim&utm_scene=person_space&utm_source=im"
-	const quotedHistory = "> [Chat history: 群聊的聊天记录]\n> Alice:[消息]\n> Alice:[消息]\n> Alice:[语音]\n> Alice:[视频]"
-	const record036 = "Alice: A1\n\n[Message not provided by DingTalk]\n\n[Message not provided by DingTalk]\n\nAlice: A4\n\n[Message not provided by DingTalk]"
-	const record006 = "@MulticaBot富文本测试\n[Image]\n\n@MulticaBot\n[Image]\n\n[Message not provided by DingTalk]\n\n[Message not provided by DingTalk]"
+	const quotedHistory = "> [Forwarded chat history unavailable]"
 	for _, tc := range []struct {
 		capture  string
 		botName  string
@@ -147,13 +145,9 @@ func TestInboundFromCallback_RealCaptures(t *testing.T) {
 			command: "Forwarded message: 这能看见吗", current: "这能看见吗", replyTo: "<originalMsgId-1>",
 		},
 		{
-			capture: "006-095455-chatRecord", msgType: channel.MsgTypeImage, selected: true, inert: true,
-			text:    "> **Forwarded chat history:**\n>\n> @MulticaBot富文本测试\n> [Image]\n>\n> @MulticaBot\n> [Image]\n>\n> [Message not provided by DingTalk]\n>\n> [Message not provided by DingTalk]",
-			command: "Forwarded chat history: " + record006, current: record006,
-			media: []wantMedia{
-				{ref: "<downloadCode-4>", kind: channel.MsgTypeImage, index: 0},
-				{ref: "<downloadCode-5>", kind: channel.MsgTypeImage, index: 1},
-			},
+			capture: "006-095455-chatRecord", msgType: channel.MsgTypeText, selected: true, inert: true,
+			text:    "> **Forwarded chat history:**\n>\n> [Forwarded chat history unavailable]",
+			command: "Forwarded chat history: " + dingtalkRecordUnavailable, current: dingtalkRecordUnavailable,
 		},
 		{
 			capture: "007-095455-interactiveCard", msgType: channel.MsgTypeText, selected: true, inert: true,
@@ -221,8 +215,8 @@ func TestInboundFromCallback_RealCaptures(t *testing.T) {
 		},
 		{
 			capture: "036-100022-chatRecord", msgType: channel.MsgTypeText, selected: true, inert: true,
-			text:    "> **Forwarded chat history:**\n>\n> Alice: A1\n>\n> [Message not provided by DingTalk]\n>\n> [Message not provided by DingTalk]\n>\n> Alice: A4\n>\n> [Message not provided by DingTalk]",
-			command: "Forwarded chat history: " + record036, current: record036,
+			text:    "> **Forwarded chat history:**\n>\n> [Forwarded chat history unavailable]",
+			command: "Forwarded chat history: " + dingtalkRecordUnavailable, current: dingtalkRecordUnavailable,
 		},
 		{
 			capture: "037-100038-richText", botName: "MulticaBot", msgType: channel.MsgTypeImage,

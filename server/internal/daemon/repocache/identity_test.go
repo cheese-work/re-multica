@@ -32,7 +32,7 @@ func identityTestEnvironment(t *testing.T) string {
 
 func gitIdentityCommand(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := runGitCombinedOutput(args...)
+	out, err := plainGit(args...)
 	if err != nil {
 		t.Fatalf("git %v: %s: %v", args, out, err)
 	}
@@ -196,7 +196,7 @@ func TestCheckoutIdentityWithoutUserFailsClosed(t *testing.T) {
 	f := newExistingCheckoutFixture(t, false)
 	polluteCacheIdentity(t, f.cache.Lookup("ws-1", f.source))
 	result := f.checkout(t, firstTaskID, false)
-	if out, err := runGitCombinedOutput("-C", result.Path, "commit", "--allow-empty", "-m", "must not use cache author"); err == nil {
+	if out, err := plainGit("-C", result.Path, "commit", "--allow-empty", "-m", "must not use cache author"); err == nil {
 		t.Fatalf("commit succeeded without a configured identity: %s", out)
 	}
 	// Setting an explicit worktree identity restores ordinary commits.
@@ -295,7 +295,7 @@ func TestCheckoutIdentityEnabledWithSharedConfigLocked(t *testing.T) {
 
 func assertUsableWorktree(t *testing.T, path string) {
 	t.Helper()
-	if out, err := runGitCombinedOutput("-C", path, "status", "--porcelain"); err != nil {
+	if out, err := plainGit("-C", path, "status", "--porcelain"); err != nil {
 		t.Fatalf("worktree %s is not usable: %s: %v", path, out, err)
 	}
 }
@@ -315,7 +315,7 @@ func installTopLevelHook(t *testing.T, bare string) {
 
 func assertWorktreeKeysMigrated(t *testing.T, bare string) {
 	t.Helper()
-	if out, err := runGitCombinedOutput("config", "--file", filepath.Join(bare, "config"), "--get-regexp", `^core\.(bare|worktree)$`); err == nil {
+	if out, err := plainGit("config", "--file", filepath.Join(bare, "config"), "--get-regexp", `^core\.(bare|worktree)$`); err == nil {
 		t.Fatalf("common config still holds worktree keys: %s", out)
 	}
 	if got := gitIdentityCommand(t, "-C", bare, "rev-parse", "--is-bare-repository"); got != "true" {
@@ -335,7 +335,7 @@ func TestCheckoutRepairsCommonWorktreeKeys(t *testing.T) {
 		other := filepath.Join(t.TempDir(), "other")
 		gitIdentityCommand(t, "-C", bare, "worktree", "add", "-b", "other-task", other)
 		gitIdentityCommand(t, "-C", bare, "config", "extensions.worktreeConfig", "true")
-		if _, err := runGitCombinedOutput("-C", other, "status"); err == nil {
+		if _, err := plainGit("-C", other, "status"); err == nil {
 			t.Fatal("precondition: expected the sibling worktree to be bare")
 		}
 		installTopLevelHook(t, bare)
@@ -350,7 +350,7 @@ func TestCheckoutRepairsCommonWorktreeKeys(t *testing.T) {
 		bare := f.cache.Lookup("ws-1", f.source)
 		first := f.checkout(t, firstTaskID, false)
 		gitIdentityCommand(t, "config", "--file", filepath.Join(bare, "config"), "core.bare", "true")
-		if _, err := runGitCombinedOutput("-C", first.Path, "status"); err == nil {
+		if _, err := plainGit("-C", first.Path, "status"); err == nil {
 			t.Fatal("precondition: expected the worktree to be bare")
 		}
 

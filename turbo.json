@@ -98,13 +98,19 @@
     // closes that without side effects: `^typecheck` would also work but drags
     // three real `tsc --noEmit` runs (~223 CPU-seconds) into the test job, and
     // `^test` would serialise the suites behind each other.
+    "@multica/views#test": {
+      "dependsOn": ["^cache-inputs"],
+      "env": ["MULTICA_PERF_GUARD"]
+    },
     "test": {
       "dependsOn": ["^cache-inputs"]
     },
     // `lint` keeps no dependency edge: eslint here is not type-aware (no
     // `projectService` / `parserOptions.project` anywhere in
-    // packages/eslint-config), so it only ever reads its own package's files
-    // and a dependency's source cannot change its result.
-    "lint": {}
+    // packages/eslint-config), so a dependency's source cannot change its
+    // result. The shared rules can, and no edge covers them, so they are inputs.
+    "lint": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/eslint-config/*.{js,json}"]
+    }
   }
 }

@@ -85,6 +85,18 @@ export function selectChecks(root, files, base, hasUpstream = false) {
     const known = hasUpstream ? ["--upstream", "upstream/main"] : [];
     checks.push(node("Fork entries", "scripts/check-fork-features.mjs", "--base", base, ...known));
   }
+  if (hasUpstream) {
+    checks.push(bash("Fork size", `status=0
+      "$@" || status=$?
+      if [ "$status" -ne 0 ] && { [ -z "\${PR_TITLE:-}" ] || [ -z "\${PR_BODY:-}" ]; }; then
+        echo 'Set PR_TITLE and PR_BODY to the planned PR text, then rerun make prepush.'
+        echo 'For a fix: use a fix-type title and "Fork size exemption: fix - <what was broken>" in PR_BODY (security exemptions use security - <what was exposed>).'
+        echo 'If debt increases, add fork-features/size-exemptions/<change>.json with lines and repayment matching the checker output; otherwise remove net production lines.'
+      fi
+      exit "$status"`, process.execPath, "scripts/check-fork-size.mjs", "--base", base));
+  } else {
+    units.skipped.push("Fork size (missing upstream/main; fetch the upstream main ref)");
+  }
   if (touches(/^server\/migrations\//)) {
     const upstream = hasUpstream ? ["--upstream", "upstream/main"] : [];
     checks.push(node("Migration numbers", "scripts/check-migration-numbers.mjs", "--base", base));
@@ -135,7 +147,7 @@ async function main() {
     console.log(`${result.ok ? "PASS" : "FAIL"} ${result.name} (${(result.durationMs / 1000).toFixed(1)}s)`);
     if (!result.ok) console.error(result.output.trimEnd());
   }
-  if (skipped.length > 0) console.log(`Not tested here, CI runs them: ${skipped.join(", ")}`);
+  for (const reason of skipped) console.log(`NOT-RUN ${reason}`);
   console.log(`prepush: ${results.length - failed.length}/${results.length} passed in ${((performance.now() - started) / 1000).toFixed(1)}s`);
   if (failed.length > 0) process.exitCode = 1;
 }

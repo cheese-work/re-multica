@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -41,7 +40,8 @@ const (
 
 type breakerScope struct {
 	failures  []time.Time
-	reason    string // why it is open; empty means closed
+	reason    string    // why it is open; empty means closed
+	heldSince time.Time // first opening, retained across failed probes
 	wait      time.Duration
 	nextProbe time.Time
 	probe     string // task id of the probe in flight
@@ -261,12 +261,29 @@ func (b *providerBreaker) failed(key, taskID, reason string, now, reset time.Tim
 		}
 		opened, s.wait = true, breakerFirstWait
 	}
+	if opened {
+		s.heldSince = now
+	}
 	s.reason, s.limit, s.failures = reason, 0, nil
 	s.nextProbe = now.Add(s.wait)
 	if reset.After(now) {
 		s.nextProbe = reset
 	}
 	return opened
+}
+
+// providerHoldSince reports a runtime's shared provider/profile scope. A nil
+// timestamp also clears a previously reported hold after recovery or restart.
+func (d *Daemon) providerHoldSince(runtimeID string) *time.Time {
+	key := d.breakerKey(runtimeID)
+	d.breaker.mu.Lock()
+	defer d.breaker.mu.Unlock()
+	s := d.breaker.scopes[key]
+	if s == nil || s.reason == "" || (s.taskProbes() && !time.Now().Before(s.nextProbe)) {
+		return nil
+	}
+	since := s.heldSince
+	return &since
 }
 
 // held describes each open scope, for `daemon status`.
@@ -388,21 +405,13 @@ func (d *Daemon) captureTurnProbe(runtimeID string, cmd agent.Command, env map[s
 	d.breaker.setTurnProbe(d.breakerKey(runtimeID), probe)
 }
 
-// maybeProbe runs a due probe in the background, only while a task is queued.
-func (d *Daemon) maybeProbe(ctx context.Context, key string, runtimeIDs []string) {
+// maybeProbe runs due probes even after fallback has moved the queue away.
+func (d *Daemon) maybeProbe(ctx context.Context, key string) {
 	probe, ok := d.breaker.startProbe(key, time.Now())
 	if !ok {
 		return
 	}
 	go func() {
-		queued, err := d.hasQueuedTask(ctx, runtimeIDs)
-		if err != nil {
-			// Not knowing must not hold the queue for good: probe anyway.
-			d.logger.Debug("list queued tasks for probe", "scope", key, "error", err)
-		} else if !queued {
-			d.breaker.skipProbe(key)
-			return
-		}
 		tokens, err := d.breaker.runProbe(ctx, probe)
 		if ctx.Err() != nil {
 			d.breaker.skipProbe(key)
@@ -437,23 +446,6 @@ func (b *providerBreaker) runProbe(ctx context.Context, probe agent.CodexTurnPro
 	case <-ctx.Done():
 		return 0, fmt.Errorf("probe did not return: %w", ctx.Err())
 	}
-}
-
-func (d *Daemon) hasQueuedTask(ctx context.Context, runtimeIDs []string) (bool, error) {
-	for _, id := range runtimeIDs {
-		var pending []struct {
-			Status string `json:"status"`
-		}
-		if err := d.client.getJSON(ctx, "/api/daemon/runtimes/"+url.PathEscape(id)+"/tasks/pending", &pending); err != nil {
-			return false, err
-		}
-		for _, task := range pending {
-			if task.Status == "queued" {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
 }
 
 // claimUnheld is claimTasksWSFirst minus held scopes. Unrestricted runtimes are
@@ -495,7 +487,7 @@ func (d *Daemon) claimUnheld(ctx context.Context, runtimeIDs []string, maxTasks 
 		}
 	}
 	for key, ids := range restricted {
-		d.maybeProbe(ctx, key, ids)
+		d.maybeProbe(ctx, key)
 		if n := min(allowed[key], maxTasks-len(out.Tasks)); n > 0 {
 			if err := claim(ids, n); err != nil {
 				// Tasks already claimed must still be dispatched.

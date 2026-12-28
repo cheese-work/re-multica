@@ -821,5 +821,26 @@
     "stale_hint": "La compilación instalada es anterior a la versión fijada del servidor. Esta vista solo informa del estado de la versión.",
     "unavailable_hint": "No se puede confirmar ninguna versión. Vuelve a comprobarlo o contacta con quien opera el servidor.",
     "check_again": "Volver a comprobar"
+  },
+  "server": {
+    "kind": "Tipo de máquina",
+    "computer": "Ordenador",
+    "tab": "Servidor Linux",
+    "requirements": "Ubuntu 24.04, x86-64. Conecta primero este servidor a la tailnet del espacio de trabajo.",
+    "signin": "El terminal pide sudo, una clave de modelo con entrada oculta y un inicio de sesión. Nunca pegues una clave aquí.",
+    "loading": "Cargando paquete del servidor",
+    "copy": "Copiar comando",
+    "copied": "Copiado",
+    "copy_failed": "No se pudo copiar. Selecciona el comando anterior y cópialo manualmente.",
+    "offline": "No se pudo cargar el paquete del servidor. Revisa la conexión o pide al administrador que revise la configuración del paquete y vuelve a intentarlo.",
+    "unavailable": "Paquete del servidor no disponible. Pide al administrador que lo configure y vuelve a intentarlo.",
+    "retry": "Reintentar",
+    "footer": "Ningún agente existente se traslada a este servidor. El entorno aislado se verifica antes de estar listo. Las herramientas de compilación se pueden añadir después de la configuración.",
+    "connected": "Máquina conectada. Para un servidor con paquete, espera a que el terminal muestre DONE antes de asignarle trabajo.",
+    "description": "Ejecuta un comando en el terminal del servidor. Lo detectaremos cuando su servicio esté en línea.",
+    "run": "Ejecutar en el terminal del servidor",
+    "stopped": "¿Se detuvo el instalador?",
+    "recovery": "Esta máquina no está lista. Corrige el paso fallido en el terminal y vuelve a ejecutar el mismo comando. Conserva la salida del terminal. No compartas claves de modelo ni tokens.",
+    "use_computer": "Puedes seguir usando la pestaña Ordenador."
   }
 }

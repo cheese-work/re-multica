@@ -234,7 +234,7 @@ func (h *Handler) ListArchivedInboxPage(w http.ResponseWriter, r *http.Request) 
 	p.HiddenProjectIds = hidden.Param()
 	// Archive pages and per-issue lookups refetch on every inbox event, so they
 	// read the replica when one is configured unless `?fresh=1` requests primary.
-	rows, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessArchivedInboxPage, inboxReadConsistency(r), "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
+	rows, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessArchivedInboxPage, h.inboxReadConsistency(r), "archived_page", func(ctx context.Context, q *db.Queries) ([]db.ListArchivedInboxPageRow, error) {
 		return q.ListArchivedInboxPage(ctx, p)
 	})
 	if err != nil {

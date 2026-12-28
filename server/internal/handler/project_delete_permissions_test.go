@@ -16,10 +16,12 @@ func TestProjectDeletionPermissions(t *testing.T) {
 	}{
 		{"member deletes own", "member", "member", "self", true},
 		{"member denied others", "member", "member", "other", false},
+		{"guest denied others", "guest", "member", "other", false},
 		{"member deletes own agent project", "member", "member", "owned-agent", true},
 		{"member denied other agent project", "member", "member", "other-agent", false},
 		{"owner deletes others", "owner", "member", "other", true},
 		{"admin deletes others", "admin", "member", "other", true},
+		{"cloud PAT denied others", "admin", "mcp", "other", false},
 		{"agent deletes own", "member", "agent", "owned-agent", true},
 		{"agent denied human project", "owner", "agent", "self", false},
 		{"agent denied sibling project", "owner", "agent", "other-agent", false},
@@ -68,12 +70,17 @@ func TestProjectDeletionPermissions(t *testing.T) {
 			}
 			req := withURLParam(newRequest(http.MethodDelete, "/api/projects/"+id, nil), "id", id)
 			req.Header.Set("X-Workspace-ID", ws)
-			if tc.actor == "agent" {
+			switch tc.actor {
+			case "agent":
 				req.Header.Set("X-Actor-Source", "task_token")
 				req.Header.Set("X-Agent-ID", agent)
+			case "mcp":
+				req.Header.Set("X-Actor-Source", "mcp")
 			}
 			want := http.StatusForbidden
-			if tc.allowed {
+			if tc.role == "guest" {
+				want = http.StatusNotFound
+			} else if tc.allowed {
 				want = http.StatusNoContent
 			}
 			testutil.Call(t, testHandler.DeleteProject, req).Want(want)

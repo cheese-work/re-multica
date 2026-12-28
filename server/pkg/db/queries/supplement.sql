@@ -10,6 +10,7 @@ WITH candidate AS MATERIALIZED (
     JOIN agent_runtime r ON r.id = t.runtime_id
     WHERE t.id = @task_id
       AND t.status IN ('dispatched', 'waiting_local_directory')
+      AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
     FOR UPDATE OF t
 ), capability AS (
     INSERT INTO task_supplement_capability (task_id, workspace_id, issue_id, capability)
@@ -236,15 +237,20 @@ WHERE s.workspace_id = @workspace_id
   AND s.comment_id = ANY(@comment_ids::uuid[])
 ORDER BY s.created_at, s.task_id;
 
--- name: ListTaskSupplementMetadata :many
-SELECT cap.task_id, cap.capability,
-       COALESCE(array_agg(s.comment_id ORDER BY s.created_at, s.comment_id)
-                FILTER (WHERE s.comment_id IS NOT NULL), '{}'::uuid[])::uuid[] AS comment_ids
-FROM task_supplement_capability cap
-LEFT JOIN task_supplement s ON s.task_id = cap.task_id
-WHERE cap.workspace_id = @workspace_id
-  AND cap.task_id = ANY(@task_ids::uuid[])
-GROUP BY cap.task_id, cap.capability;
+-- name: ListTaskSupplementCapabilities :many
+-- Only a running task's capability means anything to a client, so callers pass
+-- running tasks only: this table has a row for nearly every run ever started.
+SELECT task_id, capability
+FROM task_supplement_capability
+WHERE workspace_id = @workspace_id
+  AND task_id = ANY(@running_task_ids::uuid[]);
+
+-- name: ListTaskSupplementCommentIDs :many
+SELECT task_id, array_agg(comment_id ORDER BY created_at, comment_id)::uuid[] AS comment_ids
+FROM task_supplement
+WHERE workspace_id = @workspace_id
+  AND task_id = ANY(@task_ids::uuid[])
+GROUP BY task_id;
 
 -- name: SettleTerminalTaskSupplements :execrows
 -- Application terminal transitions call this in the same transaction as the

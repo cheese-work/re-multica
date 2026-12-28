@@ -12,6 +12,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const STATIC_GUARD_TESTS = [
+  "issues/components/board-view.perf.test.tsx",
+  "issues/components/comment-thread.perf.test.tsx",
   "common/embed-tokens.test.ts",
   "common/safe-area.test.ts",
   "common/theme-anchors.test.ts",
@@ -359,6 +361,9 @@ function main(argv) {
     fileExists: (relPath) => existsSync(join(repoRoot, relPath)),
     ...localeScanner,
   });
+
+  // Even an unrelated dependency-only PR must retain the enabled guards.
+  if (plan.mode === "skip" && process.env.MULTICA_PERF_GUARD) plan.mode = "guards-only";
 
   if (plan.mode === "skip") {
     console.log(`[views-pr] mode=skip reason=${plan.reason} shard=${shard}`);

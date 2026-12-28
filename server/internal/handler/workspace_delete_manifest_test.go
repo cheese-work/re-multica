@@ -146,6 +146,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"mcp_call_log":                       workspaceDelete,
 	"storage_cleanup_preview":            workspaceDelete,
 	"storage_cleanup_preview_attachment": workspaceDelete,
+	"workspace_setup":                    workspaceDelete,
 	"workspace_mcp_server":               workspaceDelete,
 	"workspace_object_purge":             workspaceDeleteSettle, // Durable purge intent for the deleted workspace's stored objects.
 	"notification_preference":            workspaceDelete,
@@ -192,6 +193,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"task_supplement":                    workspaceDelete,
 	"task_supplement_capability":         workspaceDelete,
 	"task_token":                         workspaceDelete,
+	"task_usage_runtime":                 workspaceDelete, // Owned by tasks; retain_task_usage_runtime removes it on task deletion.
 	"task_usage":                         workspaceDelete,
 	"task_usage_hourly":                  workspaceDelete,
 	"task_usage_hourly_dirty":            workspaceDelete,

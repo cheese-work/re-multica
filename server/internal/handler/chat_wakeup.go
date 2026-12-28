@@ -83,6 +83,9 @@ func chatWakeupToResponse(w db.ChatWakeup) ChatWakeupResponse {
 }
 
 func chatWakeupError(w http.ResponseWriter, err error) {
+	if writeSetupQuarantineError(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrChatWakeupFeatureDisabled):
 		writeErrorCode(w, http.StatusForbidden, "feature_disabled", err.Error())

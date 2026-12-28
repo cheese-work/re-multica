@@ -140,6 +140,7 @@
     "issue_snoozed": "延後提醒"
   },
   "labels": {
+    "question_suggested": "建議：{{option}}",
     "set_status_to": "狀態設為",
     "set_priority_to": "優先順序設為",
     "assigned_to": "分配給 {{name}}",

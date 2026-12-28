@@ -153,3 +153,55 @@ func setSearchStatementTimeoutForTest(t *testing.T, v time.Duration) {
 	t.Helper()
 	searchStatementTimeoutOverride = v
 }
+
+func TestSearchPlannerSettingsAreLocal(t *testing.T) {
+	ctx := context.Background()
+	conn, err := testPool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	// Load pg_trgm on this backend before reading its default GUC.
+	if _, err := conn.Exec(ctx, "SELECT word_similarity('abc', 'abc')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, setting := range []struct{ name, want string }{{"plan_cache_mode", "force_custom_plan"}, {"pg_trgm.word_similarity_threshold", "0.4"}} {
+		var before, during, after string
+		if err := conn.QueryRow(ctx, "SELECT current_setting($1)", setting.name).Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+		err := runSearchQuery(ctx, conn, "SELECT current_setting($1)", []any{setting.name}, func(rows pgx.Rows) error {
+			if !rows.Next() {
+				return rows.Err()
+			}
+			return rows.Scan(&during)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if during != setting.want {
+			t.Errorf("%s during=%s want=%s", setting.name, during, setting.want)
+		}
+		if err := conn.QueryRow(ctx, "SELECT current_setting($1)", setting.name).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		if after != before {
+			t.Fatalf("%s leaked: %s -> %s", setting.name, before, after)
+		}
+		err = runSearchQuery(ctx, conn, "SELECT 1/0", nil, func(rows pgx.Rows) error {
+			for rows.Next() {
+			}
+			return rows.Err()
+		})
+		if err == nil {
+			t.Fatal("expected division error")
+		}
+		if err := conn.QueryRow(ctx, "SELECT current_setting($1)", setting.name).Scan(&after); err != nil {
+			t.Fatal(err)
+		}
+		if after != before {
+			t.Fatalf("%s leaked after rollback: %s -> %s", setting.name, before, after)
+		}
+
+	}
+}

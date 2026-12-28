@@ -400,7 +400,8 @@ func TestValidateScope(t *testing.T) {
 		ScopeIssuesRead, ScopeIssuesWrite, ScopeCommentsRead, ScopeCommentsWrite,
 		ScopeTasksRead, ScopeTasksWrite, ScopeAgentsRead, ScopeMembersRead,
 		ScopeStorageUser, ScopeStorageWorkspace,
-		"net:example.com", "net:api.example.co.uk",
+		"net:example.com", "net:api.example.co.uk", "docs:read",
+		"docs:read:11111111-1111-4111-8111-111111111111", "projects:read:11111111-1111-4111-8111-111111111111",
 	}
 	for _, scope := range valid {
 		if err := ValidateScope(scope); err != nil {
@@ -408,7 +409,7 @@ func TestValidateScope(t *testing.T) {
 		}
 	}
 	invalid := []string{
-		"", "issues", "issues:delete", "storage:global", "net:", "net:localhost",
+		"", "docs:read:bad", "docs:read:extra:11111111-1111-4111-8111-111111111111", "projects:read:*", "issues", "issues:delete", "storage:global", "net:", "net:localhost",
 		"net:EXAMPLE.com", "net:example.com/path", "net:*.example.com", "NET:example.com",
 	}
 	for _, scope := range invalid {
@@ -584,5 +585,29 @@ func TestEventSubscriptionRequiresTheMatchingReadScope(t *testing.T) {
 				t.Fatalf("a properly scoped subscription must parse: %v", err)
 			}
 		})
+	}
+}
+
+func TestWorkspacePageMetricsManifest(t *testing.T) {
+	raw := mutate(t, func(doc map[string]any) {
+		doc["scopes"] = []string{"metrics:read"}
+		contributions := doc["contributes"].(map[string]any)
+		surface := contributions["surfaces"].([]any)[0].(map[string]any)
+		surface["type"] = "workspace_page"
+		surface["platforms"] = []string{"web"}
+		delete(contributions, "hooks")
+	})
+	manifest, _, err := ParseManifest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.CheckCapabilities(HostCapabilities()); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []string{"net:example.com", "storage:workspace", "comments:write"} {
+		manifest.Scopes = []string{"metrics:read", scope}
+		if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), "cannot be combined") {
+			t.Fatalf("metrics plus %s: %v", scope, err)
+		}
 	}
 }

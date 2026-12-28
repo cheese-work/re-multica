@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -60,6 +61,8 @@ const pluginInstallationHeader = "X-Multica-Plugin-Installation"
 // no person behind it, and attributing its writes to the last member who
 // happened to touch the issue would be a lie that the audit trail cannot undo.
 type pluginActor struct {
+	Callback bool
+
 	Type string
 	// Member is present only when Type is "member". A plugin-actor call has no
 	// member row to check permissions against, which is exactly why the
@@ -95,22 +98,7 @@ func writePluginActionError(w http.ResponseWriter, r *http.Request, err error, f
 		publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", fallback)
 		return
 	}
-	switch pluginErr.Kind {
-	case service.PluginErrorInvalid:
-		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", pluginErr.Message)
-	case service.PluginErrorNotFound:
-		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", pluginErr.Message)
-	case service.PluginErrorConflict:
-		publicapiv1.WriteProblem(w, r, http.StatusConflict, "conflict", pluginErr.Message)
-	case service.PluginErrorForbidden:
-		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "forbidden", pluginErr.Message)
-	case service.PluginErrorIncompatible:
-		publicapiv1.WriteProblem(w, r, http.StatusUnprocessableEntity, "incompatible", pluginErr.Message)
-	case service.PluginErrorQuota:
-		publicapiv1.WriteProblem(w, r, http.StatusInsufficientStorage, "quota_exceeded", pluginErr.Message)
-	default:
-		publicapiv1.WriteProblem(w, r, http.StatusBadGateway, "upstream_unavailable", pluginErr.Message)
-	}
+	publicapiv1.WriteProblem(w, r, pluginErrorStatus(pluginErr.Kind), "", pluginErr.Message)
 }
 
 // pluginCaller runs checks 1 and 2 and returns the authorized caller.
@@ -251,6 +239,7 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 		}
 		actor = pluginActor{Type: "member", Member: member}
 	}
+	actor.Callback = strings.HasPrefix(token, "mpc_")
 	return caller, actor, true
 }
 
@@ -283,20 +272,18 @@ func (h *Handler) pluginIssueForUser(w http.ResponseWriter, r *http.Request, cal
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
 		return db.Issue{}, false
 	}
-	// A call that acts as a person reaches only the projects that person can
-	// see (MUL-8472): an issue in a private project they are not a member of
-	// is as missing here as on the ordinary endpoint.
-	if actor.isMember() {
-		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
-		if err != nil {
-			publicapiv1.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "failed to resolve project access")
-			return db.Issue{}, false
-		}
-		if !hidden.CanSeeProject(issue.ProjectID) {
-			publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "issue not found")
+	ids, err := h.pluginHiddenProjects(r, caller, actor)
+	if err != nil {
+		publicapiv1.WriteProblem(w, r, 500, "internal_error", "failed to resolve project access")
+		return db.Issue{}, false
+	}
+	for _, id := range ids {
+		if (issue.ProjectID.Valid && id == issue.ProjectID) || (!issue.ProjectID.Valid && id == projectaccess.NoProject) {
+			publicapiv1.WriteProblem(w, r, 404, "not_found", "issue not found")
 			return db.Issue{}, false
 		}
 	}
+
 	return issue, true
 }
 
@@ -512,6 +499,14 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
+	if task.DocID.Valid {
+		doc, err := h.Queries.GetDoc(r.Context(), db.GetDocParams{ID: task.DocID, WorkspaceID: caller.WorkspaceID})
+		allowed, accessErr := projectaccess.DocMayRead(r.Context(), h.Queries, doc, actor.Member.UserID, actor.Member.UserID)
+		if err != nil || accessErr != nil || !allowed {
+			publicapiv1.WriteProblem(w, r, 404, "not_found", "task not found")
+			return
+		}
+	}
 	// Private transcripts require the session creator, even for workspace
 	// admins. Plugin actors have no member authorization for private chats.
 	if task.ChatSessionID.Valid && (!actor.isMember() ||
@@ -526,10 +521,16 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "task not found")
 		return
 	}
-	// A person reads the transcript of a run only about projects they can
-	// see, as pluginIssueForUser does for issues.
-	if actor.isMember() {
-		hidden, err := projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+	// Transcripts inherit project visibility. A plugin identity has no human
+	// principal; named issue grants do not grant private task transcripts.
+	{
+		var hidden projectaccess.Hidden
+		var err error
+		if actor.isMember() {
+			hidden, err = projectaccess.ForMember(r.Context(), h.Queries, actor.Member)
+		} else {
+			hidden, err = projectaccess.ForPrincipals(r.Context(), h.Queries, caller.WorkspaceID)
+		}
 		if err == nil && !hidden.Empty() {
 			var projects []pgtype.UUID
 			projects, err = projectaccess.TaskProjects(r.Context(), h.Queries, task)
@@ -629,12 +630,14 @@ func writePublicIssueRevisionConflict(w http.ResponseWriter, r *http.Request) {
 // pluginIssuePayload explicitly maps the App response into the stable Public
 // DTO. New App-only fields cannot leak into the public contract by accident.
 func (h *Handler) pluginIssuePayload(r *http.Request, caller service.PluginActionCaller, issue db.Issue) publicapiv1.Issue {
-	prefix := ""
+	prefix, slug := "", ""
 	if workspace, err := h.Queries.GetWorkspace(r.Context(), caller.WorkspaceID); err == nil {
 		prefix = workspace.IssuePrefix
+		slug = workspace.Slug
 	}
 	app := issueToResponse(issue, prefix)
 	return publicapiv1.Issue{
+		URL:            "/" + slug + "/issues/" + app.Identifier,
 		ID:             app.ID,
 		WorkspaceID:    app.WorkspaceID,
 		Number:         app.Number,
@@ -824,50 +827,41 @@ const maxPluginCommentsPerRead = 200
 
 // --- Storage ---
 
-func (h *Handler) pluginStorageScope(w http.ResponseWriter, r *http.Request, caller service.PluginActionCaller, actor pluginActor) (string, pgtype.UUID, bool) {
+func (h *Handler) pluginStorageCaller(w http.ResponseWriter, r *http.Request) (pgtype.UUID, string, pgtype.UUID, bool) {
+	caller, actor, ok := h.pluginCaller(w, r, "")
+	if !ok {
+		return pgtype.UUID{}, "", pgtype.UUID{}, false
+	}
 	scopeType := chi.URLParam(r, "scope")
 	required := plugincontract.ScopeStorageWorkspace
 	if scopeType == service.PluginStorageUser {
 		required = plugincontract.ScopeStorageUser
 	}
-	if !hasGrantedScope(caller.Scopes, required) {
+	if !slices.Contains(caller.Scopes, required) {
 		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "missing_scope", "this Plugin was not granted the "+required+" scope")
-		return "", pgtype.UUID{}, false
+		return pgtype.UUID{}, "", pgtype.UUID{}, false
 	}
 	// storage:user is per-member state, so a caller with no member has no such
 	// scope to resolve. Falling through would key every plugin-actor write to
 	// the zero UUID — one shared bucket masquerading as somebody's private one.
 	if scopeType == service.PluginStorageUser && !actor.requireMember(w, r) {
-		return "", pgtype.UUID{}, false
+		return pgtype.UUID{}, "", pgtype.UUID{}, false
 	}
 	scopeID, err := service.ResolveStorageScope(scopeType, caller.WorkspaceID, actor.Member.UserID)
 	if err != nil {
 		writePluginActionError(w, r, err, "invalid storage scope")
-		return "", pgtype.UUID{}, false
+		return pgtype.UUID{}, "", pgtype.UUID{}, false
 	}
-	return scopeType, scopeID, true
-}
-
-func hasGrantedScope(scopes []string, want string) bool {
-	for _, scope := range scopes {
-		if scope == want {
-			return true
-		}
-	}
-	return false
+	return caller.Installation.ID, scopeType, scopeID, true
 }
 
 // ListPluginStorage — GET /v1/storage/{scope}
 func (h *Handler) ListPluginStorage(w http.ResponseWriter, r *http.Request) {
-	caller, actor, ok := h.pluginCaller(w, r, "")
+	installationID, scopeType, scopeID, ok := h.pluginStorageCaller(w, r)
 	if !ok {
 		return
 	}
-	scopeType, scopeID, ok := h.pluginStorageScope(w, r, caller, actor)
-	if !ok {
-		return
-	}
-	keys, err := h.PluginService.ListStorageKeys(r.Context(), caller.Installation.ID, scopeType, scopeID)
+	keys, err := h.PluginService.ListStorageKeys(r.Context(), installationID, scopeType, scopeID)
 	if err != nil {
 		writePluginActionError(w, r, err, "failed to list storage")
 		return
@@ -883,15 +877,11 @@ func (h *Handler) ListPluginStorage(w http.ResponseWriter, r *http.Request) {
 
 // GetPluginStorage — GET /v1/storage/{scope}/{key}
 func (h *Handler) GetPluginStorage(w http.ResponseWriter, r *http.Request) {
-	caller, actor, ok := h.pluginCaller(w, r, "")
+	installationID, scopeType, scopeID, ok := h.pluginStorageCaller(w, r)
 	if !ok {
 		return
 	}
-	scopeType, scopeID, ok := h.pluginStorageScope(w, r, caller, actor)
-	if !ok {
-		return
-	}
-	value, err := h.PluginService.GetStorageValue(r.Context(), caller.Installation.ID, scopeType, scopeID, chi.URLParam(r, "key"))
+	value, err := h.PluginService.GetStorageValue(r.Context(), installationID, scopeType, scopeID, chi.URLParam(r, "key"))
 	if err != nil {
 		writePluginActionError(w, r, err, "failed to read storage")
 		return
@@ -901,11 +891,7 @@ func (h *Handler) GetPluginStorage(w http.ResponseWriter, r *http.Request) {
 
 // PutPluginStorage — PUT /v1/storage/{scope}/{key}
 func (h *Handler) PutPluginStorage(w http.ResponseWriter, r *http.Request) {
-	caller, actor, ok := h.pluginCaller(w, r, "")
-	if !ok {
-		return
-	}
-	scopeType, scopeID, ok := h.pluginStorageScope(w, r, caller, actor)
+	installationID, scopeType, scopeID, ok := h.pluginStorageCaller(w, r)
 	if !ok {
 		return
 	}
@@ -914,7 +900,7 @@ func (h *Handler) PutPluginStorage(w http.ResponseWriter, r *http.Request) {
 		publicapiv1.WriteProblem(w, r, http.StatusBadRequest, "invalid_request", "invalid request body")
 		return
 	}
-	if err := h.PluginService.SetStorageValue(r.Context(), caller.Installation.ID, scopeType, scopeID, chi.URLParam(r, "key"), req.Value); err != nil {
+	if err := h.PluginService.SetStorageValue(r.Context(), installationID, scopeType, scopeID, chi.URLParam(r, "key"), req.Value); err != nil {
 		writePluginActionError(w, r, err, "failed to write storage")
 		return
 	}
@@ -923,15 +909,11 @@ func (h *Handler) PutPluginStorage(w http.ResponseWriter, r *http.Request) {
 
 // DeletePluginStorage — DELETE /v1/storage/{scope}/{key}
 func (h *Handler) DeletePluginStorage(w http.ResponseWriter, r *http.Request) {
-	caller, actor, ok := h.pluginCaller(w, r, "")
+	installationID, scopeType, scopeID, ok := h.pluginStorageCaller(w, r)
 	if !ok {
 		return
 	}
-	scopeType, scopeID, ok := h.pluginStorageScope(w, r, caller, actor)
-	if !ok {
-		return
-	}
-	if err := h.PluginService.DeleteStorageValue(r.Context(), caller.Installation.ID, scopeType, scopeID, chi.URLParam(r, "key")); err != nil {
+	if err := h.PluginService.DeleteStorageValue(r.Context(), installationID, scopeType, scopeID, chi.URLParam(r, "key")); err != nil {
 		writePluginActionError(w, r, err, "failed to delete storage")
 		return
 	}

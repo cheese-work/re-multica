@@ -376,6 +376,10 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `--custom-args` is a JSON array placed at the end of the launch arguments. Choose the model with `--model`; some tools reject `--model` inside custom arguments.
 - `--permission-mode` controls who can invoke the agent: `private` for the owner only, or `public_to` with `--public-to-workspace` or `--public-to-member <user-id>`. `--visibility private|workspace` is the older form and maps onto `--permission-mode`; when both are given, `--permission-mode` wins. On Multica Cloud, `--public-to-member` requires the Business or Scale plan; see [Plans and billing](/billing#business-features).
 
+Set `"issue_session_policy": "fresh"` in an agent’s `--runtime-config` JSON to start each issue run without resuming the previous session or reusing its managed work directory. This also applies to issue retries. Keep the other runtime configuration keys when updating an existing agent. Remove the key to restore the default session reuse.
+
+For a linked local directory, `in_place` still uses the configured folder, and `worktree` can continue an existing branch for the same issue and agent.
+
 ### Agent run history
 
 `multica agent tasks <agent-id> --limit 200` returns the newest page of runs.
@@ -538,7 +542,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | View or update the current user's profile |
 | `auth`, `login`, `setup` | Log in, check auth status, and initialize a connection |
 | `config` | View or edit the current CLI profile's local configuration |
+| `api` | Call any API endpoint you already have access to |
 | `update`, `version` | Update the CLI or print the version |
+
+## Call the API directly [#api]
+
+`multica api <method> <path>` sends one request with the current profile, workspace, and login, and prints the response. Use it when no named command covers an action. The server applies the same access checks as usual.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+The path must start with `/api/`; redirects are not followed, a non-2xx status exits non-zero, and every method other than `GET` asks first unless you pass `--yes` (required when the body comes from stdin). Send a body with `--field key=value` (strings) or `--input <file|->` (JSON). Inside an agent run only `GET` is allowed.
+
+## More actions [#more-actions]
+
+These print JSON. Commands that remove something, and `agent cancel-tasks`, ask first; `--yes` skips. Some are reserved for people, and the server refuses them for agents.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## IDs and output formats
 
@@ -706,6 +757,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs. Unavailable for instances of an existing custom profile. |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | Change the max concurrent tasks (1–100) of the daemon behind a runtime, on any machine, without a restart; the daemon saves it to its profile. It applies to every runtime on that machine. Only the runtime owner, signed in as a person, can do this (workspace admins cannot), and the daemon must be online | `--output` |
+| | `pause/resume/drain <runtime-id>` | Pause a runtime's whole machine (`--reason` adds a note), let it take runs again, or move its runs to backup machines before a shutdown. See [Pause and drain a machine](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (JSON array); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` clears) |
 | | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | `set-path` requires `--path` with an absolute path |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
@@ -737,3 +789,5 @@ It runs entirely through your authenticated CLI and grants no access of its own 
 - [Authentication and tokens](/auth-tokens) — creating, renewing, and revoking PATs.
 - [Troubleshooting](/troubleshooting) — diagnosing command errors and runs that never start.
 - [Create and configure an agent](/agents-create) — the full semantics of every `agent create` field.
+
+When a card sets `holds_step`, it shows “Only this step waits” and keeps other work moving. Only that step waits for the answer; the agent moves the issue to `cheese_decision` itself when no independent work remains. Without this field, the existing whole-issue wait applies. Closing a scoped card never changes the issue status. On resume, the agent checks remaining gates and sets status itself.

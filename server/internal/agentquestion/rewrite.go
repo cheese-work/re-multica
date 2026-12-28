@@ -15,25 +15,10 @@ func VisitPayloadTexts(raw []byte, fn func(text string)) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return
 	}
-	if p.Text != "" {
-		fn(p.Text)
-	}
-	for _, q := range p.Questions {
-		if q.Title != "" {
-			fn(q.Title)
-		}
-		if q.Description != "" {
-			fn(q.Description)
-		}
-		for _, o := range q.Options {
-			if o.Label != "" {
-				fn(o.Label)
-			}
-			if o.Description != "" {
-				fn(o.Description)
-			}
-		}
-	}
+	rewritePayloadStruct(&p, func(text string, _ int) string {
+		fn(text)
+		return text
+	})
 }
 
 // RewritePayload applies fn(text, maxRunes) to every text field in a raw
@@ -68,13 +53,20 @@ func rewritePayloadStruct(p *Payload, fn func(text string, maxRunes int) string)
 			changed = true
 		}
 	}
+	apply(&p.HoldsStep, MaxTitleRunes)
 	apply(&p.Text, 0)
+	if p.Details != nil {
+		for _, field := range p.Details.Fields() {
+			apply(field.Value, MaxDescriptionRunes)
+		}
+	}
 	for i := range p.Questions {
 		apply(&p.Questions[i].Title, MaxTitleRunes)
 		apply(&p.Questions[i].Description, MaxDescriptionRunes)
 		for j := range p.Questions[i].Options {
 			apply(&p.Questions[i].Options[j].Label, MaxLabelRunes)
 			apply(&p.Questions[i].Options[j].Description, MaxOptionDescriptionRunes)
+			apply(&p.Questions[i].Options[j].WeakPoint, MaxOptionDescriptionRunes)
 		}
 	}
 	return changed

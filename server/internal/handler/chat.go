@@ -1083,6 +1083,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "chat agent has no runtime")
 		default:
 			slog.Warn("send chat message failed", append(logger.RequestAttrs(r), "error", err)...)
+			if writeSetupQuarantineError(w, err) {
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "failed to send chat message")
 		}
 		return

@@ -12,6 +12,7 @@
   "agent_blocked",
   "api_invalid_request",
   "skill_bundle_unavailable",
+  "managed_mcp_unavailable",
   "runtime_cli_timeout",
   "environment_prepare_failed",
   "local_directory_missing",

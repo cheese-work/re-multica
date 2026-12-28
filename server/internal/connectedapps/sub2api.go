@@ -25,6 +25,7 @@ func Sub2APIConnector(getenv func(string) string) (Connector, bool) {
 				Freshness: sub2apiFreshness, Run: sub2apiAccountQuota, Points: sub2apiQuotaPoints,
 				Fields: []Field{
 					{Name: "account_id", Type: "number"}, {Name: "account_name", Type: "string"}, {Name: "platform", Type: "string"},
+					{Name: "traffic_unavailable", Type: "boolean"},
 					{Name: "window", Type: "string"}, {Name: "used_percent", Type: "number", Nullable: true},
 					{Name: "resets_at", Type: "string", Nullable: true}, {Name: "observed_at", Type: "string", Nullable: true},
 				},
@@ -49,11 +50,16 @@ const (
 )
 
 type sub2apiAccount struct {
-	ID       int64          `json:"id"`
-	Name     string         `json:"name"`
-	Platform string         `json:"platform"`
-	Type     string         `json:"type"`
-	Extra    map[string]any `json:"extra"`
+	Status                 *string        `json:"status"`
+	Schedulable            *bool          `json:"schedulable"`
+	RateLimitResetAt       *time.Time     `json:"rate_limit_reset_at"`
+	TempUnschedulableUntil *time.Time     `json:"temp_unschedulable_until"`
+	OverloadUntil          *time.Time     `json:"overload_until"`
+	ID                     int64          `json:"id"`
+	Name                   string         `json:"name"`
+	Platform               string         `json:"platform"`
+	Type                   string         `json:"type"`
+	Extra                  map[string]any `json:"extra"`
 }
 
 type sub2apiWindow struct {
@@ -102,8 +108,14 @@ func sub2apiAccountQuota(ctx context.Context, get Get, now time.Time) ([]Row, er
 					}
 					usage.Data.UpdatedAt = nil
 				}
-				rows = append(rows, quotaRow(a, "5h", usage.Data.FiveHour, usage.Data.UpdatedAt, now),
-					quotaRow(a, "7d", usage.Data.SevenDay, usage.Data.UpdatedAt, now))
+				// A fresh, known response without a reset means no open 5h
+				// window. Missing or unknown responses remain missing data.
+				w := usage.Data.FiveHour
+				fresh := usage.Data.UpdatedAt != nil && now.Sub(*usage.Data.UpdatedAt) <= sub2apiFreshness
+				if !fresh || w == nil || w.ResetsAt != nil || w.Unknown || w.UtilizationUnknown {
+					rows = append(rows, quotaRow(a, "5h", w, usage.Data.UpdatedAt, now))
+				}
+				rows = append(rows, quotaRow(a, "7d", usage.Data.SevenDay, usage.Data.UpdatedAt, now))
 			default:
 				rows = append(rows, quotaRow(a, "7d", nil, nil, now))
 			}
@@ -116,6 +128,19 @@ func sub2apiAccountQuota(ctx context.Context, get Get, now time.Time) ([]Row, er
 			return nil, fmt.Errorf("sub2api: more than %d accounts", sub2apiMaxPages*sub2apiPageSize)
 		}
 	}
+}
+
+// Only explicit account state exempts missing readings. Omitted fields do not.
+func (a sub2apiAccount) trafficUnavailable(now time.Time) bool {
+	if a.Status != nil && *a.Status != "active" || a.Schedulable != nil && !*a.Schedulable {
+		return true
+	}
+	for _, until := range []*time.Time{a.RateLimitResetAt, a.TempUnschedulableUntil, a.OverloadUntil} {
+		if until != nil && until.After(now) {
+			return true
+		}
+	}
+	return false
 }
 
 func sub2apiTime(v any) *time.Time {
@@ -132,7 +157,8 @@ func sub2apiTime(v any) *time.Time {
 // Sub2API reports it as 0%.
 func quotaRow(a sub2apiAccount, window string, w *sub2apiWindow, observed *time.Time, now time.Time) Row {
 	row := Row{"account_id": a.ID, "account_name": a.Name, "platform": a.Platform, "window": window,
-		"used_percent": nil, "resets_at": nil, "observed_at": nil}
+		"used_percent": nil, "resets_at": nil, "observed_at": nil,
+		"traffic_unavailable": a.trafficUnavailable(now)}
 	if observed != nil {
 		row["observed_at"] = observed.UTC().Format(time.RFC3339)
 	}

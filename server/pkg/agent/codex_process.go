@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -475,20 +477,32 @@ func (b *codexBackend) spawnCodexProcess(
 func (p *codexProcess) readStdout() {
 	defer close(p.readerDone)
 	c := p.client
-	scanner := newAgentStreamScanner(p.stdout)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	reader := bufio.NewReaderSize(p.stdout, agentStreamInitialBufferBytes)
+	var readErr error
+	for {
+		var envelope codexStreamEnvelope
+		raw, err := readAgentStreamLineObserved(reader, envelope.observe)
+		if errors.Is(err, bufio.ErrTooLong) && envelope.notification() {
+			p.logger.Warn("codex oversized notification skipped", "method", envelope.method, "bytes", envelope.bytes, "task_id", c.cfg.TaskID)
 			continue
 		}
-		c.handleLine(line)
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				readErr = err
+			}
+			break
+		}
+		line := strings.TrimSpace(string(raw))
+		if line != "" {
+			c.handleLine(line)
+		}
 	}
 	// A cancelled or crashed app-server may close stdout without an
 	// item/completed snapshot. Preserve every complete delta JSON event
 	// already parsed; an incomplete final JSON token is ignored by handleLine
 	// and can never enter this buffer.
 	c.flushAgentMessageDeltasLocked()
-	if err := scanner.Err(); err != nil {
+	if err := readErr; err != nil {
 		// %w on BOTH: callers match errCodexProcessExited to decide the
 		// process is gone, and bufio.ErrTooLong to tell "we could not read
 		// the response" apart from "codex died". startOrResumeThread needs

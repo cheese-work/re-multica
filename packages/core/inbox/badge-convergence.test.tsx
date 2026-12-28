@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import { createQueryClient } from "../query-client";
@@ -17,6 +17,7 @@ import {
   useInboxUnreadCount,
 } from "./queries";
 import {
+  INBOX_REFRESH_DEBOUNCE_MS,
   onInboxInvalidate,
   onInboxNew,
   onInboxSummaryInvalidate,
@@ -38,7 +39,12 @@ import {
  */
 
 vi.mock("../hooks", () => ({ useWorkspaceId: () => "ws-1" }));
-afterEach(cleanup);
+beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+afterEach(() => {
+  cleanup();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
 
 const WS = "ws-1";
 // Deterministic, so this is a fixed set of interleavings. Seeds 242, 244 and
@@ -118,9 +124,12 @@ class FakeServer {
   }
 }
 
-async function tick() {
+async function tick(ms = 1) {
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 0));
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+      vi.advanceTimersByTime(ms);
+    });
   });
 }
 
@@ -128,9 +137,11 @@ function unreadIn(list: InboxItem[] | undefined) {
   return deduplicateInboxItems(list ?? []).filter((r) => r.read !== true);
 }
 
-it.each(SEEDS)(
-  "badge converges on the listed unread rows (seed %i)",
-  async (seed) => {
+// Exercise both a fast scheduler and one where the read debounce can fire
+// during the scenario. Neither depends on how busy the host happens to be.
+it.each(SEEDS.flatMap((seed) => [1, 10].map((ms) => [seed, ms] as const)))(
+  "badge converges on the listed unread rows (seed %i, tick %i)",
+  async (seed, ms) => {
     const rand = mulberry32(seed);
     const server = new FakeServer();
     for (const issue of ["i1", "i2", "i3"]) server.notify(issue);
@@ -214,25 +225,32 @@ it.each(SEEDS)(
         }
         // The coalescing window of a new notification closes now and then.
         if (step % 10 === 9) void flushCoalescedRefresh(qc, WS);
-        await tick();
+        await tick(ms);
       }
 
       // Drain: every event and response is eventually delivered, and the user
       // ends up back on the Inbox page.
       if (!page) page = mountPage();
-      for (let guard = 0; guard < 500 && (pending.length || events.length); guard++) {
+      // Empty response/event queues alone are not quiescence: a mutation can
+      // have queued a debounced refresh. With seed 242 that late refresh cancels
+      // the fresh list back to its optimistic snapshot (zero unread), then asks
+      // for two responses the old drain never delivered. Advance that timer on
+      // every pass and deliver the work it creates before checking convergence.
+      for (let guard = 0; guard < 500; guard++) {
         const event = events.shift();
         if (event) await act(async () => event(qc));
         while (pending.length) {
           const [release] = pending.splice(Math.floor(rand() * pending.length), 1);
           await act(async () => release!());
         }
-        for (let i = 0; i < 4; i++) await tick();
+        await act(async () => { void flushCoalescedRefresh(qc, WS); });
+        await tick(INBOX_REFRESH_DEBOUNCE_MS);
+        if (!pending.length && !events.length && !qc.isFetching() && !qc.isMutating()) break;
       }
-      void flushCoalescedRefresh(qc, WS);
-      await tick();
-      while (pending.length) await act(async () => pending.shift()!());
-      for (let i = 0; i < 6; i++) await tick();
+      expect(pending).toHaveLength(0);
+      expect(events).toHaveLength(0);
+      expect(qc.isFetching()).toBe(0);
+      expect(qc.isMutating()).toBe(0);
 
       const truth = server.unread();
       expect({

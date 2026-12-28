@@ -133,7 +133,7 @@ func TestWaitWatchdogTimesAPollOnlyOnceEarlierCommandsEnd(t *testing.T) {
 	f := newWaitWatchdogFixture(2*time.Hour, 30*time.Minute, 0)
 	start := time.Hour
 	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "fetch", Input: map[string]any{"command": "git fetch upstream"}}, start)
-	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "for q in a b; do gh search prs $q; sleep 0; done"}}, start+2*time.Second)
+	f.pollings.observe(agent.Message{Type: agent.MessageToolUse, CallID: "poll", Input: map[string]any{"command": "for q in a b; do gh search prs $q; sleep 1; done"}}, start+2*time.Second)
 
 	if f.w.tick(start+5*time.Minute) || len(f.stopped) != 0 {
 		t.Fatalf("stopped for a call still queued behind another: %v", f.stopped)

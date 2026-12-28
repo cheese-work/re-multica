@@ -133,10 +133,19 @@ function scheduleFrequency(cron: string, t: Translate): string {
 }
 
 function scopeDescription(scope: string, t: Translate): string {
+  if (scope.startsWith("docs:read:")) {
+    return t(($) => $.plugins.scopes.private_doc_read, { id: scope.slice("docs:read:".length) });
+  }
+  if (scope.startsWith("projects:read:")) {
+    return t(($) => $.plugins.scopes.private_project_read, { id: scope.slice("projects:read:".length) });
+  }
+
   if (scope.startsWith("net:")) {
     return t(($) => $.plugins.scopes.net, { domain: scope.slice("net:".length) });
   }
   switch (scope) {
+    case "metrics:read": return t(($) => $.plugins.scopes.metrics_read);
+    case "docs:read": return t(($) => $.plugins.scopes.docs_read);
     case "issues:read": return t(($) => $.plugins.scopes.issues_read);
     case "issues:write": return t(($) => $.plugins.scopes.issues_write);
     case "comments:read": return t(($) => $.plugins.scopes.comments_read);
@@ -371,7 +380,7 @@ function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boole
   const confirmInstall = async () => {
     if (!preview) return;
     try {
-      await installMutation.mutateAsync({ version_id: preview.version_id, granted_scopes: preview.scopes });
+      await installMutation.mutateAsync({ version_id: preview.version_id, granted_scopes: preview.scopes, preserve_read_grants: true });
       setPreview(null);
       toast.success(t(($) => $.plugins.consent.installed));
     } catch (error) {
@@ -452,7 +461,7 @@ function PublishAndInstall({ wsId, canManage }: { wsId: string; canManage: boole
               <AlertDescription>{t(($) => $.plugins.consent.description)}</AlertDescription>
             </Alert>
 
-            <ScopeList scopes={preview.scopes} highlighted={preview.added_scopes} />
+            <ScopeList scopes={[...preview.scopes, ...(preview.retained_read_grants ?? [])]} highlighted={preview.added_scopes} />
 
             {scheduledHooks.length > 0 ? (
               <Alert>
@@ -559,6 +568,7 @@ function InstalledPlugin({
   canManage: boolean;
 }) {
   const { t } = useT("settings");
+  const slug = useCurrentWorkspace()?.slug;
   const enabledMutation = useSetPluginEnabled(wsId);
   const uninstallMutation = useUninstallPlugin(wsId);
   const isMutating = enabledMutation.isPending || uninstallMutation.isPending;
@@ -660,6 +670,14 @@ function InstalledPlugin({
             ))}
           </div>
         ) : null}
+
+        {installation.enabled && slug && installation.surfaces
+          .filter((surface) => surface.type === "workspace_page")
+          .map((surface) => (
+            <a key={surface.key} className="block w-fit text-caption underline"
+              href={`/${encodeURIComponent(slug)}/plugins/${encodeURIComponent(installation.id)}/${encodeURIComponent(surface.key)}`}
+            >{surface.name}</a>
+          ))}
 
         {contributions.length > 0 ? (
           <div className="space-y-1">

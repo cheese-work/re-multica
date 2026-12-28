@@ -170,12 +170,19 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"1059_comment_source_task_id_idx":                           "idx_comment_source_task_id",
 	"1054_project_member_chat_workspace_idx":                    "idx_project_member_chat_workspace",
 	"1051_agent_task_queue_claim_rank_idx":                      "idx_agent_task_queue_claim_rank",
 	"990017_push_subscription_endpoint_uidx":                    "push_subscription_endpoint_uidx",
 	"990018_push_subscription_user_idx":                         "push_subscription_user_idx",
 	"990019_push_subscription_session_idx":                      "push_subscription_session_idx",
 	"990026_preview_proof_issue_index":                          "idx_preview_proof_issue",
+	"990032_workspace_setup_target_index":                       "workspace_setup_target_idx",
+	"990030_workspace_setup_source_index":                       "workspace_setup_source_idx",
+	"990036_comment_search_fold_index":                          "idx_comment_search_fold",
+	"990041_doc_project_idx":                                    "doc_project_idx",
+	"990044_doc_attachment_idx":                                 "doc_attachment_idx",
+	"990042_doc_folder_project_idx":                             "doc_folder_project_idx",
 	"990027_preview_proof_workspace_index":                      "idx_preview_proof_workspace",
 	"990003_agent_task_run_preset_issue_idx":                    "agent_task_run_preset_issue_idx",
 	"1048_project_member_chat_checkin_due_idx":                  "idx_project_member_chat_checkin_due",
@@ -1046,6 +1053,10 @@ func main() {
 	}
 
 	dbURL := os.Getenv("DATABASE_URL")
+	if direction == "down" && !hasExplicitMigrationPort(dbURL) {
+		slog.Error("migrate down requires DATABASE_URL with an explicit PostgreSQL port")
+		os.Exit(1)
+	}
 	if dbURL == "" {
 		dbURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
 	}

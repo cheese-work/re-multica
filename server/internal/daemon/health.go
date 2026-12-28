@@ -794,6 +794,7 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
 	mux.HandleFunc("/repo/git-credential", d.gitCredentialHandler())
+	mux.HandleFunc("/repo/package-token", d.packageRunTokenHandler())
 	mux.HandleFunc("/repo/gh-auth", d.ghAuthHandler())
 	mux.HandleFunc("/repo/gh-sync-pr", d.ghSyncPRHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
@@ -897,11 +898,11 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		// ensureRepoReady has refreshed the workspace settings: the clone asks
 		// for credentials from inside readiness, after that refresh, and the
 		// worktree below uses the same refreshed mode. The token is minted at
-		// most once per checkout and reused for the worktree's identity.
+		// once on success and reused for the worktree's identity.
 		var managedToken *managedRepoToken
 		checkoutCtx := r.Context()
 		if d.client != nil {
-			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID}
+			managedToken = &managedRepoToken{client: d.client, task: activeTask}
 			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, activeTask, req.URL))
 		}
 
@@ -964,7 +965,13 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 
 		var gitIdentity *repocache.GitIdentityConfig
 		if effectiveGitMode == "bot" && managedToken != nil {
-			tokenResp, tokenErr := managedToken.get(r.Context(), req.URL)
+			// A cold checkout may already have exhausted the token retries
+			// during cache sync, even if Git could clone without the token.
+			var tokenResp *GitHubRepoTokenResponse
+			tokenErr := managedToken.failure()
+			if tokenErr == nil {
+				tokenResp, tokenErr = managedToken.get(r.Context(), req.URL)
+			}
 			if tokenErr != nil {
 				d.logger.Warn("repo checkout: failed to resolve managed GitHub App token",
 					"workspace_id", req.WorkspaceID,
@@ -1150,7 +1157,7 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			return
 		}
 		repoURL := "https://github.com/" + repoPath
-		tokenResp, err := d.client.IssueGitHubRepoToken(r.Context(), activeTask.WorkspaceID, repoURL)
+		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(r.Context(), activeTask, repoURL, gitCredentialRepoTokenLimits)
 		if err != nil {
 			d.logger.Warn("git credential helper: token fetch failed",
 				"workspace_id", activeTask.WorkspaceID,
@@ -1183,4 +1190,47 @@ func isCrossUserTask(initiatorID, accountableUserID, runtimeOwnerID string) bool
 
 func isCrossUserUnconnectedTrigger(task activeRepoCheckoutTask) bool {
 	return isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID)
+}
+
+// packageRunTokenHandler binds the upstream request to the authenticated local
+// run. The caller supplies one URL, never a task ID or permissions.
+func (d *Daemon) packageRunTokenHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		task, auth := d.activeRepoCheckoutTask(r)
+		if auth != repoCheckoutAuthOK {
+			d.writeRepoCheckoutAuthError(w, auth)
+			return
+		}
+		var input struct {
+			RepoURL string `json:"repo_url"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(&struct{}{}) != io.EOF || input.RepoURL == "" {
+			http.Error(w, "one repo_url is required", 400)
+			return
+		}
+		if d.client == nil {
+			http.Error(w, "daemon client unavailable", 503)
+			return
+		}
+		response, err := d.client.IssuePackageRunToken(r.Context(), task.WorkspaceID, task.TaskID, input.RepoURL)
+		if err != nil {
+			http.Error(w, "package-run token unavailable (check server configuration and run scope)", 502)
+			return
+		}
+		// Local task completion invalidates the credential even if it raced the call.
+		current, auth := d.activeRepoCheckoutTask(r)
+		if auth != repoCheckoutAuthOK || current.TaskID != task.TaskID {
+			http.Error(w, "run is no longer active", 403)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
 }
