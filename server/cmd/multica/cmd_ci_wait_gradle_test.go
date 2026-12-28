@@ -17,7 +17,7 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 	t.Setenv("GRADLE_USER_HOME", filepath.Join(home, "custom gradle"))
 	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
 	path := filepath.Join(home, ".gradle", "gradle.properties")
-	project := t.TempDir()
+	project, _, _ := secretRepo(t)
 	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 		{"cd", "Bash", map[string]any{"command": "cd ~/.gradle && cat gradle.properties"}, true},
 		{"count", "Bash", map[string]any{"command": `grep -c '^repositoryPassword=' "$HOME/.gradle/gradle.properties"`}, false},
 		{"count with fallback", "Bash", map[string]any{"command": "grep -c repository " + path + " || true"}, false},
-		{"quoted commit message", "Bash", map[string]any{"command": "git commit -m 'Document " + path + "'"}, false},
+		{"quoted commit message", "Bash", map[string]any{"command": "git commit -m 'Document " + path + "'", "workdir": project}, false},
 		{"unrelated recursive grep", "Bash", map[string]any{"command": "grep -r repository " + project}, false},
 		{"count with second command", "Bash", map[string]any{"command": "grep -c repository " + path + "; cat " + path}, true},
 		{"count with wrong option", "Bash", map[string]any{"command": "grep -c -l repository " + path}, true},
