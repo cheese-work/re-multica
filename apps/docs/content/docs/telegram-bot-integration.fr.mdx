@@ -74,7 +74,7 @@ Lorsque vous répondez au bot, le message auquel vous répondez est inclus avec 
 <Accordions type="multiple">
 <Accordion title="Messages de groupe qui ne s'adressent pas au bot" id="unaddressed-group-messages">
 
-Un message de groupe qui ne s'adresse pas au bot ne démarre jamais, à lui seul, une conversation ni un tour. Il est toutefois conservé dans une petite mémoire tampon : les 10 derniers messages reçus par le bot pour chaque groupe (ou chaque sujet de forum), effacés à chaque redémarrage du serveur. Lorsqu'un membre s'adresse ensuite au bot, par une @mention ou en répondant à l'un de ses messages, ces messages sont ajoutés en tête de ce tour comme contexte en lecture seule, et enregistrés avec le tour dans la conversation.
+Un message de groupe qui ne s'adresse pas au bot ne démarre jamais, à lui seul, une conversation ni un tour. Le bot conserve en mémoire jusqu’à 10 messages originaux de membres de l’espace de travail ayant associé leur compte, par groupe ou sujet de forum, jusqu’au redémarrage du serveur. Lorsqu'un membre s'adresse ensuite au bot, par une @mention ou en répondant à l'un de ses messages, ces messages sont ajoutés en tête de ce tour comme contexte en lecture seule, et enregistrés avec le tour dans la conversation.
 
 Une photo ou un fichier en mémoire tampon n'y apparaît que sous forme de marqueur, tel que `[Image]`, suivi de sa légende ; le fichier lui-même n'est pas récupéré. `/new` démarre une nouvelle discussion sans ce contexte.
 

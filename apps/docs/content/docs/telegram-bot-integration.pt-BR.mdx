@@ -74,7 +74,7 @@ Ao responder ao bot, a mensagem respondida é incluída com seu texto, como em u
 <Accordions type="multiple">
 <Accordion title="Mensagens de grupo não direcionadas ao bot" id="unaddressed-group-messages">
 
-Uma mensagem de grupo que não se dirige ao bot nunca inicia uma conversa nem um turno por conta própria. No entanto, ela fica mantida em um buffer curto em memória: as últimas 10 mensagens por grupo (ou por tópico de fórum) recebidas pelo bot, limpas sempre que o servidor reinicia. Quando um membro então se dirige ao bot, por menção com `@` ou respondendo a uma de suas mensagens, essas mensagens em buffer são incluídas antes daquele turno como contexto somente leitura e salvas junto com o turno como parte da conversa.
+Uma mensagem de grupo que não se dirige ao bot nunca inicia uma conversa nem um turno por conta própria. O bot mantém na memória até 10 mensagens originais de membros do workspace com contas vinculadas, por grupo ou tópico de fórum, até o servidor reiniciar. Quando um membro então se dirige ao bot, por menção com `@` ou respondendo a uma de suas mensagens, essas mensagens em buffer são incluídas antes daquele turno como contexto somente leitura e salvas junto com o turno como parte da conversa.
 
 Uma foto ou arquivo em buffer aparece ali apenas como um marcador como `[Image]` seguido da legenda; o arquivo em si não é baixado. `/new` inicia um chat novo sem esse contexto.
 

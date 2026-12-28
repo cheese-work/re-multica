@@ -907,6 +907,7 @@ func TestDispatchForwardsBareControlCommands(t *testing.T) {
 			}
 			ctx := context.Background()
 			if tc.seedRecent {
+				setRecentTestMembers(c, ada.ID, bob.ID)
 				if err := c.dispatch(ctx, Update{UpdateID: 1, Message: &Message{
 					MessageID: 1, From: bob, Chat: tc.chat, Text: "earlier group chatter",
 				}}); err != nil {
