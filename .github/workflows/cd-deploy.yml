@@ -136,19 +136,21 @@ jobs:
       sha: ${{ needs.authorize.outputs.sha }}
 
   deploy:
-    # The changelog reads the deployed commit from this name: a deployment names the workflow's.
+    # Name the candidate in the workflow run.
     name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
     if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
-      # Keep environment secrets/variables, but only real deploys create deployment records.
-      deployment: ${{ !inputs.dry_run }}
+      # Keep environment access. The record job publishes the verified SHA.
+      deployment: false
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
     timeout-minutes: 30
+    outputs:
+      state: ${{ steps.cutover.outputs.state }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
       QUALIFY_RUN: ${{ needs.authorize.outputs.run || github.run_id }}
@@ -178,6 +180,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs admit "$RUNNER_TEMP/record/cd-qualification.json"
       - name: Cut over, read back, observe and roll back on failure
+        id: cutover
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
           BACKEND_REF: ${{ steps.admit.outputs.backend }}
@@ -201,14 +204,16 @@ jobs:
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
-      # Keep environment secrets/variables, but only real deploys create deployment records.
-      deployment: ${{ !inputs.dry_run }}
+      # Keep environment access. The record job publishes the verified SHA.
+      deployment: false
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
     timeout-minutes: 15
     outputs:
       served: ${{ steps.verify.outputs.served }}
+      cutover: ${{ steps.verify.outcome == 'success' && needs.deploy.outputs.state == 'deployed' }}
+      rolled_back: ${{ steps.verify.outputs.rolled_back }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
     steps:
@@ -259,27 +264,33 @@ jobs:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
         run: node scripts/daemon-release.mjs "$HOST_CONFIG" --renew
 
-  # Records what E5 serves now as a `live` GitHub deployment, which releases work waiting for a
-  # deployment: the candidate after a passed verify, or the commit a rollback restored. It checks
-  # nothing out, and only this job may write deployments.
+  # Only this job writes deployment records. Both environments track verified cutovers;
+  # live also tracks a verified rollback to the predecessor.
   record:
     needs: verify
-    if: ${{ always() && needs.verify.outputs.served != '' }}
+    if: ${{ always() && needs.verify.outputs.served != '' && (needs.verify.outputs.cutover == 'true' || needs.verify.outputs.rolled_back == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       deployments: write
     steps:
-      - name: Record the live deployment
+      - name: Record the verified deployment
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SERVED_SHA: ${{ needs.verify.outputs.served }}
+          VERIFIED_CUTOVER: ${{ needs.verify.outputs.cutover }}
         # The default required_contexts would refuse a commit that has any check not green.
         run: |
           set -euo pipefail
-          id="$(jq -n --arg ref "$SERVED_SHA" '{ref: $ref, environment: "live", auto_merge: false, required_contexts: [], production_environment: true}' |
-            gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
-          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          environments=(live)
+          if [[ "$VERIFIED_CUTOVER" == true ]]; then
+            environments+=(e5-production)
+          fi
+          for environment in "${environments[@]}"; do
+            id="$(jq -n --arg ref "$SERVED_SHA" --arg environment "$environment" '{ref: $ref, environment: $environment, auto_merge: false, required_contexts: [], production_environment: true}' |
+              gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)"
+            gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" -f state=success -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          done
 
   # Red here means the deploy is fine but the design canvas is behind: the run names the UI commits
   # that the Doop Baseline page does not show. See scripts/doop-baseline.mjs.
