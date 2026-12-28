@@ -857,6 +857,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "O que muda",
+      "weak_point": "Ponto fraco",
+      "permission_need": "Por que a permissão é necessária",
+      "permission_risk": "Risco da permissão",
+      "without_permission": "Como prosseguir sem a permissão",
       "holds_step": "Somente esta etapa aguarda: {{step}}",
       "multiple_hint": "Escolha uma ou mais.",
       "other": "Outra",

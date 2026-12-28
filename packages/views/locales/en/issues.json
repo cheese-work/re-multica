@@ -857,6 +857,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "What changes",
+      "weak_point": "Weak point",
+      "permission_need": "Why the permission is needed",
+      "permission_risk": "Permission risk",
+      "without_permission": "Way forward without the permission",
       "holds_step": "Only this step waits: {{step}}",
       "multiple_hint": "Choose one or more.",
       "other": "Other",
