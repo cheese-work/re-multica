@@ -15,7 +15,7 @@ const createTaskToken = `-- name: CreateTaskToken :one
 INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at, id)
 SELECT $1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $4 FOR KEY SHARE)
-RETURNING id, token_hash, task_id, agent_id, workspace_id, user_id, expires_at, created_at
+RETURNING id, token_hash, task_id, agent_id, workspace_id, user_id, expires_at, created_at, purpose, pilot_runtime_id, pilot_generation
 `
 
 type CreateTaskTokenParams struct {
@@ -49,6 +49,9 @@ func (q *Queries) CreateTaskToken(ctx context.Context, arg CreateTaskTokenParams
 		&i.UserID,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.Purpose,
+		&i.PilotRuntimeID,
+		&i.PilotGeneration,
 	)
 	return i, err
 }
@@ -63,13 +66,26 @@ func (q *Queries) DeleteTaskTokensByTask(ctx context.Context, taskID pgtype.UUID
 }
 
 const getTaskTokenByHash = `-- name: GetTaskTokenByHash :one
-SELECT tt.id, tt.token_hash, tt.task_id, tt.agent_id, tt.workspace_id, tt.user_id, tt.expires_at, tt.created_at, q.originator_user_id, q.accountable_user_id, a.owner_id AS agent_owner_id
+SELECT tt.id, tt.token_hash, tt.task_id, tt.agent_id, tt.workspace_id, tt.user_id,
+       tt.expires_at, tt.created_at, q.originator_user_id, q.accountable_user_id,
+       a.owner_id AS agent_owner_id, tt.purpose
 FROM task_token tt
 JOIN agent_task_queue q ON q.id = tt.task_id
 JOIN agent a ON a.id = tt.agent_id
 WHERE tt.token_hash = $1
   AND tt.expires_at > now()
   AND q.status NOT IN ('completed', 'failed', 'cancelled')
+  AND (
+    tt.purpose = 'standard'
+    OR (tt.purpose = 'pilot' AND q.runtime_id = tt.pilot_runtime_id
+        AND q.agent_id = tt.agent_id AND a.workspace_id = tt.workspace_id AND EXISTS (
+        SELECT 1 FROM agent_runtime r
+        WHERE r.id = tt.pilot_runtime_id
+          AND r.workspace_id = tt.workspace_id
+          AND r.owner_id = tt.user_id
+          AND r.pilot_generation = tt.pilot_generation
+    ))
+  )
 `
 
 type GetTaskTokenByHashRow struct {
@@ -84,6 +100,7 @@ type GetTaskTokenByHashRow struct {
 	OriginatorUserID  pgtype.UUID        `json:"originator_user_id"`
 	AccountableUserID pgtype.UUID        `json:"accountable_user_id"`
 	AgentOwnerID      pgtype.UUID        `json:"agent_owner_id"`
+	Purpose           string             `json:"purpose"`
 }
 
 // A token authenticates only while its task is live. Terminal task rows never
@@ -108,6 +125,7 @@ func (q *Queries) GetTaskTokenByHash(ctx context.Context, tokenHash string) (Get
 		&i.OriginatorUserID,
 		&i.AccountableUserID,
 		&i.AgentOwnerID,
+		&i.Purpose,
 	)
 	return i, err
 }
