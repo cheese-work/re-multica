@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -314,13 +315,16 @@ func TestUnknownMemberRoleGrantsNothing(t *testing.T) {
 			t.Error("workspace list includes a workspace where the role is unknown")
 		}
 	}
-	rows, err := testHandler.Queries.GetRealtimeMemberships(ctx, db.GetRealtimeMembershipsParams{
+	rows, err := testHandler.Queries.GetRealtimeMembershipRoles(ctx, db.GetRealtimeMembershipRolesParams{
 		UserIds: []pgtype.UUID{parseUUID(user)}, WorkspaceIds: []pgtype.UUID{parseUUID(testWorkspaceID)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 0 {
+	if len(rows) != 1 {
+		t.Fatalf("expected one realtime membership candidate, got %d", len(rows))
+	}
+	if capability.Can(rows[0].Role, capability.RealtimeConnect, capability.Resource{Visible: true}) {
 		t.Error("realtime admits a member with an unknown role")
 	}
 
