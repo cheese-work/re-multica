@@ -237,3 +237,38 @@ func TestHandleUpdateKeepsBarrierOnlyWhenRestartWasScheduled(t *testing.T) {
 		})
 	}
 }
+func TestServerUpdate_DefersWhenInFlightClaimLosesItsReply(t *testing.T) {
+	d := &Daemon{}
+	if !d.tryEnterClaim() {
+		t.Fatal("initial claim was blocked")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan serverUpdateAcquireResult, 1)
+	go func() { result <- d.tryBeginServerUpdate(ctx) }()
+	waitForServerUpdateBarrier(t, d)
+
+	d.markClaimRecoveryPending()
+	d.exitClaim()
+	select {
+	case got := <-result:
+		if got != serverUpdateRuntimeBusy {
+			t.Fatalf("update acquisition = %v, want busy while claim recovery is pending", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("update did not return after the claim finished")
+	}
+
+	if !d.tryEnterClaim() || d.updating.Load() {
+		t.Fatal("deferred update did not restore normal claiming")
+	}
+	d.finishClaimRecovery()
+	d.exitClaim()
+
+	if got := d.tryBeginServerUpdate(t.Context()); got != serverUpdateAcquired {
+		t.Fatalf("update acquisition = %v, want acquired after claim recovery", got)
+	}
+	if !claimsPaused(t, d) {
+		t.Fatal("successful update did not keep the claim barrier")
+	}
+}
