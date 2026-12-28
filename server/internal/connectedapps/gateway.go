@@ -677,6 +677,9 @@ func (s *Service) toolRequestConnection(ctx context.Context, rn *run, slug, summ
 		return textResult(fmt.Sprintf("%s is not configured on this server; do not retry, tell the person who started this run.", appLabel(slug)), true)
 	}
 	app, ok := rn.apps[slug]
+	if s.TeamOnlyApp(slug) && (!ok || app.AccountScope != ScopeTeam) {
+		return textResult(fmt.Sprintf("%s requires a team account. Ask a workspace admin to attach it to this agent in Apps. Do not retry until it is attached.", appLabel(slug)), true)
+	}
 	if !ok {
 		return s.requestNewApp(ctx, rn, slug, summary)
 	}
