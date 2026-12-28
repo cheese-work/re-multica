@@ -59,7 +59,7 @@ func (m artifactMatcher) matchDirectory(absRoot, path string, entry os.DirEntry)
 	// Basename patterns apply beneath workdir/ and to the per-run pnpm
 	// store at the task root. Sibling subtrees containing deliverables or
 	// runtime state can only match exact managed subpaths.
-	if basenameMatch && (isBelowWorkdir(rel) || rel == pnpmStoreArtifactPattern) {
+	if basenameMatch && (isBelowWorkdir(rel) || rel == ".pnpm-store") {
 		return entry.Name(), true
 	}
 	return "", false
