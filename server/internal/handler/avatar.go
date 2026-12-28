@@ -289,6 +289,11 @@ func attachmentIDFromStorageKey(key string) (pgtype.UUID, bool) {
 // yield a plausible-looking key. Re-deriving the URL from the key and
 // requiring an exact match rejects anything this storage did not mint.
 func (h *Handler) ownedStorageKey(rawURL string) string {
+	if store, ok := h.Storage.(*storage.S3Storage); ok {
+		if key, local := store.LocalURLKey(rawURL); local {
+			return key
+		}
+	}
 	key := h.Storage.KeyFromURL(rawURL)
 	if key == "" || key == rawURL {
 		return ""

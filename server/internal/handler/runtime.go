@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentconfig"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -710,7 +711,7 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			// owners/admins rename every runtime sharing the daemon_id. A NULL
 			// owner filter means "all runtimes on this machine".
 			var ownerFilter pgtype.UUID
-			if !roleAllowed(member.Role, "owner", "admin") {
+			if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 				ownerFilter = member.UserID
 			}
 			rows, err := h.Queries.UpdateAgentRuntimeCustomNameByDaemon(r.Context(), db.UpdateAgentRuntimeCustomNameByDaemonParams{
@@ -843,7 +844,7 @@ func (h *Handler) setRuntimesPaused(ctx context.Context, rt db.AgentRuntime, mem
 	}
 	if req.ApplyToMachine {
 		params.DaemonID = rt.DaemonID
-		if !roleAllowed(member.Role, "owner", "admin") {
+		if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 			params.OwnerID = member.UserID
 		}
 	}
@@ -878,10 +879,8 @@ func (h *Handler) setRuntimesPaused(ctx context.Context, rt db.AgentRuntime, mem
 }
 
 func (h *Handler) canEditRuntime(r *http.Request, member db.Member, rt db.AgentRuntime) bool {
-	if roleAllowed(member.Role, "owner", "admin") {
-		return true
-	}
-	return rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID)
+	return capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) ||
+		rt.OwnerID.Valid && rt.OwnerID == member.UserID && h.requestIsUser(r, rt.OwnerID)
 }
 
 // getAgentRuntime reads one agent_runtime row by id and attributes the read to
@@ -1514,7 +1513,7 @@ func (h *Handler) ListAgentRuntimes(w http.ResponseWriter, r *http.Request) {
 			WorkspaceID: parseUUID(workspaceID),
 			OwnerID:     parseUUID(userID),
 		})
-	} else if roleAllowed(member.Role, "owner", "admin") {
+	} else if capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 		// Governance visibility preserves the existing owner/admin contract:
 		// admins can find a private runtime to rename or delete it, but the
 		// per-runtime read gate still denies data and machine access.
@@ -1651,7 +1650,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
 			return
 		}
-		if !roleAllowed(member.Role, "owner", "admin") {
+		if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 			writeError(w, http.StatusForbidden, "only workspace owners and admins can retire a custom runtime instance")
 			return
 		}

@@ -460,6 +460,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	s3 := storage.NewS3StorageFromEnv()
 	if s3 != nil {
 		store = s3
+	} else if os.Getenv("S3_PRESERVE_LOCAL_URLS") == "true" {
+		slog.Error("attachment storage alarm: S3 migration enabled but S3 unavailable, local writes disabled")
 	} else {
 		local := storage.NewLocalStorageFromEnv()
 		if local != nil {
