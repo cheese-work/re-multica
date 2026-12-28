@@ -1030,3 +1030,91 @@ test("RC-422 grants up to 3,000 net production lines once to the Slice 1 PR", (t
   f.commit();
   assert.match(check().stderr, /RC-422 grant is already spent/);
 });
+
+test("RC-719 grants up to 300 lines each, once for #441 and once for the run-history PR", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  const main = f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", main);
+
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = "fork-features/size-exemptions";
+  const visibilityPath = `${directory}/rc-719-sandbox-visibility.json`;
+  const historyPath = `${directory}/rc-719-run-history.json`;
+  const visibilityTitle = "feat(runtimes): show sandbox state (RC-719) [squash]";
+  const historyTitle = "feat(runtimes): show sandbox launch history (RC-719) [squash]";
+  const repo = { full_name: "cheese-work/re-multica" };
+  const visibility = { number: 441, base: { ref: "main", repo }, head: { repo } };
+  const history = { ...visibility, number: 505, head: { repo, ref: "agent/devpool/rc-719-run-history" } };
+  const eventPath = join(cwd, ".git", "event.json");
+  const receipt = (path, pr, lines, extra = {}) => {
+    mkdirSync(join(cwd, directory), { recursive: true });
+    writeFileSync(join(cwd, path), JSON.stringify({
+      approval: "01a2bd62-8615-7472-bfb4-41f0714d0cba", pr, lines, repayment: "Upstream adoption", ...extra,
+    }));
+  };
+  const check = (pr, title) => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: pr }));
+    return f.workflowCheck("", title, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/sandbox.go", 300);
+  receipt(visibilityPath, 441, 300);
+  const visibilityCommit = f.commit();
+  const visibilityResult = check(visibility, visibilityTitle);
+  assert.equal(visibilityResult.status, 0, visibilityResult.stderr);
+  assert.match(visibilityResult.stdout, /RC-719.*one-time/);
+  assert.equal(check({ ...visibility, number: 442 }, visibilityTitle).status, 1);
+  assert.equal(check(visibility, visibilityTitle.replace("RC-719", "RC-720")).status, 1);
+  assert.equal(check({ ...visibility, base: { ...visibility.base, ref: "release" } }, visibilityTitle).status, 1);
+  assert.equal(f.check([], "", visibilityTitle).status, 1);
+
+  f.git("update-ref", "refs/remotes/origin/main", visibilityCommit);
+  f.put("server/sandbox_history.go", 300);
+  receipt(historyPath, 505, 300);
+  const historyCommit = f.commit();
+  const historyResult = check(history, historyTitle);
+  assert.equal(historyResult.status, 0, historyResult.stderr);
+  assert.equal(check({ ...history, head: { ...history.head, ref: "wrong-branch" } }, historyTitle).status, 1);
+  assert.equal(check({ ...history, head: { ...history.head, repo: { full_name: "elsewhere/re-multica" } } }, historyTitle).status, 1);
+  assert.equal(check({ ...history, number: 441 }, historyTitle).status, 1);
+
+  for (const [lines, extra] of [[300, { approval: "wrong" }], [299, {}], [300, { pr: 506 }]]) {
+    receipt(historyPath, 505, lines, extra);
+    f.commit();
+    assert.equal(check(history, historyTitle).status, 1);
+  }
+  f.put("server/sandbox_history.go", 301);
+  receipt(historyPath, 505, 301);
+  f.commit();
+  assert.equal(check(history, historyTitle).status, 1);
+  f.put("server/sandbox_history.go", 300);
+  f.ceiling(99);
+  receipt(historyPath, 505, 301);
+  f.commit();
+  assert.equal(check(history, historyTitle).status, 1, "the grant cannot change the ceiling");
+
+  f.git("checkout", "--detach", visibilityCommit);
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  receipt(historyPath, 505, 300);
+  f.commit();
+  assert.equal(check(visibility, visibilityTitle).status, 1, "one PR cannot spend both grants");
+
+  for (const [grant, path, file, pr, title] of [
+    [visibilityCommit, visibilityPath, "server/sandbox.go", visibility, visibilityTitle],
+    [historyCommit, historyPath, "server/sandbox_history.go", history, historyTitle],
+  ]) {
+    f.git("checkout", "--detach", grant);
+    f.git("update-ref", "refs/remotes/origin/main", grant);
+    f.git("revert", "--no-edit", grant);
+    assert.equal(check(pr, title).status, 0, "a revert can repay its debt");
+    f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+    f.put(file, 300);
+    receipt(path, pr.number, 300);
+    f.commit();
+    const result = check(pr, title);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /already spent/);
+  }
+});
