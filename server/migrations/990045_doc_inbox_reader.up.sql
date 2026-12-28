@@ -1,3 +1,4 @@
+-- old-version-safe: e2c7a9ee does not query this new view. After rollback its doc access check does not enforce project membership.
 CREATE VIEW doc_inbox_reader AS
 SELECT d.id AS doc_id, d.workspace_id, m.user_id FROM doc d JOIN member m ON m.workspace_id = d.workspace_id
 WHERE d.visibility = 'workspace' OR (d.visibility = 'private' AND d.owner_id = m.user_id)
