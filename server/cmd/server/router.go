@@ -2473,16 +2473,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Post("/api/share-links/join", h.JoinByShareLink)
 		})
 
-		// PAT management is human-only (MUL-8154): a machine credential must
-		// not mint a non-expiring PAT, enumerate the owner's PATs, or revoke
-		// them. /current/renew already accepts only mul_ PATs, which are human
-		// credentials, so the group-wide guard does not change its behavior.
 		r.Route("/api/tokens", func(r chi.Router) {
 			r.Use(handler.RequireHumanActor)
-			r.Get("/", h.ListPersonalAccessTokens)
+			r.With(handler.RequireLoginSession).Get("/", h.ListPersonalAccessTokens)
 			r.Post("/", h.CreatePersonalAccessToken)
 			r.Post("/current/renew", h.RenewCurrentPersonalAccessToken)
-			r.Delete("/{id}", h.RevokePersonalAccessToken)
+			r.With(handler.RequireLoginSession).Delete("/{id}", h.RevokePersonalAccessToken)
 		})
 
 		// Public MCP OAuth 2.1 consent & grant management is human-only:
