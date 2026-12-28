@@ -58,6 +58,9 @@ const (
 	// recording and every GitHub App call it makes. Off unless a static rule or
 	// FF_AGENT_REVIEW_STATUS turns it on explicitly; any other value stays off.
 	AgentReviewStatus = "agent_review_status"
+	// ExternalRunIsolation holds external runs until the runtime can prove isolation.
+	// Off during rollout while existing integrations are inventoried.
+	ExternalRunIsolation = "external_run_isolation"
 	// agentBuilderCompat is no longer a release flag. Keep publishing the key
 	// as enabled so installed desktop clients that still gate the AI creation
 	// entry on this config decision receive the permanently enabled behavior.
