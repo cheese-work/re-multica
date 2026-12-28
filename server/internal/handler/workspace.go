@@ -191,7 +191,7 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
 		CreateToken: capability.Can(role, capability.TokenCreate, visible),
 	}
-	if !projectaccess.IsGuestRole(role) {
+	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
 	}
 	settings := map[string]any{}
