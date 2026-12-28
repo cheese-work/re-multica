@@ -818,6 +818,7 @@
       "secret_set": "已儲存 — 輸入新值可替換"
     },
     "scopes": {
+      "metrics_read": "讀取檢視者有權存取的工作區具名指標",
       "docs_read": "讀取工作區文件",
       "private_doc_read": "讀取私人文件 {{id}}",
       "private_project_read": "讀取私人專案 {{id}} 的議題",

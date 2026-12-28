@@ -826,6 +826,7 @@
       "secret_set": "Enregistré — saisissez une nouvelle valeur pour la remplacer"
     },
     "scopes": {
+      "metrics_read": "Lire les métriques nommées de l’espace de travail accessibles à la personne connectée",
       "docs_read": "Lire les Docs de l’espace de travail",
       "private_doc_read": "Lire le Doc privé {{id}}",
       "private_project_read": "Lire les tickets du projet privé {{id}}",

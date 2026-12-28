@@ -818,6 +818,7 @@
       "secret_set": "已保存 — 输入新值可替换"
     },
     "scopes": {
+      "metrics_read": "读取查看者有权访问的工作区命名指标",
       "docs_read": "读取工作区文档",
       "private_doc_read": "读取私密文档 {{id}}",
       "private_project_read": "读取私密项目 {{id}} 的议题",
