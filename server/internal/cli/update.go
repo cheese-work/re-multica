@@ -32,6 +32,13 @@ import (
 const ChecksumManifestName = "checksums.txt"
 
 const defaultReleaseAPIBaseURL = "https://api.github.com"
+const upstreamReleaseRepository = "multica-ai/multica"
+
+// Set by the fork's public CLI build. Source and server-qualified builds keep
+// their existing release source.
+var releaseRepository = upstreamReleaseRepository
+
+func UsesForkCLIRelease() bool { return releaseRepository != upstreamReleaseRepository }
 
 // MULTICA_RELEASE_API_BASE_URL points at a GitHub Releases API-compatible
 // mirror. MULTICA_RELEASE_DOWNLOAD_BASE_URL points at an artifact mirror
@@ -253,34 +260,24 @@ func verifyAssetSHA256(data []byte, expectedHex, assetName string) error {
 }
 
 func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
-	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
-	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/tags/"+url.PathEscape(tag), nil)
-	if err != nil {
-		return nil, err
+	if UsesForkCLIRelease() && !IsMirrorVersion(tag) {
+		return nil, fmt.Errorf("invalid fork CLI release tag %q", tag)
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("release API returned %d", resp.StatusCode)
-	}
-
-	var release GitHubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return nil, err
-	}
-	return &release, nil
+	return fetchRelease("tags/" + url.PathEscape(tag))
 }
 
-// FetchLatestRelease fetches the latest release tag from the multica GitHub repo.
+// FetchLatestRelease fetches the latest release from the build's repository.
 func FetchLatestRelease() (*GitHubRelease, error) {
+	release, err := fetchRelease("latest")
+	if err == nil && UsesForkCLIRelease() && !IsMirrorVersion(release.TagName) {
+		return nil, fmt.Errorf("no stamped fork CLI release is current (found %q)", release.TagName)
+	}
+	return release, err
+}
+
+func fetchRelease(path string) (*GitHubRelease, error) {
 	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
-	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/multica-ai/multica/releases/latest", nil)
+	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+"/repos/"+releaseRepository+"/releases/"+path, nil)
 	if err != nil {
 		return nil, err
 	}

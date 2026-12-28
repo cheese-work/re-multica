@@ -26,8 +26,8 @@ function fixture(t) {
   commit();
   git("update-ref", "refs/remotes/upstream/main", "HEAD");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
-  const check = (args = [], body = "", title = "fix: repair regression") => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
-    cwd, env: { ...env, PR_BODY: body, PR_TITLE: title }, encoding: "utf8",
+  const check = (args = [], body = "", title = "fix: repair regression", extraEnv = {}) => spawnSync(process.execPath, [script, "--base", "origin/main", ...args], {
+    cwd, env: { ...env, PR_BODY: body, PR_TITLE: title, ...extraEnv }, encoding: "utf8",
   });
   const workflow = readFileSync(new URL("../.github/workflows/upstream-conflicts.yml", import.meta.url), "utf8");
   const block = workflow.split("      - name: Check fork size")[1].split("      - name: Check fork entries")[0]
@@ -579,4 +579,59 @@ test("RC-973 Discord grant requires the exact approval and stays spent after rev
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.put("server/discord.go", 3700); receipt(3700); f.commit();
   assert.equal(f.check([], "", title).status, 1, "the receipt remains spent after revert");
+});
+
+test("RC-1037 question card grant is exact, bounded and stays spent after revert", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = "fork-features/size-exemptions";
+  const receiptPath = `${directory}/rc-1037-question-card-quality.json`;
+  const title = "feat(questions): require context on decision cards (RC-1037) [squash]";
+  const approval = "01a2bc0c-997d-769e-ba6d-99beeb26d47d";
+  const record = (lines, approvedBy = approval, path = receiptPath) => {
+    mkdirSync(join(cwd, directory), { recursive: true });
+    writeFileSync(join(cwd, path), JSON.stringify({ lines, approval: approvedBy, repayment: "Upstream adoption" }));
+  };
+  const eventPath = join(cwd, ".git", "event.json");
+  const check = (prTitle = title, number = 414) => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { number } }));
+    return f.check([], "", prTitle, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/questions.go", 201);
+  record(201);
+  f.commit();
+  assert.equal(check().status, 1, "201 net lines exceed the grant");
+  f.put("server/questions.go", 200);
+  record(200, "unapproved");
+  f.commit();
+  assert.equal(check().status, 1, "approval must match");
+  f.git("rm", receiptPath);
+  record(200, approval, `${directory}/rc-1037-other.json`);
+  f.commit();
+  assert.equal(check().status, 1, "receipt path must match");
+  f.git("rm", `${directory}/rc-1037-other.json`);
+  record(199);
+  f.commit();
+  assert.equal(check().status, 1, "receipt must record measured debt");
+  f.git("reset", "--mixed", "origin/main");
+  record(200);
+  const grant = f.commit();
+  assert.equal(check(title.replace("feat(questions)", "feat(other)")).status, 1);
+  assert.equal(check(title.replace("RC-1037", "RC-1038")).status, 1);
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-1037 one-time/);
+  assert.equal(check(title, 415).status, 1, "approval is for PR #414");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.git("revert", "--no-edit", grant);
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/questions.go", 200);
+  record(200);
+  f.commit();
+  assert.equal(check().status, 1, "grant stays spent when its receipt is removed");
 });
