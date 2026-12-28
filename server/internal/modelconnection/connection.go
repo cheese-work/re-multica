@@ -125,7 +125,8 @@ func (s *Service) Save(ctx context.Context, workspace, runtime pgtype.UUID, work
 	}
 	if credential == "" {
 		tag, err := s.db.Exec(ctx, `
-			UPDATE model_connection c SET enabled=$3, revision=revision+1
+			UPDATE model_connection c SET enabled=$3,
+				revision=revision + CASE WHEN c.enabled <> $3 THEN 1 ELSE 0 END
 			FROM agent_runtime r WHERE c.workspace_id=$1 AND c.runtime_id=$2 AND r.id=$2
 			  AND r.workspace_id=$1 AND r.provider='claude' AND r.profile_id IS NULL
 			  AND r.pilot_generation=c.pilot_generation`, workspace, runtime, enabled)
@@ -155,7 +156,7 @@ func (s *Service) Save(ctx context.Context, workspace, runtime pgtype.UUID, work
 }
 
 func (s *Service) Disable(ctx context.Context, workspace pgtype.UUID) error {
-	_, err := s.db.Exec(ctx, `UPDATE model_connection SET enabled=false, revision=revision+1 WHERE workspace_id=$1`, workspace)
+	_, err := s.db.Exec(ctx, `UPDATE model_connection SET enabled=false, revision=revision+1 WHERE workspace_id=$1 AND enabled`, workspace)
 	return err
 }
 

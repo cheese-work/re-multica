@@ -1,5 +1,13 @@
 {
   "model_connections": {
+    "key_saved": "已保存密钥。",
+    "key_replacement": "更换密钥后，正在运行的任务将失去对模型的访问权限。",
+    "save_before_test": "请保存更改后再测试。",
+    "saved": "连接已保存。",
+    "runtime_changed_off": "运行环境已保存。Multica 已停用，需重新启用连接。",
+    "disable_impact": "正在运行的任务将无法访问 Multica 模型连接。",
+    "keep_enabled": "保持启用",
+    "confirm_disable": "确认停用",
     "title": "模型连接",
     "loading": "正在加载模型连接...",
     "load_failed": "无法加载模型连接设置。",

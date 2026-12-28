@@ -1,5 +1,13 @@
 {
   "model_connections": {
+    "key_saved": "A key is saved.",
+    "key_replacement": "Replacing the key ends model access for running tasks.",
+    "save_before_test": "Save your changes to test.",
+    "saved": "Connection saved.",
+    "runtime_changed_off": "Runtime saved. Multica is off until you enable the connection again.",
+    "disable_impact": "Running tasks will lose access to the Multica model connection.",
+    "keep_enabled": "Keep enabled",
+    "confirm_disable": "Confirm disable",
     "title": "Model connections",
     "loading": "Loading model connection...",
     "load_failed": "Could not load model connection settings.",

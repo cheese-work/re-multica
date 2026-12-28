@@ -1,5 +1,13 @@
 {
   "model_connections": {
+    "key_saved": "Une clé est enregistrée.",
+    "key_replacement": "Remplacer la clé coupe l’accès au modèle pour les tâches en cours.",
+    "save_before_test": "Enregistrez vos modifications avant de tester.",
+    "saved": "Connexion enregistrée.",
+    "runtime_changed_off": "Environnement enregistré. Multica reste désactivé jusqu’à la réactivation de la connexion.",
+    "disable_impact": "Les tâches en cours perdront l’accès à la connexion aux modèles de Multica.",
+    "keep_enabled": "Garder active",
+    "confirm_disable": "Confirmer la désactivation",
     "title": "Connexions aux modèles",
     "loading": "Chargement de la connexion au modèle...",
     "load_failed": "Impossible de charger les paramètres de connexion au modèle.",

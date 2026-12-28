@@ -106,6 +106,9 @@ func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	if _, err := replica.Open(ctx, ws, runtimeIDValue, task, claim, f.WorkspaceID); err == nil {
 		t.Fatal("replayed open minted another token")
 	}
+	if err := replica.Save(ctx, ws, runtimeIDValue, f.WorkspaceID, "", true); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Renew(ctx, task, runtimeIDValue, claim, token); err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,13 @@
 {
   "model_connections": {
+    "key_saved": "已儲存金鑰。",
+    "key_replacement": "更換金鑰後，執行中的任務將無法存取模型。",
+    "save_before_test": "請儲存變更後再測試。",
+    "saved": "連線已儲存。",
+    "runtime_changed_off": "執行環境已儲存。Multica 已停用，請重新啟用連線。",
+    "disable_impact": "執行中的任務將無法存取 Multica 模型連線。",
+    "keep_enabled": "維持啟用",
+    "confirm_disable": "確認停用",
     "title": "模型連線",
     "loading": "正在載入模型連線...",
     "load_failed": "無法載入模型連線設定。",

@@ -1,5 +1,13 @@
 {
   "model_connections": {
+    "key_saved": "Há uma chave salva.",
+    "key_replacement": "Substituir a chave interrompe o acesso ao modelo para as tarefas em andamento.",
+    "save_before_test": "Salve as alterações para testar.",
+    "saved": "Conexão salva.",
+    "runtime_changed_off": "Ambiente salvo. O Multica ficará desativado até que você reative a conexão.",
+    "disable_impact": "As tarefas em andamento perderão o acesso à conexão de modelos do Multica.",
+    "keep_enabled": "Manter ativa",
+    "confirm_disable": "Confirmar desativação",
     "title": "Conexões de modelos",
     "loading": "Carregando a conexão do modelo...",
     "load_failed": "Não foi possível carregar as configurações da conexão do modelo.",

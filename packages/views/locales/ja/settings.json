@@ -1,5 +1,13 @@
 {
   "model_connections": {
+    "key_saved": "キーが保存されています。",
+    "key_replacement": "キーを変更すると、実行中のタスクはモデルにアクセスできなくなります。",
+    "save_before_test": "テストするには変更を保存してください。",
+    "saved": "接続を保存しました。",
+    "runtime_changed_off": "ランタイムを保存しました。接続を再度有効にするまで、Multica は無効です。",
+    "disable_impact": "実行中のタスクは Multica のモデル接続にアクセスできなくなります。",
+    "keep_enabled": "有効のままにする",
+    "confirm_disable": "無効化を確定",
     "title": "モデル接続",
     "loading": "モデル接続を読み込み中...",
     "load_failed": "モデル接続の設定を読み込めませんでした。",
