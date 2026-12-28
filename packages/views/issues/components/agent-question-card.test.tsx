@@ -87,6 +87,16 @@ function render(entry: TimelineEntry, timeline: TimelineEntry[] = [entry], issue
 }
 
 describe("agent question card", () => {
+  it("shows decision details and the option weak point", () => {
+    const entry = questionEntry();
+    entry.question!.details = { permission_risk: "Extra writes", without_permission: "Use a manual draft" };
+    entry.question!.questions[0]!.options[1]!.weak_point = "Takes longer";
+    render(entry);
+    expect(screen.getByText("Permission risk").parentElement).toHaveTextContent("Extra writes");
+    expect(screen.getByText("Way forward without the permission").parentElement).toHaveTextContent("Use a manual draft");
+    expect(screen.getByRole("radio", { name: /All orders.*Takes longer/ })).toBeVisible();
+  });
+
   it("shows the step that waits as plain text", () => {
     const entry = questionEntry();
     entry.question!.holds_step = "Preview <script>";

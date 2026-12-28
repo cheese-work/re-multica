@@ -194,6 +194,7 @@ export interface CreateAutopilotRequest {
 }
 
 export interface UpdateAutopilotRequest {
+  confirm_audience_expansion?: boolean;
   title?: string;
   description?: string | null;
   project_id?: string | null;

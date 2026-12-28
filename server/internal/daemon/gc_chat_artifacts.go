@@ -51,7 +51,8 @@ func (d *Daemon) cleanIdleChatArtifacts(ctx context.Context, taskDir string, che
 }
 
 func chatArtifactSweepMarker(meta *execenv.GCMeta, matcher artifactMatcher) [sha256.Size]byte {
-	return sha256.Sum256(fmt.Appendf(nil, "v1:%q:%q:%q:%q:%q:%q", meta.WorkspaceID, meta.ChatSessionID, meta.TaskID,
+	// v2 rechecks completed runs whose old sweep excluded the root pnpm store.
+	return sha256.Sum256(fmt.Appendf(nil, "v2:%q:%q:%q:%q:%q:%q", meta.WorkspaceID, meta.ChatSessionID, meta.TaskID,
 		meta.CompletedAt.UTC().Format(time.RFC3339Nano), slices.Sorted(maps.Keys(matcher.basenames)), matcher.managedSubpaths()))
 }
 
