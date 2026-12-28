@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithI18n } from "../test/i18n";
+import { rememberCompactInboxReturn } from "./compact-inbox-return";
 import { CompactNavSheet } from "./compact-nav-sheet";
 
 const state = vi.hoisted(() => ({
   pathname: "/acme/issues",
+  searchParams: new URLSearchParams(),
   isCompact: true,
   openMobile: false,
   setOpenMobile: vi.fn(),
 }));
 
 vi.mock("../navigation", () => ({
-  useNavigation: () => ({ pathname: state.pathname }),
+  useNavigation: () => ({ pathname: state.pathname, searchParams: state.searchParams }),
 }));
 vi.mock("@multica/ui/components/ui/sidebar", () => ({
   useSidebar: () => ({
@@ -39,10 +41,12 @@ vi.mock("./app-shell-context", () => ({
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 beforeEach(() => {
   state.pathname = "/acme/issues";
+  state.searchParams = new URLSearchParams();
   state.isCompact = true;
   state.openMobile = false;
   state.setOpenMobile.mockClear();
@@ -56,6 +60,47 @@ describe("CompactNavSheet dismissal", () => {
     state.setOpenMobile.mockClear();
 
     state.pathname = "/acme/inbox";
+    rerender(<CompactNavSheet />);
+    expect(state.setOpenMobile).toHaveBeenCalledWith(false);
+  });
+
+  it("restores the sheet on the history entry that opened an Inbox notification", () => {
+    const source = "/acme/issues?view=mine";
+    window.history.replaceState({ routerState: "keep" }, "", source);
+    rememberCompactInboxReturn("/acme/inbox?issue=ACME-1");
+    const sourceState = window.history.state;
+    expect(sourceState.routerState).toBe("keep");
+    const { rerender } = renderWithI18n(<CompactNavSheet />);
+
+    state.pathname = "/acme/inbox";
+    state.searchParams = new URLSearchParams("issue=ACME-1");
+    window.history.pushState(null, "", "/acme/inbox?issue=ACME-1");
+    rerender(<CompactNavSheet />);
+    expect(state.setOpenMobile).toHaveBeenLastCalledWith(false);
+
+    state.pathname = "/acme/issues";
+    state.searchParams = new URLSearchParams("view=mine");
+    window.history.replaceState(sourceState, "", source);
+    rerender(<CompactNavSheet />);
+    expect(state.setOpenMobile).toHaveBeenLastCalledWith(true);
+
+    state.pathname = "/acme/inbox";
+    state.searchParams = new URLSearchParams("issue=ACME-1");
+    window.history.replaceState(null, "", "/acme/inbox?issue=ACME-1");
+    rerender(<CompactNavSheet />);
+    state.pathname = "/acme/issues";
+    state.searchParams = new URLSearchParams("view=mine");
+    window.history.pushState(null, "", source);
+    rerender(<CompactNavSheet />);
+    expect(state.setOpenMobile).toHaveBeenLastCalledWith(false);
+  });
+
+  it("dismisses the sheet on a query-only change to the selected Inbox row", () => {
+    state.pathname = "/acme/inbox";
+    const { rerender } = renderWithI18n(<CompactNavSheet />);
+    state.setOpenMobile.mockClear();
+
+    state.searchParams = new URLSearchParams("issue=ACME-1");
     rerender(<CompactNavSheet />);
     expect(state.setOpenMobile).toHaveBeenCalledWith(false);
   });
