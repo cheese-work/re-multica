@@ -85,10 +85,6 @@ func dashboardMetricPoint(row db.ListMetricPointsRow) DashboardMetricPoint {
 	return point
 }
 
-func canReadDashboardQuota(r *http.Request, role string) bool {
-	return !isMachineCredentialActor(r) && capability.Can(role, capability.AppConnectionManage, capability.Resource{Visible: true})
-}
-
 func (h *Handler) dashboardPluginViewer(w http.ResponseWriter, r *http.Request) (service.PluginActionCaller, pluginActor, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if !middleware.IsLoginSession(r.Context()) {
@@ -122,7 +118,8 @@ func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	connector := source != ""
-	if !hidden.Empty() || (connector && !canReadDashboardQuota(r, actor.Member.Role)) {
+	canReadQuota := !isMachineCredentialActor(r) && capability.Can(actor.Member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})
+	if !hidden.Empty() || (connector && !canReadQuota) {
 		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "", "metric query is unavailable to this viewer")
 		return
 	}

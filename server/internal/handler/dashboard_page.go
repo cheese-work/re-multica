@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/a2uiexpress"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -50,7 +51,7 @@ func (h *Handler) PutDashboardPage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	canReadQuota := canReadDashboardQuota(r, member.Role)
+	canReadQuota := !isMachineCredentialActor(r) && capability.Can(member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})
 	forbidden := errors.New("you may not read this metric")
 	surface, err := a2uiexpress.Compile(req.Source, func(query string) error {
 		name, quota := dashboardCardMetric(query)
@@ -93,7 +94,8 @@ func (h *Handler) GetDashboardPage(w http.ResponseWriter, r *http.Request) {
 	}
 	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
 	if ok {
-		h.readDashboardPage(w, r, parseUUID(workspaceID), hidden, canReadDashboardQuota(r, member.Role), true)
+		canReadQuota := !isMachineCredentialActor(r) && capability.Can(member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})
+		h.readDashboardPage(w, r, parseUUID(workspaceID), hidden, canReadQuota, true)
 	}
 }
 
@@ -107,7 +109,8 @@ func (h *Handler) GetPluginDashboardPage(w http.ResponseWriter, r *http.Request)
 		writeProjectAccessError(w, r, uuidToString(caller.WorkspaceID), err)
 		return
 	}
-	h.readDashboardPage(w, r, caller.WorkspaceID, hidden, canReadDashboardQuota(r, actor.Member.Role), false)
+	canReadQuota := !isMachineCredentialActor(r) && capability.Can(actor.Member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})
+	h.readDashboardPage(w, r, caller.WorkspaceID, hidden, canReadQuota, false)
 }
 
 func (h *Handler) readDashboardPage(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, hidden projectaccess.Hidden, canReadQuota, includeSource bool) {
