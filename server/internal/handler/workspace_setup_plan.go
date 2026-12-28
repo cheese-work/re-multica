@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/issueworkflow"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type setupTarget struct {
@@ -74,10 +77,18 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 		return nil
 	}
 	items := map[string]setupManifestItem{}
+	builtinStatusKeys := map[string]string{}
 	for _, item := range manifest.Items {
 		items[item.ID] = item
 		if item.Kind == "workspace" {
 			manifest.Source = item.ID
+		}
+		if item.Kind == "status" {
+			var fields struct{ Key string }
+			json.Unmarshal(item.Fields, &fields)
+			if issuestatus.IsBuiltIn(fields.Key) {
+				builtinStatusKeys[item.ID] = fields.Key
+			}
 		}
 	}
 	selected := map[string]bool{manifest.Source: true}
@@ -114,7 +125,12 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 	}
 	diff := []setupPlanChange{}
 	names := map[string]bool{}
-	duplicateName := false
+	seededNames := map[string]string{}
+	for _, key := range issuestatus.Canonical() {
+		// The seeded display names are the canonical keys with spaces and title case.
+		seededNames[strings.ReplaceAll(key, "_", " ")] = key
+	}
+	var duplicateName, reservedWorkflowName, builtinStatusRename bool
 	for _, item := range manifest.Items {
 		if !selected[item.ID] {
 			continue
@@ -127,10 +143,28 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 			if override, ok := choice.Overrides[item.ID]; ok {
 				name = override.Name
 			}
+			switch item.Kind {
+			case "workflow":
+				if strings.EqualFold(strings.TrimSpace(name), issueworkflow.DefaultName) {
+					workflow, err := h.Queries.GetIssueWorkflow(r.Context(), db.GetIssueWorkflowParams{ID: parseUUID(item.ID), WorkspaceID: parseUUID(manifest.Source)})
+					if err != nil {
+						writeError(w, 500, "failed to inspect workflow")
+						return nil
+					}
+					reservedWorkflowName = reservedWorkflowName || !workflow.IsDefault
+				}
+			case "status":
+				key := builtinStatusKeys[item.ID]
+				builtinStatusRename = builtinStatusRename || (key != "" && name != item.Name)
+				if seededKey := seededNames[strings.ToLower(name)]; seededKey != "" && seededKey != key {
+					duplicateName = true
+				}
+			}
 			// These inventory kinds require unique names within their namespace.
-			if item.Kind == "agent" || item.Kind == "skill" || item.Kind == "workflow" || item.Kind == "label" {
+			switch item.Kind {
+			case "agent", "skill", "workflow", "label", "status":
 				key := item.Kind + ":" + name
-				if item.Kind == "workflow" || item.Kind == "label" {
+				if item.Kind == "workflow" || item.Kind == "label" || item.Kind == "status" {
 					key = item.Kind + ":" + strings.ToLower(name)
 				}
 				if item.Kind == "label" {
@@ -155,6 +189,12 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 	}
 	if duplicateName {
 		blockers = append(blockers, "duplicate_item_name")
+	}
+	if reservedWorkflowName {
+		blockers = append(blockers, "reserved_workflow_name")
+	}
+	if builtinStatusRename {
+		blockers = append(blockers, "builtin_status_name")
 	}
 	// Only typed structural edges are read. No prose substitution, execution
 	// grants, human identities, environment or connection configuration is read.
@@ -181,7 +221,7 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 		if target, ok := mapping[ref.ReferenceID]; ok {
 			ref.TargetID = target
 			dependencies = append(dependencies, ref)
-		} else {
+		} else if builtinStatusKeys[ref.ReferenceID] == "" {
 			ref.Reason = "Reference is unselected or unavailable; no source link or execution is inherited."
 			unresolved = append(unresolved, ref)
 		}
