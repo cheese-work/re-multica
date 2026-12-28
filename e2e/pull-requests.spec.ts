@@ -34,7 +34,7 @@ test("tracks linked pull requests in the workspace at desktop and mobile widths"
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/" + workspace.slug + "/issues");
     await page.getByRole("link", { name: "Pull requests", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Pull requests" })).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible({ timeout: 45_000 });
     await expect(page.getByRole("list", { name: "Needs attention" })).toContainText("#84");
     await expect(page.getByRole("list", { name: "In progress" })).toContainText("#91");
     await expect(page.getByRole("list", { name: "Merged" })).toContainText("#76");
