@@ -573,7 +573,8 @@ describe("ProjectsSection", () => {
       fireEvent.pointerMove(document, { ...pointer, clientY: fromY + 10 });
       fireEvent.pointerMove(document, { ...pointer, clientY: toY });
       fireEvent.pointerUp(document, { ...pointer, clientY: toY });
-      await act(async () => {});
+      // dnd-kit keeps its click-capture listener for 50 ms after release.
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
     };
 
     beforeEach(() => {
