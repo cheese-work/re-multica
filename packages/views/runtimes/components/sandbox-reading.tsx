@@ -9,7 +9,7 @@ type Entry = { runtime?: Runtime; name?: string };
 const MAX_AGE_MS = 180_000;
 
 function reading(runtime: Runtime | undefined, now: number): keyof typeof icons {
-  const report = runtime?.metadata.sandbox;
+  const report = runtime?.metadata?.sandbox;
   if (runtime?.status !== "online" || !report || typeof report !== "object") return "unknown";
   if (!("observed_at_ms" in report) || typeof report.observed_at_ms !== "number" ||
       !Number.isFinite(report.observed_at_ms) || now - report.observed_at_ms > MAX_AGE_MS ||
