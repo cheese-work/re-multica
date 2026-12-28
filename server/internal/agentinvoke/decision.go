@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -26,6 +27,18 @@ func Decide(ctx context.Context, q *db.Queries, agent db.Agent, actorType, actor
 		effectiveUser = originatorUserID
 	}
 
+	return decide(ctx, q, agent, effectiveUser, workspaceID, actorType == "agent" || actorType == "system")
+}
+
+// DecideForMember applies the invocation policy to a direct human request.
+func DecideForMember(ctx context.Context, q *db.Queries, agent db.Agent, userID pgtype.UUID) (bool, error) {
+	if !userID.Valid {
+		return false, nil
+	}
+	return decide(ctx, q, agent, util.UUIDToString(userID), util.UUIDToString(agent.WorkspaceID), false)
+}
+
+func decide(ctx context.Context, q *db.Queries, agent db.Agent, effectiveUser, workspaceID string, workspaceBroad bool) (bool, error) {
 	isWorkspaceMember := false
 	if effectiveUser != "" {
 		m, err := member(ctx, q, effectiveUser, workspaceID)
@@ -74,7 +87,6 @@ func Decide(ctx context.Context, q *db.Queries, agent db.Agent, actorType, actor
 	// so an unattributed agent/system trigger FAILS CLOSED against a
 	// member-/team-scoped private-ish allow-list and can never smuggle itself
 	// onto someone's specific-people grant.
-	workspaceBroad := actorType == "agent" || actorType == "system"
 
 	for _, t := range targets {
 		switch t.TargetType {

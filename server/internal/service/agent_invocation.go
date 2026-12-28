@@ -89,10 +89,7 @@ func (s *TaskService) quickCreateMayInvokeAgent(ctx context.Context, agent db.Ag
 	workspaceID := util.UUIDToString(agent.WorkspaceID)
 	principal, ok := middleware.PrincipalFromContext(ctx)
 	if !ok || principal.CredentialType != middleware.CredentialTaskToken {
-		if !requesterID.Valid {
-			return false, nil
-		}
-		return agentinvoke.Decide(ctx, s.Queries, agent, "member", util.UUIDToString(requesterID), "", workspaceID)
+		return agentinvoke.DecideForMember(ctx, s.Queries, agent, requesterID)
 	}
 	taskID, err := util.ParseUUID(principal.TaskID)
 	if err != nil {
