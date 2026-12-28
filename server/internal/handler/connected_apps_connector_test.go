@@ -107,14 +107,14 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 	}
 
 	f.h.ConnectedApps.CollectConnectorMetrics(ctx)
-	want := "sub2api_key_requests:9=3,sub2api_key_tokens:9=1200,sub2api_quota_used_percent_7d:4=55"
+	want := "sub2api_key_requests:9=3,sub2api_key_tokens:9=1200,sub2api_quota_pace_7d:4=null,sub2api_quota_used_percent_7d:4=55"
 	if got := stored(); got != want {
 		t.Fatalf("stored = %s, want %s", got, want)
 	}
 	// A failed read is "no data", not yesterday's number and not zero.
 	down.Store(true)
 	f.h.ConnectedApps.CollectConnectorMetrics(ctx)
-	want = "sub2api_key_requests:9=null,sub2api_key_tokens:9=null,sub2api_quota_used_percent_7d:4=null"
+	want = "sub2api_key_requests:9=null,sub2api_key_tokens:9=null,sub2api_quota_pace_7d:4=null,sub2api_quota_used_percent_7d:4=null"
 	if got := stored(); got != want {
 		t.Fatalf("after failure stored = %s, want %s", got, want)
 	}

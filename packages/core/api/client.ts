@@ -4055,7 +4055,6 @@ export class ApiClient {
     path: string,
     params: DashboardRequestParams,
     schema: ZodType,
-    endpoint: string,
   ): Promise<T[]> {
     const search = new URLSearchParams();
     if (params.days) search.set("days", String(params.days));
@@ -4069,7 +4068,7 @@ export class ApiClient {
       parseDashboardHistoryLimit(res.headers.get(DASHBOARD_HISTORY_LIMIT_HEADER)),
     );
     const raw: unknown = await res.json();
-    return parseWithFallback<T[]>(raw, schema, [], { endpoint });
+    return parseWithFallback<T[]>(raw, schema, [], { endpoint: `GET ${path}` });
   }
 
   async getDashboardUsageDaily(params: DashboardRequestParams): Promise<DashboardUsageDaily[]> {
@@ -4077,7 +4076,6 @@ export class ApiClient {
       "/api/dashboard/usage/daily",
       params,
       DashboardUsageDailyListSchema,
-      "GET /api/dashboard/usage/daily",
     );
   }
 
@@ -4086,7 +4084,6 @@ export class ApiClient {
       "/api/dashboard/usage/by-agent",
       params,
       DashboardUsageByAgentListSchema,
-      "GET /api/dashboard/usage/by-agent",
     );
   }
 
@@ -4095,7 +4092,6 @@ export class ApiClient {
       "/api/dashboard/agent-runtime",
       params,
       DashboardAgentRunTimeListSchema,
-      "GET /api/dashboard/agent-runtime",
     );
   }
 
@@ -4104,7 +4100,6 @@ export class ApiClient {
       "/api/dashboard/runtime/daily",
       params,
       DashboardRunTimeDailyListSchema,
-      "GET /api/dashboard/runtime/daily",
     );
   }
 
@@ -4113,7 +4108,6 @@ export class ApiClient {
       "/api/dashboard/delivery/daily",
       params,
       DashboardDeliveryDailyListSchema,
-      "GET /api/dashboard/delivery/daily",
     );
   }
 
@@ -4122,7 +4116,6 @@ export class ApiClient {
       "/api/dashboard/failures/daily",
       params,
       DashboardFailureDailyListSchema,
-      "GET /api/dashboard/failures/daily",
     );
   }
 
@@ -4131,7 +4124,6 @@ export class ApiClient {
       "/api/dashboard/failures/by-agent",
       params,
       DashboardFailureByAgentListSchema,
-      "GET /api/dashboard/failures/by-agent",
     );
   }
 
@@ -4140,7 +4132,6 @@ export class ApiClient {
       "/api/dashboard/usage/by-squad",
       params,
       DashboardUsageBySquadListSchema,
-      "GET /api/dashboard/usage/by-squad",
     );
   }
 
@@ -4149,7 +4140,6 @@ export class ApiClient {
       "/api/dashboard/squad-runtime",
       params,
       DashboardSquadRunTimeListSchema,
-      "GET /api/dashboard/squad-runtime",
     );
   }
 
@@ -4158,7 +4148,6 @@ export class ApiClient {
       "/api/dashboard/failures/by-squad",
       params,
       DashboardFailureBySquadListSchema,
-      "GET /api/dashboard/failures/by-squad",
     );
   }
 

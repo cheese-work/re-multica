@@ -262,10 +262,22 @@ func TestSub2APIMissingAndStaleAreNull(t *testing.T) {
 	got := []string{}
 	for _, row := range rows {
 		got = append(got, fmt.Sprintf("%v/%v=%v", row["account_id"], row["window"], row["used_percent"]))
-		for _, p := range c.Queries[0].Points(row, contractNow) {
-			if (p.Value == nil) != (row["used_percent"] == nil) {
-				t.Errorf("point for %v has value %v", row, p.Value)
+		points := c.Queries[0].Points(row, contractNow)
+		window := row["window"].(string)
+		if len(points) != 2 || points[0].Metric != "sub2api_quota_used_percent_"+window ||
+			points[1].Metric != "sub2api_quota_pace_"+window {
+			t.Fatalf("used percent and pace for %v: %+v", row, points)
+		}
+		used, pace := points[0].Value, points[1].Value
+		if (used == nil) != (row["used_percent"] == nil) {
+			t.Errorf("used percent for %v has value %v", row, used)
+		}
+		if row["account_id"] == int64(1) {
+			if pace == nil || *pace < 0.4666 || *pace > 0.4667 {
+				t.Errorf("40%% used over six days of seven: want pace about 0.467, got %v", pace)
 			}
+		} else if pace != nil {
+			t.Errorf("invalid or stale window %v produced pace %f", row, *pace)
 		}
 	}
 	// 2 is stale, 3 has reset since, 4 and 7 have no reading, 6 cannot be read,

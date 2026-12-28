@@ -2053,6 +2053,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// bus; `agent` arrives over MCP rather than this HTTP endpoint.
 			r.Post("/hooks/{key}", h.InvokePluginHook)
 			r.Get("/metrics/{name}", h.GetPluginMetric)
+			r.Get("/metrics/dashboard", h.GetPluginDashboardPage)
 		})
 	})
 
@@ -3052,6 +3053,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/failures/by-agent", h.GetDashboardFailuresByAgent)
 				r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
 				r.Get("/metrics", h.GetDashboardMetrics)
+				r.Get("/page", h.GetDashboardPage)
+				r.Put("/page", h.PutDashboardPage)
 			})
 
 			// Runtimes

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "key": "work.cheese.dashboard",
+  "name": "Dashboard cards",
+  "version": "1.0.0",
+  "author": { "name": "Re-Multica" },
+  "scopes": ["metrics:read"],
+  "contributes": {
+    "surfaces": [
+      { "key": "dashboard", "type": "workspace_page", "platforms": ["web"], "name": "Dashboard cards", "entry": "dashboard.js" }
+    ]
+  }
+}

@@ -52,6 +52,15 @@ func (a RemoteApp) ServesWorkspace(workspaceID string) bool {
 	return a.connector == nil || a.connector.WorkspaceID == workspaceID
 }
 
+// TeamConnected checks the workspace's team account without fetching any data.
+func (s *Service) TeamConnected(ctx context.Context, workspaceID pgtype.UUID, slug string) bool {
+	if !s.Catalog(ctx, workspaceID).Allows(slug) {
+		return false
+	}
+	_, err := s.resolveRemoteAccount(ctx, workspaceID, pgtype.UUID{}, slug, ScopeTeam)
+	return err == nil
+}
+
 // TeamOnly reports an app that has no personal account.
 func (a RemoteApp) TeamOnly() bool { return a.connector != nil || a.guard != nil }
 
@@ -258,11 +267,8 @@ func (s *Service) AccountQuota(ctx context.Context) (pgtype.UUID, []Row, bool, e
 		if c == nil || c.Slug != "sub2api" {
 			continue
 		}
-		workspace, err := util.ParseUUID(c.WorkspaceID)
-		if err != nil {
-			continue
-		}
-		if _, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam); err != nil {
+		workspace, ok := s.connectedConnectorWorkspace(ctx, app)
+		if !ok {
 			continue
 		}
 		for _, q := range c.Queries {
@@ -286,12 +292,8 @@ func (s *Service) CollectConnectorMetrics(ctx context.Context) {
 		if c == nil {
 			continue
 		}
-		workspace, err := util.ParseUUID(c.WorkspaceID)
-		if err != nil {
-			continue
-		}
-		// No connected team account, no collection.
-		if _, err := s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam); err != nil {
+		workspace, ok := s.connectedConnectorWorkspace(ctx, app)
+		if !ok {
 			continue
 		}
 		for _, q := range c.Queries {
@@ -303,6 +305,15 @@ func (s *Service) CollectConnectorMetrics(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func (s *Service) connectedConnectorWorkspace(ctx context.Context, app RemoteApp) (pgtype.UUID, bool) {
+	workspace, err := util.ParseUUID(app.connector.WorkspaceID)
+	if err != nil {
+		return pgtype.UUID{}, false
+	}
+	_, err = s.resolveRemoteAccount(ctx, workspace, pgtype.UUID{}, app.Slug, ScopeTeam)
+	return workspace, err == nil
 }
 
 func (s *Service) storePoints(ctx context.Context, c *Connector, q Query, workspace pgtype.UUID) error {

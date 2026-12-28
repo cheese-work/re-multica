@@ -42,80 +42,28 @@ const dashboardKey = (
     ? (["dashboard", wsId, part, days, projectId, tz, historyLimit ?? null] as const)
     : (["dashboard", wsId, part, days, projectId, tz, historyLimit ?? null, squadId] as const);
 
+function dashboardKeyFor(part: DashboardKeyPart) {
+  return (
+    wsId: string,
+    days: number,
+    projectId: string | null,
+    tz: string,
+    historyLimit?: DashboardHistoryLimitParam,
+    squadId: string | null = null,
+  ) => dashboardKey(wsId, part, days, projectId, tz, historyLimit, squadId);
+}
+
 export const dashboardKeys = {
   all: (wsId: string) => ["dashboard", wsId] as const,
-  daily: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "daily", days, projectId, tz, historyLimit, squadId),
-  byAgent: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "by-agent", days, projectId, tz, historyLimit, squadId),
-  bySquad: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "by-squad", days, projectId, tz, historyLimit, squadId),
-  agentRuntime: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "agent-runtime", days, projectId, tz, historyLimit, squadId),
-  squadRuntime: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "squad-runtime", days, projectId, tz, historyLimit, squadId),
-  runTimeDaily: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "runtime-daily", days, projectId, tz, historyLimit, squadId),
-  failuresDaily: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "failures-daily", days, projectId, tz, historyLimit, squadId),
-  failuresByAgent: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "failures-by-agent", days, projectId, tz, historyLimit, squadId),
-  failuresBySquad: (
-    wsId: string,
-    days: number,
-    projectId: string | null,
-    tz: string,
-    historyLimit?: DashboardHistoryLimitParam,
-    squadId: string | null = null,
-  ) => dashboardKey(wsId, "failures-by-squad", days, projectId, tz, historyLimit, squadId),
+  daily: dashboardKeyFor("daily"),
+  byAgent: dashboardKeyFor("by-agent"),
+  bySquad: dashboardKeyFor("by-squad"),
+  agentRuntime: dashboardKeyFor("agent-runtime"),
+  squadRuntime: dashboardKeyFor("squad-runtime"),
+  runTimeDaily: dashboardKeyFor("runtime-daily"),
+  failuresDaily: dashboardKeyFor("failures-daily"),
+  failuresByAgent: dashboardKeyFor("failures-by-agent"),
+  failuresBySquad: dashboardKeyFor("failures-by-squad"),
 };
 
 // The server materializes these rollups on a 5-minute cadence, so a mounted
@@ -204,202 +152,63 @@ function dashboardOptions<T>(
   });
 }
 
-export function dashboardUsageDailyOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "daily",
-    (params) => api.getDashboardUsageDaily(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
+function dashboardOptionsFor<T>(part: DashboardKeyPart, fetcher: DashboardFetcher<T>) {
+  return (
+    wsId: string,
+    days: number,
+    projectId: string | null,
+    tz: string,
+    historyLimit: DashboardHistoryLimitParam,
+    squadId: string | null = null,
+  ) => dashboardOptions(part, fetcher, wsId, days, projectId, tz, historyLimit, squadId);
 }
 
-export function dashboardUsageByAgentOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "by-agent",
-    (params) => api.getDashboardUsageByAgent(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardUsageDailyOptions = dashboardOptionsFor(
+  "daily",
+  (params) => api.getDashboardUsageDaily(params),
+);
 
-export function dashboardUsageBySquadOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "by-squad",
-    (params) => api.getDashboardUsageBySquad(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardUsageByAgentOptions = dashboardOptionsFor(
+  "by-agent",
+  (params) => api.getDashboardUsageByAgent(params),
+);
 
-export function dashboardAgentRunTimeOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "agent-runtime",
-    (params) => api.getDashboardAgentRunTime(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardUsageBySquadOptions = dashboardOptionsFor(
+  "by-squad",
+  (params) => api.getDashboardUsageBySquad(params),
+);
 
-export function dashboardSquadRunTimeOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "squad-runtime",
-    (params) => api.getDashboardSquadRunTime(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardAgentRunTimeOptions = dashboardOptionsFor(
+  "agent-runtime",
+  (params) => api.getDashboardAgentRunTime(params),
+);
 
-export function dashboardRunTimeDailyOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "runtime-daily",
-    (params) => api.getDashboardRunTimeDaily(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardSquadRunTimeOptions = dashboardOptionsFor(
+  "squad-runtime",
+  (params) => api.getDashboardSquadRunTime(params),
+);
 
-export function dashboardDeliveryDailyOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "delivery-daily",
-    (params) => api.getDashboardDeliveryDaily(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardRunTimeDailyOptions = dashboardOptionsFor(
+  "runtime-daily",
+  (params) => api.getDashboardRunTimeDaily(params),
+);
 
-export function dashboardFailuresDailyOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "failures-daily",
-    (params) => api.getDashboardFailuresDaily(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardDeliveryDailyOptions = dashboardOptionsFor(
+  "delivery-daily",
+  (params) => api.getDashboardDeliveryDaily(params),
+);
 
-export function dashboardFailuresByAgentOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "failures-by-agent",
-    (params) => api.getDashboardFailuresByAgent(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardFailuresDailyOptions = dashboardOptionsFor(
+  "failures-daily",
+  (params) => api.getDashboardFailuresDaily(params),
+);
 
-export function dashboardFailuresBySquadOptions(
-  wsId: string,
-  days: number,
-  projectId: string | null,
-  tz: string,
-  historyLimit: DashboardHistoryLimitParam,
-  squadId: string | null = null,
-) {
-  return dashboardOptions(
-    "failures-by-squad",
-    (params) => api.getDashboardFailuresBySquad(params),
-    wsId,
-    days,
-    projectId,
-    tz,
-    historyLimit,
-    squadId,
-  );
-}
+export const dashboardFailuresByAgentOptions = dashboardOptionsFor(
+  "failures-by-agent",
+  (params) => api.getDashboardFailuresByAgent(params),
+);
+
+export const dashboardFailuresBySquadOptions = dashboardOptionsFor(
+  "failures-by-squad",
+  (params) => api.getDashboardFailuresBySquad(params),
+);

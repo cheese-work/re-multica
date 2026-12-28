@@ -99,6 +99,10 @@ func runAPI(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	return sendAPIResponse(cmd, client, method, path, body)
+}
+
+func sendAPIResponse(cmd *cobra.Command, client *cli.APIClient, method, path string, body []byte) error {
 	ctx, cancel := cli.APIContext(cmd.Context())
 	defer cancel()
 	data, err := client.Raw(ctx, method, path, body)

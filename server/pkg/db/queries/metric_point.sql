@@ -1,5 +1,5 @@
 -- name: ListMetricPoints :many
-SELECT metric, scope_type, scope_id, at, value, source
+SELECT metric, scope_type, scope_id, at, value, source, updated_at
 FROM metric_point
 WHERE workspace_id = @workspace_id AND at >= @since AND at <= @until
   -- Per-agent rows are job state (RC-703); the endpoint has no agent visibility check.

@@ -187,6 +187,19 @@ func (h *Handler) dashboardProjectVisible(w http.ResponseWriter, r *http.Request
 	return true
 }
 
+// dashboardScope parses the project and squad filters before checking visibility.
+func (h *Handler) dashboardScope(w http.ResponseWriter, r *http.Request, workspaceID string) (pgtype.UUID, string, pgtype.UUID, bool) {
+	projectID, ok := parseProjectIDParam(w, r)
+	if !ok {
+		return pgtype.UUID{}, "", pgtype.UUID{}, false
+	}
+	squadScope, squadID, ok := parseSquadScopeParam(w, r)
+	if !ok || !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
+		return pgtype.UUID{}, "", pgtype.UUID{}, false
+	}
+	return projectID, squadScope, squadID, true
+}
+
 // DashboardUsageDailyResponse is one (date, provider, model) bucket. Cost-side
 // math happens on the client from a per-model pricing table; provider + model
 // stay on the wire so the client can disambiguate bare model ids that collide
@@ -220,15 +233,8 @@ func (h *Handler) GetDashboardUsageDaily(w http.ResponseWriter, r *http.Request)
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	tz := h.resolveViewingTZ(r)
@@ -317,15 +323,8 @@ func (h *Handler) GetDashboardUsageByAgent(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -459,15 +458,8 @@ func (h *Handler) GetDashboardUsageBySquad(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -567,15 +559,8 @@ func (h *Handler) GetDashboardAgentRunTime(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -664,15 +649,8 @@ func (h *Handler) GetDashboardSquadRunTime(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -755,15 +733,8 @@ func (h *Handler) GetDashboardRunTimeDaily(w http.ResponseWriter, r *http.Reques
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	// Slice day buckets in the viewer's tz so the Time / Tasks charts cut
@@ -816,15 +787,8 @@ func (h *Handler) GetDashboardDeliveryDaily(w http.ResponseWriter, r *http.Reque
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	tz := h.resolveViewingTZ(r)
@@ -887,15 +851,8 @@ func (h *Handler) GetDashboardFailuresDaily(w http.ResponseWriter, r *http.Reque
 	if _, ok := h.workspaceMember(w, r, workspaceID); !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	// Same viewer-tz day boundary as every other daily series so the Errors
@@ -945,15 +902,8 @@ func (h *Handler) GetDashboardFailuresByAgent(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)
@@ -1010,15 +960,8 @@ func (h *Handler) GetDashboardFailuresBySquad(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	projectID, ok := parseProjectIDParam(w, r)
+	projectID, squadScope, squadID, ok := h.dashboardScope(w, r, workspaceID)
 	if !ok {
-		return
-	}
-	squadScope, squadID, ok := parseSquadScopeParam(w, r)
-	if !ok {
-		return
-	}
-	if !h.dashboardProjectVisible(w, r, workspaceID, projectID) {
 		return
 	}
 	restricted, ok := h.dashboardRestrictedAgents(w, r, workspaceID, member.Role)

@@ -9,6 +9,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
@@ -23,6 +24,7 @@ type DashboardMetricPoint struct {
 	At        string   `json:"at"`
 	Value     *float64 `json:"value"`
 	Source    string   `json:"source"`
+	UpdatedAt *string  `json:"updated_at,omitempty"`
 }
 
 // GetDashboardMetrics lists the stored points between ?since and ?until
@@ -76,21 +78,29 @@ func (h *Handler) GetDashboardMetrics(w http.ResponseWriter, r *http.Request) {
 
 func dashboardMetricPoint(row db.ListMetricPointsRow) DashboardMetricPoint {
 	point := DashboardMetricPoint{Metric: row.Metric, ScopeType: row.ScopeType, ScopeID: row.ScopeID,
-		At: row.At.Time.Format(time.DateOnly), Source: row.Source}
+		At: row.At.Time.Format(time.DateOnly), Source: row.Source, UpdatedAt: timestampToPtr(row.UpdatedAt)}
 	if row.Value.Valid {
 		point.Value = &row.Value.Float64
 	}
 	return point
 }
 
-// GetPluginMetric serves a closed list of stored queries through the browser bridge.
-func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
+func canReadDashboardQuota(r *http.Request, role string) bool {
+	return !isMachineCredentialActor(r) && capability.Can(role, capability.AppConnectionManage, capability.Resource{Visible: true})
+}
+
+func (h *Handler) dashboardPluginViewer(w http.ResponseWriter, r *http.Request) (service.PluginActionCaller, pluginActor, bool) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if !middleware.IsLoginSession(r.Context()) {
 		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "member_required", "metrics require a signed-in viewer")
-		return
+		return service.PluginActionCaller{}, pluginActor{}, false
 	}
-	caller, actor, ok := h.pluginCaller(w, r, plugincontract.ScopeMetricsRead)
+	return h.pluginCaller(w, r, plugincontract.ScopeMetricsRead)
+}
+
+// GetPluginMetric serves a closed list of stored queries through the browser bridge.
+func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
+	caller, actor, ok := h.dashboardPluginViewer(w, r)
 	if !ok {
 		return
 	}
@@ -99,7 +109,7 @@ func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
 	scope, source := "maker", ""
 	switch name {
 	case "usd_per_merged_pr", "runs_per_merged_pr", "hours_start_to_merge", "wasted_usd_pct", "reverted_or_reopened_pct":
-	case "sub2api_quota_used_percent_5h", "sub2api_quota_used_percent_7d":
+	case "sub2api_quota_used_percent_5h", "sub2api_quota_used_percent_7d", "sub2api_quota_pace_5h", "sub2api_quota_pace_7d":
 		scope, source = "sub2api_account", "sub2api.get_account_quota"
 	default:
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "", "unknown metric query")
@@ -112,10 +122,16 @@ func (h *Handler) GetPluginMetric(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	connector := source != ""
-	if !hidden.Empty() || (connector && !capability.Can(actor.Member.Role, capability.AppConnectionManage, capability.Resource{Visible: true})) {
+	if !hidden.Empty() || (connector && !canReadDashboardQuota(r, actor.Member.Role)) {
 		publicapiv1.WriteProblem(w, r, http.StatusForbidden, "", "metric query is unavailable to this viewer")
 		return
 	}
+	if (name == "sub2api_quota_pace_5h" || name == "sub2api_quota_pace_7d") &&
+		(h.ConnectedApps == nil || !h.ConnectedApps.TeamConnected(r.Context(), caller.WorkspaceID, "sub2api")) {
+		publicapiv1.WriteProblem(w, r, http.StatusConflict, "not_connected", "Sub2API is not connected")
+		return
+	}
+
 	today := time.Now().UTC().Add(7 * time.Hour)
 	rows, err := h.Queries.ListMetricPoints(r.Context(), db.ListMetricPointsParams{
 		WorkspaceID: caller.WorkspaceID, AllScopes: connector,
