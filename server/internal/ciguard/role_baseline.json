@@ -3018,9 +3018,6 @@
   "server/internal/service/plugin_action.go": {
     "09b7c5f36f192e68a4dfc937ac7d2aa41cbe87991dfabe7e136f2b9621c33a59": 1
   },
-  "server/internal/service/plugin_read_grants.go": {
-    "bfeef1bf6db6d02d1f85452f71987415df9e90dfbe2bde52133109930ec4437e": 1
-  },
   "server/internal/service/project_checkin.go": {
     "1c0e17276f054da7d9deb0b7f967deaceb0c7b0b2336e5a52f4cf8b1f7789140": 1
   },
