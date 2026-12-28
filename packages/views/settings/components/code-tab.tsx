@@ -32,7 +32,7 @@ import { deriveGitHubSettings, githubInstallationsOptions, type AgentGitIdentity
 import { cn } from "@multica/ui/lib/utils";
 import { api } from "@multica/core/api";
 import type { Workspace } from "@multica/core/types";
-import { useComposioAvailable } from "../../common/use-composio-available";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { AppLink } from "../../navigation";
 import { useT } from "../../i18n";
 import { openExternal } from "../../platform";
@@ -67,7 +67,7 @@ export function CodeTab() {
   const workspace = useCurrentWorkspace();
   const wsId = useWorkspaceId();
   const paths = useWorkspacePaths();
-  const appsAvailable = useComposioAvailable();
+  const appsAvailable = useAppsAvailable(wsId);
   const qc = useQueryClient();
   const { role, member } = useCurrentMember(wsId);
   const isManager = role === "owner" || role === "admin";
