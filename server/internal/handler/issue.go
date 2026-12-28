@@ -1611,6 +1611,17 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 			results, err = runTextSearch(issueSearchPartialTimeout, sqlQuery, args)
 		}
 	}
+	fuzzyTimedOut := false
+	if err == nil && ctx.Err() == nil {
+		results, err = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+		fuzzyTimedOut = isSearchStatementTimeout(err) || errors.Is(err, context.DeadlineExceeded)
+		if fuzzyTimedOut && allowPartial && ctx.Err() == nil {
+			// A failed fuzzy source also prevents the later comment search.
+			commentsIncomplete = true
+			err = nil
+		}
+	}
+
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
 			return
@@ -1620,7 +1631,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// specific query") from a generic 500. This is the fail-fast
 		// path when GIN search indexes are absent or the database is
 		// overloaded; see runSearchQuery header for context.
-		if isSearchStatementTimeout(err) || deadlinePassed() {
+		if fuzzyTimedOut || isSearchStatementTimeout(err) || deadlinePassed() {
 			writeTimeout()
 			return
 		}
@@ -1631,8 +1642,6 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
-
-	results = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
 
 	var originals []pgtype.UUID
 	var blockerPageIDs []pgtype.UUID

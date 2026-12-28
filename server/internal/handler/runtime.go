@@ -707,18 +707,11 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		customName := pgtype.Text{String: trimmed, Valid: trimmed != ""}
 
 		if req.ApplyToMachine && rt.DaemonID.Valid {
-			// Non-admins may only relabel their own runtimes on the machine;
-			// owners/admins rename every runtime sharing the daemon_id. A NULL
-			// owner filter means "all runtimes on this machine".
-			var ownerFilter pgtype.UUID
-			if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
-				ownerFilter = member.UserID
-			}
 			rows, err := h.Queries.UpdateAgentRuntimeCustomNameByDaemon(r.Context(), db.UpdateAgentRuntimeCustomNameByDaemonParams{
 				CustomName:  customName,
 				WorkspaceID: rt.WorkspaceID,
 				DaemonID:    rt.DaemonID,
-				OwnerID:     ownerFilter,
+				OwnerID:     machineRuntimeOwnerFilter(member, capability.RuntimeManageAny),
 			})
 			if err != nil {
 				slog.Error("UpdateAgentRuntimeCustomNameByDaemon failed", "error", err, "runtime_id", runtimeID)
@@ -832,6 +825,14 @@ func (h *Handler) updateRuntimeMaxConcurrentTasks(ctx context.Context, runtimeID
 	return updated, nil
 }
 
+// A zero owner filter covers all runtimes on the machine.
+func machineRuntimeOwnerFilter(member db.Member, action capability.Capability) pgtype.UUID {
+	if capability.Can(member.Role, action, capability.Resource{Visible: true, Listed: true}) {
+		return pgtype.UUID{}
+	}
+	return member.UserID
+}
+
 // setRuntimesPaused pauses or resumes one runtime, or the caller's runtimes on
 // the whole machine. Like the cap update it takes each runtime's claim lock
 // before committing, so once it returns no claim can still commit against the
@@ -844,9 +845,7 @@ func (h *Handler) setRuntimesPaused(ctx context.Context, rt db.AgentRuntime, mem
 	}
 	if req.ApplyToMachine {
 		params.DaemonID = rt.DaemonID
-		if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
-			params.OwnerID = member.UserID
-		}
+		params.OwnerID = machineRuntimeOwnerFilter(member, capability.RuntimeManageAny)
 	}
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {

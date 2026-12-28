@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +45,10 @@ func TestSearchTypoFallbackKeepsHitsWhenBodiesTimeOut(t *testing.T) {
 	} {
 		h := *testHandler
 		h.TxStarter = slowScoringStarter{txStarter: testPool, column: column}
-		got := h.withTypoFallback(context.Background(), nil, "khuyen mia mua he", 0, 20, parseUUID(testWorkspaceID), true, nil, pgtype.UUID{})
+		got, err := h.withTypoFallback(context.Background(), nil, "khuyen mia mua he", 0, 20, parseUUID(testWorkspaceID), true, nil, pgtype.UUID{})
+		if err == nil {
+			t.Errorf("stalled %s returned no error", column)
+		}
 		var ids []string
 		for _, r := range got {
 			ids = append(ids, uuidToString(r.issue.ID))
@@ -63,7 +68,10 @@ func TestSearchTypoFallbackStopsWhenPageIsFull(t *testing.T) {
 	want := []string{title, description, comment}
 
 	for _, limit := range []int{1, 2, 3} {
-		got := h.withTypoFallback(t.Context(), nil, "quatrz zephyr", 0, limit, parseUUID(testWorkspaceID), true, nil, pgtype.UUID{})
+		got, err := h.withTypoFallback(t.Context(), nil, "quatrz zephyr", 0, limit, parseUUID(testWorkspaceID), true, nil, pgtype.UUID{})
+		if err != nil {
+			t.Fatalf("limit %d: %v", limit, err)
+		}
 		var ids []string
 		for _, row := range got {
 			ids = append(ids, uuidToString(row.issue.ID))
@@ -100,4 +108,35 @@ func TestSearchTreatsFullWidthWildcardsLiterally(t *testing.T) {
 			t.Errorf("issue search %q matched a title without it", q)
 		}
 	}
+}
+
+func TestSearchIssuesReportsIncompleteFuzzyComments(t *testing.T) {
+	query := "quatrz xenon"
+	want := []string{
+		dbfx.Issue(t, "first comment match"),
+		dbfx.Issue(t, "second comment match"),
+	}
+	for _, id := range want {
+		dbfx.Comment(t, id, "quartz xenon")
+	}
+	slices.Sort(want)
+	params := url.Values{"q": {query}, "allow_partial": {"true"}}
+	req := func() *http.Request { return newRequest(http.MethodGet, searchIssuesPath(params), nil) }
+
+	var complete partialSearchResponse
+	testutil.Call(t, testHandler.SearchIssues, req()).Want(http.StatusOK).JSON(&complete)
+	if got := complete.ids(); !slices.Equal(got, want) || complete.CommentsIncomplete != nil {
+		t.Fatalf("complete fuzzy search = %+v, want both comment hits with no incomplete flag", complete)
+	}
+
+	h := *testHandler
+	h.TxStarter = slowScoringStarter{txStarter: testPool, column: "c.content"}
+	var partial partialSearchResponse
+	testutil.Call(t, h.SearchIssues, req()).Want(http.StatusOK).JSON(&partial)
+	if len(partial.Issues) != 0 || partial.CommentsIncomplete == nil || !*partial.CommentsIncomplete {
+		t.Errorf("timed-out fuzzy search = %+v, want empty results with comments_incomplete=true", partial)
+	}
+
+	params.Del("allow_partial")
+	testutil.Call(t, h.SearchIssues, req()).Want(http.StatusServiceUnavailable)
 }
