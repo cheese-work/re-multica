@@ -117,9 +117,6 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 		"applied": false, "usd_difference": nil, "usd_reason": "token_and_price_evidence_missing",
 		"observed_at": time.Now().UTC(), "quota_reason": "account_binding_missing",
 	}
-	if actual.Model != "" && actual.Model == proposed.Model {
-		log["usd_difference"], log["usd_reason"] = 0, "same_model"
-	}
 	raw, err := json.Marshal(log)
 	if err != nil {
 		return err
@@ -202,7 +199,7 @@ func (h *Handler) recordDifficultyCost(ctx context.Context, task db.AgentTaskQue
 		return nil
 	}
 	routing := observation.Routing
-	if routing.Run != uuidToString(task.ID) || routing.Actual == routing.Proposed {
+	if routing.Run != uuidToString(task.ID) {
 		return nil
 	}
 	delta, reason := difficultyCostDelta(routing.Actual, routing.Proposed, usage)
