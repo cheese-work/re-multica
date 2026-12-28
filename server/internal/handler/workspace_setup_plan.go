@@ -205,9 +205,11 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 	}
 	defer rows.Close()
 	dependencies, unresolved := []setupPlanReference{}, []setupPlanReference{}
+	var missingSquadLeader bool
 	for rows.Next() {
 		var ref setupPlanReference
-		if err := rows.Scan(&ref.SourceID, &ref.ReferenceID); err != nil {
+		var requiredLeader bool
+		if err := rows.Scan(&ref.SourceID, &ref.ReferenceID, &requiredLeader); err != nil {
 			writeError(w, 500, "failed to inspect dependencies")
 			return nil
 		}
@@ -222,6 +224,7 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 			ref.TargetID = target
 			dependencies = append(dependencies, ref)
 		} else if builtinStatusKeys[ref.ReferenceID] == "" {
+			missingSquadLeader = missingSquadLeader || requiredLeader
 			ref.Reason = "Reference is unselected or unavailable; no source link or execution is inherited."
 			unresolved = append(unresolved, ref)
 		}
@@ -232,6 +235,9 @@ func (h *Handler) buildWorkspaceSetupPlan(w http.ResponseWriter, r *http.Request
 	}
 	if len(unresolved) > 0 {
 		blockers = append(blockers, "unresolved_references")
+	}
+	if missingSquadLeader {
+		blockers = append(blockers, "squad_leader_required")
 	}
 	// Proposed target IDs are random display data, not snapshot inputs.
 	refs := append(append([]setupPlanReference{}, dependencies...), unresolved...)
@@ -262,7 +268,7 @@ func setupFingerprint(v any) string {
 }
 
 const setupPlanReferencesSQL = `
-SELECT source_id::text, reference_id::text FROM (
+SELECT source_id::text, reference_id::text, s.id IS NOT NULL FROM (
  SELECT id source_id,workflow_id reference_id FROM project WHERE workspace_id=$1 AND workflow_id IS NOT NULL
  UNION
  SELECT id,lead_id FROM project WHERE workspace_id=$1 AND lead_type='agent' AND lead_id IS NOT NULL
@@ -279,7 +285,11 @@ SELECT source_id::text, reference_id::text FROM (
  JOIN agent a ON a.id=m.member_id AND a.workspace_id=s.workspace_id
  WHERE s.workspace_id=$1 AND s.archived_at IS NULL AND m.member_type='agent' AND a.archived_at IS NULL AND a.kind='user'
  UNION
+ SELECT a.id,ask.skill_id FROM agent a JOIN agent_skill ask ON ask.agent_id=a.id
+ JOIN skill ON skill.id=ask.skill_id AND skill.workspace_id=a.workspace_id WHERE a.workspace_id=$1
+ UNION
  SELECT id,assignee_id FROM autopilot WHERE workspace_id=$1 AND assignee_type IN ('agent','squad') AND assignee_id IS NOT NULL
  UNION
  SELECT id,project_id FROM autopilot WHERE workspace_id=$1 AND project_id IS NOT NULL
-) refs ORDER BY source_id,reference_id`
+) refs LEFT JOIN squad s ON s.id=source_id AND s.leader_id=reference_id AND s.workspace_id=$1
+ORDER BY source_id,reference_id`
