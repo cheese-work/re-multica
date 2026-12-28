@@ -1123,55 +1123,20 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		commentSnippetPredicate,
 	))
 
-	commentScope := func(alias string) string {
-		where := alias + ".workspace_id = " + wsParam
-		if terminalStatusesParam != "" || projectParam != "" {
-			where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = %s.issue_id AND %s)", alias, issueWhere)
-		}
-		return where
+	commentWhere := "c.workspace_id = " + wsParam
+	if terminalStatusesParam != "" || projectParam != "" {
+		// Prune comments for ineligible issues before LOWER(c.content) and
+		// aggregation. Repeating the workspace predicate lets the planner drive
+		// comment index lookups from eligible issues.
+		commentWhere += fmt.Sprintf(
+			" AND EXISTS (SELECT 1 FROM issue i WHERE i.id = c.issue_id AND %s)",
+			issueWhere,
+		)
 	}
-	commentWhere := commentScope("c")
 
-	// A small probe chooses the cheaper plan; it never bounds search results.
-	// Sparse matches use GIN; broad matches scan the stored folds.
-	const commentJoin = "comment c JOIN comment_search_body f ON f.comment_id = c.id AND f.workspace_id = c.workspace_id"
-	const commentProjection = "c.issue_id, c.id, c.created_at, c.workspace_id, c.content, f.folded_content"
-	commentInput := "(SELECT " + commentProjection + " FROM " + commentJoin + ") c"
-	commentProbe := ""
-	if indexableSearchTerms(phrase, terms) {
-		patterns := append([]string{phraseContainsParam}, termContainsParams...)
-		predicates := make([]string, 0, len(patterns))
-		for _, pattern := range patterns {
-			predicates = append(predicates, "f.folded_content LIKE "+indexedFoldSQL(pattern))
-		}
-		predicate := "(" + strings.Join(predicates, " OR ") + ")"
-		// A sparse probe already contains all candidate IDs. Hydrate those
-		// rows directly instead of repeating the same GIN rechecks.
-		commentProbe = fmt.Sprintf(`comment_probe AS MATERIALIZED (
-			SELECT f.comment_id FROM comment_search_body f WHERE %s AND %s LIMIT 64
-		),`, commentScope("f"), predicate)
-		commentInput = fmt.Sprintf(`(
-      SELECT %[1]s FROM %[2]s JOIN comment_probe cp ON cp.comment_id = c.id
-      WHERE (SELECT count(*) FROM comment_probe)<64
-      UNION ALL
-      SELECT %[1]s FROM %[2]s WHERE %[3]s AND (SELECT count(*) FROM comment_probe)=64
-     ) c`, commentProjection, commentJoin, commentWhere)
-	} else if !hasNum && len(termContainsParams) > 1 {
-		// A match must contain each term somewhere on the issue. If one term
-		// has a usable trigram, first find its issues across title/description
-		// and comments, then keep ALL comments on those issues for short terms.
-		for n, term := range terms {
-			if !indexableSearchTerms(term, nil) {
-				continue
-			}
-			commentProbe = fmt.Sprintf(`short_term_issues AS MATERIALIZED (
-       SELECT im.issue_id FROM issue_matches im WHERE im.title_term_%d OR im.description_term_%d
-       UNION SELECT f.issue_id FROM comment_search_body f WHERE %s AND f.folded_content LIKE %s
-      ),`, n, n, commentScope("f"), indexedFoldSQL(termContainsParams[n]))
-			commentWhere += " AND c.issue_id IN (SELECT issue_id FROM short_term_issues)"
-			break
-		}
-	}
+	commentProbe, commentInput, commentWhere := buildCommentSearchInput(
+		phrase, terms, hasNum, phraseContainsParam, termContainsParams, commentWhere,
+	)
 
 	// Keep the raw lowercasing for the exact-spelling rank. The fences keep
 	// PostgreSQL from repeating the lowercasing and LIKE flags per row.

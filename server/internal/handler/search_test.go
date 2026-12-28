@@ -395,7 +395,7 @@ func TestBuildSearchQuery_CommentSubqueryWorkspaceScope(t *testing.T) {
 
 	for _, query := range []string{singleQuery, multiQuery} {
 		for _, clause := range []string{
-			"FROM comment_search_body f WHERE f.workspace_id = $4",
+			"FROM comment_search_body c WHERE c.workspace_id = $4",
 			"JOIN comment_probe cp ON cp.comment_id = c.id",
 			"WHERE c.workspace_id = $4",
 			"LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = $4",
@@ -651,8 +651,7 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 			if !strings.Contains(filteredQuery[commentCTEStart:], wantCommentExists) {
 				t.Fatalf("comment_matches CTE missing %q:\n%s", wantCommentExists, filteredQuery[commentCTEStart:])
 			}
-			wantProbeExists := strings.Replace(wantCommentExists, "c.issue_id", "f.issue_id", 1)
-			if strings.Count(filteredQuery, wantCommentExists) != 2 || strings.Count(filteredQuery, wantProbeExists) != 1 {
+			if strings.Count(filteredQuery, wantCommentExists) != 3 {
 				t.Fatalf("project and terminal-status filters should cover the probe, broad scan and final projection:\n%s", filteredQuery)
 			}
 
