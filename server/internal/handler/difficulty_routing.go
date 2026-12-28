@@ -63,7 +63,11 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 		// Infrastructure retries do not establish a model-quality failure.
 		failed = rerunSourceMatchesTaskScope(*task, p) && p.Status == "failed" && (p.FailureReason.String == string(taskfailure.ReasonAgentProcessFailure) || p.FailureReason.String == string(taskfailure.ReasonAgentEmptyOrUnparseableOutput))
 	}
-	work, rule := runpreset.Difficulty(issue.Title, "", pin, failed)
+	request := []string{issue.Description.String, resp.TriggerCommentContent}
+	for _, comment := range resp.CoalescedComments {
+		request = append(request, comment.Content)
+	}
+	work, rule := runpreset.Difficulty(issue.Title, "", pin, failed, request...)
 	actual := struct{ Runtime, Lab, Model string }{Runtime: uuidToString(runtime.ID), Lab: agentreview.LabForModel(resp.Agent.Model), Model: resp.Agent.Model}
 	if actual.Lab == "" {
 		actual.Lab = agentreview.LabForProvider(runtime.Provider)
@@ -72,42 +76,41 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	var tier runpreset.Tier
 	var family string
 	resumed := (resp.PriorSessionID != "" || task.SessionID.Valid && task.SessionID.String != "") && !task.ForceFreshSession
+	var models []ModelEntry
+	if c, _ := h.currentModelCatalog(ctx, actual.Runtime, runtime.Provider); c != nil {
+		models = c.Models
+	}
+	if raw, ok := settings.Policies[uuidToString(agent.ID)]; ok {
+		d, e := runpreset.DecodeDocument(raw)
+		if e != nil {
+			reason = "preset_invalid"
+		} else if b, e := runpreset.BindWork(d, uuidToString(agent.WorkspaceID), uuidToString(agent.ID), actual.Runtime, work, nil, false, catalogSupports(models)); e != nil {
+			reason = e.Error()
+		} else if sameLabTier(agent.Model.String, runtime.Provider, b.Option.Model) {
+			proposed.Model, tier, reason = b.Option.Model, b.Option.Tier, "configured_preset"
+		} else {
+			reason = "preset_lab_mismatch"
+		}
+	} else if claudeFamily(actual.Model) != "" {
+		ordered, e := h.Queries.AgentHasRuntimeOrder(ctx, agent.ID)
+		if e != nil {
+			return e
+		}
+		if !ordered {
+			tier = runpreset.ClaudeDifficultyTier(work, rule)
+			family = "sonnet"
+			if tier == runpreset.Deep {
+				family = "opus"
+			}
+			actual.Lab, proposed.Lab = "anthropic", "anthropic"
+			proposed.Model, reason = claudeTierModel(actual.Model, family, models), "catalog_tier"
+			if proposed.Model == "" {
+				reason = "catalog_tier_unavailable"
+			}
+		}
+	}
 	if resumed {
-		reason = "session_affinity"
-	} else {
-		var models []ModelEntry
-		if c, _ := h.currentModelCatalog(ctx, actual.Runtime, runtime.Provider); c != nil {
-			models = c.Models
-		}
-		if raw, ok := settings.Policies[uuidToString(agent.ID)]; ok {
-			d, e := runpreset.DecodeDocument(raw)
-			if e != nil {
-				reason = "preset_invalid"
-			} else if b, e := runpreset.BindWork(d, uuidToString(agent.WorkspaceID), uuidToString(agent.ID), actual.Runtime, work, nil, false, catalogSupports(models)); e != nil {
-				reason = e.Error()
-			} else if sameLabTier(agent.Model.String, runtime.Provider, b.Option.Model) {
-				proposed.Model, tier, reason = b.Option.Model, b.Option.Tier, "configured_preset"
-			} else {
-				reason = "preset_lab_mismatch"
-			}
-		} else if claudeFamily(actual.Model) != "" {
-			ordered, e := h.Queries.AgentHasRuntimeOrder(ctx, agent.ID)
-			if e != nil {
-				return e
-			}
-			if !ordered {
-				tier = runpreset.ClaudeDifficultyTier(work, rule)
-				family = "sonnet"
-				if tier == runpreset.Deep {
-					family = "opus"
-				}
-				actual.Lab, proposed.Lab = "anthropic", "anthropic"
-				proposed.Model, reason = claudeTierModel(actual.Model, family, models), "catalog_tier"
-				if proposed.Model == "" {
-					reason = "catalog_tier_unavailable"
-				}
-			}
-		}
+		proposed, reason = actual, "session_affinity"
 	}
 	difficulty := map[runpreset.Work]string{runpreset.Routine: "easy", runpreset.Standard: "medium", runpreset.Protected: "hard"}[work]
 	log := map[string]any{

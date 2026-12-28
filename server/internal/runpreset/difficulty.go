@@ -5,24 +5,22 @@ import (
 	"strings"
 )
 
-var destructive = regexp.MustCompile(`(?i)\b(drop|delete|wipe|destroy)\b.*\b(data|table|volume|backup|database)\b`)
+var destructive = regexp.MustCompile(`(?i)\b(?:irreversible|data\s+deletion|(?:drop|delete|wipe|destroy)\s+` +
+	`(?:(?:the|an?|all|old|stale|expired|unused|existing|customer|user|production|test|database|backup)\s+)*` +
+	`(?:data|tables?|volumes?|backups?|databases?))\b`)
 var codePath = regexp.MustCompile(`(?i)\.(go|ts|tsx|js|py|rs|sql|java|kt)\b`)
 
-// Difficulty classifies the current request, never the agent's instructions.
-// Explicit presets win. Destructive work and a failed try use the protected tier.
-func Difficulty(text, specialty string, pin Tier, failed bool) (Work, string) {
+// Difficulty classifies a title and checks additional request text for irreversible work.
+func Difficulty(title, specialty string, pin Tier, failed bool, request ...string) (Work, string) {
 	if w, ok := StepWork(pin); ok {
 		return w, "explicit_preset"
 	}
-	text = strings.ToLower(text)
-	if destructive.MatchString(text) {
-		return Protected, "irreversible"
-	}
-	for _, word := range []string{"delete data", "drop table", "delete volume", "irreversible", "data deletion"} {
-		if strings.Contains(text, word) {
+	for _, part := range append([]string{title}, request...) {
+		if destructive.MatchString(part) {
 			return Protected, "irreversible"
 		}
 	}
+	text := strings.ToLower(title)
 	if failed {
 		return Protected, "failed_attempt"
 	}

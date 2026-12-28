@@ -3,8 +3,10 @@ package handler
 import (
 	"encoding/json"
 	"math"
+	"net/http"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
@@ -121,12 +123,12 @@ func TestDifficultyRoutingResumedSession(t *testing.T) {
 	if err = testHandler.recordDifficultyRouting(t.Context(), &queued, issue, agent, runtime, task); err != nil {
 		t.Fatal(err)
 	}
-	var model, reason string
-	if err = testPool.QueryRow(t.Context(), `SELECT context->'difficulty_routing'->>'proposed_model',context->'difficulty_routing'->>'reason' FROM agent_task_queue WHERE id=$1`, id).Scan(&model, &reason); err != nil {
+	var model, reason, tier string
+	if err = testPool.QueryRow(t.Context(), `SELECT context->'difficulty_routing'->>'proposed_model',context->'difficulty_routing'->>'reason',context->'difficulty_routing'->>'proposed_tier' FROM agent_task_queue WHERE id=$1`, id).Scan(&model, &reason, &tier); err != nil {
 		t.Fatal(err)
 	}
-	if model != "gpt-frontier" || reason != "session_affinity" {
-		t.Fatalf("%s/%s", model, reason)
+	if model != "gpt-frontier" || reason != "session_affinity" || tier != "deep" {
+		t.Fatalf("%s/%s/%s", model, reason, tier)
 	}
 }
 
@@ -238,5 +240,46 @@ func TestDifficultyRoutingCostEvidence(t *testing.T) {
 		if delta, reason := difficultyCostDelta(actual, tc.proposal, tc.usage); delta != nil || reason != tc.reason {
 			t.Errorf("expected unknown (%s), got %v (%s)", tc.reason, delta, reason)
 		}
+	}
+}
+
+func TestDifficultyRoutingClaimRequest(t *testing.T) {
+	const sonnet = "claude-sonnet-5-6"
+	const opus = "claude-opus-5-6"
+	for _, tc := range []struct {
+		name, description, comment, difficulty, rule, model string
+	}{
+		{"description", "Delete the old database volume.", "", "hard", "irreversible", opus},
+		{"trigger comment", "Clean up host resources.", "Wipe the backups.", "hard", "irreversible", opus},
+		{"benign control", "Fix the Delete button in table view. Update migration docs.", "Review the label.", "medium", "default", sonnet},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newSquadBriefingClaimFixture(t, t.Context(), "Difficulty "+tc.name)
+			dbfx.Exec(t, `UPDATE issue SET title='Host cleanup', description=$2 WHERE id=$1`, fx.IssueID, tc.description)
+			dbfx.Exec(t, `UPDATE agent SET model=$2, instructions='Never destroy backups.' WHERE id=$1`, fx.AgentID, sonnet)
+			if err := withModelListStores(t).Put(t.Context(), fx.RuntimeID, []ModelEntry{{ID: sonnet}, {ID: opus}}, nil, true); err != nil {
+				t.Fatal(err)
+			}
+			cols := testutil.Cols{"runtime_id": fx.RuntimeID, "issue_id": fx.IssueID}
+			if tc.comment != "" {
+				cols["trigger_comment_id"] = dbfx.Comment(t, fx.IssueID, tc.comment)
+			}
+			id := dbfx.Task(t, fx.AgentID, cols)
+			req := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+fx.RuntimeID+"/tasks/claim", nil), "runtimeId", fx.RuntimeID)
+			var resp struct {
+				Task *AgentTaskResponse `json:"task"`
+			}
+			testutil.Call(t, testHandler.ClaimTaskByRuntime, req).Want(http.StatusOK).JSON(&resp)
+			if resp.Task == nil || resp.Task.ID != id || resp.Task.Agent == nil || resp.Task.Agent.Model != sonnet {
+				t.Fatalf("expected a Sonnet claim for task %s: %+v", id, resp.Task)
+			}
+			var difficulty, rule, model string
+			dbfx.QueryRow(t, `SELECT context->'difficulty_routing'->>'difficulty',
+				context->'difficulty_routing'->>'rule', context->'difficulty_routing'->>'proposed_model'
+				FROM agent_task_queue WHERE id=$1`, id).Scan(&difficulty, &rule, &model)
+			if difficulty != tc.difficulty || rule != tc.rule || model != tc.model {
+				t.Fatalf("got %s/%s/%s, want %s/%s/%s", difficulty, rule, model, tc.difficulty, tc.rule, tc.model)
+			}
+		})
 	}
 }

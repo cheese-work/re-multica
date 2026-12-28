@@ -11,6 +11,8 @@ func TestDifficultyRules(t *testing.T) {
 		reason     string
 	}{
 		{"drop the backup volume", "", "", false, Protected, "irreversible"},
+		{"destroy databases", "", "", false, Protected, "irreversible"},
+		{"delete button in table view", "", "", false, Standard, "default"},
 		{"README and worker.go", "", "", false, Standard, "default"},
 		{"embrace change", "", "", false, Standard, "default"},
 		{"README typo", "", "", false, Routine, "easy_keyword"},
