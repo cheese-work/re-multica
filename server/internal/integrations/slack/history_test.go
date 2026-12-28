@@ -22,6 +22,8 @@ type fakeHistoryQueries struct {
 	messageIDsErr error
 	outbound      []db.ChannelOutboundMessage
 	outboundErr   error
+	historyLinks  map[string]pgtype.UUID
+	reusableLinks map[string]pgtype.UUID
 }
 
 func (f *fakeHistoryQueries) GetChannelChatSessionBindingBySession(context.Context, db.GetChannelChatSessionBindingBySessionParams) (db.ChannelChatSessionBinding, error) {
@@ -38,6 +40,38 @@ func (f *fakeHistoryQueries) ListChannelOutboundMessageIDsForContext(context.Con
 
 func (f *fakeHistoryQueries) ListChannelOutboundMessagesByIDs(context.Context, db.ListChannelOutboundMessagesByIDsParams) ([]db.ChannelOutboundMessage, error) {
 	return f.outbound, f.outboundErr
+}
+
+func (f *fakeHistoryQueries) GetChannelUserBindingByUserID(_ context.Context, p db.GetChannelUserBindingByUserIDParams) (db.ChannelUserBinding, error) {
+	if p.InstallationID != f.binding.InstallationID {
+		return db.ChannelUserBinding{}, pgx.ErrNoRows
+	}
+	if f.historyLinks == nil {
+		return db.ChannelUserBinding{MulticaUserID: uid(1)}, nil
+	}
+	id, ok := f.historyLinks[p.ChannelUserID]
+	if !ok {
+		return db.ChannelUserBinding{}, pgx.ErrNoRows
+	}
+	return db.ChannelUserBinding{MulticaUserID: id}, nil
+}
+
+func (f *fakeHistoryQueries) FindReusableChannelUserBinding(_ context.Context, p db.FindReusableChannelUserBindingParams) (db.ChannelUserBinding, error) {
+	id, ok := f.reusableLinks[p.ChannelUserID]
+	if !ok || p.WorkspaceID != f.inst.WorkspaceID || p.TeamID != "T1" || p.ChannelType != string(TypeSlack) {
+		return db.ChannelUserBinding{}, pgx.ErrNoRows
+	}
+	return db.ChannelUserBinding{MulticaUserID: id}, nil
+}
+
+func (f *fakeHistoryQueries) GetMemberByUserAndWorkspace(_ context.Context, p db.GetMemberByUserAndWorkspaceParams) (db.Member, error) {
+	if p.WorkspaceID != f.inst.WorkspaceID || p.UserID == uid(2) {
+		return db.Member{}, pgx.ErrNoRows
+	}
+	if p.UserID == uid(3) {
+		return db.Member{}, errors.New("membership unavailable")
+	}
+	return db.Member{}, nil
 }
 
 type fakeHistoryClient struct {
@@ -447,14 +481,12 @@ func TestChannelOverviewLimitClamp(t *testing.T) {
 	}
 }
 
-// TestThreadRecoversBotAttachmentText covers alerting/webhook bots (Grafana
-// cards, incoming webhooks): the body lives in attachments with an empty
-// top-level Text. The root must be recovered, not dropped (MUL-3931 / #4803).
-func TestThreadRecoversBotAttachmentText(t *testing.T) {
+// TestThreadRecoversAttachmentText covers linked authors whose message body
+// is stored in attachments.
+func TestThreadRecoversAttachmentText(t *testing.T) {
 	q := &fakeHistoryQueries{binding: groupBinding("50.000000"), inst: activeSlackInstall()}
 	root := slack.Message{Msg: slack.Msg{
-		Username:  "Grafana",
-		BotID:     "B1",
+		User:      "U1",
 		Timestamp: "50.000000",
 		Attachments: []slack.Attachment{{
 			Fallback: "[FIRING:1] HighLatency prod",
@@ -463,7 +495,7 @@ func TestThreadRecoversBotAttachmentText(t *testing.T) {
 		}},
 	}}
 	fc := &fakeHistoryClient{repliesMsgs: []slack.Message{
-		msg("U1", "@bot what's this alert?", "51.000000"),
+		msg("U2", "@bot what's this alert?", "51.000000"),
 		root,
 	}}
 	h := newTestHistory(q, fc)
@@ -482,8 +514,8 @@ func TestThreadRecoversBotAttachmentText(t *testing.T) {
 	if got.Text != "HighLatency\np99 over threshold" {
 		t.Errorf("root text = %q, want the attachment title and body", got.Text)
 	}
-	if got.Author != "Grafana" {
-		t.Errorf("root author = %q, want Grafana", got.Author)
+	if got.AuthorID != "U1" {
+		t.Errorf("root author ID = %q, want U1", got.AuthorID)
 	}
 }
 
@@ -536,8 +568,7 @@ func TestAttachmentTextPriority(t *testing.T) {
 func TestThreadRecoversBlocksText(t *testing.T) {
 	q := &fakeHistoryQueries{binding: groupBinding("50.000000"), inst: activeSlackInstall()}
 	root := slack.Message{Msg: slack.Msg{
-		Username:  "Webhook",
-		BotID:     "B2",
+		User:      "U1",
 		Timestamp: "50.000000",
 		Blocks: slack.Blocks{BlockSet: []slack.Block{
 			slack.NewHeaderBlock(slack.NewTextBlockObject(slack.PlainTextType, "Deploy failed", false, false)),
@@ -565,8 +596,7 @@ func TestThreadRecoversBlocksText(t *testing.T) {
 func TestThreadRecoversRichTextBlock(t *testing.T) {
 	q := &fakeHistoryQueries{binding: groupBinding("50.000000"), inst: activeSlackInstall()}
 	root := slack.Message{Msg: slack.Msg{
-		Username:  "Webhook",
-		BotID:     "B3",
+		User:      "U1",
 		Timestamp: "50.000000",
 		Blocks: slack.Blocks{BlockSet: []slack.Block{
 			slack.NewRichTextBlock("blk",
@@ -624,5 +654,38 @@ func TestHistoryTargetDerivesRoot(t *testing.T) {
 	}
 	if ch, root := historyTarget(dmBinding()); ch != "D1" || root != "" {
 		t.Errorf("dm: got %q/%q, want D1/<empty>", ch, root)
+	}
+}
+
+func TestHistoryReadsOnlyCurrentLinkedAuthors(t *testing.T) {
+	q := &fakeHistoryQueries{
+		binding: groupBinding("1.0"), inst: activeSlackInstall(),
+		historyLinks:  map[string]pgtype.UUID{"U1": uid(1), "U2": uid(2), "U3": uid(3)},
+		reusableLinks: map[string]pgtype.UUID{"U5": uid(5), "U6": uid(2)},
+	}
+	q.inst.WorkspaceID = uid(4)
+	q.inst.Config = []byte(`{"app_id":"A1","team_id":"T1","bot_user_id":"UBOT","bot_token_encrypted":"eG94Yi10ZXN0"}`)
+	rows := []slack.Message{
+		{Msg: slack.Msg{User: "U1", BotID: "B1", Text: "app message", Timestamp: "6.0"}},
+		msg("U6", "formerly linked on another installation", "8.0"),
+		msg("U5", "linked on another installation", "7.0"),
+		msg("U4", "unlinked", "5.0"),
+		msg("U3", "membership unavailable", "4.0"),
+		msg("U2", "former member", "3.0"),
+		msg("", "no author", "2.0"),
+		msg("U1", "current member", "1.0"),
+	}
+	for _, thread := range []bool{false, true} {
+		h := newTestHistory(q, &fakeHistoryClient{historyMsgs: rows, repliesMsgs: rows})
+		var page channel.HistoryPage
+		var err error
+		if thread {
+			page, err = h.Thread(t.Context(), uid(9), "", channel.HistoryOptions{Limit: len(rows)})
+		} else {
+			page, err = h.ChannelOverview(t.Context(), uid(9), channel.HistoryOptions{Limit: len(rows)})
+		}
+		if err != nil || len(page.Messages) != 2 || page.Messages[0].Text != "current member" || page.Messages[1].Text != "linked on another installation" || page.NextCursor != "1.0" {
+			t.Errorf("thread=%t: messages=%+v cursor=%q err=%v", thread, page.Messages, page.NextCursor, err)
+		}
 	}
 }

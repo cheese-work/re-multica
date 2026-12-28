@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,8 @@ const (
 	recentContextFailureTemporary        = "temporary"
 )
 
+var escapeHistoryText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace
+
 var errRecentContextChannelUnbound = errors.New("lark enricher: missing chat_id for recent context")
 
 // Enricher expands an inbound message's body with context the user
@@ -79,6 +82,9 @@ type InboundEnricherConfig struct {
 	// the production wiring sets DefaultRecentContextSize. Values above
 	// Lark's 50-per-page cap are clamped by the client.
 	RecentContextSize int
+	// RecentContextMembers returns the eligible open IDs for this installation.
+	// A nil lookup disables automatic history.
+	RecentContextMembers func(ctx context.Context, appID string, openIDs []string) map[string]bool
 	// Logger receives best-effort warnings about fetch failures. Nil
 	// uses slog.Default().
 	Logger *slog.Logger
@@ -88,6 +94,7 @@ type inboundEnricher struct {
 	client             APIClient
 	maxForwardChildren int
 	recentContextSize  int
+	recentMembers      func(context.Context, string, []string) map[string]bool
 	logger             *slog.Logger
 }
 
@@ -105,6 +112,7 @@ func NewInboundEnricher(client APIClient, cfg InboundEnricherConfig) Enricher {
 		client:             client,
 		maxForwardChildren: cfg.MaxForwardChildren,
 		recentContextSize:  cfg.RecentContextSize,
+		recentMembers:      cfg.RecentContextMembers,
 		logger:             cfg.Logger,
 	}
 }
@@ -172,7 +180,7 @@ func (e *inboundEnricher) selectContext(msg InboundMessage) (InboundMessage, boo
 		}
 	}
 
-	wantRecent := !startChat && !bareFresh && e.recentContextSize > 0 && msg.ChatType == ChatTypeGroup && msg.AddressedToBot
+	wantRecent := !startChat && !bareFresh && e.recentMembers != nil && e.recentContextSize > 0 && msg.ChatType == ChatTypeGroup && msg.AddressedToBot
 	return msg, wantRecent
 }
 
@@ -283,7 +291,7 @@ func (e *inboundEnricher) Enrich(ctx context.Context, msg InboundMessage, creds 
 			// knows WHO @-mentioned it — not just what they said. Only when the
 			// name resolved (group path); otherwise the body passes through.
 			if name := names[string(msg.SenderOpenID)]; isGroup && name != "" {
-				core = fmt.Sprintf("[%s]: %s", name, msg.Body)
+				core = fmt.Sprintf("[%s]: %s", escapeHistoryText(name), msg.Body)
 			}
 		}
 		if b.Len() > 0 && core != "" {
@@ -457,10 +465,7 @@ func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds Installati
 		if exclude[it.MessageID] {
 			continue
 		}
-		// The Bot's markdown replies are sent as schema-2.0 interactive
-		// cards, which flatten to a zero-signal "[interactive card]"
-		// placeholder — drop them rather than render noise (#5835).
-		if it.SenderType == "app" && it.MessageType == "interactive" {
+		if it.SenderType != "user" || it.SenderID == "" {
 			continue
 		}
 		if inThread {
@@ -479,6 +484,11 @@ func (e *inboundEnricher) fetchRecentItems(ctx context.Context, creds Installati
 			}
 		}
 		kept = append(kept, it)
+	}
+
+	if len(kept) > 0 {
+		members := e.recentMembers(ctx, creds.AppID, senderOpenIDs(kept))
+		kept = slices.DeleteFunc(kept, func(it LarkMessage) bool { return !members[it.SenderID] })
 	}
 
 	// The list endpoint returns newest-first; render oldest-first so the
@@ -521,7 +531,7 @@ func (e *inboundEnricher) renderRecentContextBlock(kept []LarkMessage, names map
 				text = "[empty message]"
 			}
 		}
-		lines = append(lines, fmt.Sprintf("[%s]: %s", label, text))
+		lines = append(lines, fmt.Sprintf("[%s]: %s", escapeHistoryText(label), escapeHistoryText(text)))
 	}
 	return fmt.Sprintf("<recent_context count=\"%d\">\n%s\n</recent_context>",
 		len(kept), strings.Join(lines, "\n"))

@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/channel/engine"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -161,4 +163,23 @@ func textOrNull(s string) pgtype.Text {
 		return pgtype.Text{}
 	}
 	return pgtype.Text{String: s, Valid: true}
+}
+
+// RecentContextMembers checks bindings and current membership for one Lark
+// app using the same identity resolver as inbound messages.
+func (s *InstallationService) RecentContextMembers(ctx context.Context, appID string, openIDs []string) map[string]bool {
+	inst, err := s.queries.GetLarkInstallationByAppID(ctx, appID)
+	if err != nil || InstallationStatus(inst.Status) != InstallationActive {
+		return nil
+	}
+	resolved := engine.ResolvedInstallation{ID: inst.ID, WorkspaceID: inst.WorkspaceID}
+	resolver := feishuIdentityResolver{store: s.queries}
+	members := make(map[string]bool, len(openIDs))
+	for _, id := range openIDs {
+		identity, err := resolver.ResolveSender(ctx, resolved, channel.InboundMessage{
+			Source: channel.Source{SenderID: id},
+		})
+		members[id] = err == nil && identity.UserID.Valid
+	}
+	return members
 }

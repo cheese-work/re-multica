@@ -251,7 +251,7 @@ func TestEnrichNewChatExcludesAutomaticRecentContext(t *testing.T) {
 		MessageID:      "om_trigger",
 	}
 
-	out := enrich(t, fake, in, InboundEnricherConfig{RecentContextSize: 10})
+	out := enrich(t, fake, in, groupCfg())
 
 	if out.Body != "start clean" {
 		t.Fatalf("Body = %q, want only the new Chat message", out.Body)
@@ -277,7 +277,7 @@ func TestEnrichNewChatPreservesExplicitQuotedContext(t *testing.T) {
 		ParentID:       "om_parent",
 	}
 
-	out := enrich(t, fake, in, InboundEnricherConfig{RecentContextSize: 10})
+	out := enrich(t, fake, in, groupCfg())
 
 	if !strings.Contains(out.Body, "explicit context") || !strings.Contains(out.Body, "answer this") {
 		t.Fatalf("Body = %q, want quoted context and command body", out.Body)
@@ -526,7 +526,7 @@ func TestEnrichSelectedContextSurvivesBareControl(t *testing.T) {
 	}
 	fake := newEnricherFake()
 	fake.byChat["group"] = []LarkMessage{textMsg("recent", "author", "recent only", "1000")}
-	out := enrich(t, fake, InboundMessage{MessageType: "text", ChatType: ChatTypeGroup, ChatID: "group", AddressedToBot: true, Body: "/clear", CommandBody: "/clear"}, InboundEnricherConfig{RecentContextSize: 5})
+	out := enrich(t, fake, InboundMessage{MessageType: "text", ChatType: ChatTypeGroup, ChatID: "group", AddressedToBot: true, Body: "/clear", CommandBody: "/clear"}, groupCfg())
 	if out.HasSelectedContext {
 		t.Fatal("automatic recent history must not count as sender-selected input")
 	}
