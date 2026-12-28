@@ -85,7 +85,6 @@ func (c *Client) readPause(id int64, multiplier int) time.Duration {
 const (
 	maxReadCacheEntries = 1024
 	maxReadCacheBytes   = 64 << 20
-	maxFreshReadAge     = 2 * time.Minute
 )
 
 type cachedRead struct {
@@ -138,14 +137,10 @@ func (c *Client) sharedRead(ctx context.Context, id int64, path string) (json.Ra
 		led := false
 		result, err, _ := c.reads.Do(key, func() (any, error) {
 			led = true
-			cached := c.reads.get(key)
 			if wait := c.readPause(id, 1); wait > 0 {
-				if cached.etag != "" && c.now().Sub(cached.validated) <= maxFreshReadAge {
-					return cached, nil
-				}
 				return nil, &RateLimitError{RetryAfter: wait, Shed: true}
 			}
-			fresh, err := c.restDo(ctx, id, http.MethodGet, path, nil, cached)
+			fresh, err := c.restDo(ctx, id, http.MethodGet, path, nil, c.reads.get(key))
 			if err == nil {
 				c.reads.store(key, fresh)
 			}

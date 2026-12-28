@@ -56,12 +56,11 @@ func TestRESTWriteHeadroom(t *testing.T) {
 			c := NewClient("123", newTestClient(t, srv.URL).privateKey, srv.URL, srv.Client())
 			c.now = func() time.Time { return current }
 			ctx := t.Context()
-			var body map[string]any
-			if err := c.GetJSON(ctx, 1, "/repos/o/r/pulls/1", &body); err != nil {
+			if _, err := c.restGet(ctx, 1, "/repos/o/r/pulls/1"); err != nil {
 				t.Fatal(err)
 			}
 			before := coldReads.Load()
-			err := c.GetJSON(ctx, 1, "/repos/o/r/pulls/2", &body)
+			_, err := c.restGet(ctx, 1, "/repos/o/r/pulls/2")
 			if tc.shed {
 				var limited *RateLimitError
 				if !errors.As(err, &limited) || !limited.Shed || coldReads.Load() != before {
@@ -72,13 +71,9 @@ func TestRESTWriteHeadroom(t *testing.T) {
 					t.Fatalf("snapshot error = %v, reached GitHub = %v", err, coldReads.Load() != before)
 				}
 				warm := warmReads.Load()
-				if err := c.GetJSON(ctx, 1, "/repos/o/r/pulls/1", &body); err != nil || warmReads.Load() != warm {
-					t.Fatalf("fresh cached read error = %v, reached GitHub = %v", err, warmReads.Load() != warm)
-				}
-				current = now.Add(3 * time.Minute)
-				err = c.GetJSON(ctx, 1, "/repos/o/r/pulls/1", &body)
+				_, err = c.restGet(ctx, 1, "/repos/o/r/pulls/1")
 				if !errors.As(err, &limited) || !limited.Shed || warmReads.Load() != warm {
-					t.Fatalf("stale cached read error = %v, reached GitHub = %v", err, warmReads.Load() != warm)
+					t.Fatalf("warm read error = %v, reached GitHub = %v", err, warmReads.Load() != warm)
 				}
 			} else if err != nil || coldReads.Load() != before+1 {
 				t.Fatalf("allowed read error = %v, GitHub requests = %d", err, coldReads.Load()-before)
@@ -87,11 +82,11 @@ func TestRESTWriteHeadroom(t *testing.T) {
 			if err := c.PostCommitStatus(ctx, 1, "/repos/o/r/statuses/sha", "success", "ci", "passed"); err != nil || writes.Load() != before+1 {
 				t.Fatalf("write error = %v, GitHub requests = %d", err, writes.Load()-before)
 			}
-			if err := c.GetJSON(ctx, 2, "/repos/o/r/pulls/2", &body); err != nil {
+			if _, err := c.restGet(ctx, 2, "/repos/o/r/pulls/2"); err != nil {
 				t.Fatalf("second installation read: %v", err)
 			}
 			current = reset.Add(time.Second)
-			if err := c.GetJSON(ctx, 1, "/repos/o/r/pulls/2", &body); err != nil {
+			if _, err := c.restGet(ctx, 1, "/repos/o/r/pulls/2"); err != nil {
 				t.Fatalf("after reset: %v", err)
 			}
 		})
@@ -123,9 +118,9 @@ func TestRESTRevalidatesCachedBody(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(t, srv.URL)
 	for range 2 {
-		var body struct{ Title string }
-		if err := c.GetJSON(t.Context(), 1, "/repos/o/r/pulls/1", &body); err != nil || body.Title != "saved" {
-			t.Errorf("title = %q, error = %v", body.Title, err)
+		body, err := c.restGet(t.Context(), 1, "/repos/o/r/pulls/1")
+		if err != nil || string(body) != `{"title":"saved"}` {
+			t.Errorf("body = %s, error = %v", body, err)
 		}
 	}
 	if count := hits.Load(); count != 2 {
@@ -152,8 +147,8 @@ func TestRESTCoalescesConcurrentReads(t *testing.T) {
 		done := make(chan error, readers)
 		for range readers {
 			go func() {
-				var body map[string]any
-				done <- c.GetJSON(t.Context(), 1, "/repos/o/r/pulls/1", &body)
+				_, err := c.restGet(t.Context(), 1, "/repos/o/r/pulls/1")
+				done <- err
 			}()
 		}
 		synctest.Wait()
@@ -165,6 +160,44 @@ func TestRESTCoalescesConcurrentReads(t *testing.T) {
 		}
 		if count := hits.Load(); count != 1 {
 			t.Errorf("GitHub requests = %d, want 1", count)
+		}
+	})
+}
+
+func TestRESTMergeGateDoesNotJoinSnapshotRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var hits atomic.Int32
+		c := newTestClient(t, "http://example.invalid")
+		c.tokens[1] = cachedToken{token: "test", expiry: c.now().Add(time.Hour)}
+		c.httpClient.Transport = quotaTransport(func(*http.Request) (*http.Response, error) {
+			held := true
+			if hits.Add(1) == 1 {
+				<-release
+				held = false
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"held":%t}`, held)))}, nil
+		})
+		const path = "/repos/o/r/pulls/1"
+		snapshot := make(chan error, 1)
+		go func() {
+			_, err := c.restGet(t.Context(), 1, path)
+			snapshot <- err
+		}()
+		synctest.Wait()
+
+		gate := make(chan error, 1)
+		var pr struct{ Held bool }
+		go func() { gate <- c.GetFreshJSON(t.Context(), 1, path, &pr) }()
+		synctest.Wait()
+		count := hits.Load()
+		close(release)
+
+		if err := <-snapshot; err != nil {
+			t.Fatal(err)
+		}
+		if err := <-gate; err != nil || !pr.Held || count != 2 {
+			t.Fatalf("merge gate before snapshot returned: held = %t, requests = %d, err = %v", pr.Held, count, err)
 		}
 	})
 }

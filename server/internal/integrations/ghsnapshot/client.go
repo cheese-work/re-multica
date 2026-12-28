@@ -279,10 +279,6 @@ func grantsRead(permissions map[string]string, permission string) bool {
 // restGet authenticates against a fixed API path. Response bodies and tokens
 // never appear in errors; permission failures must not pause an installation.
 func (c *Client) restGet(ctx context.Context, installationID int64, path string) (json.RawMessage, error) {
-	if path == "/rate_limit" {
-		result, err := c.restDo(ctx, installationID, http.MethodGet, path, nil, cachedRead{})
-		return result.body, err
-	}
 	return c.sharedRead(ctx, installationID, path)
 }
 
@@ -356,13 +352,14 @@ func (c *Client) restDo(ctx context.Context, installationID int64, method, path 
 // ErrStatusesNotWritable means no commit status was sent because statuses:write is not granted.
 var ErrStatusesNotWritable = errors.New("github: installation lacks statuses:write")
 
-// GetJSON decodes a fixed REST API path read with the installation token.
-func (c *Client) GetJSON(ctx context.Context, installationID int64, path string, v any) error {
-	body, err := c.restGet(ctx, installationID, path)
+// GetFreshJSON makes an independent REST request for a decision that needs
+// current GitHub state, such as evaluating the agent-review merge gate.
+func (c *Client) GetFreshJSON(ctx context.Context, installationID int64, path string, v any) error {
+	result, err := c.restDo(ctx, installationID, http.MethodGet, path, nil, cachedRead{})
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(body, v)
+	return json.Unmarshal(result.body, v)
 }
 
 // PostCommitStatus sets one commit status at path, only with a statuses:write grant.
