@@ -403,12 +403,3 @@ export function dashboardFailuresBySquadOptions(
     squadId,
   );
 }
-
-/** The workspace's agent-written cards with their current data. */
-export const dashboardPageOptions = (wsId: string) =>
-  queryOptions({
-    queryKey: [...dashboardKeys.all(wsId), "page"] as const,
-    queryFn: () => api.getDashboardPage(),
-    refetchInterval: 60_000,
-    retry: defaultQueryRetry,
-  });
