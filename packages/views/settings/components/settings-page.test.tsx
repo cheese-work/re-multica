@@ -77,8 +77,8 @@ const shell = vi.hoisted(() => ({
   roleFetching: false,
   v1Enabled: false,
 }));
-vi.mock("../../common/use-composio-available", () => ({
-  useComposioAvailable: () => shell.appsAvailable,
+vi.mock("../../common/use-apps-available", () => ({
+  useAppsAvailable: () => shell.appsAvailable,
 }));
 
 vi.mock("@multica/core/paths", () => ({
@@ -87,7 +87,7 @@ vi.mock("@multica/core/paths", () => ({
     name: "Acme",
     feature_flags: shell.v1Enabled ? { multica_v1: true } : {},
   }),
-  useWorkspacePaths: () => ({ autopilots: () => "/acme/autopilots", apps: () => "/acme/apps" }),
+  useWorkspacePaths: () => ({ autopilots: () => "/acme/autopilots", apps: () => "/acme/apps", skills: () => "/acme/skills" }),
 }));
 vi.mock("@multica/core/workspace/avatar-url", () => ({
   resolvePublicFileUrl: (url: string | null | undefined) => url ?? null,
@@ -443,6 +443,7 @@ describe("SettingsPage information architecture", () => {
       "Personal",
       "Acme",
       "Issues",
+      "Capabilities & infra",
       "Integrations",
     ]);
     const personal = within(nav()).getByRole("region", { name: "Personal" });
@@ -508,9 +509,12 @@ describe("SettingsPage information architecture", () => {
     );
   });
 
-  it("keeps accounts out of settings, sending old links to the Apps page's Accounts", () => {
+  it("offers an Apps link next to Skills and sends old Accounts links to the Apps page's Accounts", () => {
     shell.appsAvailable = true;
     const first = renderWithI18n(<SettingsPage />);
+    const capabilities = within(nav()).getByRole("region", { name: "Capabilities & infra" });
+    expect(within(capabilities).getAllByRole("link").map((link) => link.textContent)).toEqual(["Skills", "Apps"]);
+    expect(within(capabilities).getByRole("link", { name: "Apps" })).toHaveAttribute("href", "/acme/apps");
     expect(within(nav()).queryByRole("link", { name: /Accounts|Connected apps/ })).toBeNull();
     first.unmount();
 

@@ -54,8 +54,8 @@ vi.mock("@multica/core/paths", () => ({
   useCurrentWorkspace: () => workspaceRef.current,
   useWorkspacePaths: () => ({ apps: () => "/acme/apps" }),
 }));
-vi.mock("../../common/use-composio-available", () => ({
-  useComposioAvailable: () => false,
+vi.mock("../../common/use-apps-available", () => ({
+  useAppsAvailable: () => false,
 }));
 vi.mock("../../navigation", () => ({
   AppLink: ({ href, children, className }: { href: string; children: ReactNode; className?: string }) => (

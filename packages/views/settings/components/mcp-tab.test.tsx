@@ -53,6 +53,8 @@ vi.mock("@multica/core/permissions", () => ({
   useCurrentMember: () => ({ role: data.role, isLoading: false }),
 }));
 
+vi.mock("../../common/use-apps-available", () => ({ useAppsAvailable: () => false }));
+
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { McpTab } from "./mcp-tab";
