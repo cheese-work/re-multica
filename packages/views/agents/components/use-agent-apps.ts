@@ -17,6 +17,7 @@ export interface AgentAppRow {
   name: string;
   logo?: string;
   status: AppAccountStatus;
+  invalidPersonal: boolean;
 }
 
 /** The agent's apps with where each stands for the viewer. */
@@ -29,14 +30,14 @@ export function useAgentApps(agentId: string, { enabled = true }: { enabled?: bo
   const rows = useMemo<AgentAppRow[]>(() => {
     const bySlug = new Map<string, AppCatalogEntry>();
     for (const entry of catalog.data?.apps ?? []) bySlug.set(entry.slug, entry);
-    return (appsQuery.data ?? []).filter((app) =>
-      app.account_scope === "team" || (!app.team_only && !bySlug.get(app.toolkit_slug)?.team_only),
-    ).map((app) => {
+    return (appsQuery.data ?? []).map((app) => {
       const entry = bySlug.get(app.toolkit_slug);
+      const teamOnly = app.team_only || entry?.team_only || overview.data?.team_only_toolkits?.includes(app.toolkit_slug);
       return {
         app,
         name: entry?.name || app.toolkit_slug,
         logo: entry?.logo,
+        invalidPersonal: teamOnly === true && app.account_scope === "personal",
         status: appAccountStatus(overview.data, app.account_scope, app.toolkit_slug),
       };
     });

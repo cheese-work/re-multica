@@ -66,6 +66,7 @@ type AppTeamRequestResponse struct {
 type AppsOverviewResponse struct {
 	CatalogMode     string                   `json:"catalog_mode"`
 	AllowedToolkits []string                 `json:"allowed_toolkits"`
+	TeamOnlySlugs   []string                 `json:"team_only_toolkits"`
 	CanManage       bool                     `json:"can_manage"`
 	Team            []AppConnectionResponse  `json:"team"`
 	Personal        []AppConnectionResponse  `json:"personal"`
@@ -321,11 +322,17 @@ func (h *Handler) GetAppsOverview(w http.ResponseWriter, r *http.Request) {
 	resp := AppsOverviewResponse{
 		CatalogMode:     catalog.Mode,
 		AllowedToolkits: append([]string{}, catalog.Allowed...),
+		TeamOnlySlugs:   []string{},
 		CanManage:       isAdmin,
 		Team:            make([]AppConnectionResponse, 0, len(teamRows)),
 		Personal:        make([]AppConnectionResponse, 0, len(personalRows)),
 		AgentApps:       make([]AgentAppResponse, 0, len(agentApps)),
 		TeamRequests:    make([]AppTeamRequestResponse, 0, len(teamRequests)),
+	}
+	for _, app := range h.ConnectedApps.RemoteApps() {
+		if app.TeamOnly() && app.ServesWorkspace(uuidToString(workspaceID)) {
+			resp.TeamOnlySlugs = append(resp.TeamOnlySlugs, app.Slug)
+		}
 	}
 	activeTeam := map[string]bool{}
 	for _, connection := range teamRows {
@@ -1331,10 +1338,10 @@ func (h *Handler) UpdateAgentApps(w http.ResponseWriter, r *http.Request) {
 }
 
 // syncAgentAppsFromAllowlist mirrors a write through the legacy
-// composio_toolkit_allowlist field into agent_app: new slugs join as personal
-// apps at the default level, missing slugs leave, existing ones keep their
-// scope and level.
-func syncAgentAppsFromAllowlist(ctx context.Context, q *db.Queries, agent db.Agent, slugs []string, actorID pgtype.UUID) error {
+// composio_toolkit_allowlist field into agent_app. New apps supporting personal
+// accounts join at the default level. Missing slugs leave, and existing grants
+// keep their scope and level.
+func (h *Handler) syncAgentAppsFromAllowlist(ctx context.Context, q *db.Queries, agent db.Agent, slugs []string, actorID pgtype.UUID) error {
 	existing, err := q.ListAgentApps(ctx, agent.ID)
 	if err != nil {
 		return err
@@ -1350,7 +1357,7 @@ func syncAgentAppsFromAllowlist(ctx context.Context, q *db.Queries, agent db.Age
 			continue
 		}
 		keep = append(keep, slug)
-		if have[slug] {
+		if have[slug] || h.ConnectedApps.TeamOnlyApp(slug) {
 			continue
 		}
 		if _, err := q.UpsertAgentApp(ctx, db.UpsertAgentAppParams{

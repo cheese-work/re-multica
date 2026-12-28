@@ -118,6 +118,27 @@ describe("AppDetailPage", () => {
     expect(document.querySelector('[data-account-row="personal:apify"]')).not.toBeInTheDocument();
   });
 
+  it("keeps personal Connect available when the catalog fails for a regular app", async () => {
+    overview.team_only_toolkits = [];
+    vi.mocked(api.listAppCatalog).mockRejectedValue(new Error("catalog unavailable"));
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: "Connect" })).toBeVisible();
+    const personal = document.querySelector('[data-account-row="personal:notion"]') as HTMLElement;
+    expect(within(personal).getByRole("button", { name: "Connect" })).toBeVisible();
+  });
+
+  it("uses the overview's team-only metadata when the catalog fails", async () => {
+    viewer.role = "admin";
+    overview.can_manage = true;
+    overview.team_only_toolkits = ["apify"];
+    vi.mocked(api.listAppCatalog).mockRejectedValue(new Error("catalog unavailable"));
+    renderPage("apify");
+
+    expect(await screen.findByRole("button", { name: "Connect" })).toBeVisible();
+    expect(document.querySelector('[data-account-row="personal:apify"]')).not.toBeInTheDocument();
+  });
+
   it("keeps domain management with the connected account actions and opens the saved app", async () => {
     const user = userEvent.setup();
     const metadata = { brand: "lark", account_name: "Alex", app_id: "cli_demo", granted_domains: ["docs", "wiki"] };

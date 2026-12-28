@@ -100,6 +100,17 @@ describe("AgentAppsSection", () => {
     expect(within(row("team", "posthog")).getByRole("button", { name: "Ask an admin" })).toBeVisible();
   });
 
+  it("shows saved personal Apify as inactive without offering a personal account", async () => {
+    apps.push({ agent_id: "a1", toolkit_slug: "apify", account_scope: "personal", level: "read", team_only: true });
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "apify", name: "Apify", curated: true, team_only: true },
+    ] });
+    renderSection();
+    expect(await screen.findByText("Not using Apify")).toBeVisible();
+    expect(row("personal", "apify")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Manage" })).toBeVisible();
+  });
+
   it("opens the pre-connect notice for the viewer's own account", async () => {
     const user = userEvent.setup();
     renderSection();

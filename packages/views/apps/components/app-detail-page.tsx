@@ -72,8 +72,10 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
   }
 
   const data = overview.data;
-  const teamOnly = entry?.team_only || data?.agent_apps.some((app) => app.toolkit_slug === toolkitSlug && app.team_only);
-  const showPersonal = !teamOnly && (!!entry || !!data?.personal.some((account) => account.toolkit_slug === toolkitSlug));
+  const teamOnly = entry?.team_only || data?.team_only_toolkits?.includes(toolkitSlug) ||
+    data?.agent_apps.some((app) => app.toolkit_slug === toolkitSlug && app.team_only);
+  const showPersonal = !teamOnly && (!!entry || (catalog.isError && !!data?.team_only_toolkits) ||
+    !!data?.personal.some((account) => account.toolkit_slug === toolkitSlug));
   return (
     <ObjectPage
       type="app"

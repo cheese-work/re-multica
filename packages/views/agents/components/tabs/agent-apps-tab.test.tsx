@@ -92,6 +92,24 @@ describe("AgentAppsTab", () => {
     await waitFor(() => expect(api.updateAgentApps).toHaveBeenCalledWith("a1", { apps: [] }));
   });
 
+  it("repairs a saved personal Apify grant in one action without widening its access level", async () => {
+    vi.mocked(api.listAppCatalog).mockResolvedValue({ catalog_mode: "all", apps: [
+      { slug: "apify", name: "Apify", curated: true, team_only: true },
+    ] });
+    vi.mocked(api.listAgentApps).mockResolvedValue({ apps: [
+      { agent_id: "a1", toolkit_slug: "apify", account_scope: "personal", level: "read", team_only: true },
+    ] });
+    overview.team.push({ id: "team-apify", toolkit_slug: "apify", status: "active", connected_at: "", last_used_at: null });
+    const user = userEvent.setup();
+    renderApps();
+    const toggle = await screen.findByRole("switch", { name: "Enable Apify" });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(api.updateAgentApps).toHaveBeenCalledWith("a1", {
+      apps: [{ toolkit_slug: "apify", account_scope: "team", level: "read" }],
+    }));
+  });
+
   it("lists connected apps and saved grants with icons, excluding unconnected catalog entries", async () => {
     overview.personal = [{ id: "expired-calendar", toolkit_slug: "googlecalendar", status: "expired", connected_at: "", last_used_at: null }];
     renderApps();

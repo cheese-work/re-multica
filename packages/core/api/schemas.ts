@@ -6183,6 +6183,7 @@ const AgentAppSchema = z.object({
 
 export const AppsOverviewSchema = z.object({
   catalog_mode: AppCatalogModeSchema,
+  team_only_toolkits: z.array(z.string()).optional().catch(undefined),
   allowed_toolkits: z.array(z.string()).default([]).catch([]),
   can_manage: z.boolean().default(false).catch(false),
   team: z.array(AppConnectionSchema).default([]),

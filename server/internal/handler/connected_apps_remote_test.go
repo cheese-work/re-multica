@@ -611,6 +611,10 @@ func TestRemoteApps_ApifyInCuratedCatalogAndTeamOnly(t *testing.T) {
 	if !mobbin.Allowed || mobbin.TeamOnly {
 		t.Fatalf("Mobbin catalog entry = %+v, want a remote app with personal scope", mobbin)
 	}
+	overview, _ := f.overview(t, testUserID)
+	if !slices.Contains(overview.TeamOnlySlugs, "apify") || slices.Contains(overview.TeamOnlySlugs, "mobbin") {
+		t.Fatalf("overview team-only toolkits = %v", overview.TeamOnlySlugs)
+	}
 
 	w = f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "apify", "account_scope": "personal"}})
 	if w.Code != http.StatusBadRequest {
@@ -634,5 +638,25 @@ func TestRemoteApps_ApifyInCuratedCatalogAndTeamOnly(t *testing.T) {
 	}
 	if got := f.listRequests(t, testUserID); len(got) != 1 || got[0].AccountScope != "team" {
 		t.Fatalf("team Apify asks = %+v", got)
+	}
+}
+
+func TestRemoteApps_LegacyAllowlistCannotAddPersonalApify(t *testing.T) {
+	f := newRemoteAppsFixture(t)
+	w := httptest.NewRecorder()
+	req := appsReqAs(t, testUserID, http.MethodPut, "/api/agents/"+f.agentID, map[string]any{
+		"composio_toolkit_allowlist": []string{"apify", "mobbin"},
+	})
+	f.h.UpdateAgent(w, withURLParam(req, "id", f.agentID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("update legacy allowlist: %d %s", w.Code, w.Body.String())
+	}
+	var slug, scope string
+	dbfx.QueryRow(t, `SELECT toolkit_slug, account_scope FROM agent_app WHERE agent_id = $1 AND toolkit_slug = 'mobbin'`, f.agentID).Scan(&slug, &scope)
+	if slug != "mobbin" || scope != connectedapps.ScopePersonal {
+		t.Fatalf("legacy Mobbin grant = (%q, %q)", slug, scope)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_app WHERE agent_id=$1 AND toolkit_slug='apify'`, f.agentID); n != 0 {
+		t.Fatalf("legacy allowlist added %d Apify grants", n)
 	}
 }

@@ -104,7 +104,7 @@ function describeApp(
   viewerId: string | null,
 ): DirectoryApp {
   const saved = overview.agent_apps.filter((a) => a.toolkit_slug === slug);
-  const teamOnly = entry?.team_only || saved.some((a) => a.team_only);
+  const teamOnly = entry?.team_only || overview.team_only_toolkits?.includes(slug) || saved.some((a) => a.team_only);
   const uses = teamOnly ? saved.filter((a) => a.account_scope === "team") : saved;
   const usedScopes = new Set(uses.map((a) => a.account_scope));
   const request = teamRequestFor(overview, slug);

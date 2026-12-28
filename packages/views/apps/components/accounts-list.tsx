@@ -44,13 +44,14 @@ export function useAccountRows(overview: AppsOverview | undefined, catalog: AppC
   const wsId = useWorkspaceId();
   const requests = useQuery(myPendingAppRequestsOptions(wsId));
   const entries = new Map(catalog.map((a) => [a.slug, a]));
-  const waiting = (requests.data ?? []).filter(
-    (r) => r.kind === "connect" && r.status === "pending" && r.account_scope === "personal" && !r.team_only && !entries.get(r.toolkit_slug)?.team_only,
-  );
   const teamOnly = new Set([
+    ...(overview?.team_only_toolkits ?? []),
     ...catalog.filter((app) => app.team_only).map((app) => app.slug),
     ...(overview?.agent_apps ?? []).filter((app) => app.team_only).map((app) => app.toolkit_slug),
   ]);
+  const waiting = (requests.data ?? []).filter(
+    (r) => r.kind === "connect" && r.status === "pending" && r.account_scope === "personal" && !r.team_only && !teamOnly.has(r.toolkit_slug),
+  );
   const rows = (scope: AppAccountScope): AppRef[] => {
     if (!overview) return [];
     return accountSlugs(overview, scope, waiting)

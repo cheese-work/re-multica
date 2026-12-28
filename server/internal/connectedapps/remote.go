@@ -207,7 +207,7 @@ func IsBuiltinRemoteApp(slug string) bool {
 
 // RemoteApp returns the remote app for slug when remote apps are enabled.
 func (s *Service) RemoteApp(slug string) (RemoteApp, bool) {
-	if s.remote == nil {
+	if s == nil || s.remote == nil {
 		return RemoteApp{}, false
 	}
 	app, ok := s.remote.apps[NormalizeSlug(slug)]

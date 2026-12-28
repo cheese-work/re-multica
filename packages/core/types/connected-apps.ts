@@ -63,6 +63,7 @@ export interface AppTeamRequest {
 
 export interface AppsOverview {
   catalog_mode: AppCatalogMode;
+  team_only_toolkits?: string[];
   /** The apps of a custom catalog. */
   allowed_toolkits?: string[];
   /** Whether the caller administers team accounts and catalog settings. */

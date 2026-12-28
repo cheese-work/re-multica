@@ -148,7 +148,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
             const name = entry?.name || slug;
             const isCLI = entry?.provider === "multica_cli" || slug === "feishu";
             const hasTeam = !isCLI && connected.has(`team:${slug}`);
-            const teamOnly = app?.team_only || entry?.team_only;
+            const teamOnly = app?.team_only || entry?.team_only || overview.data?.team_only_toolkits?.includes(slug);
             const hasPersonal = !teamOnly && connected.has(`personal:${slug}`);
             const availableScopes = SCOPES.filter((scope) => scope === "team" ? hasTeam : hasPersonal);
             const canUseTeam = !isCLI && canManageTeam && (canAddTeam || app?.account_scope === "team");
@@ -159,6 +159,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
             const isConnected = accountStatus === "connected";
             const lockedTeam = app?.account_scope === "team" && !canManageTeam;
             const canEnable = !!entry && entry.allowed !== false;
+            const repairable = invalidPersonal && canEnable && defaultScope === "team";
             const canRaiseLevel = scope !== "team" || canAddTeam;
             const canConnect = !!app && !invalidPersonal && !isConnected && (
               scope === "personal" || (canManageTeam && (canAddTeam || accountStatus === "needs_reconnecting"))
@@ -177,7 +178,7 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
                   <div className="min-w-0 flex-1 basis-40">
                     <p className={cn("truncate text-body font-medium", !app && "text-muted-foreground")}>{name}</p>
                     <p className={cn("mt-0.5 flex items-start gap-1 text-caption", app && !isConnected ? "text-warning" : "text-muted-foreground")}>
-                      {app ? (
+                      {invalidPersonal ? ts(($) => $.connected_apps.app_page.not_using, { app: name }) : app ? (
                         <>
                           <AccountIcon className="mt-0.5 size-3 shrink-0" />
                           <span>{scopeLabel(scope)} · {statusLabel(accountStatus)}</span>
@@ -232,12 +233,13 @@ export function AgentAppsTab({ agent }: { agent: Agent }) {
                     </RadioGroup>
                   )}
                   <Switch
-                    checked={!!app}
+                    checked={!!app && !repairable}
                     disabled={update.isPending || (app ? lockedTeam : !canEnable || !defaultScope)}
                     aria-label={t(($) => $.tab_body.connected_apps.enable, { app: name })}
                     title={lockedTeam ? t(($) => $.tab_body.connected_apps.team_admin_only) : undefined}
                     onCheckedChange={(checked) => {
-                      if (checked && canEnable && defaultScope) save([...apps, { agent_id: agent.id, toolkit_slug: slug, account_scope: defaultScope, level: "write" }]);
+                      if (checked && repairable) patch(slug, { account_scope: "team" });
+                      else if (checked && canEnable && defaultScope) save([...apps, { agent_id: agent.id, toolkit_slug: slug, account_scope: defaultScope, level: "write" }]);
                       else if (!checked && app && !lockedTeam) save(apps.filter((item) => item.toolkit_slug !== slug));
                     }}
                   />
