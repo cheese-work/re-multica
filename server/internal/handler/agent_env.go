@@ -207,6 +207,11 @@ func (h *Handler) UpdateAgentEnv(w http.ResponseWriter, r *http.Request) {
 		req.CustomEnv = map[string]string{}
 	}
 
+	if err := validateAgentMcpEnv(req.CustomEnv); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	existing, err := h.agentCustomEnv(agent)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to read env")

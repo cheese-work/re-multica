@@ -573,8 +573,8 @@
       "save_failed_toast": "Échec de l'enregistrement des arguments personnalisés"
     },
     "mcp_config": {
-      "managed_title": "Géré par Multica",
-      "managed_empty": "Aucun serveur MCP n'est encore géré par Multica.",
+      "managed_title": "Anciens serveurs MCP",
+      "legacy_hint": "Pour utiliser ces serveurs lors des exécutions, ajoutez-les à la bibliothèque de l’espace de travail et attribuez-les à l’agent.",
       "add_action": "Ajouter un MCP",
       "agent_disabled_badge": "Désactivé pour l'agent",
       "runtime_disabled_badge": "Désactivé dans le runtime",

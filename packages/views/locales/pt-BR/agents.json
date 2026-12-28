@@ -573,8 +573,8 @@
       "save_failed_toast": "Falha ao salvar argumentos personalizados"
     },
     "mcp_config": {
-      "managed_title": "Gerenciado pelo Multica",
-      "managed_empty": "Nenhum servidor MCP é gerenciado pelo Multica ainda.",
+      "managed_title": "Servidores MCP antigos",
+      "legacy_hint": "Para usar esses servidores nas execuções, adicione-os à biblioteca do espaço de trabalho e atribua-os ao agente.",
       "add_action": "Adicionar MCP",
       "agent_disabled_badge": "Desativado no agente",
       "runtime_disabled_badge": "Desativado no runtime",

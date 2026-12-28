@@ -3785,6 +3785,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	if err := errors.Join(envErr, argsErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
+	for key := range customEnv {
+		if isMcpConfigEnv(key) {
+			delete(customEnv, key)
+		}
+	}
 	var mcpConfig json.RawMessage
 	// Quick-create only runs the issue creation command.
 	if !isQuickCreateClaim {

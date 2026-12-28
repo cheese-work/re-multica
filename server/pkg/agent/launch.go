@@ -573,7 +573,7 @@ var launchPrefixBlockedArgs = map[string]map[string]blockedArgMode{
 	"zcode":       zcodeBlockedArgs,
 }
 
-// WithoutMcpConfigOverrides removes Codex MCP overrides from saved launch args.
+// WithoutMcpConfigOverrides removes flags that load MCP configuration or plugins.
 // Other config overrides and the original spelling of retained args are preserved.
 func WithoutMcpConfigOverrides(args []string) []string {
 	if len(args) == 0 {
@@ -583,6 +583,13 @@ func WithoutMcpConfigOverrides(args []string) []string {
 	for i := 0; i < len(args); i++ {
 		arg := unshellQuoteArg(args[i])
 		flag, value, inline := strings.Cut(arg, "=")
+		switch flag {
+		case "--mcp-config", "--additional-mcp-config", "--plugin-dir", "--plugin-url":
+			if !inline && i+1 < len(args) && !strings.HasPrefix(unshellQuoteArg(args[i+1]), "-") {
+				i++
+			}
+			continue
+		}
 		nextValue := (flag == "-c" || flag == "--config") && !inline && i+1 < len(args)
 		switch {
 		case nextValue:

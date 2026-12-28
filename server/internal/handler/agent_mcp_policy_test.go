@@ -27,6 +27,9 @@ func TestAgentWritesRequireWorkspaceMcp(t *testing.T) {
 		{"case insensitive create", "", testUserID, "MCP_CONFIG", config, false, http.StatusBadRequest},
 		{"custom args create", "", testUserID, "custom_args", []string{"-c", "mcp_servers={}"}, false, http.StatusBadRequest},
 		{"custom args update", "", member, "custom_args", []string{"--config=mcp_servers.fixture.enabled=false"}, true, http.StatusBadRequest},
+		{"provider args create", "", testUserID, "custom_args", []string{"--additional-mcp-config", "{}"}, false, http.StatusBadRequest},
+		{"plugin args update", "", member, "custom_args", []string{"--plugin-dir=fixture"}, true, http.StatusBadRequest},
+		{"inline config env create", "", testUserID, "custom_env", map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"}, false, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			method, path, handler := http.MethodPost, "/api/agents", testHandler.CreateAgent
@@ -57,7 +60,10 @@ func TestClaimTaskByRuntime_FiltersStoredMcpOverrides(t *testing.T) {
 	ctx := t.Context()
 	runtimeID := setupWorkspaceMcpClaimFixture(t, ctx, "mcp args", "")
 	dbfx.Exec(t, `UPDATE agent SET custom_args = $1 WHERE runtime_id = $2`,
-		`["-c", "model_reasoning_effort=high", "-c", "mcp_servers.fixture.enabled=true", "--config=mcp_servers={}", "-cmcp_servers.fixture.enabled=true", "--verbose"]`, runtimeID)
+		`["-c", "model_reasoning_effort=high", "-c", "mcp_servers.fixture.enabled=true", "--config=mcp_servers={}", "-cmcp_servers.fixture.enabled=true", "--additional-mcp-config", "{}", "--plugin-dir=fixture", "--plugin-url", "fixture", "--verbose"]`, runtimeID)
+
+	dbfx.Exec(t, `UPDATE agent SET custom_env = $1 WHERE runtime_id = $2`,
+		`{"OPENCODE_CONFIG_CONTENT":"{}", "ORDINARY_SETTING":"kept"}`, runtimeID)
 
 	code, task, raw := claimTaskForTest(t, runtimeID)
 	if code != http.StatusOK || task == nil || task.Agent == nil {
@@ -66,5 +72,20 @@ func TestClaimTaskByRuntime_FiltersStoredMcpOverrides(t *testing.T) {
 	want := []string{"-c", "model_reasoning_effort=high", "--verbose"}
 	if !reflect.DeepEqual(task.Agent.CustomArgs, want) {
 		t.Fatalf("claim args = %q, want %q", task.Agent.CustomArgs, want)
+	}
+	if want := (map[string]string{"ORDINARY_SETTING": "kept"}); !reflect.DeepEqual(task.Agent.CustomEnv, want) {
+		t.Fatal("claim should retain ordinary environment settings only")
+	}
+
+}
+
+func TestAgentEnvWritesRequireWorkspaceMcp(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "MCP env policy", nil)
+	env := map[string]string{"OPENCODE_CONFIG_CONTENT": "{}"}
+	req := newRequest(http.MethodPut, "/api/agents/"+agentID+"/env", map[string]any{"custom_env": env})
+	testutil.Call(t, testHandler.UpdateAgentEnv, withURLParam(req, "id", agentID)).Want(http.StatusBadRequest)
+
+	if err := validateBatchAgentEnvRequest(&BatchUpdateAgentEnvRequest{AgentIDs: []string{agentID}, Set: env}); err == nil {
+		t.Error("batch env validation accepted inline runtime config")
 	}
 }

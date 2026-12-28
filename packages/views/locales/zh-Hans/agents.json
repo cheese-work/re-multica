@@ -550,8 +550,8 @@
       "save_failed_toast": "保存自定义参数失败"
     },
     "mcp_config": {
-      "managed_title": "由 Multica 管理",
-      "managed_empty": "暂无由 Multica 管理的 MCP 服务器。",
+      "managed_title": "旧版 MCP 服务器",
+      "legacy_hint": "要在运行中使用这些服务器，请将它们添加到工作区库并分配给智能体。",
       "add_action": "添加 MCP 服务器",
       "agent_disabled_badge": "已对该智能体关闭",
       "runtime_disabled_badge": "已在运行时中关闭",

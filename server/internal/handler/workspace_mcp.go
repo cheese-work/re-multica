@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // validateWorkspaceMcpServerEntry checks the shape of ONE server entry before
@@ -39,6 +40,26 @@ func validateWorkspaceMcpServerName(name string) error {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
 		default:
 			return errors.New("name may only contain letters, digits, hyphens, and underscores")
+		}
+	}
+	return nil
+}
+
+// These inline runtime configs can supply MCP servers and plugins in addition
+// to ordinary settings, so agent environment writes reserve the whole key.
+func isMcpConfigEnv(key string) bool {
+	switch strings.ToUpper(key) {
+	case "OPENCODE_CONFIG_CONTENT", "DEVECO_CONFIG_CONTENT":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateAgentMcpEnv(env map[string]string) error {
+	for key := range env {
+		if isMcpConfigEnv(key) {
+			return errors.New("custom_env cannot set inline runtime configuration; " + workspaceMcpConfigRequired)
 		}
 	}
 	return nil
