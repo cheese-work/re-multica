@@ -150,11 +150,11 @@ O Claude Code atualiza a partir dos eventos de limite emitidos durante a execuç
 
 ## Configuração local de MCP [#local-mcp]
 
-Quando um agente não tem configuração de MCP salva, o Multica não passa definições de MCP e a ferramenta lê sua própria configuração naquele computador normalmente.
+Quando não há configuração de MCP do Multica para uma execução, o Multica não passa definições de MCP e a ferramenta lê sua própria configuração naquele computador normalmente.
 
-Assim que um agente possui uma configuração de MCP (mesmo que vazia), o Multica gera uma configuração dedicada para cada execução e a entrega à ferramenta; o Claude Code, por exemplo, carrega apenas esse arquivo em modo estrito. Para que servidores já configurados na máquina continuem funcionando, o daemon lê a configuração de MCP em nível de usuário da ferramenta no computador do runtime e faz o merge com a do agente. Para servidores com o mesmo nome, vence a primeira fonte nesta ordem:
+Quando o Multica fornece servidores MCP para uma execução, o Multica gera uma configuração dedicada para cada execução e a entrega à ferramenta; o Claude Code, por exemplo, carrega apenas esse arquivo em modo estrito. Para que servidores já configurados na máquina continuem funcionando, o daemon lê a configuração de MCP em nível de usuário da ferramenta no computador do runtime e faz o merge com a do agente. Para servidores com o mesmo nome, vence a primeira fonte nesta ordem:
 
-1. Servidores gerenciados pelo Multica ou atribuídos da biblioteca de MCP do espaço de trabalho na aba **MCP** do agente;
+1. Servidores atribuídos da biblioteca de MCP do espaço de trabalho na aba **MCP** do agente;
 2. O arquivo de configuração em nível de usuário da ferramenta;
 3. Somente Claude Code: servidores MCP incluídos em plugins habilitados do Claude Code. Os plugins vêm de `enabledPlugins` em `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`); dentro de cada plugin, o daemon segue a ordem do Claude Code: lê primeiro o `.mcp.json` do plugin e depois cada fonte declarada em `mcpServers` no manifesto (um arquivo MCP ou definições de servidor inline), e uma definição posterior de um mesmo nome substitui a anterior por inteiro. `${CLAUDE_PLUGIN_ROOT}` é substituído pela pasta de instalação do plugin; os demais caminhos relativos são mantidos como estão.
 

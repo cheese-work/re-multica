@@ -150,11 +150,11 @@ Claude Code updates from rate-limit events emitted while running tasks; Codex, A
 
 ## Local MCP configuration [#local-mcp]
 
-When an agent has no MCP configuration saved, Multica passes no MCP settings and the tool reads its own configuration on that computer as usual.
+When a run has no MCP configuration from Multica, Multica passes no MCP settings and the tool reads its own configuration on that computer as usual.
 
-Once an agent has an MCP configuration (even an empty one), Multica generates a dedicated configuration for each run and hands it to the tool; Claude Code, for example, loads only that file in strict mode. So that servers already set up on the machine keep working, the daemon reads the tool's user-level MCP configuration on the runtime's computer and merges it with the agent's. For servers with the same name, the first source in this order wins:
+When Multica supplies MCP servers for a run, Multica generates a dedicated configuration for each run and hands it to the tool; Claude Code, for example, loads only that file in strict mode. So that servers already set up on the machine keep working, the daemon reads the tool's user-level MCP configuration on the runtime's computer and merges it with the agent's. For servers with the same name, the first source in this order wins:
 
-1. Servers managed by Multica or assigned from the workspace MCP library on the agent's **MCP** tab;
+1. Servers assigned from the workspace MCP library on the agent's **MCP** tab;
 2. The tool's user-level configuration file;
 3. Claude Code only: MCP servers bundled with enabled Claude Code plugins. Plugins come from `enabledPlugins` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`); within each plugin, the daemon follows Claude Code's order: it reads the plugin's `.mcp.json` first, then each source the manifest's `mcpServers` declares (an MCP file or inline server definitions), and a later definition of a name replaces an earlier one. `${CLAUDE_PLUGIN_ROOT}` is replaced with the plugin's install folder; other relative paths are kept as written.
 
