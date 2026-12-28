@@ -1,8 +1,8 @@
 ### model-connections · Workspace model connections for Claude runs
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #454
 - **Gap:** A Claude daemon needs credentials on its machine or separate connection settings for each agent.
 - **Reproduce:** Open workspace Settings on the upstream pin. An owner cannot pick a default model connection and run a Claude agent through a task-scoped inference lease.
 - **Scope:** `server/internal/modelconnection` provides one workspace default on an enrolled Claude runtime. The server seals the inference key, checks the run claim on every request, and reserves the configured upper charge before dispatch. Host credentials remain available when the connection is disabled.

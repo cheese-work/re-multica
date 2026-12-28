@@ -108,7 +108,7 @@ SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid
 }
 
 // Anthropic's message field is input to protocol validation, independent of workspace authorization.
-const anthropicMessageField = `const messageRoleField = "role"`
+const anthropicMessageField = `"messages": {"role", "content"},`
 
 func rolePolicyLines(path, data string) map[string]int {
 	lines := roleLines(data)
