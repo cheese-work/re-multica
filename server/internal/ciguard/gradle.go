@@ -21,35 +21,49 @@ var gradleKey = regexp.MustCompile(`^` + propertyKey + `$`)
 var pathWords = regexp.MustCompile(`(?:\\ |[^\s"'<>|;&()\x60=])+`)
 var quotedPathWords = regexp.MustCompile(`"[^"\r\n]+"|'[^'\r\n]+'`)
 
-// CheckGradleBashRead blocks explicit file references at the command boundary.
-// Gradle itself reads its user properties without passing the file to the shell.
+var gradleCD = regexp.MustCompile(`^cd(?:[\t ]+(?:--[\t ]+)?([^()<>|;&\x60]+))?$`)
+var gradleCommitMessage = regexp.MustCompile(`^git[\t ]+commit[\t ]+(?:-m|--message)[\t ]+(?:'[^']*'|"[^"$\\\x60]*")$`)
+
+// CheckGradleBashRead checks explicit file and search arguments before the shell runs.
 func CheckGradleBashRead(command, cwd string) string {
-	if !strings.Contains(command, gradlePropertiesName) || gradleCount.MatchString(command) {
-		return ""
-	}
 	home, _ := os.UserHomeDir()
 	custom := os.Getenv("GRADLE_USER_HOME")
-	code := Code(command)
-	atGradleHome, bareProperties := false, false
-	words := append(pathWords.FindAllString(code, -1), quotedPathWords.FindAllString(code, -1)...)
-	for _, word := range words {
-		word = strings.ReplaceAll(strings.Trim(word, "'\""), `\ `, " ")
-		path := gradlePath(word, cwd, home, custom)
-		if filepath.Base(path) == gradlePropertiesName && isGradleHome(filepath.Dir(path), cwd, home, custom) {
-			return gradlePropertiesRefusal
+	current := cwd
+	for _, segment := range segments(command) {
+		segment = strings.TrimSpace(segment)
+		if segment == "" || gradleCount.MatchString(segment) || gradleCommitMessage.MatchString(segment) {
+			continue
 		}
-		atGradleHome = atGradleHome || isGradleHome(path, cwd, home, custom)
-		bareProperties = bareProperties || filepath.Clean(word) == gradlePropertiesName
-	}
-	// A compound command can enter the Gradle directory before reading the file.
-	if atGradleHome && bareProperties {
-		return gradlePropertiesRefusal
+		if dir := gradleCD.FindStringSubmatch(segment); dir != nil {
+			target := strings.TrimSpace(dir[1])
+			if target == "" {
+				target = "~"
+			}
+			current = gradlePath(gradleWord(target), current, home, custom)
+			continue
+		}
+
+		args, _ := commandWords(segment)
+		recursive := gradleRecursiveSearch(args)
+		words := append(pathWords.FindAllString(segment, -1), quotedPathWords.FindAllString(segment, -1)...)
+		for _, dir := range []string{current, cwd} {
+			paths := gradlePropertiesPaths(dir, home, custom)
+			for _, word := range words {
+				path := gradlePath(gradleWord(word), dir, home, custom)
+				if targetsGradleProperties(path, paths, recursive) {
+					return gradlePropertiesRefusal
+				}
+			}
+			if cwd == current {
+				break
+			}
+		}
 	}
 	return ""
 }
 
-// CheckGradleFileRead covers Claude's direct file tools and grep in the Gradle
-// user-home directory. The count exception reports matches without their text.
+// CheckGradleFileRead covers Claude's Read and directory Grep. A count check
+// with a simple property key returns a number without the property value.
 func CheckGradleFileRead(path, cwd, pattern, outputMode string, grep bool) string {
 	if path == "" {
 		if !grep {
@@ -60,14 +74,66 @@ func CheckGradleFileRead(path, cwd, pattern, outputMode string, grep bool) strin
 	home, _ := os.UserHomeDir()
 	custom := os.Getenv("GRADLE_USER_HOME")
 	path = gradlePath(path, cwd, home, custom)
-	protected := filepath.Base(path) == gradlePropertiesName && isGradleHome(filepath.Dir(path), cwd, home, custom)
-	if !protected && !(grep && isGradleHome(path, cwd, home, custom)) {
-		return ""
-	}
-	if grep && outputMode == "count" && gradleKey.MatchString(pattern) {
+	if !targetsGradleProperties(path, gradlePropertiesPaths(cwd, home, custom), grep) ||
+		grep && outputMode == "count" && gradleKey.MatchString(pattern) {
 		return ""
 	}
 	return gradlePropertiesRefusal
+}
+
+func gradleWord(word string) string {
+	return strings.ReplaceAll(strings.Trim(word, "'\""), `\ `, " ")
+}
+
+func gradlePropertiesPaths(cwd, home, custom string) []string {
+	var paths []string
+	if home != "" {
+		paths = append(paths, filepath.Join(home, ".gradle", gradlePropertiesName))
+	}
+	if custom != "" {
+		paths = append(paths, filepath.Join(gradlePath(custom, cwd, home, ""), gradlePropertiesName))
+	}
+	return paths
+}
+
+func targetsGradleProperties(path string, properties []string, recursive bool) bool {
+	for _, file := range properties {
+		if path == file {
+			return true
+		}
+		if strings.ContainsAny(path, "*?[") {
+			if match, _ := filepath.Match(path, file); match {
+				return true
+			}
+		}
+		if recursive {
+			if rel, err := filepath.Rel(path, file); err == nil && filepath.IsLocal(rel) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func gradleRecursiveSearch(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch filepath.Base(args[0]) {
+	case "rg":
+		return true
+	case "grep", "egrep", "fgrep":
+		for _, arg := range args[1:] {
+			if arg == "--" {
+				break
+			}
+			if arg == "--recursive" || arg == "--dereference-recursive" ||
+				strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.ContainsAny(arg, "rR") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func gradlePath(path, cwd, home, custom string) string {
@@ -88,9 +154,4 @@ func gradlePath(path, cwd, home, custom string) string {
 		path = filepath.Join(cwd, path)
 	}
 	return filepath.Clean(path)
-}
-
-func isGradleHome(path, cwd, home, custom string) bool {
-	return home != "" && path == filepath.Join(home, ".gradle") ||
-		custom != "" && path == gradlePath(custom, cwd, home, "")
 }

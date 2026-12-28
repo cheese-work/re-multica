@@ -17,6 +17,7 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 	t.Setenv("GRADLE_USER_HOME", filepath.Join(home, "custom gradle"))
 	t.Setenv(cli.TaskConfigRootEnv, t.TempDir())
 	path := filepath.Join(home, ".gradle", "gradle.properties")
+	project := t.TempDir()
 	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +32,10 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 	}{
 		{"cat", "Bash", map[string]any{"command": "cat " + path}, true},
 		{"grep", "Bash", map[string]any{"command": "grep repository ~/.gradle/gradle.properties"}, true},
+		{"recursive grep", "Bash", map[string]any{"command": "grep -r repository ~/.gradle"}, true},
+		{"recursive grep parent", "Bash", map[string]any{"command": "grep -R repository ~"}, true},
+		{"properties glob", "Bash", map[string]any{"command": "cat ~/.gradle/*.properties"}, true},
+		{"read after cd home", "Bash", map[string]any{"command": "cd ~ && cat .gradle/gradle.properties", "workdir": project}, true},
 		{"grep then fail", "Bash", map[string]any{"command": "grep repository ~/.gradle/gradle.properties; false"}, true},
 		{"home expansion", "Bash", map[string]any{"command": `cat "${HOME}/.gradle/gradle.properties"`}, true},
 		{"custom home", "Bash", map[string]any{"command": `cat "$GRADLE_USER_HOME/gradle.properties"`}, true},
@@ -40,6 +45,9 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 		{"workdir", "Bash", map[string]any{"command": "cat gradle.properties", "workdir": filepath.Dir(path)}, true},
 		{"cd", "Bash", map[string]any{"command": "cd ~/.gradle && cat gradle.properties"}, true},
 		{"count", "Bash", map[string]any{"command": `grep -c '^repositoryPassword=' "$HOME/.gradle/gradle.properties"`}, false},
+		{"count with fallback", "Bash", map[string]any{"command": "grep -c repository " + path + " || true"}, false},
+		{"quoted commit message", "Bash", map[string]any{"command": "git commit -m 'Document " + path + "'"}, false},
+		{"unrelated recursive grep", "Bash", map[string]any{"command": "grep -r repository " + project}, false},
 		{"count with second command", "Bash", map[string]any{"command": "grep -c repository " + path + "; cat " + path}, true},
 		{"count with wrong option", "Bash", map[string]any{"command": "grep -c -l repository " + path}, true},
 		{"build", "Bash", map[string]any{"command": "./gradlew --gradle-user-home ~/.gradle assembleDebug"}, false},
@@ -47,6 +55,8 @@ func TestCIWaitHookGradleProperties(t *testing.T) {
 		{"native Read", "Read", map[string]any{"file_path": path}, true},
 		{"native Grep", "Grep", map[string]any{"path": path, "output_mode": "content"}, true},
 		{"native Grep glob", "Grep", map[string]any{"path": filepath.Dir(path), "glob": "gradle.properties", "output_mode": "content"}, true},
+		{"native Grep parent", "Grep", map[string]any{"path": home, "output_mode": "content"}, true},
+		{"unrelated native Grep", "Grep", map[string]any{"path": project, "output_mode": "content"}, false},
 		{"native Grep count", "Grep", map[string]any{"path": path, "pattern": "^repositoryPassword=", "output_mode": "count"}, false},
 		{"unrelated native Read", "Read", map[string]any{"file_path": filepath.Join(home, "project", "gradle.properties")}, false},
 	} {
