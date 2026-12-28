@@ -64,7 +64,7 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	managedGitHubRemoteBase = gitSrv.URL
 	t.Cleanup(func() { managedGitHubRemoteBase = prevBase })
 
-	var tokenMints atomic.Int32
+	var tokenRequests atomic.Int32
 	var denyMint atomic.Bool
 	var expectedTask atomic.Value
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +93,10 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			tokenMints.Add(1)
+			if tokenRequests.Add(1) == 1 {
+				http.Error(w, "temporary gateway error", http.StatusBadGateway)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
 				Managed:  true,
 				Token:    token,
@@ -165,8 +168,8 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 	if got := readFile(first.Path, "README.md"); got != "first version\n" {
 		t.Fatalf("first checkout README.md = %q", got)
 	}
-	if got := tokenMints.Load(); got != 1 {
-		t.Fatalf("token mints for one checkout = %d, want 1 (clone and identity share one token)", got)
+	if got := tokenRequests.Load(); got != 2 {
+		t.Fatalf("token requests for one checkout = %d, want 2 (one retry, then clone and identity share the token)", got)
 	}
 
 	// Warm cache: the refresh fetch and the checkout of a new file version
@@ -189,8 +192,8 @@ func TestRepoCheckoutHandler_ManagedBotClonesEmptyCacheWithoutHostCredentials(t 
 		}
 		later = append(later, res)
 	}
-	if got := tokenMints.Load(); got != 3 {
-		t.Fatalf("token mints for three checkouts = %d, want 3", got)
+	if got := tokenRequests.Load(); got != 4 {
+		t.Fatalf("token requests for three checkouts = %d, want 4", got)
 	}
 
 	// The token is passed per command only: it must not be written into the

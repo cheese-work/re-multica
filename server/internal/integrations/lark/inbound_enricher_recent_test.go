@@ -23,11 +23,18 @@ func appMsg(id, text, createTime string) LarkMessage {
 
 // groupCfg enables the recent-context prefetch with the production window.
 func groupCfg() InboundEnricherConfig {
-	return InboundEnricherConfig{RecentContextSize: DefaultRecentContextSize}
+	return InboundEnricherConfig{RecentContextSize: DefaultRecentContextSize, RecentContextMembers: allowRecentTestAuthors}
 }
 
-// threadTextMsg is textMsg tagged with a Lark topic (话题) id, so tests
-// can seed a chat whose returned window interleaves several topics.
+func allowRecentTestAuthors(_ context.Context, _ string, openIDs []string) map[string]bool {
+	members := make(map[string]bool, len(openIDs))
+	for _, id := range openIDs {
+		members[id] = true
+	}
+	return members
+}
+
+// threadTextMsg is textMsg tagged with a Lark topic (话题) id.
 func threadTextMsg(id, sender, text, createTime, threadID string) LarkMessage {
 	m := textMsg(id, sender, text, createTime)
 	m.ThreadID = threadID
@@ -60,7 +67,7 @@ func assertNoRecentContextFetchPlaceholder(t *testing.T, body string) {
 // mention in a group (no quote, no forward) gets the surrounding
 // conversation inlined as a <recent_context> block ahead of the user's
 // own message. The trigger message is excluded; speakers are labeled
-// positionally with Bot replies labeled "Bot"; oldest-first ordering.
+// positionally, with app messages omitted and oldest-first ordering.
 func TestEnrichRecentContextGroupMention(t *testing.T) {
 	t.Parallel()
 	fake := newEnricherFake()
@@ -84,10 +91,9 @@ func TestEnrichRecentContextGroupMention(t *testing.T) {
 
 	out := enrich(t, fake, in, groupCfg())
 
-	want := `<recent_context count="3">
+	want := `<recent_context count="2">
 [User 1]: 我改完了登录页
 [User 2]: 明天发布
-[Bot]: 你好
 </recent_context>
 
 总结一下`
@@ -1023,5 +1029,46 @@ func TestEnrichRecentContextSkippedCases(t *testing.T) {
 				t.Errorf("expected no ListChatMessages, got %v", fake.listCalls)
 			}
 		})
+	}
+}
+
+func TestRecentContextWithoutMembershipOmitsHistory(t *testing.T) {
+	fake := newEnricherFake()
+	fake.byChat["oc_g"] = []LarkMessage{
+		textMsg("om_other", "ou_other", "other message", "2000"),
+		appMsg("om_app", "app message", "1000"),
+	}
+	in := InboundMessage{
+		MessageType: "text", MessageID: "om_trigger", ChatID: "oc_g",
+		ChatType: ChatTypeGroup, AddressedToBot: true, Body: "hello", CreateTime: "3000",
+	}
+	if got := enrich(t, fake, in, InboundEnricherConfig{RecentContextSize: 10}).Body; got != in.Body {
+		t.Fatalf("body without membership lookup = %q, want %q", got, in.Body)
+	}
+}
+
+func TestRecentContextIncludesOnlyVerifiedMembersAndEscapesMarkup(t *testing.T) {
+	fake := newEnricherFake()
+	fake.byChat["oc_g"] = []LarkMessage{
+		textMsg("om_unlinked", "ou_unlinked", "unlinked message", "4000"),
+		textMsg("om_former", "ou_former", "former member message", "3000"),
+		textMsg("om_linked", "ou_linked", "<sample> & text", "2000"),
+	}
+	fake.userNames = map[string]string{"ou_linked": "<Member>"}
+	cfg := groupCfg()
+	cfg.RecentContextMembers = func(_ context.Context, appID string, ids []string) map[string]bool {
+		if appID != "cli_test" || strings.Join(ids, ",") != "ou_unlinked,ou_former,ou_linked" {
+			t.Errorf("membership lookup got %q %v", appID, ids)
+		}
+		return map[string]bool{"ou_linked": true}
+	}
+	in := InboundMessage{
+		MessageType: "text", MessageID: "om_trigger", ChatID: "oc_g",
+		ChatType: ChatTypeGroup, AddressedToBot: true, Body: "hello", CreateTime: "5000",
+	}
+	out := NewInboundEnricher(fake, cfg).Enrich(t.Context(), in, InstallationCredentials{AppID: "cli_test"})
+	want := "<recent_context count=\"1\">\n[&lt;Member&gt;]: &lt;sample&gt; &amp; text\n</recent_context>\n\nhello"
+	if out.Body != want {
+		t.Fatalf("body = %q, want %q", out.Body, want)
 	}
 }

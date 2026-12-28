@@ -110,13 +110,13 @@ func TestPluginCollectionDocs(t *testing.T) {
 		t.Fatalf("empty page=%v", empty)
 	}
 	for _, id := range []string{a, b} {
-		out := collectionGet(t, token, "/v1/docs/"+id, testHandler.GetPluginDoc, map[string]string{"doc_id": id}, 200)
+		out := collectionGet(t, token, "/v1/docs/"+id, testHandler.ListPluginDocs, map[string]string{"doc_id": id}, 200)
 		if string(out["content"]) != `"Synthetic content"` {
 			t.Fatal("missing content")
 		}
 	}
 	for _, id := range []string{secret, foreign} {
-		collectionGet(t, token, "/v1/docs/"+id, testHandler.GetPluginDoc, map[string]string{"doc_id": id}, 404)
+		collectionGet(t, token, "/v1/docs/"+id, testHandler.ListPluginDocs, map[string]string{"doc_id": id}, 404)
 	}
 	collectionGet(t, token, "/v1/docs?limit=0", testHandler.ListPluginDocs, nil, 400)
 	collectionGet(t, token, "/v1/docs?cursor=bad", testHandler.ListPluginDocs, nil, 400)
@@ -131,10 +131,10 @@ func TestPluginCollectionNamedPrivateGrants(t *testing.T) {
 		t.Fatalf("page=%v", page)
 	}
 	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 200)
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 200)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 200)
 	// A different installation receives no inherited grant.
 	_, token = collectionToken(t, []string{"issues:read", "docs:read"})
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 404)
 }
 
 func TestPluginCollectionCallbackAndDisabledDocs(t *testing.T) {
@@ -183,7 +183,7 @@ func TestPluginCollectionMemberIgnoresNamedDocGrants(t *testing.T) {
 	otherUser := dbfx.User(t, "Doc owner", "doc-owner@example.test")
 	dbfx.Exec(t, "UPDATE doc SET owner_id=$1 WHERE id=$2", otherUser, doc)
 	id, token := collectionToken(t, []string{"docs:read", "docs:read:" + doc})
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 200)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 200)
 	rec := httptest.NewRecorder()
 	testHandler.ListPluginDocs(rec, pluginActionRequest("GET", "/v1/docs", id, nil, nil))
 	if rec.Code != 200 {
@@ -200,7 +200,7 @@ func TestPluginCollectionMemberIgnoresNamedDocGrants(t *testing.T) {
 		t.Fatalf("member inherited installation grant: %s", rec.Body)
 	}
 	rec = httptest.NewRecorder()
-	testHandler.GetPluginDoc(rec, pluginActionRequest("GET", "/v1/docs/"+doc, id, nil, map[string]string{"doc_id": doc}))
+	testHandler.ListPluginDocs(rec, pluginActionRequest("GET", "/v1/docs/"+doc, id, nil, map[string]string{"doc_id": doc}))
 	if rec.Code != 404 {
 		t.Fatalf("member detail status=%d body=%s", rec.Code, rec.Body)
 	}
@@ -225,7 +225,7 @@ func TestPluginCollectionAdminChoosesGrantsOutsideManifest(t *testing.T) {
 	if denied.Code != 403 {
 		t.Fatalf("non-admin grants: %d %s", denied.Code, denied.Body)
 	}
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 404)
 	dbfx.Exec(t, "UPDATE member SET role='owner' WHERE workspace_id=$1 AND user_id=$2", testWorkspaceID, testUserID)
 	// The published artifact contains no IDs. Consent names these on installation.
 	body := map[string]any{"version_id": uuidToString(installation.PackageVersionID), "granted_scopes": grant}
@@ -234,7 +234,7 @@ func TestPluginCollectionAdminChoosesGrantsOutsideManifest(t *testing.T) {
 	if rec.Code != 201 {
 		t.Fatalf("admin selected IDs: status=%d body=%s", rec.Code, rec.Body)
 	}
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 200)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 200)
 	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 200)
 	// Reinstalling without the extra grants revokes them on an already issued token.
 	body["granted_scopes"] = []string{"issues:read", "docs:read"}
@@ -243,7 +243,7 @@ func TestPluginCollectionAdminChoosesGrantsOutsideManifest(t *testing.T) {
 	if rec.Code != 201 {
 		t.Fatalf("revoke status=%d body=%s", rec.Code, rec.Body)
 	}
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 404)
 	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 404)
 }
 func mustCollectionJSON(t *testing.T, v any) []byte {
@@ -322,11 +322,11 @@ func TestPluginCollectionPreservesCurrentGrants(t *testing.T) {
 	if len(kept) != 4 {
 		t.Fatalf("UI reinstall dropped grants: %v", kept)
 	}
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 200)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 200)
 	// A stale UI preview is not a grant: explicit API revocation wins.
 	installReadGrants(t, version, append(append([]string{}, bases...), "projects:read:"+project), false)
 	installReadGrants(t, version, bases, true)
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 404)
 	collectionGet(t, token, "/v1/issues/"+issue, testHandler.GetPluginIssue, map[string]string{"issue_ref": issue}, 200)
 	installReadGrants(t, version, grants, false)
 	manifest := strings.Replace(handlerTestManifest, `"scopes": ["issues:read", "comments:write", "storage:user"]`, `"scopes": ["docs:read"]`, 1)

@@ -58,6 +58,10 @@
     "hours_ago": "{{count}} ч назад",
     "days_ago": "{{count}} дн назад"
   },
+  "channel_bind": {
+    "confirm_button": "Привязать аккаунт {{platform}}",
+    "confirm_description": "Этот аккаунт {{platform}} сможет запускать агентов в Multica от вашего имени. Продолжайте, только если вы сами запросили эту ссылку у бота."
+  },
   "lark_bind": {
     "page_title": "Привяжите аккаунт Feishu / Lark",
     "redeeming": "Привязка аккаунта…",

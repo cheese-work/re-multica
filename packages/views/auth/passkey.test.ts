@@ -104,6 +104,42 @@ describe("the browser's prompt", () => {
     expect(isPasskeyPromptDismissed("NotAllowedError")).toBe(false);
   });
 
+  it.each([
+    ["registration", createPasskey, mockStartRegistration],
+    ["authentication", getPasskey, mockStartAuthentication],
+  ] as const)("logs the unexpected %s error name and message and rethrows it", async (
+    operation, runPrompt, startPrompt,
+  ) => {
+    const error = new DOMException("The relying party ID is invalid", "SecurityError");
+    startPrompt.mockRejectedValue(error);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      await expect(runPrompt(options)).rejects.toBe(error);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        `Passkey ${operation} failed: SecurityError: The relying party ID is invalid`,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps dismissed prompts and duplicate registration quiet", async () => {
+    const dismissed = named("NotAllowedError");
+    const duplicate = named("InvalidStateError");
+    mockStartAuthentication.mockRejectedValue(dismissed);
+    mockStartRegistration.mockRejectedValue(duplicate);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    try {
+      await expect(getPasskey(options)).rejects.toBe(dismissed);
+      await expect(createPasskey(options)).rejects.toBe(duplicate);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("recognizes a device that already holds a passkey for the account", () => {
     expect(isPasskeyAlreadyOnDevice(named("InvalidStateError"))).toBe(true);
     expect(isPasskeyAlreadyOnDevice(named("NotAllowedError"))).toBe(false);

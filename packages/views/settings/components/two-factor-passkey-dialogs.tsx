@@ -29,6 +29,7 @@ import {
   createPasskey,
   isPasskeyAlreadyOnDevice,
   isPasskeyPromptDismissed,
+  isPasskeySecurityError,
 } from "../../auth/passkey";
 import { useT } from "../../i18n";
 import {
@@ -180,7 +181,11 @@ function AddPasskeyFlow({
           ceremony,
           message: isPasskeyPromptDismissed(err)
             ? t(($) => $.account.two_factor.passkey.dismissed)
-            : t(($) => $.account.two_factor.passkey.create_failed),
+            : isPasskeySecurityError(err)
+              ? t(($) => $.account.two_factor.passkey.address_not_configured, {
+                  host: window.location.host,
+                })
+              : t(($) => $.account.two_factor.passkey.create_failed),
         });
       },
     );

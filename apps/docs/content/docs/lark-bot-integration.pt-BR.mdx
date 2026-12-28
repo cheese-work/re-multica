@@ -44,7 +44,7 @@ Na primeira vez que um membro enviar mensagem ao bot, ele receberá um link de v
 Abra o link e entre no Multica.
 </Step>
 <Step>
-Confirme a conta do espaço de trabalho que deseja vincular.
+Confirme o vínculo da sua conta do Feishu/Lark.
 </Step>
 <Step>
 Volte ao Feishu e envie a mensagem novamente.
@@ -61,7 +61,7 @@ Envie uma mensagem diretamente ao bot. Mensagens consecutivas permanecem na mesm
 
 ### Mencione um agente com `@` em um grupo do Feishu
 
-Adicione o bot ao grupo primeiro, depois digite `@Bot` e descreva o que precisa. O bot responde apenas a mensagens que o mencionam explicitamente com `@`, e cada execução inclui as mensagens mais recentes do grupo como contexto. O agente executa em seu [runtime](/daemon-runtimes) e responde no grupo ou tópico original; para trabalhos que você deseja acompanhar no quadro, crie uma tarefa com `/issue` conforme descrito abaixo.
+Adicione o bot ao grupo primeiro, depois digite `@Bot` e descreva o que precisa. O bot responde apenas a mensagens que o mencionam explicitamente com `@`, e cada execução inclui as mensagens recentes dos membros atuais do workspace que vincularam a conta do Feishu como contexto. O agente executa em seu [runtime](/daemon-runtimes) e responde no grupo ou tópico original; para trabalhos que você deseja acompanhar no quadro, crie uma tarefa com `/issue` conforme descrito abaixo.
 
 Tanto em mensagens diretas quanto em chats em grupo, o prompt de cada execução também lista os IDs do Feishu da mensagem respondida: `chat_id`, `chat_type`, `message_id`, o `thread_id` do tópico quando a mensagem está em um tópico e `sender_open_id` (o `open_id` do remetente). Esses são IDs do Feishu, não do Multica, permitindo que um agente com acesso próprio ao Feishu consulte a mensagem ou conversa original. O `open_id` é específico do app do bot conectado. IDs não registrados pelo Multica são omitidos.
 

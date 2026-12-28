@@ -36,6 +36,7 @@ const (
 
 // historyQueries is the slice of generated queries the reader needs.
 type historyQueries interface {
+	linkedIdentityQueries
 	GetChannelChatSessionBindingBySession(ctx context.Context, arg db.GetChannelChatSessionBindingBySessionParams) (db.ChannelChatSessionBinding, error)
 	GetChannelInstallation(ctx context.Context, arg db.GetChannelInstallationParams) (db.ChannelInstallation, error)
 	ListChannelOutboundMessageIDsForContext(ctx context.Context, arg db.ListChannelOutboundMessageIDsForContextParams) ([]string, error)
@@ -84,6 +85,7 @@ func NewHistory(q historyQueries, decrypt Decrypter, logger *slog.Logger) *Histo
 type slackTarget struct {
 	client          historyClient
 	installationID  pgtype.UUID
+	installation    db.ChannelInstallation
 	bindingID       pgtype.UUID
 	channelID       string
 	threadRoot      string // the session's own thread (empty for a DM)
@@ -126,6 +128,7 @@ func (h *History) resolve(ctx context.Context, chatSessionID pgtype.UUID) (slack
 	return slackTarget{
 		client:          h.newClient(creds.BotToken),
 		installationID:  binding.InstallationID,
+		installation:    inst,
 		bindingID:       binding.ID,
 		channelID:       channelID,
 		threadRoot:      threadRoot,
@@ -172,6 +175,7 @@ func (h *History) ChannelOverview(ctx context.Context, chatSessionID pgtype.UUID
 		return channel.HistoryPage{}, err
 	}
 	raw = filterContextGeneration(raw, opts, start, end, t.botUserID, allowedBotMessages)
+	raw = h.filterHistoryAuthors(ctx, t, raw, true)
 	page := normalizePage(ctx, t.client, h.logger, raw, t.botUserID, limit, true)
 	page.NextCursor = nextCursor
 	page.ChannelType = string(TypeSlack)
@@ -248,6 +252,7 @@ func (h *History) Thread(ctx context.Context, chatSessionID pgtype.UUID, threadI
 		return channel.HistoryPage{}, err
 	}
 	raw = filterContextGeneration(raw, opts, start, end, t.botUserID, allowedBotMessages)
+	raw = h.filterHistoryAuthors(ctx, t, raw, false)
 	page := normalizePage(ctx, t.client, h.logger, raw, t.botUserID, limit, false)
 	page.NextCursor = nextCursor
 	page.ChannelType = string(TypeSlack)
@@ -258,6 +263,45 @@ func (h *History) Thread(ctx context.Context, chatSessionID pgtype.UUID, threadI
 		page.Permalink = source.Permalink
 	}
 	return page, nil
+}
+
+// filterHistoryAuthors keeps the current bot's own route-filtered replies
+// and messages by current members linked to this Slack team and workspace.
+func (h *History) filterHistoryAuthors(ctx context.Context, target slackTarget, raw []slack.Message, overview bool) []slack.Message {
+	inst := engine.ResolvedInstallation{ID: target.installationID, WorkspaceID: target.installation.WorkspaceID, Platform: target.installation}
+	members := make(map[string]bool)
+	allowedAuthor := func(m slack.Message) bool {
+		if m.User == "" {
+			return false
+		}
+		if m.User == target.botUserID {
+			return true
+		}
+		if m.BotID != "" || m.BotProfile != nil || m.SubType == "bot_message" {
+			return false
+		}
+		allowed, checked := members[m.User]
+		if !checked {
+			binding, _, err := lookupLinkedMember(ctx, h.q, inst, m.User)
+			if err != nil && !errors.Is(err, engine.ErrSenderUnbound) && !errors.Is(err, engine.ErrSenderNotMember) {
+				h.logger.WarnContext(ctx, "slack history: author lookup failed", "error", err)
+			}
+			allowed = err == nil && binding.MulticaUserID.Valid
+			members[m.User] = allowed
+		}
+		return allowed
+	}
+
+	kept := make([]slack.Message, 0, len(raw))
+	for _, m := range raw {
+		if allowedAuthor(m) {
+			kept = append(kept, m)
+		} else if overview && m.ReplyCount > 0 {
+			// The root locates eligible replies. Keep only its thread metadata.
+			kept = append(kept, slack.Message{Msg: slack.Msg{Timestamp: m.Timestamp, ReplyCount: m.ReplyCount}})
+		}
+	}
+	return kept
 }
 
 func historyBounds(opts channel.HistoryOptions, target slackTarget) (start, end string) {
@@ -480,17 +524,21 @@ func normalizePage(ctx context.Context, client historyClient, logger *slog.Logge
 	for i := range raw {
 		m := raw[i]
 		text := flattenSlackText(m)
-		if text == "" {
-			continue // genuine join/system/edit marker: no readable body
+		if text == "" && (!overview || m.ReplyCount <= 0) {
+			continue
 		}
 		own := m.User != "" && m.User == botUserID
 		role := channel.HistoryRoleUser
 		if own {
 			role = channel.HistoryRoleAssistant
 		}
+		var author string
+		if text != "" {
+			author = labeler.label(m, own)
+		}
 		hm := channel.HistoryMessage{
 			ID:       m.Timestamp,
-			Author:   labeler.label(m, own),
+			Author:   author,
 			AuthorID: m.User,
 			Role:     role,
 			Text:     text,
@@ -513,11 +561,9 @@ func normalizePage(ctx context.Context, client historyClient, logger *slog.Logge
 const maxDerivedTextLen = 4000
 
 // flattenSlackText renders a Slack message to the plain-text body the history
-// contract promises (channel.HistoryMessage.Text). Alerting/webhook bots
-// (Grafana cards, incoming webhooks) carry their whole body in attachments or
-// Block Kit blocks and leave the top-level Text empty; without this fallback
-// such a message is indistinguishable from a join/system marker and gets
-// dropped (MUL-3931 / #4803). Order: top-level text, then each attachment's
+// contract promises (channel.HistoryMessage.Text). Messages may carry their
+// body in attachments or Block Kit blocks and leave the top-level Text
+// empty. Order: top-level text, then each attachment's
 // rendered text/fields, then last-resort fallback text, then a best-effort
 // blocks flatten. Returns "" only when nothing renderable exists — a real
 // system marker.

@@ -52,7 +52,7 @@ Ouvrez la page **Credentials & Basic Information** et copiez le **Client ID (App
 
 ### Associer vos comptes DingTalk et Multica [#5-associer-vos-comptes-dingtalk-et-multica]
 
-Envoyez un message direct au bot dans DingTalk ou @mentionnez-le dans un groupe pour déclencher une demande d'association. Le bot vous envoie un lien en message direct (valable environ 15 minutes) ; ouvrez-le, et l'association est terminée dès que le message de confirmation s'affiche.
+Envoyez un message direct au bot dans DingTalk ou @mentionnez-le dans un groupe pour déclencher une demande d'association. Le bot vous envoie un lien en message direct (valable environ 15 minutes) ; ouvrez-le et confirmez l’association. L’association est terminée dès que le message de confirmation s'affiche.
 
 </Step>
 </Steps>
@@ -83,13 +83,13 @@ Dans les messages de groupe contenant à la fois du texte et des images, la @men
 
 ### Relancer en citant un message
 
-Utilisez l'action de citation de DingTalk pour sélectionner un message, puis saisissez votre texte. Dans les groupes, vous devez toujours @mentionner le bot. Multica ajoute en tête de votre message, comme contexte pour l'agent, le contenu cité pris en charge que fournit le rappel DingTalk. Un `/issue`, `/new` ou `/clear` présent dans la citation est du contenu cité, pas une commande pour le tour en cours. Les fichiers, messages vocaux et vidéos cités sont joints lorsque DingTalk les fournit. Un historique de discussion fusionné cité arrive uniquement sous la forme de son titre et de son résumé.
+Utilisez l'action de citation de DingTalk pour sélectionner un message, puis saisissez votre texte. Dans les groupes, vous devez toujours @mentionner le bot. Multica ajoute en tête de votre message, comme contexte pour l'agent, le contenu cité pris en charge que fournit le rappel DingTalk. Un `/issue`, `/new` ou `/clear` présent dans la citation est du contenu cité, pas une commande pour le tour en cours. Les fichiers, messages vocaux et vidéos cités sont joints lorsque DingTalk les fournit.
 
 ### Transférer des messages au bot
 
-Les messages transférés, les historiques de discussion fusionnés et les cartes partagées parviennent à l'agent comme contexte marqué comme transféré. Une commande telle que `/issue` présente dans un contenu transféré n'est pas exécutée.
+Les messages transférés et les cartes partagées parviennent à l'agent comme contexte marqué comme transféré. Une commande telle que `/issue` présente dans un contenu transféré n'est pas exécutée.
 
-Dans un historique de discussion fusionné, l'agent reçoit, dans l'ordre, les messages texte et les images qui y sont intégrées. DingTalk ne fournit pas aux bots les images, messages vocaux, vidéos et fichiers envoyés séparément dans un historique fusionné ; l'agent voit un marqueur à leur place. Transférez plutôt ces éléments un par un. Pour une carte de document partagée, l'agent ne reçoit que le lien.
+L’agent voit un avis d’indisponibilité pour les historiques fusionnés transférés ou cités. Transférez les messages un par un pour les partager avec l’agent. Pour une carte de document partagée, l’agent reçoit uniquement le lien.
 
 ### Retour sur le traitement des messages
 

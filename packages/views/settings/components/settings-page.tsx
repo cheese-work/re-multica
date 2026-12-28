@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Lock, Search, X } from "@multica/ui/icons";
+import { BookOpenText, Lock, Plug, Search, X } from "@multica/ui/icons";
 import { prefersReducedMotion } from "@multica/core/appearance";
 import { useV1LayoutOverride } from "@multica/core/navigation";
 import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
@@ -38,6 +38,7 @@ import {
   type SettingsHeaderSlots,
 } from "./settings-layout";
 import { searchSettings } from "./settings-search";
+import { useAppsAvailable } from "../../common/use-apps-available";
 import { HighlightText } from "../../search/highlight-text";
 import { useSettingsSearchIndex } from "./use-settings-search-index";
 import {
@@ -130,6 +131,7 @@ export function SettingsPage({
   extraDeviceTabs = EMPTY_EXTRA_DEVICE_TABS,
 }: SettingsPageProps = {}) {
   const { t } = useT("settings");
+  const { t: tl } = useT("layout");
   const workspace = useCurrentWorkspace();
   const {
     role,
@@ -153,6 +155,21 @@ export function SettingsPage({
     isGuest,
     extraDeviceTabs,
   });
+  const appsAvailable = useAppsAvailable(hideInnerListColumn || isGuest ? "" : workspace?.id ?? "");
+  const navigationGroups = groups.map((group) => group.key === "workspace" ? {
+    ...group,
+    subgroups: group.subgroups.flatMap((subgroup) => subgroup.key === "connections" ? [
+      {
+        key: "capabilities",
+        label: tl(($) => $.v1.settings_capabilities),
+        entries: [
+          { value: "skills", label: tl(($) => $.nav.skills), icon: BookOpenText },
+          ...(appsAvailable ? [{ value: "apps", label: tl(($) => $.nav.apps), icon: Plug }] : []),
+        ],
+      },
+      subgroup,
+    ] : [subgroup]),
+  } : group);
   const location = resolveSettingsLocation(navigation.searchParams);
   const wakeupsMoved = location.tab === "wakeups";
   const wakeupsTarget = wakeupsHref(paths.autopilots());
@@ -168,8 +185,11 @@ export function SettingsPage({
       ? "workspace"
       : location.tab;
   const active = tabByValue.get(candidate) ?? tabs[0]!;
-  const href = (value: string) =>
-    settingsHref(navigation.pathname, navigation.searchParams, value);
+  const href = (value: string) => {
+    if (value === "skills") return paths.skills();
+    if (value === "apps") return paths.apps();
+    return settingsHref(navigation.pathname, navigation.searchParams, value);
+  };
 
   // --- header & sticky mini-title on scroll ---------------------------------
   const [headerTrail, setHeaderTrail] = useState<HTMLElement | null>(null);
@@ -356,7 +376,7 @@ export function SettingsPage({
             value={active.value}
             onChange={(event) => navigation.push(href(event.target.value))}
           >
-            {groups.flatMap((group) =>
+            {navigationGroups.flatMap((group) =>
               group.subgroups.map((subgroup) => (
                 <optgroup
                   key={`${group.key}:${subgroup.key}`}
@@ -427,7 +447,7 @@ export function SettingsPage({
           {query ? (
             searchResults
           ) : (
-            groups.map((group, groupIndex) => (
+            navigationGroups.map((group, groupIndex) => (
               <div
                 key={group.key}
                 className={cn(

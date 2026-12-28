@@ -153,7 +153,7 @@ func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
 	r.Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
 	r.Get(publicapiv1.PathIssues, h.ListPluginIssues)
 	r.Get("/docs", h.ListPluginDocs)
-	r.Get("/docs/{doc_id}", h.GetPluginDoc)
+	r.Get("/docs/{doc_id}", h.ListPluginDocs)
 	r.Get(publicapiv1.PathIssue, h.GetPluginIssue)
 	r.Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
 	r.Get(publicapiv1.PathIssueComments, h.ListPluginComments)
@@ -1423,6 +1423,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				Decrypt:           box.Open,
 				Logger:            slog.Default(),
 				RecentContextSize: telegram.DefaultRecentContextSize,
+				Queries:           queries,
 				AcceptsMedia:      store != nil,
 				MoveChat:          telegram.NewChatMover(queries),
 				AlbumLedger:       telegram.NewAlbumLedger(queries),
@@ -2051,6 +2052,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// ui / manual only. `event` is dispatched by the host off the event
 			// bus; `agent` arrives over MCP rather than this HTTP endpoint.
 			r.Post("/hooks/{key}", h.InvokePluginHook)
+			r.Get("/metrics/{name}", h.GetPluginMetric)
 		})
 	})
 
@@ -3330,8 +3332,9 @@ func buildLarkConnector(installSvc *lark.InstallationService, apiClient lark.API
 	// connector's resolved credentials and runs under the connector's
 	// EnrichTimeout so it cannot overrun the Lark long-conn ACK budget.
 	enricher := lark.NewInboundEnricher(apiClient, lark.InboundEnricherConfig{
-		RecentContextSize: lark.DefaultRecentContextSize,
-		Logger:            slog.Default(),
+		RecentContextSize:    lark.DefaultRecentContextSize,
+		RecentContextMembers: installSvc.RecentContextMembers,
+		Logger:               slog.Default(),
 	})
 	conn, err := lark.NewWSLongConnConnector(lark.WSConnectorConfig{
 		Dialer:              dialer,

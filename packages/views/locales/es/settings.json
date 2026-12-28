@@ -826,6 +826,7 @@
       "secret_set": "Guardado: introduce un valor nuevo para reemplazarlo"
     },
     "scopes": {
+      "metrics_read": "Leer métricas con nombre del espacio de trabajo a las que tiene acceso el usuario",
       "docs_read": "Leer Docs del espacio de trabajo",
       "private_doc_read": "Leer el Doc privado {{id}}",
       "private_project_read": "Leer incidencias del proyecto privado {{id}}",
@@ -1110,6 +1111,7 @@
         "prompt": "Sigue los pasos de tu navegador para crear la llave de acceso.",
         "saving": "Guardando tu llave de acceso...",
         "dismissed": "No se creó la llave de acceso. Inténtalo de nuevo cuando quieras.",
+        "address_not_configured": "Las llaves de acceso no están configuradas para esta dirección ({{host}}).",
         "create_failed": "No se pudo crear una llave de acceso en este dispositivo.",
         "try_again": "Reintentar",
         "exists": "Esta llave de acceso ya está en tu cuenta.",

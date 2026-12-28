@@ -126,7 +126,7 @@ Both tokens are stored encrypted on the Multica server. Tokens are credentials: 
 
 ## First use
 
-The first time a member DMs or @-mentions the Bot, they receive an account binding link. In channels and group chats, the link is delivered privately as an ephemeral message visible only to the sender (if Slack refuses the ephemeral message, the Bot posts a link-free notice asking them to DM it instead). Sign in with the Multica account for that workspace, then return to Slack and send the message again.
+The first time a member DMs or @-mentions the Bot, they receive an account binding link. In channels and group chats, the link is delivered privately as an ephemeral message visible only to the sender (if Slack refuses the ephemeral message, the Bot posts a link-free notice asking them to DM it instead). Sign in with the Multica account for that workspace and confirm the link, then return to Slack and send the message again.
 
 The link is single-use and expires after 15 minutes. Once it expires, message the Bot again for a new one. Multiple Bots in the same Multica workspace can usually reuse an existing binding if they come from the same Slack workspace.
 
@@ -142,7 +142,7 @@ Open the Bot from **Apps** in the Slack sidebar and message it directly. No @-me
 
 Run `/invite @your-bot` to add the Bot to the channel first, then send `@your-bot your request`. Each thread forms its own session; for follow-ups, keep @-mentioning the Bot in the original thread.
 
-The Bot only responds to channel messages that explicitly @-mention it. When it runs, it reads the thread's recent context within the scopes its permissions allow.
+The Bot only responds to channel messages that explicitly @-mention it. An agent can request channel or thread history within the bot’s Slack permissions. History includes messages from linked current workspace members and replies from the connected bot.
 
 Agents can use `multica chat thread [<thread_id>] --output json` to read a thread in the current channel. The JSON includes the Slack `channel_id` when available, plus optional `channel_name` and `permalink` fields. An explicit thread ID selects that thread's source, while each task's prompt identifies its own triggering message or thread. A DM without a thread has no `thread_id`; its history response omits the permalink when there is no specific message to link.
 

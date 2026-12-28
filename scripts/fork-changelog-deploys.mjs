@@ -1,9 +1,6 @@
-// Reads the deploys of the E5 server from GitHub deployments, for the /changelog deploy
-// bars (RC-232). cd-deploy.yml records one deployment for each job that uses the
-// environment, also in a dry run: a deploy is the `deploy` job of a run whose `verify`
-// job was not skipped. A deployment names the workflow's commit, which may be newer than
-// the deployed one, so that comes from the job: its name, or its log for jobs that ran
-// before the name had it. Needs `deployments: read` and `actions: read`.
+// Reads E5 deployment history for the changelog. Verified cutover records carry
+// the served SHA and a run URL. Older automatic records have job URLs and need
+// Actions job lookups to recover the deployed SHA. Needs deployments and Actions read access.
 import { execFileSync } from "node:child_process";
 import { stamp } from "./cd-qualify.mjs";
 
@@ -28,7 +25,9 @@ export const deploymentsFromGraphql = (json) =>
     const [success] = (node?.statuses?.nodes ?? []).filter((status) => status?.state === "SUCCESS" && status.createdAt)
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
     const [, runId, jobId] = /\/actions\/runs\/(\d+)\/job\/(\d+)/.exec(success?.logUrl ?? "") ?? [];
-    return node?.commitOid && jobId ? [{ sha: node.commitOid, createdAt: success.createdAt, runId, jobId }] : [];
+    const [, verifiedRunId] = /\/actions\/runs\/(\d+)$/.exec(success?.logUrl ?? "") ?? [];
+    if (!node?.commitOid || !(runId || verifiedRunId)) return [];
+    return [{ sha: node.commitOid, createdAt: success.createdAt, runId: runId ?? verifiedRunId, jobId }];
   });
 
 const DEPLOY_JOB = /^deploy(?: ([0-9a-f]{40}))?$/;
@@ -72,7 +71,7 @@ async function eachLimited(items, task) {
 // that deploy and older ones sit in the oldest bar.
 async function realDeploys(deployments, options) {
   const deployJobs = new Map(); // job id -> the commit in its name, if any
-  await eachLimited([...new Set(deployments.map((d) => d.runId))], async (run) => {
+  await eachLimited([...new Set(deployments.filter((d) => d.jobId).map((d) => d.runId))], async (run) => {
     // filter=all: a rerun must not drop the deployment of an earlier attempt.
     const response = await readActions(`runs/${run}/jobs?filter=all&per_page=100`, options);
     if (!response.ok) throw new Error(`jobs of run ${run}: HTTP ${response.status}`);
@@ -83,7 +82,8 @@ async function realDeploys(deployments, options) {
       if (name) deployJobs.set(String(job.id), name[1]);
     }
   });
-  const deploys = deployments.filter((d) => deployJobs.has(d.jobId)).map((d) => ({ ...d, sha: deployJobs.get(d.jobId) }));
+  const deploys = deployments.filter((d) => !d.jobId || deployJobs.has(d.jobId))
+    .map((d) => d.jobId ? { ...d, sha: deployJobs.get(d.jobId) } : d);
   await eachLimited(deploys.filter((d) => !d.sha), async (deploy) => {
     deploy.sha = await deployedSha(deploy.jobId, options);
   });

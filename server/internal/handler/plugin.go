@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -36,21 +37,25 @@ func writePluginError(w http.ResponseWriter, err error, fallback string) {
 		writeError(w, http.StatusInternalServerError, fallback)
 		return
 	}
-	switch pluginErr.Kind {
+	writeError(w, pluginErrorStatus(pluginErr.Kind), pluginErr.Message)
+}
+
+func pluginErrorStatus(kind service.PluginErrorKind) int {
+	switch kind {
 	case service.PluginErrorInvalid:
-		writeError(w, http.StatusBadRequest, pluginErr.Message)
+		return http.StatusBadRequest
 	case service.PluginErrorNotFound:
-		writeError(w, http.StatusNotFound, pluginErr.Message)
+		return http.StatusNotFound
 	case service.PluginErrorConflict:
-		writeError(w, http.StatusConflict, pluginErr.Message)
+		return http.StatusConflict
 	case service.PluginErrorForbidden:
-		writeError(w, http.StatusForbidden, pluginErr.Message)
+		return http.StatusForbidden
 	case service.PluginErrorIncompatible:
-		writeError(w, http.StatusUnprocessableEntity, pluginErr.Message)
+		return http.StatusUnprocessableEntity
 	case service.PluginErrorQuota:
-		writeError(w, http.StatusInsufficientStorage, pluginErr.Message)
+		return http.StatusInsufficientStorage
 	default:
-		writeError(w, http.StatusBadGateway, pluginErr.Message)
+		return http.StatusBadGateway
 	}
 }
 
@@ -178,14 +183,20 @@ func (h *Handler) pluginInstallationPayload(ctx context.Context, installation db
 	}, nil
 }
 
+func (h *Handler) writePluginInstallation(w http.ResponseWriter, r *http.Request, installation db.PluginInstallation, status int, fallback string) {
+	payload, err := h.pluginInstallationPayload(r.Context(), installation)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, fallback)
+		return
+	}
+	writeJSON(w, status, payload)
+}
+
 const timeFormatRFC3339 = "2006-01-02T15:04:05Z07:00"
 
 // ListPlugins — GET /api/workspaces/{id}/plugins
 func (h *Handler) ListPlugins(w http.ResponseWriter, r *http.Request) {
-	if !h.requirePluginsV1(w, r) {
-		return
-	}
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDFromURL(r, "id"), "workspace_id")
+	workspaceID, ok := h.pluginWorkspaceFromURL(w, r)
 	if !ok {
 		return
 	}
@@ -215,10 +226,7 @@ type previewPluginRequest struct {
 // Step one of the two-step install. Nothing is written: the response exists so
 // the administrator can read the scope list before consenting.
 func (h *Handler) PreviewPlugin(w http.ResponseWriter, r *http.Request) {
-	if !h.requirePluginsV1(w, r) {
-		return
-	}
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDFromURL(r, "id"), "workspace_id")
+	workspaceID, ok := h.pluginWorkspaceFromURL(w, r)
 	if !ok {
 		return
 	}
@@ -235,6 +243,23 @@ func (h *Handler) PreviewPlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, preview)
 }
 
+func (h *Handler) pluginManagementMember(w http.ResponseWriter, r *http.Request) (pgtype.UUID, db.Member, bool) {
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return pgtype.UUID{}, db.Member{}, false
+	}
+	if !h.requirePluginsV1(w, r) {
+		return pgtype.UUID{}, db.Member{}, false
+	}
+	workspaceIDString := workspaceIDFromURL(r, "id")
+	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDString, "workspace_id")
+	if !ok {
+		return pgtype.UUID{}, db.Member{}, false
+	}
+	member, ok := h.workspaceMember(w, r, workspaceIDString)
+	return workspaceID, member, ok
+}
+
 type installPluginRequest struct {
 	VersionID          string   `json:"version_id"`
 	GrantedScopes      []string `json:"granted_scopes"`
@@ -243,19 +268,7 @@ type installPluginRequest struct {
 
 // InstallPlugin — POST /api/workspaces/{id}/plugins
 func (h *Handler) InstallPlugin(w http.ResponseWriter, r *http.Request) {
-	if isMachineCredentialActor(r) {
-		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
-		return
-	}
-	if !h.requirePluginsV1(w, r) {
-		return
-	}
-	workspaceIDString := workspaceIDFromURL(r, "id")
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDString, "workspace_id")
-	if !ok {
-		return
-	}
-	member, ok := h.workspaceMember(w, r, workspaceIDString)
+	workspaceID, member, ok := h.pluginManagementMember(w, r)
 	if !ok {
 		return
 	}
@@ -269,12 +282,7 @@ func (h *Handler) InstallPlugin(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, err, "failed to install the Plugin")
 		return
 	}
-	payload, err := h.pluginInstallationPayload(r.Context(), installation)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to install the Plugin")
-		return
-	}
-	writeJSON(w, http.StatusCreated, payload)
+	h.writePluginInstallation(w, r, installation, http.StatusCreated, "failed to install the Plugin")
 }
 
 type configurePluginRequest struct {
@@ -297,12 +305,7 @@ func (h *Handler) ConfigurePlugin(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, err, "failed to configure the Plugin")
 		return
 	}
-	payload, err := h.pluginInstallationPayload(r.Context(), updated)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to configure the Plugin")
-		return
-	}
-	writeJSON(w, http.StatusOK, payload)
+	h.writePluginInstallation(w, r, updated, http.StatusOK, "failed to configure the Plugin")
 }
 
 // EnablePlugin — POST /api/workspaces/{id}/plugins/{installationId}/enable
@@ -325,12 +328,7 @@ func (h *Handler) setPluginEnabled(w http.ResponseWriter, r *http.Request, enabl
 		writePluginError(w, err, "failed to update the Plugin")
 		return
 	}
-	payload, err := h.pluginInstallationPayload(r.Context(), updated)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to update the Plugin")
-		return
-	}
-	writeJSON(w, http.StatusOK, payload)
+	h.writePluginInstallation(w, r, updated, http.StatusOK, "failed to update the Plugin")
 }
 
 // UninstallPlugin — DELETE /api/workspaces/{id}/plugins/{installationId}
@@ -347,10 +345,7 @@ func (h *Handler) UninstallPlugin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) pluginInstallationFromURL(w http.ResponseWriter, r *http.Request) (db.PluginInstallation, bool) {
-	if !h.requirePluginsV1(w, r) {
-		return db.PluginInstallation{}, false
-	}
-	workspaceID, ok := parseUUIDOrBadRequest(w, workspaceIDFromURL(r, "id"), "workspace_id")
+	workspaceID, ok := h.pluginWorkspaceFromURL(w, r)
 	if !ok {
 		return db.PluginInstallation{}, false
 	}
@@ -360,4 +355,11 @@ func (h *Handler) pluginInstallationFromURL(w http.ResponseWriter, r *http.Reque
 		return db.PluginInstallation{}, false
 	}
 	return installation, true
+}
+
+func (h *Handler) pluginWorkspaceFromURL(w http.ResponseWriter, r *http.Request) (pgtype.UUID, bool) {
+	if !h.requirePluginsV1(w, r) {
+		return pgtype.UUID{}, false
+	}
+	return parseUUIDOrBadRequest(w, workspaceIDFromURL(r, "id"), "workspace_id")
 }

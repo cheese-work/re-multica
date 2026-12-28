@@ -226,7 +226,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 		Commit struct{ Author struct{ Name string } }
 	}
 	var out agentreview.PR
-	err := client.GetJSON(ctx, pr.InstallationID, path, &meta)
+	err := client.GetFreshJSON(ctx, pr.InstallationID, path, &meta)
 	if err == nil {
 		err = agentReviewPages(ctx, client, pr, path+"/files", meta.Changed, &files)
 	}
@@ -234,7 +234,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 		err = agentReviewPages(ctx, client, pr, path+"/commits", meta.Commits, &commits)
 	}
 	if err == nil {
-		err = client.GetJSON(ctx, pr.InstallationID, path, &again)
+		err = client.GetFreshJSON(ctx, pr.InstallationID, path, &again)
 	}
 	if err == nil && ((again.Labels == nil) != (meta.Labels == nil) || again.Head != meta.Head || again.Base != meta.Base || !slices.Equal(again.Labels, meta.Labels)) {
 		err = errors.New("pull request changed while it was read")
@@ -277,7 +277,7 @@ func (h *Handler) readAgentReviewPR(ctx context.Context, client *ghsnapshot.Clie
 func agentReviewPages[T any](ctx context.Context, client *ghsnapshot.Client, pr db.GithubPullRequest, path string, want int, all *[]T) error {
 	for page := 1; len(*all) < want; page++ {
 		var batch []T
-		if err := client.GetJSON(ctx, pr.InstallationID, fmt.Sprintf("%s?per_page=100&page=%d", path, page), &batch); err != nil {
+		if err := client.GetFreshJSON(ctx, pr.InstallationID, fmt.Sprintf("%s?per_page=100&page=%d", path, page), &batch); err != nil {
 			return err
 		}
 		if len(batch) == 0 {

@@ -3595,13 +3595,13 @@ func TestRunIssueCommentResolution(t *testing.T) {
 	}{
 		{
 			name:       "resolve posts to resolve endpoint",
-			run:        runIssueCommentResolve,
+			run:        issueCommentResolveCmd.RunE,
 			cmdUse:     "resolve",
 			wantMethod: http.MethodPost,
 		},
 		{
 			name:       "unresolve deletes resolve endpoint",
-			run:        runIssueCommentUnresolve,
+			run:        issueCommentUnresolveCmd.RunE,
 			cmdUse:     "unresolve",
 			wantMethod: http.MethodDelete,
 		},
@@ -3663,8 +3663,8 @@ func TestRunIssueCommentPinning(t *testing.T) {
 		run        func(*cobra.Command, []string) error
 		wantMethod string
 	}{
-		{name: "pin posts to pin endpoint", run: runIssueCommentPin, wantMethod: http.MethodPost},
-		{name: "unpin deletes pin endpoint", run: runIssueCommentUnpin, wantMethod: http.MethodDelete},
+		{name: "pin posts to pin endpoint", run: issueCommentPinCmd.RunE, wantMethod: http.MethodPost},
+		{name: "unpin deletes pin endpoint", run: issueCommentUnpinCmd.RunE, wantMethod: http.MethodDelete},
 	}
 
 	for _, tt := range tests {
@@ -4312,7 +4312,7 @@ func TestRunIssueCommentList_TableOutputRequestsSummaryAndCompactAndPrintsTrunca
 			w.Header().Set("X-Multica-Next-Before-Id", "00000000-0000-0000-0000-000000000111")
 			_ = json.NewEncoder(w).Encode([]map[string]any{
 				{
-					"id":         "c1",
+					"id":          "c1",
 					"author_type": "member",
 					"author_id":   "u1",
 					"type":        "comment",

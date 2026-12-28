@@ -127,7 +127,7 @@ func (d *Daemon) autoUpdateLoop(ctx context.Context) {
 	switch {
 	case !pullEnabled:
 		d.logger.Info("auto-update: disabled")
-	case !isReleaseVersion(d.cfg.CLIVersion) && !(d.updatesFromMirror() && cli.IsMirrorVersion(d.cfg.CLIVersion)):
+	case !isReleaseVersion(d.cfg.CLIVersion) && !((d.updatesFromMirror() || cli.UsesForkCLIRelease()) && cli.IsMirrorVersion(d.cfg.CLIVersion)):
 		d.logger.Info("auto-update: skipped (not a release build)", "version", d.cfg.CLIVersion)
 		pullEnabled = false
 	}

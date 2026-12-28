@@ -221,7 +221,7 @@ func TestProjectPluginDocsDenyInstallGrant(t *testing.T) {
 	if string(page["total"]) != "0" {
 		t.Fatalf("named plugin grants widened scope: %s", page["total"])
 	}
-	collectionGet(t, token, "/v1/docs/"+doc, testHandler.GetPluginDoc, map[string]string{"doc_id": doc}, 404)
+	collectionGet(t, token, "/v1/docs/"+doc, testHandler.ListPluginDocs, map[string]string{"doc_id": doc}, 404)
 	var entries []map[string]any
 	if err := json.Unmarshal(page["docs"], &entries); err != nil || len(entries) != 0 {
 		t.Fatalf("plugin docs: %s", page["docs"])

@@ -31,6 +31,9 @@ func (h *Handler) withTypoFallback(ctx context.Context, found []searchResult, qu
 	ctx, cancel := context.WithTimeout(ctx, fuzzySearchTimeout)
 	defer cancel()
 	for _, source := range fuzzySources {
+		if len(found) >= limit {
+			break
+		}
 		sqlQuery, args := buildFuzzySearchQuery(source, query, workspaceID, limit, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
 		near, err := dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {

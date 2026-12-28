@@ -3,6 +3,7 @@ package telegram
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
@@ -73,5 +74,19 @@ func TestForwardedPhotoKeepsItsFile(t *testing.T) {
 	raw, err := decodeTelegramRaw(msg)
 	if err != nil || len(raw.Media) != 1 || raw.Media[0].FileID != "p1" || raw.Media[0].PlaceholderIndex != 0 {
 		t.Fatalf("raw = %+v, err = %v", raw, err)
+	}
+}
+
+func TestContextFileMarkersMatchEscapedBody(t *testing.T) {
+	document := `"document":{"file_id":"doc","file_name":"notes<A&B>.pdf"}`
+	forward := forwardTestInbound(t, "private", document, true)
+	quoted := forwardTestInbound(t, "private", `"text":"read","reply_to_message":{"message_id":4,`+document+`}`, false)
+	const marker = "[File: notes&lt;A&amp;B&gt;.pdf]"
+	for _, msg := range []channel.InboundMessage{forward, quoted} {
+		raw, err := decodeTelegramRaw(msg)
+		if err != nil || len(raw.Media) != 1 || raw.Media[0].Placeholder != marker ||
+			raw.Media[0].PlaceholderIndex != 0 || !strings.Contains(msg.Text, marker) {
+			t.Fatalf("text = %q, media = %+v, err = %v", msg.Text, raw.Media, err)
+		}
 	}
 }
