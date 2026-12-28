@@ -22,7 +22,7 @@ var (
 		`\s*\{\{-?\s*index\s+\(split\s+\.\s+"="\)\s+0\s*-?\}\}` +
 		`(?:\s|\\n|\{\{-?\s*(?:println|"\\n")\s*-?\}\})*\{\{-?\s*end\s*-?\}\}`)
 	// The environment, or an object that holds it: the whole result or .Config.
-	envWhole = regexp.MustCompile(`\.Env\b|^\s*json\s*$|\.Config\s*(?:\}\}|\)|\|)|(?:\{\{-?|\bjson)\s*[.$]\s*(?:-?\}\}|\)|\|)`)
+	envWhole = regexp.MustCompile(`\.Env\b|\.Config\s+"Env"|^\s*json\s*$|\.Config\s*(?:\}\}|\)|\|)|(?:\{\{-?|\bjson)\s*[.$]\s*(?:-?\}\}|\)|\|)`)
 
 	// Global docker and podman flags that take the next word as their value.
 	containerValueFlags = []string{"-H", "--host", "-c", "--context", "--connection", "--url", "--identity", "--log-level", "--config"}

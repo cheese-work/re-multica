@@ -20,6 +20,7 @@ func TestCheckEnvDump(t *testing.T) {
 		{`sudo docker -H unix:///run/docker.sock inspect --format='{{json .Config.Env}}' backend`, true},
 		{`docker inspect -f '{{json .Config}}' backend`, true},
 		{`docker inspect -f'{{json .}}' backend`, true},
+		{`docker inspect -f '{{index .Config "Env"}}' backend`, true},
 		{`podman inspect --format json backend`, true},
 		{`names=$(docker inspect -f "{{range .Config.Env}}{{.}}{{end}}" backend)`, true},
 		{`bash -lc 'docker inspect backend | cut -d= -f1'`, true},
