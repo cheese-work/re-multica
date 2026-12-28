@@ -825,7 +825,9 @@ func (m *Manager) sweepUndecided(ctx context.Context) {
 		m.mu.Unlock()
 	}
 	for _, r := range rows {
-		m.Enqueue(r.InstallationID, r.RepoOwner, r.RepoName, r.PrNumber)
+		if m.client.readPause(r.InstallationID, 2) == 0 {
+			m.Enqueue(r.InstallationID, r.RepoOwner, r.RepoName, r.PrNumber)
+		}
 	}
 }
 
@@ -859,7 +861,9 @@ func (m *Manager) sweepConflictWatched(ctx context.Context) {
 		m.mu.Unlock()
 	}
 	for _, r := range rows {
-		m.Enqueue(r.InstallationID, r.RepoOwner, r.RepoName, r.PrNumber)
+		if m.client.readPause(r.InstallationID, 2) == 0 {
+			m.Enqueue(r.InstallationID, r.RepoOwner, r.RepoName, r.PrNumber)
+		}
 	}
 }
 
@@ -902,7 +906,9 @@ func (m *Manager) sweepChecksWatched(ctx context.Context) {
 		m.mu.Unlock()
 	}
 	for _, r := range rows {
-		m.Enqueue(r.InstallationID, r.RepoOwner, r.RepoName, r.PrNumber)
+		if m.client.readPause(r.InstallationID, 2) == 0 {
+			m.Enqueue(r.InstallationID, r.RepoOwner, r.RepoName, r.PrNumber)
+		}
 	}
 }
 
