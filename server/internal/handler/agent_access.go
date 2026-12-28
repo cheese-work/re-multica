@@ -133,16 +133,13 @@ func memberHitsInvocationTargets(targets []db.AgentInvocationTarget, userID stri
 // everything; a regular member sees a public_to agent only when on its
 // allow-list, and never sees other members' private agents.
 func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget, userID, role string) bool {
-	if capability.Can(role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true}) {
-		return true
-	}
-	if uuidToString(agent.OwnerID) == userID {
-		return true
-	}
-	if agent.PermissionMode != "public_to" {
-		return false
-	}
-	return memberHitsInvocationTargets(targets, userID)
+	return capability.Can(role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true}) ||
+		memberOwnsAgentOrMatchesTargets(agent, targets, userID)
+}
+
+func memberOwnsAgentOrMatchesTargets(agent db.Agent, targets []db.AgentInvocationTarget, userID string) bool {
+	return uuidToString(agent.OwnerID) == userID ||
+		(agent.PermissionMode == "public_to" && memberHitsInvocationTargets(targets, userID))
 }
 
 // invokeOriginatorFromRequest resolves the top-of-chain human user id for an
@@ -405,7 +402,7 @@ func (h *Handler) canReadAgentSetup(r *http.Request, a db.Agent, actorType, acto
 		actorType, actorID = "member", uuidToString(task.OriginatorUserID)
 	}
 	member, err := h.getWorkspaceMember(r.Context(), actorID, workspaceID)
-	if actorType == "member" && (err != nil || member.Role == "guest") {
+	if actorType == "member" && (err != nil || !capability.Can(member.Role, capability.AgentInstructionsRead, capability.Resource{Visible: true, Listed: true})) {
 		return false
 	}
 	return h.canAccessPrivateAgent(r.Context(), a, actorType, actorID, workspaceID)
