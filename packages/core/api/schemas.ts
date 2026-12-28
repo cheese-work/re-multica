@@ -1384,6 +1384,7 @@ const AgentQuestionOptionSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
   description: z.string().optional().catch(undefined),
+  weak_point: z.string().optional().catch(undefined),
   recommended: z.boolean().optional().catch(undefined),
 });
 
@@ -1397,6 +1398,7 @@ const AgentQuestionItemSchema = z.object({
 });
 
 const AgentQuestionSchema = z.object({
+  details: z.record(z.string(), z.string()).optional().catch(undefined),
   holds_step: z.string().optional().catch(undefined),
   text: z.string().optional().catch(undefined),
   questions: z.array(AgentQuestionItemSchema).min(1),
@@ -6410,6 +6412,13 @@ export const WorkspaceListItemSchema = z.object({
   slug: z.string(),
   created_at: z.string(),
   pinned_at: z.iso.datetime({ offset: true }).nullable().optional().catch(null).default(null),
+  action_access: z.object({
+    create_agent: z.boolean().optional().catch(undefined),
+    create_squad: z.boolean().optional().catch(undefined),
+    bulk_export: z.boolean().optional().catch(undefined),
+    connect_app: z.boolean().optional().catch(undefined),
+    create_token: z.boolean().optional().catch(undefined),
+  }).optional().catch(undefined),
 }).loose();
 
 export const WorkspacePinnedSchema = z.object({

@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
+import { retryBatchAudienceConfirmation, retryWithAudienceConfirmation } from "../projects/audience";
 import type { Issue, UpdateIssueRequest } from "../types";
 import {
   applyIssueChange,
@@ -139,10 +140,10 @@ export async function revertSingleIssue(
   }
 
   try {
-    const serverIssue = await api.updateIssue(id, {
-      ...previousPatch,
-      suppress_run: true,
-    });
+    const serverIssue = await retryWithAudienceConfirmation(
+      { ...previousPatch, suppress_run: true },
+      (patch) => api.updateIssue(id, patch),
+    );
     const { properties: _staleBag, ...reconcilable } = serverIssue;
     const reconcile = applyIssueChange(
       qc,
@@ -222,14 +223,18 @@ export async function revertBatchIssues(
       Object.prototype.hasOwnProperty.call(group.updates, "project_id"),
   );
   try {
-    await Promise.all(
-      groups.map((group) =>
-        api.batchUpdateIssues(group.ids, {
+    let incomplete = false;
+    for (const group of groups) {
+      const result = await retryBatchAudienceConfirmation(group.ids, (ids, confirmed) =>
+        api.batchUpdateIssues(ids, {
           ...group.updates,
           suppress_run: true,
+          ...(confirmed ? { confirm_audience_expansion: true } : {}),
         }),
-      ),
-    );
+      );
+      incomplete ||= result.unconfirmed === true || result.updated !== group.ids.length;
+    }
+    if (incomplete) throw new Error();
   } finally {
     void qc.invalidateQueries({ queryKey: issueKeys.list(wsId) });
     void qc.invalidateQueries({ queryKey: issueKeys.myAll(wsId) });

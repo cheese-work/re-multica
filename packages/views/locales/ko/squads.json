@@ -199,6 +199,7 @@
     "toast_failed": "스쿼드를 내보내지 못했습니다"
   },
   "import_dialog": {
+    "manager_creation_required": "에이전트 실행으로는 스쿼드를 가져올 수 없습니다. 워크스페이스 소유자 또는 관리자에게 보관 파일을 바탕으로 스쿼드를 만들어 달라고 요청하세요.",
     "title": "스쿼드 가져오기",
     "description": ".squad 패키지, 폴더 또는 GitHub URL을 에이전트에게 전달해 이 워크스페이스에 맞게 스쿼드를 재구성합니다.",
     "source_label": "스쿼드 소스",
