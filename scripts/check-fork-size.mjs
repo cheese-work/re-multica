@@ -284,8 +284,41 @@ try {
     console.log("RC-661 one-time owner-approved workspace dashboard receipt (300-line maximum); independent review required.");
   }
 
+  const sandboxVisibilityPath = "fork-features/size-exemptions/rc-719-sandbox-visibility.json";
+  const sandboxHistoryPath = "fork-features/size-exemptions/rc-719-run-history.json";
+  const sandboxApproval = "01a2bd62-8615-7472-bfb4-41f0714d0cba";
+  const sandboxGrant = addedReceipts.find(([path, receipt]) =>
+    path === sandboxVisibilityPath || path === sandboxHistoryPath || receipt.approval === sandboxApproval);
+  if (sandboxGrant) {
+    const [path, receipt] = sandboxGrant;
+    const repo = "cheese-work/re-multica";
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    if (pr?.base?.ref !== "main" || pr.base.repo?.full_name !== repo || pr.head?.repo?.full_name !== repo ||
+        !Number.isSafeInteger(pr.number) || pr.number <= 0 || receipt.pr !== pr.number) {
+      throw new Error("RC-719 grant requires the matching same-repository PR into main");
+    }
+    const title = process.env.PR_TITLE;
+    const visibility = path === sandboxVisibilityPath && pr.number === 441 &&
+      title === "feat(runtimes): show sandbox state (RC-719) [squash]";
+    // The history PR is opened after the launcher is ready, so reserve its branch in advance.
+    const history = path === sandboxHistoryPath && pr.number !== 441 &&
+      pr.head.ref === "agent/devpool/rc-719-run-history" &&
+      title === "feat(runtimes): show sandbox launch history (RC-719) [squash]";
+    if (!visibility && !history) throw new Error("RC-719 grant is restricted to #441 and the run-history PR");
+    if (receipt.approval !== sandboxApproval || addedReceipts.length !== 1 ||
+        receipt.lines !== debtIncrease || size <= 0 || size > 300 || changed) {
+      throw new Error("RC-719 requires one approved receipt for the measured debt and 1–300 net production lines at the existing ceiling");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", path)) {
+      throw new Error("RC-719 grant for this PR is already spent");
+    }
+  }
+
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
-  if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
+  if (sandboxGrant) {
+    console.log("RC-719 one-time owner-approved receipt for this PR (300-line maximum); independent review required.");
+  } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
     if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && !dashboardGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {

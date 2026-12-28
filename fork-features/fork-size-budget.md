@@ -33,3 +33,6 @@
 - **Last RC-768 grant PR:** #444
 
 - **One-time workspace dashboard grant (RC-661).** Owner answer `01a2bc4a-df99-77ba-9fdc-3093b6d807bf` approves dashboard PR #235 into main for up to 300 net production lines. The immutable `fork-features/size-exemptions/rc-661-workspace-dashboard.json` receipt records the approval, measured debt increase and repayment plan. The existing total ceiling applies and the grant stays spent after a revert. Independent review verifies the workspace dashboard scope.
+
+- **Two one-time sandbox grants (RC-719).** Owner answer `01a2bd62-8615-7472-bfb4-41f0714d0cba` approves up to 300 net production lines each for PR #441 (current agent and machine state) and one run-history PR. Both target `main` within `cheese-work/re-multica`. The second PR uses head `agent/devpool/rc-719-run-history` and title `feat(runtimes): show sandbox launch history (RC-719) [squash]`.
+- Each PR adds one immutable receipt under `fork-features/size-exemptions/`. PR #441 uses `rc-719-sandbox-visibility.json` and the history PR uses `rc-719-run-history.json`. Each receipt records `approval`, the actual GitHub PR number as `pr`, measured new debt as `lines`, and `repayment`. Each slot stays spent after a revert. The ceiling remains fixed and independent review checks each diff against its approved scope. The policy PR consumes neither grant.
