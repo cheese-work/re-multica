@@ -1389,19 +1389,6 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "project visibility changed; reload and try again")
 		return
 	}
-	if visibility == projectaccess.VisibilityPrivate {
-		hasContent, err := qtx.ProjectHasIssuesOrAutopilots(r.Context(), db.ProjectHasIssuesOrAutopilotsParams{
-			WorkspaceID: project.WorkspaceID, ProjectID: project.ID,
-		})
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to check project contents")
-			return
-		}
-		if hasContent {
-			writeErrorCode(w, http.StatusConflict, "project_has_content", "move or delete the project's issues and autopilots first")
-			return
-		}
-	}
 	hasDocs, err := qtx.ProjectHasDocs(r.Context(), db.ProjectHasDocsParams{WorkspaceID: project.WorkspaceID, ProjectID: project.ID})
 	if err != nil {
 		writeError(w, 500, "failed to check project docs")
@@ -1472,6 +1459,31 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project subscribers")
 		return
+	}
+	if visibility == projectaccess.VisibilityPrivate {
+		content, err := qtx.LockProjectDeletionContents(r.Context(), db.LockProjectDeletionContentsParams{
+			WorkspaceID: project.WorkspaceID, ProjectID: project.ID,
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check project contents")
+			return
+		}
+		if content.HasBlockingContent {
+			writeErrorCode(w, http.StatusConflict, "project_has_content", "move or delete the project's issues and autopilots first")
+			return
+		}
+		if content.HasAutopilotHistory {
+			approved := r.URL.Query().Get("release_archived_autopilots") == "true"
+			if err := audienceApproval(r, approved); err != nil {
+				denial := audienceError(err)
+				message := denial.message
+				if denial.code == "audience_confirmation_required" {
+					message = "deleting this project makes its archived autopilots and their history visible to the workspace; confirm to continue"
+				}
+				writeErrorCode(w, denial.status, denial.code, message)
+				return
+			}
+		}
 	}
 	// No foreign key detaches issues and autopilots or deletes resources any
 	// more (MUL-11572).

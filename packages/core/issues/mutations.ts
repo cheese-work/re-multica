@@ -14,7 +14,7 @@ import {
   workspaceWorkingAgentsKeys,
 } from "../agents/queries";
 import { projectKeys } from "../projects/queries";
-import { audienceConfirmationCode, retryWithAudienceConfirmation } from "../projects/audience";
+import { retryBatchAudienceConfirmation, retryWithAudienceConfirmation } from "../projects/audience";
 import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
 import {
   cancelInboxLists,
@@ -792,22 +792,12 @@ export function useBatchUpdateIssues() {
       labels?: BatchIssueLabelOps;
       properties?: BatchIssuePropertyOps;
     }) => {
-      const send = (issueIds: string[], patch: UpdateIssueRequest) =>
-        labels || properties
+      return retryBatchAudienceConfirmation(ids, (issueIds, confirmed) => {
+        const patch = confirmed ? { ...updates, confirm_audience_expansion: true } : updates;
+        return labels || properties
           ? api.batchUpdateIssues(issueIds, patch, { labels, properties })
           : api.batchUpdateIssues(issueIds, patch);
-      const result = await send(ids, updates);
-      const pending = result.results?.filter((item) => item.code === audienceConfirmationCode);
-      if (!pending?.length || !window.confirm(pending[0]!.message ?? "Confirm the change in audience.")) {
-        return result;
-      }
-      const confirmed = await send(pending.map((item) => item.issue_id), { ...updates, confirm_audience_expansion: true });
-      if (!confirmed.results) return { ...confirmed, updated: result.updated + confirmed.updated };
-      const retried = new Map(confirmed.results.map((item) => [item.issue_id, item]));
-      return {
-        updated: result.updated + confirmed.updated,
-        results: result.results?.map((item) => retried.get(item.issue_id) ?? item),
-      };
+      });
     },
     onMutate: async ({ ids, updates }) => {
       // Control and description-merge fields are not safe optimistic cache

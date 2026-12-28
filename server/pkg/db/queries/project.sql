@@ -68,9 +68,16 @@ SELECT EXISTS (
     SELECT user_id FROM project_member WHERE project_member.workspace_id = @workspace_id AND project_member.project_id = @source_project_id
 );
 
--- name: ProjectHasIssuesOrAutopilots :one
+-- name: LockProjectDeletionContents :one
+WITH project_autopilots AS MATERIALIZED (
+    SELECT status FROM autopilot
+    WHERE autopilot.workspace_id = @workspace_id AND autopilot.project_id = @project_id
+    ORDER BY id
+    FOR UPDATE
+)
 SELECT (EXISTS (SELECT 1 FROM issue WHERE issue.workspace_id = @workspace_id AND issue.project_id = @project_id)
-    OR EXISTS (SELECT 1 FROM autopilot WHERE autopilot.workspace_id = @workspace_id AND autopilot.project_id = @project_id))::boolean;
+    OR EXISTS (SELECT 1 FROM project_autopilots WHERE status <> 'archived'))::boolean AS has_blocking_content,
+    EXISTS (SELECT 1 FROM project_autopilots) AS has_autopilot_history;
 
 -- name: CreateProject :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete).

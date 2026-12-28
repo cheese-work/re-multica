@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import { setApiInstance } from "@multica/core/api";
+import { ApiError, setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { issueKeys } from "@multica/core/issues/queries";
 import { workspaceUndoStack } from "@multica/core/undo";
@@ -182,7 +182,7 @@ describe("issue-undo", () => {
     const i1 = makeIssue({ id: "i1", status: "todo", priority: "low" });
     const i2 = makeIssue({ id: "i2", status: "in_progress", priority: "high" });
     const i3 = makeIssue({ id: "i3", status: "todo", priority: "urgent" });
-    const batchUpdateIssues = vi.fn().mockResolvedValue({ updated: 2 });
+    const batchUpdateIssues = vi.fn(async (ids: string[]) => ({ updated: ids.length }));
     setApiInstance({ batchUpdateIssues } as unknown as ApiClient);
 
     const snapshot = captureBatchIssueUndoSnapshot(
@@ -215,6 +215,61 @@ describe("issue-undo", () => {
       status: "in_progress",
       suppress_run: true,
     });
+  });
+
+  it("asks in the workspace language before undoing a move that widens access", async () => {
+    const issue = makeIssue();
+    renderWithI18n(<div />, { locale: "fr" });
+    const decision = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const updateIssue = vi.fn()
+      .mockRejectedValueOnce(new ApiError("Confirm", 409, "Conflict", { code: "audience_confirmation_required" }))
+      .mockResolvedValueOnce({ ...issue, project_id: null });
+    setApiInstance({ updateIssue } as unknown as ApiClient);
+    pushSingleIssueUndo({
+      qc, wsId: WS,
+      snapshot: { issueId: issue.id, identifier: issue.identifier, kind: "move", previousPatch: { project_id: null } },
+      message: "Moved", undoLabel: "Undo", undoFailedMessage: "Failed to undo",
+    });
+    try {
+      await expect(workspaceUndoStack.undoLatest(WS)).resolves.toBe(true);
+      expect(decision).toHaveBeenCalledWith("Plus de personnes pourront voir ce contenu. Continuer ?");
+      expect(updateIssue).toHaveBeenNthCalledWith(2, issue.id, {
+        project_id: null, suppress_run: true, confirm_audience_expansion: true,
+      });
+    } finally {
+      decision.mockRestore();
+    }
+  });
+
+  it.each([true, false])("retries only refused batch moves when confirmation is %s", async (accepted) => {
+    renderWithI18n(<div />);
+    const decision = vi.spyOn(window, "confirm").mockReturnValue(accepted);
+    const batchUpdateIssues = vi.fn()
+      .mockResolvedValueOnce({ updated: 1, results: [
+        { issue_id: "i1", outcome: "updated" },
+        { issue_id: "i2", outcome: "skipped", code: "audience_confirmation_required" },
+      ] })
+      .mockResolvedValueOnce({ updated: 1, results: [{ issue_id: "i2", outcome: "updated" }] });
+    setApiInstance({ batchUpdateIssues } as unknown as ApiClient);
+    pushBatchIssueUndo({
+      qc, wsId: WS,
+      snapshot: { groups: [{ ids: ["i1", "i2"], updates: { project_id: null } }] },
+      message: "Moved", undoLabel: "Undo", undoFailedMessage: "Failed to undo",
+    });
+    try {
+      await expect(workspaceUndoStack.undoLatest(WS)).resolves.toBe(accepted);
+      expect(decision).toHaveBeenCalledOnce();
+      if (accepted) {
+        expect(batchUpdateIssues).toHaveBeenNthCalledWith(2, ["i2"], {
+          project_id: null, suppress_run: true, confirm_audience_expansion: true,
+        });
+      } else {
+        expect(batchUpdateIssues).toHaveBeenCalledOnce();
+        expect(toast.error).toHaveBeenCalledWith("Failed to undo");
+      }
+    } finally {
+      decision.mockRestore();
+    }
   });
 
   it("records undo for board/list drag-and-drop moveIssue and restores previous status and position", async () => {

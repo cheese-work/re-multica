@@ -192,3 +192,34 @@ func TestProjectAudienceChecksLockedVisibility(t *testing.T) {
 	view := withURLParam(asUser(newRequest(http.MethodGet, "/api/issues/"+f.secretIssue, nil), f.outsider), "id", f.secretIssue)
 	testutil.Call(t, testHandler.GetIssue, view).Want(http.StatusNotFound)
 }
+
+func TestProjectAudienceArchivedAutopilotRelease(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	dbfx.Exec(t, testutil.DeleteIssueByID, f.secretIssue)
+	agent := dbfx.Agent(t, f.marker+" agent", handlerTestRuntimeID(t))
+	autopilot := dbfx.Insert(t, "autopilot", testutil.Cols{
+		"workspace_id": testWorkspaceID, "title": f.marker + " historical autopilot",
+		"assignee_id": agent, "project_id": f.projectID, "execution_mode": "run_only",
+		"created_by_type": "member", "created_by_id": testUserID,
+	})
+	view := func(want int) {
+		t.Helper()
+		req := withURLParam(asUser(newRequest(http.MethodGet, "/api/autopilots/"+autopilot, nil), f.outsider), "id", autopilot)
+		testutil.Call(t, testHandler.GetAutopilot, req).Want(want)
+	}
+	project := func(suffix string) *http.Request {
+		return withURLParam(newRequest(http.MethodDelete, "/api/projects/"+f.projectID+suffix, nil), "id", f.projectID)
+	}
+	const confirmed = "?release_archived_autopilots=true"
+	testutil.Call(t, testHandler.DeleteProject, withAudienceTestSession(project(confirmed))).Want(http.StatusConflict)
+	testutil.Call(t, testHandler.DeleteAutopilot, withURLParam(newRequest(http.MethodDelete, "/api/autopilots/"+autopilot, nil), "id", autopilot)).Want(http.StatusNoContent)
+
+	testutil.Call(t, testHandler.DeleteProject, withAudienceTestSession(project(""))).Want(http.StatusConflict)
+	view(http.StatusNotFound)
+	r := project(confirmed)
+	r = r.WithContext(middleware.WithPrincipal(r.Context(), middleware.Principal{CredentialType: middleware.CredentialPAT, UserID: testUserID}))
+	testutil.Call(t, testHandler.DeleteProject, r).Want(http.StatusForbidden)
+	view(http.StatusNotFound)
+	testutil.Call(t, testHandler.DeleteProject, withAudienceTestSession(project(confirmed))).Want(http.StatusNoContent)
+	view(http.StatusOK)
+}

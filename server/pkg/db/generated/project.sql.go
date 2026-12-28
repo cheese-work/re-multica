@@ -786,6 +786,35 @@ func (q *Queries) LockAutopilotProject(ctx context.Context, arg LockAutopilotPro
 	return archived_at, err
 }
 
+const lockProjectDeletionContents = `-- name: LockProjectDeletionContents :one
+WITH project_autopilots AS MATERIALIZED (
+    SELECT status FROM autopilot
+    WHERE autopilot.workspace_id = $1 AND autopilot.project_id = $2
+    ORDER BY id
+    FOR UPDATE
+)
+SELECT (EXISTS (SELECT 1 FROM issue WHERE issue.workspace_id = $1 AND issue.project_id = $2)
+    OR EXISTS (SELECT 1 FROM project_autopilots WHERE status <> 'archived'))::boolean AS has_blocking_content,
+    EXISTS (SELECT 1 FROM project_autopilots) AS has_autopilot_history
+`
+
+type LockProjectDeletionContentsParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+}
+
+type LockProjectDeletionContentsRow struct {
+	HasBlockingContent  bool `json:"has_blocking_content"`
+	HasAutopilotHistory bool `json:"has_autopilot_history"`
+}
+
+func (q *Queries) LockProjectDeletionContents(ctx context.Context, arg LockProjectDeletionContentsParams) (LockProjectDeletionContentsRow, error) {
+	row := q.db.QueryRow(ctx, lockProjectDeletionContents, arg.WorkspaceID, arg.ProjectID)
+	var i LockProjectDeletionContentsRow
+	err := row.Scan(&i.HasBlockingContent, &i.HasAutopilotHistory)
+	return i, err
+}
+
 const lockProjectForChatSessionCreate = `-- name: LockProjectForChatSessionCreate :one
 SELECT id FROM project
 WHERE id = $1 AND workspace_id = $2
@@ -981,23 +1010,6 @@ func (q *Queries) LockProjectsForAudienceCheck(ctx context.Context, arg LockProj
 		return nil, err
 	}
 	return items, nil
-}
-
-const projectHasIssuesOrAutopilots = `-- name: ProjectHasIssuesOrAutopilots :one
-SELECT (EXISTS (SELECT 1 FROM issue WHERE issue.workspace_id = $1 AND issue.project_id = $2)
-    OR EXISTS (SELECT 1 FROM autopilot WHERE autopilot.workspace_id = $1 AND autopilot.project_id = $2))::boolean
-`
-
-type ProjectHasIssuesOrAutopilotsParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	ProjectID   pgtype.UUID `json:"project_id"`
-}
-
-func (q *Queries) ProjectHasIssuesOrAutopilots(ctx context.Context, arg ProjectHasIssuesOrAutopilotsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, projectHasIssuesOrAutopilots, arg.WorkspaceID, arg.ProjectID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const projectMoveAddsReaders = `-- name: ProjectMoveAddsReaders :one
