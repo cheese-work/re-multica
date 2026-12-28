@@ -938,6 +938,10 @@ test("RC-422 grants up to 3,000 net production lines once to the Slice 1 PR", (t
   receipt(3001);
   f.commit();
   assert.equal(check({ body: "Fork size exemption: security - covers different code" }).status, 1, "reserved receipt cannot bypass its cap");
+  f.git("rm", path);
+  f.receipt(3001);
+  f.commit();
+  assert.equal(check({ body: "Fork size exemption: security - covers different code" }).status, 1, "Slice 1 must use its reserved receipt");
 
   f.git("checkout", "--detach", grant);
   f.git("update-ref", "refs/remotes/origin/main", grant);

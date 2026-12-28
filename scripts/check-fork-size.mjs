@@ -246,13 +246,16 @@ try {
   // Bind this grant to the Slice 1 branch and its PR before checking the normal exemptions.
   const slice1Path = "fork-features/size-exemptions/rc-422-model-connections-slice-1.json";
   const slice1Approval = "01a2bc52-e66c-76f2-a2e0-b9b5be84e93e";
+  const slice1Title = "feat(connections): add model connections for Claude runs (RC-422) [squash]";
   const slice1Grant = addedReceipts.find(([path, receipt]) => path === slice1Path || receipt.approval === slice1Approval);
+  if (process.env.PR_TITLE === slice1Title && size > 0 && !slice1Grant) {
+    throw new Error("RC-422 Slice 1 requires its approved debt receipt");
+  }
   if (slice1Grant) {
     const [path, receipt] = slice1Grant;
-    const title = "feat(connections): add model connections for Claude runs (RC-422) [squash]";
     const eventPath = process.env.GITHUB_EVENT_PATH;
     const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
-    if (process.env.PR_TITLE !== title || pr?.base?.ref !== "main" ||
+    if (process.env.PR_TITLE !== slice1Title || pr?.base?.ref !== "main" ||
         pr.head?.ref !== "agent/devpool/rc-422-model-connections-slice-1" ||
         pr.head.repo?.full_name !== "cheese-work/re-multica" ||
         !Number.isSafeInteger(pr.number) || pr.number <= 0 || receipt.pr !== pr.number) {
