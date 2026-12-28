@@ -1,4 +1,15 @@
 {
+  "sandbox": {
+    "on": "Bac à sable activé",
+    "off": "Bac à sable désactivé",
+    "inside": "Dans le bac à sable",
+    "outside": "Hors du bac à sable",
+    "maintenance_machine": "Bac à sable désactivé · Maintenance de l’hôte",
+    "maintenance": "Maintenance de l’hôte, hors du bac à sable",
+    "unknown": "État du bac à sable inconnu",
+    "mixed": "États du bac à sable différents",
+    "recovery": "Mettez en pause les nouvelles exécutions et définissez sandbox = \"on\" dans le fichier rc-run.toml de cette machine."
+  },
   "page": {
     "title": "Runtimes",
     "scope_mine": "Les miens",

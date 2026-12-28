@@ -1,4 +1,15 @@
 {
+  "sandbox": {
+    "on": "サンドボックス有効",
+    "off": "サンドボックス無効",
+    "inside": "サンドボックス内",
+    "outside": "サンドボックス外",
+    "maintenance_machine": "サンドボックス無効 · ホスト保守",
+    "maintenance": "ホスト保守、サンドボックス外",
+    "unknown": "サンドボックスの状態は不明",
+    "mixed": "サンドボックスの状態が混在",
+    "recovery": "新しい実行を一時停止し、このマシンの rc-run.toml で sandbox = \"on\" を設定してください。"
+  },
   "page": {
     "title": "ランタイム",
     "scope_mine": "自分のもの",

@@ -1,4 +1,15 @@
 {
+  "sandbox": {
+    "on": "沙箱已开启",
+    "off": "沙箱已关闭",
+    "inside": "在沙箱内",
+    "outside": "在沙箱外",
+    "maintenance_machine": "沙箱已关闭 · 主机维护",
+    "maintenance": "主机维护，在沙箱外",
+    "unknown": "沙箱状态未知",
+    "mixed": "沙箱状态不一致",
+    "recovery": "暂停启动新的运行，并在此机器的 rc-run.toml 中设置 sandbox = \"on\"。"
+  },
   "page": {
     "title": "运行时",
     "scope_mine": "我的",
