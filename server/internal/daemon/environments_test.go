@@ -384,7 +384,7 @@ func TestEnvironmentReportKeepsLocalhostWithoutAPublicHost(t *testing.T) {
 	}
 }
 
-func TestEnvironmentBridgePortsAreOwnedRunningLoopbackURLs(t *testing.T) {
+func TestEnvironmentBridgeTargetsAreOwnedRunningLoopbackURLs(t *testing.T) {
 	envs := []localenv.Environment{
 		{Key: "config:web", URL: "http://localhost:41000", State: localenv.StateRunning},
 		// The declared URL names a port another process owns: never bridged.
@@ -398,14 +398,14 @@ func TestEnvironmentBridgePortsAreOwnedRunningLoopbackURLs(t *testing.T) {
 		// A detected database has a port but no URL.
 		{Key: "detected:db", Port: 55329, State: localenv.StateRunning},
 	}
-	owned := map[localenv.Owned]bool{
-		{Key: "config:web", Port: 41000}: true, {Key: "config:api", Port: 41030}: true, {Key: "detected:a", Port: 5173}: true,
-		{Key: "config:starting", Port: 41010}: true, {Key: "config:stopped", Port: 41020}: true, {Key: "config:remote", Port: 8080}: true,
-		{Key: "detected:db", Port: 55329}: true,
+	owned := map[localenv.Owned][]localenv.Listener{
+		{Key: "config:web", Port: 41000}: {{PID: 123}}, {Key: "config:api", Port: 41030}: {{PID: 123}}, {Key: "detected:a", Port: 5173}: {{PID: 123}},
+		{Key: "config:starting", Port: 41010}: {{PID: 123}}, {Key: "config:stopped", Port: 41020}: {{PID: 123}}, {Key: "config:remote", Port: 8080}: {{PID: 123}},
+		{Key: "detected:db", Port: 55329}: {{PID: 123}},
 	}
-	got := bridgePorts(envs, owned)
-	if fmt.Sprint(got) != "[41000 5173]" {
-		t.Fatalf("bridgePorts = %v, want [41000 5173]", got)
+	got := bridgeTargets(envs, owned)
+	if len(got) != 2 || got[0].URL != envs[0].URL || got[1].URL != envs[2].URL {
+		t.Fatalf("bridgeTargets = %v, want the two owned web previews", got)
 	}
 }
 
