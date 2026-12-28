@@ -1254,6 +1254,7 @@
     "in_use": "사용 중",
     "ready": "준비됨",
     "blocked": {
+      "cache_held": "프롬프트 캐시 손실로 보류됨",
       "provider_held": "공급자 일시 중지",
       "offline": "오프라인",
       "paused": "일시 중지됨",
@@ -1269,6 +1270,7 @@
     "last_move": "마지막 이동: {{from}}에서 {{to}}(으)로.",
     "last_move_logged": "{{from}}에서 {{to}}(으)로 이동했을 것입니다.",
     "reason": {
+      "cache_held": "{{from}}의 프롬프트 캐시가 손실되었습니다.",
       "provider_held": "{{from}}의 데몬이 공급자를 일시 중지했습니다.",
       "offline": "{{from}} 런타임이 오프라인이었습니다.",
       "paused": "{{from}} 런타임이 일시 중지되어 있었습니다.",
