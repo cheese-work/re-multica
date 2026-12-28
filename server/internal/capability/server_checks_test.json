@@ -78,7 +78,7 @@
   {"path":"server/internal/handler/handler.go","source":"if projectaccess.IsGuestRole(member.Role) {","invariant":"Membership cache excludes guests; it does not cache permissions.","occurrence":1},
   {"path":"server/internal/handler/handler.go","source":"func roleAllowed(role string, roles ...string) bool {","invariant":"Parameterized role helper; callers select the action.","occurrence":1},
   {"path":"server/internal/handler/handler.go","source":"if member.Role == \"owner\" {","capability":"role.manage","roles":"O","occurrence":1},
-  {"path":"server/internal/handler/handler.go","source":"if projectaccess.IsGuestRole(member.Role) && !middleware.GuestMayRequest(r) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
+  {"path":"server/internal/handler/handler.go","source":"if !capability.Can(member.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true}) && !middleware.GuestMayRequest(r) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/handler.go","source":"func (h *Handler) requireWorkspaceRole(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string, roles ...string) (db.Member, bool) {","invariant":"Parameterized role helper; callers select the action.","occurrence":1},
   {"path":"server/internal/handler/handler.go","source":"if !roleAllowed(member.Role, roles...) {","invariant":"Parameterized role helper evaluates the passed route policy.","occurrence":1},
   {"path":"server/internal/handler/invitation.go","source":"if role == \"owner\" {","invariant":"Invitation role cannot be owner.","occurrence":1},

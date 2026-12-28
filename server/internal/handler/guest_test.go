@@ -154,6 +154,47 @@ func TestGuestRoutesAreDenyByDefault(t *testing.T) {
 	}
 }
 
+func TestSharedWorkspaceMemberGate(t *testing.T) {
+	f := newGuestFixture(t)
+	admin := createWorkspaceAdmin(t, f.marker+"-admin@multica.test")
+	member := createPlainMember(t, f.marker+"-member@multica.test")
+	check := func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := testHandler.requireWorkspaceMember(w, r, testWorkspaceID, "workspace not found"); ok {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+
+	for _, actor := range []struct {
+		name, userID string
+	}{
+		{"owner", testUserID},
+		{"admin", admin},
+		{"member", member},
+		{"guest", f.guest},
+	} {
+		t.Run(actor.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				method, path string
+				guestStatus  int
+			}{
+				{http.MethodGet, "/api/projects", http.StatusNoContent},
+				{http.MethodPost, "/api/projects", http.StatusForbidden},
+				{http.MethodGet, "/api/runtimes", http.StatusOK},
+			} {
+				want := http.StatusNoContent
+				if actor.userID == f.guest {
+					want = tc.guestStatus
+				}
+				req := withGuestCapability(asUser(newRequest(tc.method, tc.path, nil), actor.userID))
+				rec := testutil.Call(t, check, req).Want(want)
+				if actor.userID == f.guest && tc.path == "/api/runtimes" && rec.Body.String() != "[]" {
+					t.Errorf("guest runtime background read = %q, want []", rec.Body.String())
+				}
+			}
+		})
+	}
+}
+
 // A shared project's page reads its progress and activity; a guest gets them
 // for its own project and nothing from the others.
 func TestGuestReadsProgressAndActivityOfItsProjectsOnly(t *testing.T) {
