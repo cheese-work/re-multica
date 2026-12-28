@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -13,10 +14,10 @@ import (
 func TestParseLsofListeners(t *testing.T) {
 	out := "p4210\ncnode\nf23\nn*:5173\nf24\nn[::1]:5173\np4300\ncpostgres\nf5\nn127.0.0.1:5432\np99\ncweird\nf1\nnlocalhost:http\n"
 	got := parseLsofListeners(out)
-	if len(got) != 2 {
-		t.Fatalf("listeners = %+v, want node:5173 once and postgres:5432", got)
+	if len(got) != 3 {
+		t.Fatalf("listeners = %+v, want each of the three sockets", got)
 	}
-	if got[0] != (Listener{PID: 4210, Port: 5173, Command: "node"}) || got[1] != (Listener{PID: 4300, Port: 5432, Command: "postgres"}) {
+	if got[0].Port != 5173 || got[1].address.String() != "[::1]:5173" || got[2].PID != 4300 || got[2].address.String() != "127.0.0.1:5432" {
 		t.Fatalf("listeners = %+v", got)
 	}
 	cwds := parseLsofCwd("p4210\nfcwd\nn/Users/me/multica_workspaces/ws/abc/workdir/app\np4300\nfcwd\nn/\n")
@@ -30,13 +31,12 @@ func TestParseProcNetTCP(t *testing.T) {
    0: 00000000:1435 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 31337 1 0000000000000000 100 0 0 10 0
    1: 0100007F:A028 0100007F:1435 01 00000000:00000000 00:00000000 00000000  1000        0 31338 1 0000000000000000 20 4 30 10 -1
 `
-	inodes := map[string]int{}
+	inodes := map[string]netip.AddrPort{}
 	parseProcNetTCP(out, inodes)
-	if len(inodes) != 1 || inodes["31337"] != 5173 {
+	if len(inodes) != 1 || inodes["31337"].String() != "0.0.0.0:5173" {
 		t.Fatalf("inodes = %v, want only the listening socket on 5173", inodes)
 	}
 }
-
 func TestDetectorReportsServersInTaskDirectories(t *testing.T) {
 	listeners := []Listener{
 		{PID: 1, Port: 5173, Command: "node", Cwd: "/ws/task-a/workdir/app"},
@@ -369,17 +369,17 @@ func TestDetectorRecordsTheListenersEachEnvironmentOwns(t *testing.T) {
 	d.Detect(context.Background(), resolveTaskA, owner)
 	d.Detect(context.Background(), resolveTaskA, owner)
 	owned := d.OwnedPorts()
-	if !owned[Owned{"config:web", 41000}] || owned[Owned{"config:web", 32785}] {
+	if len(owned[Owned{"config:web", 41000}]) == 0 || len(owned[Owned{"config:web", 32785}]) != 0 {
 		t.Fatalf("owned = %v, want config:web on 41000 only", owned)
 	}
 	// The task's own postgres is its own detected server, not config:web's.
-	if !owned[Owned{detectedKey("/ws/task-a", 5173), 5173}] || !owned[Owned{detectedKey("/ws/task-a", 32785), 32785}] || len(owned) != 3 {
+	if len(owned[Owned{detectedKey("/ws/task-a", 5173), 5173}]) == 0 || len(owned[Owned{detectedKey("/ws/task-a", 32785), 32785}]) == 0 || len(owned) != 3 {
 		t.Fatalf("owned = %v, want the two detected servers too and nothing outside a task", owned)
 	}
 
 	listeners = listeners[:1] // the declared environment's server stopped
 	d.Detect(context.Background(), resolveTaskA, owner)
-	if owned := d.OwnedPorts(); owned[Owned{"config:web", 41000}] || len(owned) != 1 {
+	if owned := d.OwnedPorts(); len(owned[Owned{"config:web", 41000}]) != 0 || len(owned) != 1 {
 		t.Fatalf("owned = %v after config:web's server stopped", owned)
 	}
 }

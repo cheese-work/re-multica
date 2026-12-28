@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // TestHelperProcess is the environment under test: the test binary re-run as
@@ -32,7 +34,21 @@ func TestHelperProcess(t *testing.T) {
 			os.Exit(2)
 		}
 		fmt.Println("serving", os.Getenv("MULTICA_ENVIRONMENT"))
-		http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") }))
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
+		mux.HandleFunc("/ws", func(w http.ResponseWriter, req *http.Request) {
+			upgrader := websocket.Upgrader{}
+			conn, err := upgrader.Upgrade(w, req, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			kind, body, err := conn.ReadMessage()
+			if err == nil {
+				conn.WriteMessage(kind, body)
+			}
+		})
+		http.Serve(ln, mux)
 	case "detach":
 		// What `make up` does: start the server in a process group of its
 		// own, then stay around for as long as the environment should live.

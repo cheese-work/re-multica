@@ -4,6 +4,7 @@ package localenv
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,7 +12,7 @@ import (
 )
 
 func listListeners(ctx context.Context) ([]Listener, error) {
-	inodes := make(map[string]int)
+	inodes := make(map[string]netip.AddrPort)
 	for _, f := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		if data, err := os.ReadFile(f); err == nil {
 			parseProcNetTCP(string(data), inodes)
@@ -38,24 +39,63 @@ func listListeners(ctx context.Context) ([]Listener, error) {
 		if err != nil {
 			continue
 		}
-		ports := make(map[int]bool)
+		var owned []Listener
 		for _, fd := range fds {
-			link, err := os.Readlink(filepath.Join(base, "fd", fd.Name()))
-			if err != nil || !strings.HasPrefix(link, "socket:[") {
-				continue
-			}
-			if port, ok := inodes[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")]; ok {
-				ports[port] = true
+			inode := socketInode(base, fd.Name())
+			if addr, ok := inodes[inode]; ok {
+				owned = append(owned, Listener{PID: pid, Port: int(addr.Port()), address: addr, socket: inode})
 			}
 		}
-		if len(ports) == 0 {
+		if len(owned) == 0 {
 			continue
 		}
 		cwd, _ := os.Readlink(filepath.Join(base, "cwd"))
 		comm, _ := os.ReadFile(filepath.Join(base, "comm"))
-		for port := range ports {
-			listeners = append(listeners, Listener{PID: pid, Port: port, Command: strings.TrimSpace(string(comm)), Cwd: cwd})
+		for _, l := range owned {
+			l.Cwd, l.Command = cwd, strings.TrimSpace(string(comm))
+			listeners = append(listeners, l)
 		}
 	}
 	return listeners, nil
+}
+
+func socketInode(base, fd string) string {
+	link, err := os.Readlink(filepath.Join(base, "fd", fd))
+	if err != nil || !strings.HasPrefix(link, "socket:[") {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")
+}
+
+func inspectBridgePeer(_ context.Context, l Listener, local, remote netip.AddrPort) (listening, accepted bool) {
+	var peer string
+	for _, path := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		scanProcTCP(string(data), func(fields []string) {
+			switch {
+			case fields[3] == "0A" && fields[9] == l.socket:
+				listening = procAddress(fields[1]) == l.address
+			case fields[3] == "01" && procAddress(fields[1]) == local && procAddress(fields[2]) == remote:
+				peer = fields[9]
+			}
+		})
+	}
+	if !listening {
+		return false, false
+	}
+	base := filepath.Join("/proc", strconv.Itoa(l.PID))
+	fds, err := os.ReadDir(filepath.Join(base, "fd"))
+	if err != nil {
+		return false, false
+	}
+	listening = false
+	for _, fd := range fds {
+		inode := socketInode(base, fd.Name())
+		listening = listening || inode == l.socket
+		accepted = accepted || (peer != "" && inode == peer)
+	}
+	return listening, accepted
 }

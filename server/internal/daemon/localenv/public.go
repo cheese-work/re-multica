@@ -1,11 +1,14 @@
 package localenv
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -93,6 +96,7 @@ type Bridge struct {
 }
 
 type forwarder struct {
+	route bridgeRoute
 	ln    net.Listener
 	mu    sync.Mutex
 	conns map[net.Conn]struct{} // nil once closed
@@ -109,40 +113,129 @@ func NewBridge(ip net.IP) (*Bridge, error) {
 
 func newBridge(ip net.IP) *Bridge { return &Bridge{ip: ip, fwds: make(map[int]*forwarder)} }
 
-// Sync forwards exactly the given ports. A port is claimed only once a server
-// answers on it at localhost, so one still starting can bind every address
-// itself; one that already does leaves the tailnet address taken. Both retry.
-func (b *Bridge) Sync(ports []int) {
+// BridgeTarget pins a reported preview URL to the listeners found for its environment.
+type BridgeTarget struct {
+	URL       string
+	Listeners []Listener
+}
+
+type bridgeRoute struct {
+	listener Listener
+	host     string
+	scheme   string
+}
+
+func routeFor(target BridgeTarget) bridgeRoute {
+	u, err := url.Parse(target.URL)
+	port := LoopbackPort(target.URL)
+	if err != nil || port <= 0 || (u.Scheme != "http" && u.Scheme != "https") {
+		return bridgeRoute{}
+	}
+	host := u.Hostname()
+	explicit, _ := netip.ParseAddr(host)
+	var selected Listener
+	for _, l := range target.Listeners {
+		addr := l.address.Addr()
+		if l.Port != port || l.socket == "" || !addr.IsLoopback() {
+			continue
+		}
+		local := strings.EqualFold(host, "localhost") && (addr == netip.IPv6Loopback() || addr.String() == "127.0.0.1")
+		if addr != explicit.Unmap() && !local {
+			continue
+		}
+		if selected.socket == "" || (addr.Is4() && selected.address.Addr().Is6()) {
+			selected = l
+		} else if addr == selected.address.Addr() && selected != l {
+			return bridgeRoute{}
+		}
+	}
+	return bridgeRoute{listener: selected, host: u.Host, scheme: u.Scheme}
+}
+
+// Sync makes only verified loopback web previews reachable on the tailnet.
+func (b *Bridge) Sync(targets []BridgeTarget) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	want := make(map[int]bool, len(ports))
-	for _, p := range ports {
-		want[p] = !b.closed
+	want := make(map[int]bridgeRoute, len(targets))
+	for _, target := range targets {
+		r := routeFor(target)
+		port := r.listener.Port
+		if port == 0 || b.closed {
+			continue
+		}
+		if other, ok := want[port]; ok && other != r {
+			r = bridgeRoute{} // one tailnet port cannot select between environments
+		}
+		want[port] = r
 	}
 	for port, f := range b.fwds {
-		if !want[port] || b.closed {
+		if want[port] != f.route {
 			f.close()
 			delete(b.fwds, port)
 		}
 	}
-	for port, ok := range want {
-		if _, open := b.fwds[port]; !ok || open || b.closed {
+	for port, r := range want {
+		if b.fwds[port] != nil || r.listener.Port == 0 || !r.servesWeb() {
 			continue
 		}
-		target := net.JoinHostPort("localhost", strconv.Itoa(port))
-		probe, err := net.DialTimeout("tcp", target, 200*time.Millisecond)
-		if err != nil {
-			continue
-		}
-		probe.Close()
 		ln, err := net.Listen("tcp", net.JoinHostPort(b.ip.String(), strconv.Itoa(port)))
 		if err != nil {
 			continue
 		}
-		f := &forwarder{ln: ln, conns: make(map[net.Conn]struct{})}
+		f := &forwarder{route: r, ln: ln, conns: make(map[net.Conn]struct{})}
 		b.fwds[port] = f
-		go f.serve(target)
+		go f.serve()
 	}
+}
+
+func (r bridgeRoute) servesWeb() bool {
+	transport := webProbeClient.Transport.(*http.Transport).Clone()
+	transport.DialContext = r.dialContext
+	client := *webProbeClient
+	client.Transport = transport
+	base := r.scheme + "://" + r.host
+	ctx := context.Background()
+	if !answersWith(ctx, &client, base+"/") {
+		return false
+	}
+	devTools, answered := askDevToolsAt(ctx, &client, base)
+	return answered && !devTools
+}
+
+// Dial first, then confirm the exact connected peer before sending any bytes.
+// Looking up the port alone, even just before dialing, leaves a handover race.
+func (r bridgeRoute) dialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	return r.dial(ctx)
+}
+
+func (r bridgeRoute) dial(ctx context.Context) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "tcp", r.listener.address.String())
+	if err != nil {
+		return nil, err
+	}
+	peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
+	client := conn.LocalAddr().(*net.TCPAddr).AddrPort()
+	// The established socket may have no owner until the server accepts it.
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		listening, accepted := inspectBridgePeer(ctx, r.listener, peer, client)
+		if !listening {
+			break
+		}
+		if accepted && ctx.Err() == nil {
+			return conn, nil
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
+	}
+	conn.Close()
+	return nil, errors.New("cannot verify preview socket ownership")
 }
 
 // Close stops every forwarder and cuts their connections.
@@ -153,19 +246,19 @@ func (b *Bridge) Close() {
 	b.Sync(nil)
 }
 
-func (f *forwarder) serve(target string) {
+func (f *forwarder) serve() {
 	for {
 		in, err := f.ln.Accept()
 		if err != nil {
 			return
 		}
-		go f.pipe(in, target)
+		go f.pipe(in)
 	}
 }
 
-func (f *forwarder) pipe(in net.Conn, target string) {
+func (f *forwarder) pipe(in net.Conn) {
 	defer in.Close()
-	out, err := net.DialTimeout("tcp", target, 5*time.Second)
+	out, err := f.route.dial(context.Background())
 	if err != nil {
 		return
 	}
