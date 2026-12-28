@@ -1110,6 +1110,7 @@
         "prompt": "Suivez les étapes de votre navigateur pour créer la clé d'accès.",
         "saving": "Enregistrement de votre clé d'accès...",
         "dismissed": "La clé d'accès n'a pas été créée. Réessayez quand vous le souhaitez.",
+        "address_not_configured": "Les clés d’accès ne sont pas configurées pour cette adresse ({{host}}).",
         "create_failed": "Impossible de créer une clé d'accès sur cet appareil.",
         "try_again": "Réessayer",
         "exists": "Cette clé d'accès est déjà associée à votre compte.",
