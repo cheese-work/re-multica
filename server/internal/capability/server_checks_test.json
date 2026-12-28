@@ -170,7 +170,7 @@
   {"path":"server/internal/service/issue_wakeup_manage.go","source":"if w.CreatedBy != member && membership.Role != \"owner\" && membership.Role != \"admin\" {","capability":"wakeup.manage.any","roles":"OA","occurrence":1},
   {"path":"server/internal/service/member_departure.go","source":"if m.UserID == actor && (m.Role == \"owner\" || m.Role == \"admin\") {","invariant":"Departure approver selection, not caller permission.","occurrence":1},
   {"path":"server/internal/service/member_departure.go","source":"if m.Role == \"owner\" && m.UserID != departing {","invariant":"Successor owner selection.","occurrence":1},
-  {"path":"server/internal/service/plugin_read_grants.go","source":"if err != nil || (member.Role != \"admin\" && member.Role != \"owner\") {","capability":"plugin.manage","roles":"OA","occurrence":1},
+  {"path":"server/internal/service/plugin_read_grants.go","source":"if err != nil || !capability.Can(member.Role, capability.PluginManage, capability.Resource{Visible: true}) {","capability":"plugin.manage","roles":"OA","occurrence":1},
   {"path":"server/internal/service/project_checkin.go","source":"isAdmin = member.Role == \"owner\" || member.Role == \"admin\"","capability":"agent.manage.any","roles":"OA","occurrence":1},
   {"path":"server/pkg/db/queries/account_deletion.sql","source":"(SELECT count(*) FROM member AS m3 WHERE m3.workspace_id = m.workspace_id AND m3.role = 'owner')::bigint AS owner_count","invariant":"Last-owner count invariant.","occurrence":1},
   {"path":"server/pkg/db/queries/account_deletion.sql","source":"AND role IN ('admin', 'member')","invariant":"Successor candidate filter, not caller permission.","occurrence":1},
