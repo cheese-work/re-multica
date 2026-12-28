@@ -139,7 +139,7 @@
   {"path":"server/internal/handler/storage_cleanup.go","source":"member, ok := h.requireWorkspaceRole(w, r, wsID, \"workspace not found\", \"owner\", \"admin\")","capability":"storage.manage","roles":"OA","occurrence":2},
   {"path":"server/internal/handler/task_transcript_purge.go","source":"member, ok := h.requireWorkspaceRole(w, r, workspaceID, \"task not found\", \"owner\", \"admin\")","capability":"task.transcript.purge","roles":"OA","occurrence":1},
   {"path":"server/internal/handler/vcs.go","source":"canManage := roleAllowed(member.Role, \"owner\", \"admin\")","capability":"repository.manage","roles":"OA","occurrence":1},
-  {"path":"server/internal/handler/workspace.go","source":"if !projectaccess.IsGuestRole(role) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
+  {"path":"server/internal/handler/workspace.go","source":"if capability.Can(role, capability.WorkspaceReadFull, visible) {","capability":"workspace.read.full","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"Role:        \"owner\",","invariant":"Initial owner assignment, not a caller grant.","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"requesterIsGuest := hasRequester && !capability.Can(requester.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true})","capability":"workspace.read.full","roles":"OAM","occurrence":1},
   {"path":"server/internal/handler/workspace.go","source":"guest := projectaccess.IsGuestRole(m.Role)","invariant":"Guest row projection for compatible clients.","occurrence":1},
