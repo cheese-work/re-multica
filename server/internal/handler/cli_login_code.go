@@ -44,9 +44,7 @@ import (
 //   - Once a login through a link succeeds, the link mints no more codes for
 //     cliLoginLinkUsedRetention: the page says it was used instead of showing
 //     a code that no CLI holds the verifier for.
-//   - Only a person's own session can mint a code — never an agent or machine
-//     credential, nor a workspace-scoped token — the same rule as
-//     IssueCliToken.
+//   - Minting requires a primary sign-in session, as does IssueCliToken.
 
 // cliLoginCodeTTL bounds how long a minted code stays redeemable. The user
 // copies it right after authorizing, so a few minutes is plenty.
@@ -90,7 +88,7 @@ type ExchangeCLILoginCodeRequest struct {
 // CreateCLILoginCode mints a one-time code for `multica login --remote`,
 // bound to the signed-in user and the CLI's PKCE challenge.
 func (h *Handler) CreateCLILoginCode(w http.ResponseWriter, r *http.Request) {
-	userID, ok := requireSessionMintingUser(w, r)
+	userID, ok := requirePrimarySessionMintingUser(w, r)
 	if !ok {
 		return
 	}
@@ -208,9 +206,19 @@ func (h *Handler) ExchangeCLILoginCode(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// The legacy CLI flow exchanges a signed-in session for a PAT while the
+// configuration write gate is off or logging.
 func requireSessionMintingUser(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if !middleware.IsLoginSession(r.Context()) {
 		writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+		return "", false
+	}
+	return requireUserID(w, r)
+}
+
+func requirePrimarySessionMintingUser(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !middleware.IsPrimaryLoginSession(r.Context()) {
+		writeError(w, http.StatusForbidden, "sign in to Multica in your browser before connecting the CLI")
 		return "", false
 	}
 	return requireUserID(w, r)
@@ -306,7 +314,7 @@ func (h *Handler) StartCLIEnrollment(w http.ResponseWriter, r *http.Request) {
 // permission there. The request is bound again to that workspace in SQL.
 func (h *Handler) CLIEnrollmentReview(decide bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := requireSessionMintingUser(w, r); !ok {
+		if _, ok := requirePrimarySessionMintingUser(w, r); !ok {
 			return
 		}
 		var req struct {
