@@ -31,7 +31,7 @@ func (t *managedRepoToken) get(ctx context.Context, repoURL string) (*GitHubRepo
 	if t.resp != nil && t.repoURL == repoURL {
 		return t.resp, nil
 	}
-	resp, err := t.client.issueGitHubRepoTokenWithRetry(ctx, t.task, repoURL)
+	resp, err := t.client.issueGitHubRepoTokenWithRetry(ctx, t.task, repoURL, checkoutRepoTokenLimits)
 	t.repoURL, t.resp, t.lastErr = repoURL, resp, err
 	return resp, err
 }

@@ -1157,7 +1157,7 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			return
 		}
 		repoURL := "https://github.com/" + repoPath
-		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(r.Context(), activeTask, repoURL)
+		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(r.Context(), activeTask, repoURL, gitCredentialRepoTokenLimits)
 		if err != nil {
 			d.logger.Warn("git credential helper: token fetch failed",
 				"workspace_id", activeTask.WorkspaceID,

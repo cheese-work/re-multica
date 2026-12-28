@@ -9,17 +9,27 @@ import (
 	"time"
 )
 
-const (
-	// The gh CLI allows 8s for daemon auth, the Git helper 10s, and checkout 5m.
-	repoTokenRetryBudget    = 7500 * time.Millisecond
-	repoTokenAttemptTimeout = 5 * time.Second
-	repoTokenMaxAttempts    = 3
+const repoTokenMaxAttempts = 3
+
+type repoTokenRetryLimits struct {
+	attemptTimeout time.Duration
+	budget         time.Duration
+}
+
+var (
+	// The gh CLI allows 8s for daemon auth. Keep its original 5s attempt.
+	ghRepoTokenLimits = repoTokenRetryLimits{attemptTimeout: 5 * time.Second, budget: 7500 * time.Millisecond}
+	// The Git credential helper's curl process allows 10s for the response.
+	gitCredentialRepoTokenLimits = repoTokenRetryLimits{attemptTimeout: 8 * time.Second, budget: 9500 * time.Millisecond}
+	// Checkout allows 5m for the entire command. Keep the original 30s
+	// control-plane client timeout and cap the extra time spent on retries.
+	checkoutRepoTokenLimits = repoTokenRetryLimits{attemptTimeout: 30 * time.Second, budget: 35 * time.Second}
 )
 
 // issueGitHubRepoTokenWithRetry retries only the managed repository credential
 // request. Each attempt uses the same workspace, task and repository scope.
-func (c *Client) issueGitHubRepoTokenWithRetry(ctx context.Context, task activeRepoCheckoutTask, repoURL string) (*GitHubRepoTokenResponse, error) {
-	ctx, cancel := context.WithTimeout(ctx, repoTokenRetryBudget)
+func (c *Client) issueGitHubRepoTokenWithRetry(ctx context.Context, task activeRepoCheckoutTask, repoURL string, limits repoTokenRetryLimits) (*GitHubRepoTokenResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, limits.budget)
 	defer cancel()
 	if task.TaskCtx != nil {
 		stop := context.AfterFunc(task.TaskCtx, cancel)
@@ -34,7 +44,7 @@ func (c *Client) issueGitHubRepoTokenWithRetry(ctx context.Context, task activeR
 			return nil, err
 		}
 
-		attemptCtx, cancelAttempt := context.WithTimeout(ctx, repoTokenAttemptTimeout)
+		attemptCtx, cancelAttempt := context.WithTimeout(ctx, limits.attemptTimeout)
 		resp, err := c.IssueGitHubRepoToken(attemptCtx, task.WorkspaceID, task.TaskID, repoURL)
 		cancelAttempt()
 

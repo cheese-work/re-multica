@@ -282,7 +282,7 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 			return ghAuthResponse{Mode: "bot", Token: tok}, true
 		}
 
-		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(ctx, task, repoURL)
+		tokenResp, err := d.client.issueGitHubRepoTokenWithRetry(ctx, task, repoURL, ghRepoTokenLimits)
 
 		if !checkActive() {
 			return ghAuthResponse{Mode: "blocked", Reason: "task is no longer active"}, false
