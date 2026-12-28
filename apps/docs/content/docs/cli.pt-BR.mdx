@@ -14,7 +14,7 @@ A CLI do Multica conecta runtimes locais e gerencia espaços de trabalho, tarefa
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash && export PATH="$PATH:$HOME/.local/bin"
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>

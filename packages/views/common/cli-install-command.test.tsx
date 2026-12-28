@@ -31,11 +31,7 @@ describe("CliInstallCommand", () => {
       "aria-selected",
       "true",
     );
-    expect(
-      screen.getByText(
-        'curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash && export PATH="$PATH:$HOME/.local/bin"',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText(CLI_INSTALL_COMMANDS.macosLinux)).toBeInTheDocument();
     expect(screen.queryByText(CLI_INSTALL_COMMANDS.windows)).toBeNull();
   });
 

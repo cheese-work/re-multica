@@ -373,6 +373,7 @@ pull_official_selfhost_images() {
 }
 
 install_cli() {
+  local print_bin_dir="${1:-}"
   local bin_dir="${MULTICA_BIN_DIR:-/usr/local/bin}" latest current=""
   if [ -z "${MULTICA_BIN_DIR:-}" ] && [ ! -x "$bin_dir/multica" ] &&
     { [ "$OS" = darwin ] || [ ! -w "$bin_dir" ]; }; then
@@ -380,7 +381,7 @@ install_cli() {
   fi
 
   if ! latest="$(latest_cli_tag)"; then
-    if command_exists multica; then
+    if [ -z "$print_bin_dir" ] && command_exists multica; then
       warn "Could not determine the latest Multica CLI release; keeping the installed CLI. Re-run the installer when the fork release is available."
       return
     fi
@@ -398,6 +399,9 @@ install_cli() {
 
   if [ "$(command -v multica || true)" != "$bin_dir/multica" ]; then
     add_to_path "$bin_dir"
+  fi
+  if [ "$print_bin_dir" = "--print-bin-dir" ]; then
+    printf '%s\n' "$bin_dir" >&3
   fi
 }
 
@@ -521,13 +525,18 @@ setup_server() {
 # ---------------------------------------------------------------------------
 # Main: Default mode (install / upgrade CLI only)
 # ---------------------------------------------------------------------------
-run_default() {
+run_default() (
+  if [ "${1:-}" = "--print-bin-dir" ]; then
+    # Keep the installer messages visible and put only the path on stdout.
+    exec 3>&1 1>&2
+  fi
+
   printf "\n"
   printf "${BOLD}  Multica — Installer${RESET}\n"
   printf "\n"
 
   detect_os
-  install_cli
+  install_cli "$@"
 
   printf "\n"
   printf "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${RESET}\n"
@@ -543,7 +552,7 @@ run_default() {
   printf "  ${BOLD}Self-hosting?${RESET} Install the server first:\n"
   printf "     curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --with-server\n"
   printf "\n"
-}
+)
 
 # ---------------------------------------------------------------------------
 # Main: With-server mode (provision self-host infrastructure + install CLI)
@@ -623,14 +632,16 @@ main() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --with-server) mode="with-server" ;;
+      --print-bin-dir) mode="print-bin-dir" ;;
       --local)       mode="with-server" ;;  # backwards compat alias
       --stop)        mode="stop" ;;
       --help|-h)
-        echo "Usage: install.sh [--with-server | --stop]"
+        echo "Usage: install.sh [--with-server | --stop | --print-bin-dir]"
         echo ""
         echo "  (default)       Install / upgrade the Multica CLI"
         echo "  --with-server   Install CLI + provision a self-host server (Docker)"
         echo "  --stop          Stop a self-hosted installation"
+        echo "  --print-bin-dir Install CLI and print its bin directory to stdout"
         echo ""
         echo "Environment variables:"
         echo "  MULTICA_INSTALL_DIR   Self-host server install directory"
@@ -652,6 +663,7 @@ main() {
 
   case "$mode" in
     default)     run_default ;;
+    print-bin-dir) run_default --print-bin-dir ;;
     with-server) run_with_server ;;
     stop)        run_stop ;;
   esac

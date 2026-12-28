@@ -28,6 +28,9 @@ STUB
 repo=https://github.com/cheese-work/re-multica
 tag=v0.3.2-20261228-1500
 case "$2" in
+  https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh)
+    cat "$MULTICA_TEST_FIXTURE/install.sh"
+    ;;
   "$repo/releases/latest")
     printf 'HTTP/2 302\r\nlocation: %s/releases/tag/%s\r\n' "$repo" "${MULTICA_TEST_LATEST:-$tag}"
     ;;
@@ -104,27 +107,67 @@ test_install_when_deploy_release_is_latest() (
   [ "$("$tmp/install-bin/multica" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
 )
 
-test_clean_mac_installs_to_a_writable_path() {
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
-
+_setup_mac_sandbox() {
+  local tmp="$1"
   _setup_sandbox "$tmp"
+  # Exercise both branches of the default install location in a scratch tree.
+  sed 's|:-/usr/local/bin}|:-$MULTICA_TEST_FIXTURE/system-bin}|' \
+    "$ROOT_DIR/scripts/install.sh" >"$tmp/install.sh"
+  mkdir -p "$tmp/system-bin" "$tmp/homebrew-bin"
   cat >"$tmp/stub-bin/uname" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac
 STUB
-  chmod +x "$tmp/stub-bin/uname"
-  env -u MULTICA_BIN_DIR HOME="$tmp" SHELL=/bin/zsh \
-    PATH="$tmp/stub-bin:/usr/bin:/bin" \
-    MULTICA_TEST_FIXTURE="$tmp" MULTICA_TEST_PLATFORM=darwin-arm64 \
-    bash "$ROOT_DIR/scripts/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"
+  printf '#!/usr/bin/env bash\necho upstream\n' >"$tmp/homebrew-bin/multica"
+  chmod +x "$tmp/stub-bin/uname" "$tmp/homebrew-bin/multica"
+}
 
-  [ "$("$tmp/.local/bin/multica" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
+_require_copied_command_selects_fork() {
+  local tmp="$1" expected="$2" copied actual
+  copied="$(sed -n "s/^[[:space:]]*'\(.*re-multica\/main\/scripts\/install.sh.*\)',$/\1/p" \
+    "$ROOT_DIR/packages/views/common/cli-install-command.tsx")"
+  if [ -z "$copied" ]; then
+    echo "Could not read the macOS / Linux copy command" >&2
+    return 1
+  fi
+  if ! actual="$(env -i HOME="$tmp" SHELL=/bin/zsh \
+    PATH="$tmp/homebrew-bin:$tmp/stub-bin:$tmp/system-bin:/usr/bin:/bin" \
+    MULTICA_TEST_FIXTURE="$tmp" MULTICA_TEST_PLATFORM=darwin-arm64 \
+    /bin/bash -c "$copied && command -v multica" 2>"$tmp/install.err" | tail -n 1)"; then
+    cat "$tmp/install.err" >&2
+    return 1
+  fi
+  if [ "$actual" != "$expected" ]; then
+    printf 'Copied command resolved multica to %s, expected %s\n' "$actual" "$expected" >&2
+    return 1
+  fi
+  [ "$("$actual" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
+}
+
+test_clean_mac_installs_to_a_writable_path() (
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+
+  _setup_mac_sandbox "$tmp"
+  _require_copied_command_selects_fork "$tmp" "$tmp/.local/bin/multica"
   grep -Fq "export PATH=$tmp/.local/bin:" "$tmp/.zshrc"
   grep -Fq "To use the installed CLI in this terminal" "$tmp/install.err"
   [ ! -e "$tmp/brew-called" ]
-}
+)
+
+test_copied_command_selects_in_place_upgrade() (
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+
+  _setup_mac_sandbox "$tmp"
+  mkdir -p "$tmp/.local/bin"
+  cp "$tmp/homebrew-bin/multica" "$tmp/system-bin/multica"
+  cp "$tmp/homebrew-bin/multica" "$tmp/.local/bin/multica"
+  _require_copied_command_selects_fork "$tmp" "$tmp/system-bin/multica"
+  [ "$("$tmp/.local/bin/multica" version)" = upstream ]
+)
 
 test_remote_ssh_install_prints_token_login_hint() {
   local tmp
@@ -896,6 +939,7 @@ test_download_verifies_checksum_before_replacing_cli
 test_install_when_deploy_release_is_latest
 
 test_clean_mac_installs_to_a_writable_path
+test_copied_command_selects_in_place_upgrade
 test_remote_ssh_install_prints_token_login_hint
 test_local_install_does_not_print_token_login_hint
 test_with_server_uses_compose_published_ports
