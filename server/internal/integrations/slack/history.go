@@ -524,13 +524,7 @@ func normalizePage(ctx context.Context, client historyClient, logger *slog.Logge
 	for i := range raw {
 		m := raw[i]
 		text := flattenSlackText(m)
-		if text == "" {
-			if overview && m.ReplyCount > 0 {
-				out = append(out, channel.HistoryMessage{
-					ID: m.Timestamp, TS: m.Timestamp, Role: channel.HistoryRoleUser,
-					ThreadID: m.Timestamp, ReplyCount: m.ReplyCount,
-				})
-			}
+		if text == "" && (!overview || m.ReplyCount <= 0) {
 			continue
 		}
 		own := m.User != "" && m.User == botUserID
@@ -538,9 +532,13 @@ func normalizePage(ctx context.Context, client historyClient, logger *slog.Logge
 		if own {
 			role = channel.HistoryRoleAssistant
 		}
+		var author string
+		if text != "" {
+			author = labeler.label(m, own)
+		}
 		hm := channel.HistoryMessage{
 			ID:       m.Timestamp,
-			Author:   labeler.label(m, own),
+			Author:   author,
 			AuthorID: m.User,
 			Role:     role,
 			Text:     text,
