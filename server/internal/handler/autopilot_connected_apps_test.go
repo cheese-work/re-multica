@@ -954,13 +954,22 @@ func TestConnectedAppsInboxTitle_NeverLeaksPrivateDocTriggerSummary(t *testing.T
 	// Simulate a private doc comment task (doc_id set, issue_id & chat_session_id NULL)
 	// whose trigger_summary holds the private comment excerpt.
 	secretComment := pp.marker + " private doc comment body"
-	docID := dbid.NewV7()
+	doc, err := f.h.Queries.CreateDoc(ctx, db.CreateDocParams{
+		WorkspaceID: parseUUID(testWorkspaceID), ProjectID: parseUUID(pp.projectID),
+		Title: "Fixture document", Visibility: "project", AuthorType: "member", AuthorID: parseUUID(pp.insider),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = f.h.Queries.DeleteDoc(ctx, db.DeleteDocParams{ID: doc.ID, WorkspaceID: doc.WorkspaceID})
+	})
 	threadID := dbid.NewV7()
 	commentID := dbid.NewV7()
 	taskID := dbfx.Task(t, f.agentID, testutil.Cols{
 		"runtime_id":          f.runtimeID,
 		"status":              "running",
-		"doc_id":              uuidToString(docID),
+		"doc_id":              uuidToString(doc.ID),
 		"doc_thread_id":       uuidToString(threadID),
 		"doc_comment_id":      uuidToString(commentID),
 		"trigger_summary":     secretComment,

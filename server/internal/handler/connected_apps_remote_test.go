@@ -284,7 +284,11 @@ func TestRemoteApps_ConnectMountAndRun(t *testing.T) {
 		overlay.ConnectedApps[0].ServerName != "mobbin" || overlay.ConnectedApps[0].AccountStatus != "connected" {
 		t.Fatalf("connected apps = %+v", overlay.ConnectedApps)
 	}
-	authorized, err := f.h.ConnectedApps.AuthorizeOverlay(overlay.MCPOverlay, parseUUID(f.taskID))
+	task, err := f.h.Queries.GetAgentTask(t.Context(), parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized, err := f.h.ConnectedApps.AuthorizeClaimOverlay(t.Context(), task, agent, overlay.MCPOverlay, overlay.ConnectedApps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,11 +298,11 @@ func TestRemoteApps_ConnectMountAndRun(t *testing.T) {
 			Headers map[string]string `json:"headers"`
 		} `json:"mcpServers"`
 	}
-	json.Unmarshal(authorized, &servers)
+	json.Unmarshal(authorized.MCPOverlay, &servers)
 	if servers.MCPServers["mobbin"].URL != remoteTestBase+"/api/apps/mcp/mobbin" ||
 		!strings.HasPrefix(servers.MCPServers["mobbin"].Headers["Authorization"], "Bearer ") ||
 		servers.MCPServers[connectedapps.GatewayServerName].Headers["Authorization"] == "" {
-		t.Fatalf("authorized overlay = %s", authorized)
+		t.Fatalf("authorized overlay = %s", authorized.MCPOverlay)
 	}
 
 	token := f.token(t)
