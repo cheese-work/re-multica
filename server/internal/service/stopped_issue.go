@@ -230,7 +230,7 @@ func stoppedLabel(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, c
 	}
 	return q.CreateLabel(ctx, db.CreateLabelParams{
 		WorkspaceID: workspaceID, ResourceType: "issue", Name: StoppedIssueLabel, Color: stoppedIssueLabelColor,
-		Description: "In progress, with no run, wakeup or open question. Set and removed by the server.",
+		Description: "In progress or Cheese Decision with no run, wakeup or open question. Set and removed by the server.",
 	})
 }
 
