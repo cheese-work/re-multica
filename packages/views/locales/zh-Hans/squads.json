@@ -199,6 +199,7 @@
     "toast_failed": "导出小队失败"
   },
   "import_dialog": {
+    "manager_creation_required": "智能体运行无法导入小队。请让工作区所有者或管理员根据归档文件创建小队。",
     "title": "导入小队",
     "description": "将 .squad 包、目录或 GitHub 链接交给智能体，在当前工作区按需重建并定制小队。",
     "source_label": "小队来源",

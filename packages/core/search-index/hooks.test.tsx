@@ -137,10 +137,24 @@ it("pokes for content events and reconnects, and at once only for this user's ow
   expect(index.poke.mock.calls).toEqual([[{ now: true }]]);
 });
 
-it("reattaches, which catches up, when the user becomes a guest or a member", () => {
+it("attaches when a guest gains access", () => {
   const { rerender } = render({ isGuest: true });
-  expect(index.attach).toHaveBeenCalledTimes(1);
+  expect(index.attach).not.toHaveBeenCalled();
   rerender({ isGuest: false });
-  expect(index.detach).toHaveBeenCalledTimes(1);
-  expect(index.attach).toHaveBeenCalledTimes(2);
+  expect(index.attach).toHaveBeenCalledTimes(1);
+});
+
+it("detaches and prunes a local copy when bulk export is withdrawn", async () => {
+  const { qc } = render();
+  expect(index.attach).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    qc.setQueryData(workspaceKeys.list(), [
+      { ...workspace("LRO")[0], action_access: { bulk_export: false } },
+    ]);
+  });
+
+  await waitFor(() => expect(index.detach).toHaveBeenCalledTimes(1));
+  expect(index.prune).toHaveBeenLastCalledWith("user", []);
+  expect(index.attach).toHaveBeenCalledTimes(1);
 });

@@ -90,7 +90,8 @@ func (h *Handler) ComposioConnectInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirectURL, err := h.Composio.BeginConnect(r.Context(), userUUID, req.ToolkitSlug)
+	workspaceID, _ := parseUUIDStrict(ctxWorkspaceID(r.Context()))
+	redirectURL, err := h.Composio.BeginConnectReturning(r.Context(), userUUID, workspaceID, req.ToolkitSlug, "", false)
 	if err != nil {
 		if errors.Is(err, composio.ErrToolkitNotSupported) {
 			writeError(w, http.StatusBadRequest, "toolkit not supported")

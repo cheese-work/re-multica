@@ -234,9 +234,11 @@ function ArchiveSquadDialog({
 function SquadRowActions({
   squad,
   canManage,
+  canExport,
 }: {
   squad: Squad;
   canManage: boolean;
+  canExport: boolean;
 }) {
   const { t } = useT("squads");
   const { t: tCommon } = useT("common");
@@ -259,7 +261,7 @@ function SquadRowActions({
           {tCommon(($) => $.navigation.open_in_new_tab)}
         </DropdownMenuItem>
         <V1AgentSidebarMenuItem entry={{ kind: "squad", squad }} />
-        <DropdownMenuItem
+        {canExport && <DropdownMenuItem
           onClick={() =>
             useModalStore.getState().open("export-squad", {
               squadId: squad.id,
@@ -269,7 +271,7 @@ function SquadRowActions({
         >
           <Download className="size-3.5" />
           {t(($) => $.page.export_action)}
-        </DropdownMenuItem>
+        </DropdownMenuItem>}
         {canManage ? (
           <>
             <DropdownMenuSeparator />
@@ -425,6 +427,8 @@ export function SquadsPage() {
   const { t } = useT("squads");
   const locale = useLocale();
   const workspace = useCurrentWorkspace();
+  const canCreate = workspace?.action_access?.create_squad !== false;
+  const canExport = workspace?.action_access?.bulk_export !== false;
   const wsId = workspace?.id ?? "";
   const p = useWorkspacePaths();
   const currentUser = useAuthStore((s) => s.user);
@@ -698,16 +702,18 @@ export function SquadsPage() {
               onToggleColumn={(key) => toggleColumn(key as SquadColumnKey)}
               sort={sort}
             />
-            <SquadCreateMenu
-              onCreate={openCreateSquad}
-              onImport={openImportSquad}
-            />
+            {canCreate && (
+              <SquadCreateMenu onCreate={openCreateSquad} onImport={openImportSquad} />
+            )}
           </>
         }
       />
 
       {!isLoading && squads.length === 0 ? (
-        <SquadsIntro onCreate={openCreateSquad} onImport={openImportSquad} />
+        <SquadsIntro
+          onCreate={canCreate ? openCreateSquad : undefined}
+          onImport={canCreate ? openImportSquad : undefined}
+        />
       ) : (
         <CollectionList
           label={scopeLabels[scope]}
@@ -719,7 +725,7 @@ export function SquadsPage() {
           getRowHref={(squad) => p.squadDetail(squad.id)}
           getRowTitle={(squad) => squad.name}
           rowMenu={(squad) => (
-            <SquadRowActions squad={squad} canManage={canManage(squad)} />
+            <SquadRowActions squad={squad} canManage={canManage(squad)} canExport={canExport} />
           )}
           sort={sort}
           empty={
