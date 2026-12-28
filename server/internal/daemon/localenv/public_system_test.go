@@ -3,7 +3,6 @@
 package localenv
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net"
@@ -24,6 +23,11 @@ func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			ctx := t.Context()
 			m, task := newTestManager(t)
+			root, err := filepath.EvalSymlinks(task.RootDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.RootDir = root
 			writeConfig(t, task.RootDir, fmt.Sprintf("[environments.web]\nstart = \"LOCALENV_BRIDGE_FIXTURE=1 exec '%s' -test.run='^TestBridgeHTTPFixture$'\"\n", os.Args[0]))
 			d := NewDetector(nil)
 			resolve := func(cwd string) (Task, bool) { return task, within(cwd, task.RootDir) }
@@ -84,7 +88,8 @@ func TestBridgeRefusesReplacementBeforeRescan(t *testing.T) {
 			if err != nil || string(body) != "ok" {
 				t.Fatalf("owned asset = %q, %v", body, err)
 			}
-			ws, _, err := websocket.DefaultDialer.Dial("ws://"+host+"/ws", nil)
+			dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
+			ws, _, err := dialer.Dial("ws://"+host+"/ws", nil)
 			if err != nil {
 				t.Fatalf("upgrade through bridge: %v", err)
 			}
