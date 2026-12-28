@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/agentinvoke"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -78,4 +80,33 @@ func memberMayInvokeAgent(ctx context.Context, queries *db.Queries, agent db.Age
 		}
 	}
 	return false, nil
+}
+
+// quickCreateMayInvokeAgent preserves the web invocation policy for task tokens.
+// Auth supplies the task identity in the context. The task row supplies its
+// current originator, while requesterID stays the identity used for attribution.
+func (s *TaskService) quickCreateMayInvokeAgent(ctx context.Context, agent db.Agent, requesterID pgtype.UUID) (bool, error) {
+	workspaceID := util.UUIDToString(agent.WorkspaceID)
+	principal, ok := middleware.PrincipalFromContext(ctx)
+	if !ok || principal.CredentialType != middleware.CredentialTaskToken {
+		if !requesterID.Valid {
+			return false, nil
+		}
+		return agentinvoke.Decide(ctx, s.Queries, agent, "member", util.UUIDToString(requesterID), "", workspaceID)
+	}
+	taskID, err := util.ParseUUID(principal.TaskID)
+	if err != nil {
+		return false, fmt.Errorf("parse invoking task ID: %w", err)
+	}
+	task, err := s.Queries.GetAgentTask(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("load invoking task: %w", err)
+	}
+	if isTerminalTaskStatus(task.Status) {
+		return false, nil
+	}
+	return agentinvoke.Decide(ctx, s.Queries, agent, "agent", principal.AgentID, util.UUIDToString(task.OriginatorUserID), workspaceID)
 }
