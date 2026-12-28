@@ -807,3 +807,75 @@ test("two RC-768 grants checked on the same base conflict on the shared marker",
     stdout: /CONFLICT .*fork-features\/fork-size-budget\.md/,
   });
 });
+
+test("RC-1058 allows one matching Pull requests PR to add at most 1,000 production lines", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = "fork-features/size-exemptions";
+  const receiptPath = join(cwd, directory, "rc-1058-pull-requests.json");
+  const title = "feat(pull-requests): list linked PRs (RC-1058) [squash]";
+  const approval = "01a2bc3c-2ce0-74f2-a9de-23d8ed99280d";
+  const receipt = (lines, overrides = {}) => {
+    mkdirSync(join(cwd, directory), { recursive: true });
+    writeFileSync(receiptPath, JSON.stringify({ lines, approval, pr: 500, repayment: "Upstream adoption", ...overrides }));
+  };
+  const eventPath = join(cwd, ".git", "event.json");
+  const check = (prTitle = title, number = 500, ref = "main") => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { number, base: { ref } } }));
+    return f.check([], "", prTitle, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/pull_requests.go", 1000);
+  receipt(1000);
+  const grant = f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-1058 one-time/);
+  const workflow = f.workflowCheck("", title, { GITHUB_EVENT_PATH: eventPath });
+  assert.equal(workflow.status, 0, workflow.stderr);
+
+  assert.equal(check(title.replace("feat(pull-requests)", "feat(other)")).status, 1);
+  assert.equal(check(title.replace("RC-1058", "RC-1059")).status, 1);
+  assert.equal(check(title, 501).status, 1);
+  assert.equal(check(title, 500, "release").status, 1);
+  assert.equal(f.check([], "", title).status, 1);
+
+  receipt(1000, { approval: "wrong" });
+  f.commit();
+  assert.equal(check().status, 1, "approval must match");
+  receipt(999);
+  f.commit();
+  assert.equal(check().status, 1, "receipt must record measured debt");
+  f.receipt(1);
+  f.commit();
+  assert.equal(check().status, 1, "the grant must be the only new receipt");
+  f.git("rm", "fork-features/size-exemptions/test.json");
+  f.put("server/pull_requests.go", 1001);
+  receipt(1001);
+  f.commit();
+  assert.equal(check().status, 1, "1,001 net lines exceed the grant");
+
+  f.git("checkout", "--detach", "origin/main");
+  f.put("server/pull_requests_alt.go", 1000);
+  receipt(1000, { pr: 501 });
+  const concurrent = f.commit();
+  assert.equal(check(title, 501).status, 0);
+  assert.throws(() => f.git("merge-tree", "--write-tree", grant, concurrent), {
+    status: 1,
+    stdout: /CONFLICT .*rc-1058-pull-requests\.json/,
+  });
+
+  f.git("checkout", "--detach", grant);
+  f.git("update-ref", "refs/remotes/origin/main", grant);
+  f.git("revert", "--no-edit", grant);
+  assert.equal(check().status, 0, "reverting the feature repays its debt");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/pull_requests.go", 1000);
+  receipt(1000, { pr: 501 });
+  f.commit();
+  assert.equal(check(title, 501).status, 1, "reverting the feature does not refund the grant");
+});

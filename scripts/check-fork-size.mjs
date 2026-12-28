@@ -243,14 +243,36 @@ try {
     && discordGrant.lines <= 3700 && size > 0 && size <= 3700 && addedDebt === discordGrant.lines
     && git("log", "-1", "--format=%H", main, "--", discordGrantPath) === "";
 
+  // Main must receive this policy before the Pull requests feature can spend it.
+  const pullRequestsGrantPath = "fork-features/size-exemptions/rc-1058-pull-requests.json";
+  const pullRequestsGrant = addedReceipts.find(([path]) => path === pullRequestsGrantPath)?.[1];
+  if (pullRequestsGrant) {
+    const title = /^feat\(pull-requests\): .+ \(RC-1058\)(?: \[(?:squash|merge)\])?$/;
+    const eventPath = process.env.GITHUB_EVENT_PATH;
+    const pr = eventPath ? JSON.parse(readFileSync(eventPath, "utf8")).pull_request : null;
+    // Different PR numbers in the same receipt path force concurrent grants to conflict.
+    if (!title.test(process.env.PR_TITLE ?? "") || pr?.base?.ref !== "main" ||
+        !Number.isSafeInteger(pr.number) || pr.number <= 0 || pullRequestsGrant.pr !== pr.number) {
+      throw new Error("RC-1058 receipt requires a matching Pull requests PR into main");
+    }
+    if (pullRequestsGrant.approval !== "01a2bc3c-2ce0-74f2-a9de-23d8ed99280d" ||
+        addedReceipts.length !== 1 || pullRequestsGrant.lines !== debtIncrease || size <= 0 || size > 1000) {
+      throw new Error("RC-1058 requires one approved receipt for the measured debt and 1–1,000 net production lines");
+    }
+    if (git("log", "-1", "--full-history", "--format=%H", main, "--", pullRequestsGrantPath)) {
+      throw new Error("RC-1058 grant is already spent");
+    }
+  }
+
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
   if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
+    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && !pullRequestsGrant && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    if (rc356Once) console.log("RC-356 one-time owner-approved PR #354 receipt (300-line maximum); independent review required.");
+    if (pullRequestsGrant) console.log("RC-1058 one-time owner-approved Pull requests receipt (1,000-line maximum); independent review required.");
+    else if (rc356Once) console.log("RC-356 one-time owner-approved PR #354 receipt (300-line maximum); independent review required.");
     else if (rc1037Once) {
       const eventPath = process.env.GITHUB_EVENT_PATH;
       if (eventPath && JSON.parse(readFileSync(eventPath, "utf8")).pull_request?.number !== 414) {
