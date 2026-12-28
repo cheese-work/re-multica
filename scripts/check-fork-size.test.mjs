@@ -710,9 +710,9 @@ function rc768Fixture(t) {
       issue: "RC-1019", slice: "F", netLines: lines, lines, repayment: "Upstream adoption", ...overrides }));
   };
   const title = "feat(workspace-setup): copy inert drafts (RC-1019) [squash]";
-  const check = (pr = 500, prTitle = title) => {
-    writeFileSync(event, JSON.stringify({ pull_request: { number: pr, base: { ref: "main" } } }));
-    return f.check([], "Part of RC-768", prTitle, { GITHUB_EVENT_PATH: event });
+  const check = (pr = 500, prTitle = title, base = "main", body = "Part of RC-768") => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number: pr, base: { ref: base } } }));
+    return f.check([], body, prTitle, { GITHUB_EVENT_PATH: event });
   };
   return { ...f, cwd, event, receipt, title, check, marker };
 }
@@ -738,6 +738,25 @@ test("RC-768 authorizes the ceiling only for a matching PR and approved slice", 
   f.put("server/internal/handler/workspace_setup_stage.go", 301);
   f.receipt(500, 301); f.commit();
   assert.match(f.check().stderr, /RC-768.*300-line PR limit/);
+});
+
+test("RC-768 rejects an otherwise valid receipt on a non-main PR", (t) => {
+  const f = rc768Fixture(t);
+  f.put("server/internal/handler/workspace_setup_stage.go", 20);
+  f.receipt(500, 20);
+  f.commit();
+  assert.equal(f.check().status, 0);
+  assert.match(f.check(500, f.title, "release").stderr, /RC-768.*scope/);
+});
+
+test("RC-768 requires the parent attribution on its own line", (t) => {
+  const f = rc768Fixture(t);
+  f.put("server/internal/handler/workspace_setup_stage.go", 20);
+  f.receipt(500, 20);
+  f.commit();
+  assert.equal(f.check().status, 0);
+  assert.match(f.check(500, f.title, "main", "").stderr, /RC-768.*scope/);
+  assert.match(f.check(500, f.title, "main", "Also Part of RC-768").stderr, /RC-768.*scope/);
 });
 
 test("RC-768 requires one immutable receipt and measures net growth separately from debt", (t) => {
@@ -935,4 +954,167 @@ test("RC-661 grants up to 300 net production lines once, only to dashboard PR #2
   receipt(300);
   f.commit();
   assert.equal(check().status, 1, "the grant stays spent after a revert");
+});
+
+test("RC-422 grants up to 3,000 net production lines once to the Slice 1 PR", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = "fork-features/size-exemptions";
+  const path = `${directory}/rc-422-model-connections-slice-1.json`;
+  const title = "feat(connections): add model connections for Claude runs (RC-422) [squash]";
+  const approval = "01a2bc52-e66c-76f2-a2e0-b9b5be84e93e";
+  const head = { ref: "agent/devpool/rc-422-model-connections-slice-1", repo: { full_name: "cheese-work/re-multica" } };
+  const pr = { number: 500, base: { ref: "main" }, head };
+  const receipt = (lines, fields = {}, receiptPath = path) => {
+    mkdirSync(join(cwd, directory), { recursive: true });
+    writeFileSync(join(cwd, receiptPath), JSON.stringify({ lines, approval, pr: 500, repayment: "Upstream adoption", ...fields }));
+  };
+  const eventPath = join(cwd, ".git", "event.json");
+  const check = ({ prTitle = title, event = pr, body = "" } = {}) => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: event }));
+    return f.check([], body, prTitle, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/connections.go", 3000);
+  receipt(3000);
+  const grant = f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-422 one-time/);
+  assert.equal(f.workflowCheck("", title, { GITHUB_EVENT_PATH: eventPath }).status, 0, "main policy applies");
+  f.git("restore", "scripts/check-fork-size.mjs");
+  assert.equal(check({ prTitle: "feat(connections): add Codex support (RC-422) [squash]" }).status, 1);
+  assert.equal(check({ event: { ...pr, base: { ref: "release" } } }).status, 1);
+  assert.equal(check({ event: { ...pr, number: 501 } }).status, 1);
+  assert.equal(check({ event: { ...pr, head: { ...head, ref: "other-branch" } } }).status, 1);
+  assert.equal(check({ event: { ...pr, head: { ...head, repo: { full_name: "fork/re-multica" } } } }).status, 1);
+  assert.equal(f.check([], "", title, { GITHUB_EVENT_PATH: "" }).status, 1);
+
+  receipt(3000, { approval: "unapproved" });
+  f.commit();
+  assert.equal(check().status, 1, "approval must match");
+  receipt(2999);
+  f.commit();
+  assert.equal(check().status, 1, "receipt must record the measured debt");
+  receipt(2999);
+  f.receipt(1);
+  f.commit();
+  assert.equal(check().status, 1, "cannot split the grant across receipts");
+  f.git("rm", `${directory}/test.json`, path);
+  const wrongPath = `${directory}/rc-422-other.json`;
+  receipt(3000, {}, wrongPath);
+  f.commit();
+  assert.equal(check().status, 1, "receipt path must match");
+  f.git("rm", wrongPath);
+  f.put("server/connections.go", 3001);
+  receipt(3001);
+  f.commit();
+  assert.equal(check({ body: "Fork size exemption: security - covers different code" }).status, 1, "reserved receipt cannot bypass its cap");
+  f.git("rm", path);
+  f.receipt(3001);
+  f.commit();
+  assert.equal(check({ body: "Fork size exemption: security - covers different code" }).status, 1, "Slice 1 must use its reserved receipt");
+
+  f.git("checkout", "--detach", grant);
+  f.git("update-ref", "refs/remotes/origin/main", grant);
+  assert.equal(check().status, 0, "merged receipt does not require a new grant");
+  f.git("revert", "--no-edit", grant);
+  assert.equal(check().status, 0, "reverting repays the receipt");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/connections.go", 3000);
+  receipt(3000);
+  f.commit();
+  assert.match(check().stderr, /RC-422 grant is already spent/);
+});
+
+test("RC-719 grants up to 300 lines each, once for #441 and once for the run-history PR", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  const main = f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", main);
+
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = "fork-features/size-exemptions";
+  const visibilityPath = `${directory}/rc-719-sandbox-visibility.json`;
+  const historyPath = `${directory}/rc-719-run-history.json`;
+  const visibilityTitle = "feat(runtimes): show sandbox state (RC-719) [squash]";
+  const historyTitle = "feat(runtimes): show sandbox launch history (RC-719) [squash]";
+  const repo = { full_name: "cheese-work/re-multica" };
+  const visibility = { number: 441, base: { ref: "main", repo }, head: { repo } };
+  const history = { ...visibility, number: 505, head: { repo, ref: "agent/devpool/rc-719-run-history" } };
+  const eventPath = join(cwd, ".git", "event.json");
+  const receipt = (path, pr, lines, extra = {}) => {
+    mkdirSync(join(cwd, directory), { recursive: true });
+    writeFileSync(join(cwd, path), JSON.stringify({
+      approval: "01a2bd62-8615-7472-bfb4-41f0714d0cba", pr, lines, repayment: "Upstream adoption", ...extra,
+    }));
+  };
+  const check = (pr, title) => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: pr }));
+    return f.workflowCheck("", title, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/sandbox.go", 300);
+  receipt(visibilityPath, 441, 300);
+  const visibilityCommit = f.commit();
+  const visibilityResult = check(visibility, visibilityTitle);
+  assert.equal(visibilityResult.status, 0, visibilityResult.stderr);
+  assert.match(visibilityResult.stdout, /RC-719.*one-time/);
+  assert.equal(check({ ...visibility, number: 442 }, visibilityTitle).status, 1);
+  assert.equal(check(visibility, visibilityTitle.replace("RC-719", "RC-720")).status, 1);
+  assert.equal(check({ ...visibility, base: { ...visibility.base, ref: "release" } }, visibilityTitle).status, 1);
+  assert.equal(f.check([], "", visibilityTitle).status, 1);
+
+  f.git("update-ref", "refs/remotes/origin/main", visibilityCommit);
+  f.put("server/sandbox_history.go", 300);
+  receipt(historyPath, 505, 300);
+  const historyCommit = f.commit();
+  const historyResult = check(history, historyTitle);
+  assert.equal(historyResult.status, 0, historyResult.stderr);
+  assert.equal(check({ ...history, head: { ...history.head, ref: "wrong-branch" } }, historyTitle).status, 1);
+  assert.equal(check({ ...history, head: { ...history.head, repo: { full_name: "elsewhere/re-multica" } } }, historyTitle).status, 1);
+  assert.equal(check({ ...history, number: 441 }, historyTitle).status, 1);
+
+  for (const [lines, extra] of [[300, { approval: "wrong" }], [299, {}], [300, { pr: 506 }]]) {
+    receipt(historyPath, 505, lines, extra);
+    f.commit();
+    assert.equal(check(history, historyTitle).status, 1);
+  }
+  f.put("server/sandbox_history.go", 301);
+  receipt(historyPath, 505, 301);
+  f.commit();
+  assert.equal(check(history, historyTitle).status, 1);
+  f.put("server/sandbox_history.go", 300);
+  f.ceiling(99);
+  receipt(historyPath, 505, 301);
+  f.commit();
+  assert.equal(check(history, historyTitle).status, 1, "the grant cannot change the ceiling");
+
+  f.git("checkout", "--detach", visibilityCommit);
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  receipt(historyPath, 505, 300);
+  f.commit();
+  assert.equal(check(visibility, visibilityTitle).status, 1, "one PR cannot spend both grants");
+
+  for (const [grant, path, file, pr, title] of [
+    [visibilityCommit, visibilityPath, "server/sandbox.go", visibility, visibilityTitle],
+    [historyCommit, historyPath, "server/sandbox_history.go", history, historyTitle],
+  ]) {
+    f.git("checkout", "--detach", grant);
+    f.git("update-ref", "refs/remotes/origin/main", grant);
+    f.git("revert", "--no-edit", grant);
+    assert.equal(check(pr, title).status, 0, "a revert can repay its debt");
+    f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+    f.put(file, 300);
+    receipt(path, pr.number, 300);
+    f.commit();
+    const result = check(pr, title);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /already spent/);
+  }
 });

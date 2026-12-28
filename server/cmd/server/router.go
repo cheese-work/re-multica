@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/attachmentpreview"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
@@ -460,6 +461,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	s3 := storage.NewS3StorageFromEnv()
 	if s3 != nil {
 		store = s3
+	} else if os.Getenv("S3_PRESERVE_LOCAL_URLS") == "true" {
+		slog.Error("attachment storage alarm: S3 migration enabled but S3 unavailable, local writes disabled")
 	} else {
 		local := storage.NewLocalStorageFromEnv()
 		if local != nil {
@@ -1488,6 +1491,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						// Team Apps accounts are a paid feature (MUL-9491): the
 						// callback re-checks it right before writing an account.
 						svc.SetTeamConnectGate(h.TeamAppConnectGate)
+						svc.SetPersonalConnectGate(h.PersonalAppConnectGate)
 						slog.Info("composio integration enabled")
 					}
 				}
@@ -1538,6 +1542,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		} else {
 			appsSvc.SetResumer(h)
 			appsSvc.SetTeamConnectGate(h.TeamAppConnectGate)
+			appsSvc.SetPersonalConnectGate(h.PersonalAppConnectGate)
 			h.ConnectedApps = appsSvc
 		}
 		// Stage 3 (MUL-3721) hook: feed the per-task MCP
@@ -2179,10 +2184,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
-					r.Get("/setup-manifest", h.InspectWorkspaceTemplate)
-					r.Post("/setup-plans", h.PlanWorkspaceSetup)
-					r.With(h.RequireSelf).Post("/setups", h.ApplyWorkspaceSetup)
-					r.With(h.RequireSelf).Post("/setups/{setupID}/stage", h.StageWorkspaceSetup)
+					r.With(handler.RequireHumanActor).Get("/setup-manifest", h.InspectWorkspaceTemplate)
+					r.With(handler.RequireHumanActor).Post("/setup-plans", h.PlanWorkspaceSetup)
+					r.With(handler.RequireHumanActor).Post("/setups", h.ApplyWorkspaceSetup)
+					r.With(handler.RequireHumanActor).Post("/setups/{setupID}/stage", h.StageWorkspaceSetup)
 					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
@@ -2450,7 +2455,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		// see MUL-3843). All return 503 when COMPOSIO_API_KEY is unset.
 		r.Route("/api/integrations/composio", func(r chi.Router) {
 			r.Use(handler.RequireHumanActor)
-			r.Post("/connect/init", h.ComposioConnectInit)
+			r.With(middleware.RequireWorkspaceMember(queries), handler.RequireWorkspaceAction(capability.AppConnectionManage)).Post("/connect/init", h.ComposioConnectInit)
 			r.Get("/toolkits", h.ListComposioToolkits)
 			r.Get("/connections", h.ListComposioConnections)
 			r.Delete("/connections/{id}", h.DeleteComposioConnection)
@@ -2571,8 +2576,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Local search index sync for Web/Desktop (MUL-7754). Human clients
 			// only: agents search through /api/issues/search.
 			r.Route("/api/search-index", func(r chi.Router) {
-				r.Use(handler.RequireHumanActor)
-				r.Use(h.RequireLocalSearchIndex)
+				r.Use(handler.RequireWorkspaceAction(capability.BulkExport), h.RequireLocalSearchIndex)
 				r.Get("/manifest", h.GetSearchIndexManifest)
 				r.Get("/snapshot", h.GetSearchIndexSnapshot)
 				r.Post("/changes", h.ListSearchIndexChanges)
@@ -2835,7 +2839,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Squads
 			r.Route("/api/squads", func(r chi.Router) {
 				r.Get("/", h.ListSquads)
-				r.Post("/", h.CreateSquad)
+				r.With(handler.RequireWorkspaceAction(capability.SquadCreate)).Post("/", h.CreateSquad)
 				// The squads behind the caller's "my agents" relation; backs
 				// that filter on client-filtered surfaces.
 				r.Get("/involved", h.ListInvolvedSquadIDs)
@@ -2843,8 +2847,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/", h.GetSquad)
 					r.Put("/", h.UpdateSquad)
 					r.Delete("/", h.DeleteSquad)
-					r.Get("/export-preview", h.GetSquadExportPreview)
-					r.Post("/export", h.ExportSquad)
+					r.With(handler.RequireHumanActor).Get("/export-preview", h.GetSquadExportPreview)
+					r.With(handler.RequireHumanActor).Post("/export", h.ExportSquad)
 					r.Get("/members", h.ListSquadMembers)
 					r.Get("/members/status", h.ListSquadMemberStatus)
 					r.Get("/briefs", h.ListSquadBriefs)
@@ -2951,12 +2955,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/api/agent-avatars/suggestion", h.SuggestAgentAvatar)
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
-				r.Post("/", h.CreateAgent)
+				r.With(handler.RequireWorkspaceAction(capability.AgentCreate)).Post("/", h.CreateAgent)
 				// The workspace's built-in Chief of Staff. Server-owned: the
 				// caller supplies only a runtime and a language, so a client
 				// cannot mint an agent carrying `system_key` and thereby claim
 				// the system instruction layer. Idempotent per workspace.
-				r.Post("/mika", h.CreateMikaAgent)
+				r.With(handler.RequireHumanActor).Post("/mika", h.CreateMikaAgent)
 				// Set or remove env keys on many agents at once from the
 				// agents list. Same access rule as /{id}/env below, applied
 				// per agent; never returns values. See
@@ -3004,6 +3008,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			r.Route("/api/agent-builder/sessions", func(r chi.Router) {
+				r.Use(handler.RequireWorkspaceAction(capability.AgentCreate))
 				// The creation studio's unfinished drafts. Builder sessions are
 				// invisible to every chat list (their carrier is kind='system'),
 				// so this is the only route back to one.
@@ -3211,7 +3216,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Delete("/team/connections/{id}", h.DisconnectTeamApp)
 				r.Post("/team/requests", h.RequestTeamApp)
 				r.Delete("/team/requests", h.DismissTeamAppRequests)
-				r.Post("/personal/connect", h.ConnectPersonalApp)
+				r.With(handler.RequireWorkspaceAction(capability.AppConnectionManage)).Post("/personal/connect", h.ConnectPersonalApp)
 				r.Get("/rules", h.GetAppRules)
 				r.Put("/rules", h.UpdateAppRules)
 				r.Get("/activity", h.ListAppActivity)
@@ -3219,11 +3224,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Put("/tools/class", h.UpdateAppToolClass)
 				// Native Lark/Feishu CLI app connect flow (MUL-11014).
 				r.Get("/lark/domains", h.ListLarkAppDomains)
-				r.Post("/lark/register/begin", h.BeginLarkAppRegister)
-				r.Post("/lark/register/poll", h.PollLarkAppRegister)
-				r.Post("/lark/manual-app", h.SaveLarkManualApp)
-				r.Post("/lark/auth/begin", h.BeginLarkAppAuth)
-				r.Post("/lark/auth/poll", h.PollLarkAppAuth)
+				r.Group(func(r chi.Router) {
+					r.Use(handler.RequireWorkspaceAction(capability.AppConnectionManage))
+					r.Post("/lark/register/begin", h.BeginLarkAppRegister)
+					r.Post("/lark/register/poll", h.PollLarkAppRegister)
+					r.Post("/lark/manual-app", h.SaveLarkManualApp)
+					r.Post("/lark/auth/begin", h.BeginLarkAppAuth)
+					r.Post("/lark/auth/poll", h.PollLarkAppAuth)
+				})
 			})
 			r.With(handler.RequireHumanActor).Get("/api/app-calls", h.ListIssueAppCalls)
 			r.Route("/api/app-requests", func(r chi.Router) {

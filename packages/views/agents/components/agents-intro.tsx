@@ -31,7 +31,7 @@ export function AgentsIntro({
   onCreate,
   checklist,
 }: {
-  onCreate: () => void;
+  onCreate?: () => void;
   checklist?: ReactNode;
 }) {
   const { t } = useT("agents");
@@ -52,12 +52,12 @@ export function AgentsIntro({
         t(($) => $.columns.model),
         t(($) => $.columns.last_active),
       ]}
-      action={
+      action={onCreate && (
         <Button onClick={onCreate}>
           <Plus aria-hidden="true" />
           {t(($) => $.page.new_agent)}
         </Button>
-      }
+      )}
     >
       <FeatureIntroCarousel
         label={t(($) => $.intro.title)}

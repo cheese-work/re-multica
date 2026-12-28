@@ -15,7 +15,7 @@ import (
 // dashboard.read.
 func Sub2APIConnector(getenv func(string) string) (Connector, bool) {
 	c := Connector{
-		Slug: "sub2api", Name: "Sub2API", Category: "data", Header: "x-api-key",
+		Slug: "sub2api", Name: "Sub2API", Category: "data", Header: "x-api-key", RunReadable: true,
 		BaseURL:     strings.TrimSpace(getenv("MULTICA_SUB2API_URL")),
 		Secret:      strings.TrimSpace(getenv("MULTICA_SUB2API_READ_KEY")),
 		WorkspaceID: strings.ToLower(strings.TrimSpace(getenv("MULTICA_SUB2API_WORKSPACE_ID"))),

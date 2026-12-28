@@ -828,6 +828,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "变更内容",
+      "weak_point": "缺点",
+      "permission_need": "需要此权限的原因",
+      "permission_risk": "权限风险",
+      "without_permission": "无需此权限的做法",
       "holds_step": "仅此步骤等待：{{step}}",
       "multiple_hint": "可多选。",
       "other": "其他",

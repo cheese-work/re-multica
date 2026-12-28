@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/plugincontract"
 	"slices"
@@ -14,8 +15,7 @@ import (
 // The artifact fixes capabilities; a human admin may additionally name private
 // resources at install time. Named read grants never authorize another capability.
 func (s *PluginService) installationReadScopes(ctx context.Context, workspaceID, userID pgtype.UUID, manifestScopes, grantedScopes []string) ([]byte, error) {
-	var err error
-	manifestScopes, err = canonicalReadScopes(manifestScopes)
+	manifestScopes, err := canonicalReadScopes(manifestScopes)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func (s *PluginService) installationReadScopes(ctx context.Context, workspaceID,
 	}
 	if named {
 		member, err := s.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: userID, WorkspaceID: workspaceID})
-		if err != nil || (member.Role != "admin" && member.Role != "owner") {
+		if err != nil || !capability.Can(member.Role, capability.PluginManage, capability.Resource{Visible: true}) {
 			return nil, pluginErrf(PluginErrorForbidden, "private resource grants require an admin")
 		}
 	}

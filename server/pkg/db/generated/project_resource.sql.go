@@ -82,6 +82,30 @@ func (q *Queries) DeleteProjectResource(ctx context.Context, id pgtype.UUID) err
 	return err
 }
 
+const getConnectorProject = `-- name: GetConnectorProject :one
+SELECT project_id
+FROM (
+    SELECT project_id, count(*) OVER () AS link_count
+    FROM project_resource
+    WHERE workspace_id = $1
+      AND resource_type = 'connector'
+      AND resource_ref->>'slug' = $2::text
+) AS links
+WHERE link_count = 1
+`
+
+type GetConnectorProjectParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Slug        string      `json:"slug"`
+}
+
+func (q *Queries) GetConnectorProject(ctx context.Context, arg GetConnectorProjectParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getConnectorProject, arg.WorkspaceID, arg.Slug)
+	var project_id pgtype.UUID
+	err := row.Scan(&project_id)
+	return project_id, err
+}
+
 const getProjectResourceCounts = `-- name: GetProjectResourceCounts :many
 SELECT project_id, count(*)::bigint AS resource_count
 FROM project_resource

@@ -6134,8 +6134,9 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/description/edits" });
   }
 
-  async deleteProject(id: string): Promise<void> {
-    await this.fetch(`/api/projects/${id}`, { method: "DELETE" });
+  async deleteProject(id: string, releaseArchivedAutopilots = false): Promise<void> {
+    const query = releaseArchivedAutopilots ? "?release_archived_autopilots=true" : "";
+    await this.fetch(`/api/projects/${id}${query}`, { method: "DELETE" });
   }
 
   async archiveProject(id: string): Promise<ArchiveProjectResponse> {

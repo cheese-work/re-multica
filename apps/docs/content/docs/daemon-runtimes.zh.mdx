@@ -234,7 +234,7 @@ CODEX_HOME=~/multica_workspaces/.codex-mcp-auth/<agent-id> codex mcp login canva
 | 自动化（仅运行）、快速创建 | 运行结束后的下一轮清理 |
 | 找不到归属（目录缺少元数据，或服务器上已没有对应记录） | 目录 72 小时没有改动 |
 
-任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
+任务仍未关闭时，运行完成 12 小时后只删可以重新生成的内容：`workdir/` 下匹配默认规则的构建与依赖缓存目录（如 `node_modules`、`.next`、`.turbo`、`target`、`.venv`、`dist`、`build`、`Pods`、`.gradle` 等；始终保护被 Git 跟踪的文件、嵌套仓库与符号链接，通用目录名还需在 Git 检出内经 `.gitignore` 确认），以及 `codex-home` 下的四个精确路径：`.sandbox-bin`、`.tmp/plugins`、`.tmp/marketplaces`、`cache/remote_plugin_catalog`。如果 `MULTICA_GC_ARTIFACT_PATTERNS` 包含 `.pnpm-store`，守护进程也会清理运行目录根层级的同名缓存。其他文件（包括 SQLite 数据库和 WAL 文件）保留。未关闭任务的干净只读 `workdir/<repo>` 检出在运行完成 24 小时后（`MULTICA_GC_UNCHANGED_CHECKOUT_TTL`）会仅回收代码目录，保留 `logs/` 与 `output/`。托管的任务运行目录默认还会在运行完成 14 天后整体删除，不论任务是否关闭。
 
 未归档的聊天如果使用 Multica 管理的工作目录，守护进程默认会在最后一次运行结束 12 小时后按同样的规则清理可重新生成的内容，并在闲置超过 7 天（`MULTICA_GC_IDLE_CHAT_CHECKOUT_TTL`）后回收干净且已推送的 `workdir/<repo>` 检出，同时保留聊天元数据与历史。构建产物清理成功后，守护进程会跳过该次运行的重复扫描；后续运行结束后经过相同等待时间便可再次清理。聊天直接在项目本地目录中运行时，只清理上述精确路径中的 Codex 缓存。
 

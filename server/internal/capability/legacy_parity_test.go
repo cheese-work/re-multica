@@ -218,8 +218,8 @@ func TestSquadScopes(t *testing.T) {
 	if Can("member", "squad.manage.any", r) {
 		t.Fatal("member can manage another creator's squad")
 	}
-	if !Can("member", "squad.create", r) {
-		t.Fatal("member cannot create a squad")
+	if Can("member", "squad.create", r) {
+		t.Fatal("member can create a squad")
 	}
 	if !Can("admin", "squad.manage.any", r) {
 		t.Fatal("legacy squad manager refused")

@@ -178,8 +178,8 @@ function ProjectAccessEditor({ project, onClose, changeAccess }: { project: Proj
     try { await changeAccess.mutateAsync(change); return true; }
     catch (err) { setError(paidFeatureError(err, err instanceof Error ? err.message : t(($) => $.access.failed))); return false; }
   };
-  const saveScope = async () => {
-    if (await run({ type: "visibility", visibility, memberIds: selected })) { setConfirmPublic(false); onClose(); }
+  const saveScope = async (confirmed = false) => {
+    if (await run({ type: "visibility", visibility, memberIds: selected, confirmed })) { setConfirmPublic(false); onClose(); }
   };
   return (
     <>
@@ -212,7 +212,7 @@ function ProjectAccessEditor({ project, onClose, changeAccess }: { project: Proj
         <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle>{t(($) => $.access.publish_title)}</AlertDialogTitle><AlertDialogDescription>{t(($) => $.access.publish_description)}</AlertDialogDescription></AlertDialogHeader>
           {error ? <p role="alert" className="text-body text-destructive">{error}</p> : null}
-          <AlertDialogFooter><AlertDialogCancel disabled={pending}>{tc(($) => $.cancel)}</AlertDialogCancel><AlertDialogAction disabled={pending} aria-busy={pending} onClick={async (event) => { event.preventDefault(); await saveScope(); }}>{tc(($) => $.confirm)}</AlertDialogAction></AlertDialogFooter>
+          <AlertDialogFooter><AlertDialogCancel disabled={pending}>{tc(($) => $.cancel)}</AlertDialogCancel><AlertDialogAction disabled={pending} aria-busy={pending} onClick={async (event) => { event.preventDefault(); await saveScope(true); }}>{tc(($) => $.confirm)}</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </>
