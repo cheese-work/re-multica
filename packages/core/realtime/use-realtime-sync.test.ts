@@ -634,6 +634,18 @@ describe("applyWorkspaceUpdatedToCache", () => {
     ).toBe("NEW");
   });
 
+  it("keeps viewer-specific action access when a workspace update omits it", () => {
+    const qc = createQueryClient();
+    const access = { create_agent: false, create_squad: false, bulk_export: false };
+    qc.setQueryData(workspaceKeys.list(), [workspace({ action_access: access })]);
+
+    applyWorkspaceUpdatedToCache(qc, { workspace: workspace({ name: "Renamed" }) });
+
+    expect(qc.getQueryData(workspaceKeys.list())).toEqual([
+      workspace({ name: "Renamed", action_access: access }),
+    ]);
+  });
+
   it("does not invalidate issue cache when only non-prefix fields change", () => {
     const qc = createQueryClient();
     qc.setQueryData<Workspace[]>(workspaceKeys.list(), [

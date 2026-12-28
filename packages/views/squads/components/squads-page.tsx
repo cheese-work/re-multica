@@ -429,6 +429,7 @@ export function SquadsPage() {
   const workspace = useCurrentWorkspace();
   const canCreate = workspace?.action_access?.create_squad !== false;
   const canExport = workspace?.action_access?.bulk_export !== false;
+  const canImport = !!workspace && !workspace.action_access;
   const wsId = workspace?.id ?? "";
   const p = useWorkspacePaths();
   const currentUser = useAuthStore((s) => s.user);
@@ -485,13 +486,13 @@ export function SquadsPage() {
     const pending = useSquadImportHandoffStore
       .getState()
       .takeForWorkspace(workspaceSlug);
-    if (!pending) return;
+    if (!pending || !canImport) return;
     useModalStore.getState().open("import-squad", {
       initialFile: pending.file,
       squadName: pending.squadName,
       sourceWorkspaceName: pending.sourceWorkspaceName,
     });
-  }, [workspaceSlug]);
+  }, [workspaceSlug, canImport]);
 
   const scopeLabels: Record<SquadsScope, string> = {
     mine: t(($) => $.scope.mine),
@@ -702,9 +703,11 @@ export function SquadsPage() {
               onToggleColumn={(key) => toggleColumn(key as SquadColumnKey)}
               sort={sort}
             />
-            {canCreate && (
+            {canCreate && (canImport ? (
               <SquadCreateMenu onCreate={openCreateSquad} onImport={openImportSquad} />
-            )}
+            ) : (
+              <CollectionCreateButton label={t(($) => $.page.new_button)} onClick={openCreateSquad} />
+            ))}
           </>
         }
       />
@@ -712,7 +715,7 @@ export function SquadsPage() {
       {!isLoading && squads.length === 0 ? (
         <SquadsIntro
           onCreate={canCreate ? openCreateSquad : undefined}
-          onImport={canCreate ? openImportSquad : undefined}
+          onImport={canImport ? openImportSquad : undefined}
         />
       ) : (
         <CollectionList
