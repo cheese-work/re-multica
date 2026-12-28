@@ -1649,6 +1649,7 @@
     "byo_failed_toast": "無法連線企業微信機器人"
   },
     "discord": {
+      "page_description": "在 Discord 中與 AI 代理對話，或用 /issue 建立任務。",
       "section_title": "Discord",
       "bot_token_label": "機器人 token"
     },

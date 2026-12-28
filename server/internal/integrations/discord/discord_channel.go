@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 )
@@ -44,19 +45,25 @@ func (c *discordChannel) Connect(ctx context.Context) error {
 		return errors.New("discord: inbound handler not configured")
 	}
 	g := *c.gateway
-	g.onMessage = func(ctx context.Context, m gatewayMessage) error {
-		msg, ok := inboundFromGatewayMessage(c.botID, m)
-		if !ok {
-			return nil
-		}
-		if msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot {
-			// Unaddressed guild chatter never reaches the pipeline: the Router
-			// would drop it after a dedup claim, so skip the claim too.
-			return nil
-		}
-		return c.handler(ctx, msg)
-	}
+	g.onMessage = c.handleMessage
 	return g.run(ctx)
+}
+
+func (c *discordChannel) handleMessage(ctx context.Context, m gatewayMessage) error {
+	if m.GuildID == "" && m.Author.ID != "" && !m.Author.Bot && m.Author.ID != c.botID {
+		// MESSAGE_CREATE omits the channel type. A failed lookup leaves
+		// the message in group mode, which still requires a mention.
+		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if kind, err := c.api.getChannelType(lookupCtx, m.ChannelID); err == nil {
+			m.channelType = kind
+		}
+	}
+	msg, ok := inboundFromGatewayMessage(c.botID, m)
+	if !ok || (msg.Source.ChatType == channel.ChatTypeGroup && !msg.AddressedToBot) {
+		return nil
+	}
+	return c.handler(ctx, msg)
 }
 
 // ChannelDeps are the shared dependencies the Discord Factory closes over.

@@ -1660,6 +1660,7 @@
     "byo_failed_toast": "Could not connect the WeCom bot"
   },
     "discord": {
+      "page_description": "Chat with agents in Discord or use /issue to create an issue.",
       "section_title": "Discord",
       "bot_token_label": "Bot token"
     },

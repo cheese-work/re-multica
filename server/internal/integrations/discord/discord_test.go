@@ -13,10 +13,11 @@ import (
 
 func TestInboundDirectMessageIsAlwaysAddressed(t *testing.T) {
 	msg, ok := inboundFromGatewayMessage("bot-1", gatewayMessage{
-		ID:        "m1",
-		ChannelID: "dm-1",
-		Content:   "hello",
-		Author:    gatewayAuthor{ID: "u1", Username: "ada"},
+		ID:          "m1",
+		ChannelID:   "dm-1",
+		channelType: discordDM,
+		Content:     "hello",
+		Author:      gatewayAuthor{ID: "u1", Username: "ada"},
 	})
 	if !ok {
 		t.Fatal("direct message dropped")
@@ -162,5 +163,32 @@ func TestAPIClientReportsUnauthorized(t *testing.T) {
 	}
 	if classifyCredentialVerificationError(err) == ErrCredentialsUnverifiable {
 		t.Fatal("an explicit rejection must not be reported as unverifiable")
+	}
+}
+
+func TestInboundGroupDMRequiresMention(t *testing.T) {
+	m := gatewayMessage{ID: "m", ChannelID: "group", Content: "hello", Author: gatewayAuthor{ID: "u1"}}
+	message, ok := inboundFromGatewayMessage("bot-1", m)
+	if !ok || message.Source.ChatType != channel.ChatTypeGroup || message.AddressedToBot {
+		t.Fatalf("unknown or group DM must be treated as an unaddressed group: %+v", message)
+	}
+	m.Mentions = []gatewayMention{{ID: "bot-1"}}
+	m.Content = "<@bot-1> hello"
+	message, ok = inboundFromGatewayMessage("bot-1", m)
+	if !ok || message.Source.ChatType != channel.ChatTypeGroup || !message.AddressedToBot {
+		t.Fatalf("mentioned group DM should be addressed: %+v", message)
+	}
+}
+
+func TestDiscordErrorOmitsProviderBody(t *testing.T) {
+	const token = "synthetic.bot.token"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"` + token + `","code":123}`))
+	}))
+	defer server.Close()
+	_, err := newAPIClient(server.URL, token, nil).GetCurrentUser(t.Context())
+	if !isUnauthorized(err) || strings.Contains(err.Error(), token) {
+		t.Fatalf("expected a credential rejection without the credential, got %v", err)
 	}
 }

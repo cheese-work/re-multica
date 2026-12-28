@@ -31,22 +31,17 @@ type discordRawEvent struct {
 // messages (loop guard), and empty messages (a bare attachment-only post is
 // kept — its placeholder is the body).
 //
-// Addressing policy mirrors Slack/Telegram v1: a DM is always addressed; a
-// guild channel message is addressed only when it @-mentions the bot.
-//
-// ponytail: Discord delivers group-DM messages without a guild_id, so a group
-// DM is treated as a DM (every message addressed). Add a channel-type lookup
-// (GET /channels/{id}) if group DMs become a real surface.
+// Only a confirmed one-to-one DM can omit the bot mention.
 func inboundFromGatewayMessage(botID string, m gatewayMessage) (channel.InboundMessage, bool) {
 	if m.Author.Bot || m.Author.ID == "" || m.Author.ID == botID {
 		return channel.InboundMessage{}, false
 	}
 	chatType := channel.ChatTypeGroup
-	if m.GuildID == "" {
+	if m.GuildID == "" && m.channelType == discordDM {
 		chatType = channel.ChatTypeP2P
 	}
 	text := cleanContent(m.Content, botID)
-	addressed := chatType == channel.ChatTypeP2P || mentionsBot(m.Mentions, botID)
+	addressed := chatType == channel.ChatTypeP2P || (mentionsBot(m.Mentions, botID) && text != strings.TrimSpace(m.Content))
 	if text == "" {
 		text = attachmentPlaceholders(m.Attachments)
 	}

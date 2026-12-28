@@ -1660,6 +1660,7 @@
     "byo_failed_toast": "Não foi possível conectar o bot do WeCom"
   },
     "discord": {
+      "page_description": "Converse com agentes no Discord ou use /issue para criar uma tarefa.",
       "section_title": "Discord",
       "bot_token_label": "Token do bot"
     },

@@ -1660,6 +1660,7 @@
     "scan_error_rate_limited": "Demasiados intentos. Espera unos minutos y vuelve a intentarlo."
   },
     "discord": {
+      "page_description": "Chatea con agentes en Discord o usa /issue para crear una tarea.",
       "section_title": "Discord",
       "bot_token_label": "Bot token"
     },

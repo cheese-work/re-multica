@@ -79,6 +79,7 @@ type gatewayMessage struct {
 	Author      gatewayAuthor       `json:"author"`
 	Mentions    []gatewayMention    `json:"mentions"`
 	Attachments []gatewayAttachment `json:"attachments"`
+	channelType int
 }
 
 type gatewayAuthor struct {

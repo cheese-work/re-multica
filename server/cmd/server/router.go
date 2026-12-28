@@ -1482,7 +1482,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			slog.Info("discord integration enabled (per-installation gateway)")
 		}
 	} else {
-		slog.Info("discord integration disabled (MULTICA_DISCORD_SECRET_KEY not set)")
+		logSecretboxGateDisabled("discord integration", "MULTICA_DISCORD_SECRET_KEY", err)
 	}
 
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
@@ -2463,6 +2463,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				})
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(handler.RequireHumanActor)
 					r.Delete("/discord/installations/{installationId}", h.RevokeDiscordInstallation)
 					r.Post("/discord/install", h.RegisterDiscordBot)
 				})

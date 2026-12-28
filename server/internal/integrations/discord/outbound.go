@@ -122,7 +122,7 @@ func (o *Outbound) processEvent(ctx context.Context, e events.Event) error {
 		return fmt.Errorf("decode discord credentials: %w", err)
 	}
 	chatID := outboundChatID(delivery)
-	result, err := sendText(ctx, newAPIClient(o.apiBase, creds.BotToken, nil), chatID, content, "")
+	result, err := sendText(ctx, newAPIClient(o.apiBase, creds.BotToken, nil), chatID, content, delivery.ChannelMessageID.String)
 	if err != nil {
 		return fmt.Errorf("post discord reply: %w", err)
 	}

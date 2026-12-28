@@ -1682,6 +1682,7 @@
     "byo_failed_toast": "Не удалось подключить бота WeCom"
   },
     "discord": {
+      "page_description": "Общайтесь с агентами в Discord или создавайте задачи через /issue.",
       "section_title": "Discord",
       "bot_token_label": "Токен бота"
     },

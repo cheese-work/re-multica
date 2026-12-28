@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -40,13 +41,12 @@ func (e *requestError) Unwrap() error { return e.cause }
 type apiError struct {
 	Status int
 	Code   int // Discord's JSON error code
-	Body   string
 	// RetryAfter is Discord's mandated backoff on a 429.
 	RetryAfter time.Duration
 }
 
 func (e *apiError) Error() string {
-	return fmt.Sprintf("discord api: %d %s", e.Status, e.Body)
+	return fmt.Sprintf("discord api: status %d, code %d", e.Status, e.Code)
 }
 
 // isUnauthorized reports whether Discord rejected the bot token.
@@ -88,15 +88,28 @@ func (c *apiClient) GetCurrentUser(ctx context.Context) (DiscordUser, error) {
 	return out, nil
 }
 
+const discordDM = 1
+
+func (c *apiClient) getChannelType(ctx context.Context, channelID string) (int, error) {
+	if channelID == "" {
+		return 0, errors.New("discord: missing channel id")
+	}
+	var out struct {
+		Type int `json:"type"`
+	}
+	err := c.call(ctx, http.MethodGet, "/channels/"+url.PathEscape(channelID), nil, &out)
+	return out.Type, err
+}
+
 // SendMessage posts a plain-text message into a channel and returns its id.
 // replyTo, when set, sends the message as a reply to that message id.
 func (c *apiClient) SendMessage(ctx context.Context, channelID, content, replyTo string) (string, error) {
 	if channelID == "" {
 		return "", errors.New("discord: send message without channel id")
 	}
-	body := map[string]any{"content": content}
+	body := map[string]any{"content": content, "allowed_mentions": map[string]any{"parse": []string{}}}
 	if replyTo != "" {
-		body["message_reference"] = map[string]any{"message_id": replyTo}
+		body["message_reference"] = map[string]any{"message_id": replyTo, "fail_if_not_exists": false}
 	}
 	var out struct {
 		ID string `json:"id"`
@@ -154,17 +167,13 @@ func (c *apiClient) call(ctx context.Context, method, path string, body, out any
 // newAPIError builds the typed error for a non-2xx response, reading the 429
 // backoff from the body (retry_after, seconds) or the Retry-After header.
 func newAPIError(resp *http.Response, raw []byte) error {
-	e := &apiError{Status: resp.StatusCode, Body: strings.TrimSpace(string(raw))}
+	e := &apiError{Status: resp.StatusCode}
 	var payload struct {
 		Code       int     `json:"code"`
-		Message    string  `json:"message"`
 		RetryAfter float64 `json:"retry_after"`
 	}
 	if json.Unmarshal(raw, &payload) == nil {
 		e.Code = payload.Code
-		if payload.Message != "" {
-			e.Body = payload.Message
-		}
 		if payload.RetryAfter > 0 {
 			e.RetryAfter = time.Duration(payload.RetryAfter * float64(time.Second))
 		}
@@ -173,9 +182,6 @@ func newAPIError(resp *http.Response, raw []byte) error {
 		if secs, err := strconv.ParseFloat(resp.Header.Get("Retry-After"), 64); err == nil && secs > 0 {
 			e.RetryAfter = time.Duration(secs * float64(time.Second))
 		}
-	}
-	if e.Body == "" {
-		e.Body = resp.Status
 	}
 	return e
 }
