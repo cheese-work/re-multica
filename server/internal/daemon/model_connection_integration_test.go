@@ -86,7 +86,14 @@ func TestRunTaskManagedClaudeAgainstLoopback(t *testing.T) {
 			if _, err := modelconnection.ValidateRequest("messages", body); err != nil {
 				var fields map[string]json.RawMessage
 				_ = json.Unmarshal(body, &fields)
-				t.Errorf("model request failed proxy validation, top-level fields: %v", slices.Collect(maps.Keys(fields)))
+				var toolDefs []map[string]json.RawMessage
+				_ = json.Unmarshal(fields["tools"], &toolDefs)
+				shapes := make(map[string]bool)
+				for _, tool := range toolDefs {
+					shapes[strings.Join(slices.Sorted(maps.Keys(tool)), ",")] = true
+				}
+				t.Errorf("fixture rejected by proxy, fields=%v, tools=%v, max_tokens=%s",
+					slices.Collect(maps.Keys(fields)), shapes, fields["max_tokens"])
 				http.Error(w, "invalid fixture request", 400)
 				return
 			}
@@ -155,6 +162,7 @@ data: {"type":"message_stop"}
 		RuntimeID: uuid.NewString(), AgentID: uuid.NewString(), AuthToken: "mat_task_fixture",
 		DispatchedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		Agent: &AgentData{Name: "fixture", Instructions: "FIXTURE_BRIEF_MARKER",
+			Skills:     []SkillData{{ID: uuid.NewString(), Name: "fixture-skill", Description: "FIXTURE_SKILL_MARKER", Content: "Fixture skill."}},
 			CustomArgs: []string{"--settings", override, "--setting-sources", "project"},
 			CustomEnv:  map[string]string{"ANTHROPIC_BASE_URL": repoEndpoint.URL},
 		},
@@ -182,6 +190,7 @@ data: {"type":"message_stop"}
 	}
 	firstBody, secondBody := <-requests, <-requests
 	if !bytes.Contains(firstBody, []byte("FIXTURE_BRIEF_MARKER")) ||
+		!bytes.Contains(firstBody, []byte("FIXTURE_SKILL_MARKER")) ||
 		!bytes.Contains(secondBody, []byte("FIXTURE_FIRST_PROMPT")) ||
 		!bytes.Contains(secondBody, []byte("FIXTURE_SECOND_PROMPT")) {
 		t.Fatal("managed brief or resumed prompts missing from loopback requests")

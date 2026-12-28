@@ -32,7 +32,7 @@ func ValidateRequest(route string, body []byte) ([]byte, error) {
 	}
 	for key := range request {
 		switch key {
-		case "model", "messages", "system", "tools", "tool_choice", "metadata",
+		case "model", "messages", "system", "tools", "tool_choice", "metadata", "context_management",
 			"stop_sequences", "temperature", "top_k", "top_p", "max_tokens", "stream", "thinking":
 		default:
 			return nil, errUnsupportedRequest
@@ -72,9 +72,20 @@ func ValidateRequest(route string, body []byte) ([]byte, error) {
 	// disagree about duplicate JSON keys or the spelling of field names.
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	var canonical any
+	var canonical map[string]any
 	if err := decoder.Decode(&canonical); err != nil {
 		return nil, errUnsupportedRequest
+	}
+	// Context editing is a Claude CLI beta. The gateway receives the full
+	// conversation and enforces the pinned model's standard context limit.
+	delete(canonical, "context_management")
+	// Eager local-tool definitions work with the gateway's standard API.
+	if defs, ok := canonical["tools"].([]any); ok {
+		for _, def := range defs {
+			if tool, ok := def.(map[string]any); ok {
+				delete(tool, "defer_loading")
+			}
+		}
 	}
 	sanitized, err := json.Marshal(canonical)
 	if err != nil {
@@ -91,7 +102,7 @@ func ValidateRequest(route string, body []byte) ([]byte, error) {
 func validWrappers(request map[string]json.RawMessage) bool {
 	for field, keys := range map[string][]string{
 		"messages": {"role", "content"},
-		"tools":    {"name", "type", "description", "input_schema", "cache_control", "strict"},
+		"tools":    {"name", "type", "description", "input_schema", "cache_control", "strict", "defer_loading"},
 	} {
 		var entries []map[string]json.RawMessage
 		if data := request[field]; data != nil && json.Unmarshal(data, &entries) != nil {
