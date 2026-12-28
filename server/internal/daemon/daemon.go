@@ -6119,7 +6119,7 @@ func (d *Daemon) installUpdate(targetVersion string) (string, error) {
 		d.logger.Info("updating CLI from the server release mirror...", "target_version", targetVersion)
 		return updateViaMirror(context.Background(), d.client.BaseURL(), d.client.Token(), targetVersion, cli.DefaultUpdateDownloadTimeout)
 	}
-	if cli.IsBrewInstall() {
+	if !cli.UsesForkCLIRelease() && cli.IsBrewInstall() {
 		d.logger.Info("updating CLI via Homebrew...")
 		out, err := cli.UpdateViaBrew()
 		if err != nil {
