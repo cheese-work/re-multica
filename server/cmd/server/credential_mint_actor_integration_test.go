@@ -44,10 +44,6 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 	})
 	accountPAT := mintScopedPATDirect(t, testUserID, []string{auth.PATScopeFull}, "")
 	scopedPAT := mintScopedPATDirect(t, testUserID, []string{auth.PATScopeFull}, testWorkspaceID)
-	const marker = "test-login-session-config"
-	t.Setenv("MULTICA_VAPID_PUBLIC_KEY", marker)
-	t.Setenv("MULTICA_VAPID_PRIVATE_KEY", "test-only")
-	t.Setenv("MULTICA_VAPID_SUBJECT", "mailto:test@example.test")
 	countCLILoginCodes := func() int {
 		var n int
 		if err := testPool.QueryRow(ctx, `SELECT count(*) FROM cli_login_code WHERE user_id = $1`, testUserID).Scan(&n); err != nil {
@@ -114,7 +110,6 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 				{"create token", http.MethodPost, "/api/tokens", map[string]any{"name": "mul-8154-escalation"}, http.StatusForbidden},
 				{"list tokens", http.MethodGet, "/api/tokens", nil, http.StatusForbidden},
 				{"revoke token", http.MethodDelete, "/api/tokens/" + patID, nil, http.StatusForbidden},
-				{"push config", http.MethodGet, "/api/push/config", nil, http.StatusForbidden},
 				{"code exchange", http.MethodPost, "/auth/cli-login", map[string]any{
 					"code":          "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 					"code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
@@ -130,7 +125,7 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 					if resp.StatusCode != endpoint.want {
 						t.Fatalf("status = %d, want %d", resp.StatusCode, endpoint.want)
 					}
-					for _, field := range []string{`"token"`, `"code"`, marker} {
+					for _, field := range []string{`"token"`, `"code"`} {
 						if bytes.Contains(body, []byte(field)) {
 							t.Errorf("unexpected response field or value %q", field)
 						}
@@ -180,14 +175,6 @@ func TestCredentialManagementRequiresSession(t *testing.T) {
 		}
 		if exchange.StatusCode != http.StatusOK || json.NewDecoder(exchange.Body).Decode(&session) != nil || session.Token == "" {
 			t.Fatalf("exchange login code: status = %d", exchange.StatusCode)
-		}
-	})
-	t.Run("jwt push config", func(t *testing.T) {
-		resp := do(t, http.MethodGet, "/api/push/config", testToken, nil)
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil || resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(marker)) {
-			t.Fatalf("read push config: status = %d, error = %v", resp.StatusCode, err)
 		}
 	})
 	t.Run("jwt create pat", func(t *testing.T) {

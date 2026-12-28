@@ -66,13 +66,17 @@ const metroBrowser = "Mobile JavaScript"
 // askDevTools asks port for its DevTools version, which browsers and runtime
 // inspectors both serve. answered is false when the port gave no HTTP answer.
 func askDevTools(ctx context.Context, port int) (devTools, answered bool) {
+	return askDevToolsAt(ctx, webProbeClient, fmt.Sprintf("http://localhost:%d", port))
+}
+
+func askDevToolsAt(ctx context.Context, client *http.Client, base string) (devTools, answered bool) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://localhost:%d/json/version", port), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/json/version", nil)
 	if err != nil {
 		return false, false
 	}
-	resp, err := webProbeClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return false, false
 	}
