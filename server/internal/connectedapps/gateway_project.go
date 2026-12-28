@@ -60,7 +60,7 @@ func (s *Service) connectorAvailable(ctx context.Context, workspaceID, projectID
 	if !ok || app.connector == nil {
 		return true
 	}
-	if !projectID.Valid || app.connector.HumanOnly || !app.ServesWorkspace(util.UUIDToString(workspaceID)) {
+	if !projectID.Valid || !app.connector.RunReadable || !app.ServesWorkspace(util.UUIDToString(workspaceID)) {
 		return false
 	}
 	linked, err := s.q.GetConnectorProject(ctx, db.GetConnectorProjectParams{WorkspaceID: workspaceID, Slug: slug})

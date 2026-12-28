@@ -50,7 +50,7 @@ func TestConnectorApp_ConnectReadAndStore(t *testing.T) {
 		env := map[string]string{"MULTICA_SUB2API_URL": service.URL, "MULTICA_SUB2API_READ_KEY": "test-read-key", "MULTICA_SUB2API_WORKSPACE_ID": testWorkspaceID}
 		cfg.Connectors = connectedapps.ConnectorsFromEnv(func(k string) string { return env[k] })
 		cfg.Connectors = append(cfg.Connectors, connectedapps.Connector{
-			Slug: "fixture-analytics", Name: "Restricted fixture", WorkspaceID: testWorkspaceID, HumanOnly: true,
+			Slug: "fixture-analytics", Name: "Restricted fixture", WorkspaceID: testWorkspaceID,
 		})
 	})
 	ctx := context.Background()

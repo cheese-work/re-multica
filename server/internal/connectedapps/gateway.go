@@ -151,6 +151,10 @@ func (s *Service) loadRun(ctx context.Context, taskID string) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.loadRunApps(ctx, task, agent)
+}
+
+func (s *Service) loadRunApps(ctx context.Context, task db.AgentTaskQueue, agent db.Agent) (*run, error) {
 	// A task can remain running on another member's runtime after its
 	// initiator loses access. Recheck on every gateway request, not at enqueue.
 	if !s.mayRun(ctx, task, agent) {
