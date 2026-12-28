@@ -66,13 +66,30 @@ const one=(o,statuses)=>shadow([made(o)],7,NOW,statuses).rows[0];
 
 test('shadow takes the recommendation at created+2h and compares it with the real answer',()=>{
  assert.deepEqual([one().reasons,one().take,one().owner,one().equal,one().saved],[[],'Compact list','Compact list',true,3]);
- assert.deepEqual([one({answer:['b']}).equal,one({at:'2026-12-20T01:00:00Z'}).saved],[false,0]);
+ assert.deepEqual([one({answer:['b']}).equal,one({at:'2026-12-20T02:00:00Z'}).reasons],[false,[]]);
  assert.deepEqual([one({answer:null}).owner,one({answer:null}).equal],['open',null]);
  const noted=made();noted.timeline[1].question_answer.note='but wait';
  assert.equal(shadow([noted],7,NOW).rows[0].owner,'Compact list (+note)');
  const {totals}=shadow([made(),made({answer:['b']}),made({answer:null}),made({q:{text:'Why.'}}),made({q:{gate:'spend',text:''}})],7,NOW);
- assert.deepEqual(totals,{cards:5,eligible:3,answered:2,equal:1,not_equal:1,open:1,saved_hours:6,refused:{'no Undo line':2,'gate spend':1},only_undo:{cards:1,answered:1,equal:1,not_equal:0,open:0,saved_hours:3,answered_after_2h:1,equal_after_2h:1}});
+ assert.deepEqual(totals,{cards:5,eligible:3,answered:2,equal:1,not_equal:1,dismissed:0,open:1,saved_hours:6,refused:{'no Undo line':2,'gate spend':1},only_undo:{cards:1,answered:1,equal:1,not_equal:0,dismissed:0,open:0,saved_hours:3}});
  assert.equal(shadow([made()],7,Date.parse('2027-01-20T00:00:00Z')).rows.length,0);
+});
+
+test('shadow only takes cards that were still waiting 2h after they were asked',()=>{
+ assert.deepEqual(one({at:'2026-12-20T01:59:59Z'}).reasons,['answered before 2h']);
+ const young=shadow([made({answer:null})],7,Date.parse('2026-12-20T00:10:00Z'));
+ assert.deepEqual([young.rows[0].reasons,young.totals.eligible],[['not 2h old yet'],0]);
+ const dismissed=at=>({answer:null,extra:{question_dismissed:true,question_answered_at:at}});
+ assert.deepEqual(one(dismissed('2026-12-20T01:00:00Z')).reasons,['dismissed']);
+ const {rows,totals}=shadow([made(dismissed('2026-12-20T05:00:00Z'))],7,NOW);
+ assert.deepEqual([rows[0].reasons,rows[0].owner,rows[0].equal],[[],'dismissed',null]);
+ assert.deepEqual([totals.eligible,totals.dismissed,totals.answered,totals.equal,totals.open,totals.saved_hours],[1,1,0,0,0,0]);
+});
+
+test('card text only warns, and only on eligible rows',()=>{
+ const text='Merge is not part of this.\nUndo: switch it back';
+ assert.deepEqual([one({q:{text}}).reasons,one({q:{text}}).warn],[[],['merge']]);
+ assert.deepEqual(one({q:{text,gate:'spend'}}).warn,[]);
 });
 
 test('shadow refuses on every missing condition and on unreadable data',()=>{
@@ -86,6 +103,8 @@ test('shadow refuses on every missing condition and on unreadable data',()=>{
   [{timeline:[{action:'status_changed',created_at:'2026-12-20T01:00:00Z',details:{from:'in_progress',to:'cancelled'}}]},'issue closed'],
   [{extra:{question_answer_comment_id:'gone'}},'unreadable answer'],
  ]) assert.ok(one(o).reasons.includes(why),why+': '+one(o).reasons);
+ const marked=at=>({timeline:[{action:'duplicate_marked',created_at:at,details:{}}]});
+ assert.deepEqual([one(marked('2026-12-20T01:00:00Z')).reasons,one(marked('2026-12-20T03:00:00Z')).reasons],[['issue closed'],[]]);
  // Closed only after created+2h, or reopened before it, does not count.
  const move=(at,from,to)=>({action:'status_changed',created_at:at,details:{from,to}});
  assert.deepEqual(one({status:'done',timeline:[move('2026-12-20T03:00:00Z','in_progress','done')]}).reasons,[]);

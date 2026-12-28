@@ -66,14 +66,19 @@ export function neverHits(text) {
 }
 const BUILTIN=['backlog','todo','in_progress','in_review','done','blocked','cancelled'].map(s=>[s,s]);
 function statusAt(issue,at) {
+ if(issue.timeline.some(e=>e.action==='duplicate_marked' && ms(e.created_at)<=at))return 'cancelled';
  const changes=issue.timeline.filter(e=>e.action==='status_changed').sort((a,b)=>ms(a.created_at)-ms(b.created_at));
  return changes.findLast(e=>ms(e.created_at)<=at)?.details.to ?? (changes.length ? changes.find(e=>ms(e.created_at)>at).details.from : issue.status);
 }
-function judge(issue,c,statuses) {
+function judge(issue,c,statuses,now) {
  const q=c.question,reasons=[],created=ms(c.created_at),questions=Array.isArray(q.questions)?q.questions:[];
  if(!['product','unclear_request'].includes(q.gate))reasons.push(`gate ${q.gate||'none'}`);
  if(q.decision_kind)reasons.push('decision_kind');
- if(c.question_dismissed)reasons.push('dismissed');
+ // The default only reaches a card still waiting at 2h. question_answered_at is also the dismissal time.
+ const waited=ms(c.question_answered_at)-created;
+ if(c.question_dismissed && !(waited>=WAIT))reasons.push('dismissed');
+ else if(waited<WAIT)reasons.push('answered before 2h');
+ if(now-created<WAIT)reasons.push('not 2h old yet');
  const recommended=questions.map(x=>(x.options||[]).filter(o=>o.recommended));
  const single=questions.length>0 && questions.every((x,n)=>x.type==='single' && recommended[n].length===1);
  if(!questions.length)reasons.push('unreadable card');
@@ -87,34 +92,33 @@ function judge(issue,c,statuses) {
  const text=[issue.title,...questions.flatMap((x,n)=>[x.title,x.description,...recommended[n].flatMap(o=>[o.label,o.description])])];
  reasons.push(...neverHits(text.filter(Boolean).join('\n')).map(hit=>'never: '+hit));
  const take=single?recommended.map(r=>r[0].label).join('; '):null;
- let owner=c.question_dismissed?'dismissed':'open',equal=null,saved=null,answered=null;
+ let owner=c.question_dismissed?'dismissed':'open',equal=null,saved=null;
  if(c.question_answered_at && !c.question_dismissed) {
   const answer=issue.timeline.find(e=>e.id===c.question_answer_comment_id)?.question_answer,answers=answer?.answers;
-  answered=ms(c.question_answered_at)-created;
-  if(!Array.isArray(answers) || !Number.isFinite(answered)){owner='unreadable';reasons.push('unreadable answer');answered=null;}
+  if(!Array.isArray(answers) || !Number.isFinite(waited)){owner='unreadable';reasons.push('unreadable answer');}
   else {
    const picked=questions.map(x=>{const a=answers.find(a=>a.question_id===x.id);return a?[...(a.option_ids||[]).map(id=>x.options.find(o=>o.id===id)?.label??id),...(a.other?['Other: '+a.other]:[])].join(' + '):'not answered';});
    // A written note can qualify or reverse the pick, so flag it for the hand read.
    owner=picked.join('; ').replace(/\s+/g,' ')+(answer.note||answer.annotations?.length?' (+note)':'');
-   if(single){equal=questions.every((x,n)=>{const a=answers.find(a=>a.question_id===x.id);return !!a && !a.other && a.option_ids?.length===1 && a.option_ids[0]===recommended[n][0].id;});saved=Math.max(0,answered-WAIT)/3600000;}
+   if(single){equal=questions.every((x,n)=>{const a=answers.find(a=>a.question_id===x.id);return !!a && !a.other && a.option_ids?.length===1 && a.option_ids[0]===recommended[n][0].id;});saved=Math.max(0,waited-WAIT)/3600000;}
   }
  }
- return {issue:issue.identifier,comment:c.id,created_at:c.created_at,reasons,take,owner,equal,saved,late:answered>=WAIT};
+ return {issue:issue.identifier,comment:c.id,created_at:c.created_at,reasons,take,owner,equal,saved,warn:reasons.length?[]:neverHits(q.text)};
 }
 function tally(rows) {
  const n=f=>rows.filter(f).length;
- return {cards:rows.length,answered:n(r=>r.equal!==null),equal:n(r=>r.equal===true),not_equal:n(r=>r.equal===false),open:n(r=>r.owner==='open'),saved_hours:Math.round(rows.reduce((sum,r)=>sum+(r.saved||0),0)*10)/10};
+ return {cards:rows.length,answered:n(r=>r.equal!==null),equal:n(r=>r.equal===true),not_equal:n(r=>r.equal===false),dismissed:n(r=>r.owner==='dismissed'),open:n(r=>r.owner==='open'),saved_hours:Math.round(rows.reduce((sum,r)=>sum+(r.saved||0),0)*10)/10};
 }
 export function shadow(issues,days=7,now=Date.now(),statuses=new Map()) {
  const known=new Map([...BUILTIN,...statuses]);
- const rows=issues.flatMap(i=>cards(i).filter(c=>ms(c.created_at)>=now-days*day).map(c=>judge(i,c,known)));
+ const rows=issues.flatMap(i=>cards(i).filter(c=>ms(c.created_at)>=now-days*day).map(c=>judge(i,c,known,now)));
  const eligible=rows.filter(r=>!r.reasons.length),onlyUndo=rows.filter(r=>r.reasons.join()==='no Undo line');
  const refused={};
  for(const r of rows)for(const why of r.reasons)refused[why]=(refused[why]||0)+1;
  const {cards:count,...sums}=tally(eligible);
- return {rows,totals:{cards:rows.length,eligible:count,...sums,refused,only_undo:{...tally(onlyUndo),answered_after_2h:onlyUndo.filter(r=>r.late && r.equal!==null).length,equal_after_2h:onlyUndo.filter(r=>r.late && r.equal).length}}};
+ return {rows,totals:{cards:rows.length,eligible:count,...sums,refused,only_undo:tally(onlyUndo)}};
 }
-const line=r=>[`${r.issue} #comment-${r.comment}`,r.created_at,r.reasons.length?'refused: '+r.reasons.join(', '):'would take: '+r.take,'owner: '+r.owner,'equal: '+(r.equal===null?'-':r.equal?'yes':'no'),'saved: '+(r.reasons.length||r.saved===null?'-':r.saved.toFixed(1)+'h')].join(' · ').replace(/[\r\n]+/g,' ');
+const line=r=>[`${r.issue} #comment-${r.comment}`,r.created_at,r.reasons.length?'refused: '+r.reasons.join(', '):'would take: '+r.take,'owner: '+r.owner,'equal: '+(r.equal===null?'-':r.equal?'yes':'no'),'saved: '+(r.reasons.length||r.saved===null?'-':r.saved.toFixed(1)+'h'),...(r.warn.length?['warning, card text: '+r.warn.join(', ')]:[])].join(' · ').replace(/[\r\n]+/g,' ');
 export function collect(project,includeRuns=true,now=Date.now(),reader=read,{since=nightStart(now),fields='',statuses}={}) {
  const issues=[];
  for(let offset=0;;){
