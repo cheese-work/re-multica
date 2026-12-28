@@ -189,7 +189,7 @@ test.describe("Settings", () => {
     await page.route(
       (url) => url.pathname === "/api/apps/catalog",
       (route) => route.fulfill({
-        json: { catalog_mode: "all", apps: [{ slug: "apify", name: "Apify", curated: true, recommended_scope: "team" }] },
+        json: { catalog_mode: "all", apps: [{ slug: "apify", name: "Apify", curated: true, recommended_scope: "team", team_only: true }] },
       }),
     );
 
@@ -205,12 +205,15 @@ test.describe("Settings", () => {
     const sidebar = page.getByRole("navigation", { name: "Settings", exact: true });
     await expect(sidebar.getByRole("link", { name: "Skills", exact: true })).toBeVisible();
     await sidebar.getByRole("link", { name: "Apps", exact: true }).click();
-    await page.getByRole("link", { name: /^All apps/ }).click();
+    await page.getByRole("link", { name: /^Featured/ }).click();
     await page.getByRole("link", { name: "Apify", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${apifyPath}$`), { timeout: 15000 });
     await expect(page.getByRole("heading", { name: "Apify" })).toBeVisible();
 
-    await page.locator('[data-account-row="team:apify"]').getByRole("button", { name: "Connect" }).click();
+    const teamConnect = page.locator('[data-account-row="team:apify"]').getByRole("button", { name: "Connect" });
+    await expect(teamConnect).toBeVisible();
+    await expect(page.locator('[data-account-row="personal:apify"]')).toHaveCount(0);
+    await teamConnect.click();
     const startConnection = page.waitForRequest(
       (request) => new URL(request.url()).pathname === "/api/apps/team/connect" && request.method() === "POST",
     );

@@ -1,4 +1,17 @@
 {
+  "sandbox": {
+    "on": "Sandbox ativado",
+    "off": "Sandbox desativado",
+    "inside": "Dentro do sandbox",
+    "outside": "Fora do sandbox",
+    "maintenance_machine": "Sandbox desativado · Manutenção da máquina",
+    "maintenance": "Manutenção da máquina, fora do sandbox",
+    "unknown": "Estado do sandbox desconhecido",
+    "mixed": "Estados do sandbox diferentes",
+    "mixed_compact": "Misto",
+    "maintenance_compact": "Manutenção · desativado",
+    "recovery": "Pause as novas execuções e defina sandbox = \"on\" no arquivo rc-run.toml desta máquina."
+  },
   "page": {
     "title": "Runtimes",
     "scope_mine": "Meus",

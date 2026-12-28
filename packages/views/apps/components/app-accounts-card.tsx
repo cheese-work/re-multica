@@ -21,11 +21,13 @@ export function AppAccountsSection({
   name,
   logo,
   overview,
+  showPersonal,
 }: {
   slug: string;
   name: string;
   logo?: string;
   overview: AppsOverview;
+  showPersonal: boolean;
 }) {
   const { t } = useT("settings");
   const workspace = useCurrentWorkspace()?.name ?? t(($) => $.page.workspace_fallback);
@@ -95,33 +97,35 @@ export function AppAccountsSection({
             on={on}
           />
         )}
-        <AccountRow
-          scope="personal"
-          slug={slug}
-          name={name}
-          overview={overview}
-          title={personalTitle}
-          subtitle={
-            <p className={cn("text-caption text-muted-foreground", isLarkCLI ? "text-pretty" : "truncate")}>
-              {domainSummary && <>{domainSummary} · </>}
-              {t(($) => $.connected_apps.app_page.your_account_hint)}
-            </p>
-          }
-          connectedAction={isLarkCLI && (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => setConnecting({ scope: "personal", initialStep: "auth" })}
-            >
-              {t(($) => $.connected_apps.lark_connect.manage_scopes)}
-            </Button>
-          )}
-          on={on}
-        />
+        {showPersonal && (
+          <AccountRow
+            scope="personal"
+            slug={slug}
+            name={name}
+            overview={overview}
+            title={personalTitle}
+            subtitle={
+              <p className={cn("text-caption text-muted-foreground", isLarkCLI ? "text-pretty" : "truncate")}>
+                {domainSummary && <>{domainSummary} · </>}
+                {t(($) => $.connected_apps.app_page.your_account_hint)}
+              </p>
+            }
+            connectedAction={isLarkCLI && (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => setConnecting({ scope: "personal", initialStep: "auth" })}
+              >
+                {t(($) => $.connected_apps.lark_connect.manage_scopes)}
+              </Button>
+            )}
+            on={on}
+          />
+        )}
         {isLarkCLI && <LarkAppFailureBanner overview={overview} />}
       </ObjectSectionCard>
 
-      {connecting && (
+      {connecting && (connecting.scope === "team" || showPersonal) && (
         <ConnectAppDialog
           open
           onOpenChange={(open) => { if (!open) setConnecting(null); }}

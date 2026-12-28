@@ -3,9 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Build a self-contained sandbox with stub `curl` and a tarball that the
-# release-binary fallback path will download. Each test supplies its own
-# `brew` stub to model a specific Homebrew failure mode.
+# Serve one fixture archive through the same URL contract as the release.
 _setup_sandbox() {
   local tmp="$1"
   local stub_bin="$tmp/stub-bin"
@@ -15,120 +13,161 @@ _setup_sandbox() {
 
   cat >"$payload_dir/multica" <<'STUB'
 #!/usr/bin/env bash
-echo "multica v0.3.2 (commit: test)"
+echo "multica 0.3.2-20261228-1500 (commit: test)"
 STUB
   chmod +x "$payload_dir/multica"
   tar -czf "$tmp/multica.tar.gz" -C "$payload_dir" multica
+  local sha
+  sha="$(shasum -a 256 "$tmp/multica.tar.gz" | awk '{print $1}')"
+  for platform in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
+    printf '%s  multica-cli-0.3.2-20261228-1500-%s.tar.gz\n' "$sha" "$platform"
+  done >"$tmp/checksums.txt"
 
   cat >"$stub_bin/curl" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$*" == *"-sI"* ]]; then
-  printf 'HTTP/2 302\r\nlocation: https://github.com/multica-ai/multica/releases/tag/v0.3.2\r\n'
-  exit 0
-fi
-
-out=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    -o)
-      out="$2"
-      shift 2
-      ;;
-    *)
-      shift
-      ;;
-  esac
-done
-
-if [[ -z "$out" ]]; then
-  echo "stub curl expected -o" >&2
-  exit 2
-fi
-cp "$MULTICA_TEST_ARCHIVE" "$out"
+repo=https://github.com/cheese-work/re-multica
+tag=v0.3.2-20261228-1500
+case "$2" in
+  https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh)
+    cat "$MULTICA_TEST_FIXTURE/install.sh"
+    ;;
+  "$repo/releases/latest")
+    printf 'HTTP/2 302\r\nlocation: %s/releases/tag/%s\r\n' "$repo" "${MULTICA_TEST_LATEST:-$tag}"
+    ;;
+  "$repo/releases.atom")
+    printf '    <id>tag:github.com,2008:Repository/123/deploy-123</id>\n'
+    printf '    <id>tag:github.com,2008:Repository/123/%s</id>\n' "$tag"
+    ;;
+  "$repo/releases/download/$tag/checksums.txt")
+    cp "$MULTICA_TEST_FIXTURE/checksums.txt" "$4"
+    ;;
+  "$repo/releases/download/$tag/multica-cli-${tag#v}-$MULTICA_TEST_PLATFORM.tar.gz")
+    cp "$MULTICA_TEST_FIXTURE/multica.tar.gz" "$4"
+    ;;
+  *)
+    echo "Unexpected curl URL $2" >&2
+    exit 1
+    ;;
+esac
 STUB
-  chmod +x "$stub_bin/curl"
+
+  cat >"$stub_bin/brew" <<'STUB'
+#!/usr/bin/env bash
+echo "Unexpected brew invocation" >&2
+touch "$MULTICA_TEST_FIXTURE/brew-called"
+exit 1
+STUB
+  chmod +x "$stub_bin/curl" "$stub_bin/brew"
 }
 
 _run_installer() {
   local tmp="$1"
-  local out="$tmp/install.out"
-  local err="$tmp/install.err"
-  if ! PATH="$tmp/stub-bin:$tmp/install-bin:/usr/bin:/bin" \
+  local os arch
+  case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; esac
+  case "$(uname -m)" in x86_64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; esac
+  PATH="$tmp/stub-bin:$tmp/install-bin:/usr/bin:/bin" \
     MULTICA_BIN_DIR="$tmp/install-bin" \
-    MULTICA_TEST_ARCHIVE="$tmp/multica.tar.gz" \
-    bash "$ROOT_DIR/scripts/install.sh" >"$out" 2>"$err"; then
-    echo "install.sh exited non-zero" >&2
-    cat "$out" >&2 || true
-    cat "$err" >&2 || true
-    return 1
-  fi
-
-  if [[ ! -x "$tmp/install-bin/multica" ]]; then
-    echo "expected fallback binary at $tmp/install-bin/multica" >&2
-    cat "$out" >&2 || true
-    cat "$err" >&2 || true
-    return 1
-  fi
-
-  if ! grep -q "Homebrew output (last 80 lines):" "$err"; then
-    echo "expected diagnostic tail in stderr" >&2
-    cat "$err" >&2 || true
-    return 1
-  fi
+    MULTICA_TEST_FIXTURE="$tmp" MULTICA_TEST_PLATFORM="${os}-${arch}" \
+    bash "$ROOT_DIR/scripts/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"
 }
 
-test_brew_install_failure_falls_back_to_release_binary() {
+test_download_verifies_checksum_before_replacing_cli() {
   local tmp
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
+  printf '#!/usr/bin/env bash\necho "multica 0.3.1"\n' >"$tmp/install-bin/multica"
+  chmod +x "$tmp/install-bin/multica"
+  printf 'modified download' >>"$tmp/multica.tar.gz"
 
-  _run_installer "$tmp"
-}
-
-test_brew_tap_failure_falls_back_to_release_binary() {
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
+  if _run_installer "$tmp"; then
+    echo "installer accepted an archive with a bad checksum" >&2
+    return 1
+  fi
+  grep -q "Checksum verification failed" "$tmp/install.err"
+  [ "$("$tmp/install-bin/multica")" = "multica 0.3.1" ]
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    echo "simulated brew tap failure" >&2
-    exit 17
-    ;;
-  *)
-    echo "brew $* should not be reached after tap failure" >&2
-    exit 99
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
-
   _run_installer "$tmp"
+  [ "$("$tmp/install-bin/multica" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
+  [ ! -e "$tmp/brew-called" ]
 }
+
+test_install_when_deploy_release_is_latest() (
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+
+  _setup_sandbox "$tmp"
+  if ! MULTICA_TEST_LATEST=deploy-123 _run_installer "$tmp"; then
+    cat "$tmp/install.err" >&2
+    return 1
+  fi
+  [ "$("$tmp/install-bin/multica" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
+)
+
+_setup_mac_sandbox() {
+  local tmp="$1"
+  _setup_sandbox "$tmp"
+  # Exercise both branches of the default install location in a scratch tree.
+  sed 's|:-/usr/local/bin}|:-$MULTICA_TEST_FIXTURE/system-bin}|' \
+    "$ROOT_DIR/scripts/install.sh" >"$tmp/install.sh"
+  mkdir -p "$tmp/system-bin" "$tmp/homebrew-bin"
+  cat >"$tmp/stub-bin/uname" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac
+STUB
+  printf '#!/usr/bin/env bash\necho upstream\n' >"$tmp/homebrew-bin/multica"
+  chmod +x "$tmp/stub-bin/uname" "$tmp/homebrew-bin/multica"
+}
+
+_require_copied_command_selects_fork() {
+  local tmp="$1" expected="$2" copied actual
+  copied="$(sed -n "s/^[[:space:]]*'\(.*re-multica\/main\/scripts\/install.sh.*\)',$/\1/p" \
+    "$ROOT_DIR/packages/views/common/cli-install-command.tsx")"
+  if [ -z "$copied" ]; then
+    echo "Could not read the macOS / Linux copy command" >&2
+    return 1
+  fi
+  if ! actual="$(env -i HOME="$tmp" SHELL=/bin/zsh \
+    PATH="$tmp/homebrew-bin:$tmp/stub-bin:$tmp/system-bin:/usr/bin:/bin" \
+    MULTICA_TEST_FIXTURE="$tmp" MULTICA_TEST_PLATFORM=darwin-arm64 \
+    /bin/bash -c "$copied && command -v multica" 2>"$tmp/install.err" | tail -n 1)"; then
+    cat "$tmp/install.err" >&2
+    return 1
+  fi
+  if [ "$actual" != "$expected" ]; then
+    printf 'Copied command resolved multica to %s, expected %s\n' "$actual" "$expected" >&2
+    return 1
+  fi
+  [ "$("$actual" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
+}
+
+test_clean_mac_installs_to_a_writable_path() (
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+
+  _setup_mac_sandbox "$tmp"
+  _require_copied_command_selects_fork "$tmp" "$tmp/.local/bin/multica"
+  grep -Fq "export PATH=$tmp/.local/bin:" "$tmp/.zshrc"
+  grep -Fq "To use the installed CLI in this terminal" "$tmp/install.err"
+  [ ! -e "$tmp/brew-called" ]
+)
+
+test_copied_command_selects_in_place_upgrade() (
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+
+  _setup_mac_sandbox "$tmp"
+  mkdir -p "$tmp/.local/bin"
+  cp "$tmp/homebrew-bin/multica" "$tmp/system-bin/multica"
+  cp "$tmp/homebrew-bin/multica" "$tmp/.local/bin/multica"
+  _require_copied_command_selects_fork "$tmp" "$tmp/system-bin/multica"
+  [ "$("$tmp/.local/bin/multica" version)" = upstream ]
+)
 
 test_remote_ssh_install_prints_token_login_hint() {
   local tmp
@@ -136,26 +175,6 @@ test_remote_ssh_install_prints_token_login_hint() {
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
-
   (
     export SSH_CONNECTION="192.0.2.10 54321 198.51.100.20 22"
     _run_installer "$tmp"
@@ -199,26 +218,6 @@ test_local_install_does_not_print_token_login_hint() {
   trap 'rm -rf "$tmp"' RETURN
 
   _setup_sandbox "$tmp"
-  cat >"$tmp/stub-bin/brew" <<'STUB'
-#!/usr/bin/env bash
-case "${1:-}" in
-  tap)
-    exit 0
-    ;;
-  install)
-    echo "simulated brew install failure" >&2
-    exit 42
-    ;;
-  list)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-esac
-STUB
-  chmod +x "$tmp/stub-bin/brew"
-
   (
     unset SSH_CONNECTION SSH_CLIENT SSH_TTY
     _run_installer "$tmp"
@@ -234,140 +233,6 @@ STUB
     cat "$tmp/install.out" >&2 || true
     return 1
   fi
-}
-
-# ---------------------------------------------------------------------------
-# Install location (#8110, #11417)
-#
-# The CLI updates itself by replacing the binary in its own directory as the
-# current user, so a new install must not land where only sudo can write. These
-# tests run a copy of install.sh whose /usr/local/bin is a sandbox directory, so
-# the result does not depend on the host's permissions.
-# ---------------------------------------------------------------------------
-_setup_location_sandbox() {
-  local tmp="$1"
-  _setup_sandbox "$tmp"
-  mkdir -p "$tmp/system-bin" "$tmp/home"
-  touch "$tmp/home/.bashrc"
-  : >"$tmp/sudo.log"
-  sed "s#/usr/local/bin#$tmp/system-bin#g" "$ROOT_DIR/scripts/install.sh" >"$tmp/install.sh"
-
-  # Stands in for root: the only way to write to a read-only system-bin.
-  cat >"$tmp/stub-bin/sudo" <<'STUB'
-#!/usr/bin/env bash
-echo "$*" >>"$MULTICA_TEST_SUDO_LOG"
-[ -z "${MULTICA_TEST_SUDO_DENIED:-}" ] || exit 1
-chmod u+w "$MULTICA_TEST_SYSTEM_BIN"
-"$@"
-status=$?
-chmod u-w "$MULTICA_TEST_SYSTEM_BIN"
-exit "$status"
-STUB
-  chmod +x "$tmp/stub-bin/sudo"
-}
-
-_write_old_cli() {
-  printf '#!/usr/bin/env bash\necho "multica v0.3.1 (commit: old)"\n' >"$1/multica"
-  chmod +x "$1/multica"
-}
-
-# Usage: _run_location_installer TMP EXTRA_PATH [VAR=value...]
-_run_location_installer() {
-  local tmp="$1" extra_path="$2"
-  shift 2
-  env -i \
-    PATH="$tmp/stub-bin:$extra_path:$tmp/system-bin:/usr/bin:/bin" \
-    HOME="$tmp/home" \
-    SHELL="/bin/zsh" \
-    MULTICA_TEST_ARCHIVE="$tmp/multica.tar.gz" \
-    MULTICA_TEST_SUDO_LOG="$tmp/sudo.log" \
-    MULTICA_TEST_SYSTEM_BIN="$tmp/system-bin" \
-    "$@" \
-    bash "$tmp/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"
-}
-
-_location_failure() {
-  echo "$2" >&2
-  cat "$1/install.out" "$1/install.err" "$1/sudo.log" >&2 || true
-  return 1
-}
-
-test_new_install_uses_home_when_system_dir_needs_sudo() {
-  local tmp rc
-  tmp="$(mktemp -d)"
-  trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' RETURN
-
-  _setup_location_sandbox "$tmp"
-  chmod u-w "$tmp/system-bin"
-  _run_location_installer "$tmp" "/nonexistent" ||
-    _location_failure "$tmp" "new install must succeed without sudo" || return 1
-
-  [ -x "$tmp/home/.local/bin/multica" ] ||
-    _location_failure "$tmp" "new install must go to ~/.local/bin" || return 1
-  [ ! -s "$tmp/sudo.log" ] ||
-    _location_failure "$tmp" "new install must not call sudo" || return 1
-  # .zshrc did not exist; it is the login shell's file, so it is created.
-  for rc in .bashrc .zshrc; do
-    grep -qF "export PATH=\"$tmp/home/.local/bin:\$PATH\"" "$tmp/home/$rc" ||
-      _location_failure "$tmp" "$rc must put ~/.local/bin on PATH" || return 1
-  done
-  grep -qF "export PATH=\"$tmp/home/.local/bin:\$PATH\"" "$tmp/install.out" ||
-    _location_failure "$tmp" "next steps must include the PATH command" || return 1
-}
-
-test_new_install_keeps_writable_system_dir() {
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
-
-  _setup_location_sandbox "$tmp"
-  _run_location_installer "$tmp" "/nonexistent" ||
-    _location_failure "$tmp" "install into a writable system directory must succeed" || return 1
-
-  [ -x "$tmp/system-bin/multica" ] && [ ! -e "$tmp/home/.local/bin/multica" ] ||
-    _location_failure "$tmp" "a writable system directory must stay the default" || return 1
-  ! grep -q "export PATH=" "$tmp/install.out" ||
-    _location_failure "$tmp" "no PATH step is needed for a directory already on PATH" || return 1
-}
-
-test_upgrade_stays_in_the_existing_directory() {
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
-
-  _setup_location_sandbox "$tmp"
-  mkdir -p "$tmp/home/.local/bin"
-  _write_old_cli "$tmp/home/.local/bin"
-  _run_location_installer "$tmp" "$tmp/home/.local/bin" ||
-    _location_failure "$tmp" "upgrade must succeed" || return 1
-
-  grep -q "v0.3.2" "$tmp/home/.local/bin/multica" ||
-    _location_failure "$tmp" "upgrade must replace the existing binary" || return 1
-  [ ! -e "$tmp/system-bin/multica" ] ||
-    _location_failure "$tmp" "upgrade must not leave a second copy in the system directory" || return 1
-}
-
-test_system_install_upgrades_with_sudo_and_explains_updates() {
-  local tmp
-  tmp="$(mktemp -d)"
-  trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' RETURN
-
-  _setup_location_sandbox "$tmp"
-  _write_old_cli "$tmp/system-bin"
-  chmod u-w "$tmp/system-bin"
-
-  if _run_location_installer "$tmp" "/nonexistent" MULTICA_TEST_SUDO_DENIED=1; then
-    _location_failure "$tmp" "a denied sudo must fail the install" || return 1
-  fi
-  grep -qF 'MULTICA_BIN_DIR="$HOME/.local/bin"' "$tmp/install.err" ||
-    _location_failure "$tmp" "a denied sudo must point to a per-user install" || return 1
-
-  _run_location_installer "$tmp" "/nonexistent" ||
-    _location_failure "$tmp" "system-wide upgrade must succeed with sudo" || return 1
-  grep -q "v0.3.2" "$tmp/system-bin/multica" ||
-    _location_failure "$tmp" "system-wide upgrade must replace the binary in place" || return 1
-  grep -q "#cli-update-fails-with-permission-denied" "$tmp/install.err" ||
-    _location_failure "$tmp" "system-wide upgrade must link the update fix" || return 1
 }
 
 # ---------------------------------------------------------------------------
@@ -1034,12 +899,12 @@ test_managed_binary_is_not_replaced() {
   echo managed >"$tmp/install-bin/multica"
   : >"$tmp/install-bin/multica.update-journal"
 
-  if _run_installer "$tmp" >"$tmp/out" 2>&1; then
+  if _run_installer "$tmp"; then
     echo "installer replaced a managed binary" >&2
     return 1
   fi
-  if ! grep -q "managed by an update helper" "$tmp/out" || [ "$(cat "$tmp/install-bin/multica")" != managed ]; then
-    cat "$tmp/out" >&2
+  if ! grep -q "managed by an update helper" "$tmp/install.err" || [ "$(cat "$tmp/install-bin/multica")" != managed ]; then
+    cat "$tmp/install.err" >&2
     return 1
   fi
 }
@@ -1058,26 +923,25 @@ test_link_to_a_managed_binary_is_not_replaced() {
   ln -s ../managed/multica "$tmp/managed/hop"
   ln -s "$tmp/managed/hop" "$tmp/install-bin/multica"
 
-  if _run_installer "$tmp" >"$tmp/out" 2>&1; then
+  if _run_installer "$tmp"; then
     echo "installer replaced a link to a managed binary" >&2
     return 1
   fi
-  if ! grep -q "managed by an update helper" "$tmp/out" || [ ! -L "$tmp/install-bin/multica" ]; then
-    cat "$tmp/out" >&2
+  if ! grep -q "managed by an update helper" "$tmp/install.err" || [ ! -L "$tmp/install-bin/multica" ]; then
+    cat "$tmp/install.err" >&2
     return 1
   fi
 }
 
 test_managed_binary_is_not_replaced
 test_link_to_a_managed_binary_is_not_replaced
-test_brew_install_failure_falls_back_to_release_binary
-test_brew_tap_failure_falls_back_to_release_binary
+test_download_verifies_checksum_before_replacing_cli
+test_install_when_deploy_release_is_latest
+
+test_clean_mac_installs_to_a_writable_path
+test_copied_command_selects_in_place_upgrade
 test_remote_ssh_install_prints_token_login_hint
 test_local_install_does_not_print_token_login_hint
-test_new_install_uses_home_when_system_dir_needs_sudo
-test_new_install_keeps_writable_system_dir
-test_upgrade_stays_in_the_existing_directory
-test_system_install_upgrades_with_sudo_and_explains_updates
 test_with_server_uses_compose_published_ports
 test_with_server_fails_when_compose_port_is_unavailable
 test_with_server_does_not_claim_ready_after_health_timeout

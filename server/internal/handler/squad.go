@@ -268,9 +268,6 @@ func (h *Handler) ListInvolvedSquadIDs(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CreateSquad(w http.ResponseWriter, r *http.Request) {
 	workspaceID := workspaceIDFromURL(r, "workspaceId")
-	// Any workspace member can create a squad and becomes its creator
-	// (CreatorID below). This aligns squads with agents/projects, which are
-	// also member-creatable; management stays creator-scoped (MUL-4223).
 	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
 	if !ok {
 		return

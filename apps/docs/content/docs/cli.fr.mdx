@@ -14,13 +14,7 @@ Le CLI Multica sert à la fois à connecter des runtimes locaux et à gérer, de
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-Si Homebrew est installé, vous pouvez aussi exécuter :
-
-```bash
-brew install multica-ai/tap/multica
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>
@@ -40,8 +34,6 @@ Vérifiez l'installation :
 ```bash
 multica version
 ```
-
-Sans Homebrew, une nouvelle installation va dans `/usr/local/bin` si votre utilisateur peut y écrire, sinon dans `~/.local/bin`. Le CLI peut ainsi se mettre à jour sans `sudo`. Si le terminal ne trouve pas `multica`, exécutez la commande `export PATH` affichée par le script ou ouvrez un nouveau terminal. Pour choisir un autre répertoire, définissez `MULTICA_BIN_DIR` pour le script, par exemple `curl … | MULTICA_BIN_DIR=/usr/local/bin bash`. Relancer le script met le CLI à jour là où il se trouve déjà.
 
 ## Première connexion
 

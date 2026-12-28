@@ -163,6 +163,11 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 					http.Error(w, `{"error":"task token lookup unavailable"}`, http.StatusServiceUnavailable)
 					return
 				}
+				// Pilot runs have no user API operations while admission is off.
+				if tt.Purpose != standardCredentialPurpose {
+					writeError(w, http.StatusForbidden, "credential purpose does not allow this operation")
+					return
+				}
 				userID := uuidToString(tt.UserID)
 				if rejectDeniedUser(w, r, userID, "", "task_token") {
 					return

@@ -40,6 +40,7 @@ export function AgentAppsSection({
   onManage: () => void;
 }) {
   const { t } = useT("agents");
+  const { t: ts } = useT("settings");
   const wsId = useWorkspaceId();
   const { rows, overview, isLoading, isError } = useAgentApps(agent.id);
   const hasFeishu = rows.some((r) => r.app.toolkit_slug === "feishu");
@@ -93,6 +94,11 @@ export function AgentAppsSection({
         ) : (
           <div className="divide-y overflow-hidden rounded-lg border bg-card">
             {rows.map((row) => {
+              if (row.invalidPersonal) return (
+                <div key={row.app.toolkit_slug} className="px-3 py-2 text-body text-muted-foreground">
+                  {ts(($) => $.connected_apps.app_page.not_using, { app: row.name })}
+                </div>
+              );
               const scope = row.app.account_scope;
               return (
                 <div key={row.app.toolkit_slug}>

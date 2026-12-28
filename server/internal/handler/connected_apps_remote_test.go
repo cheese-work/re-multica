@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -241,9 +242,13 @@ func TestRemoteApps_ConnectMountAndRun(t *testing.T) {
 	var catalog struct {
 		Apps []AppCatalogEntry `json:"apps"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &catalog)
-	if len(catalog.Apps) == 0 || catalog.Apps[0].Slug != "mobbin" || !catalog.Apps[0].Curated || catalog.Apps[0].RecommendedScope != "personal" {
-		t.Fatalf("catalog = %+v", catalog.Apps)
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("list catalog: %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+	if !slices.ContainsFunc(catalog.Apps, func(app AppCatalogEntry) bool {
+		return app.Slug == "mobbin" && app.Curated && app.RecommendedScope == connectedapps.ScopePersonal && !app.TeamOnly
+	}) {
+		t.Fatalf("catalog lacks a featured personal Mobbin entry: %+v", catalog.Apps)
 	}
 
 	if loc := f.connect(t, testUserID); !strings.Contains(loc, "tab=apps") || !strings.Contains(loc, "connected=mobbin") {
@@ -279,7 +284,11 @@ func TestRemoteApps_ConnectMountAndRun(t *testing.T) {
 		overlay.ConnectedApps[0].ServerName != "mobbin" || overlay.ConnectedApps[0].AccountStatus != "connected" {
 		t.Fatalf("connected apps = %+v", overlay.ConnectedApps)
 	}
-	authorized, err := f.h.ConnectedApps.AuthorizeOverlay(overlay.MCPOverlay, parseUUID(f.taskID))
+	task, err := f.h.Queries.GetAgentTask(t.Context(), parseUUID(f.taskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorized, err := f.h.ConnectedApps.AuthorizeClaimOverlay(t.Context(), task, agent, overlay.MCPOverlay, overlay.ConnectedApps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,11 +298,11 @@ func TestRemoteApps_ConnectMountAndRun(t *testing.T) {
 			Headers map[string]string `json:"headers"`
 		} `json:"mcpServers"`
 	}
-	json.Unmarshal(authorized, &servers)
+	json.Unmarshal(authorized.MCPOverlay, &servers)
 	if servers.MCPServers["mobbin"].URL != remoteTestBase+"/api/apps/mcp/mobbin" ||
 		!strings.HasPrefix(servers.MCPServers["mobbin"].Headers["Authorization"], "Bearer ") ||
 		servers.MCPServers[connectedapps.GatewayServerName].Headers["Authorization"] == "" {
-		t.Fatalf("authorized overlay = %s", authorized)
+		t.Fatalf("authorized overlay = %s", authorized.MCPOverlay)
 	}
 
 	token := f.token(t)
@@ -575,5 +584,83 @@ func TestRemoteApps_PersonalDisconnectImpact(t *testing.T) {
 	}
 	if w := impact(f.member); w.Code != http.StatusNotFound {
 		t.Fatalf("another member's impact check: %d, want 404", w.Code)
+	}
+}
+
+func TestRemoteApps_ApifyInCuratedCatalogAndTeamOnly(t *testing.T) {
+	f := newRemoteAppsFixture(t)
+	w := httptest.NewRecorder()
+	f.h.UpdateAppSettings(w, appsReqAs(t, testUserID, http.MethodPut, "/api/apps/settings", map[string]string{"catalog_mode": "curated"}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("set curated catalog: %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	f.h.ListAppCatalog(w, appsReqAs(t, f.member, http.MethodGet, "/api/apps/catalog", nil))
+	var catalog struct{ Apps []AppCatalogEntry }
+	if err := json.Unmarshal(w.Body.Bytes(), &catalog); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("list curated catalog: %d %s (%v)", w.Code, w.Body.String(), err)
+	}
+	var apify, mobbin AppCatalogEntry
+	for _, app := range catalog.Apps {
+		switch app.Slug {
+		case "apify":
+			apify = app
+		case "mobbin":
+			mobbin = app
+		}
+	}
+	if !apify.Allowed || !apify.Curated || !apify.TeamOnly || apify.RecommendedScope != connectedapps.ScopeTeam {
+		t.Fatalf("Apify catalog entry = %+v, want a curated team-only app", apify)
+	}
+	if !mobbin.Allowed || mobbin.TeamOnly {
+		t.Fatalf("Mobbin catalog entry = %+v, want a remote app with personal scope", mobbin)
+	}
+	overview, _ := f.overview(t, testUserID)
+	if !slices.Contains(overview.TeamOnlySlugs, "apify") || slices.Contains(overview.TeamOnlySlugs, "mobbin") {
+		t.Fatalf("overview team-only toolkits = %v", overview.TeamOnlySlugs)
+	}
+
+	w = f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "apify", "account_scope": "personal"}})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("attach Apify as personal: %d %s", w.Code, w.Body.String())
+	}
+	token := f.token(t)
+	args := map[string]any{"app": "apify"}
+	if _, result, isErr := f.gateway(t, token, "apps_request_connection", args); !isErr || !strings.Contains(result, "requires a team account") {
+		t.Fatalf("unattached Apify ask = %s (error %v)", result, isErr)
+	}
+	if got := f.listRequests(t, testUserID); len(got) != 0 {
+		t.Fatalf("unattached Apify ask created requests: %+v", got)
+	}
+
+	w = f.putAgentApps(t, testUserID, []map[string]string{{"toolkit_slug": "apify", "account_scope": "team"}})
+	if w.Code != http.StatusOK {
+		t.Fatalf("attach Apify as team: %d %s", w.Code, w.Body.String())
+	}
+	if _, result, isErr := f.gateway(t, token, "apps_request_connection", args); isErr || !strings.Contains(result, "workspace admins") {
+		t.Fatalf("team Apify ask = %s (error %v)", result, isErr)
+	}
+	if got := f.listRequests(t, testUserID); len(got) != 1 || got[0].AccountScope != "team" {
+		t.Fatalf("team Apify asks = %+v", got)
+	}
+}
+
+func TestRemoteApps_LegacyAllowlistCannotAddPersonalApify(t *testing.T) {
+	f := newRemoteAppsFixture(t)
+	w := httptest.NewRecorder()
+	req := appsReqAs(t, testUserID, http.MethodPut, "/api/agents/"+f.agentID, map[string]any{
+		"composio_toolkit_allowlist": []string{"apify", "mobbin"},
+	})
+	f.h.UpdateAgent(w, withURLParam(req, "id", f.agentID))
+	if w.Code != http.StatusOK {
+		t.Fatalf("update legacy allowlist: %d %s", w.Code, w.Body.String())
+	}
+	var slug, scope string
+	dbfx.QueryRow(t, `SELECT toolkit_slug, account_scope FROM agent_app WHERE agent_id = $1 AND toolkit_slug = 'mobbin'`, f.agentID).Scan(&slug, &scope)
+	if slug != "mobbin" || scope != connectedapps.ScopePersonal {
+		t.Fatalf("legacy Mobbin grant = (%q, %q)", slug, scope)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM agent_app WHERE agent_id=$1 AND toolkit_slug='apify'`, f.agentID); n != 0 {
+		t.Fatalf("legacy allowlist added %d Apify grants", n)
 	}
 }

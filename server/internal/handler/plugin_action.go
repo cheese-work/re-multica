@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
@@ -145,20 +146,16 @@ func (h *Handler) pluginSessionCaller(w http.ResponseWriter, r *http.Request, sc
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "workspace not found")
 		return service.PluginActionCaller{}, pluginActor{}, false
 	}
-	if !refusePluginGuest(w, r, member) {
+	if !requirePluginActionMember(w, r, member) {
 		return service.PluginActionCaller{}, pluginActor{}, false
 	}
 	return caller, pluginActor{Type: "member", Member: member}, true
 }
 
-// refusePluginGuest keeps guests (MUL-9420) off the Action API, whichever way
-// the call reached it. A guest is offered no plugin surface or hook, and the
-// API has no notion of its limits: it reads only the projects shared with it
-// and changes no issue field, while plugin endpoints read workspace storage
-// and task transcripts and write issue content. It reports whether the call
-// may proceed.
-func refusePluginGuest(w http.ResponseWriter, r *http.Request, member db.Member) bool {
-	if !projectaccess.IsGuestRole(member.Role) {
+// requirePluginActionMember checks the workspace role of a direct caller or
+// the member a callback acts for. Installation and resource scopes are separate.
+func requirePluginActionMember(w http.ResponseWriter, r *http.Request, member db.Member) bool {
+	if capability.Can(member.Role, capability.PluginActionRead, capability.Resource{Visible: true, Listed: true}) {
 		return true
 	}
 	publicapiv1.WriteProblem(w, r, http.StatusForbidden, "guest_not_allowed", "guests cannot use Plugins")
@@ -234,7 +231,7 @@ func (h *Handler) pluginTokenCaller(w http.ResponseWriter, r *http.Request, toke
 		}
 		// Checked today, like membership: a member made a guest after the
 		// hook went out loses the callback with the rest of its access.
-		if !refusePluginGuest(w, r, member) {
+		if !requirePluginActionMember(w, r, member) {
 			return service.PluginActionCaller{}, pluginActor{}, false
 		}
 		actor = pluginActor{Type: "member", Member: member}

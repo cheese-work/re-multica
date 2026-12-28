@@ -179,6 +179,8 @@ func TestRealtimeBatchMembershipPairs(t *testing.T) {
 	secondUser := fx.User(t, "Batch B", "realtime-batch-b@example.test")
 	fx.Member(t, firstWS, firstUser, "owner")
 	fx.Member(t, secondWS, secondUser, "owner")
+	guest := fx.User(t, "Batch guest", "realtime-batch-guest@example.test")
+	fx.Member(t, firstWS, guest, "guest")
 	checker := &membershipChecker{queries: db.New(testPool)}
 	// Both users and both workspaces exist, but cross-pair identities must
 	// never inherit another pair's membership through a Cartesian product.
@@ -188,14 +190,20 @@ func TestRealtimeBatchMembershipPairs(t *testing.T) {
 		{WorkspaceID: firstWS, UserID: firstUser},
 		{WorkspaceID: secondWS, UserID: secondUser},
 		{WorkspaceID: strings.ToUpper(firstWS), UserID: strings.ToUpper(firstUser)},
+		{WorkspaceID: firstWS, UserID: guest},
 	}
 	members, err := checker.Members(context.Background(), requested)
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := []bool{false, false, true, true, true, false}
 	for i, identity := range requested {
-		if members[identity] != (i >= 2) {
-			t.Fatalf("incorrect membership for pair %+v", identity)
+		if members[identity] != want[i] {
+			t.Fatalf("incorrect batch membership for pair %+v", identity)
+		}
+		member, err := checker.IsMember(context.Background(), identity.UserID, identity.WorkspaceID)
+		if err != nil || member != want[i] {
+			t.Fatalf("incorrect single membership for pair %+v: member=%v, err=%v", identity, member, err)
 		}
 	}
 }
