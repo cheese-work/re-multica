@@ -28,6 +28,7 @@ type S3Storage struct {
 	cdnDomain    string // if set, returned URLs use this instead of bucket name
 	endpointURL  string // custom S3-compatible endpoint (e.g. MinIO)
 	usePathStyle bool   // controls path-style S3 addressing
+	localPrefix  string // on-disk object URL format retained during a migration
 }
 
 // NewS3StorageFromEnv creates an S3Storage from environment variables.
@@ -78,6 +79,14 @@ func NewS3StorageFromEnv() *S3Storage {
 	cdnDomain := os.Getenv("CLOUDFRONT_DOMAIN")
 
 	endpointURL := os.Getenv("AWS_ENDPOINT_URL")
+	var localPrefix string
+	if os.Getenv("S3_PRESERVE_LOCAL_URLS") == "true" {
+		if endpointURL == "" || cdnDomain != "" {
+			slog.Error("S3 local URL migration requires a private custom endpoint")
+			return nil
+		}
+		localPrefix = strings.TrimRight(os.Getenv("LOCAL_UPLOAD_BASE_URL"), "/") + "/uploads/"
+	}
 	usePathStyle := s3UsePathStyleFromEnv(endpointURL)
 	s3Opts := []func(*s3.Options){}
 	if endpointURL != "" || usePathStyle {
@@ -102,6 +111,7 @@ func NewS3StorageFromEnv() *S3Storage {
 		cdnDomain:    cdnDomain,
 		endpointURL:  endpointURL,
 		usePathStyle: usePathStyle,
+		localPrefix:  localPrefix,
 	}
 }
 
@@ -262,6 +272,9 @@ func (s *S3Storage) storageClass() types.StorageClass {
 //
 //	"https://my-bucket.s3.us-east-1.amazonaws.com/uploads/x/y.png" → "uploads/x/y.png"
 func (s *S3Storage) KeyFromURL(rawURL string) string {
+	if key, ok := s.LocalURLKey(rawURL); ok {
+		return key
+	}
 	if s.endpointURL != "" {
 		for _, prefix := range []string{
 			customEndpointObjectPrefix(s.endpointURL, s.bucket, true),
@@ -303,6 +316,20 @@ func (s *S3Storage) KeyFromURL(rawURL string) string {
 	}
 	return rawURL
 }
+
+func (s *S3Storage) LocalURLKey(rawURL string) (string, bool) {
+	if s.localPrefix == "" {
+		return "", false
+	}
+	if key, ok := strings.CutPrefix(rawURL, s.localPrefix); ok && key != "" {
+		return key, true
+	}
+	key, ok := strings.CutPrefix(rawURL, "/uploads/")
+	return key, ok && key != ""
+}
+
+// EndpointURL identifies the origin that presigned requests will reach.
+func (s *S3Storage) EndpointURL() string { return s.endpointURL }
 
 // GetReader streams the object body back to the caller. The returned
 // ReadCloser must be closed; closing it terminates the underlying HTTP
@@ -506,6 +533,9 @@ func (s *S3Storage) UploadStream(ctx context.Context, key string, data io.Reader
 // fails to validate the host, so we fall back to path-style:
 // https://s3.<region>.amazonaws.com/<bucket>/<key>.
 func (s *S3Storage) uploadedURL(key string) string {
+	if s.localPrefix != "" {
+		return s.localPrefix + key
+	}
 	if s.cdnDomain != "" {
 		return fmt.Sprintf("https://%s/%s", s.cdnDomain, key)
 	}
