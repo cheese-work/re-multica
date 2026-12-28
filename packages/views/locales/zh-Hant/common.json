@@ -58,6 +58,10 @@
     "hours_ago": "{{count}} 小時前",
     "days_ago": "{{count}} 天前"
   },
+  "channel_bind": {
+    "confirm_button": "綁定 {{platform}} 帳號",
+    "confirm_description": "此 {{platform}} 帳號將能以你的身分在 Multica 中執行代理程式。請僅在你親自向機器人要求此連結時繼續。"
+  },
   "lark_bind": {
     "page_title": "關聯你的飛書 / Lark 帳號",
     "redeeming": "正在關聯帳號...",

@@ -1,65 +1,38 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Button } from "@multica/ui/components/ui/button";
 import { api } from "@multica/core/api";
-import { useAuthStore } from "@multica/core/auth";
 import { useNavigation } from "../navigation";
 import { useT } from "../i18n";
-
-type RedeemState =
-  | { kind: "idle" }
-  | { kind: "redeeming" }
-  | { kind: "done"; workspaceId: string; installationId: string }
-  | { kind: "needs-auth" }
-  | { kind: "error"; reason: string };
+import { ChannelBindConfirmation } from "../common/channel-bind-confirmation";
+import { useChannelBinding } from "../common/use-channel-binding";
 
 // TelegramBindPage is the destination the bot's "link your account" prompt
 // points at, mirroring SlackBindPage. Auth is required before redeeming: the
 // redeemer's Multica identity comes from the session, never the token.
 export function TelegramBindPage({ token }: { token: string | null }) {
   const { t } = useT("common");
-  const user = useAuthStore((s) => s.user);
-  const isAuthLoading = useAuthStore((s) => s.isLoading);
   const navigation = useNavigation();
-  const [state, setState] = useState<RedeemState>({ kind: "idle" });
-
-  useEffect(() => {
-    if (!token) {
-      setState({ kind: "error", reason: "missing_token" });
-      return;
-    }
-    if (isAuthLoading) return;
-    if (!user) {
-      setState({ kind: "needs-auth" });
-      return;
-    }
-    if (state.kind !== "idle" && state.kind !== "needs-auth") return;
-    setState({ kind: "redeeming" });
-    (async () => {
-      try {
-        const resp = await api.redeemTelegramBindingToken(token);
-        if (!resp.workspace_id || !resp.installation_id || !resp.telegram_user_id) {
-          throw new Error("Telegram binding returned a malformed response");
-        }
-        setState({
-          kind: "done",
-          workspaceId: resp.workspace_id,
-          installationId: resp.installation_id,
-        });
-      } catch (e) {
-        setState({ kind: "error", reason: redemptionFailureReason(e) });
+  const { state, confirm } = useChannelBinding(
+    token,
+    async (value) => {
+      const resp = await api.redeemTelegramBindingToken(value);
+      if (!resp.workspace_id || !resp.installation_id || !resp.telegram_user_id) {
+        throw new Error("Telegram binding returned a malformed response");
       }
-    })();
-  }, [token, user, isAuthLoading, state.kind]);
+    },
+    redemptionFailureReason,
+  );
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center p-6">
       <Card className="w-full">
         <CardContent className="space-y-4">
           <h1 className="text-title font-semibold">{t(($) => $.telegram_bind.page_title)}</h1>
-          {state.kind === "idle" || state.kind === "redeeming" ? (
+          {state.kind === "confirm" ? (
+            <ChannelBindConfirmation platform="Telegram" onConfirm={confirm} />
+          ) : state.kind === "redeeming" ? (
             <p className="text-body text-muted-foreground">{t(($) => $.telegram_bind.redeeming)}</p>
           ) : state.kind === "needs-auth" ? (
             <>

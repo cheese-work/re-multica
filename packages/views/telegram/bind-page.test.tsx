@@ -80,7 +80,7 @@ describe("TelegramBindPage", () => {
     );
   });
 
-  it("redeems immediately when signed in and shows success", async () => {
+  it("redeems after confirmation and shows success", async () => {
     mockAuthState.user = { id: "u1", email: "u@example.com" };
     mockRedeemToken.mockResolvedValue({
       workspace_id: "ws1",
@@ -90,6 +90,7 @@ describe("TelegramBindPage", () => {
 
     renderPage("tok123");
 
+    fireEvent.click(screen.getByRole("button", { name: "Link Telegram account" }));
     await waitFor(() => expect(mockRedeemToken).toHaveBeenCalledWith("tok123"));
     await waitFor(() => expect(screen.getByText(/account linked/i)).toBeInTheDocument());
   });
@@ -111,6 +112,7 @@ describe("TelegramBindPage", () => {
       { wrapper: I18nWrapper },
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Link Telegram account" }));
     await waitFor(() => expect(screen.getByText(/account linked/i)).toBeInTheDocument());
     expect(mockRedeemToken).toHaveBeenCalledTimes(1);
   });
@@ -125,6 +127,7 @@ describe("TelegramBindPage", () => {
 
     renderPage("tok123");
 
+    fireEvent.click(screen.getByRole("button", { name: "Link Telegram account" }));
     await waitFor(() => expect(screen.getByText(/something went wrong/i)).toBeInTheDocument());
   });
 
@@ -148,6 +151,7 @@ describe("TelegramBindPage", () => {
 
     renderPage("tok123");
 
+    fireEvent.click(screen.getByRole("button", { name: "Link Telegram account" }));
     await waitFor(() => expect(screen.getByText(expected)).toBeInTheDocument());
   });
 });

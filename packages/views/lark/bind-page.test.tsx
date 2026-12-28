@@ -76,7 +76,7 @@ describe("LarkBindPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("starts redemption immediately when user is already logged in", async () => {
+  it("starts redemption after confirmation", async () => {
     mockAuthState.isLoading = false;
     mockAuthState.user = { id: "u1", email: "u@example.com" };
     mockRedeemToken.mockResolvedValue({
@@ -84,6 +84,7 @@ describe("LarkBindPage", () => {
       installation_id: "inst1",
     });
     renderPage("tok123");
+    fireEvent.click(screen.getByRole("button", { name: "Link Feishu / Lark account" }));
     await waitFor(() => {
       expect(mockRedeemToken).toHaveBeenCalledWith("tok123");
     });
@@ -97,6 +98,7 @@ describe("LarkBindPage", () => {
       installation_id: "inst1",
     });
     renderPage("tok123");
+    fireEvent.click(screen.getByRole("button", { name: "Link Feishu / Lark account" }));
     await waitFor(() => {
       expect(screen.getByText(/account linked/i)).toBeInTheDocument();
     });
