@@ -1463,6 +1463,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	canReadAnySetupAgent := capability.Can(setupRole, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true})
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1471,7 +1472,9 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		if !setupAll && (setupRole == "" || setupRole == "guest" || !memberAllowedToViewAgent(a, targets, setupUser, setupRole)) {
+		if !setupAll && !capability.Can(setupRole, capability.AgentInstructionsRead, capability.Resource{
+			Visible: canReadAnySetupAgent || memberOwnsAgentOrMatchesTargets(a, targets, setupUser), Listed: true,
+		}) {
 			visible = append(visible, guestAgentView(h.agentToResponse(a)))
 			continue
 		}

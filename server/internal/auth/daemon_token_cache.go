@@ -16,7 +16,8 @@ import (
 //
 // v2 (MUL-8154) added OwnerID; entries written before it are never read, so a
 // pre-upgrade entry cannot authorize a token without its owner binding.
-const daemonTokenCachePrefix = "mul:auth:daemon:v2:"
+// v3 entries come only from the standard-purpose authentication path.
+const daemonTokenCachePrefix = "mul:auth:daemon:v3:"
 
 // DaemonTokenIdentity is what DaemonAuth needs from the cached lookup —
 // the workspace_id and daemon_id that the middleware injects into the

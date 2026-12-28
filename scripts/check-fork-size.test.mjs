@@ -33,7 +33,7 @@ function fixture(t) {
   const block = workflow.split("      - name: Check fork size")[1].split("      - name: Check fork entries")[0]
     .split("        run: |\n")[1].split("\n").map(line => line.replace(/^          /, "")).join("\n");
   const workflowCheck = (body = "", title = "fix: repair regression", extraEnv = {}) => spawnSync("bash", ["-e", "-o", "pipefail", "-c", block], { cwd, env: { ...env,
-    PR_BODY: body, PR_TITLE: title, GITHUB_STEP_SUMMARY: join(cwd, "summary.md"), BASE_SHA: git("rev-parse", "origin/main"), HEAD_SHA: git("rev-parse", "HEAD"), ...extraEnv }, encoding: "utf8" });
+    PR_BODY: body, PR_TITLE: title, GITHUB_STEP_SUMMARY: join(cwd, ".git", "summary.md"), BASE_SHA: git("rev-parse", "origin/main"), HEAD_SHA: git("rev-parse", "HEAD"), ...extraEnv }, encoding: "utf8" });
   const receipt = (lines) => {
     mkdirSync(join(cwd, "fork-features/size-exemptions"), { recursive: true });
     writeFileSync(join(cwd, "fork-features/size-exemptions/test.json"), JSON.stringify({ lines, repayment: "Remove adapter after upstream acceptance" }));
@@ -710,9 +710,9 @@ function rc768Fixture(t) {
       issue: "RC-1019", slice: "F", netLines: lines, lines, repayment: "Upstream adoption", ...overrides }));
   };
   const title = "feat(workspace-setup): copy inert drafts (RC-1019) [squash]";
-  const check = (pr = 500, prTitle = title) => {
-    writeFileSync(event, JSON.stringify({ pull_request: { number: pr, base: { ref: "main" } } }));
-    return f.check([], "Part of RC-768", prTitle, { GITHUB_EVENT_PATH: event });
+  const check = (pr = 500, prTitle = title, base = "main", body = "Part of RC-768") => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number: pr, base: { ref: base } } }));
+    return f.check([], body, prTitle, { GITHUB_EVENT_PATH: event });
   };
   return { ...f, cwd, event, receipt, title, check, marker };
 }
@@ -738,6 +738,25 @@ test("RC-768 authorizes the ceiling only for a matching PR and approved slice", 
   f.put("server/internal/handler/workspace_setup_stage.go", 301);
   f.receipt(500, 301); f.commit();
   assert.match(f.check().stderr, /RC-768.*300-line PR limit/);
+});
+
+test("RC-768 rejects an otherwise valid receipt on a non-main PR", (t) => {
+  const f = rc768Fixture(t);
+  f.put("server/internal/handler/workspace_setup_stage.go", 20);
+  f.receipt(500, 20);
+  f.commit();
+  assert.equal(f.check().status, 0);
+  assert.match(f.check(500, f.title, "release").stderr, /RC-768.*scope/);
+});
+
+test("RC-768 requires the parent attribution on its own line", (t) => {
+  const f = rc768Fixture(t);
+  f.put("server/internal/handler/workspace_setup_stage.go", 20);
+  f.receipt(500, 20);
+  f.commit();
+  assert.equal(f.check().status, 0);
+  assert.match(f.check(500, f.title, "main", "").stderr, /RC-768.*scope/);
+  assert.match(f.check(500, f.title, "main", "Also Part of RC-768").stderr, /RC-768.*scope/);
 });
 
 test("RC-768 requires one immutable receipt and measures net growth separately from debt", (t) => {
@@ -878,4 +897,61 @@ test("RC-1058 allows one matching Pull requests PR to add at most 1,000 producti
   receipt(1000, { pr: 501 });
   f.commit();
   assert.equal(check(title, 501).status, 1, "reverting the feature does not refund the grant");
+});
+
+test("RC-661 grants up to 300 net production lines once, only to dashboard PR #235", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const directory = join(cwd, "fork-features/size-exemptions");
+  const title = "feat(dashboards): add a workspace page (RC-661) [squash]";
+  const approval = "01a2bc4a-df99-77ba-9fdc-3093b6d807bf";
+  const receipt = (lines, approvedBy = approval) => {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "rc-661-workspace-dashboard.json"), JSON.stringify({
+      lines, approval: approvedBy, repayment: "Retire the fork compiler after upstream adoption",
+    }));
+  };
+  const eventPath = join(cwd, ".git", "event.json");
+  const check = (prTitle = title, number = 235, ref = "main") => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { number, base: { ref } } }));
+    return f.workflowCheck("", prTitle, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/dashboard.go", 300);
+  receipt(300);
+  const grant = f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-661 one-time/);
+  assert.equal(check(title, 236).status, 1);
+  assert.equal(check(title, 235, "release").status, 1);
+  assert.equal(check(title.replace("RC-661", "RC-662")).status, 1);
+  assert.equal(check(title.replace("feat(dashboards)", "feat(other)")).status, 1);
+  assert.equal(f.check([], "", title, { GITHUB_EVENT_PATH: "" }).status, 1);
+
+  receipt(300, "unapproved");
+  f.commit();
+  assert.equal(check().status, 1, "approval must match");
+  receipt(299);
+  f.commit();
+  assert.equal(check().status, 1, "receipt must record the measured increase");
+  f.put("server/dashboard.go", 301);
+  receipt(301);
+  f.commit();
+  assert.equal(check().status, 1, "301 net lines exceed the grant");
+
+  f.git("checkout", "--detach", grant);
+  f.git("update-ref", "refs/remotes/origin/main", grant);
+  assert.equal(check().status, 0, "merged receipts do not need a new grant");
+  f.git("revert", "--no-edit", grant);
+  assert.equal(check().status, 0, "reverting the feature repays the debt");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/dashboard.go", 300);
+  receipt(300);
+  f.commit();
+  assert.equal(check().status, 1, "the grant stays spent after a revert");
 });

@@ -47,7 +47,7 @@ func TestCreateCommentAskGuard(t *testing.T) {
 		t.Fatalf("a refused card must not be stored, got %d", n)
 	}
 
-	body["question"].(map[string]any)["gate"] = "product"
+	body["question"].(map[string]any)["gate"] = "spend"
 	var asked CommentResponse
 	ask(body).Want(http.StatusCreated).JSON(&asked)
 	if asked.AskGuardNotice != "" || !strings.Contains(string(asked.Question), `"gate"`) {

@@ -857,6 +857,11 @@
   },
   "comment": {
     "question": {
+      "change_summary": "Ce qui change",
+      "weak_point": "Point faible",
+      "permission_need": "Pourquoi cette autorisation est nécessaire",
+      "permission_risk": "Risque lié à l’autorisation",
+      "without_permission": "Comment procéder sans cette autorisation",
       "holds_step": "Seule cette étape attend : {{step}}",
       "multiple_hint": "Plusieurs choix possibles.",
       "other": "Autre",

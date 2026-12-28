@@ -177,7 +177,7 @@ func TestPrivateProjectEnforcedKeepsExistingConfigAndAllowsReductions(t *testing
 	req := testutil.WithURLParams(newRequest(http.MethodDelete, "/api/projects/"+f.projectID+"/members/"+f.insider, nil),
 		"id", f.projectID, "userId", f.insider)
 	testutil.Call(t, testHandler.RemoveProjectMember, req).Want(http.StatusNoContent)
-	updateProjectAs(t, testUserID, f.projectID, map[string]any{"visibility": "workspace"}).Want(http.StatusOK)
+	updateProjectAs(t, testUserID, f.projectID, map[string]any{"visibility": "workspace", "confirm_audience_expansion": true}).Want(http.StatusOK)
 	getProject(f.outsider).Want(http.StatusOK)
 
 	// Making it private again adds to the configuration.

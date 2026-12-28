@@ -11,6 +11,72 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const stageWorkspaceDraft = `-- name: StageWorkspaceDraft :one
+WITH target AS (SELECT id FROM workspace WHERE id=$1::uuid FOR KEY SHARE),
+agents AS (
+ INSERT INTO agent(id,workspace_id,name,description,avatar_url,instructions,model,runtime_mode,visibility,permission_mode)
+ SELECT $2::uuid,target.id,$3::text,a.description,a.avatar_url,a.instructions,a.model,'local','private','private'
+ FROM agent a,target WHERE a.id=$4::uuid AND a.workspace_id=$5::uuid
+ AND a.archived_at IS NULL AND a.kind='user' AND $6::text='agent'
+ RETURNING id
+), skills AS (
+ INSERT INTO skill(id,workspace_id,name,description,content,visibility,created_by)
+ SELECT $2::uuid,target.id,$3::text,s.description,s.content,s.visibility,$7::uuid
+ FROM skill s,target WHERE s.id=$4::uuid AND s.workspace_id=$5::uuid
+ AND $6::text='skill'
+ RETURNING id
+), files AS (
+ INSERT INTO skill_file(skill_id,path,content)
+ SELECT skills.id,f.path,f.content FROM skills CROSS JOIN skill_file f WHERE f.skill_id=$4::uuid
+), squads AS (
+ INSERT INTO squad(id,workspace_id,name,description,avatar_url,instructions,leader_id,creator_id)
+ SELECT $2::uuid,target.id,$3::text,s.description,s.avatar_url,s.instructions,
+ ($8::jsonb->>s.leader_id::text)::uuid,$7::uuid
+ FROM squad s,target WHERE s.id=$4::uuid AND s.workspace_id=$5::uuid
+ AND s.archived_at IS NULL AND $6::text='squad' AND $8::jsonb ? s.leader_id::text
+ RETURNING id,leader_id
+), roster AS (
+ INSERT INTO squad_member(squad_id,member_type,member_id,role)
+ SELECT squads.id,'agent',squads.leader_id,'' FROM squads
+ WHERE NOT EXISTS (SELECT 1 FROM squad_member sm JOIN squad s ON s.id=sm.squad_id
+                   WHERE s.id=$4::uuid AND sm.member_type='agent' AND sm.member_id=s.leader_id)
+ UNION ALL
+ SELECT squads.id,'agent',($8::jsonb->>sm.member_id::text)::uuid,sm.role
+ FROM squads CROSS JOIN squad_member sm WHERE sm.squad_id=$4::uuid
+ AND sm.member_type='agent' AND $8::jsonb ? sm.member_id::text
+)
+SELECT (SELECT count(*) FROM agents)+(SELECT count(*) FROM skills)+(SELECT count(*) FROM squads) AS copied
+`
+
+type StageWorkspaceDraftParams struct {
+	TargetID          pgtype.UUID `json:"target_id"`
+	ID                pgtype.UUID `json:"id"`
+	Name              string      `json:"name"`
+	SourceID          pgtype.UUID `json:"source_id"`
+	SourceWorkspaceID pgtype.UUID `json:"source_workspace_id"`
+	Kind              string      `json:"kind"`
+	Requester         pgtype.UUID `json:"requester"`
+	AgentMap          []byte      `json:"agent_map"`
+}
+
+// Only allowlisted fields cross the workspace boundary. The target write
+// fence covers the direct copies and their file and roster rows.
+func (q *Queries) StageWorkspaceDraft(ctx context.Context, arg StageWorkspaceDraftParams) (int32, error) {
+	row := q.db.QueryRow(ctx, stageWorkspaceDraft,
+		arg.TargetID,
+		arg.ID,
+		arg.Name,
+		arg.SourceID,
+		arg.SourceWorkspaceID,
+		arg.Kind,
+		arg.Requester,
+		arg.AgentMap,
+	)
+	var copied int32
+	err := row.Scan(&copied)
+	return copied, err
+}
+
 const stageWorkspaceMetadata = `-- name: StageWorkspaceMetadata :one
 WITH target AS (SELECT id FROM workspace WHERE id=$1::uuid FOR KEY SHARE),
 labels AS (

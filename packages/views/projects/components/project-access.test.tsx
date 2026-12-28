@@ -238,7 +238,7 @@ it("requires confirmation before making private content visible to the workspace
   const confirmation = await screen.findByRole("alertdialog");
   expect(api.updateProject).not.toHaveBeenCalled();
   await user.click(within(confirmation).getByRole("button", { name: "Confirm" }));
-  await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("p1", { visibility: "workspace", member_ids: ["owner", "lead", "member"] }));
+  await waitFor(() => expect(api.updateProject).toHaveBeenCalledWith("p1", { visibility: "workspace", member_ids: ["owner", "lead", "member"], confirm_audience_expansion: true }));
 });
 
 it("names no lead for a project that turns private without one, and keeps whoever does it on the list", async () => {

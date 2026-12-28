@@ -97,6 +97,9 @@ func WithDaemonContext(ctx context.Context, workspaceID, daemonID string) contex
 	return ctx
 }
 
+// standardCredentialPurpose is the database default for existing issuers.
+const standardCredentialPurpose = "standard"
+
 // DaemonAuth validates daemon auth tokens (mdt_ prefix) or falls back to
 // JWT/PAT validation for backward compatibility with daemons that
 // authenticate via user tokens.
@@ -176,6 +179,13 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				if err != nil {
 					slog.Warn("daemon_auth: invalid daemon token", "path", r.URL.Path, "error", err)
 					writeError(w, http.StatusUnauthorized, "invalid daemon token")
+					return
+				}
+
+				// Deny every pilot operation, including the WebSocket upgrade,
+				// before caching the identity or attaching a daemon principal.
+				if dt.Purpose != standardCredentialPurpose {
+					writeError(w, http.StatusForbidden, "credential purpose does not allow this operation")
 					return
 				}
 

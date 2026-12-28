@@ -15,7 +15,7 @@ const createDaemonToken = `-- name: CreateDaemonToken :one
 INSERT INTO daemon_token (token_hash, workspace_id, daemon_id, expires_at, owner_id)
 SELECT $1, $2, $3, $4, $5
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $2 FOR KEY SHARE)
-RETURNING id, token_hash, workspace_id, daemon_id, expires_at, created_at, owner_id
+RETURNING id, token_hash, workspace_id, daemon_id, expires_at, created_at, owner_id, purpose, pilot_runtime_id, pilot_generation
 `
 
 type CreateDaemonTokenParams struct {
@@ -47,6 +47,9 @@ func (q *Queries) CreateDaemonToken(ctx context.Context, arg CreateDaemonTokenPa
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.OwnerID,
+		&i.Purpose,
+		&i.PilotRuntimeID,
+		&i.PilotGeneration,
 	)
 	return i, err
 }
@@ -101,8 +104,20 @@ func (q *Queries) DeleteExpiredDaemonTokens(ctx context.Context) error {
 }
 
 const getDaemonTokenByHash = `-- name: GetDaemonTokenByHash :one
-SELECT id, token_hash, workspace_id, daemon_id, expires_at, created_at, owner_id FROM daemon_token
-WHERE token_hash = $1 AND expires_at > now()
+SELECT dt.id, dt.token_hash, dt.workspace_id, dt.daemon_id, dt.expires_at, dt.created_at, dt.owner_id, dt.purpose, dt.pilot_runtime_id, dt.pilot_generation FROM daemon_token dt
+WHERE dt.token_hash = $1
+  AND dt.expires_at > now()
+  AND (
+    dt.purpose = 'standard'
+    OR (dt.purpose = 'pilot' AND EXISTS (
+        SELECT 1 FROM agent_runtime r
+        WHERE r.id = dt.pilot_runtime_id
+          AND r.workspace_id = dt.workspace_id
+          AND r.owner_id = dt.owner_id
+          AND r.daemon_id = dt.daemon_id
+          AND r.pilot_generation = dt.pilot_generation
+    ))
+  )
 `
 
 func (q *Queries) GetDaemonTokenByHash(ctx context.Context, tokenHash string) (DaemonToken, error) {
@@ -116,6 +131,9 @@ func (q *Queries) GetDaemonTokenByHash(ctx context.Context, tokenHash string) (D
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.OwnerID,
+		&i.Purpose,
+		&i.PilotRuntimeID,
+		&i.PilotGeneration,
 	)
 	return i, err
 }
