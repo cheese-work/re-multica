@@ -1,5 +1,5 @@
 {
   "approval": "01a2bc4a-df99-77ba-9fdc-3093b6d807bf",
-  "lines": 285,
+  "lines": 298,
   "repayment": "Retire the fork Express compiler, save/read routes and workspace renderer once upstream supports viewer-scoped saved dashboards. If the upstream change is partial, remove the superseded paths first and count the remaining balance against the fork-size checker. A full revert repays the receipt."
 }
