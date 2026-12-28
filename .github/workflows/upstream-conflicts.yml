@@ -55,6 +55,16 @@ jobs:
           grep -q unrecordedFolders scripts/check-fork-features.mjs || git checkout origin/main -- scripts/check-fork-features.mjs
           node scripts/check-fork-features.mjs --base "$BASE_SHA" --upstream upstream/main
 
+      - name: Check feature coverage
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Use the current checker even when the PR branch predates coverage enforcement.
+          if git grep -q -e '"pr-event"' origin/main -- scripts/check-fork-features.mjs; then
+            git checkout origin/main -- scripts/check-fork-features.mjs
+          fi
+          node scripts/check-fork-features.mjs --base "$BASE_SHA" --pr-event "$GITHUB_EVENT_PATH"
+
       - name: Compare with upstream main
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

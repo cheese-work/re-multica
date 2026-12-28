@@ -3,6 +3,7 @@
 - **Status:** delivered
 - **Verdict:** public
 - **PR:** #216
+- **Related PRs:** #306. Publish the signed policy and archive for the served build.
 - **Gap:** Upstream self-update follows the latest GitHub release (`cli.FetchLatestRelease`) or a binary replaced on disk. An installation cannot restrict itself to a release its administrator approved. Nothing reads a signed, expiring approval with replay protection, and no fetch path stages a verified binary while leaving the live executable untouched.
 - **Reproduce:** At the pin, `server/internal/daemon/releasechannel` does not exist. `go test ./internal/daemon/releasechannel` covers the policy checks, staging and quarantine.
 - **Scope:** `server/internal/daemon/releasechannel` only. A staging lock runs one `Stage` at a time; a separate state lock, shared with `Recheck` and `Quarantine`, is held only around state reads and writes. `Stage` checks quarantine and generation again before it returns and then removes older staged and partly written files, the generation of every authentic newer policy is saved even when it is refused, and `Recheck` confirms that a staged release is still approved. Its caller is `multica daemon update-helper`, which treats `ErrNoUpdate` (a sound policy whose version is already installed or excluded by the pin) as nothing to do.

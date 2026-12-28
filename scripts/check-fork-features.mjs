@@ -3,7 +3,7 @@
 // fork-features/): every fork change has a status, an Architecture C verdict and
 // the four retirement fields, and no unit is counted twice. Prints the public
 // count, which is computed so that no entry has to edit a shared total.
-// Usage: node scripts/check-fork-features.mjs [path] [--base <ref>] [--upstream <ref>]
+// Usage: node scripts/check-fork-features.mjs [path] [--base <ref>] [--upstream <ref>] [--pr-event <path>]
 // With --base, an entry changed since that ref may not stay "planned" when the
 // commit that added it already shipped code. With --upstream too, a new
 // production folder that upstream does not have needs an entry naming it.
@@ -19,6 +19,8 @@ import { parseArgs } from "node:util";
 const STATUSES = new Set(["planned", "delivered", "retired"]);
 const FIELDS = ["Gap", "Reproduce", "Retire when", "Rollback"];
 const PRODUCTION = /^(server|apps|packages)\/.*\.(go|ts|tsx|js|mjs|sh|sql)$/;
+const PR_ENTRY = /^fork-features\/([a-z0-9]+(?:-[a-z0-9]+)*)\.md$/;
+const FEATURE_TITLE = /^(?:\[(?:squash|merge)\]\s+)?feat(?:\([^)]+\))?!?:/;
 const TEST_FILE = /(_test\.go|\.(test|spec)\.[a-z]+)$/;
 const CHECKED = /^[0-9a-f]{40} (\d{4}-\d{2}-\d{2}); nearest: (https:\/\/\S+|none \(searched: [^)]+\)); lacks: \S.*$/;
 
@@ -91,6 +93,33 @@ export function needsUpstreamCheck(ledgerPath, base) {
 // The row and section of one ledger ID, to see whether a change touched it.
 const rowText = (text, id) =>
   (text.split("\n").find((l) => l.startsWith(`| ${id} |`)) ?? "") + (text.split(`\n### ${id} · `)[1]?.split(/\n#{2,3} /)[0].trim() ?? "");
+
+// A feature may extend an existing ledger unit without changing its description.
+function missingFeatureCoverage(ledgerPath, base, text, entries, { title, body }) {
+  if (!FEATURE_TITLE.test(title)) return [];
+  const changed = gitIn(ledgerPath, "diff", "--no-renames", "--name-only", "--relative", "-z", `${base}...HEAD`, "--").split("\0");
+  const hasProductChange = changed.some((path) =>
+    (PRODUCTION.test(path) || /^(?:apps|packages)\/.*\.(?:jsx|css)$/.test(path)) && !path.startsWith("apps/docs/") && !TEST_FILE.test(path) &&
+    !/\/(?:__tests__|__mocks__|tests?|testdata|fixtures|mocks)\//.test(path),
+  );
+  if (!hasProductChange) return [];
+
+  const fileIds = new Set(entries.map(({ name }) => name));
+  if (changed.some((path) => fileIds.has(path.match(PR_ENTRY)?.[1]))) return [];
+
+  const rowIds = (tableAfter(text, "Ledger")?.rows ?? []).map(([id]) => id);
+  if (changed.includes("FORK-FEATURES.md")) {
+    const before = atBase(ledgerPath, forkPoint(ledgerPath, base), "FORK-FEATURES.md");
+    if (rowIds.some((id) => rowText(before, id) !== rowText(text, id))) return [];
+  }
+
+  const ids = new Set([...fileIds, ...rowIds]);
+  const description = (body ?? "").replace(/<!--[\s\S]*?-->/g, "");
+  const references = description.matchAll(/^Fork-Feature:[ \t]+(?:`([\w-]+)`|([\w-]+))[ \t]*\r?$/gm);
+  if ([...references].some(([, quoted, plain]) => ids.has(quoted ?? plain))) return [];
+
+  return ["This product feature needs a fork ledger entry. Add or update an entry under fork-features/, or put Fork-Feature: <entry-id> on its own line in the PR description."];
+}
 
 // shipped says whether the oldest commit in the log also changed something
 // other than documents and this check.
@@ -211,7 +240,14 @@ export function checkLedger(text, entries = [], touched = new Set()) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { base: { type: "string" }, upstream: { type: "string" } }, allowPositionals: true });
+  const { values, positionals } = parseArgs({
+    options: { base: { type: "string" }, upstream: { type: "string" }, "pr-event": { type: "string" } },
+    allowPositionals: true,
+  });
+  if (values["pr-event"] && !values.base) {
+    console.error("--pr-event requires --base");
+    process.exit(1);
+  }
   const path = positionals[0] ?? fileURLToPath(new URL("../FORK-FEATURES.md", import.meta.url));
   let text;
   try {
@@ -221,9 +257,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.exit(1);
   }
   const entries = readEntries(path);
-  const errors = checkLedger(text, entries, values.base ? needsUpstreamCheck(path, values.base) : undefined);
-  if (values.base) errors.push(...mergedButPlanned(path, values.base));
-  if (values.base && values.upstream) errors.push(...unrecordedFolders(path, values.base, values.upstream));
+  const eventPath = values["pr-event"];
+  const errors = checkLedger(text, entries, values.base && !eventPath ? needsUpstreamCheck(path, values.base) : undefined);
+  if (eventPath) {
+    const { pull_request: pr } = JSON.parse(readFileSync(eventPath, "utf8"));
+    errors.push(...missingFeatureCoverage(path, values.base, text, entries, pr));
+  } else if (values.base) {
+    errors.push(...mergedButPlanned(path, values.base));
+    if (values.upstream) errors.push(...unrecordedFolders(path, values.base, values.upstream));
+  }
   for (const e of errors) console.error(e);
   if (errors.length) process.exit(1);
   console.log(`${path}: ok, feature rows ${featureShare(text, entries)}`);
