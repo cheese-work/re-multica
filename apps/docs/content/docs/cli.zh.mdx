@@ -14,13 +14,7 @@ Multica CLI 既负责连接本机运行时，也可以在终端中管理工作�
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-安装了 Homebrew 时也可以运行：
-
-```bash
-brew install multica-ai/tap/multica
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>
