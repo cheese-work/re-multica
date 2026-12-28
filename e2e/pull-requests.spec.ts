@@ -64,7 +64,14 @@ test("tracks linked pull requests in the workspace at desktop and mobile widths"
     await expect(page.getByRole("button", { name: /#76 Fix keyboard/ })).toBeVisible();
     await page.screenshot({ animations: "disabled", path: testInfo.outputPath("pull-requests-390.png") });
 
-    await page.route("**/api/issues/pull-requests?details=true", (route) => route.fulfill({
+    const detailRoute = "**/api/issues/pull-requests?details=true";
+    await page.route(detailRoute, (route) => route.fulfill({ json: { pull_requests: [] } }));
+    await page.reload();
+    await expect(page.getByText("No linked pull requests yet")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open issues" })).toBeVisible();
+    await page.unroute(detailRoute);
+
+    await page.route(detailRoute, (route) => route.fulfill({
       status: 403,
       json: { error: "forbidden" },
     }));
