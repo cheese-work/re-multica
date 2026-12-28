@@ -26,7 +26,14 @@ import { SpacePanelContent } from "./space-panel";
  * Below `md` the rail and the current space's panel move into one sheet,
  * opened by the page header's nav trigger.
  */
-export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode } = {}) {
+export function CompactNavSheet({
+  railFooterSlot,
+  restoreInboxOnBack = false,
+}: {
+  railFooterSlot?: ReactNode;
+  /** Enable when the router stores its entries in the browser history. */
+  restoreInboxOnBack?: boolean;
+} = {}) {
   const { t } = useT("layout");
   const { isCompact, openMobile, setOpenMobile } = useSidebar();
   const { pathname, searchParams } = useNavigation();
@@ -39,11 +46,11 @@ export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode
   // Dismiss when a destination renders, including a different notification
   // on the same Inbox page. A marked source entry reopens its drawer on return.
   useEffect(() => {
-    setOpenMobile(isCompact && shouldRestoreCompactInbox());
-  }, [inboxItem, inboxView, isCompact, pathname, setOpenMobile]);
+    setOpenMobile(isCompact && restoreInboxOnBack && shouldRestoreCompactInbox());
+  }, [inboxItem, inboxView, isCompact, pathname, restoreInboxOnBack, setOpenMobile]);
 
   const changeOpen = (open: boolean) => {
-    if (!open) forgetCompactInboxReturn();
+    if (!open && restoreInboxOnBack) forgetCompactInboxReturn();
     setOpenMobile(open);
   };
 
@@ -69,7 +76,7 @@ export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode
         {hasPanel && (
           <div className="my-2 mr-2 flex w-[260px] min-w-0 flex-col overflow-hidden rounded-xl bg-page-canvas ring-hairline ring-page-border">
             <PanelScrollFadeContext.Provider value={!coarsePointer}>
-              <CompactInboxReturnContext value={rememberCompactInboxReturn}>
+              <CompactInboxReturnContext value={restoreInboxOnBack ? rememberCompactInboxReturn : null}>
                 <SpacePanelContent space={shell?.space ?? null} />
               </CompactInboxReturnContext>
             </PanelScrollFadeContext.Provider>
