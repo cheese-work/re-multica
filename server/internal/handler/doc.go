@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -1239,7 +1240,7 @@ func (h *Handler) MoveDocFolder(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		newOwner, ok := h.requireDocVisibilityChange(qtx, w, r, workspaceID, destVis, destProject, "folder", func(aid string, member db.Member) bool {
-			if roleAllowed(member.Role, "owner", "admin") {
+			if capability.Can(member.Role, capability.DocDeleteAny, capability.Resource{Visible: true, Listed: true}) {
 				return true
 			}
 			for _, sf := range subtreeFolders {

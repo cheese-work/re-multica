@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -4250,7 +4251,7 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 		msg := "only the comment author can edit"
 		// Older clients show Edit to moderators on other members' comments
 		// and display the error text verbatim when the save fails.
-		if actorType == "member" && existing.AuthorType == "member" && roleAllowed(member.Role, "owner", "admin") {
+		if actorType == "member" && existing.AuthorType == "member" && capability.Can(member.Role, capability.CommentModerate, capability.Resource{Visible: true, Listed: true}) {
 			msg = "Only the author can edit this comment. You can still delete it. Refresh the page or update the app to see the current menu."
 		}
 		writeErrorCode(w, http.StatusForbidden, "comment_author_required", msg)
@@ -4697,8 +4698,8 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	isAuthor := comment.AuthorType == actorType && uuidToString(comment.AuthorID) == actorID
-	isAdmin := roleAllowed(member.Role, "owner", "admin")
-	if !isAuthor && !isAdmin {
+	canModerate := capability.Can(member.Role, capability.CommentModerate, capability.Resource{Visible: true, Listed: true})
+	if !isAuthor && !canModerate {
 		writeError(w, http.StatusForbidden, "only comment author or admin can delete")
 		return
 	}
