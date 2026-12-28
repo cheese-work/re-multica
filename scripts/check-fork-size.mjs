@@ -151,6 +151,18 @@ try {
     && git("log", "-1", "--format=%H", main, "--", capabilityGrantPath) === "";
 
 
+  // Owner-approved once for PR #354's routing observation.
+  const routingGrantPath = "fork-features/size-exemptions/rc-356-difficulty-routing.json";
+  const routingGrant = receipts.get(routingGrantPath);
+  const rc356Receipt = routingGrant && !originalReceipts.has(routingGrantPath) && !mergedReceipts.has(routingGrantPath)
+    && routingGrant.approval === "01a2bc32-0126-73b6-b182-4fe786a000a5"
+    && routingGrant.lines === debtIncrease && addedDebt === routingGrant.lines && size > 0 && size <= 300
+    && git("log", "-1", "--full-history", "--format=%H", main, "--", routingGrantPath) === "";
+  const routingPR = rc356Receipt && process.env.GITHUB_EVENT_PATH
+    ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).pull_request
+    : null;
+  const rc356Once = routingPR?.number === 354 && routingPR.base?.ref === "main";
+
   // Main must receive this policy before PR #414 can spend its grant.
   const questionGrantPath = "fork-features/size-exemptions/rc-1037-question-card-quality.json";
   const questionGrant = receipts.get(questionGrantPath);
@@ -173,10 +185,11 @@ try {
   if (size > 300 || (size > 0 && projected > limit)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
-    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
+    if (!rc762Once && !rc890Once && !rc774Once && !rc973Once && !rc1037Once && !rc356Once && (!exemption || (exemption[1] === "fix" && !fixTitle))) {
       throw new Error('PR exceeds 300 production lines or the fork total ceiling: remove as many net production lines as the PR adds, in the same PR. Only "Fork size exemption: fix - <what was broken>" (with a fix-type PR title) or "Fork size exemption: security - <what was exposed>" may be reviewed for exemption.');
     }
-    if (rc1037Once) {
+    if (rc356Once) console.log("RC-356 one-time owner-approved PR #354 receipt (300-line maximum); independent review required.");
+    else if (rc1037Once) {
       const eventPath = process.env.GITHUB_EVENT_PATH;
       if (eventPath && JSON.parse(readFileSync(eventPath, "utf8")).pull_request?.number !== 414) {
         throw new Error("RC-1037 grant is restricted to GitHub PR #414");
