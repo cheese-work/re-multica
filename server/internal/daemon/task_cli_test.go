@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/ciguard"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
@@ -225,6 +226,11 @@ func TestGuardShimsCoverWaitsOnEveryOS(t *testing.T) {
 		}
 		if _, ok := shims["gh.cmd"]; ok != (goos == "windows") {
 			t.Errorf("%s: gh.cmd present = %v", goos, ok)
+		}
+		for _, name := range ciguard.SimboxBinaries {
+			if _, ok := shims[name]; ok != (goos == "linux") {
+				t.Errorf("%s: %s shim present = %v", goos, name, ok)
+			}
 		}
 	}
 }

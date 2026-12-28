@@ -109,6 +109,10 @@ func sleepMayWait(args []string) bool {
 
 // CheckArgs is CheckCommand for a PATH shim's argv; it splits only a timeout's.
 func CheckArgs(argv []string) string {
+	// Only Linux daemons write these shims.
+	if len(argv) > 0 && slices.Contains(SimboxBinaries, filepath.Base(argv[0])) {
+		return SimboxRefusal
+	}
 	if len(argv) > 0 && filepath.Base(argv[0]) == "timeout" {
 		return refusal(findWait(strings.Join(argv, " "), 0))
 	}

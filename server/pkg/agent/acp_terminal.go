@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -149,7 +150,7 @@ func (c *hermesClient) acpTerminalCreate(params json.RawMessage) (map[string]any
 			command += "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "' "
 		}
 	}
-	if reason := ciguard.CheckSecrets(command, cwd); reason != "" {
+	if reason := cmp.Or(ciguard.CheckSecrets(command, cwd), ciguard.CheckSimbox(command, cwd, runtime.GOOS)); reason != "" {
 		return nil, fmt.Errorf("%s", reason)
 	}
 	env := append([]string(nil), c.terminalEnv...)

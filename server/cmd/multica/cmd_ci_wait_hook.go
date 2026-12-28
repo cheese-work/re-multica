@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -43,6 +44,9 @@ var ciWaitHookCmd = &cobra.Command{
 			cwd, _ = os.Getwd()
 		}
 		reason := ciguard.CheckSecrets(in.ToolInput.Command, cwd)
+		if reason == "" {
+			reason = ciguard.CheckSimbox(in.ToolInput.Command, cwd, runtime.GOOS)
+		}
 		if reason == "" {
 			reason = daemon.PollingCommand(in.ToolInput.Command)
 		}
