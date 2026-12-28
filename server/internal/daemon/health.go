@@ -34,6 +34,9 @@ type HealthResponse struct {
 	UpdateAck *UpdateAck `json:"update_ack,omitempty"`
 	// UpdateReady tells the helper this daemon could acknowledge a release.
 	UpdateReady string `json:"update_ready,omitempty"`
+	// UpdateWorkSettled is the managed updater's work check. A false value
+	// is explicit, and an absent field means the daemon cannot confirm it.
+	UpdateWorkSettled *bool `json:"update_work_settled,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -673,6 +676,11 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 		// Read before the task count: a claim becomes a task before it ends.
 		d.claimMu.Lock()
 		claims := d.claimsInFlight
+		var updateWorkSettled *bool
+		if d.updateGate != nil {
+			settled := d.workSettledLocked()
+			updateWorkSettled = &settled
+		}
 		d.claimMu.Unlock()
 
 		resp := HealthResponse{
@@ -704,6 +712,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			ClaimsPausedReason:  d.claimsPausedReason(),
 			UpdateAck:           d.updateGate.ack(d.allRuntimeIDs()),
 			UpdateReady:         d.updateGate.ready(d.allRuntimeIDs(), d.wsHeartbeatFreshness()),
+			UpdateWorkSettled:   updateWorkSettled,
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,
