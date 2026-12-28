@@ -18,6 +18,57 @@
     "views": "Views",
     "docs": "Docs"
   },
+  "pr_page": {
+    "denied": "You don’t have access to pull requests here",
+    "load_failed": "Couldn’t load pull requests",
+    "back_to_issues": "Back to issues",
+    "retry": "Retry",
+    "loading": "Loading pull requests…",
+    "all_states": "All states",
+    "stale": "Showing last known status.",
+    "refresh": "Refresh",
+    "filtered_empty": "No pull requests match your filters",
+    "empty": "No linked pull requests yet",
+    "empty_description": "Link a pull request to an issue to see it here.",
+    "clear_filters": "Clear filters",
+    "open_issues": "Open issues",
+    "state_label": "State",
+    "dequeue_reason": "Dequeue reason",
+    "ci": "CI",
+    "review_label": "Review",
+    "branch": "Branch",
+    "author": "Author",
+    "linked_issues": "Linked issues",
+    "open_github": "Open on GitHub",
+    "open_repository": "Open on repository host",
+    "summary_one": "{{count}} linked pull request · Updated {{time}}",
+    "summary_other": "{{count}} linked pull requests · Updated {{time}}",
+    "state": {
+      "open": "Open",
+      "draft": "Draft",
+      "queued": "Queued",
+      "dequeued": "Dequeued",
+      "merged": "Merged",
+      "closed": "Closed"
+    },
+    "group": {
+      "needs_attention": "Needs attention",
+      "in_progress": "In progress",
+      "merged": "Merged"
+    },
+    "checks": {
+      "failed": "Failed",
+      "pending": "Running",
+      "passed": "Passed",
+      "none": "No checks",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "Approved",
+      "changes_requested": "Changes requested",
+      "review_required": "Review required"
+    }
+  },
   "tab": {
     "issue": "Issue",
     "project": "Project",

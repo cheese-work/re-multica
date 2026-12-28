@@ -18,6 +18,57 @@
     "views": "视图",
     "docs": "知识库"
   },
+  "pr_page": {
+    "denied": "你无权查看此处的拉取请求",
+    "load_failed": "无法加载拉取请求",
+    "back_to_issues": "返回事项",
+    "retry": "重试",
+    "loading": "正在加载拉取请求…",
+    "all_states": "所有状态",
+    "stale": "正在显示最近一次获取的状态。",
+    "refresh": "刷新",
+    "filtered_empty": "没有符合筛选条件的拉取请求",
+    "empty": "还没有关联的拉取请求",
+    "empty_description": "将拉取请求关联到事项后即可在此查看。",
+    "clear_filters": "清除筛选条件",
+    "open_issues": "打开事项",
+    "state_label": "状态",
+    "dequeue_reason": "移出队列的原因",
+    "ci": "CI",
+    "review_label": "审查",
+    "branch": "分支",
+    "author": "作者",
+    "linked_issues": "关联事项",
+    "open_github": "在 GitHub 上打开",
+    "open_repository": "在仓库托管平台上打开",
+    "summary_one": "{{count}} 个关联的拉取请求 · 更新于 {{time}}",
+    "summary_other": "{{count}} 个关联的拉取请求 · 更新于 {{time}}",
+    "state": {
+      "open": "已打开",
+      "draft": "草稿",
+      "queued": "已加入队列",
+      "dequeued": "已移出队列",
+      "merged": "已合并",
+      "closed": "已关闭"
+    },
+    "group": {
+      "needs_attention": "需要处理",
+      "in_progress": "进行中",
+      "merged": "已合并"
+    },
+    "checks": {
+      "failed": "失败",
+      "pending": "运行中",
+      "passed": "通过",
+      "none": "无检查",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "已批准",
+      "changes_requested": "已请求更改",
+      "review_required": "需要审查"
+    }
+  },
   "tab": {
     "issue": "任务",
     "project": "项目",

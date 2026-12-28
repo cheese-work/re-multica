@@ -18,6 +18,57 @@
     "views": "Vistas",
     "docs": "Documentos"
   },
+  "pr_page": {
+    "denied": "No tienes acceso a las pull requests aquí",
+    "load_failed": "No se pudieron cargar las pull requests",
+    "back_to_issues": "Volver a las tareas",
+    "retry": "Reintentar",
+    "loading": "Cargando pull requests…",
+    "all_states": "Todos los estados",
+    "stale": "Se muestra el último estado conocido.",
+    "refresh": "Actualizar",
+    "filtered_empty": "Ninguna pull request coincide con los filtros",
+    "empty": "Aún no hay pull requests vinculadas",
+    "empty_description": "Vincula una pull request a una tarea para verla aquí.",
+    "clear_filters": "Borrar filtros",
+    "open_issues": "Abrir tareas",
+    "state_label": "Estado",
+    "dequeue_reason": "Motivo de salida de la cola",
+    "ci": "CI",
+    "review_label": "Revisión",
+    "branch": "Rama",
+    "author": "Autor",
+    "linked_issues": "Tareas vinculadas",
+    "open_github": "Abrir en GitHub",
+    "open_repository": "Abrir en el alojamiento del repositorio",
+    "summary_one": "{{count}} pull request vinculada · Actualizado {{time}}",
+    "summary_other": "{{count}} pull requests vinculadas · Actualizado {{time}}",
+    "state": {
+      "open": "Abierta",
+      "draft": "Borrador",
+      "queued": "En cola",
+      "dequeued": "Fuera de la cola",
+      "merged": "Fusionada",
+      "closed": "Cerrada"
+    },
+    "group": {
+      "needs_attention": "Requiere atención",
+      "in_progress": "En curso",
+      "merged": "Fusionadas"
+    },
+    "checks": {
+      "failed": "Falló",
+      "pending": "En ejecución",
+      "passed": "Correcto",
+      "none": "Sin comprobaciones",
+      "unavailable": "—"
+    },
+    "review": {
+      "approved": "Aprobada",
+      "changes_requested": "Cambios solicitados",
+      "review_required": "Revisión requerida"
+    }
+  },
   "tab": {
     "issue": "Tarea",
     "project": "Proyecto",
