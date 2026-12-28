@@ -1,19 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Card, CardContent } from "@multica/ui/components/ui/card";
 import { Button } from "@multica/ui/components/ui/button";
 import { api } from "@multica/core/api";
-import { useAuthStore } from "@multica/core/auth";
 import { AppLink } from "../navigation";
 import { useT } from "../i18n";
-
-type RedeemState =
-  | { kind: "idle" }
-  | { kind: "redeeming" }
-  | { kind: "done"; workspaceId: string; installationId: string }
-  | { kind: "needs-auth" }
-  | { kind: "error"; reason: string };
+import { ChannelBindConfirmation } from "../common/channel-bind-confirmation";
+import { useChannelBinding } from "../common/use-channel-binding";
 
 // SlackBindPage is the destination the bot's "link your account" prompt points
 // at (MUL-3666). The user lands here logged out OR logged in; we require auth
@@ -27,45 +20,20 @@ type RedeemState =
 // maps to distinct copy via slack_bind in common.json.
 export function SlackBindPage({ token }: { token: string | null }) {
   const { t } = useT("common");
-  const user = useAuthStore((s) => s.user);
-  const isAuthLoading = useAuthStore((s) => s.isLoading);
-  const [state, setState] = useState<RedeemState>({ kind: "idle" });
-
-  useEffect(() => {
-    if (!token) {
-      setState({ kind: "error", reason: "missing_token" });
-      return;
-    }
-    if (isAuthLoading) return;
-    if (!user) {
-      setState({ kind: "needs-auth" });
-      return;
-    }
-    if (state.kind !== "idle" && state.kind !== "needs-auth") return;
-    setState({ kind: "redeeming" });
-    (async () => {
-      try {
-        const resp = await api.redeemSlackBindingToken(token);
-        setState({
-          kind: "done",
-          workspaceId: resp.workspace_id,
-          installationId: resp.installation_id,
-        });
-      } catch (e) {
-        setState({
-          kind: "error",
-          reason: redemptionFailureReason(e),
-        });
-      }
-    })();
-  }, [token, user, isAuthLoading, state.kind]);
+  const { state, confirm } = useChannelBinding(
+    token,
+    (value) => api.redeemSlackBindingToken(value),
+    redemptionFailureReason,
+  );
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center p-6">
       <Card className="w-full">
         <CardContent className="space-y-4">
           <h1 className="text-title font-semibold">{t(($) => $.slack_bind.page_title)}</h1>
-          {state.kind === "idle" || state.kind === "redeeming" ? (
+          {state.kind === "confirm" ? (
+            <ChannelBindConfirmation platform="Slack" onConfirm={confirm} />
+          ) : state.kind === "redeeming" ? (
             <p className="text-body text-muted-foreground">{t(($) => $.slack_bind.redeeming)}</p>
           ) : state.kind === "needs-auth" ? (
             <>

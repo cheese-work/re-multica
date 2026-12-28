@@ -58,6 +58,10 @@
     "hours_ago": "há {{count}} h",
     "days_ago": "há {{count}} d"
   },
+  "channel_bind": {
+    "confirm_button": "Vincular conta do {{platform}}",
+    "confirm_description": "Esta conta do {{platform}} poderá executar agentes no Multica em seu nome. Continue apenas se você solicitou este link ao bot."
+  },
   "lark_bind": {
     "page_title": "Vincule sua conta do Feishu / Lark",
     "redeeming": "Vinculando sua conta...",
