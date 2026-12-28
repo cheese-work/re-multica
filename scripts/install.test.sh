@@ -87,6 +87,28 @@ test_download_verifies_checksum_before_replacing_cli() {
   [ ! -e "$tmp/brew-called" ]
 }
 
+test_clean_mac_installs_to_a_writable_path() {
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  _setup_sandbox "$tmp"
+  cat >"$tmp/stub-bin/uname" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac
+STUB
+  chmod +x "$tmp/stub-bin/uname"
+  env -u MULTICA_BIN_DIR HOME="$tmp" SHELL=/bin/zsh \
+    PATH="$tmp/stub-bin:/usr/bin:/bin" \
+    MULTICA_TEST_FIXTURE="$tmp" MULTICA_TEST_PLATFORM=darwin-arm64 \
+    bash "$ROOT_DIR/scripts/install.sh" >"$tmp/install.out" 2>"$tmp/install.err"
+
+  [ "$("$tmp/.local/bin/multica" version)" = "multica 0.3.2-20261228-1500 (commit: test)" ]
+  grep -Fq "export PATH=$tmp/.local/bin:" "$tmp/.zshrc"
+  grep -Fq "To use the installed CLI in this terminal" "$tmp/install.err"
+  [ ! -e "$tmp/brew-called" ]
+}
+
 test_remote_ssh_install_prints_token_login_hint() {
   local tmp
   tmp="$(mktemp -d)"
@@ -854,6 +876,7 @@ test_link_to_a_managed_binary_is_not_replaced() {
 test_managed_binary_is_not_replaced
 test_link_to_a_managed_binary_is_not_replaced
 test_download_verifies_checksum_before_replacing_cli
+test_clean_mac_installs_to_a_writable_path
 test_remote_ssh_install_prints_token_login_hint
 test_local_install_does_not_print_token_login_hint
 test_with_server_uses_compose_published_ports
