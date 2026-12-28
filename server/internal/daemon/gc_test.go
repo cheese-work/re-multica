@@ -1758,6 +1758,28 @@ func TestCleanTaskArtifacts_RemovesOnlyMatchedDirs(t *testing.T) {
 	}
 }
 
+func TestCleanTaskArtifacts_RunRootPnpmStore(t *testing.T) {
+	t.Parallel()
+
+	d := newGCTestDaemon(t, http.NewServeMux())
+	taskDir := t.TempDir()
+	writeFile(t, filepath.Join(taskDir, ".pnpm-store", "cache"), 16)
+	writeFile(t, filepath.Join(taskDir, "workdir", ".pnpm-store", "cache"), 32)
+	writeFile(t, filepath.Join(taskDir, "node_modules", "keep"), 16)
+	writeFile(t, filepath.Join(taskDir, "output", ".pnpm-store", "keep"), 16)
+
+	d.cleanTaskArtifacts(context.Background(), taskDir, []string{"node_modules"})
+	assertKept(t, taskDir, ".pnpm-store/cache", "workdir/.pnpm-store/cache")
+
+	removed, size, byPattern := d.cleanTaskArtifacts(context.Background(), taskDir, DefaultGCArtifactPatterns)
+	if removed != 2 || size != 48 || byPattern[".pnpm-store"] != 2 {
+		t.Errorf("removed = %d, bytes = %d, byPattern = %v; want both pnpm stores (48 bytes)", removed, size, byPattern)
+	}
+	assertGone(t, taskDir, ".pnpm-store")
+	assertGone(t, taskDir, "workdir/.pnpm-store")
+	assertKept(t, taskDir, "node_modules/keep", "output/.pnpm-store/keep")
+}
+
 func TestCleanTaskArtifacts_PreservesTrackedArtifactDirectory(t *testing.T) {
 	t.Parallel()
 
@@ -1834,9 +1856,17 @@ func TestCleanTaskArtifacts_DoesNotFollowSymlinks(t *testing.T) {
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	removed, _, _ := d.cleanTaskArtifacts(context.Background(), taskDir, []string{"node_modules"})
+	rootLink := filepath.Join(taskDir, ".pnpm-store")
+	if err := os.Symlink(outside, rootLink); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, _, _ := d.cleanTaskArtifacts(context.Background(), taskDir, DefaultGCArtifactPatterns)
 	if removed != 0 {
-		t.Fatalf("expected 0 removals (symlinked node_modules), got %d", removed)
+		t.Fatalf("expected 0 removals for symlinked artifacts, got %d", removed)
+	}
+	if info, err := os.Lstat(rootLink); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("task-root pnpm store symlink must stay intact: %v", err)
 	}
 	if _, err := os.Stat(keepFile); err != nil {
 		t.Fatalf("symlinked target was deleted: %v", err)
