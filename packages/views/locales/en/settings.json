@@ -1659,6 +1659,10 @@
     "scan_error_rate_limited": "Too many attempts. Wait a few minutes and try again.",
     "byo_failed_toast": "Could not connect the WeCom bot"
   },
+    "discord": {
+      "section_title": "Discord",
+      "bot_token_label": "Bot token"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Chat with agents in Telegram or use /issue to create an issue.",

@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useConfigStore } from "@multica/core/config";
+import { discordInstallationsOptions } from "@multica/core/discord";
 import { dingtalkInstallationsOptions } from "@multica/core/dingtalk";
 import { larkInstallationsOptions } from "@multica/core/lark";
 import { useCurrentWorkspace } from "@multica/core/paths";
@@ -158,6 +159,7 @@ export function useSettingsSearchIndex(
   const wecomCached = useQuery({ ...wecomInstallationsOptions(wsId), enabled: false }).data;
   const telegramCached = useQuery({ ...telegramInstallationsOptions(wsId), enabled: false }).data;
   const weixinCached = useQuery({ ...weixinInstallationsOptions(wsId), enabled: false }).data;
+  const discordCached = useQuery({ ...discordInstallationsOptions(wsId), enabled: false }).data;
   const channelConfigured = {
     lark: larkCached?.configured,
     slack: slackCached?.configured,
@@ -166,6 +168,7 @@ export function useSettingsSearchIndex(
     weixin: weixinCached?.configured,
   };
   const visibleChannelsKey = CHANNEL_INTEGRATIONS.filter((channel) => {
+    if (channel === "discord") return discordCached?.configured === true;
     if (channel === "wecom") return showWecomInSettings(wecomCached);
     return canManageWorkspace || channelConfigured[channel] !== false;
   }).join(",");

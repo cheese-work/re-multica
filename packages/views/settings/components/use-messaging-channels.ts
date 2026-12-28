@@ -8,6 +8,7 @@ import { slackInstallationsOptions } from "@multica/core/slack";
 import { dingtalkInstallationsOptions } from "@multica/core/dingtalk";
 import { wecomInstallationsOptions } from "@multica/core/wecom";
 import { weixinInstallationsOptions } from "@multica/core/weixin";
+import { discordInstallationsOptions } from "@multica/core/discord";
 import { telegramInstallationsOptions } from "@multica/core/telegram";
 import type {
   Agent,
@@ -16,6 +17,7 @@ import type {
   DingTalkInstallation,
   WecomInstallation,
   TelegramInstallation,
+  DiscordInstallation,
   WeixinInstallation,
 } from "@multica/core/types";
 import type { ChannelIntegration } from "./settings-navigation";
@@ -26,6 +28,7 @@ export type ChannelConnection =
   | { channel: "dingtalk"; installation: DingTalkInstallation }
   | { channel: "wecom"; installation: WecomInstallation }
   | { channel: "telegram"; installation: TelegramInstallation }
+  | { channel: "discord"; installation: DiscordInstallation }
   | { channel: "weixin"; installation: WeixinInstallation };
 
 export function channelChatLink(
@@ -60,7 +63,8 @@ export function useMessagingChannels() {
   const wecom = useQuery({ ...wecomInstallationsOptions(wsId), enabled });
   const telegram = useQuery({ ...telegramInstallationsOptions(wsId), enabled });
   const weixin = useQuery({ ...weixinInstallationsOptions(wsId), enabled });
-  const queries = { lark, slack, dingtalk, wecom, telegram, weixin };
+  const discord = useQuery({ ...discordInstallationsOptions(wsId), enabled });
+  const queries = { lark, slack, dingtalk, wecom, telegram, weixin, discord };
   const connections: ChannelConnection[] = [
     ...(lark.data?.installations ?? []).map((installation) => ({
       channel: "lark" as const,
@@ -84,6 +88,10 @@ export function useMessagingChannels() {
     })),
     ...(telegram.data?.installations ?? []).map((installation) => ({
       channel: "telegram" as const,
+      installation,
+    })),
+    ...(discord.data?.installations ?? []).map((installation) => ({
+      channel: "discord" as const,
       installation,
     })),
   ].filter(({ installation }) => installation.status === "active");

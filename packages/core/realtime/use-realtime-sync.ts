@@ -58,6 +58,7 @@ import { slackKeys } from "../slack/queries";
 import { dingtalkKeys } from "../dingtalk/queries";
 import { wecomKeys } from "../wecom/queries";
 import { telegramKeys } from "../telegram/queries";
+import { discordKeys } from "../discord/queries";
 import {
   onIssueCreated,
   onIssueUpdated,
@@ -1247,6 +1248,10 @@ export function useRealtimeSync(
       telegram_installation: () => {
         const wsId = getCurrentWsId();
         if (wsId) qc.invalidateQueries({ queryKey: telegramKeys.installations(wsId) });
+      },
+      discord_installation: () => {
+        const wsId = getCurrentWsId();
+        if (wsId) qc.invalidateQueries({ queryKey: discordKeys.installations(wsId) });
       },
       // Task aggregates follow lifecycle changes. Activity membership,
       // including the presence snapshot, uses the bounded refresh below so it

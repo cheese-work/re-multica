@@ -1484,6 +1484,10 @@
     "connection_actions": "{{url}} 작업",
     "webhook_done": "저장했습니다"
   },
+    "discord": {
+      "section_title": "Discord",
+      "bot_token_label": "봇 토큰"
+    },
   "telegram": {
     "section_title": "Telegram",
     "page_description": "Telegram에서 에이전트와 대화하거나 /issue로 태스크를 만드세요.",
