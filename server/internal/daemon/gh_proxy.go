@@ -34,8 +34,9 @@ type cachedGHToken struct {
 }
 
 type ghAuthRequest struct {
-	RepoURL       string `json:"repo_url,omitempty"`
-	OperationKind string `json:"operation_kind,omitempty"` // "repo" (default) | "host_only"
+	ReviewThreadIDs []string `json:"review_thread_ids,omitempty"`
+	RepoURL         string   `json:"repo_url,omitempty"`
+	OperationKind   string   `json:"operation_kind,omitempty"` // "repo" (default) | "host_only"
 }
 
 type ghAuthResponse struct {
@@ -198,6 +199,13 @@ func (d *Daemon) ghAuthHandler() http.HandlerFunc {
 			return
 		}
 
+		if len(req.ReviewThreadIDs) > 0 {
+			if resp, ok := d.reviewThreadAuth(r.Context(), bearerToken, activeTask, req.ReviewThreadIDs); ok {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(resp)
+				return
+			}
+		}
 		resp, stillActive := d.resolveGHAuthForBearer(r.Context(), bearerToken, activeTask, req)
 		if !stillActive {
 			d.writeRepoCheckoutAuthError(w, repoCheckoutAuthUnknownCredential)
@@ -286,7 +294,7 @@ func (d *Daemon) resolveGHAuthForBearer(ctx context.Context, bearerToken string,
 		if task.TaskCtx != nil && ctx != nil {
 			stopReqCancel = context.AfterFunc(ctx, cancel)
 		}
-		tokenResp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, repoURL)
+		tokenResp, err := d.client.IssueGitHubRepoToken(tokCtx, task.WorkspaceID, task.TaskID, repoURL)
 		if stopReqCancel != nil {
 			stopReqCancel()
 		}

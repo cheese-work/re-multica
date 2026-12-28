@@ -82,7 +82,7 @@ func verifyNoMappedHookTrust(home string) error {
 			} `toml:"state"`
 		} `toml:"hooks"`
 	}
-	if err := toml.Unmarshal(data, &cfg); err != nil {
+	if err := toml.Unmarshal(codexGuardBlock.ReplaceAll(data, nil), &cfg); err != nil {
 		return fmt.Errorf("cannot verify stale Codex hook config")
 	}
 	dst, err := canonicalHookHome(home)

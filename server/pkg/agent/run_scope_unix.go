@@ -33,6 +33,8 @@ type runScope struct {
 	// exited is set once the leader's exit has been observed. It is still
 	// unreaped, so its PID, and therefore its group ID, cannot be reused.
 	exited atomic.Bool
+	// overLimit says why the process limit ended this run.
+	overLimit atomic.Pointer[string]
 
 	mu sync.Mutex
 	// waited is set right before cmd.Wait reaps the leader. From then on the
@@ -119,6 +121,9 @@ func (s *runScope) attach() {
 	if s.token != "" {
 		trackRunScopeLineage(s)
 	}
+	if limit := runScopeLimit(); limit > 0 {
+		go s.watchLimit(limit, runScopeLimitInterval)
+	}
 }
 
 // waitOwnedProcessTree replaces cmd.Wait for a runtime process: it waits for
@@ -168,7 +173,7 @@ func reapOwnedLeader(cmd *exec.Cmd) error {
 	s.waited = true
 	s.remaining = remaining
 	s.mu.Unlock()
-	return cmd.Wait()
+	return s.limitError(cmd.Wait())
 }
 
 func (w *ownedProcessExit) watch() {

@@ -1,0 +1,246 @@
+package ciguard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// Track role-bearing source lines, including declarations and split expressions,
+// so aliases and multiline comparisons cannot silently extend the old policy.
+var roleSource = regexp.MustCompile(`(?i)\b\w*role\w*\b|IsWorkspaceAdmin|["'](?:owner|admin|member|guest)["']`)
+var literalRoleAttribute = regexp.MustCompile(`\brole\s*=\s*["']([a-zA-Z-]+)["']`)
+
+// Strip only provenance comparisons so membership on the same line stays guarded.
+var memberActorComparison = regexp.MustCompile(`(?i)\b\w*(?:actor_?type|author_?type|recipient_?type)\s*(?:===?|!==?|=|<>)\s*["']member["']|["']member["']\s*(?:===?|!==?|=|<>)\s*(?:\w+\.)*\w*(?:actor_?type|author_?type|recipient_?type)\b`)
+
+var capabilitySubject = regexp.MustCompile(`\bcapability\.Can\(\s*(?:\w+\.)*\w*[Rr]ole\w*\s*,`)
+
+func roleLines(data string) map[string]int {
+	out := map[string]int{}
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimSpace(line)
+		// JSX accessibility roles are unrelated to workspace authorization.
+		// Remove only literal attributes; expressions still get scanned.
+		line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
+			value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
+			if value == "owner" || value == "admin" || value == "member" || value == "guest" {
+				return attribute
+			}
+			return ""
+		})
+		original := line
+		line = memberActorComparison.ReplaceAllString(line, "")
+		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
+		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
+			continue
+		}
+		sum := sha256.Sum256([]byte(strings.Join(strings.Fields(original), " ")))
+		out[hex.EncodeToString(sum[:])]++
+	}
+	return out
+}
+
+// Baseline maintenance after merging current main:
+//  1. Review the source diff for every reported path, including deleted lines.
+//  2. Remove only deleted fingerprints/counts from role_baseline.json. Never
+//     regenerate the entire file or accept a new role check to make CI green.
+//  3. Bind moved checks to their new source in capability/server_checks_test.json,
+//     including a migration-backed function; preserve actor/resource invariants.
+//  4. New permission decisions use capability.Can on the server (clients mirror
+//     server decisions). Run both packages before pushing, then role-guard CI.
+func TestRoleBaseline(t *testing.T) {
+	raw, err := os.ReadFile("role_baseline.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := map[string]map[string]int{}
+	if err := json.Unmarshal(raw, &baseline); err != nil {
+		t.Fatal(err)
+	}
+	// Historical migrations are frozen separately; the live-source baseline only shrinks.
+	raw, err = os.ReadFile("role_migrations_test.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrations map[string]map[string]int
+	if err := json.Unmarshal(raw, &migrations); err != nil {
+		t.Fatal(err)
+	}
+	for path, lines := range migrations {
+		if !strings.HasPrefix(path, "server/migrations/") || baseline[path] != nil {
+			t.Fatalf("invalid historical migration path %s", path)
+		}
+		baseline[path] = lines
+	}
+	root := filepath.Clean("../../..")
+	actual := roleSources(t, root)
+	for path, lines := range actual {
+		for hash, count := range lines {
+			if count > baseline[path][hash] {
+				t.Errorf("new role-dependent source in %s (%s); review the diff and use server capability.Can; clients mirror server decisions. See TestRoleBaseline maintenance steps", path, hash)
+			}
+		}
+	}
+	// Deleted checks must be removed from the baseline; it only shrinks.
+	for path, lines := range baseline {
+		for hash, count := range lines {
+			if count > actual[path][hash] {
+				t.Errorf("shrink stale role baseline in %s (%s): remove only deleted fingerprints/counts from role_baseline.json; map moved checks in capability/server_checks_test.json; run go test -count=1 ./internal/capability ./internal/ciguard from server. See TestRoleBaseline maintenance steps", path, hash)
+			}
+		}
+	}
+}
+
+func roleSources(t *testing.T, root string) map[string]map[string]int {
+	t.Helper()
+	actual := map[string]map[string]int{}
+	for _, dir := range []string{"server", "packages", "apps/web", "apps/desktop", "apps/mobile"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				if path == filepath.Join(root, "server/internal/capability") {
+					return filepath.SkipDir
+				}
+				switch d.Name() {
+				case "node_modules", ".next", "generated":
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			ext := filepath.Ext(path)
+			if ext != ".go" && ext != ".sql" && ext != ".ts" && ext != ".tsx" {
+				return nil
+			}
+			for _, suffix := range []string{"_test.", ".test.", ".spec."} {
+				if strings.Contains(d.Name(), suffix) {
+					return nil
+				}
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			lines := roleLines(string(data))
+			if len(lines) > 0 {
+				rel, err := filepath.Rel(root, path)
+				if err != nil {
+					return err
+				}
+				actual[filepath.ToSlash(rel)] = lines
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return actual
+}
+
+func TestRoleMigrationSources(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"server/migrations", "packages", "apps/web", "apps/desktop", "apps/mobile"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "server/migrations/999999_policy.up.sql"
+	for _, source := range []string{"SELECT role = 'admin' FROM member;", "CREATE OR REPLACE FUNCTION policy() RETURNS bool LANGUAGE sql AS $$ SELECT role IN ('owner', 'admin') FROM member $$;"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(roleSources(t, root)[path], roleLines(source)) {
+			t.Fatal("migration role decision not scanned")
+		}
+	}
+}
+
+func TestRoleScanner(t *testing.T) {
+	if len(roleLines(`capability.Can(member.Role, capability.AgentManageAny, resource)`)) != 0 {
+		t.Fatal("central decision treated as legacy role policy")
+	}
+	if len(roleLines(`capability.Can(member.Role, capability.AgentManageAny, resource) || member.Role == "guest"`)) == 0 {
+		t.Fatal("central decision hid a legacy comparison")
+	}
+
+	for _, source := range []string{`if task.TriggerAuthorType == "member" {}`, `WHERE c.author_type = 'member'`, `if "member" != event.ActorType {}`, `if (event.actor_type === "member") {}`} {
+		if len(roleLines(source)) != 0 {
+			t.Errorf("actor kind treated as membership: %s", source)
+		}
+	}
+	for _, source := range []string{`if actorType == "member" && myRole == "guest" {}`, `WHERE author_type = 'member' AND role = 'admin'`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("actor filtering hid membership: %s", source)
+		}
+	}
+	for _, source := range []string{`if memberRole == "member" {}`, `if (myRole === "member") {}`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("missed aliased membership comparison: %s", source)
+		}
+	}
+	for _, source := range []string{`<span role="status" />`, `role="button"`, `<div role='dialog'>`} {
+		if len(roleLines(source)) != 0 {
+			t.Errorf("ARIA attribute treated as workspace policy: %s", source)
+		}
+	}
+	if len(roleLines(`<span role="status" hidden={myRole === "member"} />`)) == 0 {
+		t.Fatal("ARIA filtering hid a membership expression")
+	}
+	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("missed %s", source)
+		}
+	}
+	if !reflect.DeepEqual(roleLines(`const name = "sample"`), map[string]int{}) {
+		t.Fatal("unrelated source matched")
+	}
+	counts := roleLines("if m.Role == x {}\nif m.Role == x {}")
+	for _, count := range counts {
+		if count != 2 {
+			t.Fatal("duplicate comparison not counted")
+		}
+	}
+	if len(counts) != 1 {
+		t.Fatal("comparison fingerprint changed")
+	}
+}
+
+func TestRoleGuardWorkflowCoversClients(t *testing.T) {
+	data, err := os.ReadFile("../../../.github/workflows/role-guard.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(data)
+	// A client-only PR must run this scan independently of backend selection.
+	for _, required := range []string{"  pull_request:", "  merge_group:", "working-directory: server/internal/ciguard", "run: go test -count=1 role_baseline_test.go"} {
+		if !strings.Contains(workflow, required) {
+			t.Errorf("missing workflow contract %q", required)
+		}
+	}
+	if regexp.MustCompile(`(?m)^\s*(?:paths(?:-ignore)?|if|needs):`).MatchString(workflow) {
+		t.Fatal("cross-surface guard must not depend on path or backend job selection")
+	}
+}
+
+func TestRoleScannerCapabilityAndRecipientBoundaries(t *testing.T) {
+	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) {}`, `WHERE i.recipient_type = 'member'`} {
+		if len(roleLines(source)) != 0 {
+			t.Errorf("capability/provenance treated as a raw role check: %s", source)
+		}
+	}
+	for _, source := range []string{`if capability.Can(m.Role, capability.DocRead, resource) && m.Role == "guest" {}`, `WHERE i.recipient_type = 'member' AND m.role = 'admin'`, `if other.Can(m.Role, action, resource) {}`} {
+		if len(roleLines(source)) == 0 {
+			t.Errorf("raw role check escaped: %s", source)
+		}
+	}
+}

@@ -2,7 +2,7 @@
 
 // Package updatetx installs a staged daemon release and puts the previous one
 // back when the install fails or is interrupted. It runs in a helper process
-// outside the daemon's service group. Nothing calls it yet.
+// outside the daemon's service group. Nothing calls Install yet.
 package updatetx
 
 import (
@@ -27,6 +27,7 @@ const (
 	phaseBaseline  = "baseline" // the prior was granted its single start
 	phaseCommitted = "committed"
 	phaseBlocked   = "blocked"
+	phaseUntouched = "untouched" // the binary was never replaced: the prior may start
 
 	journalFile, grantFile, configCopy = "journal.json", "grant", "config.prev"
 )
@@ -46,11 +47,19 @@ type journalDir string
 func (d journalDir) path(name string) string { return filepath.Join(string(d), name) }
 
 // locked makes one process the owner of the installation for the whole attempt.
-func (d journalDir) locked(fn func() error) error {
+func (d journalDir) locked(fn func() error) error { return d.lockedOn("lock", fn) }
+
+// HelperLock runs fn as the only update helper of the journal directory, from
+// staging to the end of the install. It never waits: a second caller gets ErrBusy.
+func HelperLock(dir string, fn func() error) error {
+	return journalDir(dir).lockedOn("helper.lock", fn)
+}
+
+func (d journalDir) lockedOn(name string, fn func() error) error {
 	if info, err := os.Lstat(string(d)); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
 		return fmt.Errorf("update: journal directory must be a private directory: %w", err)
 	}
-	f, err := os.OpenFile(d.path("lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(d.path(name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
@@ -67,10 +76,17 @@ func Guard(dir, live string) error {
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("%w: no journal directory: %v", ErrBlocked, err)
 	}
+	_ = mark(dir, live) // Run repeats this and does fail
 	cfg := journalDir(dir)
 	j, err := cfg.load()
 	if err != nil || j == nil || j.Phase == phaseCommitted {
 		return err
+	}
+	if j.Phase == phaseUntouched {
+		if got, err := hashFile(live); err != nil || got != j.PriorSHA {
+			return fmt.Errorf("%w: live executable is not the prior image: %w", ErrBlocked, err)
+		}
+		return nil
 	}
 	if j.Phase != phaseTrial && j.Phase != phaseBaseline {
 		return fmt.Errorf("%w: no start allowed in phase %s", ErrBlocked, j.Phase)
@@ -99,7 +115,7 @@ func (d journalDir) load() (*journal, error) {
 		err = json.Unmarshal(data, &j)
 	}
 	switch j.Phase {
-	case phaseSwap, phaseTrial, phaseRestore, phaseBaseline, phaseCommitted, phaseBlocked:
+	case phaseSwap, phaseTrial, phaseRestore, phaseBaseline, phaseCommitted, phaseBlocked, phaseUntouched:
 		if err == nil {
 			return &j, nil
 		}

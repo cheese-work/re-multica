@@ -98,6 +98,8 @@ multica mcp --workspace <workspace-slug>
 
 只读工具（`mcp:read`）：`list_workspaces`、`search`、`get_project_context`、`list_issues`、`get_issue`、`list_docs`、`get_doc`、`list_agents_and_squads`、`list_members`、`list_runs`。
 
+任务评论来不及全部搜完时，`search` 会返回 `comments_incomplete: true`。这时 `issues` 只包含标题和描述匹配的任务，评论里匹配的任务可能没有列出。
+
 `list_members` 可按姓名或邮箱（`query`）查找可见的工作区成员，并返回 `current_user_id`。创建或更新任务时，将成员的 `user_id` 用作 `assignee_id` 并设置 `assignee_type: member`；筛选任务时也使用同一个 `user_id`。成员关系记录的 ID 不是负责人 ID。
 
 `list_runs` 按从新到旧的顺序列出一个任务（`issue`）或一个智能体（`agent_id`）的运行，返回状态、开始和结束时间、失败原因，以及每个提供商和模型的输入、输出、缓存读取和缓存写入 token 数，不返回提示词、消息或错误正文。把返回的 `next_cursor` 作为下次调用的 `cursor`，即可读取更早的运行；每页默认 20 条，最多 50 条。

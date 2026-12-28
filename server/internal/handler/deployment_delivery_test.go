@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -232,7 +231,7 @@ func TestDeployedConditionRetriesFailedChecks(t *testing.T) {
 	agent := seededReadyAgentID(t)
 	suffix := workflowTestSuffix()
 	live, stale := "live-"+suffix, "stale-"+suffix
-	ancestry := &fakeDeployAncestry{contains: map[string]bool{live + "@sha-1": true}, fail: true}
+	ancestry := &fakeDeployAncestry{contains: map[string]bool{live + "@" + deploySHAOld: true}, fail: true}
 	useDeployAncestryForTest(t, ancestry)
 	issue := deployTestIssue(t, "deployed outage")
 	mergedPRForDeployTest(t, issue, 1, live, 7)
@@ -241,11 +240,11 @@ func TestDeployedConditionRetriesFailedChecks(t *testing.T) {
 	mergedPRForDeployTest(t, control, 1, stale, 7)
 	controlWait := deployedWaitForTest(t, control, agent)
 
-	if n := deployForTest(t, wait, live, "sha-1"); n != 0 {
+	if n := deployForTest(t, wait, live, deploySHAOld); n != 0 {
 		t.Fatalf("woke %d times while the compare was failing", n)
 	}
 	ancestry.fail = false
-	if n := deployForTest(t, controlWait, stale, "sha-1"); n != 0 {
+	if n := deployForTest(t, controlWait, stale, deploySHAOld); n != 0 {
 		t.Fatalf("a deployment without the merge woke the control %d times", n)
 	}
 	tickWakeupForTest(t, wait)
@@ -310,15 +309,15 @@ func TestGitHubDeploymentStatusWebhookRecordsLatestSuccess(t *testing.T) {
 		}
 		return *sha
 	}
-	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-1", "failure", "2026-12-21T10:00:00Z", 1)
+	fireDeploymentStatusWebhook(t, secret, installationID, repo, deploySHAOld, "failure", "2026-12-21T10:00:00Z", 1)
 	if got := liveSHA(); got != "" {
 		t.Fatalf("a failed deployment was recorded as %q", got)
 	}
-	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-2", "success", "2026-12-21T11:00:00Z", 3)
+	fireDeploymentStatusWebhook(t, secret, installationID, repo, deploySHANew, "success", "2026-12-21T11:00:00Z", 3)
 	// A late delivery of an earlier deployment does not replace a newer one.
-	fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-1", "success", "2026-12-21T10:30:00Z", 2)
-	if got := liveSHA(); got != "sha-2" {
-		t.Fatalf("live sha = %q, want sha-2", got)
+	fireDeploymentStatusWebhook(t, secret, installationID, repo, deploySHAOld, "success", "2026-12-21T10:30:00Z", 2)
+	if got := liveSHA(); got != deploySHANew {
+		t.Fatalf("live sha = %q, want %s", got, deploySHANew)
 	}
 }
 
@@ -341,15 +340,15 @@ func TestGitHubDeploymentStatusWebhookOrdersTiedTimestampsByStatusID(t *testing.
 		order []int64 // status ids in arrival order; 41 deploys sha-41, 42 rolls back to sha-42
 		want  string
 	}{
-		{"deploy then rollback then redelivered deploy", []int64{41, 42, 41}, "sha-42"},
-		{"rollback arrives first", []int64{42, 41}, "sha-42"},
-		{"duplicate rollback", []int64{41, 42, 42}, "sha-42"},
-		{"a later status at the same second wins", []int64{41, 42, 43}, "sha-43"},
+		{"deploy then rollback then redelivered deploy", []int64{41, 42, 41}, fmt.Sprintf("%040x", 42)},
+		{"rollback arrives first", []int64{42, 41}, fmt.Sprintf("%040x", 42)},
+		{"duplicate rollback", []int64{41, 42, 42}, fmt.Sprintf("%040x", 42)},
+		{"a later status at the same second wins", []int64{41, 42, 43}, fmt.Sprintf("%040x", 43)},
 	} {
 		repo := "tie-" + workflowTestSuffix()
 		dbfx.Cleanup(t, `DELETE FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2`, testWorkspaceID, repo)
 		for _, id := range tc.order {
-			fireDeploymentStatusWebhook(t, secret, installationID, repo, "sha-"+strconv.FormatInt(id, 10), "success", at, id)
+			fireDeploymentStatusWebhook(t, secret, installationID, repo, fmt.Sprintf("%040x", id), "success", at, id)
 		}
 		var got string
 		dbfx.QueryRow(t, `SELECT sha FROM github_deployment_state WHERE workspace_id = $1 AND repo_name = $2 AND environment = 'live'`, testWorkspaceID, repo).Scan(&got)
@@ -364,7 +363,8 @@ func TestGitHubDeploymentStatusWebhookOrdersTiedTimestampsByStatusID(t *testing.
 // issue on (RC-308 review of PR 1). Gate off keeps the registering run's step.
 func TestMergedWaitRunBindsToEnteredStepUnderDeliveryGate(t *testing.T) {
 	seedTestCatalog(t)
-	agent := seededReadyAgentID(t)
+	runtime := dbfx.Runtime(t, "merge wait")
+	agent := dbfx.Agent(t, "merge wait agent", runtime)
 	setWorkspacePRMergeStatusForTest(t, "in_review")
 	plain := createWorkflowTestProject(t, "Merge bind "+workflowTestSuffix())
 	setProjectWorkflow(t, plain, map[string]any{"workflow_id": createTestWorkflow(t, "Merge bind plain "+workflowTestSuffix(), "in_progress", "in_review").ID}).Want(http.StatusOK)
@@ -374,10 +374,10 @@ func TestMergedWaitRunBindsToEnteredStepUnderDeliveryGate(t *testing.T) {
 		want string
 	}{{false, "in_progress"}, {true, "in_review"}} {
 		setDeliveryGateForTest(t, tc.gate)
-		issue := dbfx.Issue(t, "merge bind", testutil.Cols{"project_id": plain, "status": "in_progress"})
+		issue := dbfx.Issue(t, "merge bind", testutil.Cols{"project_id": plain, "status": "in_progress", "assignee_type": "agent", "assignee_id": agent})
 		dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 		dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1", issue)
-		earlier := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": testRuntimeID, "status": "completed", "workflow_step": "in_progress"})
+		earlier := dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "workflow_step": "in_progress"})
 		wait := mergedWaitForTest(t, issue, agent, parseUUID(earlier))
 
 		mergeLinkedPRs(t, issue)
@@ -387,6 +387,14 @@ func TestMergedWaitRunBindsToEnteredStepUnderDeliveryGate(t *testing.T) {
 		if len(runs) != 1 || runs[0].WorkflowStep.String != tc.want {
 			t.Fatalf("gate=%v: merged wait runs = %+v, want one on %s", tc.gate, runs, tc.want)
 		}
+		run, _, _, raw := claimAgentInstructionsForTest(t, runtime)
+		if run != uuidToString(runs[0].ID) {
+			t.Fatalf("gate=%v: claim got %q, want merged wait %s: %s", tc.gate, run, uuidToString(runs[0].ID), raw)
+		}
+		if got := taskWorkflowStep(t, run); got != tc.want {
+			t.Fatalf("gate=%v: claimed step = %q, want %q", tc.gate, got, tc.want)
+		}
+		dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, run)
 	}
 }
 
@@ -446,6 +454,7 @@ func TestRecordDeploymentValidatesInput(t *testing.T) {
 		{"repository": "acme/web", "sha": ""},
 		{"repository": "acme/web", "sha": "main"},
 		{"repository": "acme/web", "sha": deploySHAOld[:12]},
+		{"repository": "acme/web", "sha": deploySHAOld + deploySHAOld[:24]},
 		{"repository": "acme/web", "sha": deploySHAOld, "environment": "Live Prod!"},
 	} {
 		req := newRequest("POST", "/api/deployments/record", body)

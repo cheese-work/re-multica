@@ -1032,6 +1032,16 @@ func TestPropertyOptionRemovalGuard(t *testing.T) {
 // semantics. The shared workspace fixture may hold foreign issues, so
 // assertions check relative order / membership rather than exact lists.
 func TestListIssuesPropertyFilterAndSort(t *testing.T) {
+	// Foreign issues must not consume this regression's page window.
+	for i := 0; i < 220; i++ {
+		dbfx.Issue(t, "foreign property window")
+	}
+	project := dbfx.Project(t, "Property filter window")
+	createIssue := func(title string) string {
+		id := createPropertyTestIssue(t, title)
+		dbfx.Exec(t, `UPDATE issue SET project_id = $1 WHERE id = $2`, project, id)
+		return id
+	}
 	sel := createTestProperty(t, map[string]any{
 		"name": "FS" + uuid.NewString()[:8], "type": "select",
 		"config": map[string]any{"options": []map[string]any{
@@ -1063,9 +1073,9 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 		}
 	}
 	for i := 0; i < 54; i++ {
-		setPosition(createPropertyTestIssue(t, fmt.Sprintf("filter pad %02d", i)), float64(i))
+		setPosition(createIssue(fmt.Sprintf("filter pad %02d", i)), float64(i))
 	}
-	target := createPropertyTestIssue(t, "filter target beyond page one")
+	target := createIssue("filter target beyond page one")
 	setPosition(target, 1000)
 	if w := setIssuePropertyRaw(t, target, sel.ID, hitID); w.Code != http.StatusOK {
 		t.Fatalf("seed select: %d %s", w.Code, w.Body.String())
@@ -1077,8 +1087,8 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 		t.Fatalf("seed checkbox: %d %s", w.Code, w.Body.String())
 	}
 
-	numLow := createPropertyTestIssue(t, "sort low")
-	numHigh := createPropertyTestIssue(t, "sort high")
+	numLow := createIssue("sort low")
+	numHigh := createIssue("sort high")
 	if w := setIssuePropertyRaw(t, numLow, num.ID, 1); w.Code != http.StatusOK {
 		t.Fatalf("seed low: %d %s", w.Code, w.Body.String())
 	}
@@ -1089,7 +1099,7 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 	listIssues := func(query string) []IssueResponse {
 		t.Helper()
 		w := httptest.NewRecorder()
-		testHandler.ListIssues(w, newRequest("GET", "/api/issues"+query, nil))
+		testHandler.ListIssues(w, newRequest("GET", "/api/issues"+query+"&project_id="+project, nil))
 		if w.Code != http.StatusOK {
 			t.Fatalf("ListIssues%s: expected 200, got %d: %s", query, w.Code, w.Body.String())
 		}
@@ -1170,12 +1180,12 @@ func TestListIssuesPropertyFilterAndSort(t *testing.T) {
 	}
 
 	// "No value" filter (the "__none__" sentinel): issues without the property
-	// match, the one explicitly set to `true` does not. limit=200 so the ~55
-	// matching issues (54 pad + numLow/numHigh, all without the checkbox) fit
-	// on one page — the 50-row default would hide numLow behind windowing.
+	// match, the one explicitly set to `true` does not. Issues that other tests
+	// left in the workspace match too, so list the newest first: this test's 57
+	// then stay on the page, which holds 100 at most.
 	noValueQuery := func(values ...string) string {
 		buf, _ := json.Marshal(map[string][]string{box.ID: values})
-		return "?limit=200&properties=" + url.QueryEscape(string(buf))
+		return "?limit=100&sort=created_at&direction=desc&properties=" + url.QueryEscape(string(buf))
 	}
 	noneGot := ids(listIssues(noValueQuery("__none__")))
 	if _, present := noneGot[target]; present {

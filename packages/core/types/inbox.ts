@@ -41,6 +41,7 @@ export type InboxItemType =
   | "autopilot_quota_exceeded"
   // The workspace used its monthly app tool calls; sent to owners and admins.
   | "app_tool_calls_quota_exceeded"
+  | "agent_cache_alarm"
   // Sub-issues of an issue assigned to the recipient closed (the child_done
   // system rule notifies a member assignee instead of waking an agent).
   | "children_done"
@@ -138,6 +139,16 @@ export interface InboxItem {
   snoozed_until?: string | null;
   /** When that snooze began. */
   snoozed_at?: string | null;
+  /**
+   * When the viewer put an agent to work on the issue after this row arrived,
+   * which settles what it asked of them. Absent on servers that do not record it.
+   */
+  settled_at?: string | null;
+  /**
+   * When a handoff the viewer followed live became its request's result: it is
+   * news since then, not since `created_at`. Absent on servers that do not record it.
+   */
+  result_at?: string | null;
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */

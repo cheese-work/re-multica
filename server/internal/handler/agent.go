@@ -55,8 +55,9 @@ type AgentConversationStarter struct {
 }
 
 type AgentResponse struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspace_id"`
+	SetupRedacted bool   `json:"setup_redacted,omitempty"`
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspace_id"`
 	// RuntimeID is the empty string when the agent is unbound — it kept its
 	// configuration and history when its runtime was deleted, and needs a new
 	// runtime before it can run again (MUL-5559). The wire type stays a string
@@ -72,8 +73,10 @@ type AgentResponse struct {
 	// timestamp, device, owner, configuration, or credential fields; clients
 	// use it only when the full runtime row is unavailable.
 	RuntimeAvailability string `json:"runtime_availability,omitempty"`
-	Name                string `json:"name"`
-	Description         string `json:"description"`
+	// RuntimeOrder is set on list reads, for people who may manage the agent.
+	RuntimeOrder *ListedRuntimeOrder `json:"runtime_order,omitempty"`
+	Name         string              `json:"name"`
+	Description  string              `json:"description"`
 	// Instructions is what this agent's owner wrote. For a system agent it
 	// holds only the workspace's own notes — the product half lives in
 	// SystemInstructions and is never stored on the row.
@@ -103,6 +106,11 @@ type AgentResponse struct {
 	// same path. agent-actor tokens are denied there. See MUL-2600.
 	HasCustomEnv      bool `json:"has_custom_env"`
 	CustomEnvKeyCount int  `json:"custom_env_key_count"`
+
+	// HasCustomHermesHome: custom_env sets HERMES_HOME, so a run can use a
+	// Hermes profile that model discovery never reads.
+	HasCustomHermesHome bool `json:"has_custom_hermes_home"`
+
 	McpConfigRedacted bool `json:"mcp_config_redacted"`
 	// CustomArgsRedacted reports that credential values in custom_args were
 	// replaced by "****" for this caller (same gate as mcp_config).
@@ -179,9 +187,10 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 	// workspace owner/admin, audited).
 	// A sealed value that cannot be opened renders as absent (already logged
 	// without its contents) rather than failing every list that includes it.
-	envKeyCount := 0
+	envKeyCount, hasHermesHome := 0, false
 	if customEnv, err := h.agentCustomEnv(a); err == nil {
 		envKeyCount = len(customEnv)
+		hasHermesHome = strings.TrimSpace(customEnv["HERMES_HOME"]) != ""
 	}
 	customArgs, err := h.agentCustomArgs(a)
 	if err != nil {
@@ -224,6 +233,7 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		McpConfig:                mcpConfig,
 		HasCustomEnv:             envKeyCount > 0,
 		CustomEnvKeyCount:        envKeyCount,
+		HasCustomHermesHome:      hasHermesHome,
 		Visibility:               a.Visibility,
 		PermissionMode:           a.PermissionMode,
 		InvocationTargets:        []AgentInvocationTargetDTO{},
@@ -317,6 +327,13 @@ func openclawModelOverride(raw []byte) string {
 	return strings.TrimSpace(rc.ModelOverride)
 }
 
+func agentStartsFreshIssueSessions(raw []byte) bool {
+	var config struct {
+		IssueSessionPolicy string `json:"issue_session_policy"`
+	}
+	return json.Unmarshal(raw, &config) == nil && config.IssueSessionPolicy == "fresh"
+}
+
 // RepoData holds repository information included in claim responses so the
 // daemon can set up worktrees for each workspace repo.
 type RepoData struct {
@@ -401,33 +418,12 @@ type TaskCancellationActor struct {
 	Name string `json:"name,omitempty"`
 }
 
-// RunPresetReceipt is one claim attempt's copy of its task's run preset
-// reservation. Attempt is the claim generation it was frozen for.
-// ConsumesBudget is true only for the task's first attempt: a redelivery
-// continues the budget that attempt reserved.
-type RunPresetReceipt struct {
-	Attempt        time.Time       `json:"attempt"`
-	ConsumesBudget bool            `json:"consumes_budget"`
-	Tier           string          `json:"tier"`
-	Model          string          `json:"model"`
-	Effort         string          `json:"effort"`
-	Servers        json.RawMessage `json:"servers"`
-	Limits         json.RawMessage `json:"limits"`
-	LaunchDigest   string          `json:"launch_digest"`
-	PolicyRevision string          `json:"policy_revision"`
-	PresetRevision string          `json:"preset_revision"`
-}
-
 type AgentTaskResponse struct {
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
 	// Restricted marks a run on an issue in a private project the caller
 	// cannot see (MUL-8472): only identity, status, timing and usage remain.
 	Restricted bool `json:"restricted,omitempty"`
-
-	// RunPreset is this claim attempt's frozen run preset; see
-	// service.FreezeRunPreset. Only sent to a daemon with run-preset-v1.
-	RunPreset *RunPresetReceipt `json:"run_preset,omitempty"`
 
 	StartClaimSupported      bool                   `json:"start_claim_supported,omitempty"`
 	CancelledByCommentChange bool                   `json:"cancelled_by_comment_change,omitempty"`
@@ -571,6 +567,11 @@ type AgentTaskResponse struct {
 
 	ProcessCleanupCapability string `json:"process_cleanup_capability,omitempty"`
 
+	// StartProgressPublished is set only on the start response. It tells the
+	// daemon that the server published the run's start milestone, so the daemon
+	// must not report it. Absent on older servers, which rely on that report.
+	StartProgressPublished bool `json:"start_progress_published,omitempty"`
+
 	// MUL-8218: set only when the trigger comment was edited AFTER the run
 	// whose session this claim resumes had started, so that session's history
 	// may still hold an earlier version of the text. EditedAt is RFC3339;
@@ -653,6 +654,8 @@ type AgentTaskResponse struct {
 	// the issue has no parent or the parent cannot be read in this workspace;
 	// the daemon then renders no parent block.
 	ParentIssue *ClaimParentIssue `json:"parent_issue,omitempty"`
+	// ConfirmedAnswers are member answers about files this run names (RC-678).
+	ConfirmedAnswers []ConfirmedAnswerData `json:"confirmed_answers,omitempty"`
 	// RequestingUserName + RequestingUserProfileDescription mirror the user
 	// the agent is acting on behalf of (see daemon/types.go). v1 sources them
 	// from the runtime owner so they're populated for daemon runtimes and
@@ -689,6 +692,10 @@ type AgentTaskResponse struct {
 	// model call, genuinely has no number, and showing 0 would assert it was
 	// free. omitempty keeps both off the wire.
 	Usage []TaskUsageData `json:"usage,omitempty"`
+	// Preset is set on the issue task list for runs claimed with a run preset.
+	Preset *TaskPresetData `json:"preset,omitempty"`
+	// stepPreset is claim-local input, persisted only if delivery commits.
+	stepPreset *db.RecordWorkflowStepPresetAttemptParams
 	// AuthToken is the task-scoped `mat_` token the daemon must inject as
 	// MULTICA_TOKEN in the agent process environment. The server binds it to
 	// this (agent_id, task_id) pair at claim time and treats any request
@@ -739,6 +746,10 @@ type TaskAttribution struct {
 	DelegatedFromTaskID string        `json:"delegated_from_task_id,omitempty"`
 	RetryOfTaskID       string        `json:"retry_of_task_id,omitempty"`
 	RerunOfTaskID       string        `json:"rerun_of_task_id,omitempty"`
+	// RequestedAt is when the caller asked for the work an agent handoff, an
+	// automatic retry or a wakeup now continues. Only the workspace task snapshot sets it, on the
+	// caller's own active runs.
+	RequestedAt string `json:"requested_at,omitempty"`
 }
 
 // AttributionUser is a departed-member-safe user ref, resolved from the global user
@@ -899,6 +910,12 @@ type CoalescedCommentData struct {
 	// source is the row this entry was read from, kept so the claim can run
 	// the edit check once the resumed session is known. Never serialized.
 	source db.Comment
+}
+
+// TaskPresetData is the run preset a task's latest claim actually ran on.
+type TaskPresetData struct {
+	Tier   string `json:"tier"`
+	Effort string `json:"effort"`
 }
 
 // TaskUsageData is one (provider, model) slice of a single run's token usage.
@@ -1411,6 +1428,39 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load agent invocation targets")
 		return
 	}
+	// Who may read one agent's runtime order may see it here: a person who can
+	// manage that agent.
+	var manageable []db.Agent
+	if !actsAsAgent(r, actorType) {
+		for _, a := range agents {
+			if roleAllowed(member.Role, "owner", "admin") || uuidToString(a.OwnerID) == userID {
+				manageable = append(manageable, a)
+			}
+		}
+	}
+	var orders map[pgtype.UUID]*ListedRuntimeOrder
+	if len(manageable) > 0 {
+		if orders, err = h.listedRuntimeOrders(r.Context(), ws, manageable); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load agent runtime orders")
+			return
+		}
+	}
+
+	// Resolve one setup reader for the list and reuse batch-loaded targets.
+	setupUser, setupRole, setupAll := actorID, member.Role, false
+	if actorType == "agent" {
+		setupUser, setupRole = "", ""
+		if task, ok := h.taskFromRequestHeader(r); ok && uuidToString(task.AgentID) == actorID {
+			if !task.OriginatorUserID.Valid {
+				setupAll = true
+			} else {
+				setupUser = uuidToString(task.OriginatorUserID)
+				if reader, err := h.getWorkspaceMember(r.Context(), setupUser, workspaceID); err == nil {
+					setupRole = reader.Role
+				}
+			}
+		}
+	}
 	visible := make([]AgentResponse, 0, len(agents))
 	for _, a := range agents {
 		targets := targetsByAgent[uuidToString(a.ID)]
@@ -1419,6 +1469,10 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+		if !setupAll && (setupRole == "" || setupRole == "guest" || !memberAllowedToViewAgent(a, targets, setupUser, setupRole)) {
+			visible = append(visible, guestAgentView(h.agentToResponse(a)))
+			continue
+		}
 		resp := h.agentToResponse(a)
 		// The map is keyed by runtime, and active + archived agents may share one.
 		// Keep the archived guard here as well as in the loader so an active sibling
@@ -1426,6 +1480,7 @@ func (h *Handler) ListAgents(w http.ResponseWriter, r *http.Request) {
 		if availability, ok := runtimeAvailabilityByID[resp.RuntimeID]; ok && !a.ArchivedAt.Valid {
 			resp.RuntimeAvailability = availability
 		}
+		resp.RuntimeOrder = orders[a.ID]
 		applyInvocationTargetsToResponse(&resp, targets)
 		if skills, ok := skillMap[resp.ID]; ok {
 			resp.Skills = skills
@@ -1471,8 +1526,12 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 	workspaceID := uuidToString(agent.WorkspaceID)
 	userID := requestUserID(r)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
-	if !h.canAccessPrivateAgent(r.Context(), agent, actorType, actorID, workspaceID) {
-		writeError(w, http.StatusForbidden, "you do not have access to this agent")
+	if !h.canReadAgentSetup(r, agent, actorType, actorID, workspaceID) {
+		if actorType != "agent" {
+			writeError(w, http.StatusForbidden, "you do not have access to this agent")
+			return
+		}
+		writeJSON(w, http.StatusOK, guestAgentView(h.agentToResponse(agent)))
 		return
 	}
 	resp := h.agentToResponse(agent)
@@ -1545,6 +1604,12 @@ func (h *Handler) redactAgentSecretsForViewer(r *http.Request, agent db.Agent, a
 // still apply. The mutation has already committed, so a failed workspace
 // lookup redacts everything instead of failing the request.
 func (h *Handler) redactAgentMutationResponse(r *http.Request, agent db.Agent, actorType, userID string, resp *AgentResponse) {
+	_, actorID := h.resolveActor(r, userID, uuidToString(agent.WorkspaceID))
+	if !h.canReadAgentSetup(r, agent, actorType, actorID, uuidToString(agent.WorkspaceID)) {
+		*resp = guestAgentView(*resp)
+		return
+	}
+
 	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, resp); err != nil {
 		slog.Warn("agent response: redact check failed; redacting secrets", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		redactMcpConfig(resp)
@@ -1553,6 +1618,8 @@ func (h *Handler) redactAgentMutationResponse(r *http.Request, agent db.Agent, a
 }
 
 type CreateAgentRequest struct {
+	// AllowRoleVariant admits a "<name> (<suffix>)" agent beside an active "<name>".
+	AllowRoleVariant     bool                       `json:"allow_role_variant"`
 	Name                 string                     `json:"name"`
 	Description          string                     `json:"description"`
 	Instructions         string                     `json:"instructions"`
@@ -1709,6 +1776,9 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if utf8.RuneCountInString(req.Description) > maxAgentDescriptionLength {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("description must be %d characters or fewer", maxAgentDescriptionLength))
+		return
+	}
+	if h.rejectRoleVariant(w, r, parseUUID(workspaceID), req.Name, pgtype.UUID{}, req.AllowRoleVariant) {
 		return
 	}
 	if req.RuntimeID == "" {
@@ -2003,6 +2073,8 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateAgentRequest struct {
+	// AllowRoleVariant admits a "<name> (<suffix>)" agent beside an active "<name>".
+	AllowRoleVariant     bool                        `json:"allow_role_variant"`
 	Name                 *string                     `json:"name"`
 	Description          *string                     `json:"description"`
 	Instructions         *string                     `json:"instructions"`
@@ -2096,37 +2168,14 @@ func canViewAgentSecrets(agent db.Agent, userID string, memberRole string) bool 
 	return uuidToString(agent.OwnerID) == userID
 }
 
-// broadcastAgentResponse strips secret-bearing fields from an
-// AgentResponse before it goes onto the WebSocket bus. Mutation
-// handlers call this when fanning out create/update/archive/restore
-// events: subscribers (which include agent processes that have
-// authenticated with their own task tokens) must not learn another
-// agent's mcp_config via a WS push that bypassed the read-path
-// redaction in ListAgents / GetAgent. The caller still receives the
-// canonical form in the HTTP response; only the broadcast copy is
-// redacted.
-//
-// composio_toolkit_allowlist follows the same fan-out rule: every
-// workspace member subscribes to agent:created/updated/archived, so
-// a non-redacted broadcast would leak the agent owner's per-toolkit
-// allowlist to every member regardless of whether they would have
-// been allowed to read it via GET. Redact unconditionally on the
-// broadcast copy.
-func broadcastAgentResponse(resp AgentResponse) AgentResponse {
-	out := resp
-	// Every member receives the broadcast, so members-only skills show only
-	// their names.
-	out.Skills = publicAgentSkills(resp.Skills)
-	redactMcpConfig(&out)
-	redactComposioToolkitAllowlist(&out)
-	// Belt-and-suspenders: agentToResponse already masks gateway.token on
-	// every read, so by the time a response reaches this broadcast helper
-	// the field is already "***". Re-mask anyway so a future refactor that
-	// bypasses agentToResponse (e.g. constructing AgentResponse from raw
-	// db.Agent in a new handler) cannot silently leak the token to every
-	// WebSocket subscriber on the workspace, agent processes included.
-	maskGatewayToken(out.RuntimeConfig)
-	return out
+// broadcastAgentResponse publishes identity only. Subscribers refetch setup
+// through the role-aware REST endpoint instead of merging a stripped resource.
+func broadcastAgentResponse(resp AgentResponse) map[string]any {
+	return map[string]any{
+		"id": resp.ID, "workspace_id": resp.WorkspaceID, "name": resp.Name,
+		"avatar_url": resp.AvatarURL, "status": resp.Status, "archived_at": resp.ArchivedAt,
+		"setup_redacted": true, "mcp_config_redacted": true, "composio_toolkit_allowlist_redacted": true,
+	}
 }
 
 // maskedCustomArgsError rejects a custom_args list that still carries the mask
@@ -2268,6 +2317,13 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for key, value := range rawFields {
+		if strings.EqualFold(key, "setup_redacted") && string(value) != "false" {
+			writeError(w, http.StatusBadRequest, "a redacted agent reply cannot be saved; fetch the full agent first")
+			return
+		}
+	}
+
 	// Hard-reject any attempt to write custom_env through the generic
 	// update endpoint. Silently dropping the field (which is what an
 	// `omitempty` field would do) was the pre-PR behaviour and led to
@@ -2296,6 +2352,12 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name != nil && *req.Name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
+		return
+	}
+
+	// Only a rename is checked, so existing variants stay editable.
+	if req.Name != nil && *req.Name != existing.Name &&
+		h.rejectRoleVariant(w, r, existing.WorkspaceID, *req.Name, existing.ID, req.AllowRoleVariant) {
 		return
 	}
 
@@ -3239,6 +3301,17 @@ func (h *Handler) RestoreAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "agent is not archived")
 		return
 	}
+	var req struct {
+		AllowRoleVariant bool `json:"allow_role_variant"`
+	}
+	// The body is optional.
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if h.rejectRoleVariant(w, r, agent.WorkspaceID, agent.Name, agent.ID, req.AllowRoleVariant) {
+		return
+	}
 
 	restored, err := h.Queries.RestoreAgent(r.Context(), agent.ID)
 	if err != nil {
@@ -3821,8 +3894,44 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	}
 	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))
+	h.hydrateSnapshotRequestTimes(r.Context(), h.privateViewerID(r), kept, resp)
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// hydrateSnapshotRequestTimes sets Attribution.RequestedAt on the viewer's own
+// active issue runs that they did not start themselves: an agent, a wakeup or
+// an automatic retry (which copies direct_human) did. The Inbox compares it
+// with a notification's time to tell whether the viewer asked for more work
+// after it. Limited to those runs because every client reads the snapshot often.
+// Best-effort: without it, the Inbox keeps the issue in Needs me.
+func (h *Handler) hydrateSnapshotRequestTimes(ctx context.Context, viewerID string, tasks []db.AgentTaskQueue, resp []AgentTaskResponse) {
+	if viewerID == "" {
+		return
+	}
+	byID := make(map[string]*TaskAttribution)
+	var ids []pgtype.UUID
+	for i, t := range tasks {
+		if resp[i].Restricted || resp[i].Attribution == nil || !t.IssueID.Valid ||
+			t.Status == "completed" || t.Status == "failed" ||
+			(t.OriginatorSource.String == attribution.SourceDirectHuman.String() && !t.RetryOfTaskID.Valid) ||
+			uuidToString(t.OriginatorUserID) != viewerID {
+			continue
+		}
+		byID[uuidToString(t.ID)] = resp[i].Attribution
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	rows, err := h.Queries.ListTaskRequestTimes(ctx, ids)
+	if err != nil {
+		slog.Warn("agent task snapshot: resolve request times failed", "error", err)
+		return
+	}
+	for _, row := range rows {
+		byID[uuidToString(row.TaskID)].RequestedAt = timestampToString(row.RequestedAt)
+	}
 }
 
 // hydrateSnapshotIssueMetadata populates issue_identifier and issue_title on

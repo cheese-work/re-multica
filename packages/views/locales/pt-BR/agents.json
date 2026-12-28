@@ -75,7 +75,9 @@
     "fallback_runtime_cloud": "Nuvem",
     "actions_aria": "Ações da linha",
     "task_count_one": "{{count}} execução",
-    "task_count_other": "{{count}} execuções"
+    "task_count_other": "{{count}} execuções",
+    "queued_count_one": "{{count}} na fila",
+    "queued_count_other": "{{count}} na fila"
   },
   "activity_tooltip": {
     "last_7_days": "Últimos 7 dias",
@@ -198,7 +200,8 @@
     "model_unlisted": "{{model}} não está na lista de modelos do ambiente de execução. As execuções podem falhar.",
     "model_unverified": "Não foi possível verificar {{model}} na lista de modelos do ambiente de execução.",
     "check_again": "Verificar novamente",
-    "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}."
+    "runs_failing": "As últimas {{runs}} execuções falharam: {{reason}}. Primeira falha: {{time}}.",
+    "checked_on": "Verificado em {{name}}."
   },
   "panel": {
     "status": "Status",
@@ -341,7 +344,7 @@
     },
     "live_draft": "Configuração do agente",
     "live_draft_hint": "Você pode editar o rascunho diretamente.",
-    "duplicate_env_notice": "Instruções, skills e argumentos de comando são copiados. Variáveis de ambiente, servidores MCP e configurações de runtime locais da máquina não são.",
+    "duplicate_env_notice": "Instruções, skills e argumentos de comando são copiados. Variáveis de ambiente, servidores MCP e configurações de runtime locais da máquina não são. Os runtimes de reserva também não são copiados.",
     "duplicate_restricted_skills_notice_one": "{{count}} skill restrita não é copiada porque você não tem acesso a ela.",
     "duplicate_restricted_skills_notice_other": "{{count}} skills restritas não são copiadas porque você não tem acesso a elas.",
     "duplicate_runtime_reset_notice": "O runtime original está indisponível, então esta cópia executa em outro. Modelo, nível de raciocínio e velocidade foram limpos porque se aplicam apenas ao runtime em que foram escolhidos.",
@@ -1035,6 +1038,7 @@
       "iteration_limit": "Limite de iterações atingido",
       "agent_blocked": "Aguardando resposta humana",
       "api_invalid_request": "Rejeitada pela API do modelo",
+      "managed_mcp_unavailable": "Ferramentas MCP necessárias indisponíveis",
       "skill_bundle_unavailable": "Não foi possível baixar as skills do agente",
       "runtime_cli_timeout": "Tempo limite da CLI do runtime local excedido",
       "environment_prepare_failed": "Não foi possível preparar o ambiente de execução",
@@ -1078,9 +1082,9 @@
   "toolbar": {
     "section_availability": "Disponibilidade",
     "section_access": "Acesso",
-    "section_runtime": "Runtime",
+    "section_runtime": "Em execução em",
     "section_owner": "Proprietário",
-    "section_model": "Modelo"
+    "section_model": "Modelo atual"
   },
   "intro": {
     "title": "Contrate seu primeiro colega de equipe com IA",
@@ -1194,9 +1198,77 @@
     "failed": "Não foi possível carregar a frequência de uso.",
     "add_skill": "Adicionar skill",
     "add_tool": "Adicionar ferramenta",
-    "no_tools": "Nenhuma ferramenta atribuída"
+    "no_tools": "Nenhuma ferramenta atribuída",
+    "calls_one": "{{count}} chamada",
+    "calls_other": "{{count}} chamadas",
+    "calls_now_one": "{{count}} chamada, agora",
+    "calls_now_other": "{{count}} chamadas, agora",
+    "not_yet": "Ainda não",
+    "live_caption": "Espessura da linha: chamadas nesta execução."
+  },
+  "run_timeline": {
+    "link": "Ver linha do tempo",
+    "open_issue": "Abrir {{issue}}",
+    "this_run": "Esta execução",
+    "runs_on": "Executa em",
+    "ran_on": "Executou em",
+    "so_far": "{{duration}} até agora.",
+    "using": "Usando {{name}}.",
+    "drained": "{{name}}, depois esvaziada",
+    "current": "{{name}}, agora",
+    "now": "Agora",
+    "handoff": "Passagem às {{time}}",
+    "no_note": "{{name}} não deixou nenhuma nota.",
+    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "not_started": "Esta execução ainda não começou",
+    "not_found": "Execução não encontrada",
+    "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
+    "load_failed": "Não foi possível carregar esta execução",
+    "unused_one": "{{count}} não usado nesta execução",
+    "unused_other": "{{count}} não usados nesta execução",
+    "unrecorded_one": "{{count}} sem uso registrado",
+    "unrecorded_other": "{{count}} sem uso registrado"
+  },
+  "run_timeline": {
+    "link": "Ver linha do tempo",
+    "open_issue": "Abrir {{issue}}",
+    "this_run": "Esta execução",
+    "runs_on": "Executa em",
+    "ran_on": "Executou em",
+    "so_far": "{{duration}} até agora.",
+    "using": "Usando {{name}}.",
+    "drained": "{{name}}, depois esvaziada",
+    "current": "{{name}}, agora",
+    "now": "Agora",
+    "handoff": "Passagem às {{time}}",
+    "no_note": "{{name}} não deixou nenhuma nota.",
+    "empty": "Esta execução não usou skills, ferramentas nem plugins.",
+    "not_started": "Esta execução ainda não começou",
+    "not_found": "Execução não encontrada",
+    "not_found_hint": "Ela pode não existir mais, ou você pode não ter acesso à tarefa dela.",
+    "load_failed": "Não foi possível carregar esta execução",
+    "unused_one": "{{count}} não usado nesta execução",
+    "unused_other": "{{count}} não usados nesta execução",
+    "unrecorded_one": "{{count}} sem uso registrado",
+    "unrecorded_other": "{{count}} sem uso registrado"
   },
   "runtime_order": {
+    "place": {
+      "moved": "Movido para cá a partir de {{from}}.",
+      "next": "Próxima reserva: {{name}}",
+      "settings": "Estas configurações são para {{name}}. Ao mover, são usadas as salvas para o outro runtime.",
+      "settings_short": "Do runtime atual",
+      "confirm_title": "Alterar o runtime manualmente?",
+      "confirm_effect": "As movimentações automáticas deste agente param até que a ordem de runtimes seja salva novamente.",
+      "confirm": "Alterar runtime",
+      "list_moved": "Movido de {{name}}",
+      "list_none": "Sem reserva",
+      "list_held": "Retido",
+      "list_off": "Reserva desativada",
+      "list_next": "Próximo: {{name}}",
+      "list_unready": "Reserva indisponível",
+      "list_backup": "Reserva: {{name}}"
+    },
     "where": {
       "title": "Onde ele roda",
       "caption": "Usa a primeira máquina que estiver pronta",
@@ -1230,6 +1302,8 @@
     "in_use": "Em uso",
     "ready": "Pronto",
     "blocked": {
+      "cache_held": "Bloqueado por perda de cache",
+      "provider_held": "Provedor suspenso",
       "offline": "Offline",
       "paused": "Pausado",
       "removed": "Removido",
@@ -1244,6 +1318,8 @@
     "last_move": "Última mudança: de {{from}} para {{to}}.",
     "last_move_logged": "Teria mudado de {{from}} para {{to}}.",
     "reason": {
+      "cache_held": "{{from}} perdeu o cache de prompts.",
+      "provider_held": "O daemon de {{from}} suspendeu o provedor.",
       "offline": "{{from}} estava offline.",
       "paused": "{{from}} estava pausado.",
       "removed": "{{from}} foi removido.",

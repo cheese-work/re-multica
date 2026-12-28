@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
 
 	"github.com/multica-ai/multica/server/internal/migrations"
 	"github.com/multica-ai/multica/server/internal/taskusagebackfill"
@@ -35,10 +36,7 @@ import (
 // disturb the shared development DB. If the postgres server is not
 // reachable the test skips (mirrors the rest of the integration suite).
 func TestHook_DirectV034Upgrade(t *testing.T) {
-	adminURL := os.Getenv("DATABASE_URL")
-	if adminURL == "" {
-		adminURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
+	adminURL := testutil.DatabaseURL()
 
 	ctx := context.Background()
 	if !databaseReachable(ctx, adminURL) {
@@ -155,10 +153,7 @@ func TestHook_DirectV034Upgrade(t *testing.T) {
 // 103, but task_usage is empty. The hook should stamp the watermark
 // (so the guard's "fresh DB" branch passes) and not touch any rows.
 func TestHook_FreshDatabaseStampsWatermarkOnly(t *testing.T) {
-	adminURL := os.Getenv("DATABASE_URL")
-	if adminURL == "" {
-		adminURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
-	}
+	adminURL := testutil.DatabaseURL()
 	ctx := context.Background()
 	if !databaseReachable(ctx, adminURL) {
 		t.Skip("integration test requires Postgres at DATABASE_URL")

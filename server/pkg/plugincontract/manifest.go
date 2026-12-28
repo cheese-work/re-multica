@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/pkg/eventcontract"
 	"github.com/robfig/cron/v3"
 )
@@ -88,8 +89,9 @@ const (
 )
 
 // Scopes. This list is complete and closed; anything else is rejected at parse
-// time. `net:<domain>` is the only parameterized form.
+// time. Network domains and admin-approved private resource IDs are parameterized.
 const (
+	ScopeDocsRead         = "docs:read"
 	ScopeIssuesRead       = "issues:read"
 	ScopeIssuesWrite      = "issues:write"
 	ScopeCommentsRead     = "comments:read"
@@ -100,6 +102,9 @@ const (
 	ScopeMembersRead      = "members:read"
 	ScopeStorageUser      = "storage:user"
 	ScopeStorageWorkspace = "storage:workspace"
+	// ScopeRepositoriesRead lets a plugin's server obtain a short-lived,
+	// read-only GitHub token for repositories linked to its workspace.
+	ScopeRepositoriesRead = "repositories:read"
 
 	// ScopeNetPrefix guards outbound network access: both the iframe CSP
 	// connect-src allowlist and the hook transport host check derive from it.
@@ -118,6 +123,7 @@ const (
 )
 
 var fixedScopes = map[string]bool{
+	ScopeDocsRead:         true,
 	ScopeIssuesRead:       true,
 	ScopeIssuesWrite:      true,
 	ScopeCommentsRead:     true,
@@ -128,6 +134,7 @@ var fixedScopes = map[string]bool{
 	ScopeMembersRead:      true,
 	ScopeStorageUser:      true,
 	ScopeStorageWorkspace: true,
+	ScopeRepositoriesRead: true,
 }
 
 func hasScope(scopes []string, want string) bool {
@@ -468,6 +475,11 @@ func (m Manifest) validateScopes() error {
 
 // ValidateScope reports whether a single scope string is one this host defines.
 func ValidateScope(scope string) error {
+	if strings.HasPrefix(scope, "docs:read:") || strings.HasPrefix(scope, "projects:read:") {
+		raw := strings.TrimPrefix(strings.TrimPrefix(scope, "docs:read:"), "projects:read:")
+		_, err := uuid.Parse(raw)
+		return err
+	}
 	if fixedScopes[scope] {
 		return nil
 	}

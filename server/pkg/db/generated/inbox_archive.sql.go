@@ -36,6 +36,8 @@ WITH active_issue AS MATERIALIZED (
                 ELSE i.actor_type || ':' || i.actor_id::text END AS actor
     FROM inbox_item i
     WHERE i.workspace_id = $1::uuid
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = 'member'
       AND i.recipient_id = $2::uuid
       AND i.archived = true
@@ -240,6 +242,8 @@ WITH active_issue AS MATERIALIZED (
                 ELSE i.actor_type || ':' || i.actor_id::text END AS actor
     FROM inbox_item i
     WHERE i.workspace_id = $1::uuid
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = 'member'
       AND i.recipient_id = $2::uuid
       AND i.archived = true
@@ -314,7 +318,7 @@ WITH active_issue AS MATERIALIZED (
       AND base.group_id = ANY(ARRAY(SELECT selected.issue_id FROM selected WHERE selected.issue_id IS NOT NULL))
     ORDER BY base.group_id, base.created_at DESC, base.id DESC
 )
-SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, selected.issue_status, selected.issue_priority,
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.settled_at, i.result_at, selected.issue_status, selected.issue_priority,
        iss.title AS issue_title,
        iss.number AS issue_number,
        iss.project_id AS issue_project_id,
@@ -432,6 +436,8 @@ func (q *Queries) ListArchivedInboxPage(ctx context.Context, arg ListArchivedInb
 			&i.InboxItem.SnoozedUntil,
 			&i.InboxItem.SnoozedAt,
 			&i.InboxItem.ReturnedAt,
+			&i.InboxItem.SettledAt,
+			&i.InboxItem.ResultAt,
 			&i.IssueStatus,
 			&i.IssuePriority,
 			&i.IssueTitle,

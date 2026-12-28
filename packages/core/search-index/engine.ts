@@ -7,6 +7,7 @@ import {
   matchesPinyinEntry,
   type PinyinEntry,
 } from "../search/pinyin";
+import { foldText, foldWithOffsets } from "../search/fold";
 import type {
   Issue,
   IssueStatus,
@@ -25,7 +26,8 @@ import type {
  * Matching and ranking mirror the server's `/api/issues/search` and
  * `/api/projects/search` (buildSearchQuery / buildProjectSearchQuery in
  * server/internal/handler) so a local result list is the one the server would
- * return. Only lowercased text lives here; full records are read back from the
+ * return. Matching ignores diacritics; the query's own spelling ranks first.
+ * Only lowercased and folded text lives here; full records are read back from the
  * store for the page being returned, which keeps memory close to one copy of
  * the text.
  */
@@ -112,8 +114,10 @@ interface IssueEntry {
   duplicateOf: Issue["duplicate_of"];
   rawTitle: string;
   title: string;
+  foldedTitle: string;
   pinyin: PinyinEntry | null;
   description: string;
+  foldedDescription: string;
   activityAt: number;
   bytes: number;
 }
@@ -122,6 +126,7 @@ interface CommentEntry {
   id: string;
   issueId: string;
   content: string;
+  foldedContent: string;
   createdAt: number;
   bytes: number;
 }
@@ -134,8 +139,10 @@ interface ProjectEntry {
   icon: string | null;
   rawTitle: string;
   title: string;
+  foldedTitle: string;
   pinyin: PinyinEntry | null;
   description: string;
+  foldedDescription: string;
   updatedAt: number;
   bytes: number;
 }
@@ -182,6 +189,19 @@ const SEARCH_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u2
 
 export function splitSearchTerms(q: string): string[] {
   return q.split(SEARCH_SPACE).filter((term) => term !== "");
+}
+
+const DIGITS_ONLY = /^[0-9]+$/;
+
+/** What a row must hold to count as spelled like the query. */
+function spellingTerms(phrase: string): string[] {
+  const terms = splitSearchTerms(phrase);
+  return terms.length > 1 ? terms : [phrase];
+}
+
+/** The server's `rankExactSpelling`: the query's own spelling first within each direct rank. */
+function spelledRank(directRank: number, spelled: boolean): number {
+  return directRank * 2 + (spelled ? 0 : 1);
 }
 
 /**
@@ -274,6 +294,8 @@ export class SearchIndexEngine {
       prev && prev.rawTitle === issue.title
         ? prev.pinyin
         : buildPinyinEntry(issue.title);
+    const title = issue.title.toLowerCase();
+    const lowerDescription = description.toLowerCase();
     const entry: IssueEntry = {
       id: issue.id,
       identifier,
@@ -286,9 +308,11 @@ export class SearchIndexEngine {
       parentIssueId: issue.parent_issue_id ?? null,
       duplicateOf: issue.duplicate_of ?? null,
       rawTitle: issue.title,
-      title: issue.title.toLowerCase(),
+      title,
+      foldedTitle: foldText(title),
       pinyin,
-      description: description.toLowerCase(),
+      description: lowerDescription,
+      foldedDescription: foldText(lowerDescription),
       activityAt: timestampMicros(issue.last_activity_at || issue.search_updated_at || issue.updated_at),
       bytes: utf8Length(issue.title) + utf8Length(description),
     };
@@ -297,10 +321,12 @@ export class SearchIndexEngine {
   }
 
   upsertComment(comment: SearchIndexComment): void {
+    const content = comment.content.toLowerCase();
     const entry: CommentEntry = {
       id: comment.id,
       issueId: comment.issue_id,
-      content: comment.content.toLowerCase(),
+      content,
+      foldedContent: foldText(content),
       createdAt: timestampMicros(comment.created_at),
       bytes: utf8Length(comment.content),
     };
@@ -315,6 +341,8 @@ export class SearchIndexEngine {
       prev && prev.rawTitle === project.title
         ? prev.pinyin
         : buildPinyinEntry(project.title);
+    const title = project.title.toLowerCase();
+    const lowerDescription = description.toLowerCase();
     const entry: ProjectEntry = {
       id: project.id,
       status: project.status as ProjectStatus,
@@ -322,9 +350,11 @@ export class SearchIndexEngine {
       archivedAt: project.archived_at ?? null,
       icon: project.icon ?? null,
       rawTitle: project.title,
-      title: project.title.toLowerCase(),
+      title,
+      foldedTitle: foldText(title),
       pinyin,
-      description: description.toLowerCase(),
+      description: lowerDescription,
+      foldedDescription: foldText(lowerDescription),
       updatedAt: timestampMicros(project.search_updated_at || project.updated_at),
       bytes: utf8Length(project.title) + utf8Length(description),
     };
@@ -366,12 +396,14 @@ export class SearchIndexEngine {
         snippetCommentId: null,
       }));
     }
-    const phrase = params.q.toLowerCase();
+    const rawPhrase = params.q.toLowerCase();
+    const phrase = foldText(rawPhrase);
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
+    const spelling = spellingTerms(rawPhrase);
     const number = parseQueryNumber(params.q);
-    const escapedPhrase = escapeLike(phrase);
+    const escapedPhrase = escapeLike(rawPhrase);
     const nowMicros = nowMs * 1000;
 
     // One pass over the comments, keeping per-issue flags and the latest
@@ -380,13 +412,15 @@ export class SearchIndexEngine {
       phrase: boolean;
       terms: boolean[];
       allTerms: boolean;
+      /** Query words some comment holds in the query's own spelling. */
+      spelled: boolean[];
       snippet: CommentEntry | null;
     }
     const byIssue = new Map<string, CommentAgg>();
     // Reused per comment: this loop runs over every comment in the workspace.
     const termHits = terms.map(() => false);
     for (const comment of this.comments.values()) {
-      const content = comment.content;
+      const content = comment.foldedContent;
       const hasPhrase = content.includes(phrase);
       let anyTerm = false;
       let allTerms = multi;
@@ -401,7 +435,13 @@ export class SearchIndexEngine {
       if (!hasPhrase && !anyTerm) continue;
       let agg = byIssue.get(comment.issueId);
       if (!agg) {
-        agg = { phrase: false, terms: terms.map(() => false), allTerms: false, snippet: null };
+        agg = {
+          phrase: false,
+          terms: terms.map(() => false),
+          allTerms: false,
+          spelled: spelling.map(() => false),
+          snippet: null,
+        };
         byIssue.set(comment.issueId, agg);
       }
       agg.phrase ||= hasPhrase;
@@ -411,6 +451,9 @@ export class SearchIndexEngine {
         }
       }
       agg.allTerms ||= allTerms;
+      for (let i = 0; i < spelling.length; i++) {
+        agg.spelled[i] ||= comment.content.includes(spelling[i]!);
+      }
       if (hasPhrase || allTerms) {
         const current = agg.snippet;
         if (
@@ -432,8 +475,8 @@ export class SearchIndexEngine {
     const descriptionTerms = terms.map(() => false);
     for (const issue of this.issues.values()) {
       if (!params.include_closed && issue.terminal) continue;
-      const title = issue.title;
-      const titleExact = title === escapedPhrase;
+      const title = issue.foldedTitle;
+      const titleExact = issue.title === escapedPhrase;
       const titleStartsWith = title.startsWith(phrase);
       const titlePhrase = title.includes(phrase);
       let titleAllTerms = multi;
@@ -446,7 +489,7 @@ export class SearchIndexEngine {
       // Once the title matched, it outranks anything the description could
       // add, so the server never evaluates the description; neither do we.
       const titleMatched = titlePhrase || titleAllTerms;
-      const description = issue.description;
+      const description = issue.foldedDescription;
       const descriptionPhrase = !titleMatched && description.includes(phrase);
       let descriptionAllTerms = multi;
       if (multi) {
@@ -471,7 +514,14 @@ export class SearchIndexEngine {
       }
       if (!eligible) continue;
 
-      const directRank = numberExact ? 0 : titleExact ? 1 : 2;
+      // As on the server, a number query ignores how comments are spelled.
+      const spelled = spelling.every(
+        (term, i) =>
+          issue.title.includes(term) ||
+          issue.description.includes(term) ||
+          (!DIGITS_ONLY.test(rawPhrase) && (comments?.spelled[i] ?? false)),
+      );
+      const directRank = spelledRank(numberExact ? 0 : titleExact ? 1 : 2, spelled);
       let matchScore = 14;
       if (titleStartsWith) matchScore = 60;
       else if (titlePhrase) matchScore = 55;
@@ -532,12 +582,14 @@ export class SearchIndexEngine {
   }
 
   private searchIssueTitles(params: IssueSearchParams, nowMs: number): IssueEntry[] {
-    const phrase = params.q.trim().toLowerCase();
+    const rawPhrase = params.q.trim().toLowerCase();
+    const phrase = foldText(rawPhrase);
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
+    const spelling = spellingTerms(rawPhrase);
     const number = parseQueryNumber(phrase);
-    const escapedPhrase = escapeLike(phrase);
+    const escapedPhrase = escapeLike(rawPhrase);
     const nowMicros = nowMs * 1000;
     const { offset, limit } = page(params);
     const top = new TopK<TitleIssueCandidate>(offset + limit, compareIssueCandidates);
@@ -549,7 +601,7 @@ export class SearchIndexEngine {
       const numberExact = number !== null && issue.number === number;
       const identifier = prefix ? `${prefix}-${issue.number}` : issue.identifierLower;
       const identifierContains = identifier !== "" && identifier.includes(phrase);
-      const title = issue.title;
+      const title = issue.foldedTitle;
       const titlePhrase = title.includes(phrase);
       let titleAllTerms = false;
       if (multi && !titlePhrase) {
@@ -583,10 +635,13 @@ export class SearchIndexEngine {
       const identifierExact = identifierContains && identifier === phrase;
       const identifierStartsWith =
         identifierContains && !identifierExact && identifier.startsWith(phrase);
-      const titleExact = titlePhrase && title === escapedPhrase;
+      const titleExact = titlePhrase && issue.title === escapedPhrase;
       const titleStartsWith = titlePhrase && title.startsWith(phrase);
 
-      const directRank = numberExact || identifierExact ? 0 : titleExact ? 1 : 2;
+      const directRank = spelledRank(
+        numberExact || identifierExact ? 0 : titleExact ? 1 : 2,
+        numberExact || identifierContains || spelling.every((term) => issue.title.includes(term)),
+      );
       let matchScore = 14;
       if (identifierStartsWith) matchScore = 64;
       else if (titleStartsWith) matchScore = 60;
@@ -652,17 +707,20 @@ export class SearchIndexEngine {
     params: ProjectSearchParams,
   ): Array<{ project: ProjectEntry; matchSource: SearchProjectResult["match_source"] }> {
     const titleOnly = params.scope === "title";
-    const phrase = (titleOnly ? params.q.trim() : params.q).toLowerCase();
+    const rawPhrase = (titleOnly ? params.q.trim() : params.q).toLowerCase();
+    const phrase = foldText(rawPhrase);
     if (phrase === "") return [];
     const terms = splitSearchTerms(phrase);
     const multi = terms.length > 1;
-    const escapedPhrase = escapeLike(phrase);
+    const spelling = spellingTerms(rawPhrase);
+    const escapedPhrase = escapeLike(rawPhrase);
     const canMatchPinyin = titleOnly && isPinyinQuery(phrase);
 
     interface Candidate {
       project: ProjectEntry;
       matchSource: SearchProjectResult["match_source"];
       cancelledRank: number;
+      spelled: boolean;
       relevance: number;
       updatedAt: number;
     }
@@ -670,7 +728,7 @@ export class SearchIndexEngine {
     for (const project of this.projects.values()) {
       if (!params.include_closed && (project.status === "completed" || project.status === "cancelled")) continue;
       if (!params.include_archived && project.archived) continue;
-      const { title, description } = project;
+      const { foldedTitle: title, foldedDescription: description } = project;
       const titlePhrase = title.includes(phrase);
       const titleAllTerms = multi && !titlePhrase && terms.every((term) => title.includes(term));
       const pinyinHit =
@@ -688,7 +746,10 @@ export class SearchIndexEngine {
         (!titleOnly && multi && terms.every((term) => title.includes(term) || description.includes(term)));
       if (!eligible) continue;
 
-      const titleExact = title === escapedPhrase;
+      const titleExact = project.title === escapedPhrase;
+      const spelled = spelling.every(
+        (term) => project.title.includes(term) || (!titleOnly && project.description.includes(term)),
+      );
       let relevance = 5;
       if (titleExact) relevance = 0;
       else if (title.startsWith(phrase)) relevance = 1;
@@ -721,6 +782,7 @@ export class SearchIndexEngine {
         project,
         matchSource: titlePhrase || titleAllTerms || pinyinHit ? "title" : "description",
         cancelledRank,
+        spelled,
         relevance,
         updatedAt: project.updatedAt,
       });
@@ -730,6 +792,7 @@ export class SearchIndexEngine {
     candidates.sort(
       (a, b) =>
         a.cancelledRank - b.cancelledRank ||
+        Number(b.spelled) - Number(a.spelled) ||
         a.relevance - b.relevance ||
         b.updatedAt - a.updatedAt ||
         (a.project.id < b.project.id ? -1 : a.project.id > b.project.id ? 1 : 0),
@@ -800,39 +863,35 @@ function page(params: IssueSearchParams): { offset: number; limit: number } {
 
 /**
  * Port of the server's extractSnippet: up to ~120 code points around the
- * first case-insensitive occurrence of the query (or, for several words, of the
- * earliest word).
+ * first occurrence of the query (or, for several words, of the earliest word),
+ * ignoring case and diacritics.
  */
 export function extractSnippet(content: string, query: string): string {
   const runes = Array.from(content);
-  const lowerRunes = Array.from(content.toLowerCase());
-  const queryRunes = Array.from(query.toLowerCase());
+  const { folded, starts, ends } = foldWithOffsets(content);
+  const haystack = folded.toLowerCase();
+  const phrase = foldText(query.toLowerCase());
 
-  let idx = findRunes(lowerRunes, queryRunes);
-  let matchLen = queryRunes.length;
-  if (idx < 0) {
-    const terms = splitSearchTerms(query.toLowerCase());
+  let at = phrase === "" ? -1 : haystack.indexOf(phrase);
+  let length = phrase.length;
+  if (at < 0) {
+    const terms = splitSearchTerms(phrase);
     if (terms.length > 1) {
-      let earliest = -1;
-      let earliestLen = 0;
       for (const term of terms) {
-        const termRunes = Array.from(term);
-        const pos = findRunes(lowerRunes, termRunes);
-        if (pos >= 0 && (earliest < 0 || pos < earliest)) {
-          earliest = pos;
-          earliestLen = termRunes.length;
+        const pos = haystack.indexOf(term);
+        if (pos >= 0 && (at < 0 || pos < at)) {
+          at = pos;
+          length = term.length;
         }
-      }
-      if (earliest >= 0) {
-        idx = earliest;
-        matchLen = earliestLen;
       }
     }
   }
 
-  if (idx < 0) {
+  if (at < 0) {
     return runes.length > 120 ? `${runes.slice(0, 120).join("")}...` : content;
   }
+  const idx = Array.from(content.slice(0, starts[at])).length;
+  const matchLen = Array.from(content.slice(starts[at], ends[at + length - 1])).length;
   const start = Math.max(idx - 40, 0);
   const end = Math.min(idx + matchLen + 80, runes.length);
   let snippet = runes.slice(start, end).join("");
@@ -841,23 +900,12 @@ export function extractSnippet(content: string, query: string): string {
   return snippet;
 }
 
-function findRunes(haystack: string[], needle: string[]): number {
-  if (needle.length === 0 || haystack.length < needle.length) return -1;
-  outer: for (let i = 0; i <= haystack.length - needle.length; i++) {
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) continue outer;
-    }
-    return i;
-  }
-  return -1;
-}
-
 /** Server `descriptionContains`: the phrase, or (for several words) every word. */
 function descriptionContains(description: string, query: string, terms: string[]): boolean {
   if (description === "") return false;
-  const lower = description.toLowerCase();
-  if (lower.includes(query.toLowerCase())) return true;
-  return terms.length > 1 && terms.every((term) => lower.includes(term.toLowerCase()));
+  const lower = foldText(description.toLowerCase());
+  if (lower.includes(foldText(query.toLowerCase()))) return true;
+  return terms.length > 1 && terms.every((term) => lower.includes(foldText(term.toLowerCase())));
 }
 
 /** Builds the response row the server would return for one hit. */

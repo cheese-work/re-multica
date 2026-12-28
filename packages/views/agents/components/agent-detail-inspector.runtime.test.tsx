@@ -104,9 +104,10 @@ describe("AgentDetailInspector and the Qoder runtime", () => {
     expect(mockInitiateListModels).not.toHaveBeenCalled();
   });
 
-  it("does not offer the Qoder runtime to other agents", () => {
+  it("does not offer the Qoder runtime to other agents", async () => {
     renderQoderInspector(claude);
-    expect(picker.props?.canEdit).toBe(true);
+    // Locked until the runtime order is known.
+    await waitFor(() => expect(picker.props?.canEdit).toBe(true));
     expect(picker.props?.runtimes.map((r) => r.id)).toEqual(["rt-claude"]);
     expect(screen.getByText("Model")).toBeInTheDocument();
   });

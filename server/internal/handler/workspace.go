@@ -395,6 +395,10 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
+	if h.lockSetupSlug(w, r, tx, req.Slug) != nil {
+		return
+	}
+
 	qtx := h.Queries.WithTx(tx)
 	ws, err := qtx.CreateWorkspace(r.Context(), db.CreateWorkspaceParams{
 		Name:        req.Name,
@@ -414,9 +418,11 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	// New workspaces default to Managed Bot Git identity; existing workspaces
 	// without this key retain host compatibility mode until opted in (MUL-10855).
+	// They also wake a parent's assignee once its sub-issues are delivered;
+	// existing workspaces keep waiting until they close (MUL-11217).
 	updatedWS, err := qtx.UpdateWorkspace(r.Context(), db.UpdateWorkspaceParams{
 		ID:       ws.ID,
-		Settings: []byte(`{"agent_git_identity_mode":"bot"}`),
+		Settings: []byte(`{"agent_git_identity_mode":"bot","` + service.WorkspaceSettingChildDoneTiming + `":"` + service.ChildDoneTimingDelivered + `"}`),
 	})
 	if err != nil {
 		slog.Warn("initialize workspace default settings failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -472,13 +478,14 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 }
 
 type UpdateWorkspaceRequest struct {
-	Name        *string `json:"name"`
-	Description *string `json:"description"`
-	Context     *string `json:"context"`
-	Settings    any     `json:"settings"`
-	Repos       any     `json:"repos"`
-	IssuePrefix *string `json:"issue_prefix"`
-	AvatarURL   *string `json:"avatar_url"`
+	RuntimeCapacitySpillObserve *bool   `json:"runtime_capacity_spill_observe"`
+	Name                        *string `json:"name"`
+	Description                 *string `json:"description"`
+	Context                     *string `json:"context"`
+	Settings                    any     `json:"settings"`
+	Repos                       any     `json:"repos"`
+	IssuePrefix                 *string `json:"issue_prefix"`
+	AvatarURL                   *string `json:"avatar_url"`
 }
 
 type workspaceRepoRef struct {
@@ -550,6 +557,9 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	params := db.UpdateWorkspaceParams{
 		ID: idUUID,
+	}
+	if req.RuntimeCapacitySpillObserve != nil {
+		params.RuntimeCapacitySpillObserve = pgtype.Bool{Bool: *req.RuntimeCapacitySpillObserve, Valid: true}
 	}
 	// The default quiet hours before this update; nil when they are unknown.
 	var quietBefore *service.CheckinQuietHours

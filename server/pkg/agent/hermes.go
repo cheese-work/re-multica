@@ -1010,6 +1010,14 @@ func (b *hermesBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 					sessionID = ""
 					resumeRejected = true
 				}
+				if opts.ResumeSessionID != "" && taskfailure.RefusedResume(err.Error()) {
+					b.cfg.Logger.Warn("resumed session refuses new input; clearing session id so the daemon retries fresh",
+						"backend", "hermes",
+						"session_id", sessionID,
+					)
+					sessionID = ""
+					resumeRejected = true
+				}
 			}
 		} else {
 			// The prompt completed. Check if we got a promptDone result

@@ -12,6 +12,8 @@ export function RuntimeOrderRow({
   entry,
   position,
   label,
+  title,
+  detail,
   current,
   lockedReason,
   disabled,
@@ -20,7 +22,10 @@ export function RuntimeOrderRow({
 }: {
   entry: RuntimeOrderEntry;
   position: number;
+  /** Tool and machine together, for button names. */
   label: string;
+  title: string;
+  detail: string | null;
   current: boolean;
   lockedReason: string | null;
   disabled: boolean;
@@ -59,9 +64,9 @@ export function RuntimeOrderRow({
       </button>
       <span className="w-4 shrink-0 text-caption text-muted-foreground tabular-nums">{position}</span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-body">{label}</p>
+        <p className="truncate text-body">{title}</p>
         <p className="text-caption text-muted-foreground">
-          {[entry.model, lockedReason].filter(Boolean).join(" · ")}
+          {[detail, entry.model, lockedReason].filter(Boolean).join(" · ")}
         </p>
       </div>
       {current && <Badge variant="secondary">{t(($) => $.runtime_order.in_use)}</Badge>}

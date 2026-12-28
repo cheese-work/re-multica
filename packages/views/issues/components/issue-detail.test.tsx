@@ -305,7 +305,7 @@ describe("IssueDetail (shared)", () => {
     });
     const column = container.querySelector(READING_COLUMN_SELECTOR);
     expect(column).toBeTruthy();
-    expect(column!.parentElement).toHaveClass("@container");
+    expect(column!.parentElement).toHaveClass("@container/issue-pane");
   });
 
   it("gives the skeleton the same horizontal gutters as the loaded column", async () => {

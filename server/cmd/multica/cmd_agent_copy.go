@@ -79,6 +79,7 @@ func registerAgentCopyFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("mcp-config-stdin", false, "Read --mcp-config from stdin. Mutually exclusive with --mcp-config and --mcp-config-file.")
 	cmd.Flags().String("mcp-config-file", "", "Read --mcp-config from a file path (suggested mode: 0600). Mutually exclusive with --mcp-config and --mcp-config-stdin.")
 	cmd.Flags().String("runtime-config", "", "Set runtime_config on the copy as a JSON string (never copied from the source).")
+	cmd.Flags().Bool("allow-role-variant", false, "Allow a \"<name> (<suffix>)\" copy beside an active \"<name>\" (only when a person ordered it)")
 	cmd.Flags().String("output", "json", "Output format: table or json")
 }
 
@@ -281,7 +282,7 @@ func runAgentCopy(cmd *cobra.Command, args []string) error {
 	}
 
 	var result map[string]any
-	if err := client.PostJSON(ctx, "/api/agents", body, &result); err != nil {
+	if err := client.PostJSON(ctx, "/api/agents", roleVariantBody(cmd, body), &result); err != nil {
 		return fmt.Errorf("copy agent: %w", err)
 	}
 

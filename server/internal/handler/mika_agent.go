@@ -252,10 +252,11 @@ func (h *Handler) writeMikaAgentResponse(w http.ResponseWriter, r *http.Request,
 	if err := h.enrichAgentResponseWithTargets(r.Context(), &resp, agent.ID); err != nil {
 		slog.Warn("mika agent: load invocation targets failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 	}
-	// Any member can get the workspace's Mika back, so its owner's secrets
-	// follow the same rules as GET /api/agents/{id}.
-	actorType, actorID := h.resolveActor(r, uuidToString(agent.OwnerID), workspaceID)
-	if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, &resp); err != nil {
+	// Keep the onboarding envelope while applying the common reader projection.
+	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	if !h.canReadAgentSetup(r, agent, actorType, actorID, workspaceID) {
+		resp = guestAgentView(resp)
+	} else if err := h.redactAgentSecretsForViewer(r, agent, actorType, userID, &resp); err != nil {
 		slog.Warn("mika agent: redact check failed", append(logger.RequestAttrs(r), "error", err, "agent_id", uuidToString(agent.ID))...)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return

@@ -17,6 +17,15 @@ describe("fork changelog page data", () => {
     }
   });
 
+  it("keeps the deploy bars when no change has a visible note", () => {
+    const deploys = [{ sha: "c".repeat(40), version: "0.6.1", deployedAt: "2026-10-14T01:00:00Z", hiddenCount: 1, live: true }];
+    const hidden = parseForkChangelog(JSON.stringify({ entries: [], deploys }));
+    expect(hidden.status).toBe("populated");
+    expect(hidden.releases[0]?.deploys?.map((deploy) => [deploy.live, deploy.hiddenCount])).toEqual([[true, 1]]);
+    const noted = parseForkChangelog(JSON.stringify({ entries: [{ ...entry(1), deploy: "live" }], deploys }));
+    expect(noted.releases[0]?.deploys?.[0]?.hiddenCount).toBe(1);
+  });
+
   it("groups ICT days, sorts by merge time then PR number, and keeps duplicate text with stable keys", () => {
     const fork = parseForkChangelog(JSON.stringify({ entries: [entry(1), entry(2), entry(3, "2026-10-13T19:00:00Z")] }));
     expect(fork.releases).toHaveLength(1);

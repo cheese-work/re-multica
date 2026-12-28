@@ -67,6 +67,11 @@ multica agent create --name <name> --runtime-id <runtime-id> \
   --output json
 ```
 
+One agent per role: create, explicit-name copy, rename and restore of
+`<name> (<suffix>)` are rejected while an active agent `<name>` exists. Add the
+other model to that agent's runtime order or use a run preset. Pass
+`--allow-role-variant` only when a person ordered a separate agent.
+
 The CLI builds a JSON body and posts it to `/api/agents`. It only adds a key
 when its flag was provided — `description`/`instructions` on a non-empty value,
 the rest (`runtime-config`, `custom-args`, `conversation-starters`, `model`,

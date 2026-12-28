@@ -11,6 +11,79 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimUnclassifiedPullRequests = `-- name: ClaimUnclassifiedPullRequests :many
+WITH due AS (
+    SELECT pr.id FROM workspace w
+    JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged'
+        AND pr.delivery_class IS NULL AND pr.installation_id <> 0
+    WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+        AND (pr.delivery_class_attempted_at IS NULL OR pr.delivery_class_attempted_at < now() - interval '1 hour')
+        AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
+            WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
+    ORDER BY pr.delivery_class_attempted_at NULLS FIRST, pr.id
+    LIMIT 50
+    FOR UPDATE OF pr SKIP LOCKED
+)
+UPDATE github_pull_request pr SET delivery_class_attempted_at = now()
+FROM due WHERE pr.id = due.id
+RETURNING pr.id, pr.workspace_id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.author_login, pr.author_avatar_url, pr.merged_at, pr.closed_at, pr.pr_created_at, pr.pr_updated_at, pr.created_at, pr.updated_at, pr.head_sha, pr.mergeable_state, pr.additions, pr.deletions, pr.changed_files, pr.api_mergeable, pr.api_merge_state_status, pr.checks_rollup_state, pr.snapshot_head_sha, pr.snapshot_fetched_at, pr.deployments, pr.delivery_class, pr.delivery_class_attempted_at
+`
+
+// The sweep's next batch to classify: merged pull requests with no class on open
+// issues in gated workspaces, not tried within the hour, longest waiting first.
+// Claiming records the attempt, so servers do not try the same one twice.
+func (q *Queries) ClaimUnclassifiedPullRequests(ctx context.Context) ([]GithubPullRequest, error) {
+	rows, err := q.db.Query(ctx, claimUnclassifiedPullRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GithubPullRequest{}
+	for rows.Next() {
+		var i GithubPullRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.InstallationID,
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.PrNumber,
+			&i.Title,
+			&i.State,
+			&i.HtmlUrl,
+			&i.Branch,
+			&i.AuthorLogin,
+			&i.AuthorAvatarUrl,
+			&i.MergedAt,
+			&i.ClosedAt,
+			&i.PrCreatedAt,
+			&i.PrUpdatedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.HeadSha,
+			&i.MergeableState,
+			&i.Additions,
+			&i.Deletions,
+			&i.ChangedFiles,
+			&i.ApiMergeable,
+			&i.ApiMergeStateStatus,
+			&i.ChecksRollupState,
+			&i.SnapshotHeadSha,
+			&i.SnapshotFetchedAt,
+			&i.Deployments,
+			&i.DeliveryClass,
+			&i.DeliveryClassAttemptedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAcceptancePullRequests = `-- name: ListAcceptancePullRequests :many
 SELECT pr.html_url, pr.state,
     COALESCE(pr.delivery_class, '')::text AS delivery_class,
@@ -124,15 +197,19 @@ func (q *Queries) ListStaleAcceptanceDeploymentChecks(ctx context.Context, sweep
 
 const setPullRequestDeliveryClass = `-- name: SetPullRequestDeliveryClass :exec
 
-UPDATE github_pull_request SET delivery_class = $1::text WHERE id = $2
+UPDATE github_pull_request
+SET delivery_class = COALESCE(delivery_class, $1::text), delivery_class_attempted_at = now()
+WHERE id = $2
 `
 
 type SetPullRequestDeliveryClassParams struct {
-	DeliveryClass string      `json:"delivery_class"`
+	DeliveryClass pgtype.Text `json:"delivery_class"`
 	ID            pgtype.UUID `json:"id"`
 }
 
 // Transition evidence gate, deployment rule (RC-342).
+// Records a classification attempt; without delivery_class it failed. A stored
+// class is never overwritten.
 func (q *Queries) SetPullRequestDeliveryClass(ctx context.Context, arg SetPullRequestDeliveryClassParams) error {
 	_, err := q.db.Exec(ctx, setPullRequestDeliveryClass, arg.DeliveryClass, arg.ID)
 	return err

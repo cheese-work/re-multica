@@ -324,14 +324,17 @@
           "visibility_workspace": "工作區",
           "visibility_private": "私有"
         }
-      }
+      },
+      "backup_loss": "{{names}} 將失去這台備用機器。",
+      "backup_loss_unseen": "你無法管理的智能體也可能失去備用。"
     },
     "toast_deleted": "已刪除執行時",
     "toast_delete_failed": "刪除執行時失敗",
     "running_chip_other": "· {{count}} 個進行中",
     "queued_chip_other": "· {{count}} 個排隊中",
     "registration_error_title": "自定義執行時註冊失敗",
-    "registration_error_hint": "請確認該命令已安裝，並且在這臺機器的守護程序使用的 PATH 中，然後重新啟動守護程序。如果命令本身填寫有誤，工作區管理員可以在自定義執行時中修改。"
+    "registration_error_hint": "請確認該命令已安裝，並且在這臺機器的守護程序使用的 PATH 中，然後重新啟動守護程序。如果命令本身填寫有誤，工作區管理員可以在自定義執行時中修改。",
+    "backup_title": "作為備用"
   },
   "detail_page": {
     "not_found_title": "未找到執行時",
@@ -430,7 +433,8 @@
     "pending_health_error": "註冊錯誤",
     "pending_health_disabled": "已禁用",
     "pending_cli_unknown": "等待中",
-    "col_rate_limits": "額度"
+    "col_rate_limits": "額度",
+    "backup_count": "+{{count}} 備用"
   },
   "profiles": {
     "cta": "新增執行時",
@@ -799,5 +803,26 @@
     "stale_hint": "已安裝的版本早於伺服器固定版本。此處僅顯示版本狀態。",
     "unavailable_hint": "無法確認版本。請重新檢查或聯絡伺服器管理員。",
     "check_again": "重新檢查"
+  },
+  "server": {
+    "kind": "機器類型",
+    "computer": "電腦",
+    "tab": "Linux 伺服器",
+    "requirements": "Ubuntu 24.04，x86-64。請先將伺服器連接至工作區的 tailnet。",
+    "signin": "終端會要求 sudo 密碼、隱藏輸入的模型金鑰和一次登入。請勿在此貼上金鑰。",
+    "loading": "正在載入伺服器套件",
+    "copy": "複製指令",
+    "copied": "已複製",
+    "copy_failed": "複製失敗。請選取上方指令並手動複製。",
+    "offline": "無法載入伺服器套件。請檢查連線，或請管理員檢查套件設定後重試。",
+    "unavailable": "伺服器套件無法使用。請管理員設定後重試。",
+    "retry": "重試",
+    "footer": "現有代理不會移至此伺服器。沙箱驗證通過後才能就緒。建置工具可在設定完成後新增。",
+    "connected": "機器已連線。若安裝的是伺服器套件，請等待終端顯示 DONE 後再指派工作。",
+    "description": "在伺服器終端執行一條指令。服務上線後我們會自動偵測。",
+    "run": "在伺服器終端執行",
+    "stopped": "安裝程式停止了？",
+    "recovery": "此機器尚未就緒。請在終端修復失敗步驟，然後重新執行相同指令。保留終端輸出，請勿分享模型金鑰或權杖。",
+    "use_computer": "你仍可使用電腦分頁。"
   }
 }

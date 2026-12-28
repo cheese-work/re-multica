@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import {
   TEST_RESOURCES,
   contentEditorMounts,
@@ -1021,7 +1022,7 @@ describe("IssueDetail (comment navigation)", () => {
     // "Show in comments" for a file shares the rail's path, so a file posted
     // in a reply is reachable whatever hides that reply (MUL-7649).
     it("reopens a collapsed thread when a file's reply is located from the overview", async () => {
-      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": ["comment-1"] } });
+      useCommentCollapseStore.setState({ overridesByIssue: { "issue-1": { "comment-1": true } } });
       const csv: Attachment = {
         id: "csv",
         workspace_id: "ws-1",
@@ -1118,7 +1119,7 @@ describe("IssueDetail (comment navigation)", () => {
     });
 
     it("reopens a thread the reader collapsed before landing on its reply", async () => {
-      useCommentCollapseStore.setState({ collapsedByIssue: { "issue-1": ["comment-1"] } });
+      useCommentCollapseStore.setState({ overridesByIssue: { "issue-1": { "comment-1": true } } });
       mockApiObj.listTimeline.mockResolvedValue([
         ...mockTimeline,
         {
@@ -1389,6 +1390,7 @@ describe("IssueDetail (comment navigation)", () => {
     mockApiObj.listTimeline.mockResolvedValue([humanRoot, dispatchTop, laterReport]);
     mockApiObj.listTasksByIssue.mockResolvedValue([activeRunC]);
 
+    useCommentCollapseStore.setState({ overridesByIssue: { "issue-1": { [dispatchTop.id]: false } } });
     const { container } = renderIssueDetail();
     await screen.findByText(/run integration checks/);
     await waitFor(() => {
@@ -1653,7 +1655,7 @@ describe("IssueDetail (comment navigation)", () => {
   });
 
   it("expands a collapsed thread and aligns directly to a nested reply question card when clicking the dock pill", async () => {
-    useCommentCollapseStore.setState({ collapsedByIssue: { "issue-question-nested": ["comment-1"] } });
+    useCommentCollapseStore.setState({ overridesByIssue: { "issue-question-nested": { "comment-1": true } } });
     const nestedQuestion: TimelineEntry = {
       type: "comment",
       id: "q-nested",
@@ -1957,4 +1959,44 @@ describe("IssueDetail (comment navigation)", () => {
       configStore.getState().setFeatureFlags({});
     }
   });
+});
+
+
+describe("agent-only thread defaults", () => {
+  beforeEach(() => resetIssueDetailTestState());
+  const roots = () => [
+    { ...mockTimeline[0]!, type: "comment" as const, id: "agent-root", parent_id: null, actor_type: "agent" as const, content: "Agent-only body", question: undefined, question_answer: undefined, resolved_at: undefined },
+    { ...mockTimeline[0]!, type: "comment" as const, id: "member-root", parent_id: null, actor_type: "member" as const, content: "Human body", question: undefined, question_answer: undefined, resolved_at: undefined },
+  ];
+  it("folds only the agent thread in mixed discussions", async () => {
+    mockApiObj.listTimeline.mockResolvedValue(roots());
+    renderIssueDetail();
+    await waitFor(() => expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "agent-root")).toBe(true));
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "member-root")).toBe(false);
+    expect(await screen.findByText("Human body")).toBeVisible();
+    expect(within(document.getElementById("comment-agent-root")!).getByRole("button", { name: "Expand thread" })).toHaveAttribute("aria-expanded", "false");
+  });
+  it("opens an automatically folded thread for a deep-linked reply", async () => {
+    mockApiObj.listTimeline.mockResolvedValue([...roots(), { ...roots()[0]!, id: "linked-reply", parent_id: "agent-root", content: "Linked agent reply" }]);
+    renderIssueDetailWithHighlight("linked-reply");
+    await waitFor(() => expect(screen.getByText("Linked agent reply")).toBeVisible());
+    expect(useCommentCollapseStore.getState().isCollapsed("issue-1", "agent-root")).toBe(false);
+  });
+});
+
+
+it("does not commit when another issue changes fold choices", async () => {
+  resetIssueDetailTestState();
+  const commits = vi.fn();
+  render(<I18nProvider locale="en" resources={TEST_RESOURCES}>
+    <QueryClientProvider client={createTestQueryClient()}>
+      <Profiler id="issue" onRender={commits}><IssueDetail issueId="issue-1" /></Profiler>
+    </QueryClientProvider>
+  </I18nProvider>);
+  await screen.findByText("I can help with this");
+  const before = commits.mock.calls.length;
+  act(() => useCommentCollapseStore.getState().toggle("other-issue", "other-comment"));
+  expect(commits).toHaveBeenCalledTimes(before);
+  act(() => useCommentCollapseStore.getState().toggle("issue-1", "comment-1"));
+  expect(commits.mock.calls.length).toBeGreaterThan(before);
 });

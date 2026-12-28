@@ -20,6 +20,8 @@ import (
 
 // DrainOptions connects the drain to the layer that owns the profile lock.
 type DrainOptions struct {
+	// HandoverTimeout bounds waiting for a successor; defaults to five minutes.
+	HandoverTimeout time.Duration
 	// Release gives up the profile lock; it refuses an unsafe supervisor.
 	Release func() error
 	// Reacquire takes the lock back; it fails once a successor holds it.
@@ -36,6 +38,9 @@ type DrainResult struct {
 type drainLedger struct {
 	PID   int      `json:"pid"`
 	Tasks []string `json:"tasks"`
+	// Lock marks a predecessor that holds the ledger's lock while it lives. A
+	// ledger without it was written by an older daemon and is judged by PID.
+	Lock bool `json:"lock,omitempty"`
 }
 
 var drainPollInterval = 200 * time.Millisecond
@@ -109,7 +114,11 @@ func (d *Daemon) BeginDrain() DrainResult {
 		return d.drainResult("refused", err.Error())
 	}
 	d.drainStop = make(chan struct{})
-	go d.drainUntilSettled(d.drainStop)
+	timeout := d.drainOpts.HandoverTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	go d.drainUntilSettled(d.drainStop, timeout)
 	d.logger.Info("draining: claims stopped, waiting for tasks to finish", "active_tasks", d.activeTasks.Load())
 	return d.drainResult("draining", "")
 }
@@ -119,6 +128,10 @@ func (d *Daemon) BeginDrain() DrainResult {
 func (d *Daemon) CancelDrain() DrainResult {
 	d.drainMu.Lock()
 	defer d.drainMu.Unlock()
+	return d.cancelDrainLocked()
+}
+
+func (d *Daemon) cancelDrainLocked() DrainResult {
 	if !d.draining.Load() {
 		return d.drainResult("refused", "not draining")
 	}
@@ -146,7 +159,9 @@ func (d *Daemon) endDrainLocked() {
 }
 
 // drainUntilSettled keeps the ledger current and exits once nothing is left.
-func (d *Daemon) drainUntilSettled(stop <-chan struct{}) {
+func (d *Daemon) drainUntilSettled(stop <-chan struct{}, timeout time.Duration) {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
 	t := time.NewTicker(drainPollInterval)
 	defer t.Stop()
 	var last []string
@@ -154,6 +169,23 @@ func (d *Daemon) drainUntilSettled(stop <-chan struct{}) {
 		select {
 		case <-stop:
 			return
+		case <-deadline.C:
+			d.drainMu.Lock()
+			// A cancelled drain may already have been replaced by a new one.
+			if d.drainStop != stop {
+				d.drainMu.Unlock()
+				return
+			}
+			res := d.cancelDrainLocked()
+			d.drainMu.Unlock()
+			if res.Status == "resumed" {
+				d.logger.Warn("drain handover timed out: claiming resumed", "timeout", timeout)
+				return
+			}
+			// A successor holds the lock, or ownership cannot be proven. Keep
+			// reporting our tasks; never kill them or create two claim owners.
+			d.logger.Warn("drain handover timeout: continuing as predecessor", "reason", res.Reason)
+			continue
 		case <-t.C:
 		}
 		held := d.heldTaskIDs()
@@ -203,7 +235,14 @@ func (d *Daemon) writeDrainLedger() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	body, err := json.Marshal(drainLedger{PID: d.selfPID(), Tasks: d.heldTaskIDs()})
+	if d.drainLock.Load() == nil {
+		f, err := holdDrainLock(path + ".lock")
+		if err != nil {
+			return err
+		}
+		d.drainLock.Store(f)
+	}
+	body, err := json.Marshal(drainLedger{PID: d.selfPID(), Tasks: d.heldTaskIDs(), Lock: true})
 	if err != nil {
 		return err
 	}
@@ -222,15 +261,25 @@ func (d *Daemon) drainPeer() (drainLedger, bool) {
 		return l, false
 	}
 	body, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(body, &l) != nil || l.PID == d.selfPID() {
+	if err != nil || json.Unmarshal(body, &l) != nil {
 		return l, false
 	}
-	return l, true
+	if l.Lock {
+		return l, d.drainLock.Load() == nil // holding it makes the ledger ours
+	}
+	return l, l.PID != d.selfPID()
+}
+
+func (d *Daemon) drainPeerAlive(l drainLedger) bool {
+	if l.Lock {
+		return drainLockHeld(d.drainLedgerPath() + ".lock")
+	}
+	return pidAlive(l.PID)
 }
 
 // drainPeerTasks returns the task IDs a live drain-only predecessor still holds.
 func (d *Daemon) drainPeerTasks() []string {
-	if l, ok := d.drainPeer(); ok && pidAlive(l.PID) {
+	if l, ok := d.drainPeer(); ok && d.drainPeerAlive(l) {
 		return l.Tasks
 	}
 	return nil
@@ -245,7 +294,7 @@ func (d *Daemon) recoverOrphans(ctx context.Context, runtimeID string) error {
 		if d.drainWatching.CompareAndSwap(false, true) {
 			go d.watchDrainPeer(d.recoveryContext())
 		}
-		if pidAlive(l.PID) {
+		if d.drainPeerAlive(l) {
 			return nil
 		}
 	}
@@ -270,7 +319,7 @@ func (d *Daemon) watchDrainPeer(ctx context.Context) {
 		if !ok {
 			return
 		}
-		if pidAlive(l.PID) {
+		if d.drainPeerAlive(l) {
 			continue
 		}
 		if err := d.queuePeerRecovery(l.Tasks); err != nil {

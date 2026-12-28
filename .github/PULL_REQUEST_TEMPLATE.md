@@ -10,6 +10,8 @@
 
 <!-- What should be true after this change? State the intended outcome concisely without restating ELI5. -->
 
+- [ ] For `-- old-version-safe: <reason>` migrations, ReviewMan confirms the reason against the previous version’s code, or returns CHANGES NEEDED.
+
 ## Proposal
 
 <!-- Explain the high-level design and why it achieves the goal. Make it understandable to a reader without much project background. Keep implementation details to a minimum. -->

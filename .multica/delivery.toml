@@ -1,0 +1,11 @@
+# Delivery classes (RC-308): what a merged change still needs before its issue is done.
+# none = done at merge, pipeline = done once deployed, unlisted = live (deploy and check).
+# A trailing "/" covers a directory; a pattern without "/" matches the file name anywhere.
+# No "*.md" here: some Markdown ships with the product.
+none = [
+  "docs/", "apps/docs/content/", "design/", "fork-features/", "FORK-FEATURES.md",
+  "README*.md", "VISION*.md", "SELF_HOSTING*.md", "AGENTS.md", "CLAUDE.md",
+  "CONTRIBUTING.md", "SECURITY.md", "CLI_AND_DAEMON.md", "CLI_INSTALL.md",
+  "e2e/", "*_test.go", "*.test.ts", "*.test.tsx", "*.test.mjs", "*.test.sh",
+]
+pipeline = [".github/"]

@@ -33,7 +33,7 @@ Sont exclus :
 - les serveurs qui appartiennent déjà à un environnement déclaré, listés une seule fois, sous cet environnement ;
 - les serveurs d'exécutions qui ne sont pas liées à une tâche, comme les sessions de chat.
 
-Un serveur détecté n'a un lien que si son port répond en HTTP ou HTTPS, quel que soit le statut. Les bases de données et autres services sont listés sans lien et ne sont jamais exposés sur votre tailnet. Un serveur encore en cours de démarrage obtient son lien lors d'une analyse ultérieure.
+Un serveur détecté n'a un lien que si son port répond en HTTP ou HTTPS, quel que soit le statut. Les bases de données et autres services sont listés sans lien et ne sont jamais exposés sur votre tailnet. Un serveur encore en cours de démarrage obtient son lien lors d'une analyse ultérieure. Les points de débogage, comme le port DevTools d'un navigateur headless ou l'inspecteur d'un runtime, ne sont jamais listés ni exposés.
 
 Une app de bureau (par exemple une app Electron) est listée une seule fois, comme une app, et non port par port. Elle n'a pas d'URL ; depuis Multica Desktop sur le même appareil, **Afficher la fenêtre** la met au premier plan. Ses ports de débogage à distance ne sont pas proposés comme liens.
 

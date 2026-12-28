@@ -117,6 +117,8 @@ multica workspace resume
 
 ## Opérations courantes sur les tâches
 
+La création par agent ou jeton exige `--project <id>` ou `--parent <issue>` ; `--project ""` choisit explicitement aucun projet (API : `project_id: null`). Utilisez `multica project list` ou `multica project create --title <name> --repo <url>`. Le CLI avertit si un dépôt cité dans la description ne figure dans aucun projet visible. La création web humaine et la création rapide restent inchangées.
+
 ```bash
 # Consulter et rechercher
 multica issue list
@@ -137,6 +139,8 @@ multica issue comment pin <comment-id>
 multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
+
+`multica issue search` cherche dans les titres, les descriptions et les commentaires. Dans un espace de travail qui compte beaucoup de commentaires, il arrive que tous ne puissent pas être parcourus à temps. La commande affiche alors les tâches trouvées par titre et description, avec un avertissement sur stderr ; avec `--output json`, le résultat contient `"comments_incomplete": true`. Une tâche qui ne correspond que par un commentaire peut manquer : restreignez la recherche avec `--project <project-id>` ou réessayez plus tard.
 
 Lisez les descriptions ou commentaires longs depuis stdin pour ne pas avoir à gérer les retours à la ligne et les guillemets :
 
@@ -166,7 +170,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 Un `@Nom` isolé dans le texte d’un commentaire reste du texte brut. La CLI affiche un avertissement sur stderr sans résoudre les noms, modifier le commentaire ni faire échouer la commande. Pour mentionner un agent, un membre ou une équipe, utilisez le lien canonique avec son type et son ID, par exemple `[@Nom](mention://agent/<id>)`. Le code, les liens, les adresses e-mail et les noms de paquets ou chemins sont exclus de ce diagnostic.
 
-Sur une tâche déléguée par un autre agent, `issue comment add` peut renvoyer `no_agent_route: true`. La CLI indique aussi sur la sortie d’erreur qu’aucune mention ou règle d’équipe n’a déclenché d’agent. Vérifiez le lien de mention et les réveils existants uniquement si un autre agent doit prendre le relais. Les réponses directes à une demande humaine et les réveils programmés par l’agent pour lui-même ne produisent pas cet avis. Les anciennes versions du serveur omettent ce champ.
+`issue comment add` renvoie `no_agent_route: true` lorsque le commentaire n’a déclenché aucun agent alors qu’il répond à un autre agent, ou que la tâche est assignée à un autre agent ou à une équipe. La CLI l’indique aussi sur la sortie d’erreur. Si un autre agent doit encore intervenir et qu’aucun réveil ne le prévoit, mentionnez-le dans un nouveau commentaire. Les notes, les cartes de question et les commentaires où une personne mentionne d’autres personnes ne produisent pas cet avis. Les anciennes versions du serveur omettent ce champ ou ne le renvoient que pour un travail délégué par un autre agent.
 
 Seul un agent en cours d’exécution peut ajouter des [boutons d’action](/comments#reply-actions) à un commentaire. Répétez `--action` jusqu’à trois fois pour des actions distinctes. Dans cet exemple, un membre peut terminer la tâche et résoudre la discussion séparément.
 
@@ -179,6 +183,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 Si `issue comment add` expire ou perd sa connexion, le commentaire est peut-être déjà enregistré. Dans une exécution d'agent, relancer la même commande est sans risque : la CLI envoie une clé d'idempotence dérivée de l'exécution, de la tâche, du commentaire parent, du contenu, des options `--steer` et `--steer-active`, des valeurs de `--action` après résolution ainsi que des chemins et du contenu des pièces jointes, et le serveur renvoie le commentaire enregistré au lieu de le publier une seconde fois. Ailleurs, passez la même `--idempotency-key <key>` à chaque tentative pour obtenir la même protection. Les serveurs plus anciens ignorent la clé.
 
 Quand un agent a besoin de la décision d'une personne, il publie une carte de question avec `issue question ask` plutôt qu'un commentaire ordinaire. `--file` est un fichier JSON avec les questions et leurs options (le format est dans `multica issue question ask --help`), `--content-file` ajoute un texte au-dessus de la carte, `--attachment` joint des images et des fichiers à ce texte, et `--parent` fonctionne comme pour `issue comment add`. La question est la réponse du run dans cette discussion seulement : l'agent répond aux autres discussions que traite le run, puis termine son tour, et la réponse arrive comme une réponse qui lance son run suivant. Voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent).
+
+Ajoutez `--scope-file <path>` (un fichier commité dans un checkout) pour lier la question à ce fichier : la réponse d'un membre est conservée avec le contenu actuel du fichier, et `multica issue question revoke <answer-comment-id>` la retire.
 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
@@ -254,6 +260,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` ne renvoie que les commentaires de premier niveau, chacun avec son nombre de réponses et l'heure de sa dernière activité.
+- Sans filtre de portée, `comment list` renvoie par défaut les 200 commentaires les plus récents (en préservant les parents nécessaires aux réponses et en affichant `--before` / `--before-id` sur stderr pour parcourir les commentaires plus anciens ; dédupliquez par `id` entre les pages) ; passez `--limit` (jusqu'à 2000) pour une fenêtre plus large.
 - `--summary` réduit chaque commentaire à un court aperçu.
 - `--compact` s'applique à la sortie JSON et retire les champs sans information (comme l'`issue_id` répété et les tableaux vides).
 - Avec `--compact`, la sortie JSON omet aussi `question` et `question_answer` mais conserve l’état de la carte. `question_open: true` indique une question en attente, `question_answer_comment_id` identifie la réponse et `question_dismissed: true` indique une fermeture sans réponse.
@@ -368,6 +375,10 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `agent update --mcp-config null` efface la configuration MCP.
 - `--custom-args` est un tableau JSON placé à la fin des arguments de lancement. Choisissez le modèle avec `--model` ; certains outils refusent un `--model` dans les arguments personnalisés.
 - `--permission-mode` détermine qui peut invoquer l'agent : `private` pour le propriétaire seul, ou `public_to` avec `--public-to-workspace` ou `--public-to-member <user-id>`. `--visibility private|workspace` est l'ancienne forme, convertie en `--permission-mode` ; si les deux sont fournis, `--permission-mode` l'emporte. Sur Multica Cloud, `--public-to-member` nécessite le forfait Business ou Scale ; voir [Forfaits et facturation](/billing#business-features).
+
+Dans le JSON `--runtime-config` d’un agent, définissez `"issue_session_policy": "fresh"` pour démarrer chaque exécution de tâche sans reprendre la session ni le répertoire de travail géré de l’exécution précédente. Cette option s’applique aussi aux relances. Conservez les autres clés quand vous modifiez un agent existant. Supprimez cette clé pour rétablir la reprise de session par défaut.
+
+Pour un dossier local lié, `in_place` utilise toujours le dossier configuré et `worktree` peut reprendre une branche existante pour la même tâche et le même agent.
 
 ### Historique d'exécution d'un agent
 
@@ -516,7 +527,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | Consulter ou mettre à jour le profil de l'utilisateur actuel |
 | `auth`, `login`, `setup` | Se connecter, vérifier l'état de l'authentification et initialiser une connexion |
 | `config` | Consulter ou modifier la configuration locale du profil CLI actuel |
+| `api` | Appeler tout point d'accès de l'API auquel vous avez déjà accès |
 | `update`, `version` | Mettre à jour le CLI ou afficher la version |
+
+## Appeler l'API directement [#api]
+
+`multica api <method> <path>` envoie une requête avec le profil, l'espace de travail et la connexion en cours, puis affiche la réponse. Utilisez-la quand aucune commande dédiée ne couvre l'action. Le serveur applique les mêmes contrôles d'accès que d'habitude.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+Le chemin doit commencer par `/api/` ; les redirections ne sont pas suivies, un statut hors 2xx donne un code de sortie non nul, et toute méthode autre que `GET` demande confirmation sauf avec `--yes` (obligatoire quand le corps vient de l'entrée standard). Le corps se passe avec `--field key=value` (chaînes) ou `--input <file|->` (JSON). Dans une exécution d'agent, seul `GET` est autorisé.
+
+## Autres actions [#more-actions]
+
+Ces commandes affichent du JSON. Celles qui retirent quelque chose, ainsi que `agent cancel-tasks`, demandent confirmation ; `--yes` l'évite. Certaines sont réservées aux personnes et le serveur les refuse aux agents.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## ID et formats de sortie
 
@@ -597,7 +655,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `pull-requests <id>` | Lister les PR associées | |
 | | `pull-requests link <id> <pr-url>` | Associer une PR synchronisée dont le titre et la branche ne contiennent pas la clé de la tâche | Rétablit aussi une PR retirée avec `unlink` |
 | | `pull-requests unlink <id> <pr>` | Retirer une PR associée sans qu'elle soit réassociée automatiquement | `<pr>` : URL, numéro ou id de la PR |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Gérer les commentaires | `add` : `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key` ; `update` : `--expected-revision` (obligatoire), `--content` / `--content-stdin` / `--content-file` ; `list` : `--limit`, `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`, `--before`, `--before-id` ; `pin` / `unpin` : épingler ou désépingler des commentaires sur une tâche |
 | | `question ask <issue-id>` | Publier une carte de question dont dépend le prochain run de l'agent ; voir [Répondre à la question d'un agent](/comments#répondre-à-la-question-dun-agent) | `--file` (obligatoire ; questions en JSON), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | Lister l'activité et les commentaires dans l'ordre chronologique | `--action` (répétable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Gérer les réveils de tâche ; voir [Réveils de tâche](/issue-wakeups) | `create` / `update` : `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, conditions `--until-*`, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file` ; `checkin` : `--note` |
@@ -684,6 +742,7 @@ Migration depuis l'ancien découpage CSV : remplacez `--attachment a,b` par `--a
 | | `autostart enable/disable/status` | Enregistrer ou retirer le démarrage à l'ouverture de session pour le profil courant | `status` : `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | Consulter et gérer les runtimes | `usage` : `--days` (90 par défaut, 365 au maximum) ; `update` : `--target-version` (obligatoire), `--wait` ; `delete` : `--cascade` dissocie les agents, préserve leurs données et annule leurs exécutions. Cette option est indisponible pour les instances d’un profil personnalisé existant. |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | Modifier sans redémarrage le nombre maximal de tâches simultanées (1–100) du daemon d'un runtime, sur n'importe quelle machine ; le daemon l'enregistre dans son profil. La valeur s'applique à tous les runtimes de cette machine. Réservé au propriétaire du runtime, connecté en tant que personne (les administrateurs de l'espace de travail ne le peuvent pas), et le daemon doit être en ligne | `--output` |
+| | `pause/resume/drain <runtime-id>` | Mettre en pause toute la machine d'un runtime (`--reason` ajoute une note), la laisser reprendre des exécutions, ou déplacer ses exécutions vers des machines de secours avant de l'éteindre. Voir [Mettre une machine en pause ou la vidanger](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | Gérer les profils de runtime personnalisés | `create` : `--display-name`, `--command-name` (tous deux obligatoires), `--runtime-type` (ou l'ancien `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (tableau JSON) ; `update` : `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` les efface) |
 | | `profile set-path/unset-path <profile-id>` | Fixer le chemin d'un exécutable local (local uniquement, jamais envoyé au serveur) | `set-path` exige un chemin absolu avec `--path` |
 | `env` | `start <name>` / `stop <name>` / `list` | Démarrer, arrêter ou lister les environnements déclarés de cette tâche ; uniquement pendant l'exécution d'un agent. Voir [Environnements](/environments) | `start` : `--wait` (`true` par défaut) ; toutes : `--output` (`table` ou `json`) |
@@ -715,3 +774,5 @@ Il passe entièrement par votre CLI authentifié et n'accorde aucun accès qui l
 - [Authentification et jetons](/auth-tokens) — créer, renouveler et révoquer des PAT.
 - [Dépannage](/troubleshooting) — diagnostiquer les erreurs de commande et les exécutions qui ne démarrent jamais.
 - [Créer et configurer un agent](/agents-create) — la sémantique complète de chaque champ de `agent create`.
+
+Avec `holds_step`, seule l’étape indiquée attend la réponse. L’agent poursuit le reste et passe à `cheese_decision` uniquement quand aucun travail indépendant ne reste. Sans ce champ, toute la tâche attend. Fermer une carte limitée ne change jamais le statut. À la reprise, l’agent vérifie les autres validations et définit lui-même le statut.

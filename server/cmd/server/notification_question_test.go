@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -41,7 +42,7 @@ func TestNotification_AgentQuestionGoesToAskerAndRetiresOnAnswer(t *testing.T) {
 	}
 
 	const agentID = "00000000-0000-4000-8000-0000000000a1"
-	const question = `{"questions":[{"id":"scope","type":"single","title":"Which orders?","options":[{"id":"a","label":"Current filter"},{"id":"b","label":"All orders"}],"allow_other":true}]}`
+	const question = `{"questions":[{"id":"scope","type":"single","title":"Which orders?","options":[{"id":"a","label":"Current filter"},{"id":"b","label":"All orders","recommended":true}],"allow_other":true}]}`
 	var questionID string
 	if err := testPool.QueryRow(context.Background(), `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, question)
@@ -78,6 +79,15 @@ func TestNotification_AgentQuestionGoesToAskerAndRetiresOnAnswer(t *testing.T) {
 		t.Fatalf("asker must not also get new_comment, got %d", active)
 	}
 	for _, item := range inboxItemsForRecipient(t, queries, askerID) {
+		if item.Type == "agent_question" {
+			var details map[string]string
+			if err := json.Unmarshal(item.Details, &details); err != nil {
+				t.Fatal(err)
+			}
+			if details["question_title"] != "Which orders?" || details["question_recommendation"] != "All orders" || details["question_count"] != "1" {
+				t.Fatalf("question row details = %s", item.Details)
+			}
+		}
 		if item.Type == "agent_question" && item.Severity != "action_required" {
 			t.Fatalf("agent_question severity = %q, want action_required", item.Severity)
 		}
@@ -132,7 +142,7 @@ func TestActorAutoArchiveKeepsOpenQuestions(t *testing.T) {
 		}
 	}
 
-	inbox.ArchiveActorIssueInbox(context.Background(), queries, bus, testWorkspaceID, issueID, "member", testUserID, inbox.AutoArchiveAgentTriggerPref)
+	inbox.ArchiveActorIssueInbox(context.Background(), queries, bus, testWorkspaceID, issueID, "member", testUserID, pgtype.Timestamptz{}, inbox.AutoArchiveAgentTriggerPref)
 
 	if active, _ := countInboxByTypeForRecipient(t, testUserID, "agent_question"); active != 1 {
 		t.Fatalf("the open question's reminder must stay, active=%d", active)

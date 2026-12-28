@@ -117,6 +117,8 @@ multica workspace resume
 
 ## Common issue operations
 
+Agent and token-authenticated issue creation requires `--project <id>` or `--parent <issue>`; use `--project ""` for no project on purpose (API: `project_id: null`). Find or create projects with `multica project list` and `multica project create --title <name> --repo <url>`. The CLI warns when a repository named in the description is attached to no visible project. Human web creation and quick-create are unchanged.
+
 ```bash
 # View and search
 multica issue list
@@ -137,6 +139,8 @@ multica issue comment pin <comment-id>
 multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
+
+`multica issue search` matches titles, descriptions, and comments. In a workspace with many comments, the comments may not all be searched in time. The command then lists the title and description matches and prints a note on stderr; with `--output json`, the result carries `"comments_incomplete": true`. An issue that matches only in a comment may be missing, so narrow the search with `--project <project-id>` or try again later.
 
 Read long descriptions or comments from stdin to avoid dealing with newlines and quoting:
 
@@ -166,7 +170,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 Bare `@Name` in comment prose is plain text. The CLI warns on stderr without resolving names, changing the comment or failing the command. To mention an agent, member or squad, use the canonical link with its type and ID, such as `[@Name](mention://agent/<id>)`. Code, links, email addresses and package/path tokens are excluded from this diagnostic.
 
-For work delegated by another agent, `issue comment add` can return `no_agent_route: true` on the worker’s issue. The CLI also reports on stderr that no mention or squad rule triggered an agent. Check the link and existing wakeups only if someone still needs to act. Direct replies to human requests and self-scheduled wakeups stay quiet. Older servers omit this field.
+`issue comment add` returns `no_agent_route: true` when the comment triggered no agent although it replies to another agent, or the issue is assigned to another agent or squad. The CLI also reports this on stderr. If another agent still needs to act and no wakeup covers it, mention that agent in a follow-up. Notes, question cards, and comments in which a person mentions other people stay quiet. Older servers omit this field or return it only for work delegated by another agent.
 
 Only an agent run can add [action buttons](/comments#reply-actions) to a comment. Repeat `--action` up to three times with distinct actions. For example, these buttons let a member mark the issue done or resolve the thread independently.
 
@@ -179,6 +183,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 If `issue comment add` times out or loses its connection, the comment may already be saved. Inside an agent run, you can safely repeat the same command. The CLI sends an idempotency key derived from the run, issue, parent comment, content, `--steer` and `--steer-active` settings, resolved `--action` values, and attachment paths and contents. If the key matches, the server returns the saved comment. Elsewhere, pass the same `--idempotency-key <key>` on each attempt to get the same protection. Older servers ignore the key.
 
 When an agent needs a person's decision, it posts a question card with `issue question ask` instead of a plain comment. `--file` is a JSON file with the questions and their options (`multica issue question ask --help` shows the format), `--content-file` adds text above the card, `--attachment` adds images and files to that text, and `--parent` works as in `issue comment add`. The question is the run's reply for that thread only: the agent replies to any other threads the run answers, then ends its turn, and the answer arrives as a reply that starts its next run. See [Answer an agent's question](/comments#answer-an-agents-question).
+
+Add `--scope-file <path>` (a committed file in a checkout) to tie the question to that file: a member's answer is kept with the file's current content, and `multica issue question revoke <answer-comment-id>` withdraws it.
 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
@@ -254,6 +260,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` returns only top-level comments, each with its reply count and last activity time.
+- Unscoped `comment list` reads return the newest 200 comments by default (preserving ancestor roots for replies and emitting `--before` / `--before-id` on stderr to page older comments; deduplicate by `id` across pages); pass `--limit` (up to 2000) when you need a wider window.
 - `--summary` clips each comment to a short preview.
 - `--compact` applies to JSON output and drops fields that carry no information (such as the echoed `issue_id` and empty arrays).
 - With `--compact`, JSON also omits `question` and `question_answer` but keeps the card’s state. Look for `question_open: true` on a pending question, `question_answer_comment_id` on an answered one, or `question_dismissed: true` on one closed without an answer.
@@ -368,6 +375,10 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `agent update --mcp-config null` clears the MCP configuration.
 - `--custom-args` is a JSON array placed at the end of the launch arguments. Choose the model with `--model`; some tools reject `--model` inside custom arguments.
 - `--permission-mode` controls who can invoke the agent: `private` for the owner only, or `public_to` with `--public-to-workspace` or `--public-to-member <user-id>`. `--visibility private|workspace` is the older form and maps onto `--permission-mode`; when both are given, `--permission-mode` wins. On Multica Cloud, `--public-to-member` requires the Business or Scale plan; see [Plans and billing](/billing#business-features).
+
+Set `"issue_session_policy": "fresh"` in an agent’s `--runtime-config` JSON to start each issue run without resuming the previous session or reusing its managed work directory. This also applies to issue retries. Keep the other runtime configuration keys when updating an existing agent. Remove the key to restore the default session reuse.
+
+For a linked local directory, `in_place` still uses the configured folder, and `worktree` can continue an existing branch for the same issue and agent.
 
 ### Agent run history
 
@@ -531,7 +542,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | View or update the current user's profile |
 | `auth`, `login`, `setup` | Log in, check auth status, and initialize a connection |
 | `config` | View or edit the current CLI profile's local configuration |
+| `api` | Call any API endpoint you already have access to |
 | `update`, `version` | Update the CLI or print the version |
+
+## Call the API directly [#api]
+
+`multica api <method> <path>` sends one request with the current profile, workspace, and login, and prints the response. Use it when no named command covers an action. The server applies the same access checks as usual.
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+The path must start with `/api/`; redirects are not followed, a non-2xx status exits non-zero, and every method other than `GET` asks first unless you pass `--yes` (required when the body comes from stdin). Send a body with `--field key=value` (strings) or `--input <file|->` (JSON). Inside an agent run only `GET` is allowed.
+
+## More actions [#more-actions]
+
+These print JSON. Commands that remove something, and `agent cancel-tasks`, ask first; `--yes` skips. Some are reserved for people, and the server refuses them for agents.
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## IDs and output formats
 
@@ -612,7 +670,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `pull-requests <id>` | List linked PRs | |
 | | `pull-requests link <id> <pr-url>` | Link a synced PR whose title and branch lack the issue key | Also restores a PR removed with `unlink` |
 | | `pull-requests unlink <id> <pr>` | Remove a linked PR and keep it removed | `<pr>` is the PR URL, its number, or its id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`; `pin` / `unpin`: pin or unpin comments on an issue |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | Manage comments | `add`: `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--action`, `--steer`, `--steer-active`, `--idempotency-key`; `update`: `--expected-revision` (required), `--content` / `--content-stdin` / `--content-file`; `list`: `--limit`, `--since`, `--thread`, `--tail`, `--recent`, `--roots-only`, `--summary`, `--compact`, `--full`, `--before`, `--before-id`; `pin` / `unpin`: pin or unpin comments on an issue |
 | | `question ask <issue-id>` | Post a question card an agent's next run is waiting on; see [Answer an agent's question](/comments#answer-an-agents-question) | `--file` (required; JSON questions), `--content` / `--content-stdin` / `--content-file`, `--parent`, `--attachment`, `--idempotency-key` |
 | | `timeline <id>` | List activity records and comments in time order | `--action` (repeatable), `--activity-only`, `--since`, `--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | Manage issue wakeups; see [Issue wakeups](/issue-wakeups) | `create` / `update`: `--agent-id`, `--kind` (`event`, `at`, `every`, `cron`), `--event`, `--mode` (`once`, `continuous`), `--max-fires`, `--at` / `--after`, `--every`, `--cron`, `--timezone`, `--until-*` conditions, `--expires-in` / `--expires-at`, `--instruction` / `--instruction-file`; `checkin`: `--note` |
@@ -699,6 +757,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs. Unavailable for instances of an existing custom profile. |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | Change the max concurrent tasks (1–100) of the daemon behind a runtime, on any machine, without a restart; the daemon saves it to its profile. It applies to every runtime on that machine. Only the runtime owner, signed in as a person, can do this (workspace admins cannot), and the daemon must be online | `--output` |
+| | `pause/resume/drain <runtime-id>` | Pause a runtime's whole machine (`--reason` adds a note), let it take runs again, or move its runs to backup machines before a shutdown. See [Pause and drain a machine](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (JSON array); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` clears) |
 | | `profile set-path/unset-path <profile-id>` | Pin a local executable path (local only, never uploaded to the server) | `set-path` requires `--path` with an absolute path |
 | `env` | `start <name>` / `stop <name>` / `list` | Start, stop, or list this issue's declared environments; only inside an agent run. See [Environments](/environments) | `start`: `--wait` (default `true`); all: `--output` (`table` or `json`) |
@@ -730,3 +789,5 @@ It runs entirely through your authenticated CLI and grants no access of its own 
 - [Authentication and tokens](/auth-tokens) — creating, renewing, and revoking PATs.
 - [Troubleshooting](/troubleshooting) — diagnosing command errors and runs that never start.
 - [Create and configure an agent](/agents-create) — the full semantics of every `agent create` field.
+
+When a card sets `holds_step`, it shows “Only this step waits” and keeps other work moving. Only that step waits for the answer; the agent moves the issue to `cheese_decision` itself when no independent work remains. Without this field, the existing whole-issue wait applies. Closing a scoped card never changes the issue status. On resume, the agent checks remaining gates and sets status itself.

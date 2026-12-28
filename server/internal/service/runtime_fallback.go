@@ -26,16 +26,18 @@ const (
 	runtimeFallbackAgentTimeout = 5 * time.Second
 )
 
-// Reasons stored on agent_runtime_move. The first four say why the runtime an
-// agent left could not be used.
+// Reasons stored on agent_runtime_move.
 const (
-	RuntimeMoveOffline    = "offline"
-	RuntimeMovePaused     = "paused"
-	RuntimeMoveRemoved    = "removed"
-	RuntimeMoveNoAccess   = "no_access"
-	RuntimeMoveRecovered  = "recovered"
-	RuntimeMoveManual     = "manual"
-	RuntimeMoveOrderSaved = "order_saved"
+	RuntimeMoveOffline      = "offline"
+	RuntimeMovePaused       = "paused"
+	RuntimeMoveExhausted    = "exhausted"
+	RuntimeMoveProviderHeld = "provider_held"
+	RuntimeMoveCacheHeld    = "cache_held"
+	RuntimeMoveRemoved      = "removed"
+	RuntimeMoveNoAccess     = "no_access"
+	RuntimeMoveRecovered    = "recovered"
+	RuntimeMoveManual       = "manual"
+	RuntimeMoveOrderSaved   = "order_saved"
 )
 
 var (
@@ -46,8 +48,7 @@ var (
 type fallbackEntry = db.ListRuntimeFallbackEntriesRow
 
 // RuntimeFallbackBlocked says why an entry cannot take work now, or "" when it
-// can. This is the only trigger for a fallback: a further one, such as a
-// provider account that is out of quota, belongs here.
+// can. This is the only trigger for a fallback.
 func RuntimeFallbackBlocked(e fallbackEntry) string {
 	switch {
 	case !e.RuntimePresent:
@@ -60,6 +61,12 @@ func RuntimeFallbackBlocked(e fallbackEntry) string {
 		return RuntimeMoveOffline
 	case e.Paused:
 		return RuntimeMovePaused
+	case e.Exhausted:
+		return RuntimeMoveExhausted
+	case e.ProviderHeld:
+		return RuntimeMoveProviderHeld
+	case e.CacheHeld:
+		return RuntimeMoveCacheHeld
 	}
 	return ""
 }
@@ -116,7 +123,7 @@ func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, moved
 	if s.Now != nil {
 		now = s.Now()
 	}
-	rows, err := s.Queries.ListRuntimeFallbackEntries(ctx, pgtype.UUID{})
+	rows, err := s.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{Now: pgtype.Timestamptz{Time: now, Valid: true}})
 	if err != nil {
 		return 0, 0, fmt.Errorf("list runtime fallback entries: %w", err)
 	}
@@ -136,6 +143,7 @@ func (s *TaskService) RunRuntimeFallback(ctx context.Context) (candidates, moved
 		}
 		start = end
 	}
+	s.noticeExhaustedProviders(ctx, rows)
 	return len(rows), moved, nil
 }
 
@@ -200,7 +208,11 @@ func (s *TaskService) applyRuntimeFallback(ctx context.Context, to fallbackEntry
 			if rt.Status != "online" || rt.PausedAt.Valid || !fallbackAccessAllowed(to, rt) {
 				return errFallbackStale
 			}
-			return nil
+			held, err := qtx.RuntimeCacheHeld(ctx, db.RuntimeCacheHeldParams{ID: rt.ID, AtTime: pgtype.Timestamptz{Time: s.now(), Valid: true}})
+			if held {
+				return errFallbackStale
+			}
+			return err
 		})
 		if err != nil {
 			return err
@@ -329,7 +341,8 @@ func (s *TaskService) BackupRuntime(ctx context.Context, agent db.Agent, leaving
 			return agent.RuntimeID, nil
 		}
 	}
-	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, agent.ID)
+	entries, err := s.Queries.ListRuntimeFallbackEntries(ctx, db.ListRuntimeFallbackEntriesParams{
+		AgentID: agent.ID, WorkspaceID: agent.WorkspaceID, Now: pgtype.Timestamptz{Time: s.now(), Valid: true}})
 	if err != nil || len(entries) == 0 || !entries[0].Enabled {
 		return pgtype.UUID{}, err
 	}

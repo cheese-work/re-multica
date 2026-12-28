@@ -11,12 +11,15 @@ import "net/http"
 const BasePath = "/v1"
 
 const (
+	PathIssues        = "/issues"
 	PathContext       = "/context"
 	PathIssue         = "/issues/{issue_ref}"
 	PathIssueComments = "/issues/{issue_ref}/comments"
 	PathTaskMessages  = "/tasks/{task_id}/messages"
 	PathStorageScope  = "/storage/{scope}"
 	PathStorageValue  = "/storage/{scope}/{key}"
+
+	PathRepositoryToken = "/github/repository-token"
 )
 
 type ContractKind string
@@ -56,6 +59,9 @@ var sharedRateLimits = []RateLimitProfile{RateLimitUserDefault, RateLimitPluginS
 var pluginRateLimits = []RateLimitProfile{RateLimitPluginStrict}
 
 var Operations = []Operation{
+	{Method: http.MethodGet, Path: "/docs", Contract: ContractSharedResource, Policy: OperationPolicy{Credentials: sharedCredentials, Scope: "docs:read", Risk: RiskRead, Audit: AuditPlanned, RateLimits: sharedRateLimits}},
+	{Method: http.MethodGet, Path: "/docs/{doc_id}", Contract: ContractSharedResource, Policy: OperationPolicy{Credentials: sharedCredentials, Scope: "docs:read", Risk: RiskRead, Audit: AuditPlanned, RateLimits: sharedRateLimits}},
+	{Method: http.MethodGet, Path: PathIssues, Contract: ContractSharedResource, Policy: OperationPolicy{Credentials: sharedCredentials, Scope: "issues:read", Risk: RiskRead, Audit: AuditPlanned, RateLimits: sharedRateLimits}},
 	{Method: http.MethodGet, Path: PathContext, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: pluginCredentials, Risk: RiskRead, Audit: AuditNotRequired, RateLimits: pluginRateLimits}},
 	{Method: http.MethodGet, Path: PathIssue, Contract: ContractSharedResource, Policy: OperationPolicy{Credentials: sharedCredentials, Scope: "issues:read", Risk: RiskRead, Audit: AuditPlanned, RateLimits: sharedRateLimits}},
 	{Method: http.MethodPatch, Path: PathIssue, Contract: ContractSharedResource, Policy: OperationPolicy{Credentials: sharedCredentials, Scope: "issues:write", Risk: RiskContentWrite, Audit: AuditPlanned, RateLimits: sharedRateLimits}},
@@ -66,4 +72,5 @@ var Operations = []Operation{
 	{Method: http.MethodGet, Path: PathStorageValue, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: pluginCredentials, Risk: RiskRead, Audit: AuditNotRequired, RateLimits: pluginRateLimits}},
 	{Method: http.MethodPut, Path: PathStorageValue, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: pluginCredentials, Risk: RiskContentWrite, Audit: AuditPlanned, RateLimits: pluginRateLimits}},
 	{Method: http.MethodDelete, Path: PathStorageValue, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: pluginCredentials, Risk: RiskContentWrite, Audit: AuditPlanned, RateLimits: pluginRateLimits}},
+	{Method: http.MethodPost, Path: PathRepositoryToken, Contract: ContractPluginExtension, Policy: OperationPolicy{Credentials: []CredentialKind{CredentialPluginInstall}, Scope: "repositories:read", Risk: RiskHigh, Audit: AuditEnforced, RateLimits: pluginRateLimits}},
 }

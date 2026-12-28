@@ -1146,6 +1146,22 @@ func TestGetAgent_ResponseHasNoCustomEnv(t *testing.T) {
 	if typed.CustomEnvKeyCount != 1 {
 		t.Errorf("typed.CustomEnvKeyCount expected 1, got %d", typed.CustomEnvKeyCount)
 	}
+	if typed.HasCustomHermesHome {
+		t.Errorf("has_custom_hermes_home expected false without HERMES_HOME")
+	}
+
+	// HERMES_HOME is reported as a flag; its value stays off the wire.
+	if _, err := testPool.Exec(ctx, `UPDATE agent SET custom_env = '{"HERMES_HOME": "/srv/profiles/x"}' WHERE id = $1`, agentID); err != nil {
+		t.Fatalf("failed to set HERMES_HOME: %v", err)
+	}
+	w = httptest.NewRecorder()
+	testHandler.GetAgent(w, req)
+	if got, _ := rawJSONResponse(t, w.Body.Bytes())["has_custom_hermes_home"].(bool); !got {
+		t.Errorf("has_custom_hermes_home expected true: %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "/srv/profiles/x") {
+		t.Errorf("HERMES_HOME value must not appear in agent response")
+	}
 }
 
 // TestListAgents_ResponseHasNoCustomEnv mirrors the GetAgent guard for

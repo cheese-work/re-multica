@@ -31,6 +31,11 @@ func (h *Handler) checkDeployments(ctx context.Context) error {
 	if h.DeployAncestry == nil {
 		return nil
 	}
+	// First, so a newly classified merge is checked in the same sweep. A failure
+	// here must not hold back the checks and releases below.
+	if err := h.classifyMergedPullRequests(ctx); err != nil {
+		slog.Warn("delivery: unclassified merges not listed", "err", err)
+	}
 	sweep := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	for {
 		batch, err := h.listDeploymentChecks(ctx, sweep)
@@ -83,16 +88,34 @@ func (h *Handler) recordDeliveryClass(ctx context.Context, pr db.GithubPullReque
 		return
 	}
 	// The merge is acted on once, so GitHub hanging up on the webhook must not
-	// leave it unclassified.
-	ctx = context.WithoutCancel(ctx)
+	// cancel its first classification.
+	h.classifyDelivery(context.WithoutCancel(ctx), pr)
+}
+
+// classifyMergedPullRequests retries the merges that have no class: made with the
+// gate off, or whose classification failed. One batch per sweep, each pull
+// request at most hourly.
+func (h *Handler) classifyMergedPullRequests(ctx context.Context) error {
+	due, err := h.Queries.ClaimUnclassifiedPullRequests(ctx)
+	for _, pr := range due {
+		h.classifyDelivery(ctx, pr)
+	}
+	return err
+}
+
+// classifyDelivery asks GitHub for a merged pull request's class and stores the
+// answer; a failure stores only the attempt.
+func (h *Handler) classifyDelivery(ctx context.Context, pr db.GithubPullRequest) {
 	classifyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	class, err := h.DeployAncestry.DeliveryClass(classifyCtx, pr.InstallationID, pr.RepoOwner, pr.RepoName, pr.PrNumber)
-	if err == nil {
-		err = h.Queries.SetPullRequestDeliveryClass(ctx, db.SetPullRequestDeliveryClassParams{ID: pr.ID, DeliveryClass: class})
-	}
 	if err != nil {
 		slog.Warn("delivery: merged pull request not classified", "err", err, "pr_id", uuidToString(pr.ID))
+	}
+	if err := h.Queries.SetPullRequestDeliveryClass(ctx, db.SetPullRequestDeliveryClassParams{
+		ID: pr.ID, DeliveryClass: pgtype.Text{String: class, Valid: err == nil},
+	}); err != nil {
+		slog.Warn("delivery: classification not stored", "err", err, "pr_id", uuidToString(pr.ID))
 	}
 }
 
@@ -101,6 +124,9 @@ func (h *Handler) RunDeploymentChecks(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
+		if err := h.recordServerDeployment(ctx); err != nil {
+			slog.Warn("deployment: server observation failed", "err", err)
+		}
 		if err := h.checkDeployments(ctx); err != nil {
 			slog.Warn("deployment: sweep failed", "err", err)
 		}
@@ -110,6 +136,38 @@ func (h *Handler) RunDeploymentChecks(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// recordServerDeployment trusts linked commits after 20m (CD verify timeout: 15m).
+// Keep process start time fixed so retries cannot supersede a later deployment.
+func (h *Handler) recordServerDeployment(ctx context.Context) error {
+	if !deploySHARe.MatchString(h.ServerCommit) || h.ServerStartedAt.IsZero() || time.Since(h.ServerStartedAt) < 20*time.Minute {
+		return nil
+	}
+	workspaces, err := h.Queries.ListServerDeploymentWorkspaces(ctx)
+	if err != nil {
+		return err
+	}
+	for _, ws := range workspaces {
+		if err := h.saveDeployment(ctx, ws, "cheese-work", "re-multica", "live", h.ServerCommit, h.ServerStartedAt, -1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListDeployments is a workspace-authenticated, read-only view.
+func (h *Handler) ListDeployments(w http.ResponseWriter, r *http.Request) {
+	ws := h.resolveWorkspaceID(r)
+	if _, ok := h.requireWorkspaceMember(w, r, ws, "workspace not found"); !ok {
+		return
+	}
+	rows, err := h.Queries.ListLiveDeployments(r.Context(), parseUUID(ws))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list deployments")
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, owner, repo, environment, sha string, at time.Time, statusID int64) error {
@@ -123,7 +181,7 @@ func (h *Handler) saveDeployment(ctx context.Context, workspaceID pgtype.UUID, o
 var (
 	deployRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 	// A full commit id: a branch or short sha could mean another commit later.
-	deploySHARe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	deploySHARe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
 // RecordDeployment (POST /api/deployments/record) is how a workspace owner or
@@ -205,7 +263,7 @@ func (h *Handler) handleDeploymentStatusEvent(ctx context.Context, body []byte) 
 	}
 	env := strings.ToLower(p.DeploymentStatus.Environment)
 	owner, repo, sha := p.Repository.Owner.Login, p.Repository.Name, p.Deployment.SHA
-	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || sha == "" || p.DeploymentStatus.CreatedAt.IsZero() || p.DeploymentStatus.ID <= 0 {
+	if !service.ValidDeployEnvironment(env) || owner == "" || repo == "" || !deploySHARe.MatchString(sha) || p.DeploymentStatus.CreatedAt.IsZero() || p.DeploymentStatus.ID <= 0 {
 		return nil
 	}
 	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, p.Installation.ID)

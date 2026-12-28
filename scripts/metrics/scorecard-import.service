@@ -1,0 +1,9 @@
+[Unit]
+Description=Import issue scorecard metrics
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/scorecard-import.env
+ExecStart=/bin/sh -c 'exec python3 "$METRICS_LIB/import_scorecard.py" --issue "$METRICS_ISSUE_ID" --workspace-id "$METRICS_WORKSPACE_ID" --apply'
+TimeoutStartSec=5min
+UMask=0077

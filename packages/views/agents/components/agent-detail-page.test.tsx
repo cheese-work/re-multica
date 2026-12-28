@@ -157,6 +157,11 @@ vi.mock("./agent-advanced-settings", () => ({
       </div>
     ),
 }));
+vi.mock("./agent-run-timeline", () => ({
+  AgentRunTimeline: ({ runId, issueRef }: { runId: string; issueRef: string }) => (
+    <div>run:{runId} issue:{issueRef}</div>
+  ),
+}));
 vi.mock("./agent-work-dialog", () => ({
   AgentWorkDialog: ({
     open,
@@ -704,6 +709,12 @@ describe("AgentDetailPage layout", () => {
 });
 
 describe("AgentDetailPage deep links", () => {
+  it("opens the timeline of the run named by ?run= and ?issue=", async () => {
+    renderPage("run=run-1&issue=issue-1");
+    expect(await screen.findByText("run:run-1 issue:issue-1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assign work" })).not.toBeInTheDocument();
+  });
+
   it("opens Settings at the section named by ?view=", async () => {
     renderPage("view=general&focus=conversation_starters");
     expect(await screen.findByTestId("advanced-settings")).toHaveTextContent(

@@ -202,6 +202,22 @@ func failedTimeoutTask(t *testing.T, f *delegatedFailureFixture, svc *TaskServic
 	return task
 }
 
+// RC-726: a refused resume that the daemon's fresh session did not recover has
+// no further retry, so the issue must not stay in_progress.
+func TestRefusedResumeBlocksInProgressIssue(t *testing.T) {
+	f, svc := seedDelegatedFailureFixture(t)
+	dbfx.New(f.pool, f.workspaceID, f.userID).Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.workerIssue)
+	id := f.insertWorkerTask(t, "running", "comment", 2, 2)
+	errMsg := "hermes session/prompt failed: unknown_execution: do not resend accepted input"
+	if _, err := svc.FailTask(t.Context(), id, errMsg, "", "", "", "agent_error.provider_server_error", false, "", ""); err != nil {
+		t.Fatalf("FailTask: %v", err)
+	}
+	status, notes := workerIssueState(t, f)
+	if status != "blocked" || !strings.Contains(notes, "refused to resume") {
+		t.Fatalf("status = %q, comments = %q; want blocked with its explanation", status, notes)
+	}
+}
+
 // A deliberate wait or an unfinished run still resumes the issue, so an
 // exhausted failure beside it leaves the status alone.
 func TestExhaustedTransientRetriesLeavePendingWorkAlone(t *testing.T) {

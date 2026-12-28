@@ -16,6 +16,7 @@ import { AgentAdvancedSettings, type AdvancedSection } from "./agent-advanced-se
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: () => ({ data: undefined, isSuccess: false }),
+  useQueryClient: () => ({ invalidateQueries: async () => {} }),
 }));
 vi.mock("../../common/avatar-upload-control", () => ({
   AvatarUploadControl: () => <div data-testid="avatar-upload" />,

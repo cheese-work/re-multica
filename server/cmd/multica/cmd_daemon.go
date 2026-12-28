@@ -26,6 +26,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon"
+	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 	logger_pkg "github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/selfexec"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -604,13 +605,30 @@ func runDaemonStart(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	foreground, _ := cmd.Flags().GetBool("foreground")
+	warnOccupiedWorkspacesRootFlag(cmd, foreground)
 	if foreground {
 		return runDaemonForeground(cmd)
 	}
 	return runDaemonBackground(cmd)
 }
 
+// refuseUnguardedStart keeps a managed daemon inside its service unit, which
+// runs the launch guard. Only the unit's own foreground start names the journal.
+func refuseUnguardedStart(foreground bool) error {
+	journal, err := updatetx.SelfJournal()
+	if err != nil {
+		return fmt.Errorf("cannot tell whether this install is managed: %w", err)
+	}
+	if journal == "" || foreground && filepath.Clean(os.Getenv("MULTICA_DAEMON_UPDATE_JOURNAL")) == filepath.Clean(journal) {
+		return nil
+	}
+	return errors.New("this install is managed by an update helper: start or restart the daemon with its service unit")
+}
+
 func runDaemonBackground(cmd *cobra.Command) error {
+	if err := refuseUnguardedStart(false); err != nil {
+		return err
+	}
 	profile := resolveProfile(cmd)
 	healthPort := resolveHealthPort(profile)
 
@@ -1037,6 +1055,9 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 }
 
 func runDaemonForeground(cmd *cobra.Command) (retErr error) {
+	if err := refuseUnguardedStart(true); err != nil {
+		return err
+	}
 	consoleUnshared := util.EnsureHiddenConsole()
 	toTerminal, toFile := daemonForegroundLogSinks(logger_pkg.StderrIsTerminal(), consoleUnshared)
 
@@ -1235,6 +1256,7 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	// can mark those runtimes as "managed" and hide CLI self-update UI.
 	cfg.LaunchedBy = os.Getenv("MULTICA_LAUNCHED_BY")
 	handoff := os.Getenv("MULTICA_DAEMON_HANDOFF") == "1"
+	cfg.HandoffSuccessor = handoff
 	lock, err = acquireDaemonProfileLock(profile, handoff)
 	if err != nil {
 		return err
@@ -1492,6 +1514,9 @@ func runDaemonRestart(cmd *cobra.Command, args []string) error {
 	if err := requireHumanLocalCommand("daemon restart"); err != nil {
 		return err
 	}
+	if err := refuseUnguardedStart(false); err != nil {
+		return err // before anything stops the unit's daemon
+	}
 	profile := resolveProfile(cmd)
 	if err := requireKnownProfile(profile); err != nil {
 		return err
@@ -1747,11 +1772,11 @@ func daemonStatusHealthPort(cmd *cobra.Command) (int, error) {
 		return resolveHealthPort(profile), nil
 	}
 	if profile != "" {
-		return 0, fmt.Errorf("daemon status --profile is not available inside a daemon-managed task")
+		return 0, fmt.Errorf("daemon status --profile is not available inside a daemon-managed task%s", taskMarkerHint())
 	}
 	raw := strings.TrimSpace(os.Getenv("MULTICA_DAEMON_PORT"))
 	if raw == "" {
-		return 0, fmt.Errorf("daemon status inside a daemon-managed task requires the daemon-injected MULTICA_DAEMON_PORT")
+		return 0, fmt.Errorf("daemon status inside a daemon-managed task requires the daemon-injected MULTICA_DAEMON_PORT%s", taskMarkerHint())
 	}
 	port, err := strconv.Atoi(raw)
 	if err != nil || port <= 0 {

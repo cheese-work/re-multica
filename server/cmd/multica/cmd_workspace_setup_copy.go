@@ -226,7 +226,8 @@ func (s *workspaceSetup) runCheck(ctx context.Context) error {
 	}
 	var issue map[string]any
 	err := s.dst.PostJSON(ctx, "/api/issues", map[string]any{
-		"title": workspaceSetupCheckTitle, "description": workspaceSetupCheckPrompt, "status": "todo",
+		"project_id": nil, // Setup checks intentionally have no project.
+		"title":      workspaceSetupCheckTitle, "description": workspaceSetupCheckPrompt, "status": "todo",
 		"assignee_type": "agent", "assignee_id": s.relink(agentID), "allow_duplicate": true,
 	}, &issue)
 	if err != nil {

@@ -19,6 +19,8 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { AppLink, useNavigation } from "../../navigation";
+import type { Agent } from "@multica/core/types";
+import { useListedRuntimeNote } from "../components/agent-runtime-place";
 import { useT } from "../../i18n";
 import { CreateFlowFooter } from "./create-agent-footer";
 import { AgentCreateShell } from "./create-shell";
@@ -97,6 +99,7 @@ export function AgentCreatedPage({ agentId }: { agentId: string }) {
                 {t(($) => $.creation_studio.done.runs_on, {
                   runtime: runtimeDisplayLabel(runtime),
                 })}
+                {agent && <PlaceNote agent={agent} />}
               </p>
             ) : null}
             {squadId && squadsLoading ? (
@@ -208,4 +211,10 @@ function DoneAction({
       {body}
     </button>
   );
+}
+
+/** A new agent has no order yet; one added since shows here. */
+function PlaceNote({ agent }: { agent: Agent }) {
+  const note = useListedRuntimeNote(agent);
+  return note ? <span className="block">{note}</span> : null;
 }

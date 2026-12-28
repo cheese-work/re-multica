@@ -33,7 +33,7 @@ These are left out:
 - servers that already belong to a declared environment, which are listed once, under that environment;
 - servers from runs that are not on an issue, such as chat sessions.
 
-A detected server gets a link only when its port answers HTTP or HTTPS, with any status. Databases and other services are listed without one and are never bridged to your tailnet. A server that is still starting gets its link on a later scan.
+A detected server gets a link only when its port answers HTTP or HTTPS, with any status. Databases and other services are listed without one and are never bridged to your tailnet. A server that is still starting gets its link on a later scan. Debugger endpoints, such as the DevTools port of a headless browser or a runtime inspector, are never listed or bridged.
 
 A desktop app (for example an Electron app) is listed once as an app instead of as a list of ports. It has no URL; from Multica Desktop on the same machine, **Switch to window** brings it forward. Its remote-debugging ports are not offered as links.
 

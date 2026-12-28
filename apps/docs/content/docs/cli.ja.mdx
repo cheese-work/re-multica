@@ -117,6 +117,8 @@ multica workspace resume
 
 ## よく使うタスク操作
 
+エージェントやトークンによる課題作成には `--project <id>` または `--parent <issue>` が必要です。意図的にプロジェクトを指定しない場合は `--project ""`（API: `project_id: null`）を使います。`multica project list` と `multica project create --title <name> --repo <url>` で確認・作成できます。説明内のリポジトリが表示可能なプロジェクトに未登録なら CLI が警告します。Web の手動作成とクイック作成は変更されません。
+
 ```bash
 # 表示と検索
 multica issue list
@@ -137,6 +139,8 @@ multica issue comment pin <comment-id>
 multica issue comment unpin <comment-id>
 multica issue runs MUL-123
 ```
+
+`multica issue search` はタイトル、説明、コメントを検索します。コメントの多いワークスペースでは、時間内にすべてのコメントを検索できないことがあります。その場合はタイトルと説明に一致したタスクだけを表示し、stderr に注意を出力します。`--output json` では結果に `"comments_incomplete": true` が含まれます。コメントにだけ一致するタスクは漏れている可能性があるため、`--project <project-id>` で範囲を絞るか、時間をおいて再実行してください。
 
 長い説明やコメントは stdin から読み込むと、改行や引用符の扱いに悩まずに済みます:
 
@@ -166,7 +170,7 @@ multica issue comment add MUL-123 --content-file note.md --steer-active
 
 コメント本文の単独の `@名前` は通常のテキストです。CLI は名前を解決したり、コメントを変更したり、コマンドを失敗させたりせず、stderr に警告を表示します。エージェント、メンバー、スクワッドをメンションするには、`[@名前](mention://agent/<id>)` のように、対象の種類と ID を含む正規のリンクを使ってください。コード、リンク、メールアドレス、パッケージ名やパスはこの診断の対象外です。
 
-別のエージェントから委任されたタスクで `issue comment add` を実行すると、`no_agent_route: true` が返ることがあります。CLI はメンションやスクワッドのルールでどのエージェントも起動しなかったことを標準エラー出力にも表示します。引き継ぎが必要な場合のみ、メンションのリンクと既存のウェイクアップ設定を確認してください。人からの依頼への直接の返信や、自分で設定したウェイクアップによる実行にはこの通知は出ません。旧バージョンのサーバーはこのフィールドを返しません。
+コメントが別のエージェントへの返信である場合、またはタスクの担当が別のエージェントかスクワッドである場合に、そのコメントでどのエージェントも起動しなかったときは、`issue comment add` が `no_agent_route: true` を返します。CLI は標準エラー出力にも表示します。別のエージェントの対応がまだ必要で、それをカバーするウェイクアップがなければ、続けてコメントを投稿し、そのエージェントをメンションしてください。メモ、質問カード、人が他のメンバーをメンションしたコメントにはこの通知は出ません。旧バージョンのサーバーは、このフィールドを返さないか、別のエージェントから委任された作業でのみ返します。
 
 コメントに[操作ボタン](/comments#reply-actions)を追加できるのは実行中のエージェントだけです。異なる操作を `--action` で最大 3 回指定できます。次の例では、メンバーがタスクの完了と議論の解決を個別に選べます。
 
@@ -179,6 +183,8 @@ multica issue comment add MUL-123 --content-file result.md --action status=done 
 `issue comment add` がタイムアウトしたり接続が切れたりした場合でも、コメントはすでに保存されている可能性があります。エージェントの実行中であれば、同じコマンドをそのまま再実行して問題ありません。CLI は実行、タスク、親コメント、内容、`--steer` と `--steer-active` の指定、解決済みの `--action` の値、添付ファイルのパスと内容から冪等キーを生成し、サーバーは保存済みのコメントを返して二重に投稿しません。それ以外の場面では、毎回同じ `--idempotency-key <key>` を渡すと同じ保護が得られます。古いサーバーはこのキーを無視します。
 
 人の判断が必要なとき、エージェントは通常のコメントではなく `issue question ask` で質問カードを投稿します。`--file` は質問と選択肢を書いた JSON ファイル（形式は `multica issue question ask --help`）、`--content-file` はカードの上に表示する説明、`--attachment` は説明に添える画像やファイル、`--parent` は `issue comment add` と同じです。質問はそのスレッドへの返信にあたります。エージェントはこの実行で答える他のスレッドにも返信してからターンを終え、回答は返信として届いて次の実行を開始します。[エージェントの質問に答える](/comments#エージェントの質問に答える)も参照してください。
+
+`--scope-file <path>`(チェックアウト内のコミット済みファイル)を付けると、質問をそのファイルに紐づけます。メンバーの回答はファイルの現在の内容とともに保存され、`multica issue question revoke <answer-comment-id>` で取り消せます。
 
 ```bash
 multica issue question ask MUL-123 --file questions.json --content-file why.md --attachment ./mockup.png --parent <comment-id>
@@ -254,6 +260,7 @@ multica issue comment list MUL-123 --thread <comment-id> --tail 5 --output json 
 ```
 
 - `--roots-only` はトップレベルのコメントだけを返し、それぞれに返信数と最終アクティビティ時刻が付きます。
+- 範囲指定のない `comment list` はデフォルトで最新 200 件のコメントを返します（返信の親チェーンを保持し、過去のコメントを辿るための `--before` / `--before-id` を stderr に出力します。ページをまたぐ場合は `id` で重複を除外してください）。より広い範囲が必要な場合は `--limit`（最大 2000）を指定してください。
 - `--summary` は各コメントを短いプレビューに切り詰めます。
 - `--compact` は JSON 出力にだけ効き、情報のないフィールド（繰り返される `issue_id`、空の配列など）を省きます。
 - `--compact` を指定すると、JSON から `question` と `question_answer` も省かれ、カードの状態は残ります。回答待ちなら `question_open: true`、回答済みなら `question_answer_comment_id`、未回答のまま閉じた場合は `question_dismissed: true` が返ります。
@@ -368,6 +375,10 @@ multica agent update <agent-id> --mcp-config-file ./mcp.json
 - `agent update --mcp-config null` で MCP 設定を消去します。
 - `--custom-args` は JSON 配列で、起動引数の最後に置かれます。モデルは `--model` で選んでください。カスタム引数の中の `--model` を受け付けないツールもあります。
 - エージェントを呼び出せる人は `--permission-mode` で決めます。`private` は所有者だけ、`public_to` は `--public-to-workspace` または `--public-to-member <user-id>` と組み合わせます。`--visibility private|workspace` は古い書き方で、`--permission-mode` に対応付けられます。両方を指定した場合は `--permission-mode` が優先されます。Multica Cloud では `--public-to-member` に Business または Scale プランが必要です。[プランと請求](/billing#business-features)を参照してください。
+
+エージェントの `--runtime-config` の JSON に `"issue_session_policy": "fresh"` を設定すると、タスクの実行時に前回のセッションや管理対象の作業ディレクトリを引き継ぎません。タスクの再実行にも適用されます。既存のエージェントを更新するときは、他の設定キーを保持してください。このキーを削除すると、既定のセッション再利用に戻ります。
+
+ローカルディレクトリをリンクしている場合、`in_place` は引き続き設定済みのフォルダーを使用し、`worktree` は同じタスクとエージェントの既存ブランチを引き継げます。
 
 ### エージェントの実行履歴
 
@@ -516,7 +527,54 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `user profile` | 現在のユーザーのプロフィールを表示・更新 |
 | `auth`、`login`、`setup` | サインイン、認証状態の確認、接続の初期化 |
 | `config` | 現在の CLI プロファイルのローカル設定を表示・編集 |
+| `api` | すでに権限のある任意の API エンドポイントを呼び出す |
 | `update`、`version` | CLI の更新とバージョンの表示 |
+
+## API を直接呼び出す [#api]
+
+`multica api <method> <path>` は、現在のプロファイル、ワークスペース、ログインでリクエストを 1 件送信し、レスポンスを出力します。対応する専用コマンドがない操作に使います。サーバーのアクセス権チェックは通常どおり適用されます。
+
+```bash
+multica api GET /api/runtimes
+multica api GET '/api/issues?limit=5'
+```
+
+パスは `/api/` で始まる必要があります。リダイレクトは追従せず、2xx 以外のステータスは非ゼロで終了し、`GET` 以外のメソッドは `--yes` を付けない限り確認を求めます（本文を標準入力から読む場合は必須です）。本文は `--field key=value`（文字列）または `--input <file|->`（JSON）で指定します。エージェントの実行内では `GET` のみ使えます。
+
+## その他の操作 [#more-actions]
+
+いずれも JSON を出力します。削除を行うコマンドと `agent cancel-tasks` は確認を求めます（`--yes` で省略）。一部は人間専用で、エージェントからの実行はサーバーが拒否します。
+
+```bash
+multica runtime restart <runtime-id>
+multica runtime cancel-restart <runtime-id> <restart-id>
+multica runtime cancel-update <runtime-id> <update-id>
+multica runtime rate-limits [runtime-id]
+multica agent runtime-order get <agent-id>
+multica agent runtime-order set <agent-id> --runtime-ids <id,id>
+multica agent runtime-order set <agent-id> --clear
+multica agent cancel-tasks <agent-id>
+multica agent skills enable|disable <agent-id> <skill-id>
+multica autopilot replay-delivery <autopilot-id> <delivery-id>
+multica autopilot run-get <autopilot-id> <run-id>
+multica autopilot collaborator-add <autopilot-id> <member>
+multica autopilot collaborator-remove <autopilot-id> <member>
+multica issue reassign-task <task-id> --to <agent>
+multica issue task-usage <task-id>
+multica issue environment list <issue-id>
+multica issue environment restart|logs <issue-id> <environment-id>
+multica issue read|unread <issue-id>
+multica workspace invitation list [workspace-id]
+multica workspace invitation revoke <invitation-id> [workspace-id]
+multica workspace member set-role <member> <role> [workspace-id]
+multica workspace member remove <member> [workspace-id]
+multica workspace plugin list [workspace-id]
+multica workspace plugin enable|disable <installation-id> [workspace-id]
+multica doc delete <doc>
+multica doc comment resolve|reopen <doc> <comment-id>
+multica skill version list <skill-id>
+multica skill version get|restore <skill-id> <version>
+```
 
 ## ID と出力形式
 
@@ -589,7 +647,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `pull-requests <id>` | 関連付けられた PR を一覧 | |
 | | `pull-requests link <id> <pr-url>` | タイトルとブランチにタスクキーがない同期済み PR を関連付け | `unlink` で外した PR の復元にも使えます |
 | | `pull-requests unlink <id> <pr>` | 関連付けた PR を外し、以後自動で関連付けない | `<pr>` は PR の URL、番号、または id |
-| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`；`pin` / `unpin`: タスクのコメントをピン留めまたは解除 |
+| | `comment list/add/update/delete/resolve/unresolve/pin/unpin` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--action`、`--steer`、`--steer-active`、`--idempotency-key`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--limit`、`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full`、`--before`、`--before-id`；`pin` / `unpin`: タスクのコメントをピン留めまたは解除 |
 | | `question ask <issue-id>` | エージェントの次の実行が待つ質問カードを投稿；[エージェントの質問に答える](/comments#エージェントの質問に答える)を参照 | `--file`（必須、JSON の質問）、`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`、`--idempotency-key` |
 | | `timeline <id>` | アクティビティ記録とコメントを時系列で表示 | `--action`（繰り返し可）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | タスクのウェイクアップを管理。詳しくは[タスクのウェイクアップ](/issue-wakeups) | `create` / `update`: `--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--mode`（`once`、`continuous`）、`--max-fires`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`: `--note` |
@@ -676,6 +734,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `autostart enable/disable/status` | 現在のプロファイルのログイン時自動起動を登録・解除 | `status`: `--output` |
 | `runtime` | `list/usage/activity/update/rename/delete` | ランタイムを表示・管理 | `usage`: `--days`（既定 90、最大 365）；`update`: `--target-version`（必須）、`--wait`；`delete`: `--cascade` はエージェントの紐付けを解除し、データを保持して実行をキャンセルします。既存のカスタムプロファイルのインスタンスには使えません。 |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | 任意のマシンにあるランタイムのデーモンの最大同時タスク数（1–100）を再起動なしで変更し、デーモンがプロファイルに保存します。そのマシンのすべてのランタイムに適用されます。実行できるのはランタイムの所有者（本人としてのサインイン）のみで（ワークスペース管理者は不可）、デーモンがオンラインである必要があります | `--output` |
+| | `pause/resume/drain <runtime-id>` | ランタイムのマシン全体を一時停止する（`--reason` でメモを追加）、実行の受け付けを再開する、または電源を切る前に実行を予備のマシンへ移します。[マシンの一時停止とドレイン](/fork-runtimes#pause-and-drain)を参照 | `--output` |
 | | `profile list/create/update/delete` | カスタムランタイムプロファイルを管理 | `create`: `--display-name`、`--command-name`（いずれも必須）、`--runtime-type`（または古い `--protocol-family`）、`--daemon-id`、`--description`、`--fixed-args`（JSON 配列）；`update`: `--daemon-id`、`--enabled`、`--fixed-args`（`'[]'` で消去） |
 | | `profile set-path/unset-path <profile-id>` | ローカルの実行ファイルパスを固定（ローカルのみ有効。サーバーには送信されません） | `set-path` では `--path` に絶対パスを指定 |
 | `env` | `start <name>` / `stop <name>` / `list` | このタスクの宣言された環境を起動・停止・一覧表示。エージェントの実行の中でのみ使えます。[環境](/environments)を参照 | `start`: `--wait`（既定 `true`）；すべて: `--output`（`table` または `json`） |
@@ -707,3 +766,5 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 - [認証とトークン](/auth-tokens) — PAT の作成、更新、失効。
 - [トラブルシューティング](/troubleshooting) — コマンドのエラーと、いつまでも開始しない実行の診断。
 - [エージェントの作成と設定](/agents-create) — `agent create` 各フィールドの完全な意味。
+
+`holds_step` がある場合、指定したステップだけが回答を待ちます。エージェントは他の作業を続け、独立した作業がなくなった場合のみ `cheese_decision` に変更します。省略時は従来どおり課題全体が待機します。 対象ステップのカードを閉じても課題の状態は変わりません。再開時にエージェントが残りの承認を確認し、状態を設定します。

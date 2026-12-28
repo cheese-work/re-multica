@@ -184,6 +184,9 @@ func TestWorkspaceSetupCopiesTeam(t *testing.T) {
 	if err := runSetupForTest(t); err != nil {
 		t.Fatal(err)
 	}
+	if project, present := s.rows["ws-new/issues"][0]["project_id"]; !present || project != nil {
+		t.Fatalf("check issue must explicitly select no project: %v", s.rows["ws-new/issues"][0])
+	}
 	s.assertComplete(t)
 	if got := s.workspaces[1]["context"]; got != nil {
 		t.Errorf("context = %v, want it copied only with --copy-context", got)

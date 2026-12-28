@@ -99,7 +99,7 @@ func init() {
 			write: false,
 			definition: map[string]any{
 				"name":        toolSearch,
-				"description": "Search across Multica issues, docs, and projects in one call. Returns compact matches with web deep links.",
+				"description": "Search across Multica issues, docs, and projects in one call. Returns compact matches with web deep links. comments_incomplete=true means issue comments were not fully searched in time: issues then lists title and description matches only, so one that matches in a comment may be missing.",
 				"annotations": readAnnotations,
 				"inputSchema": map[string]any{
 					"type": "object",
@@ -280,7 +280,7 @@ func init() {
 						"description":     strProp("Markdown issue description."),
 						"status":          strProp("Status key (e.g. backlog, todo, in_progress). Defaults to workspace default."),
 						"priority":        strProp("Priority: urgent, high, medium, low, or none."),
-						"project_id":      strProp("Optional project UUID."),
+						"project_id":      map[string]any{"type": []string{"string", "null"}, "description": "Project UUID, or null to deliberately choose no project. Supply project_id or parent_issue_id when creating an issue. Empty string is invalid; omit project_id to inherit from a parent."},
 						"parent_issue_id": strProp("Optional parent issue UUID."),
 						"assignee_type":   strProp("Assignee kind: member, agent, or squad (required when assignee_id is set)."),
 						"assignee_id":     strProp("Assignee UUID: user_id from list_members for members, or id from list_agents_and_squads for agents and squads."),

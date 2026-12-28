@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Keeps product UI on semantic visual tokens instead of raw Tailwind palette
- * colors, raw elevation shadows, arbitrary var-shadows, hand-written
+ * colors, raw elevation shadows, arbitrary var-shadows, the
+ * ineffective `max-@*` container variant, hand-written
  * `ease-[cubic-bezier(...)]` curves, or arbitrary `z-[...]` layers.
  *
  * Semantic tokens live in `packages/ui/styles/tokens.css` and
@@ -86,6 +87,10 @@ function utilityName(token) {
 }
 
 function classify(token) {
+  // The v4 form is `@max-*`; `max-@*` compiles to nothing.
+  if (/(?:^|:)max-@/.test(token)) {
+    return "reversed-container-variant";
+  }
   const utility = utilityName(token);
   if (rawColorRe.test(utility)) {
     return "raw-color";
@@ -117,6 +122,7 @@ function classify(token) {
 }
 
 const HINTS = {
+  "reversed-container-variant": "write the container variant as @max-* (e.g. @max-2xl:hidden)",
   "raw-color": "use a semantic color token (e.g. text-warning, bg-success/10, border-destructive/30)",
   "raw-shadow": "use a semantic elevation token (shadow-surface, shadow-menu, shadow-floating, shadow-tooltip)",
   "var-shadow": "use the @theme shadow alias (shadow-surface, shadow-menu, shadow-floating, shadow-page, shadow-board-card)",

@@ -35,6 +35,13 @@ test("rejects raw Tailwind palette colors, raw shadows, var shadows, cubic-bezie
   );
 });
 
+test("rejects the max-@ container variant, which Tailwind v4 silently ignores", () => {
+  assert.deepEqual(
+    findings(`const el = <p className="max-@2xl:hidden dark:max-@md:mt-2 @max-2xl:hidden @2xl:block max-sm:-ml-2" />;`),
+    ["reversed-container-variant:max-@2xl:hidden", "reversed-container-variant:dark:max-@md:mt-2"],
+  );
+});
+
 test("rejects undefined role-named type scale steps", () => {
   assert.deepEqual(
     findings(`

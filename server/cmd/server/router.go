@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -110,6 +109,9 @@ var corsExposedHeaders = append([]string{
 	"ETag",
 	"X-Request-ID",
 	handler.HeaderCommentsTruncated,
+	handler.HeaderCommentsContextIncomplete,
+	handler.HeaderNextBefore,
+	handler.HeaderNextBeforeID,
 	handler.HeaderTimelineTruncated,
 	handler.HeaderActiveRunsTruncated,
 	handler.HeaderAgentTasksNextCursor,
@@ -148,6 +150,10 @@ func newSecretBox(envVar string, key []byte) (*secretbox.Box, error) {
 
 func registerPluginActionRoutes(r chi.Router, h *handler.Handler) {
 	r.Get(publicapiv1.PathContext, h.GetPluginContext)
+	r.Post(publicapiv1.PathRepositoryToken, h.IssuePluginRepositoryToken)
+	r.Get(publicapiv1.PathIssues, h.ListPluginIssues)
+	r.Get("/docs", h.ListPluginDocs)
+	r.Get("/docs/{doc_id}", h.GetPluginDoc)
 	r.Get(publicapiv1.PathIssue, h.GetPluginIssue)
 	r.Patch(publicapiv1.PathIssue, h.PatchPluginIssue)
 	r.Get(publicapiv1.PathIssueComments, h.ListPluginComments)
@@ -206,33 +212,6 @@ func pluginActionBaseURL(publicURL string) string {
 		return ""
 	}
 	return publicURL + publicapiv1.BasePath
-}
-
-// parseTrustedProxies parses a comma-separated list of CIDR prefixes from the
-// MULTICA_TRUSTED_PROXIES env var. Invalid entries are dropped with a single
-// warn-line per entry rather than crashing the server — a typo in one CIDR
-// shouldn't take the whole API down. Returns nil for empty input, which the
-// rate limiter treats as "trust no proxy headers, use RemoteAddr only".
-func parseTrustedProxies(raw string) []netip.Prefix {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	var out []netip.Prefix
-	for _, part := range strings.Split(raw, ",") {
-		s := strings.TrimSpace(part)
-		if s == "" {
-			continue
-		}
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			slog.Warn("MULTICA_TRUSTED_PROXIES: ignoring invalid CIDR",
-				"value", s, "error", err)
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
 }
 
 // normalizeServerVersion maps the unstamped "dev" default (main.go's
@@ -500,7 +479,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		VCSIntegrationEnabled:          os.Getenv("MULTICA_VCS_INTEGRATION_ENABLED") == "true",
 		PublicURL:                      strings.TrimRight(strings.TrimSpace(os.Getenv("MULTICA_PUBLIC_URL")), "/"),
 		AppURL:                         appURLFromEnv(),
-		TrustedProxies:                 parseTrustedProxies(os.Getenv("MULTICA_TRUSTED_PROXIES")),
+		TrustedProxies:                 middleware.TrustedProxiesFromEnv(os.Getenv),
 		CloudURL:                       strings.TrimSpace(os.Getenv("MULTICA_CLOUD_URL")),
 		CloudServiceToken:              strings.TrimSpace(os.Getenv("MULTICA_CLOUD_SERVICE_TOKEN")),
 		CloudTimeout:                   35 * time.Second,
@@ -1462,10 +1441,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	}
 
 	// Composio integration (MUL-3720). Gated by COMPOSIO_API_KEY plus the
-	// composio_mcp_apps feature flag. The env var is the project-scoped key the
+	// composio_mcp_apps feature flag, which also gates Connected Apps as a whole:
+	// those run without a Composio key when MULTICA_APPS_SECRET_KEY is set. The env var is the project-scoped key the
 	// standalone SDK authenticates Composio with (sent as x-api-key; the project
 	// is resolved from the key, so NO project id is configured). When unset or
-	// flag-disabled the whole block is skipped and the composio HTTP handlers
+	// flag-disabled the composio HTTP handlers
 	// return 503; existing deployments are unaffected. An operator opts in by
 	// setting COMPOSIO_API_KEY plus a callback base
 	// (COMPOSIO_CALLBACK_BASE_URL, falling back to MULTICA_PUBLIC_URL). The
@@ -1475,10 +1455,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// COMPOSIO_STATE_SECRET, or a key derived from JWT_SECRET when that is unset.
 	// COMPOSIO_BASE_URL replaces the Composio API root; local environments set
 	// it to scripts/fake-composio.mjs. Unset means the real Composio API.
-	if composioAPIKey := strings.TrimSpace(os.Getenv("COMPOSIO_API_KEY")); composioAPIKey != "" {
-		if !featureflags.ComposioMCPAppsEnabled(context.Background(), opts.FeatureFlags) {
-			slog.Info("composio integration disabled (feature flag off)")
-		} else {
+	if !featureflags.ComposioMCPAppsEnabled(context.Background(), opts.FeatureFlags) {
+		slog.Info("composio integration disabled (feature flag off)")
+	} else {
+		if composioAPIKey := strings.TrimSpace(os.Getenv("COMPOSIO_API_KEY")); composioAPIKey != "" {
 			composioBaseURL := strings.TrimSpace(os.Getenv("COMPOSIO_BASE_URL"))
 			if composioBaseURL != "" {
 				slog.Warn("composio: COMPOSIO_BASE_URL overrides the Composio API", "base_url", composioBaseURL)
@@ -1507,64 +1487,69 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 						// Team Apps accounts are a paid feature (MUL-9491): the
 						// callback re-checks it right before writing an account.
 						svc.SetTeamConnectGate(h.TeamAppConnectGate)
-						// Connected Apps v2 (MUL-8516): runs reach their apps
-						// through the Multica gateway, which holds the Composio
-						// key and applies account rules and confirmations.
-						appsCfg := connectedapps.Config{
-							Queries:       queries,
-							TxStarter:     pool,
-							Composio:      svc,
-							TokenSecret:   connectedapps.DeriveTokenSecret(stateSecret),
-							PublicBaseURL: callbackBase,
-							Bus:           bus,
-						}
-						// Monthly app calls (MUL-10047) are metered only
-						// while Multica Cloud is connected.
-						if h.Entitlements != nil {
-							appsCfg.CallQuota = service.AppToolCallQuota{
-								Queries: queries, Entitlements: h.Entitlements, TxStarter: pool, Bus: bus,
-							}
-						}
-						// Remote MCP apps (MUL-9792) and native Feishu / Lark
-						// CLI app (MUL-11014) store OAuth tokens and app
-						// credentials at rest, so they share
-						// MULTICA_APPS_SECRET_KEY; without it both stay off
-						// and Composio apps work as before.
-						if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
-							if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
-								appsCfg.SecretBox, appsCfg.DB = box, pool
-							} else {
-								slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
-							}
-						} else {
-							logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
-						}
-						appsSvc, aerr := connectedapps.New(appsCfg)
-						if aerr != nil {
-							slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
-						} else {
-							appsSvc.SetResumer(h)
-							appsSvc.SetTeamConnectGate(h.TeamAppConnectGate)
-							h.ConnectedApps = appsSvc
-						}
-						// Stage 3 (MUL-3721) hook: feed the per-task MCP
-						// overlay builder into TaskService so every Enqueue*
-						// path attaches the initiator user's Composio session
-						// URL to the task row before the daemon claims it.
-						// taskSvc already exists by this point — it was
-						// constructed inside NewHandler — and exposes its
-						// Composio field for exactly this kind of late wiring,
-						// so no Handler-level mutation is needed.
-						if h.TaskService != nil && h.ConnectedApps != nil {
-							h.TaskService.Composio = h.ConnectedApps
-						}
 						slog.Info("composio integration enabled")
 					}
 				}
 			}
+		} else {
+			slog.Info("composio integration disabled (COMPOSIO_API_KEY not set)")
 		}
-	} else {
-		slog.Info("composio integration disabled (COMPOSIO_API_KEY not set)")
+
+		// Connected Apps v2 (MUL-8516): runs reach their apps
+		// through the Multica gateway, which holds the Composio
+		// key and applies account rules and confirmations.
+		appsCfg := connectedapps.Config{
+			Queries:         queries,
+			TxStarter:       pool,
+			Composio:        h.Composio,
+			TokenSecret:     connectedapps.DeriveTokenSecret(composioStateSecret()),
+			PublicBaseURL:   composioCallbackBaseURL(signupConfig.PublicURL),
+			FrontendBaseURL: appURLFromEnv(),
+			Bus:             bus,
+		}
+		// Monthly app calls (MUL-10047) are metered only
+		// while Multica Cloud is connected.
+		if h.Entitlements != nil {
+			appsCfg.CallQuota = service.AppToolCallQuota{
+				Queries: queries, Entitlements: h.Entitlements, TxStarter: pool, Bus: bus,
+			}
+		}
+		// Remote MCP apps (MUL-9792) and native Feishu / Lark
+		// CLI app (MUL-11014) store OAuth tokens and app
+		// credentials at rest, so they share
+		// MULTICA_APPS_SECRET_KEY; without it both stay off
+		// and Composio apps work as before. Without a
+		// Composio key these are the only apps there are.
+		if appsKey, kerr := secretbox.LoadKey("MULTICA_APPS_SECRET_KEY"); kerr == nil {
+			if box, berr := newSecretBox("MULTICA_APPS_SECRET_KEY", appsKey); berr == nil {
+				appsCfg.SecretBox, appsCfg.DB = box, pool
+			} else {
+				slog.Error("connected apps: secretbox.New failed; remote MCP and Feishu / Lark CLI apps disabled", "error", berr)
+			}
+		} else {
+			logSecretboxGateDisabled("connected apps: remote MCP and Feishu / Lark CLI apps", "MULTICA_APPS_SECRET_KEY", kerr)
+		}
+		appsCfg.Connectors = connectedapps.ConnectorsFromEnv(os.Getenv)
+		if appsCfg.Composio == nil && appsCfg.SecretBox == nil {
+			slog.Info("connected apps disabled (neither Composio nor MULTICA_APPS_SECRET_KEY)")
+		} else if appsSvc, aerr := connectedapps.New(appsCfg); aerr != nil {
+			slog.Error("connected apps: init failed; agents run without apps", "error", aerr)
+		} else {
+			appsSvc.SetResumer(h)
+			appsSvc.SetTeamConnectGate(h.TeamAppConnectGate)
+			h.ConnectedApps = appsSvc
+		}
+		// Stage 3 (MUL-3721) hook: feed the per-task MCP
+		// overlay builder into TaskService so every Enqueue*
+		// path attaches the initiator user's Composio session
+		// URL to the task row before the daemon claims it.
+		// taskSvc already exists by this point — it was
+		// constructed inside NewHandler — and exposes its
+		// Composio field for exactly this kind of late wiring,
+		// so no Handler-level mutation is needed.
+		if h.TaskService != nil && h.ConnectedApps != nil {
+			h.TaskService.Composio = h.ConnectedApps
+		}
 	}
 
 	// VCS at-rest encryption: the box encrypts per-workspace access tokens and
@@ -1690,8 +1675,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	r := chi.NewRouter()
 
+	// One trusted-proxy list (MULTICA_TRUSTED_PROXIES) for every consumer of
+	// the client address: RequestMetadata resolves it once per request, and
+	// the rate limiters, webhooks, request log and WebSocket origin check
+	// all read that result.
+	trustedProxies := signupConfig.TrustedProxies
+
 	// Global middleware
-	r.Use(chimw.RequestID)
+	r.Use(middleware.RequestMetadata(trustedProxies))
 	r.Use(middleware.ClientMetadata)
 	r.Use(middleware.RequestLogger)
 	if opts.HTTPMetrics != nil {
@@ -1704,10 +1695,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Share allowed origins with WebSocket origin checker.
 	realtime.SetAllowedOrigins(origins)
 
-	// Share the same trusted-proxy CIDRs (MULTICA_TRUSTED_PROXIES) so the
-	// WebSocket origin check honors X-Forwarded-Host only from trusted proxies,
-	// using one config source instead of a parallel one.
-	realtime.SetTrustedProxies(signupConfig.TrustedProxies)
+	// The WebSocket origin check honors X-Forwarded-Host only from the same
+	// trusted proxies.
+	realtime.SetTrustedProxies(trustedProxies)
 
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   origins,
@@ -1757,10 +1747,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// POST /api/docs/{id}/collab-ticket. The service calls back on its own
 	// listener (collabCallbackRouter), not this one.
 	if h.Collab != nil {
-		collabProxyTrust := middleware.ParseTrustedProxies(os.Getenv("RATE_LIMIT_TRUSTED_PROXIES"))
 		r.Get("/collab", h.Collab.Proxy(
 			envPositiveInt("COLLAB_MAX_SOCKETS_PER_CLIENT", defaultCollabMaxSocketsPerClient),
-			func(r *http.Request) string { return middleware.ClientIP(r, collabProxyTrust) },
+			func(r *http.Request) string { return middleware.RateLimitKey(r, trustedProxies) },
 		).ServeHTTP)
 		// A service still pointed at this listener hears why, instead of a
 		// 404 it would take for a deleted doc.
@@ -1802,7 +1791,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// with 503 if Redis is unavailable so an outage cannot disable brute-force
 	// protection. When REDIS_URL is unset (single-node self-host or local dev),
 	// fall back to a bounded in-memory per-IP limiter instead of a no-op.
-	trustedProxies := middleware.ParseTrustedProxies(os.Getenv("RATE_LIMIT_TRUSTED_PROXIES"))
 	redisConfigured := strings.TrimSpace(os.Getenv("REDIS_URL")) != ""
 	if rdb == nil {
 		if redisConfigured {
@@ -2084,6 +2072,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes", h.ListStoreThemes)
 		r.Get("/api/theme-store/themes/{themeId}/package", h.GetStoreThemePackage)
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
+		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
@@ -2106,6 +2095,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(h.RequireTrigger).Post("/api/me/onboarding/complete", h.CompleteOnboarding)
 		r.With(h.RequireTrigger).Post("/api/me/onboarding/cloud-waitlist", h.JoinCloudWaitlist)
 		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
+		r.With(handler.RequireHumanActor).Post("/api/me/layout-tour/seen", h.MarkLayoutTourSeen)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/dismiss", h.DismissStarPrompt)
@@ -2148,6 +2138,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/api/upload-file", h.UploadFile)
 		r.Post("/api/feedback", h.CreateFeedback)
 		r.With(handler.RequireHumanActor).Post("/api/client-usage", h.UpsertClientUsage)
+		r.With(handler.RequireHumanActor).Get("/api/me/desktop-clients", h.ListRecentDesktopClients)
 
 		// Note (MUL-4309): the generic OpenAI-compatible passthrough endpoints
 		// (POST /api/llm/v1/chat/completions[/stream]) were intentionally
@@ -2185,6 +2176,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
 					r.Get("/", h.GetWorkspace)
+					r.Get("/setup-manifest", h.InspectWorkspaceTemplate)
+					r.Post("/setup-plans", h.PlanWorkspaceSetup)
+					r.With(h.RequireSelf).Post("/setups", h.ApplyWorkspaceSetup)
+					r.With(h.RequireSelf).Post("/setups/{setupID}/stage", h.StageWorkspaceSetup)
+					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					r.With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
 					// Paid-feature states for read-only and upgrade UI; the
@@ -2580,6 +2576,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			})
 
 			// A person's attestation that a commit is deployed (RC-308).
+			r.Get("/api/deployments", h.ListDeployments)
 			r.With(handler.RequireHumanActor).Post("/api/deployments/record", h.RecordDeployment)
 
 			// Issues
@@ -2619,7 +2616,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/comments/trigger-preview", h.PreviewCommentTriggers)
 					r.Post("/comments", h.CreateComment)
 					r.Get("/comments/idempotent", h.LookupIdempotentComment)
-					r.Get("/comments", h.ListComments)
+					r.With(apiRateLimiter.HeavyCommentRead("id")).Get("/comments", h.ListComments)
 					r.Get("/pinned-comments", h.ListPinnedComments)
 					r.Get("/timeline", h.ListTimeline)
 					r.Get("/workflow-handoff", h.PreviewWorkflowHandoff)
@@ -2678,6 +2675,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Delete("/pull-requests/{prId}", h.UnlinkIssuePullRequest)
 					r.Post("/pull-requests/{prId}/agent-review-pass", h.RecordAgentReviewPass)
 					r.Put("/pr-auto-complete", h.SetIssuePRAutoComplete)
+					r.Get("/preview-proofs", h.ListPreviewProofs)
+					r.Post("/preview-proofs", h.CreatePreviewProof)
 				})
 			})
 
@@ -2939,6 +2938,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				// ...or closes it without answering (MUL-11760).
 				r.With(handler.RequireHumanActor).Post("/question-dismiss", h.DismissCommentQuestion)
+				r.With(handler.RequireHumanActor).Delete("/confirmed-answer", h.RevokeConfirmedAnswer)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
@@ -3049,6 +3049,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/failures/daily", h.GetDashboardFailuresDaily)
 				r.Get("/failures/by-agent", h.GetDashboardFailuresByAgent)
 				r.Get("/failures/by-squad", h.GetDashboardFailuresBySquad)
+				r.Get("/metrics", h.GetDashboardMetrics)
 			})
 
 			// Runtimes

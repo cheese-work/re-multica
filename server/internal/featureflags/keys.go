@@ -7,6 +7,12 @@ import (
 )
 
 const (
+	// DocsProjectScope enables project writes only after all replicas enforce their reads.
+	DocsProjectScope = "docs_project_scope"
+	// IssueStartPack gates expanded claim-time issue context. Off by default.
+	IssueStartPack = "issue_start_pack"
+	// WorkspaceOnboarding gates read-only setup inspection; off unless explicitly enabled.
+	WorkspaceOnboarding = "workspace_onboarding"
 	// BillingWorkspaceSubscriptions gates the workspace-scoped entitlement,
 	// Stripe Checkout, seat reconcile, and Billing Portal proxy surface. It is
 	// deliberately off by default so the main repository can ship before the
@@ -48,15 +54,6 @@ const (
 	// so internal dogfood workspaces can enable them on main without affecting
 	// external users (MUL-11612). Off by default; FF_MULTICA_V1 overrides globally.
 	MulticaV1 = "multica_v1"
-	// TwoFactorAuth turns on two-step verification for sign-in (MUL-11964):
-	// people can add a passkey or an authenticator app to their account, and
-	// an account that has one needs a second factor after its email code or
-	// Google sign-in, or signs in with its passkey alone. Off by default;
-	// FF_TWO_FACTOR_AUTH=true turns it on. It is a GLOBAL switch and also the
-	// way back: turning it off stops asking for a second factor, stops
-	// signing in by passkey and hides the settings, and keeps what people set
-	// up, so turning it on again restores it.
-	TwoFactorAuth = "two_factor_auth"
 	// AgentReviewStatus gates the agent-review commit status (RC-277): PASS
 	// recording and every GitHub App call it makes. Off unless a static rule or
 	// FF_AGENT_REVIEW_STATUS turns it on explicitly; any other value stays off.
@@ -120,10 +117,6 @@ func MulticaV1Enabled(ctx context.Context, flags *featureflag.Service) bool {
 	return flags.IsEnabled(ctx, MulticaV1, false)
 }
 
-func TwoFactorAuthEnabled(ctx context.Context, flags *featureflag.Service) bool {
-	return flags.IsEnabled(ctx, TwoFactorAuth, false)
-}
-
 // EvaluateWorkspaceFlags returns feature flags evaluated with the caller's
 // workspace/user EvalContext on ctx. Clients read these from WorkspaceResponse
 // so workspace-targeted rollouts (e.g. allow_by: workspace_id) work without
@@ -151,4 +144,8 @@ func EvaluateFrontendPublicFlags(ctx context.Context, flags *featureflag.Service
 	out[projectWorkflowsCompat] = true
 	out[docsCompat] = true
 	return out
+}
+
+func IssueStartPackEnabled(ctx context.Context, flags *featureflag.Service) bool {
+	return flags.IsEnabled(ctx, IssueStartPack, false)
 }

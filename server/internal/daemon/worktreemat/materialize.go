@@ -10,10 +10,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/gitguard"
+	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 )
 
 const (
@@ -136,7 +138,7 @@ func Materialize(ctx context.Context, opts MaterializeOptions) (MaterializeResul
 	}
 
 	if len(res.Linked) > 0 {
-		if err := writeLinksManifest(context.WithoutCancel(ctx), absDstRoot, res.Linked); err != nil {
+		if err := writeLinksManifest(absDstRoot, res.Linked); err != nil {
 			logger.Warn("worktreemat: failed to write links manifest",
 				"worktree", absDstRoot,
 				"error", err,
@@ -272,14 +274,11 @@ func UnlinkMaterializedLinks(worktreeDir string) (int, error) {
 
 	// Read manifest stored in gitDir so links are cleaned even if worktree.toml
 	// was modified or removed during the task.
-	manifestPath := resolveLinksManifestPath(context.Background(), absRoot)
-	if manifestPath != "" {
-		if data, readErr := os.ReadFile(manifestPath); readErr == nil {
-			var m linksManifest
-			if json.Unmarshal(data, &m) == nil {
-				for _, p := range m.Paths {
-					addCandidate(p)
-				}
+	if data, readErr := gitguard.ReadFile(absRoot, linksManifestFileName); readErr == nil {
+		var m linksManifest
+		if json.Unmarshal(data, &m) == nil {
+			for _, p := range m.Paths {
+				addCandidate(p)
 			}
 		}
 	}
@@ -315,9 +314,7 @@ func UnlinkMaterializedLinks(worktreeDir string) (int, error) {
 		unlinked++
 	}
 
-	if manifestPath != "" {
-		_ = os.Remove(manifestPath)
-	}
+	_ = gitguard.RemoveFile(absRoot, linksManifestFileName)
 	return unlinked, firstErr
 }
 
@@ -363,26 +360,30 @@ func isGitIgnored(ctx context.Context, repoDir, rel string, isDir bool) bool {
 	if isDir && !strings.HasSuffix(probe, "/") {
 		probe += "/"
 	}
-	cmdCtx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "git", "-C", repoDir, "check-ignore", "-q", "--no-index", "--", probe)
-	if cmd.Run() == nil {
+	if _, err := gitOutput(ctx, repoDir, "check-ignore", "-q", "--no-index", "--", probe); err == nil {
 		return true
 	}
 	if isDir {
-		cmdCtx2, cancel2 := context.WithTimeout(ctx, gitCheckTimeout)
-		defer cancel2()
-		cmd2 := exec.CommandContext(cmdCtx2, "git", "-C", repoDir, "check-ignore", "-q", "--no-index", "--", rel)
-		return cmd2.Run() == nil
+		_, err := gitOutput(ctx, repoDir, "check-ignore", "-q", "--no-index", "--", rel)
+		return err == nil
 	}
 	return false
 }
 
-func hasGitTrackedFiles(ctx context.Context, repoDir, rel string) bool {
-	cmdCtx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
+// gitOutput runs a read-only Git command in a checkout.
+func gitOutput(ctx context.Context, checkout string, args ...string) ([]byte, error) {
+	cmd, finish, err := gitguard.Command(checkout, gitguard.Options{}, args...)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "git", "-C", repoDir, "ls-files", "--", rel)
-	out, err := cmd.Output()
+	out, err := processtree.Output(ctx, cmd, 5*time.Second)
+	return out, errors.Join(err, finish())
+}
+
+func hasGitTrackedFiles(ctx context.Context, repoDir, rel string) bool {
+	out, err := gitOutput(ctx, repoDir, "ls-files", "--", rel)
 	if err != nil {
 		// Fail closed: if git ls-files fails, refuse to materialize.
 		return true
@@ -390,34 +391,12 @@ func hasGitTrackedFiles(ctx context.Context, repoDir, rel string) bool {
 	return len(bytes.TrimSpace(out)) > 0
 }
 
-func resolveLinksManifestPath(ctx context.Context, worktreeRoot string) string {
-	cmdCtx, cancel := context.WithTimeout(ctx, gitCheckTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "git", "-C", worktreeRoot, "rev-parse", "--git-dir")
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	gitDir := strings.TrimSpace(string(out))
-	if gitDir == "" {
-		return ""
-	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(worktreeRoot, gitDir)
-	}
-	return filepath.Join(gitDir, linksManifestFileName)
-}
-
-func writeLinksManifest(ctx context.Context, worktreeRoot string, paths []string) error {
-	manifestPath := resolveLinksManifestPath(ctx, worktreeRoot)
-	if manifestPath == "" {
-		return errors.New("could not resolve git dir for links manifest")
-	}
+func writeLinksManifest(worktreeRoot string, paths []string) error {
 	data, err := json.Marshal(linksManifest{Paths: paths})
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(manifestPath, data, 0o644)
+	return gitguard.WriteFile(worktreeRoot, linksManifestFileName, data, 0o644)
 }
 
 func resolvePathBestEffort(p string) string {

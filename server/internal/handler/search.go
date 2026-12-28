@@ -18,10 +18,9 @@ import (
 //
 // SearchProjects runs LOWER(col) LIKE '%pattern%' queries whose fast path
 // depends on pg_bigm / pg_trgm GIN indexes (see migrations 032, 033, 036,
-// 137–142). SearchIssues instead deliberately uses a candidate-first plan that
-// scans each selected workspace's issues and comments once, avoiding repeated
-// global GIN/hashed-subplan work at the cost of giving up content-index
-// selectivity. Missing extensions or an unexpectedly large workspace can
+// 137–142). SearchIssues aggregates matching comments once, using a normalized
+// index for sparse matches and a workspace scan for broad ones. Missing
+// extensions or an unexpectedly large workspace can
 // therefore still make either path slow enough that the frontend appears to
 // hang ("搜索卡死没有任何反应", MUL-4059).
 //
@@ -32,9 +31,22 @@ import (
 // connection. On timeout the caller sees a 503 with a descriptive error rather
 // than a stalled connection — SearchIssues / SearchProjects map SQLSTATE 57014
 // to http.StatusServiceUnavailable so the frontend can distinguish this from a
-// generic 500.
+// generic 500. A SearchIssues caller that sends allow_partial=true gets the
+// title and description matches with comments_incomplete=true instead, and a
+// 503 only if that narrower search times out too.
 const (
 	searchStatementTimeout = 8 * time.Second
+
+	// The title and description search that follows a full search which timed
+	// out gets its own 3 s. Taking it out of the 8 s instead would turn searches
+	// that finish late, but complete, into partial ones.
+	//
+	// SearchIssues runs the whole request under one deadline, so waiting for a
+	// connection, retrying on primary, and the lookups around the search shorten
+	// it instead of extending the request past 11 s. That stays well below the
+	// 30 s request timeout of the CLI and mobile clients.
+	issueSearchPartialTimeout  = 3 * time.Second
+	issueSearchPartialDeadline = searchStatementTimeout + issueSearchPartialTimeout
 
 	searchWorkMemEnv       = "DATABASE_SEARCH_WORK_MEM_MB"
 	defaultSearchWorkMemMB = 64
@@ -100,17 +112,39 @@ func effectiveSearchStatementTimeout() time.Duration {
 	return searchStatementTimeout
 }
 
-// runSearchQuery executes a search SQL query inside a short-lived read-only
-// transaction with transaction-local timeout and working-memory settings.
-// rowsFn receives each pgx.Rows result and is responsible for scanning and
-// accumulating results before returning; runSearchQuery handles commit /
-// rollback and returns the first error encountered.
-//
-// tx uses IsoLevel ReadCommitted (Postgres default) and AccessMode ReadOnly
-// so a stuck search cannot hold row locks against writers.
+// runSearchQuery runs a search under the default search timeout.
 func runSearchQuery(
 	ctx context.Context,
 	txStarter txStarter,
+	sql string,
+	args []any,
+	rowsFn func(pgx.Rows) error,
+) error {
+	return runSearchQueryWithTimeout(ctx, txStarter, effectiveSearchStatementTimeout(), sql, args, rowsFn)
+}
+
+// searchStatementTimeoutMs caps timeout at the time left before ctx expires, so
+// Postgres does not keep running a search its caller has given up on. It never
+// returns 0, which would switch the statement timeout off.
+func searchStatementTimeoutMs(ctx context.Context, timeout time.Duration) int {
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+	}
+	return max(int(timeout/time.Millisecond), 1)
+}
+
+// runSearchQueryWithTimeout executes a search SQL query inside a short-lived
+// read-only transaction with transaction-local timeout and working-memory
+// settings. rowsFn receives each pgx.Rows result and is responsible for
+// scanning and accumulating results before returning; this function handles
+// commit / rollback and returns the first error encountered.
+//
+// tx uses IsoLevel ReadCommitted (Postgres default) and AccessMode ReadOnly
+// so a stuck search cannot hold row locks against writers.
+func runSearchQueryWithTimeout(
+	ctx context.Context,
+	txStarter txStarter,
+	timeout time.Duration,
 	sql string,
 	args []any,
 	rowsFn func(pgx.Rows) error,
@@ -131,8 +165,7 @@ func runSearchQuery(
 	// SET LOCAL is transaction-scoped, so pgxpool can safely hand this
 	// connection back out after COMMIT without search-specific settings leaking
 	// to unrelated queries.
-	timeoutMs := int(effectiveSearchStatementTimeout() / time.Millisecond)
-	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout = %d", timeoutMs)); err != nil {
+	if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL statement_timeout = %d", searchStatementTimeoutMs(ctx, timeout))); err != nil {
 		return fmt.Errorf("set search statement_timeout: %w", err)
 	}
 	if workMem := searchWorkMemValue(); workMem != "" {
@@ -141,6 +174,11 @@ func runSearchQuery(
 		if _, err := tx.Exec(ctx, fmt.Sprintf("SET LOCAL work_mem = '%s'", workMem)); err != nil {
 			return fmt.Errorf("set search work_mem: %w", err)
 		}
+	}
+	// LIKE selectivity depends on the search text; a generic prepared plan
+	// can scan every long comment. The fuzzy index must use the score threshold.
+	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL pg_trgm.word_similarity_threshold = 0.4"); err != nil {
+		return fmt.Errorf("set search planner settings: %w", err)
 	}
 	// The read-only mode is applied here rather than via TxOptions so we
 	// keep the txStarter interface signature (Begin only) intact. It's

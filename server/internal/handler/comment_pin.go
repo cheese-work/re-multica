@@ -118,7 +118,7 @@ func (h *Handler) pinnedCommentResponses(r *http.Request, issue db.Issue) ([]Com
 		ids[i] = c.ID
 	}
 	reactions := h.groupReactions(r, ids)
-	attachments := h.groupAttachments(r, ids)
+	attachments := h.groupAttachmentsForWorkspace(r, ids, issue.WorkspaceID)
 	resp := make([]CommentResponse, len(rows))
 	for i, c := range rows {
 		cid := uuidToString(c.ID)

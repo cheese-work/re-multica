@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/cloudclient"
 	"github.com/multica-ai/multica/server/internal/collab"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
@@ -514,8 +515,10 @@ type Handler struct {
 	PRRefresh *ghsnapshot.Manager
 	// DeployAncestry checks whether a deployed commit contains a merged pull
 	// request (RC-308). Nil without the GitHub App client.
-	DeployAncestry deploymentAncestry
-	cfg            Config
+	DeployAncestry  deploymentAncestry
+	ServerCommit    string
+	ServerStartedAt time.Time
+	cfg             Config
 }
 
 func New(queries *db.Queries, txStarter txStarter, hub *realtime.Hub, bus *events.Bus, emailService *service.EmailService, store storage.Storage, cfSigner *auth.CloudFrontSigner, analyticsClient analytics.Client, cfg Config, daemonHubs ...*daemonws.Hub) *Handler {
@@ -1175,6 +1178,15 @@ func (h *Handler) requireWorkspaceMember(w http.ResponseWriter, r *http.Request,
 	}
 
 	return member, true
+}
+
+func (h *Handler) requireWorkspaceCapability(w http.ResponseWriter, r *http.Request, workspaceID string, action capability.Capability) bool {
+	member, ok := h.requireWorkspaceMember(w, r, workspaceID, "workspace not found")
+	if ok && !capability.Can(member.Role, action, capability.Resource{Visible: true}) {
+		writeError(w, http.StatusForbidden, "insufficient permissions")
+		return false
+	}
+	return ok
 }
 
 func (h *Handler) requireWorkspaceRole(w http.ResponseWriter, r *http.Request, workspaceID, notFoundMsg string, roles ...string) (db.Member, bool) {

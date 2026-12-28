@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/ciguard"
 )
 
 const (
@@ -139,6 +141,17 @@ func (c *hermesClient) acpTerminalCreate(params json.RawMessage) (map[string]any
 		cwd = "."
 	}
 
+	// Check before process creation, including argv-mode terminal requests.
+	command := p.Command
+	if len(p.Args) > 0 {
+		command = ""
+		for _, arg := range append([]string{p.Command}, p.Args...) {
+			command += "'" + strings.ReplaceAll(arg, "'", "'\"'\"'") + "' "
+		}
+	}
+	if reason := ciguard.CheckSecrets(command, cwd); reason != "" {
+		return nil, fmt.Errorf("%s", reason)
+	}
 	env := append([]string(nil), c.terminalEnv...)
 	for _, item := range p.Env {
 		if item.Name == "" {

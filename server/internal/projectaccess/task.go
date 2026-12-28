@@ -12,6 +12,7 @@ import (
 
 // TaskQuerier is the subset of *db.Queries TaskProjects reads.
 type TaskQuerier interface {
+	ListDocProjectIDs(context.Context, []pgtype.UUID) ([]db.ListDocProjectIDsRow, error)
 	ListIssueProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]db.ListIssueProjectIDsRow, error)
 	ListAutopilotRunProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]db.ListAutopilotRunProjectIDsRow, error)
 }
@@ -122,6 +123,34 @@ func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue
 		}
 		if projectID := runProjects[runs[i]]; projectID.Valid {
 			projects[i] = append(projects[i], projectID)
+		}
+	}
+	var docIDs []pgtype.UUID
+	for _, task := range tasks {
+		if task.DocID.Valid {
+			docIDs = append(docIDs, task.DocID)
+		}
+	}
+	if len(docIDs) > 0 {
+		rows, err := q.ListDocProjectIDs(ctx, docIDs)
+		if err != nil {
+			return nil, err
+		}
+		byDoc := map[pgtype.UUID]pgtype.UUID{}
+		for _, row := range rows {
+			byDoc[row.ID] = row.ProjectID
+		}
+		for i, task := range tasks {
+			if !task.DocID.Valid {
+				continue
+			}
+			project, found := byDoc[task.DocID]
+			if !found {
+				project = Unresolved
+			}
+			if project.Valid {
+				projects[i] = append(projects[i], project)
+			}
 		}
 	}
 	return projects, nil

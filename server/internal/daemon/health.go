@@ -30,6 +30,10 @@ type HealthResponse struct {
 	// Draining marks a predecessor that stopped claiming and exits once its
 	// tasks finish; a successor may start beside it (RC-188).
 	Draining bool `json:"draining,omitempty"`
+	// UpdateAck answers the update helper while an attempt is open (RC-190).
+	UpdateAck *UpdateAck `json:"update_ack,omitempty"`
+	// UpdateReady tells the helper this daemon could acknowledge a release.
+	UpdateReady string `json:"update_ready,omitempty"`
 	// OS is the daemon's runtime.GOOS. The desktop app compares it against its
 	// own host OS to detect a daemon it cannot manage — e.g. a Windows desktop
 	// reaching a Linux daemon inside WSL2 over localhost forwarding. The
@@ -75,6 +79,7 @@ type HealthResponse struct {
 	// `multica daemon concurrency` can change without a restart.
 	MaxConcurrentTasks    int   `json:"max_concurrent_tasks"`
 	ActiveTaskCount       int64 `json:"active_task_count"`
+	ClaimsInFlight        int   `json:"claims_in_flight"` // decided to claim, not yet a task
 	RunningTaskCount      int64 `json:"running_task_count"`
 	ResourceWaitTaskCount int64 `json:"resource_wait_task_count"`
 	// Repo maintenance stays a liveness-safe background activity, so health
@@ -105,8 +110,8 @@ type HealthResponse struct {
 	// older consumers see no change. Diagnostic only: nothing keys off it.
 	ReloadPendingReason string `json:"reload_pending_reason,omitempty"`
 	// ClaimsPausedReason explains why the daemon is not claiming new tasks
-	// although it is running: the disk it works on is nearly full. Omitted
-	// when empty. Diagnostic only, and it names sizes, never a local path.
+	// although it is running: the disk it works on is nearly full, or the host
+	// is low on memory. Omitted when empty. Diagnostic only, and it names sizes, never a local path.
 	ClaimsPausedReason string            `json:"claims_paused_reason,omitempty"`
 	Workspaces         []healthWorkspace `json:"workspaces"`
 	// ActiveTasks lists sanitized metadata for in-flight tasks owned by this
@@ -665,6 +670,11 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 
 		activeSummaries, recentSummaries := d.snapshotTaskSummaries()
 
+		// Read before the task count: a claim becomes a task before it ends.
+		d.claimMu.Lock()
+		claims := d.claimsInFlight
+		d.claimMu.Unlock()
+
 		resp := HealthResponse{
 			Status:                status,
 			PID:                   os.Getpid(),
@@ -681,6 +691,7 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			CodexHooksEnvOverride: d.cfg.CodexHooksEnvOverride,
 			Draining:              d.draining.Load(),
 			MaxConcurrentTasks:    d.slotLimiter().currentLimit(),
+			ClaimsInFlight:        claims,
 			ActiveTaskCount:       d.activeTasks.Load(),
 			RunningTaskCount:      d.runningTasks.Load(),
 			ResourceWaitTaskCount: d.resourceWaitTasks.Load(),
@@ -690,7 +701,9 @@ func (d *Daemon) healthHandler(startedAt time.Time) http.HandlerFunc {
 			HeldProviders:       d.breaker.held(),
 			CommandFallbacks:    d.fallbackCount(),
 			ReloadPendingReason: d.reloadPending(),
-			ClaimsPausedReason:  d.claimsPausedForDisk(),
+			ClaimsPausedReason:  d.claimsPausedReason(),
+			UpdateAck:           d.updateGate.ack(d.allRuntimeIDs()),
+			UpdateReady:         d.updateGate.ready(d.allRuntimeIDs(), d.wsHeartbeatFreshness()),
 			Workspaces:          wsList,
 			ActiveTasks:         activeSummaries,
 			RecentTasks:         recentSummaries,
@@ -781,6 +794,7 @@ func (d *Daemon) serveHealth(ctx context.Context, ln net.Listener, startedAt tim
 	mux.HandleFunc("/storage/clean", d.storageCleanHandler())
 	mux.HandleFunc("/repo/checkout", d.repoCheckoutHandler())
 	mux.HandleFunc("/repo/git-credential", d.gitCredentialHandler())
+	mux.HandleFunc("/repo/package-token", d.packageRunTokenHandler())
 	mux.HandleFunc("/repo/gh-auth", d.ghAuthHandler())
 	mux.HandleFunc("/repo/gh-sync-pr", d.ghSyncPRHandler())
 	mux.HandleFunc("/environments/start", d.environmentStartHandler())
@@ -888,7 +902,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		var managedToken *managedRepoToken
 		checkoutCtx := r.Context()
 		if d.client != nil {
-			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID}
+			managedToken = &managedRepoToken{client: d.client, workspaceID: req.WorkspaceID, taskID: activeTask.TaskID}
 			checkoutCtx = repocache.WithRemoteAuth(checkoutCtx, d.managedCacheRemoteAuth(managedToken, activeTask, req.URL))
 		}
 
@@ -1137,7 +1151,7 @@ func (d *Daemon) gitCredentialHandler() http.HandlerFunc {
 			return
 		}
 		repoURL := "https://github.com/" + repoPath
-		tokenResp, err := d.client.IssueGitHubRepoToken(r.Context(), activeTask.WorkspaceID, repoURL)
+		tokenResp, err := d.client.IssueGitHubRepoToken(r.Context(), activeTask.WorkspaceID, activeTask.TaskID, repoURL)
 		if err != nil {
 			d.logger.Warn("git credential helper: token fetch failed",
 				"workspace_id", activeTask.WorkspaceID,
@@ -1170,4 +1184,47 @@ func isCrossUserTask(initiatorID, accountableUserID, runtimeOwnerID string) bool
 
 func isCrossUserUnconnectedTrigger(task activeRepoCheckoutTask) bool {
 	return isCrossUserTask(task.InitiatorID, task.AccountableUserID, task.RuntimeOwnerID)
+}
+
+// packageRunTokenHandler binds the upstream request to the authenticated local
+// run. The caller supplies one URL, never a task ID or permissions.
+func (d *Daemon) packageRunTokenHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
+		task, auth := d.activeRepoCheckoutTask(r)
+		if auth != repoCheckoutAuthOK {
+			d.writeRepoCheckoutAuthError(w, auth)
+			return
+		}
+		var input struct {
+			RepoURL string `json:"repo_url"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(&struct{}{}) != io.EOF || input.RepoURL == "" {
+			http.Error(w, "one repo_url is required", 400)
+			return
+		}
+		if d.client == nil {
+			http.Error(w, "daemon client unavailable", 503)
+			return
+		}
+		response, err := d.client.IssuePackageRunToken(r.Context(), task.WorkspaceID, task.TaskID, input.RepoURL)
+		if err != nil {
+			http.Error(w, "package-run token unavailable (check server configuration and run scope)", 502)
+			return
+		}
+		// Local task completion invalidates the credential even if it raced the call.
+		current, auth := d.activeRepoCheckoutTask(r)
+		if auth != repoCheckoutAuthOK || current.TaskID != task.TaskID {
+			http.Error(w, "run is no longer active", 403)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(response)
+	}
 }

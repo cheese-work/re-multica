@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { AgentActivity } from "@multica/core/agents";
 import { configStore } from "@multica/core/config";
 import { COMPOSIO_MCP_APPS_FLAG } from "@multica/core/feature-flags";
@@ -31,6 +31,7 @@ vi.mock("@multica/core/api", () => ({
   api: {
     initiateListModels: (...args: unknown[]) => mockInitiateListModels(...args),
     getListModelsResult: vi.fn(),
+    getAgentRuntimeOrder: async () => ({ enabled: false, held: false, entries: [], last_move: null }),
     ...appsApi,
   },
 }));
@@ -163,8 +164,6 @@ describe("AgentPropertiesPanel", () => {
       "Properties",
       "Status",
       "Owner",
-      "Runtime",
-      "CLI",
       "Model",
       "Access",
       "Runs (7d)",
@@ -173,13 +172,19 @@ describe("AgentPropertiesPanel", () => {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(screen.getByText("Ada")).toBeInTheDocument();
-    expect(screen.getByText("Claude")).toBeInTheDocument();
+    // Where it runs, on the same page, shows these.
+    expect(screen.queryByText("Runtime")).not.toBeInTheDocument();
+    expect(screen.queryByText("CLI")).not.toBeInTheDocument();
   });
 
-  it("changes the runtime and clears the runtime-native model settings with it", () => {
-    const { onUpdate } = renderPanel(claude);
+  it("changes the runtime and clears the runtime-native model settings with it", async () => {
+    // Archived agents have no Where it runs section, so the panel keeps the row.
+    const { onUpdate } = renderPanel(claude, {
+      agent: agentOn(claude, { archived_at: "2026-06-01T00:00:00Z" }),
+    });
 
-    expect(pickers.runtime?.canEdit).toBe(true);
+    expect(screen.getByText("CLI")).toBeInTheDocument();
+    await waitFor(() => expect(pickers.runtime?.canEdit).toBe(true));
     pickers.runtime?.onChange("rt-other");
     expect(onUpdate).toHaveBeenCalledWith("agent-1", {
       runtime_id: "rt-other",
@@ -208,7 +213,7 @@ describe("AgentPropertiesPanel", () => {
   });
 
   it("does not offer the Qoder runtime to other agents", () => {
-    renderPanel(claude);
+    renderPanel(claude, { canEdit: false });
 
     expect(pickers.runtime?.runtimes.map((r) => r.id)).toEqual(["rt-claude"]);
   });

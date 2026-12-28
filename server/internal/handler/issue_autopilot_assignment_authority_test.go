@@ -106,6 +106,7 @@ func noHumanOnRun() testutil.Cols {
 func topLevelIssueRequest(t *testing.T, assigneeType, assigneeID, status, actorAgentID, taskID string) *http.Request {
 	t.Helper()
 	r := newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"project_id":      nil, // Deliberate placement for this run-only fixture.
 		"title":           "MUL-6951 top-level " + t.Name(),
 		"status":          status,
 		"priority":        "low",
@@ -154,6 +155,7 @@ func cleanupAutopilotChildIssue(t *testing.T, issueID string) {
 func createUnassignedIssueAsRun(t *testing.T, actorAgentID, taskID string) string {
 	t.Helper()
 	r := newRequest(http.MethodPost, "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"project_id":      nil, // Deliberate placement for this run-only fixture.
 		"title":           "MUL-6951 unassigned " + t.Name(),
 		"status":          "todo",
 		"priority":        "low",

@@ -13,7 +13,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useV1SidebarActions, useV1SidebarPrefs } from "@multica/core/navigation";
+import { useV1SidebarPrefs } from "@multica/core/navigation";
+import { useV1SidebarEdits } from "../../layout/use-v1-sidebar-edits";
 import { useIsGuest } from "@multica/core/permissions";
 import { subscribedIssueIdsOptions } from "@multica/core/issues/subscribed";
 import { ApiError, errorCode } from "@multica/core/api";
@@ -109,7 +110,7 @@ import { PanelHeader } from "../../layout/panel-nav";
 import { WindowTitleBarProvider, useWindowTitleBar } from "../../platform/window-title-bar";
 import { InboxArchiveAllDialog } from "./inbox-archive-all-dialog";
 import { InboxDeleteDialog } from "./inbox-delete-dialog";
-import { useTimeAgo } from "./inbox-list-item";
+import { InboxTimeSamples, useInboxTimeSamples, useTimeAgo } from "./inbox-row-time";
 import { InboxList } from "./inbox-list";
 import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxFilterChipsBar } from "./inbox-filter-options";
@@ -218,7 +219,7 @@ export function InboxPage() {
   const isCompact = useIsCompact();
   const v1PrefsWsId = v1Enabled ? wsId : "";
   const v1Prefs = useV1SidebarPrefs(v1PrefsWsId);
-  const v1SidebarActions = useV1SidebarActions(v1PrefsWsId);
+  const v1SidebarActions = useV1SidebarEdits(v1PrefsWsId);
   const v1WorkingScope = isGuest ? "mine" : v1Prefs.inboxWorkingScope;
   const usesPageList = isCompact || v1Enabled;
   const outerTitleBar = useWindowTitleBar();
@@ -1423,8 +1424,17 @@ export function InboxPage() {
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuLabel>
-                  {t(($) => $.list.working_settings_title)}
+                  {t(($) => $.list.working_compact_label)}
                 </DropdownMenuLabel>
+                <DropdownMenuCheckboxItem
+                  data-slot="v1-inbox-menu-notifications-compact"
+                  checked={v1Prefs.inboxNotificationsCompact}
+                  onCheckedChange={(checked) =>
+                    v1SidebarActions.setInboxNotificationsCompact(Boolean(checked))
+                  }
+                >
+                  {t(($) => $.list.notifications_title)}
+                </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem
                   data-slot="v1-inbox-menu-working-compact"
                   checked={v1Prefs.inboxWorkingCompact}
@@ -1432,10 +1442,16 @@ export function InboxPage() {
                     v1SidebarActions.setInboxWorkingCompact(Boolean(checked))
                   }
                 >
-                  {t(($) => $.list.working_compact_label)}
+                  {t(($) => $.list.working_title)}
                 </DropdownMenuCheckboxItem>
-                {!isGuest && (
-                  <>
+              </DropdownMenuGroup>
+              {!isGuest && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>
+                      {t(($) => $.list.working_settings_title)}
+                    </DropdownMenuLabel>
                     <DropdownMenuCheckboxItem
                       data-slot="v1-inbox-menu-working-workspace"
                       checked={v1WorkingScope === "workspace"}
@@ -1456,9 +1472,9 @@ export function InboxPage() {
                     >
                       {t(($) => $.list.working_sidebar_label)}
                     </DropdownMenuCheckboxItem>
-                  </>
-                )}
-              </DropdownMenuGroup>
+                  </DropdownMenuGroup>
+                </>
+              )}
             </>
           )}
         </DropdownMenuContent>
@@ -1653,6 +1669,11 @@ export function InboxPage() {
     </InboxContextMenuProvider>
   );
 
+  const timeSamples = useInboxTimeSamples(
+    v1LiveSplit?.needsMe ?? visibleItems,
+    v1LiveSplit?.updates,
+    v1Prefs.inboxWorkingCompact ? undefined : v1WorkingEntries,
+  );
   const listPanel = (
     <>
       {listHeader}
@@ -1672,7 +1693,7 @@ export function InboxPage() {
           </Button>
         </div>
       )}
-      {list}
+      <InboxTimeSamples value={timeSamples}>{list}</InboxTimeSamples>
     </>
   );
 

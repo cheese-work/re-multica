@@ -411,6 +411,10 @@ func TestClaim_SquadMemberTaskGetsMemberBrief(t *testing.T) {
 			if direct != (mode == service.SquadHandoffModeDirect) {
 				t.Fatalf("handoff section does not follow mode %s:\n%s", mode, instr)
 			}
+			// A workspace's ask guard can mute a plain mention of a person.
+			if direct && !strings.Contains(instr, "`multica issue question ask`") {
+				t.Fatalf("member brief names no way to ask a person:\n%s", instr)
+			}
 			// Only direct mode carries the opt-out: a waiting note must not wake anyone.
 			if strings.Contains(instr, "never starts with /note") != direct {
 				t.Fatalf("/note rule does not follow mode %s:\n%s", mode, instr)

@@ -83,6 +83,17 @@ func (h *Handler) daemonSlots(ctx context.Context, key string) *DaemonSlots {
 	return &DaemonSlots{Max: snap.Instance.MaxTasks, Active: snap.Instance.ActiveTasks, PendingMax: snap.PendingMaxTasks}
 }
 
+// ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
+func (h *Handler) ObserveRuntimeCapacity(ctx context.Context) error {
+	return h.TaskService.ObserveRuntimeCapacity(ctx, func(ctx context.Context, rt db.AgentRuntime) (int64, int) {
+		slots := h.daemonSlots(ctx, restartKey(rt))
+		if slots == nil || slots.PendingMax != 0 {
+			return 0, 0
+		}
+		return slots.Active, slots.Max
+	})
+}
+
 func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {
 	var metadata any
 	if rt.Metadata != nil {
@@ -1819,7 +1830,7 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 // Front-end branches on `code`. The caller picks which code to send; this
 // helper just normalises the agent serialisation and the error string.
 func (h *Handler) runtimeHasActiveAgentsResponse(agents []db.Agent) map[string]any {
-	resp := make([]AgentResponse, len(agents))
+	resp := make([]map[string]any, len(agents))
 	for i, a := range agents {
 		// Owning a runtime does not grant access to a teammate's agent
 		// secrets; the dialog only needs the agents' identity.

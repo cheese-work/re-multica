@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 const (
 	DaemonCapabilitySkillBundlesV1      = "skill-bundles-v1"
@@ -33,6 +36,11 @@ const (
 	// connection poll task status at its long safety-net interval; against an
 	// older server it keeps the short cancellation poll.
 	DaemonCapabilityTaskTerminalHintV1 = "task-terminal-hint-v1"
+	// DaemonCapabilityTaskCheckV1 is a server capability, sent in the WebSocket
+	// heartbeat ack: the server answers the tasks.check RPC. A daemon on that
+	// connection asks about all of its running tasks in one request instead of
+	// running a safety-net HTTP poll per task (MUL-12343).
+	DaemonCapabilityTaskCheckV1 = "task-check-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
 	// the batch-claim response's safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
@@ -41,11 +49,6 @@ const (
 	// DaemonCapabilityForceRecheckV1 requests presence-aware batch claim
 	// acknowledgements on both HTTP and WebSocket.
 	DaemonCapabilityForceRecheckV1 = "force-recheck-v1"
-	// DaemonCapabilityRunPresetV1 advertises that the daemon applies a claim's
-	// run_preset receipt at launch. A task with an active run preset
-	// reservation is refused before launch to any daemon without it. No daemon
-	// advertises it until launch applies the receipt (RC-154).
-	DaemonCapabilityRunPresetV1 = "run-preset-v1"
 
 	// DaemonCapabilityPlatformSkillV1 advertises that the daemon's runtime
 	// brief names the merged `multica-platform` skill instead of the
@@ -127,6 +130,8 @@ const (
 	// read and comment scan (MUL-11514). The server only reads and renders the
 	// issue for daemons that say so; an older one would drop it unread.
 	DaemonCapabilityFirstTurnIssueV1 = "first-turn-issue-v1"
+	// V2 carries discussion, stored work state and read-policy metadata.
+	DaemonCapabilityFirstTurnIssueV2 = "first-turn-issue-v2"
 
 	TaskSupplementFailureTurnNotStarted   = "turn_not_started"
 	TaskSupplementFailureProviderRejected = "provider_rejected"
@@ -194,6 +199,33 @@ type RPCResponsePayload struct {
 	Status    int             `json:"status"`
 	Body      json.RawMessage `json:"body,omitempty"`
 	Error     string          `json:"error,omitempty"`
+}
+
+// MaxTaskCheckIDs bounds the task IDs of one tasks.check request. A daemon
+// running more tasks splits them over several requests.
+const MaxTaskCheckIDs = 200
+
+// TaskCheckRequest is the body of the tasks.check RPC.
+type TaskCheckRequest struct {
+	TaskIDs []string `json:"task_ids"`
+}
+
+// TaskCheckResponse answers tasks.check. A requested task that is missing from
+// Tasks was deleted or is not visible to this daemon.
+//
+// The answer is only a hint for where to look: the daemon confirms a terminal
+// or missing task through the task status endpoint before it interrupts a run,
+// and claims a supplement through the claim endpoint.
+type TaskCheckResponse struct {
+	Tasks []TaskCheckResult `json:"tasks"`
+}
+
+type TaskCheckResult struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+	// SupplementPending reports that a message added to the running task waits
+	// to be claimed.
+	SupplementPending bool `json:"supplement_pending,omitempty"`
 }
 
 // Message is the envelope for all WebSocket messages.
@@ -292,7 +324,8 @@ type PendingWorkPayload struct {
 	Kind      string `json:"kind,omitempty"`
 }
 
-// TaskProgressPayload is sent from daemon to server during task execution.
+// TaskProgressPayload is published by the server when a run starts. Step 1 is
+// the launch, the only step published today.
 type TaskProgressPayload struct {
 	TaskID  string `json:"task_id"`
 	Summary string `json:"summary"`
@@ -632,14 +665,21 @@ type ChatSessionUpdatedPayload struct {
 	UpdatedAt string  `json:"updated_at,omitempty"`
 }
 
+// ProviderHoldReport is an explicit breaker snapshot. An empty report clears a
+// hold; an absent report is an old daemon and leaves the heartbeat path alone.
+type ProviderHoldReport struct {
+	Since *time.Time `json:"since,omitempty"`
+}
+
 // DaemonHeartbeatRequestPayload is sent from daemon to server over WebSocket
 // to update last_seen_at and pull pending actions for a single runtime.
 // Mirrors the body of POST /api/daemon/heartbeat so both transports share
 // identical semantics.
 type DaemonHeartbeatRequestPayload struct {
-	RestartInstance     *RestartInstance `json:"restart_instance,omitempty"`
-	RuntimeID           string           `json:"runtime_id"`
-	SupportsBatchImport bool             `json:"supports_batch_import,omitempty"`
+	ProviderHold        *ProviderHoldReport `json:"provider_hold,omitempty"`
+	RestartInstance     *RestartInstance    `json:"restart_instance,omitempty"`
+	RuntimeID           string              `json:"runtime_id"`
+	SupportsBatchImport bool                `json:"supports_batch_import,omitempty"`
 	// SupportsQueuedUpdate: the daemon can hold a deferrable update while
 	// busy and install it once idle (see DaemonHeartbeatPendingUpdate).
 	SupportsQueuedUpdate bool `json:"supports_queued_update,omitempty"`
@@ -716,12 +756,13 @@ const DaemonHeartbeatMaxBatchRuntimes = 200
 // predates it answers 400 "runtime_id is required", and the daemon then falls
 // back to the single-runtime form.
 type DaemonHeartbeatBatchRequest struct {
-	RestartInstance      *RestartInstance `json:"restart_instance,omitempty"`
-	RuntimeIDs           []string         `json:"runtime_ids"`
-	Reason               string           `json:"reason,omitempty"`
-	SupportsBatchImport  bool             `json:"supports_batch_import,omitempty"`
-	SupportsQueuedUpdate bool             `json:"supports_queued_update,omitempty"`
-	Resources            Resources        `json:"resources,omitempty"`
+	ProviderHolds        map[string]ProviderHoldReport `json:"provider_holds,omitempty"`
+	RestartInstance      *RestartInstance              `json:"restart_instance,omitempty"`
+	RuntimeIDs           []string                      `json:"runtime_ids"`
+	Reason               string                        `json:"reason,omitempty"`
+	SupportsBatchImport  bool                          `json:"supports_batch_import,omitempty"`
+	SupportsQueuedUpdate bool                          `json:"supports_queued_update,omitempty"`
+	Resources            Resources                     `json:"resources,omitempty"`
 }
 
 // DaemonHeartbeatBatchResponse answers a DaemonHeartbeatBatchRequest with one

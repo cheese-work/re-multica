@@ -49,7 +49,7 @@ func systemWakeupInstruction(w db.IssueWakeup, settings []byte) string {
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		return BlockersDoneInstruction
 	}
-	return ChildDoneInstruction(w.Instruction, settings)
+	return ChildDoneInstruction(w.Instruction, settings, ChildDoneTiming(w))
 }
 
 func evaluateIssueBlockers(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup) (bool, string, map[string]any, error) {
@@ -138,6 +138,9 @@ func systemInboxType(w db.IssueWakeup) string {
 func systemTriggerSummary(w db.IssueWakeup) string {
 	if w.SystemRule.String == SystemRuleBlockersDone {
 		return "Wakeup: blockers ended"
+	}
+	if readsDelivery(w) {
+		return "Wakeup: sub-issues delivered"
 	}
 	return "Wakeup: sub-issues closed"
 }

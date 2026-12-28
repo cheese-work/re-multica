@@ -15,6 +15,7 @@ import { CHECKS, runChecks } from "./run-frontend-quality.mjs";
 // need a database, and the link of everything else the package imports.
 export const GUARDS = [
   ["internal/testutil/ddl_guard_test.go"],
+  ["internal/testutil/database_url.go", "internal/testutil/database_url_guard_test.go"],
   ["internal/agentsecret/guard_test.go", "internal/agentsecret/guard_norace_test.go"],
   ["internal/handler/workspace_write_fence_scan_test.go"],
   ["internal/handler/internal_error_boundary_test.go"],
@@ -44,7 +45,7 @@ function unitTests(root, goFiles) {
     if (tests.length === 0) continue;
     const read = (file) => readFileSync(join(root, dir, file), "utf8");
     const pkg = dir.slice("server/".length);
-    if (tests.some((file) => read(file).includes("DATABASE_URL"))) {
+    if (tests.some((file) => /DATABASE_URL|\bDatabaseURL\(/.test(read(file)))) {
       skipped.push(`${pkg} (needs a database)`);
     } else if (!SLOW_PACKAGES.has(pkg)) {
       fast.push(`./${pkg}`);
@@ -79,6 +80,22 @@ export function selectChecks(root, files, base, hasUpstream = false) {
   }
   if (touches(/^server\/(pkg\/db|migrations|ee|sqlc\.yaml)/)) {
     checks.push(bash("Generated SQL is current", "make sqlc SQLC_CMD=diff"));
+  }
+  if (touches(/^(fork-features\/|FORK-FEATURES\.md$|(server|apps|packages)\/)/)) {
+    const known = hasUpstream ? ["--upstream", "upstream/main"] : [];
+    checks.push(node("Fork entries", "scripts/check-fork-features.mjs", "--base", base, ...known));
+  }
+  if (hasUpstream) {
+    checks.push(bash("Fork size", `status=0
+      "$@" || status=$?
+      if [ "$status" -ne 0 ] && { [ -z "\${PR_TITLE:-}" ] || [ -z "\${PR_BODY:-}" ]; }; then
+        echo 'Set PR_TITLE and PR_BODY to the planned PR text, then rerun make prepush.'
+        echo 'For a fix: use a fix-type title and "Fork size exemption: fix - <what was broken>" in PR_BODY (security exemptions use security - <what was exposed>).'
+        echo 'If debt increases, add fork-features/size-exemptions/<change>.json with lines and repayment matching the checker output; otherwise remove net production lines.'
+      fi
+      exit "$status"`, process.execPath, "scripts/check-fork-size.mjs", "--base", base));
+  } else {
+    units.skipped.push("Fork size (missing upstream/main; fetch the upstream main ref)");
   }
   if (touches(/^server\/migrations\//)) {
     const upstream = hasUpstream ? ["--upstream", "upstream/main"] : [];
@@ -130,7 +147,7 @@ async function main() {
     console.log(`${result.ok ? "PASS" : "FAIL"} ${result.name} (${(result.durationMs / 1000).toFixed(1)}s)`);
     if (!result.ok) console.error(result.output.trimEnd());
   }
-  if (skipped.length > 0) console.log(`Not tested here, CI runs them: ${skipped.join(", ")}`);
+  for (const reason of skipped) console.log(`NOT-RUN ${reason}`);
   console.log(`prepush: ${results.length - failed.length}/${results.length} passed in ${((performance.now() - started) / 1000).toFixed(1)}s`);
   if (failed.length > 0) process.exitCode = 1;
 }

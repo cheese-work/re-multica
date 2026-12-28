@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  createContext,
   useCallback,
   useEffect,
   useRef,
@@ -44,6 +45,9 @@ const OBJECT_PAGE_SCROLL_KEY = "object";
 
 /** What an object page shows, as themes see it on `data-type`. */
 export type ObjectPageType = "project" | "agent" | "squad" | "runtime" | "member" | "autopilot" | "skill" | "app";
+
+/** True while the properties panel is on screen beside the body. */
+export const ObjectPanelShownContext = createContext(false);
 
 interface ObjectPageProps {
   type: ObjectPageType;
@@ -152,7 +156,9 @@ export function ObjectPage({ type, segments, leaf, actions, panel, layoutId, chi
       data-tab-scroll-root={OBJECT_PAGE_SCROLL_KEY}
       className="@container flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable_both-edges]"
     >
-      {children}
+      <ObjectPanelShownContext.Provider value={!!panel && !isMobile && desktopOpen}>
+        {children}
+      </ObjectPanelShownContext.Provider>
     </div>
   );
 

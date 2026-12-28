@@ -171,7 +171,8 @@ type ComposioImpactAgent struct {
 // account's workspace (every workspace, for an account made before accounts
 // belonged to one) that act through it when the caller runs them.
 func (h *Handler) GetComposioConnectionImpact(w http.ResponseWriter, r *http.Request) {
-	if h.Composio == nil || !h.composioMCPAppsEnabled(r.Context()) {
+	// Remote and CLI app accounts are removed here too, with or without Composio.
+	if (h.Composio == nil && h.ConnectedApps == nil) || !h.composioMCPAppsEnabled(r.Context()) {
 		writeFeatureDisabled(w, "composio_not_configured", "composio integration not configured")
 		return
 	}
@@ -323,7 +324,8 @@ func (h *Handler) ListComposioToolkits(w http.ResponseWriter, r *http.Request) {
 // disconnects a connection the caller owns. Idempotent at the service layer;
 // a connection that does not belong to the caller is a 404.
 func (h *Handler) DeleteComposioConnection(w http.ResponseWriter, r *http.Request) {
-	if h.Composio == nil || !h.composioMCPAppsEnabled(r.Context()) {
+	// Remote and CLI app accounts are removed here too, with or without Composio.
+	if (h.Composio == nil && h.ConnectedApps == nil) || !h.composioMCPAppsEnabled(r.Context()) {
 		writeFeatureDisabled(w, "composio_not_configured", "composio integration not configured")
 		return
 	}
@@ -339,7 +341,10 @@ func (h *Handler) DeleteComposioConnection(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	err := h.Composio.Disconnect(r.Context(), userUUID, connUUID)
+	err := composio.ErrConnectionNotFound
+	if h.Composio != nil {
+		err = h.Composio.Disconnect(r.Context(), userUUID, connUUID)
+	}
 	if errors.Is(err, composio.ErrConnectionNotFound) && h.ConnectedApps != nil {
 		// Personal remote app accounts are listed with these and removed
 		// through the same endpoint.

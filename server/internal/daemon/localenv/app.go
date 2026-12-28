@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"time"
 )
 
 const (
@@ -55,28 +54,38 @@ func (p Process) debugs(port int) bool {
 // probeCDP reports whether port answers as a DevTools endpoint, for an app
 // that turned debugging on from its own code rather than its arguments.
 func probeCDP(ctx context.Context, port int) bool {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	devTools, _ := askDevTools(ctx, port)
+	return devTools
+}
+
+// metroBrowser is how Metro, the React Native bundler, names itself. It serves
+// the DevTools version on the same port as the web build, so it is a dev server
+// to link, not a debugger.
+const metroBrowser = "Mobile JavaScript"
+
+// askDevTools asks port for its DevTools version, which browsers and runtime
+// inspectors both serve. answered is false when the port gave no HTTP answer.
+func askDevTools(ctx context.Context, port int) (devTools, answered bool) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/json/version", port), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://localhost:%d/json/version", port), nil)
 	if err != nil {
-		return false
+		return false, false
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := webProbeClient.Do(req)
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false
+		return false, true
 	}
 	var version struct {
-		Protocol  string `json:"Protocol-Version"`
-		WebSocket string `json:"webSocketDebuggerUrl"`
+		Browser  string `json:"Browser"`
+		Protocol string `json:"Protocol-Version"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&version) != nil {
-		return false
-	}
-	return version.Protocol != "" && version.WebSocket != ""
+	err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&version)
+	return err == nil && version.Protocol != "" && version.Browser != metroBrowser, true
 }
 
 // Focus brings the desktop app the environment names to the front.

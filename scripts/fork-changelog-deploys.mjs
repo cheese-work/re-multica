@@ -1,7 +1,9 @@
 // Reads the deploys of the E5 server from GitHub deployments, for the /changelog deploy
 // bars (RC-232). cd-deploy.yml records one deployment for each job that uses the
 // environment, also in a dry run: a deploy is the `deploy` job of a run whose `verify`
-// job was not skipped. Needs `deployments: read` and `actions: read`.
+// job was not skipped. A deployment names the workflow's commit, which may be newer than
+// the deployed one, so that comes from the job: its name, or its log for jobs that ran
+// before the name had it. Needs `deployments: read` and `actions: read`.
 import { execFileSync } from "node:child_process";
 import { stamp } from "./cd-qualify.mjs";
 
@@ -29,37 +31,64 @@ export const deploymentsFromGraphql = (json) =>
     return node?.commitOid && jobId ? [{ sha: node.commitOid, createdAt: success.createdAt, runId, jobId }] : [];
   });
 
-// Reads one run's jobs; retries a 403/429/5xx (GitHub's secondary limits) a couple of times.
-async function readRunJobs(run, { token, repository, fetchImpl, signal, retryDelayMs }) {
-  let problem = "";
+const DEPLOY_JOB = /^deploy(?: ([0-9a-f]{40}))?$/;
+// The runner prints the job's environment above each step.
+const CANDIDATE_LINE = /^\S+\s+CANDIDATE_SHA: ([0-9a-f]{40})\s*$/gm;
+
+// Reads one Actions resource; retries a 403/429/5xx (GitHub's secondary limits) a couple of times.
+async function readActions(path, { token, repository, fetchImpl, signal, retryDelayMs }) {
+  let response;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (attempt) await new Promise((resolve) => setTimeout(resolve, retryDelayMs * attempt));
-    // filter=all: a rerun must not drop the deployment of an earlier attempt.
-    const response = await fetchImpl(`https://api.github.com/repos/${repository}/actions/runs/${run}/jobs?filter=all&per_page=100`, {
+    response = await fetchImpl(`https://api.github.com/repos/${repository}/actions/${path}`, {
       signal, headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
     });
-    if (response.ok) return (await response.json()).jobs ?? [];
-    problem = `HTTP ${response.status}`;
-    if (response.status !== 403 && response.status !== 429 && response.status < 500) break;
+    if (response.ok || (response.status !== 403 && response.status !== 429 && response.status < 500)) break;
   }
-  throw new Error(`jobs of run ${run}: ${problem}`);
+  return response;
 }
 
-// Drops dry runs and the deployments that the other jobs of a run made. A run that cannot be
-// read fails the whole list: a missing deploy would move its changes to the wrong bar.
-async function realDeploys(deployments, options) {
-  const runs = [...new Set(deployments.map((d) => d.runId))];
-  const deployJobIds = new Set();
+// The commit a deploy job deployed; undefined once GitHub has deleted its log.
+async function deployedSha(jobId, options) {
+  const response = await readActions(`jobs/${jobId}/logs`, options);
+  if (response.status === 404 || response.status === 410) return undefined;
+  if (!response.ok) throw new Error(`log of job ${jobId}: HTTP ${response.status}`);
+  const shas = new Set(Array.from((await response.text()).matchAll(CANDIDATE_LINE), (match) => match[1]));
+  if (shas.size !== 1) throw new Error(`log of job ${jobId} does not name one deployed commit`);
+  return [...shas][0];
+}
+
+async function eachLimited(items, task) {
   let next = 0;
   const worker = async () => {
-    while (next < runs.length) {
-      const jobs = await readRunJobs(runs[next++], options);
-      if (!jobs.some((job) => job.name === "verify" && job.conclusion !== "skipped")) continue;
-      for (const job of jobs) if (job.name === "deploy") deployJobIds.add(String(job.id));
-    }
+    while (next < items.length) await task(items[next++]);
   };
-  await Promise.all(Array.from({ length: Math.min(JOB_LOOKUP_CONCURRENCY, runs.length) }, worker));
-  return deployments.filter((d) => deployJobIds.has(d.jobId));
+  await Promise.all(Array.from({ length: Math.min(JOB_LOOKUP_CONCURRENCY, items.length) }, worker));
+}
+
+// Drops dry runs and the deployments that the other jobs of a run made, and gives each deploy
+// its deployed commit. A run or log that cannot be read fails the whole list: a missing deploy
+// would move its changes to the wrong bar. A deleted log ends the list there, so changes of
+// that deploy and older ones sit in the oldest bar.
+async function realDeploys(deployments, options) {
+  const deployJobs = new Map(); // job id -> the commit in its name, if any
+  await eachLimited([...new Set(deployments.map((d) => d.runId))], async (run) => {
+    // filter=all: a rerun must not drop the deployment of an earlier attempt.
+    const response = await readActions(`runs/${run}/jobs?filter=all&per_page=100`, options);
+    if (!response.ok) throw new Error(`jobs of run ${run}: HTTP ${response.status}`);
+    const jobs = (await response.json()).jobs ?? [];
+    if (!jobs.some((job) => job.name === "verify" && job.conclusion !== "skipped")) return;
+    for (const job of jobs) {
+      const name = DEPLOY_JOB.exec(job.name);
+      if (name) deployJobs.set(String(job.id), name[1]);
+    }
+  });
+  const deploys = deployments.filter((d) => deployJobs.has(d.jobId)).map((d) => ({ ...d, sha: deployJobs.get(d.jobId) }));
+  await eachLimited(deploys.filter((d) => !d.sha), async (deploy) => {
+    deploy.sha = await deployedSha(deploy.jobId, options);
+  });
+  const unknown = deploys.findIndex((d) => !d.sha);
+  return unknown < 0 ? deploys : deploys.slice(0, unknown);
 }
 
 // Pages the deployments (newest first) through GraphQL; throws on any failure.

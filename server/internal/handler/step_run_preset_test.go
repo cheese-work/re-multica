@@ -1,8 +1,13 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/issueworkflow"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -159,5 +164,97 @@ func TestStepPresetStaysInTheAgentsLab(t *testing.T) {
 		if got := sameLabTier(tc.agentModel, tc.provider, tc.tierModel); got != tc.want {
 			t.Errorf("sameLabTier(%q, %q, %q) = %v, want %v", tc.agentModel, tc.provider, tc.tierModel, got, tc.want)
 		}
+	}
+}
+
+// Claim-time metadata survives workflow edits and labels the effective tier.
+func TestWorkflowStepPresetLabelsHistory(t *testing.T) {
+	fx := newStepPresetFixture(t, "Step label", map[string]string{"in_progress": "eco", "in_review": "deep"},
+		"gpt-small", "gpt-normal", "gpt-large", "gpt-normal", "gpt-large")
+	plain := claimStep(t, fx, "in_progress")
+	enableStepPresets(t)
+	deep := claimStep(t, fx, "in_review")
+	balanced := claimStep(t, fx, "in_progress")
+	if plain == nil || deep == nil || balanced == nil {
+		t.Fatal("missing claimed task")
+	}
+	t.Cleanup(func() {
+		for _, id := range []string{plain.ID, deep.ID, balanced.ID} {
+			dbfx.Exec(t, "DELETE FROM agent_task_run_preset_attempt WHERE task_id=$1", id)
+		}
+	})
+	// Removing the current workflow cannot change what an earlier run used.
+	dbfx.Exec(t, "UPDATE issue SET project_id=NULL WHERE id=$1", fx.IssueID)
+	for _, view := range []string{"", "?view=timeline"} {
+		req := withURLParam(newRequest(http.MethodGet, "/api/issues/"+fx.IssueID+"/task-runs"+view, nil), "id", fx.IssueID)
+		w := httptest.NewRecorder()
+		testHandler.ListTasksByIssue(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("history: %d %s", w.Code, w.Body.String())
+		}
+		var rows []AgentTaskResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]*TaskPresetData{}
+		for _, row := range rows {
+			byID[row.ID] = row.Preset
+		}
+		if byID[plain.ID] != nil {
+			t.Errorf("plain run carries preset: %+v", byID[plain.ID])
+		}
+		for id, want := range map[string]TaskPresetData{deep.ID: {Tier: "deep", Effort: "high"}, balanced.ID: {Tier: "balanced", Effort: "medium"}} {
+			if got := byID[id]; got == nil || *got != want {
+				t.Errorf("run %s preset = %+v, want %+v", id, got, want)
+			}
+		}
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET dispatched_at=dispatched_at+interval '1 second' WHERE id=$1", balanced.ID)
+	var id pgtype.UUID
+	if err := id.Scan(balanced.ID); err != nil {
+		t.Fatal(err)
+	}
+	labels, err := testHandler.Queries.ListWorkflowStepPresetLabels(t.Context(), []pgtype.UUID{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(labels) != 0 {
+		t.Fatalf("older claim label leaked into retry: %+v", labels)
+	}
+}
+
+// A token write failure rolls back the label along with claim delivery.
+func TestWorkflowStepPresetLabelRollsBackOnDeliveryFailure(t *testing.T) {
+	fx := newStepPresetFixture(t, "Step rollback", map[string]string{"in_progress": "balanced"},
+		"gpt-small", "gpt-normal", "gpt-large", "gpt-normal")
+	enableStepPresets(t)
+	suffix := workflowTestSuffix()
+	ddl := func(sql string) {
+		t.Helper()
+		if err := testutil.ExecDDL(context.Background(), testPool, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fn, trigger := "reject_step_token_"+suffix, "reject_step_token_"+suffix
+	ddl("CREATE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.agent_id = '" + fx.AgentID + "'::uuid THEN RAISE EXCEPTION 'fixture token failure'; END IF; RETURN NEW; END $$")
+	ddl("CREATE TRIGGER " + trigger + " BEFORE INSERT ON task_token FOR EACH ROW EXECUTE FUNCTION " + fn + "()")
+	t.Cleanup(func() {
+		ddl("DROP TRIGGER " + trigger + " ON task_token")
+		ddl("DROP FUNCTION " + fn + "()")
+	})
+	updateIssueForTest(t, fx.IssueID, map[string]any{"status": "in_progress"}).Want(http.StatusOK)
+	claim := withURLParam(newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+fx.RuntimeID+"/tasks/claim", nil), "runtimeId", fx.RuntimeID)
+	claim.Header.Set("X-Client-Capabilities", protocol.DaemonCapabilityWorkflowStatusRulesV1)
+	w := httptest.NewRecorder()
+	testHandler.ClaimTaskByRuntime(w, claim)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("failed delivery status = %d: %s", w.Code, w.Body.String())
+	}
+	var n int
+	if err := testPool.QueryRow(t.Context(), "SELECT count(*) FROM agent_task_run_preset_attempt a JOIN agent_task_queue q ON q.id=a.task_id WHERE q.agent_id=$1", fx.AgentID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("failed delivery left %d preset labels", n)
 	}
 }

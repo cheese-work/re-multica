@@ -247,6 +247,15 @@ describe("issue links in agent work sections", () => {
     expect((await screen.findByText("Open")).closest("a")).toHaveAttribute("href", "/acme/issues/TEST-1");
     expect(await screen.findByLabelText("Open issue")).toHaveAttribute("href", "/acme/issues/TEST-2");
   });
+
+  it("links a started run with an issue to its timeline", async () => {
+    const recent = { ...historyTask(1), issue_id: "TEST-2", started_at: new Date().toISOString() };
+    agentTasksRef.current = () => Promise.resolve({ tasks: [recent, historyTask(2)], nextCursor: null });
+    renderTab();
+    expect(await screen.findByLabelText("View timeline")).toHaveAttribute(
+      "href", "/acme/agents/agent-1?run=1&issue=TEST-2",
+    );
+  });
 });
 
 describe("AgentWorkSections loaded history rows", () => {

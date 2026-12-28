@@ -577,6 +577,12 @@ func (s *Service) CallbackRedirectFailure(result CallbackResult, reason string) 
 }
 
 func (s *Service) callbackRedirect(result CallbackResult, success bool, reason string) string {
+	return RedirectURL(s.frontendURL, result, success, reason)
+}
+
+// RedirectURL is the web app page a connect flow returns to. frontendURL has
+// no trailing slash.
+func RedirectURL(frontendURL string, result CallbackResult, success bool, reason string) string {
 	if result.Desktop {
 		q := url.Values{}
 		if success {
@@ -594,7 +600,7 @@ func (s *Service) callbackRedirect(result CallbackResult, success bool, reason s
 		if result.ReturnTo != "" && SafeReturnPath(result.ReturnTo) {
 			q.Set("return_to", result.ReturnTo)
 		}
-		return s.frontendURL + "/apps/return?" + q.Encode()
+		return frontendURL + "/apps/return?" + q.Encode()
 	}
 	if result.ReturnTo != "" && SafeReturnPath(result.ReturnTo) {
 		path, rawQuery, _ := strings.Cut(result.ReturnTo, "?")
@@ -610,7 +616,7 @@ func (s *Service) callbackRedirect(result CallbackResult, success bool, reason s
 				q.Set("app_connect_error_reason", reason)
 			}
 		}
-		return s.frontendURL + path + "?" + q.Encode()
+		return frontendURL + path + "?" + q.Encode()
 	}
 	q := url.Values{}
 	q.Set("tab", "apps")
@@ -625,7 +631,7 @@ func (s *Service) callbackRedirect(result CallbackResult, success bool, reason s
 	if result.Team() {
 		q.Set("scope", "team")
 	}
-	return s.frontendURL + "/settings?" + q.Encode()
+	return frontendURL + "/settings?" + q.Encode()
 }
 
 // rowToConnection maps a DB row to the API-facing Connection view.

@@ -40,11 +40,13 @@ func TestCITrimLogBuiltBinary(t *testing.T) {
 	}
 	// Build from this package's directory: other tests here change the working directory.
 	_, file, _, _ := runtime.Caller(0)
-	build := exec.Command("go", "build", "-o", bin, ".")
+	args := append([]string{"build"}, cliFixtureBuildFlags...)
+	build := cliFixtureGoCommand(append(args, "-o", bin, ".")...)
 	build.Dir = filepath.Dir(file)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	assertCLIFixtureBuildMode(t, bin)
 	cmd := exec.Command(bin, "ci", "trim-log", "--max-chars", "1500")
 	cmd.Stdin = strings.NewReader(ciTestLog())
 	out, err := cmd.Output()

@@ -19,16 +19,30 @@ var webProbeClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+// webDevTools is what probeWeb returns for a debugger endpoint. It answers
+// HTTP like a web server, but whoever reaches it drives the process, so it is
+// neither listed nor bridged.
+const webDevTools = "devtools"
+
 // probeWeb returns the scheme port answers on loopback, whatever the status,
-// or "". HTTPS goes first: many TLS servers also answer plain HTTP, with an
-// error saying to use HTTPS.
+// webDevTools for a debugger, or "" while it cannot tell. HTTPS goes first:
+// many TLS servers also answer plain HTTP, with an error saying to use HTTPS.
+// Debuggers speak plain HTTP only, so only that answer is asked about, and a
+// port that does not say is not linked on a guess.
 func probeWeb(ctx context.Context, port int) string {
-	for _, scheme := range []string{"https", "http"} {
-		if answers(ctx, fmt.Sprintf("%s://localhost:%d/", scheme, port)) {
-			return scheme
-		}
+	if answers(ctx, fmt.Sprintf("https://localhost:%d/", port)) {
+		return "https"
 	}
-	return ""
+	if !answers(ctx, fmt.Sprintf("http://localhost:%d/", port)) {
+		return ""
+	}
+	switch devTools, answered := askDevTools(ctx, port); {
+	case !answered:
+		return ""
+	case devTools:
+		return webDevTools
+	}
+	return "http"
 }
 
 func answers(ctx context.Context, url string) bool {

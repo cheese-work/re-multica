@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 )
 
 // Agent questions (MUL-7067). `issue question ask` posts a comment that the
@@ -36,7 +40,8 @@ var issueQuestionAskCmd = &cobra.Command{
 		"and submit the whole card at once. Their answer is posted as a reply under the question and starts your next run, " +
 		"naming each question and the chosen option ids. They may leave questions unanswered: go with your recommended option " +
 		"or your own judgment on those and say what you chose, but an unanswered question is not approval.\n\n" +
-		"A posted question is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
+		"Set top-level holds_step to the step that needs the answer; continue other work, and set cheese_decision yourself only when nothing else is left. Without it, the card parks the issue as before. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status.\n\n" +
+		"A posted question without holds_step is your reply for its thread: after it succeeds, end your turn — in a run that answers several " +
 		"threads, once every thread has its reply. Do not post another comment in that thread, change the issue status, " +
 		"wait for the answer, or continue on a guessed answer.\n\n" +
 		"--file is a UTF-8 JSON file inside the current working directory:\n\n" +
@@ -60,7 +65,7 @@ var issueQuestionAskCmd = &cobra.Command{
 			"An id is 1 to %d ASCII letters, digits, '_', '.' or '-', starting with a letter or digit. "+
 			"\"recommended\" marks an option you suggest (at most one for a single-choice question). "+
 			"\"allow_other\" (default true) offers a written answer. "+
-			"A workspace with the ask guard also wants a top-level \"gate\" naming the decision that is the person's: %s.\n\n",
+			"Name why a person must decide with a top-level \"gate\" naming the decision that is the person's: %s. Ungated recommendations are recorded for manual review (log-only; no new refusal).\n\n",
 			agentquestion.MaxQuestions, agentquestion.MinOptions, agentquestion.MaxOptions, agentquestion.MaxIDLen, strings.Join(agentquestion.Gates, ", ")) +
 		"Put any explanation shown above the card in --content-file, and attach its screenshots and files here with --attachment " +
 		"instead of posting them in a separate comment first: the inbox opens at the question. Ask under the same --parent your reply in that thread would use: " +
@@ -72,14 +77,17 @@ var issueQuestionAskCmd = &cobra.Command{
 func init() {
 	issueCmd.AddCommand(issueQuestionCmd)
 	issueQuestionCmd.AddCommand(issueQuestionAskCmd)
+	issueQuestionCmd.AddCommand(issueQuestionRevokeCmd)
 
 	f := issueQuestionAskCmd.Flags()
+	f.String("decision-kind", "", "Decision route: gate1_design, gate2_preview or risk (required when parking under the evidence gate)")
 	f.String("file", "", "UTF-8 JSON file with the questions (see the format above). The path must be inside the current working directory unless --allow-external-file is set.")
 	f.String("content", "", "Text shown above the card (use --content-file for multi-line text)")
 	f.Bool("content-stdin", false, "Read the text shown above the card from stdin")
 	f.String("content-file", "", "Read the text shown above the card from a UTF-8 file inside the current working directory")
 	f.StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the text (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting")
 	f.Bool("allow-external-file", false, "Allow --file / --content-file / --attachment to read a path outside the current working directory (MUL-4252).")
+	f.String("scope-file", "", "A file in a repository checkout that the questions are about. The member's answer is repeated to later runs that name the file, until it changes")
 	f.String("parent", "", "Comment ID to ask under. A comment-triggered agent run asks under its trigger comment, or under the --parent listed for the thread when it answers several")
 	f.String("idempotency-key", "", "Key that makes resending this question safe. Inside an agent run the CLI derives one from the run, issue, parent, text, questions and attachments")
 	f.String("output", "json", "Output format: table or json")
@@ -99,6 +107,19 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	payload.Text = text
+	if cmd.Flags().Changed("decision-kind") {
+		raw, _ := cmd.Flags().GetString("decision-kind")
+		kind, err := transitiongate.ParseDecisionKind(raw)
+		if err != nil {
+			return err
+		}
+		payload.DecisionKind = kind
+	}
+	if file, _ := cmd.Flags().GetString("scope-file"); file != "" {
+		if payload.Scope, err = scopeFromCheckout(file); err != nil {
+			return fmt.Errorf("--scope-file: %w", err)
+		}
+	}
 	// The same rules the server applies, so a bad file fails here with the
 	// field that needs fixing instead of as an HTTP 400.
 	normalized, err := agentquestion.Normalize(payload)
@@ -158,8 +179,10 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 	body := map[string]any{
 		"content": content,
 		"question": agentquestion.Payload{
-			Gate:      normalized.Gate,
-			Questions: normalized.Questions,
+			DecisionKind: normalized.DecisionKind,
+			Gate:         normalized.Gate,
+			Scope:        normalized.Scope,
+			Questions:    normalized.Questions,
 		},
 	}
 	if parentID != "" {
@@ -196,9 +219,17 @@ func finishIssueQuestionAsk(cmd *cobra.Command, issueDisplay string, result map[
 		fmt.Fprintf(os.Stderr, "Question posted to issue %s.\n", issueDisplay)
 	}
 	reportAskGuardNotice(os.Stderr, result)
-	fmt.Fprintln(os.Stderr, questionPostedNextStep)
+	nextStep, nextAction := questionPostedNextStep, questionNextAction
+	var card agentquestion.Payload
+	raw, _ := json.Marshal(result["question"])
+	_ = json.Unmarshal(raw, &card)
+	if card.HoldsStep != "" {
+		nextStep = "Continue other work; set cheese_decision yourself only when nothing else is left. On resume, check the remaining gates and set the issue status yourself; closing a holds_step card never changes status."
+		nextAction = "continue_other_work"
+	}
+	fmt.Fprintln(os.Stderr, nextStep)
 	// Agents read stdout; the instruction rides along with the result.
-	result["next_action"] = questionNextAction
+	result["next_action"] = nextAction
 
 	output, _ := cmd.Flags().GetString("output")
 	if output == "table" {
@@ -214,6 +245,43 @@ const (
 	questionPostedNextStep = "This question is your reply for its thread. Reply to any remaining threads this run lists, in order, then end your turn: the answer starts your next run."
 	questionNextAction     = "reply_remaining_threads_then_end_turn"
 )
+
+// scopeFromCheckout reads the repository, path and committed blob of a file.
+func scopeFromCheckout(file string) (*agentquestion.Scope, error) {
+	dir, name := filepath.Dir(file), filepath.Base(file)
+	var values [3]string
+	for i, args := range [][]string{
+		{"remote", "get-url", "origin"},
+		{"ls-files", "--full-name", "--error-unmatch", "--", name},
+		{"rev-parse", "--verify", "HEAD:./" + name},
+	} {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+		if err != nil {
+			return nil, fmt.Errorf("%s is not a committed file in a checkout with an origin remote: git %s: %w", file, args[0], err)
+		}
+		values[i] = strings.TrimSpace(string(out))
+	}
+	return &agentquestion.Scope{Repo: agentquestion.RepoKey(values[0]), Path: values[1], BlobSHA: values[2]}, nil
+}
+
+var issueQuestionRevokeCmd = &cobra.Command{
+	Use:   "revoke <answer-comment-id>",
+	Short: "Stop repeating a kept answer to later runs (people only)",
+	Args:  exactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		client, err := newAPIClient(cmd)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), cli.APITimeout())
+		defer cancel()
+		if err := client.DeleteJSON(ctx, "/api/comments/"+url.PathEscape(args[0])+"/confirmed-answer"); err != nil {
+			return fmt.Errorf("revoke answer: %w", err)
+		}
+		fmt.Fprintln(os.Stderr, "Answer revoked.")
+		return nil
+	},
+}
 
 func readQuestionFile(cmd *cobra.Command, path string) (agentquestion.Payload, error) {
 	if err := ensureFileFlagWithinWorkdir(cmd, "file", "questions", path); err != nil {

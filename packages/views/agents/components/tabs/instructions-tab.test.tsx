@@ -47,6 +47,15 @@ async function typeInstructions(text: string) {
 }
 
 describe("InstructionsTab", () => {
+  it("saves the full draft after another editor changes agent metadata", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = renderWithI18n(tab(baseAgent, onSave));
+    const user = await typeInstructions("Review carefully. Keep the full draft.");
+    rerender(tab({ ...baseAgent, name: "Renamed elsewhere" }, onSave));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith({ instructions: "Review carefully. Keep the full draft." });
+  });
+
   it.each(["New text", baseAgent.instructions])("keeps a late edit to %s open after saving", async (late) => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });

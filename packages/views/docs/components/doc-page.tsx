@@ -13,6 +13,7 @@ import {
   Link as LinkIcon,
   Lock,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
   FolderInput,
   Trash2,
@@ -347,6 +348,8 @@ function DocEditor({
   onDelete?: () => void;
 }) {
   const { t } = useT("docs");
+  const { t: tCommon } = useT("common");
+  const { t: tEditor } = useT("editor");
   const p = useWorkspacePaths();
   const wsId = useWorkspaceId();
   const docsTreeVisible = useV1DocsTreeVisible();
@@ -605,15 +608,30 @@ function DocEditor({
     window.open(
       getShareableUrl(path),
       "_blank",
-      "noopener,noreferrer",
+      "noopener",
     );
   };
   const openInNewWindow = navigation.openDocInNewWindow
     ? () => navigation.openDocInNewWindow?.(p.docDetail(doc.id), headerTitle)
     : undefined;
+  const openInDesktop = navigation.openInDesktop
+    ? () => {
+        const basePath = p.docDetail(doc.id);
+        const query = searchParams.toString();
+        const isCurrentDoc = navigation.pathname === basePath;
+        const suffix = isCurrentDoc
+          ? `${query ? `?${query}` : ""}${navigation.hash ?? ""}`
+          : "";
+        navigation.openInDesktop?.(basePath + suffix);
+      }
+    : undefined;
   const docIssueCreate = useMemo(
-    () => ({ docId: doc.id, docTitle: headerTitle }),
-    [doc.id, headerTitle],
+    () => ({
+      docId: doc.id,
+      // The issue is shared: its backlink must not carry a private doc's title.
+      docTitle: isPrivate ? tEditor(($) => $.mention.private_doc) : headerTitle,
+    }),
+    [doc.id, headerTitle, isPrivate, tEditor],
   );
   const settledMode = live
     ? live.connected && live.synced
@@ -719,7 +737,7 @@ function DocEditor({
                 <MoreHorizontal className="size-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {(showOpenInNewTab || openInNewWindow) && (
+                {(showOpenInNewTab || openInNewWindow || openInDesktop) && (
                   <>
                     {showOpenInNewTab && (
                       <DropdownMenuItem onClick={openInNewTab}>
@@ -731,6 +749,12 @@ function DocEditor({
                       <DropdownMenuItem onClick={openInNewWindow}>
                         <AppWindow />
                         {t(($) => $.actions.open_in_new_window)}
+                      </DropdownMenuItem>
+                    )}
+                    {openInDesktop && (
+                      <DropdownMenuItem onClick={openInDesktop}>
+                        <Monitor />
+                        {tCommon(($) => $.navigation.open_in_desktop)}
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />

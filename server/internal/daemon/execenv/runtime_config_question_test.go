@@ -28,6 +28,9 @@ func TestBriefTeachesAgentQuestionsOnlyWhenServerTakesThem(t *testing.T) {
 			askQuestionSectionHeading,
 			askQuestionStep4Line,
 			"belongs on a card",
+			// A workspace's ask guard can mute a plain mention of a person.
+			"also ask that person, with a question card (`multica issue question ask`)",
+			"a question card with its `gate` still reaches them",
 			"A posted question IS your reply for that thread",
 			// A multi-thread run must not end at the first card (MUL-11802).
 			"in a run that answers several threads, once every thread has its reply in the listed order",

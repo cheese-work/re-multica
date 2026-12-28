@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -44,8 +45,7 @@ import (
 //     get attached to a random pooled connection (the bug fixed in
 //     MUL-2923 / #3658) and effectively become a no-op.
 //
-// The test connects to whatever DATABASE_URL points at (default
-// postgres://multica:multica@localhost:5432/multica?sslmode=disable),
+// The test requires an explicit DATABASE_URL and connects to that database,
 // matching the harness pattern already used in
 // server/internal/handler/handler_test.go. If Postgres is unreachable the
 // suite skips cleanly, the same way every other live-Postgres test in the
@@ -72,7 +72,6 @@ import (
 // server's connection limit.
 
 const (
-	defaultTestDatabaseURL = "postgres://multica:multica@localhost:5432/multica?sslmode=disable"
 	// concurrentRunners is the goroutine count for the race tests. Set
 	// large enough that a missing lock would reliably trip on a multi-
 	// core box with -race, but small enough to keep the suite fast on a
@@ -85,10 +84,7 @@ const (
 )
 
 func testDatabaseURL() string {
-	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
-		return dbURL
-	}
-	return defaultTestDatabaseURL
+	return testutil.DatabaseURL()
 }
 
 func openTestPool(t *testing.T) *pgxpool.Pool {

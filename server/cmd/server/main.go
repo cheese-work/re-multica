@@ -840,6 +840,7 @@ func main() {
 
 	// Start background workers.
 	sweepCtx, sweepCancel := context.WithCancel(context.Background())
+	go h.RunAgentReviewRetries(sweepCtx)
 	autopilotCtx, autopilotCancel := context.WithCancel(context.Background())
 	telemetryWorker := selfhosttelemetry.New(pool, version, telemetryConfig, slog.Default())
 	// Reuse the router's services here. In particular, the router wires the
@@ -873,7 +874,7 @@ func main() {
 	// work, so there is no separate queue TTL to tune: a busy runtime keeps its
 	// backlog, and a departed one retires everything it owned at once.
 	go h.RunQoderConnections(sweepCtx, pool, "http://localhost:"+port)
-	go runRuntimeSweeper(sweepCtx, queries, liveness, taskSvc, bus, runtimeReconnectGrace)
+	go runRuntimeSweeper(sweepCtx, queries, liveness, taskSvc, bus, runtimeReconnectGrace, h.ObserveRuntimeCapacity)
 	if telemetryWorker != nil {
 		go telemetryWorker.Run(sweepCtx)
 	}
@@ -920,6 +921,7 @@ func main() {
 	// No-op when unconfigured (no App private key).
 	h.PRRefresh.Start(sweepCtx)
 	// Deployment ancestry checks for deployed waits (RC-308); no-op without the App.
+	h.ServerCommit, h.ServerStartedAt = commit, time.Now().UTC()
 	go h.RunDeploymentChecks(sweepCtx)
 
 	// Channel inbound supervisor (MUL-3620): holds the §4.4 WS lease per
@@ -998,6 +1000,12 @@ func main() {
 	if err := schedulerMgr.Register(scheduler.StoppedIssueCheckJob((&service.IssueWakeupService{Tasks: taskSvc}).CheckStoppedIssues)); err != nil {
 		slog.Error("scheduler: register stopped-issue check", "error", err)
 	}
+	if h.ConnectedApps != nil {
+		governor := service.BurnGovernor{Queries: queries, Source: h.ConnectedApps}
+		if err := schedulerMgr.Register(scheduler.BurnGovernorJob(governor.Tick)); err != nil {
+			slog.Warn("scheduler: failed to register burn governor job", "error", err)
+		}
+	}
 	if err := schedulerMgr.Register(scheduler.ChatWakeupJob(&service.ChatWakeupService{Tasks: taskSvc})); err != nil {
 		slog.Error("scheduler: register chat wakeups", "error", err)
 	}
@@ -1042,6 +1050,16 @@ func main() {
 		return sweepPendingDelegatedFailureRecoveries(ctx, taskSvc)
 	})); err != nil {
 		slog.Error("scheduler: register delegated failure recovery", "error", err)
+	}
+	if err := schedulerMgr.Register(scheduler.CacheAlarmJob(taskSvc.CheckRuntimeCache)); err != nil {
+		slog.Error("scheduler: register prompt cache alarm", "error", err)
+	}
+	// MUL-12400: expires queued tasks whose runtime is gone; the scan reads every
+	// long-queued task, so one replica runs each bucket.
+	if err := schedulerMgr.Register(scheduler.QueuedTaskExpiryJob(func(ctx context.Context) (int, error) {
+		return sweepExpiredQueuedTasks(ctx, taskSvc, runtimeReconnectGrace, queuedExpireBatchSize)
+	})); err != nil {
+		slog.Error("scheduler: register queued task expiry", "error", err)
 	}
 	go func() {
 		_ = schedulerMgr.Run(sweepCtx)

@@ -74,6 +74,10 @@ Dans le journal d'exécution, vous pouvez :
 - Relancer une exécution en échec ou annulée.
 - Cocher **Inclure les sous-tâches**, proposé quand la tâche a des sous-tâches, pour ajouter les exécutions de toutes ses sous-tâches, à tous les niveaux, à la liste, au nombre d'exécutions et au coût. Ce choix est mémorisé sur cet appareil pour toutes les tâches ; le modifier dans la boîte de dialogue **Exécutions** ne concerne que celle-ci.
 
+Sur la page d'un agent, **Voir la chronologie** à côté d'une exécution ouvre une page qui montre quand l'exécution a utilisé chaque skill et chaque serveur MCP, et entre quelles machines elle est passée. Si le travail a été confié à une autre machine, la note de passation de l'agent est aussi affichée.
+
+Pendant qu'un agent travaille sur une tâche, **Ce qu'il utilise**, sur sa page, compte les appels de cette exécution et signale le skill ou le serveur MCP en cours d'utilisation.
+
 Le schéma ci-dessous présente chaque transition du cycle de vie d'une exécution, y compris la relance après échec et l'annulation en file ou en cours. Cliquez sur un état pour inspecter ses transitions.
 
 <RunLifecycleDemo />
@@ -90,7 +94,7 @@ Lorsqu'un agent active **Restreindre les détails des outils** (dans **Paramètr
 
 ## Échecs et relances automatiques
 
-Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 503 ou 529 donne droit à quatre tentatives au maximum.
+Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 500, 502, 503, 504 ou 529 donne droit à quatre tentatives au maximum.
 
 Les erreurs renvoyées par l'agent lui-même ne sont généralement pas relancées automatiquement. Identifiants expirés, quota épuisé, mauvaise configuration ou modèle incapable de traiter la requête : il faut d'abord corriger la cause, puis relancer manuellement.
 
@@ -110,6 +114,7 @@ Les motifs d'échec affichés dans le journal d'exécution et dans les [Statisti
 | `runtime_offline` | Le runtime est passé hors ligne pendant l'exécution | Rétablissez le runtime et relancez ; voir [Daemon et runtimes](/daemon-runtimes) |
 | `queued_expired` | Le runtime a cessé d'envoyer des signaux de vie pendant plus longtemps que le délai de grâce de reconnexion, et l'exécution était aussi en file d'attente depuis aussi longtemps, sans que le runtime soit en pause | Vérifiez que le runtime est en ligne, puis relancez |
 | `runtime_recovery` | Le daemon a récupéré une exécution interrompue après son redémarrage | Relancez directement |
+| `managed_mcp_unavailable` | Hermes could not connect to a required managed MCP server or discover its tools; the guarded run stopped | Automatically retries in a fresh session after 30 seconds, 2 minutes, then 5 minutes (four total attempts unless retries are disabled); after exhaustion, check the MCP service and retry manually |
 | `environment_prepare_failed` | Le daemon n'a pas pu préparer l'environnement d'exécution — son répertoire de travail, ou la configuration locale du runtime qui y est écrite | Lisez l'erreur brute pour savoir quelle étape a échoué, puis vérifiez cette machine : espace disque, permissions, répertoire encore utilisé, ou configuration locale de l'outil de codage IA |
 | `local_directory_missing` | Le dossier local lié au projet n'existe plus sur l'ordinateur qui exécute l'agent — il a été supprimé ou déplacé après avoir été lié | Restaurez le dossier au même chemin, puis réessayez. Pour utiliser un nouvel emplacement, retirez l'ancien dossier dans **Ressources** (menu **⋯** de sa ligne → **Retirer**) et liez le nouveau depuis l'application de bureau sur cet ordinateur — les navigateurs ne peuvent pas sélectionner de dossiers ; voir [Ressources du projet](/project-resources) |
 | `cancelled` | Arrêtée manuellement, ou annulée avec un archivage ou une suppression | Rien à faire |
@@ -214,7 +219,7 @@ La relance automatique ne couvre que les défaillances transitoires ci-dessous, 
 | Codex bloqué sans sortie utile | 2 par défaut |
 | Échec du téléchargement du bundle de skills | 2 par défaut (le processus de l'agent n'a pas encore démarré à ce stade ; les bundles déjà téléchargés proviennent du cache local) |
 | Interruption réseau de l'outil | Jusqu'à 3 ; la dernière tentative démarre après un délai d'environ 5 secondes |
-| Rejet du fournisseur avec HTTP 429, 503 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
+| Rejet du fournisseur avec HTTP 429, 500, 502, 503, 504 ou 529 | Jusqu'à 4 (première exécution + 3 relances), après des délais de 30 secondes, 2 minutes puis 5 minutes |
 
 Tous les autres motifs d'échec (authentification, quota, configuration, modèle, etc.) ne sont jamais relancés automatiquement ; corrigez d'abord la cause, puis relancez manuellement.
 

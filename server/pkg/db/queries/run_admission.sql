@@ -8,11 +8,10 @@ WITH t AS (
     WHERE t.gated AND q.issue_id = t.id AND q.agent_id = sqlc.arg('agent_id') AND q.status = 'completed'
     ORDER BY q.completed_at DESC LIMIT 1
 ), pr AS (
-    -- Linked pull requests as last stored. Reviews are not stored, so an open one is
-    -- unknown unless GitHub was read for its head in the last 30 minutes (ghsnapshot.StaleThreshold).
+    -- Linked pull requests as last stored. Reviews and review comments are not
+    -- stored, so an open one is always unknown.
     SELECT concat_ws(':', p.id, p.state, p.head_sha, p.checks_rollup_state, p.api_mergeable, p.api_merge_state_status, p.deployments) AS state,
-        p.state IN ('open', 'draft') AND (p.snapshot_head_sha <> p.head_sha
-            OR COALESCE(p.snapshot_fetched_at, '-infinity') < now() - interval '30 minutes') AS unknown
+        p.state IN ('open', 'draft') AS unknown
     FROM t JOIN issue_pull_request l ON l.issue_id = t.id JOIN github_pull_request p ON p.id = l.pull_request_id WHERE t.gated
     UNION ALL
     SELECT concat_ws(':', p.id, p.state, p.head_sha), p.state IN ('open', 'draft')

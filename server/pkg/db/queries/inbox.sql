@@ -17,6 +17,8 @@ SELECT i.*,
 FROM inbox_item i
 LEFT JOIN issue iss ON iss.id = i.issue_id
 WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.archived = false
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   -- MUL-9333: a snoozed issue stays out of the inbox until its time. A row
   -- whose time has passed is listed again and keeps snoozed_until, which is
   -- how the client tells an issue that came back on its own.
@@ -67,6 +69,8 @@ WITH active_issue AS MATERIALIZED (
            i.details
     FROM inbox_item i
     WHERE i.workspace_id = $1
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_type = $2
       AND i.recipient_id = $3
       AND i.archived = true
@@ -120,8 +124,10 @@ LEFT JOIN issue iss ON iss.id = i.issue_id
 ORDER BY i.created_at DESC, i.id DESC;
 
 -- name: GetInboxItemInWorkspace :one
-SELECT * FROM inbox_item
-WHERE id = $1 AND workspace_id = $2;
+SELECT i.* FROM inbox_item i
+WHERE i.id = $1 AND i.workspace_id = $2
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id));
 
 -- name: CreateInboxItem :one
 -- A missing recipient is a quiet skip (pgx.ErrNoRows), not a delivery failure.
@@ -286,9 +292,24 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
 -- for it) without the agent_question rows: acting on the issue, even
 -- answering one question, does not answer another agent's question. Those
 -- rows are archived when their own question is answered (MUL-7067).
+-- With arrived_before set, rows that arrived since are kept too: the action
+-- could not have been about them. A handoff that became a result arrived when it
+-- did (result_at).
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND type <> 'agent_question';
+  AND type <> 'agent_question'
+  AND (sqlc.narg('arrived_before')::timestamptz IS NULL OR GREATEST(created_at, result_at) < sqlc.narg('arrived_before')::timestamptz);
+
+-- name: SettleInboxByIssueKeepingQuestions :execrows
+-- The recipient put an agent to work on the issue at acted_at: what its active
+-- rows asked of them by then is dealt with. An open question is not, only its
+-- answer settles it. A row settled before is left alone unless a snooze brings it
+-- back after that.
+UPDATE inbox_item SET settled_at = sqlc.arg('acted_at')::timestamptz
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND type <> 'agent_question'
+  AND GREATEST(created_at, result_at) < sqlc.arg('acted_at')::timestamptz
+  AND (settled_at IS NULL OR (settled_at < snoozed_until AND settled_at < sqlc.arg('acted_at')::timestamptz));
 
 -- name: UnarchiveInboxByIssueTypeAndComment :many
 -- Brings back one comment's rows of a type, e.g. an agent question's rows
@@ -366,12 +387,7 @@ RETURNING recipient_type, recipient_id;
 -- name: FollowUpDismissedQuestion :many
 -- Keep each existing reminder's rank and snooze. Only mark the dismisser's
 -- reminder read. Leave previously archived or deleted reminders alone.
-UPDATE inbox_item
-SET type = 'question_follow_up', read = read OR recipient_id = @dismissed_by
-WHERE workspace_id = @workspace_id AND issue_id = @issue_id
-  AND recipient_type = 'member' AND type = 'agent_question' AND NOT archived
-  AND details->>'comment_id' = @comment_id::text
-RETURNING recipient_id;
+SELECT follow_up_dismissed_question(@workspace_id::uuid, @issue_id::uuid, @dismissed_by::uuid, @comment_id::text)::uuid AS recipient_id;
 
 -- name: ArchiveInboxByIssueTypeAndComment :many
 -- Archives one comment's rows of a type, e.g. the agent_question rows of a
@@ -384,6 +400,8 @@ RETURNING recipient_type, recipient_id;
 -- name: CountUnreadInbox :one
 SELECT count(*) FROM inbox_item i
 WHERE i.workspace_id = sqlc.arg('workspace_id')
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
   AND i.recipient_type = sqlc.arg('recipient_type')
   AND i.recipient_id = sqlc.arg('recipient_id')
   AND i.read = false
@@ -423,6 +441,8 @@ FROM (
     JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
         AND m.role IN ('owner', 'admin', 'member', 'guest')
     WHERE i.recipient_type = 'member'
+  AND (i.type NOT IN ('doc_comment', 'doc_mentioned') OR EXISTS (SELECT 1 FROM doc_inbox_reader dr
+    WHERE dr.doc_id::text = i.details->>'doc_id' AND dr.workspace_id = i.workspace_id AND dr.user_id = i.recipient_id))
       AND i.recipient_id = $1
       AND i.archived = false
       -- MUL-9333: a snoozed issue does not count until it comes back.
@@ -937,3 +957,6 @@ WITH candidates AS (
 )
 UPDATE inbox_item AS item SET returned_at = item.snoozed_until
 WHERE item.id = ANY (ARRAY(SELECT candidates.id FROM candidates));
+
+-- name: HasDocInbox :one
+SELECT EXISTS (SELECT 1 FROM inbox_item WHERE recipient_id = $1 AND recipient_type = 'member' AND type IN ('doc_comment', 'doc_mentioned'));

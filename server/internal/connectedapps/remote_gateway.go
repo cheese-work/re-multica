@@ -137,6 +137,9 @@ func (s *Service) remoteRun(ctx context.Context, rn *run, app RemoteApp, name st
 	if tool == nil {
 		return textResult(fmt.Sprintf("%s has no tool named %q", app.Name, name), true)
 	}
+	if app.guard != nil && !app.guard.allow(name, args, util.UUIDToString(acct.connectionID)) {
+		return textResult("Apify call refused by app guard", true)
+	}
 	class := ClassifyCall(s.classifyRemote(ctx, rn.workspaceID, app.Slug, *tool), tool.Name, args)
 	call := toolCall{
 		workspaceID: rn.workspaceID, taskID: rn.task.ID, agentID: rn.agent.ID,
@@ -158,8 +161,18 @@ func (s *Service) remoteRun(ctx context.Context, rn *run, app RemoteApp, name st
 	err = s.withRemoteToken(ctx, acct, func(token string) error {
 		var err error
 		result, err = s.remote.upstream.CallTool(ctx, app.Endpoint, token, tool.Name, args)
+		if app.guard != nil {
+			if err != nil && !unauthorized(err) {
+				err = errors.New("Apify request failed")
+			} else if err == nil {
+				result = app.guard.result(result, util.UUIDToString(acct.connectionID), token, args)
+			}
+		}
 		return err
 	})
+	if app.guard != nil && err != nil && !errors.Is(err, ErrAccountMissing) {
+		err = errors.New("Apify request failed")
+	}
 	s.touch(ctx, rn.workspaceID, acct)
 	if errors.Is(err, ErrAccountMissing) {
 		call.outcome, call.err = "error", "sign-in expired"

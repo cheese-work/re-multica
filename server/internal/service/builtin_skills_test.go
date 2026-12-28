@@ -352,8 +352,9 @@ func TestPlatformSkillDescriptionNamesEveryDomain(t *testing.T) {
 	// These are task nouns, not section headings: a task arrives as "set up an
 	// autopilot", never as "Core model".
 	triggerWords := map[string]string{
-		"references/issues.md":     "issue",
-		"references/sub-issues.md": "sub-issue",
+		"references/issues.md":       "issue",
+		"references/agent-review.md": "agent review",
+		"references/sub-issues.md":   "sub-issue",
 		// A dependency task arrives as an issue task ("make MUL-2 wait for
 		// MUL-1"), and the description has no room left under its cap.
 		"references/dependencies.md":  "issue",
@@ -639,7 +640,7 @@ func TestPlatformSkillCoversPlatformContracts(t *testing.T) {
 				"`run_outcome` belongs to status and\nassign writes",
 				"without an agent mention",
 				"trigger_outcomes",
-				"delegated by another agent",
+				"although it replies to another agent, or the issue is assigned to another\nagent or squad",
 				"no_agent_route",
 				"Updates omit",
 				"check the corrected target in",

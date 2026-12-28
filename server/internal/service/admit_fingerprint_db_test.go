@@ -58,7 +58,8 @@ func TestRunAdmissionUnchangedSeesWhatATimerWaitsFor(t *testing.T) {
 			c.Exec(t, `UPDATE github_pull_request SET `+set+` WHERE id = $1`, pr)
 		}
 	}
-	withPR := func(t *testing.T, c fingerprintCase) string { return c.pr(t) }
+	// A closed one: an open pull request always runs, whatever is stored.
+	withPR := func(t *testing.T, c fingerprintCase) string { return c.pr(t, testutil.Cols{"state": "closed"}) }
 	other := func(cols testutil.Cols) func(*testing.T, fingerprintCase) string {
 		return func(t *testing.T, c fingerprintCase) string {
 			for k, v := range cols {
@@ -85,9 +86,6 @@ func TestRunAdmissionUnchangedSeesWhatATimerWaitsFor(t *testing.T) {
 		{"pr deployed", func(t *testing.T, c fingerprintCase) string { return c.pr(t, testutil.Cols{"state": "merged"}) },
 			setPR(`deployments = '{"live": {"sha": "m1", "included": true}}'`)},
 		{"pr linked", func(*testing.T, fingerprintCase) string { return "" }, func(t *testing.T, c fingerprintCase, _ string) { c.pr(t) }},
-		// The server stores no reviews, so an open PR it has not read lately is unknown.
-		{"pr snapshot stale", withPR, setPR(`snapshot_fetched_at = now() - interval '31 minutes'`)},
-		{"pr snapshot missing", withPR, setPR(`snapshot_fetched_at = NULL`)},
 		{"self-hosted pr merged", func(t *testing.T, c fingerprintCase) string {
 			id := c.Insert(t, "vcs_pull_request", testutil.Cols{"workspace_id": c.WorkspaceID, "connection_id": testutil.Raw("gen_random_uuid()"), "repo_owner": "o",
 				"repo_name": "r", "pr_number": 1, "title": "pr", "state": "closed", "html_url": "https://example.test/pr",
@@ -136,6 +134,27 @@ func TestRunAdmissionUnchangedSeesWhatATimerWaitsFor(t *testing.T) {
 			tc.change(t, c, ref)
 			if !c.fires(t, w.ID) {
 				t.Fatal("firing after the change was declined")
+			}
+		})
+	}
+}
+
+// Reviews and review comments are not stored, so an open pull request can change
+// with every stored field the same: a repeating timer on it always runs.
+func TestRunAdmissionUnchangedNeverDeclinesAnOpenPullRequest(t *testing.T) {
+	for _, tc := range []struct {
+		state    string
+		declined bool
+	}{{"open", false}, {"draft", false}, {"merged", true}, {"closed", true}} {
+		t.Run(tc.state, func(t *testing.T) {
+			c := newFingerprintCase(t)
+			c.pr(t, testutil.Cols{"state": tc.state})
+			w := wakeCreate(t, c.principalFixture, c.s, parseTestUUID(t, c.issue), WakeupInput{AgentID: c.agent, Kind: "every", IntervalSeconds: 3600, Instruction: "Check"})
+			if !c.fires(t, w.ID) {
+				t.Fatal("first firing started no run")
+			}
+			if declined := !c.fires(t, w.ID); declined != tc.declined {
+				t.Fatalf("firing with nothing new stored: declined = %v, want %v", declined, tc.declined)
 			}
 		})
 	}

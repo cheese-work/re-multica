@@ -136,6 +136,7 @@ func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
 	t.Run("matching green candidate is accepted and hands off", func(t *testing.T) {
 		issue := dbfx.Issue(t, "gate valid", testutil.Cols{"project_id": project, "status": "in_progress"})
 		linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+		recordGatePreviewForTest(t, issue)
 		updateIssueForTest(t, issue, preview).Want(http.StatusOK)
 		if status, assigneeType, _ := issueStatusAndAssignee(t, issue); status != "cheese_decision" || assigneeType != "agent" {
 			t.Fatalf("status/assignee = %s/%s, want cheese_decision handed to the agent", status, assigneeType)
@@ -345,7 +346,9 @@ func TestTransitionGateCoversQuestionRestore(t *testing.T) {
 			dbfx.Exec(t, `UPDATE issue SET status = 'pilot_accept' WHERE id = $1`, f.issueID)
 			linkVCSCandidateForTest(t, f.issueID, gateTestHead, "passed")
 
-			question := askExportQuestion(t, f)
+			body := exportQuestionBody(f.triggerID)
+			body["question"].(map[string]any)["decision_kind"] = "risk"
+			question := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
 			if got := issueStatusOf(t, f.issueID); got != "cheese_decision" {
 				t.Fatalf("after the question the issue is %q, want cheese_decision", got)
 			}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -30,11 +31,15 @@ type RemoteApp struct {
 	Name     string
 	Endpoint string
 	Category string
+	// connector is set for an app Multica serves itself; see Connector.
+	connector *Connector
+	guard     *apifyGuard
 }
 
 // BuiltinRemoteApps are the remote MCP apps every deployment offers when
 // remote apps are configured.
 var BuiltinRemoteApps = []RemoteApp{
+	{Slug: "apify", Name: "Apify", Endpoint: "https://mcp.apify.com", Category: "data", guard: newApifyGuard()},
 	{Slug: "mobbin", Name: "Mobbin", Endpoint: "https://api.mobbin.com/mcp", Category: "design"},
 }
 
@@ -159,6 +164,18 @@ func newRemoteSupport(cfg Config, publicBase string) *remoteSupport {
 	if upstream == nil {
 		upstream = remotemcpUpstream{}
 	}
+	// Connectors are remote apps whose server is this process.
+	connectors := map[string]*Connector{}
+	for _, c := range cfg.Connectors {
+		endpoint := connectorEndpoint + c.Slug
+		connectors[endpoint] = &c
+		apps = append(apps[:len(apps):len(apps)], RemoteApp{Slug: c.Slug, Name: c.Name, Category: c.Category, Endpoint: endpoint, connector: &c})
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	upstream = connectorUpstream{RemoteUpstream: upstream, connectors: connectors, now: now}
 	r := &remoteSupport{
 		apps:        map[string]RemoteApp{},
 		box:         cfg.SecretBox,
@@ -254,15 +271,25 @@ func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, wo
 	if !ok {
 		return "", composiointeg.ErrToolkitNotSupported
 	}
+	if app.TeamOnly() && scope != ScopeTeam {
+		return "", composiointeg.ErrToolkitNotSupported
+	}
 	if !ValidScope(scope) || !owner.Valid || !actor.Valid || !workspaceID.Valid {
 		return "", errors.New("connectedapps: invalid remote connect owner")
 	}
 	if !composiointeg.SafeReturnPath(returnTo) {
 		returnTo = ""
 	}
-	client, err := s.remoteOAuthClient(ctx, app)
-	if err != nil {
-		return "", err
+	// A connector has no sign-in: its credential is server configuration. Only
+	// its own workspace's team account can be connected.
+	client := db.RemoteAppOauthClient{ID: pgtype.UUID{Valid: true}}
+	var err error
+	if app.connector == nil {
+		if client, err = s.remoteOAuthClient(ctx, app); err != nil {
+			return "", err
+		}
+	} else if scope != ScopeTeam || !app.ServesWorkspace(util.UUIDToString(workspaceID)) {
+		return "", composiointeg.ErrToolkitNotSupported
 	}
 	verifier, err := randomToken()
 	if err != nil {
@@ -275,6 +302,9 @@ func (s *Service) BeginRemoteConnect(ctx context.Context, slug, scope string, wo
 	})
 	if err != nil {
 		return "", err
+	}
+	if app.connector != nil {
+		return s.remote.redirectURI + "?" + url.Values{"state": {state}, "code": {"connector"}}.Encode(), nil
 	}
 	return remotemcp.BuildAuthorizationURL(
 		remotemcp.OAuthMetadata{ResourceEndpoint: app.Endpoint, AuthorizationEndpoint: client.AuthorizationEndpoint},
@@ -299,7 +329,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	actor, err2 := util.ParseUUID(st.Actor)
 	clientID, err3 := util.ParseUUID(st.Client)
 	app, ok := s.RemoteApp(st.App)
-	if err1 != nil || err2 != nil || err3 != nil || !ok || !ValidScope(st.Scope) {
+	if err1 != nil || err2 != nil || err3 != nil || !ok || !ValidScope(st.Scope) || (app.TeamOnly() && st.Scope != ScopeTeam) {
 		return RemoteConnectResult{}, ErrRemoteState
 	}
 	workspace := owner
@@ -313,22 +343,11 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	if oauthError != "" || code == "" {
 		return result, fmt.Errorf("connectedapps: authorization not granted")
 	}
-	client, err := s.q.GetRemoteAppOAuthClientByID(ctx, clientID)
-	if err != nil {
-		return result, fmt.Errorf("connectedapps: load oauth client: %w", err)
-	}
-	registration, err := s.registration(client)
-	if err != nil {
-		return result, err
-	}
-	tokens, err := s.remote.upstream.Exchange(ctx, client.TokenEndpoint, app.Endpoint, code, s.remote.redirectURI, st.Verifier, registration)
-	if err != nil {
-		var oauthErr *remotemcp.OAuthError
-		if errors.As(err, &oauthErr) && oauthErr.Code == "invalid_client" {
-			// The server forgot this client; register again on the next try.
-			_ = s.q.DeleteRemoteAppOAuthClient(ctx, client.ID)
+	var tokens remotemcp.OAuthTokenResponse
+	if app.connector == nil {
+		if tokens, err = s.exchangeRemoteCode(ctx, app, clientID, code, st.Verifier); err != nil {
+			return result, err
 		}
-		return result, fmt.Errorf("connectedapps: exchange code: %w", err)
 	}
 	admitted := func(context.Context) {}
 	if st.Scope == ScopeTeam && s.remote.teamGate != nil {
@@ -347,7 +366,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 		return result, err
 	}
 	row, err := s.q.UpsertRemoteAppConnection(ctx, db.UpsertRemoteAppConnectionParams{
-		AppSlug: app.Slug, Scope: st.Scope, OwnerID: owner, ConnectedBy: actor, OauthClientID: client.ID,
+		AppSlug: app.Slug, Scope: st.Scope, OwnerID: owner, ConnectedBy: actor, OauthClientID: clientID,
 		AccessToken: access, RefreshToken: refresh, ExpiresAt: expiry(s.now(), tokens.ExpiresIn),
 		WorkspaceID: workspace,
 	})
@@ -357,6 +376,28 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	s.dropRemoteTools(row.ID)
 	admitted(ctx)
 	return result, nil
+}
+
+func (s *Service) exchangeRemoteCode(ctx context.Context, app RemoteApp, clientID pgtype.UUID, code, verifier string) (remotemcp.OAuthTokenResponse, error) {
+	var none remotemcp.OAuthTokenResponse
+	client, err := s.q.GetRemoteAppOAuthClientByID(ctx, clientID)
+	if err != nil {
+		return none, fmt.Errorf("connectedapps: load oauth client: %w", err)
+	}
+	registration, err := s.registration(client)
+	if err != nil {
+		return none, err
+	}
+	tokens, err := s.remote.upstream.Exchange(ctx, client.TokenEndpoint, app.Endpoint, code, s.remote.redirectURI, verifier, registration)
+	if err != nil {
+		var oauthErr *remotemcp.OAuthError
+		if errors.As(err, &oauthErr) && oauthErr.Code == "invalid_client" {
+			// The server forgot this client; register again on the next try.
+			_ = s.q.DeleteRemoteAppOAuthClient(ctx, client.ID)
+		}
+		return none, fmt.Errorf("connectedapps: exchange code: %w", err)
+	}
+	return tokens, nil
 }
 
 // DisconnectRemote forgets a remote account's tokens and marks it revoked.
@@ -434,6 +475,9 @@ func (s *Service) remoteAccessToken(ctx context.Context, id pgtype.UUID, stale s
 	row, err := s.q.GetRemoteAppConnection(ctx, id)
 	if err != nil || row.Status != "active" {
 		return "", ErrAccountMissing
+	}
+	if app, ok := s.RemoteApp(row.AppSlug); ok && app.connector != nil {
+		return "", nil
 	}
 	if stale == "" && s.tokenFresh(row) {
 		if token, err := s.open(row.AccessToken); err == nil && token != "" {
@@ -592,6 +636,12 @@ func (s *Service) remoteTools(ctx context.Context, app RemoteApp, acct account) 
 		if json.Unmarshal(raw, &t) != nil || strings.TrimSpace(t.Name) == "" {
 			continue
 		}
+		if app.guard != nil && !apifyTool(t.Name) {
+			continue
+		}
+		if app.guard != nil {
+			raw = apifyDescriptor(raw)
+		}
 		tool := RemoteTool{Name: t.Name, Description: t.Description, Raw: raw}
 		if t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint {
 			tool.Tags = append(tool.Tags, "readOnlyHint")
@@ -639,6 +689,11 @@ func (s *Service) resolveRemoteAccount(ctx context.Context, workspaceID, trigger
 }
 
 func (s *Service) resolveRemoteConnection(ctx context.Context, workspaceID, triggeredBy pgtype.UUID, slug, scope string) (account, db.RemoteAppConnection, error) {
+	// A row left from an earlier configuration must not open a connector to
+	// another workspace.
+	if app, ok := s.RemoteApp(slug); ok && app.TeamOnly() && (scope != ScopeTeam || !app.ServesWorkspace(util.UUIDToString(workspaceID))) {
+		return account{}, db.RemoteAppConnection{}, ErrAccountMissing
+	}
 	owner := workspaceID
 	if scope != ScopeTeam {
 		if !triggeredBy.Valid {
@@ -668,6 +723,9 @@ func (s *Service) classifyRemote(ctx context.Context, workspaceID pgtype.UUID, s
 	})
 	if err == nil {
 		return class
+	}
+	if app, ok := s.RemoteApp(slug); ok && app.guard != nil && apifyTool(tool.Name) {
+		return ClassRead
 	}
 	return Classify(slug, tool.Name, tool.Tags)
 }

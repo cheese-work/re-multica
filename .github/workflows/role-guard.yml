@@ -1,0 +1,27 @@
+name: Role source guard
+
+# Scan every PR, including client-only changes. No server path filter or
+# changed-package selector may skip this cross-surface source baseline.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  role-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5.6.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Scan server, shared, web, desktop and mobile policy source
+        working-directory: server/internal/ciguard
+        run: go test -count=1 role_baseline_test.go

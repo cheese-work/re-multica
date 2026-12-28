@@ -79,7 +79,14 @@ type CallbackResult struct {
 // Team reports whether the handshake connected a team account.
 func (r CallbackResult) Team() bool { return r.WorkspaceID != "" }
 
+// ErrNotConfigured is what a nil Service, a server without a Composio key,
+// answers to calls that need one.
+var ErrNotConfigured = errors.New("composio: not configured")
+
 func (s *Service) toolSDK() (ToolSDK, error) {
+	if s == nil {
+		return nil, ErrNotConfigured
+	}
 	t, ok := s.sdk.(ToolSDK)
 	if !ok {
 		return nil, ErrTeamAccountsUnavailable
@@ -88,6 +95,9 @@ func (s *Service) toolSDK() (ToolSDK, error) {
 }
 
 func (s *Service) teamStore() (TeamStore, error) {
+	if s == nil {
+		return nil, ErrNotConfigured
+	}
 	t, ok := s.store.(TeamStore)
 	if !ok {
 		return nil, ErrTeamAccountsUnavailable
@@ -278,6 +288,9 @@ type customAuthCreator interface {
 // key, token, or Basic login. This is what lets every catalog app connect
 // without a dashboard step.
 func (s *Service) ensureAuthConfig(ctx context.Context, slug string) (string, error) {
+	if s == nil {
+		return "", ErrNotConfigured
+	}
 	id, err := s.authConfigForToolkit(ctx, slug)
 	if err != nil || id != "" {
 		return id, err

@@ -4,7 +4,10 @@ import { useCallback, useMemo, useState } from "react";
 import {
   AlertCircle,
   Bot,
+  CircleSlash,
+  Clock,
   Lock,
+  PlugZap,
 } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import type {
@@ -19,7 +22,6 @@ import {
   isAgentRuntimeBound,
   useWorkspaceActivityMap,
   useWorkspacePresenceMap,
-  VISIBILITY_TOOLTIP,
   type AgentPresenceDetail,
 } from "@multica/core/agents";
 import {
@@ -40,15 +42,14 @@ import {
   agentListOptions,
   memberListOptions,
 } from "@multica/core/workspace/queries";
-import { runtimeDisplayLabel, runtimeListOptions } from "@multica/core/runtimes";
-import { Badge, type BadgeProps } from "@multica/ui/components/ui/badge";
+import { providerDisplayName, runtimeListOptions } from "@multica/core/runtimes";
+import { Badge } from "@multica/ui/components/ui/badge";
 import { Button } from "@multica/ui/components/ui/button";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@multica/ui/components/ui/tooltip";
-import { TruncatedTooltip } from "@multica/ui/components/common/truncated-tooltip";
 import { useNavigation } from "../../navigation";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ProviderLogo } from "../../runtimes/components/provider-logo";
@@ -181,6 +182,7 @@ export function rowMatchesFilters(
  */
 import { isAccessChangeReady } from "@multica/core/agents";
 import { AgentBatchToolbar } from "./agent-batch-toolbar";
+import { runtimeLabel, runtimeNames, useDescribeRuntimePlace, type RuntimeNames } from "./agent-runtime-place";
 import { AgentsIntro } from "./agents-intro";
 export { isAccessChangeReady };
 
@@ -225,9 +227,24 @@ function ListError({
 
 // Cells
 
-function NameCell({ row }: { row: AgentListRow }) {
+function NameCell({
+  row,
+  names,
+  showYouTag,
+}: {
+  row: AgentListRow;
+  names: RuntimeNames;
+  showYouTag: boolean;
+}) {
+  // The runtime column is off on a narrow list, so the name carries it there.
+  const place = useDescribeRuntimePlace()(row.agent, names);
   const { t } = useT("agents");
   const { agent, isOwnedByMe } = row;
+  // Tool only: the machine would push the state off a phone's second line.
+  const here = names.get(agent.runtime_id);
+  const phoneLine = isAgentRuntimeBound(agent)
+    ? [here && providerDisplayName(here.provider), place?.note].filter(Boolean).join(" · ")
+    : t(($) => $.row.needs_runtime);
   const isArchived = !!agent.archived_at;
   const isPrivate = agent.visibility === "private";
   return (
@@ -238,54 +255,61 @@ function NameCell({ row }: { row: AgentListRow }) {
           actorId={agent.id}
           size="sm"
           className={`shrink-0 ${isArchived ? "opacity-50 grayscale" : ""}`}
+          // Always on: the status column is off on a narrow list.
           showStatusDot
         />
       }
-      title={agent.name}
+      title={
+        <span className="flex min-w-0 flex-col leading-4">
+          <span className="truncate">{agent.name}</span>
+          {phoneLine && (
+            <span className="truncate text-caption font-normal text-muted-foreground @2xl:hidden" title={phoneLine}>{phoneLine}</span>
+          )}
+        </span>
+      }
       muted={isArchived}
       badges={
-        <>
+        <span className="hidden items-center gap-2 @2xl:flex">
           {isPrivate && !isArchived && (
             <Tooltip>
               <TooltipTrigger
-                render={<Lock className="h-3 w-3 shrink-0 text-faint-foreground" />}
+                render={
+                  <Lock
+                    aria-label={t(($) => $.visibility.private.label)}
+                    className="h-3 w-3 shrink-0 text-faint-foreground"
+                  />
+                }
               />
-              <TooltipContent>{VISIBILITY_TOOLTIP.private}</TooltipContent>
+              <TooltipContent>{t(($) => $.visibility.private.tooltip)}</TooltipContent>
             </Tooltip>
           )}
-          {isOwnedByMe && <CollectionTag>{t(($) => $.row.you)}</CollectionTag>}
-        </>
+          {isOwnedByMe && showYouTag && (
+            <CollectionTag>{t(($) => $.row.you)}</CollectionTag>
+          )}
+        </span>
       }
-      description={agent.description || undefined}
+      // Hidden on a narrow list: the phone line needs that width.
+      description={agent.description ? <span className="hidden @2xl:inline">{agent.description}</span> : undefined}
     />
   );
 }
 
-const AVAILABILITY_BADGE_VARIANT: Record<
-  AgentPresenceDetail["availability"],
-  BadgeProps["variant"]
-> = {
-  online: "success",
-  unstable: "warning",
-  offline: "neutral",
-  archived: "neutral",
-};
-
-// Availability status badge, with active workload folded in beside it
-// ("Online · 2 tasks") — a 0-2 integer doesn't earn its own column.
+// Quiet routine status, prominent exception badges: online rows drop the
+// filled pill so unstable, unbound, offline-with-queued, and offline rows
+// stand out immediately without relying on color or hover alone.
 function StatusCell({ row }: { row: AgentListRow }) {
   const { t } = useT("agents");
   const { agent, presence } = row;
   if (agent.archived_at) {
     return (
-      <Badge variant="neutral" size="sm">
+      <span className="truncate text-muted-foreground">
         {t(($) => $.row.archived)}
-      </Badge>
+      </span>
     );
   }
   if (!isAgentRuntimeBound(agent)) {
     return (
-      <Badge variant="warning" size="sm">
+      <Badge variant="warning" size="sm" className="max-w-full">
         <AlertCircle />
         <span className="truncate">{t(($) => $.row.needs_runtime)}</span>
       </Badge>
@@ -293,19 +317,77 @@ function StatusCell({ row }: { row: AgentListRow }) {
   }
   if (!presence) return <CollectionEmptyValue />;
   const active = presence.runningCount + presence.queuedCount;
+  const isWorking = presence.runningCount > 0;
+  const queuedOnly = !isWorking && presence.queuedCount > 0;
+  const workloadLabel = queuedOnly
+    ? t(($) => $.row.queued_count, { count: presence.queuedCount })
+    : t(($) => $.row.task_count, { count: active });
+
+  if (presence.availability === "unstable") {
+    return (
+      <>
+        <Badge variant="warning" size="sm">
+          <PlugZap />
+          <span>{t(($) => $.availability.unstable)}</span>
+        </Badge>
+        {active > 0 && (
+          <span className="truncate font-medium text-warning tabular-nums">
+            {workloadLabel}
+          </span>
+        )}
+      </>
+    );
+  }
+
+  if (presence.availability === "offline") {
+    if (active > 0) {
+      return (
+        <Badge variant="warning" size="sm" className="max-w-full">
+          <Clock />
+          <span className="truncate">
+            {t(($) => $.availability.offline)} · {workloadLabel}
+          </span>
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="neutral" size="sm">
+        <CircleSlash />
+        <span>{t(($) => $.availability.offline)}</span>
+      </Badge>
+    );
+  }
+
   return (
     <>
-      <Badge
-        variant={AVAILABILITY_BADGE_VARIANT[presence.availability]}
-        size="sm"
-        dot
-        live={presence.runningCount > 0}
-      >
-        {t(($) => $.availability[presence.availability])}
-      </Badge>
+      <span className="inline-flex shrink-0 items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          data-live={isWorking ? "" : undefined}
+          className="relative inline-flex size-1.5 shrink-0 items-center justify-center text-success"
+        >
+          {isWorking ? (
+            <span className="animate-badge-live absolute inset-0 rounded-full bg-current" />
+          ) : null}
+          <span className="size-1.5 rounded-full bg-current" />
+        </span>
+        <span
+          className={
+            isWorking ? "font-medium text-foreground" : "text-muted-foreground"
+          }
+        >
+          {t(($) => $.availability[presence.availability])}
+        </span>
+      </span>
       {active > 0 && (
-        <span className="truncate text-caption text-muted-foreground tabular-nums">
-          {t(($) => $.row.task_count, { count: active })}
+        <span
+          className={
+            isWorking
+              ? "truncate font-medium text-brand tabular-nums"
+              : "truncate text-muted-foreground tabular-nums"
+          }
+        >
+          {workloadLabel}
         </span>
       )}
     </>
@@ -351,9 +433,19 @@ export function AccessCell({ row }: { row: AgentListRow }) {
   return <span className="min-w-0 truncate">{label}</span>;
 }
 
-function RuntimeCell({ row }: { row: AgentListRow }) {
+function RuntimeCell({
+  row,
+  names,
+  showUnboundWarning,
+}: {
+  row: AgentListRow;
+  names: RuntimeNames;
+  showUnboundWarning: boolean;
+}) {
   const { t } = useT("agents");
+  const place = useDescribeRuntimePlace()(row.agent, names);
   if (!isAgentRuntimeBound(row.agent)) {
+    if (!showUnboundWarning) return <CollectionEmptyValue />;
     return (
       <span className="truncate text-warning">
         {t(($) => $.row.needs_runtime)}
@@ -361,14 +453,31 @@ function RuntimeCell({ row }: { row: AgentListRow }) {
     );
   }
   const runtime = row.runtime;
-  if (!runtime) return <CollectionEmptyValue />;
+  const name = names.get(row.agent.runtime_id);
+  const label = runtimeLabel(names, row.agent.runtime_id);
+  if (!runtime || !name) return <CollectionEmptyValue />;
   // Provider mark before the label: scanning this column for "which of these
   // run on Codex" is a shape match, not a read.
   return (
-    <>
+    <span className="flex min-w-0 items-center gap-1.5" title={[name.full, place?.note].filter(Boolean).join(" · ")}>
       <ProviderLogo provider={runtime.provider} className="h-3.5 w-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{runtimeDisplayLabel(runtime)}</span>
-    </>
+      <span className="flex min-w-0 flex-col leading-4">
+        <span className="truncate">{label}</span>
+        {place?.note && <span className="truncate text-caption text-muted-foreground">{place.note}</span>}
+      </span>
+    </span>
+  );
+}
+
+function ModelCell({ row, names }: { row: AgentListRow; names: RuntimeNames }) {
+  const { t } = useT("agents");
+  const nextModel = useDescribeRuntimePlace()(row.agent, names)?.nextModel;
+  const next = nextModel && t(($) => $.runtime_order.place.list_next, { name: nextModel });
+  return (
+    <span className="flex min-w-0 flex-col leading-4" title={[row.agent.model, next].filter(Boolean).join(" · ") || undefined}>
+      <span className="truncate">{row.agent.model || "—"}</span>
+      {next && <span className="truncate text-caption text-muted-foreground">{next}</span>}
+    </span>
   );
 }
 
@@ -597,20 +706,26 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
 
   const selectedRows = rows.filter((row) => selectedIds.has(row.agent.id));
 
+  const names = useMemo(() => runtimeNames(runtimes), [runtimes]);
+  const statusColumnHidden = hiddenColumns.includes("status");
+
   const columns = useMemo<CollectionColumn<AgentListRow>[]>(
     () => [
       {
         key: "name",
         header: t(($) => $.columns.agent),
         sortKey: "name",
-        cell: (row) => <NameCell row={row} />,
+        cell: (row) => (
+          <NameCell row={row} names={names} showYouTag={scope !== "mine"} />
+        ),
       },
       {
         key: "status",
-        // Sized for the worst case "Online · 2 tasks".
+        // Sized for "Offline · 2 queued" / "Online · 2 runs" without clipping.
+        // Not core: on a narrow list the name needs the room, and the avatar's
+        // dot already says whether the agent is online.
         header: t(($) => $.columns.status),
-        width: 132,
-        core: true,
+        width: 156,
         hideable: true,
         cell: (row) => <StatusCell row={row} />,
       },
@@ -631,20 +746,18 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
       {
         key: "runtime",
         header: t(($) => $.columns.runtime),
-        width: 152,
+        width: 180,
         hideable: true,
-        cell: (row) => <RuntimeCell row={row} />,
+        cell: (row) => (
+          <RuntimeCell row={row} names={names} showUnboundWarning={statusColumnHidden} />
+        ),
       },
       {
         key: "model",
         header: t(($) => $.columns.model),
         width: 140,
         hideable: true,
-        cell: (row) => (
-          <TruncatedTooltip content={row.agent.model || undefined}>
-            <span className="min-w-0 truncate">{row.agent.model || "—"}</span>
-          </TruncatedTooltip>
-        ),
+        cell: (row) => <ModelCell row={row} names={names} />,
       },
       {
         key: "lastActive",
@@ -694,7 +807,7 @@ export function AgentsPage(_props: AgentsPageProps = {}) {
           ]
         : []),
     ],
-    [t, locale, starsEnabled, scope, wsId, latestChatByAgent],
+    [t, locale, starsEnabled, scope, wsId, latestChatByAgent, names, statusColumnHidden],
   );
 
   const sort: CollectionSort = {

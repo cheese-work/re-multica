@@ -12,7 +12,7 @@ import (
 )
 
 const getNextTodoIssueForAgent = `-- name: GetNextTodoIssueForAgent :one
-SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision FROM issue i JOIN workspace w ON w.id = i.workspace_id
+SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at FROM issue i JOIN workspace w ON w.id = i.workspace_id
 WHERE i.workspace_id = $1 AND i.assignee_type = 'agent' AND i.assignee_id = $2
   AND i.status = 'todo' AND jsonb_typeof(w.settings->'dispatch') = 'object'
   AND COALESCE((w.settings->'dispatch'->>'wip_cap')::int, 0) > 0
@@ -63,24 +63,24 @@ func (q *Queries) GetNextTodoIssueForAgent(ctx context.Context, arg GetNextTodoI
 		&i.DuplicateOfIssueID,
 		&i.RequesterUserID,
 		&i.DescriptionRevision,
+		&i.StatusChangedAt,
 	)
 	return i, err
 }
 
 const getRunAdmissionFacts = `-- name: GetRunAdmissionFacts :one
 WITH t AS (
-    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, w.settings, COALESCE(jsonb_typeof(w.settings->'dispatch') = 'object', false) AS gated
+    SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority, i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.parent_issue_id, i.acceptance_criteria, i.context_refs, i.position, i.due_date, i.created_at, i.updated_at, i.number, i.project_id, i.origin_type, i.origin_id, i.first_executed_at, i.start_date, i.metadata, i.stage, i.properties, i.revision, i.last_activity_at, i.triage_state, i.duplicate_of_issue_id, i.requester_user_id, i.description_revision, i.status_changed_at, w.settings, COALESCE(jsonb_typeof(w.settings->'dispatch') = 'object', false) AS gated
     FROM issue i JOIN workspace w ON w.id = i.workspace_id WHERE i.id = $4
 ), last_run AS (
     SELECT q.context FROM agent_task_queue q, t
     WHERE t.gated AND q.issue_id = t.id AND q.agent_id = $2 AND q.status = 'completed'
     ORDER BY q.completed_at DESC LIMIT 1
 ), pr AS (
-    -- Linked pull requests as last stored. Reviews are not stored, so an open one is
-    -- unknown unless GitHub was read for its head in the last 30 minutes (ghsnapshot.StaleThreshold).
+    -- Linked pull requests as last stored. Reviews and review comments are not
+    -- stored, so an open one is always unknown.
     SELECT concat_ws(':', p.id, p.state, p.head_sha, p.checks_rollup_state, p.api_mergeable, p.api_merge_state_status, p.deployments) AS state,
-        p.state IN ('open', 'draft') AND (p.snapshot_head_sha <> p.head_sha
-            OR COALESCE(p.snapshot_fetched_at, '-infinity') < now() - interval '30 minutes') AS unknown
+        p.state IN ('open', 'draft') AS unknown
     FROM t JOIN issue_pull_request l ON l.issue_id = t.id JOIN github_pull_request p ON p.id = l.pull_request_id WHERE t.gated
     UNION ALL
     SELECT concat_ws(':', p.id, p.state, p.head_sha), p.state IN ('open', 'draft')

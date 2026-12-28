@@ -49,6 +49,7 @@ const mockViewer = vi.hoisted(() => ({ role: "member" as "owner" | "admin" | "me
 const seenQueryOptions = vi.hoisted(() => ({ runtimesEnabled: undefined as boolean | undefined }));
 
 vi.mock("@multica/core/permissions", () => ({
+  useAgentPermissions: () => ({ canEdit: { allowed: false } }),
   useCurrentMember: () => ({ role: mockViewer.role, userId: "viewer-1", member: null, isLoading: mockViewer.role === null }),
 }));
 
@@ -226,6 +227,13 @@ describe("AgentProfileCard — Settings", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
     expect(seenQueryOptions.runtimesEnabled).toBe(false);
+  });
+
+  it("renders a partial guest agent reply", () => {
+    mockViewer.role = "guest";
+    mockAgents.current = [{ id: "agent-1", workspace_id: "w", name: "Lambda", avatar_url: null, status: "idle", setup_redacted: true } as never];
+    renderCard();
+    expect(screen.getByText("Lambda")).toBeInTheDocument();
   });
 
   it("stays fail-closed while viewer role is unresolved and enables links once member role resolves", () => {

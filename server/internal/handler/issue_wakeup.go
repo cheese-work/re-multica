@@ -107,6 +107,9 @@ func (h *Handler) ListWorkspaceWakeups(w http.ResponseWriter, r *http.Request) {
 }
 
 func wakeupError(w http.ResponseWriter, err error) {
+	if writeSetupQuarantineError(w, err) {
+		return
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "issue_wakeup_active_limit" {
 		writeErrorCode(w, 400, "wakeup_capacity_exceeded", pgErr.Message)
@@ -484,12 +487,13 @@ func (h *Handler) TriggerIssueWakeup(w http.ResponseWriter, r *http.Request) {
 		requestingAgent = parseUUID(actorID)
 	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
+	actedAt := h.agentTriggerTime(r.Context())
 	if err := svc.Trigger(r.Context(), issue.ID, id, member, requestingAgent); err != nil {
 		wakeupError(w, err)
 		return
 	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), uuidToString(issue.WorkspaceID))
-	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID)
+	h.archiveActorInboxOnAgentTrigger(r.Context(), uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, actedAt)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=Import issue scorecard metrics at 08:15 ICT
+
+[Timer]
+OnCalendar=*-*-* 08:15:00 Asia/Ho_Chi_Minh
+Persistent=true
+
+[Install]
+WantedBy=timers.target

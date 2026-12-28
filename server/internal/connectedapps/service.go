@@ -100,8 +100,11 @@ type Config struct {
 	TokenSecret []byte
 	// PublicBaseURL is the API's public origin, e.g. "https://api.multica.ai".
 	PublicBaseURL string
-	Bus           *events.Bus
-	Now           func() time.Time
+	// FrontendBaseURL is the web app a connect flow returns to when there is
+	// no Composio service to say so.
+	FrontendBaseURL string
+	Bus             *events.Bus
+	Now             func() time.Time
 	// CallsPerMinute caps the calls one account runs per minute;
 	// DefaultCallsPerMinute when zero.
 	CallsPerMinute int
@@ -114,6 +117,9 @@ type Config struct {
 	CallQuota CallQuota
 	// RemoteApps overrides BuiltinRemoteApps; RemoteUpstream and LarkUpstream
 	// override the network clients. All are for tests.
+	// Connectors are the read-only data apps this server is configured for.
+	// They need SecretBox and DB like remote apps do.
+	Connectors     []Connector
 	RemoteApps     []RemoteApp
 	RemoteUpstream RemoteUpstream
 	LarkUpstream   LarkUpstream
@@ -126,6 +132,7 @@ type Service struct {
 	composio   *composiointeg.Service
 	secret     []byte
 	gatewayURL string
+	webURL     string
 	bus        *events.Bus
 	now        func() time.Time
 	resumer    Resumer
@@ -137,8 +144,9 @@ type Service struct {
 
 // New returns a Service, or an error when a required dependency is missing.
 func New(cfg Config) (*Service, error) {
-	if cfg.Queries == nil || cfg.Composio == nil {
-		return nil, errors.New("connectedapps: queries and composio are required")
+	// Without Composio, the remote, CLI and connector apps need the secret box.
+	if cfg.Queries == nil || (cfg.Composio == nil && (cfg.SecretBox == nil || cfg.DB == nil)) {
+		return nil, errors.New("connectedapps: queries, and composio or a secret box, are required")
 	}
 	if len(cfg.TokenSecret) == 0 {
 		return nil, errors.New("connectedapps: token secret is required")
@@ -161,6 +169,7 @@ func New(cfg Config) (*Service, error) {
 		composio:   cfg.Composio,
 		secret:     cfg.TokenSecret,
 		gatewayURL: base + GatewayPath,
+		webURL:     strings.TrimRight(strings.TrimSpace(cfg.FrontendBaseURL), "/"),
 		bus:        cfg.Bus,
 		now:        now,
 		perMinute:  perMinute,
@@ -168,6 +177,17 @@ func New(cfg Config) (*Service, error) {
 		remote:     newRemoteSupport(cfg, base),
 		lark:       newLarkSupport(cfg, base),
 	}, nil
+}
+
+// CallbackRedirect is where a remote app's connect flow sends the browser.
+func (s *Service) CallbackRedirect(result composiointeg.CallbackResult, success bool, reason string) string {
+	if s.composio == nil {
+		return composiointeg.RedirectURL(s.webURL, result, success, reason)
+	}
+	if reason != "" {
+		return s.composio.CallbackRedirectFailure(result, reason)
+	}
+	return s.composio.CallbackRedirect(result, success)
 }
 
 // SetResumer installs how agents are resumed after a decision.

@@ -1,7 +1,31 @@
 -- Transition evidence gate, deployment rule (RC-342).
 
 -- name: SetPullRequestDeliveryClass :exec
-UPDATE github_pull_request SET delivery_class = @delivery_class::text WHERE id = @id;
+-- Records a classification attempt; without delivery_class it failed. A stored
+-- class is never overwritten.
+UPDATE github_pull_request
+SET delivery_class = COALESCE(delivery_class, sqlc.narg(delivery_class)::text), delivery_class_attempted_at = now()
+WHERE id = @id;
+
+-- name: ClaimUnclassifiedPullRequests :many
+-- The sweep's next batch to classify: merged pull requests with no class on open
+-- issues in gated workspaces, not tried within the hour, longest waiting first.
+-- Claiming records the attempt, so servers do not try the same one twice.
+WITH due AS (
+    SELECT pr.id FROM workspace w
+    JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged'
+        AND pr.delivery_class IS NULL AND pr.installation_id <> 0
+    WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+        AND (pr.delivery_class_attempted_at IS NULL OR pr.delivery_class_attempted_at < now() - interval '1 hour')
+        AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
+            WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
+    ORDER BY pr.delivery_class_attempted_at NULLS FIRST, pr.id
+    LIMIT 50
+    FOR UPDATE OF pr SKIP LOCKED
+)
+UPDATE github_pull_request pr SET delivery_class_attempted_at = now()
+FROM due WHERE pr.id = due.id
+RETURNING pr.*;
 
 -- name: ListAcceptancePullRequests :many
 -- An issue's linked GitHub pull requests with what acceptance asks of a merged

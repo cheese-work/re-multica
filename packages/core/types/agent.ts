@@ -319,6 +319,12 @@ export interface TaskAttribution {
   delegated_from_task_id?: string;
   retry_of_task_id?: string;
   rerun_of_task_id?: string;
+  /**
+   * When the viewer asked for the work an agent handoff, an automatic retry or
+   * a wakeup now continues. Only on their own active runs in the workspace task snapshot;
+   * older servers never send it.
+   */
+  requested_at?: string;
 }
 
 /** Point-in-time identity of the actor that cancelled a run. */
@@ -501,6 +507,10 @@ export interface AgentTask {
    * reporting was not free, we just don't know what it cost.
    */
   usage?: TaskUsage[];
+  /** The run preset the latest claim ran on; absent for runs without one. */
+  preset?: { tier: string; effort: string };
+  /** A run in a project the viewer cannot see: the row is redacted. */
+  restricted?: boolean;
 }
 
 /**
@@ -623,6 +633,9 @@ export interface Agent {
   runtime_bound?: boolean;
   /** Privacy-safe coarse liveness for a runtime hidden from the runtime list. */
   runtime_availability?: "online" | "unstable" | "offline";
+  /** On list reads, for people who may manage the agent. Read it through
+   *  `listedRuntimeOrder`. Older servers omit it. */
+  runtime_order?: unknown;
   name: string;
   description: string;
   /** Up to three agent-authored first-turn suggestions. Older servers omit it. */
@@ -658,6 +671,8 @@ export interface Agent {
    * alongside `has_custom_env`. Treat `undefined` as zero. MUL-2600.
    */
   custom_env_key_count?: number;
+  /** custom_env sets HERMES_HOME. Omitted by older backends. */
+  has_custom_hermes_home?: boolean;
   /**
    * MCP server configuration forwarded to runtimes that consume
    * `agent.mcp_config` (see providerSupportsMcpConfig). Each backend
@@ -756,6 +771,7 @@ export interface Agent {
 export interface AgentDetail extends Agent {
   /** What this agent's owner wrote. For a system agent this holds only the
    *  workspace's own notes — the product half is `system_instructions`. */
+  setup_redacted?: boolean;
   instructions: string;
   /** Read-only product half of a system agent's prompt, served from the
    *  backend binary. Absent for ordinary agents. */

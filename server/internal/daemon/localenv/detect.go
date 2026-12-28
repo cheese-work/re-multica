@@ -163,7 +163,8 @@ func (d *Detector) Detect(ctx context.Context, resolve func(cwd string) (Task, b
 		}
 		// A process that may yet be an app is probed like one, so its debug
 		// port is not offered as a link while it starts.
-		debug := proc.debugs(c.Port) || ((proc.App != "" || proc.Unsettled) && d.speaksCDP(ctx, c.PID, c.Port))
+		debug := proc.debugs(c.Port) || web[[2]int{c.PID, c.Port}] == webDevTools ||
+			((proc.App != "" || proc.Unsettled) && d.speaksCDP(ctx, c.PID, c.Port))
 		if proc.App != "" {
 			key := detectedAppKey(c.task.RootDir, proc)
 			if _, dup := found[key]; !dup {

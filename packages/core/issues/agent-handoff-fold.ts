@@ -108,10 +108,22 @@ export function extractCommentMentions(content: string | null | undefined): Pars
 }
 
 export function hasHumanMention(content: string | null | undefined): boolean {
-  if (!content || (!content.includes("mention://member/") && !content.includes("mention://all/"))) {
-    return false;
-  }
   return extractCommentMentions(content).some((m) => m.type === "member" || m.type === "all");
+}
+
+/** Walk protection through every ancestor; explicit reader choices and resolved folds stay separate. */
+export function agentOnlyThreadIds(entries: readonly TimelineEntry[]): string[] {
+  const comments = new Map(entries.filter((entry) => entry.type === "comment").map((entry) => [entry.id, entry]));
+  const roots = [...comments.values()].filter((entry) => !entry.parent_id);
+  const protectedIds = new Set([...comments.values()].filter((entry) =>
+    entry.actor_type === "member" || entry.question || entry.question_answer ||
+    entry.resolved_at || hasHumanMention(entry.content),
+  ).map((entry) => entry.id));
+  for (const id of protectedIds) {
+    const parentId = comments.get(id)?.parent_id;
+    if (parentId) protectedIds.add(parentId);
+  }
+  return roots.length < 2 ? [] : roots.filter((root) => !protectedIds.has(root.id)).map((root) => root.id);
 }
 
 export function extractAgentMentions(content: string | null | undefined): ParsedMention[] {

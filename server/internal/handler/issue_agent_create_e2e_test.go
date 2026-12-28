@@ -93,6 +93,7 @@ func TestAgentCreateOriginator_E2E_CreateAssignSquad_PrivateWorkerTriggered(t *t
 	// assigns it to the private-leader squad in the same call.
 	w := httptest.NewRecorder()
 	r := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
+		"project_id":    nil, // Intentional no-project placement for the origin regression.
 		"title":         "MUL-4305 E2E agent-created + squad-assigned",
 		"assignee_type": "squad",
 		"assignee_id":   squadID,
@@ -214,7 +215,8 @@ func TestAgentCreateOriginator_E2E_UpdateAssignSquad_HandlerGateAdmitsPrivateLea
 	// Agent A creates an unassigned issue via the ordinary path.
 	w := httptest.NewRecorder()
 	r := newRequest("POST", "/api/issues?workspace_id="+testWorkspaceID, map[string]any{
-		"title": "MUL-4305 E2E unassigned then squad-assigned",
+		"project_id": nil, // Intentional no-project placement for the origin regression.
+		"title":      "MUL-4305 E2E unassigned then squad-assigned",
 	})
 	r.Header.Set("X-Agent-ID", creatorAID)
 	r.Header.Set("X-Task-ID", creatorTaskID)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/updatetx"
 )
 
 var updateDownloadTimeout time.Duration = cli.DefaultUpdateDownloadTimeout
@@ -30,6 +32,8 @@ func init() {
 	daemonCmd.AddCommand(daemonUpdateCmd)
 }
 
+var errUpToDate = errors.New("already up to date") // nothing was installed
+
 // updateFromServer installs the build the server's release mirror pins,
 // verifying its SHA-256. It never falls back to a public release.
 func updateFromServer(cmd *cobra.Command) error {
@@ -40,7 +44,7 @@ func updateFromServer(cmd *cobra.Command) error {
 	}
 	if m.Version == strings.TrimPrefix(version, "v") || cli.IsNewerMirrorVersion(version, m.Version) {
 		fmt.Fprintf(os.Stderr, "Already up to date (%s has %s).\n", serverURL, m.Version)
-		return nil
+		return errUpToDate
 	}
 	fmt.Fprintf(os.Stderr, "Downloading %s from %s...\n", m.Version, serverURL)
 	output, err := cli.UpdateViaMirror(cmd.Context(), serverURL, token, m.Version, updateDownloadTimeout)
@@ -58,6 +62,18 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 
 	fmt.Fprintf(os.Stderr, "Current version: %s (commit: %s, built: %s)\n", version, commit, date)
 
+	// A managed install shares one lock with the update helper.
+	managed, err := updatetx.ExclusiveSelf(func() error { return installUpdate(cmd) })
+	if errors.Is(err, errUpToDate) {
+		return nil
+	}
+	if managed && err == nil {
+		fmt.Fprintln(os.Stderr, "This install is managed: restart the daemon's service unit to run the installed binary.")
+	}
+	return err
+}
+
+func installUpdate(cmd *cobra.Command) error {
 	// A fork build (stamped version) updates from its own server only: a public
 	// release would replace it with upstream.
 	if cli.IsMirrorVersion(version) || strings.EqualFold(strings.TrimSpace(os.Getenv("MULTICA_DAEMON_UPDATE_SOURCE")), "server") {
@@ -73,7 +89,7 @@ func runUpdate(cmd *cobra.Command, _ []string) error {
 		currentVer := strings.TrimPrefix(version, "v")
 		if currentVer == latestVer {
 			fmt.Fprintln(os.Stderr, "Already up to date.")
-			return nil
+			return errUpToDate
 		}
 		fmt.Fprintf(os.Stderr, "Latest version:  %s\n\n", latest.TagName)
 	}

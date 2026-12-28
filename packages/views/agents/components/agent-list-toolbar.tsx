@@ -6,7 +6,6 @@ import {
   type AgentAvailability,
 } from "@multica/core/agents";
 import type { MemberWithUser } from "@multica/core/types";
-import { runtimeDisplayLabel } from "@multica/core/runtimes";
 import { resolvePublicFileUrl } from "@multica/core/workspace/avatar-url";
 import type { AgentListFilters } from "@multica/core/agents/stores";
 import {
@@ -24,6 +23,7 @@ import { CollectionFilterButton } from "../../layout/collection-page";
 import { availabilityConfig } from "../presence";
 import { useT } from "../../i18n";
 import type { AgentListRow } from "./agents-page";
+import { runtimeNames } from "./agent-runtime-place";
 
 const AVAILABILITY_VALUES: AgentAvailability[] = [
   "online",
@@ -72,6 +72,10 @@ export function AgentListFilterMenu({
 }) {
   const { t } = useT("agents");
 
+  // Both the runtime and the model filter match what runs now, not backups;
+  // their labels say so.
+  const names = runtimeNames(allRows.flatMap((row) => row.runtime ?? []));
+
   // Option lists with counts, derived from the scope's unfiltered rows so
   // toggling one dimension doesn't make the others' options vanish.
   const availabilityCounts = new Map<string, number>();
@@ -88,7 +92,7 @@ export function AgentListFilterMenu({
     if (rt) {
       const entry = runtimeOptions.get(rt.id);
       if (entry) entry.count += 1;
-      else runtimeOptions.set(rt.id, { name: runtimeDisplayLabel(rt), count: 1 });
+      else runtimeOptions.set(rt.id, { name: names.get(rt.id)?.full ?? rt.name, count: 1 });
     }
     const a = effectiveAccessScope(row.agent.permission_mode, row.agent.invocation_targets);
     accessCounts.set(a, (accessCounts.get(a) ?? 0) + 1);

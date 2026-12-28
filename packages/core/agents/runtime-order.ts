@@ -3,7 +3,7 @@ import { api } from "../api";
 import { useWorkspaceId } from "../hooks";
 import { workspaceKeys } from "../workspace/queries";
 import type { Agent } from "../types";
-import type { RuntimeOrderEntry } from "./runtime-order-schema";
+import { RuntimeOrderSchema, type RuntimeOrder, type RuntimeOrderEntry } from "./runtime-order-schema";
 
 export type { RuntimeOrder, RuntimeOrderEntry } from "./runtime-order-schema";
 
@@ -16,6 +16,16 @@ export const runtimeOrderOptions = (wsId: string, agentId: string) =>
     // The server checks the machines every 30 seconds and sends no event for it.
     refetchInterval: 30_000,
   });
+
+/** The order a list read carries; undefined when not sent or unreadable. */
+export const listedRuntimeOrder = (agent: Agent): RuntimeOrder | undefined =>
+  RuntimeOrderSchema.safeParse(agent.runtime_order).data;
+
+/** Agents that keep this runtime as a backup and run somewhere else now. */
+export const agentsBackedUpBy = (agents: Agent[], runtimeId: string): Agent[] =>
+  agents.filter((agent) =>
+    !agent.archived_at && agent.runtime_id !== runtimeId &&
+    !!listedRuntimeOrder(agent)?.entries.some((entry) => entry.runtime_id === runtimeId));
 
 export const newRuntimeOrderEntry = (
   runtimeId: string,
@@ -80,6 +90,29 @@ export function useSetRuntimeFallbackEnabled() {
       Promise.all([
         qc.invalidateQueries({ queryKey: workspaceKeys.list() }),
         qc.invalidateQueries({ queryKey: ["agent-runtime-order", wsId] }),
+        qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) }),
       ]),
   });
+}
+
+/**
+ * What a surface outside the order editor says about an agent's order.
+ * `nextId` is null while no automatic move can happen.
+ */
+export function runtimePlace(order: RuntimeOrder | undefined, runtimeId: string) {
+  const entries = order?.entries ?? [];
+  const others = entries.filter((entry) => entry.runtime_id !== runtimeId);
+  // Like the server: the first usable entry from the top, which can be above the current one.
+  const next = others.find((entry) => !entry.blocked);
+  const backup = next ?? others[0];
+  const move = order?.last_move;
+  const moved = !!move?.applied && move.to_runtime_id === runtimeId &&
+    move.reason !== "manual" && move.reason !== "order_saved";
+  return {
+    hasBackup: entries.some((entry) => entry.runtime_id !== runtimeId),
+    nextId: order?.enabled && !order.held ? next?.runtime_id ?? null : null,
+    movedFromId: moved ? move.from_runtime_id : null,
+    /** A backup to name even when no move is promised. */
+    backupId: backup?.runtime_id ?? null,
+  };
 }

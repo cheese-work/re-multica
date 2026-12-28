@@ -96,6 +96,36 @@ test.describe("Local search index", () => {
     expect(serverSearches).toEqual([]);
   });
 
+  test("finds Vietnamese text with and without diacritics, like server search", async ({ page }) => {
+    const token = `vn${Date.now().toString(36)}`;
+    const plain = await api.createIssue(`Loi dang nhap ${token}`);
+    const accented = await api.createIssue(`Lỗi đăng nhập ${token}`);
+    const serverSearches: string[] = [];
+    page.on("request", (req) => {
+      if (/\/api\/issues\/search/.test(req.url())) serverSearches.push(req.url());
+    });
+
+    const synced = page.waitForResponse(isSearchIndexChanges, { timeout: 45_000 });
+    await loginAsDefault(page);
+    await synced;
+    await page.waitForTimeout(500);
+    await openSearch(page);
+
+    for (const [query, first, mark] of [
+      [`dang nhap ${token}`, plain, "đăng nhập"],
+      [`đăng nhập ${token}`, accented, "dang nhap"],
+    ] as const) {
+      await search(page, query);
+      const server = await api.searchIssues(query);
+      const expected = server.issues.map((issue) => issue.identifier);
+      expect(expected).toHaveLength(2);
+      expect(expected[0]).toBe(first.identifier);
+      await expect.poll(() => visibleIdentifiers(page, expected)).toEqual(expected);
+      await expect(page.getByRole("option").locator("mark").filter({ hasText: mark }).first()).toBeVisible();
+    }
+    expect(serverSearches).toEqual([]);
+  });
+
   test("deletes the local copy on logout", async ({ page }) => {
     const synced = page.waitForResponse(isSearchIndexChanges, { timeout: 45_000 });
     await loginAsDefault(page);

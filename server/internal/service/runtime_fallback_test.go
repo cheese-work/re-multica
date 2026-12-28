@@ -86,13 +86,15 @@ func (f *fallbackFixture) queue(status string, cols testutil.Cols) string {
 func (f *fallbackFixture) sweep(after time.Duration) {
 	f.t.Helper()
 	f.now = f.now.Add(after)
-	rows, err := f.svc.Queries.ListRuntimeFallbackEntries(f.t.Context(), util.MustParseUUID(f.agentID))
+	rows, err := f.svc.Queries.ListRuntimeFallbackEntries(f.t.Context(), db.ListRuntimeFallbackEntriesParams{
+		AgentID: util.MustParseUUID(f.agentID), Now: pgtype.Timestamptz{Time: f.now, Valid: true}})
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	if _, err := f.svc.fallbackAgent(f.t.Context(), rows, f.now); err != nil {
 		f.t.Logf("sweep: %v", err)
 	}
+	f.svc.noticeExhaustedProviders(f.t.Context(), rows)
 }
 
 // at is the position the agent is bound to, or -1 without a runtime.

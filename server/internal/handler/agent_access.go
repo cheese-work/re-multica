@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentinvoke"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -88,17 +89,14 @@ func (h *Handler) invokeAgentDecision(ctx context.Context, agent db.Agent, actor
 //   - a regular member passes for a public_to agent only when they hit a
 //     workspace or member target; private agents stay owner+admin only.
 func (h *Handler) canAccessPrivateAgent(ctx context.Context, agent db.Agent, actorType, actorID, workspaceID string) bool {
-	if actorType == "agent" {
-		return true
-	}
-	if uuidToString(agent.OwnerID) == actorID {
+	if actorType == "agent" || uuidToString(agent.OwnerID) == actorID {
 		return true
 	}
 	member, err := h.getWorkspaceMember(ctx, actorID, workspaceID)
 	if err != nil {
 		return false
 	}
-	if roleAllowed(member.Role, "owner", "admin") {
+	if capability.Can(member.Role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true}) {
 		return true
 	}
 	if agent.PermissionMode != "public_to" {
@@ -135,7 +133,7 @@ func memberHitsInvocationTargets(targets []db.AgentInvocationTarget, userID stri
 // everything; a regular member sees a public_to agent only when on its
 // allow-list, and never sees other members' private agents.
 func memberAllowedToViewAgent(agent db.Agent, targets []db.AgentInvocationTarget, userID, role string) bool {
-	if roleAllowed(role, "owner", "admin") {
+	if capability.Can(role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true}) {
 		return true
 	}
 	if uuidToString(agent.OwnerID) == userID {
@@ -348,7 +346,7 @@ func (h *Handler) restrictedAgentIDs(ctx context.Context, workspaceID, actorType
 	}
 
 	// Whether per-agent visibility can restrict anything for this actor at all.
-	judgeUserAgents := actorType == "member" && !roleAllowed(role, "owner", "admin")
+	judgeUserAgents := actorType == "member" && !capability.Can(role, capability.AgentReadAny, capability.Resource{Visible: true, Listed: true})
 	var targetsByAgent map[string][]db.AgentInvocationTarget
 	if judgeUserAgents {
 		var ok bool
@@ -391,4 +389,24 @@ func (h *Handler) loadInvocationTargetsByAgent(ctx context.Context, agents []db.
 		out[aid] = append(out[aid], row)
 	}
 	return out, true
+}
+
+// canReadAgentSetup judges agent reads by their attributed human. Unattributed
+// automation retains workspace-internal access for scheduled collaboration.
+func (h *Handler) canReadAgentSetup(r *http.Request, a db.Agent, actorType, actorID, workspaceID string) bool {
+	if actorType == "agent" {
+		task, ok := h.taskFromRequestHeader(r)
+		if !ok || uuidToString(task.AgentID) != actorID {
+			return false
+		}
+		if !task.OriginatorUserID.Valid {
+			return true
+		}
+		actorType, actorID = "member", uuidToString(task.OriginatorUserID)
+	}
+	member, err := h.getWorkspaceMember(r.Context(), actorID, workspaceID)
+	if actorType == "member" && (err != nil || member.Role == "guest") {
+		return false
+	}
+	return h.canAccessPrivateAgent(r.Context(), a, actorType, actorID, workspaceID)
 }

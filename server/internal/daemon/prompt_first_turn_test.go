@@ -13,7 +13,7 @@ import (
 // commands, while a claim without it keeps them byte for byte.
 func TestBuildPromptFirstTurnIssueAnswersOpeningReads(t *testing.T) {
 	t.Parallel()
-	const record = `{"id":"issue-1","identifier":"MUL-1","title":"Fix the login page","status":"todo","description":"Use the ` + "```" + ` fence"}`
+	const record = `{"issue":{"id":"issue-1","identifier":"MUL-1","title":"Fix the login page","status":"todo","description":"Use the ` + "```" + ` fence"}}`
 	var task Task
 	if err := json.Unmarshal([]byte(`{"issue_id":"issue-1","first_turn_issue":`+record+`}`), &task); err != nil {
 		t.Fatal(err)
@@ -21,9 +21,9 @@ func TestBuildPromptFirstTurnIssueAnswersOpeningReads(t *testing.T) {
 
 	out := BuildPrompt(task, "claude")
 	for _, want := range []string{
-		"which answers workflow steps 1 and 2: the issue has no comments yet, and this is its record as `multica issue get issue-1 --compact --output json` prints it:",
+		"It answers workflow steps 1 and 2 for the included content.",
 		"```json\n" + record + "\n```\n",
-		"Do NOT run `multica issue get` or `multica issue comment list` for this issue unless new activity arrives; start directly at step 3 with the normal status, work and delivery rules.",
+		"Start at step 3.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, out)
@@ -41,18 +41,18 @@ func TestBuildPromptFirstTurnIssueAnswersOpeningReads(t *testing.T) {
 	}
 }
 
-// TestBuildPromptFirstTurnIssueOnlyReplacesAssignmentOpening: every other run
+// TestBuildPromptFirstTurnIssueReplacesCommentAndWakeupOpening: every other run
 // has its own opening and ignores the record, and a sub-issue still reads its
 // parent — the record answers this issue's reads, not the parent's.
-func TestBuildPromptFirstTurnIssueOnlyReplacesAssignmentOpening(t *testing.T) {
+func TestBuildPromptFirstTurnIssueReplacesCommentAndWakeupOpening(t *testing.T) {
 	t.Parallel()
-	record := json.RawMessage(`{"id":"issue-1","title":"T"}`)
+	record := json.RawMessage(`{"issue":{"id":"issue-1","title":"T"}}`)
 	for name, task := range map[string]Task{
 		"comment": {IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look", FirstTurnIssue: record},
 		"wakeup":  {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI", FirstTurnIssue: record},
 	} {
-		if out := BuildPrompt(task, "claude"); strings.Contains(out, string(record)) {
-			t.Errorf("%s prompt rendered the first-turn record:\n%s", name, out)
+		if out := BuildPrompt(task, "claude"); !strings.Contains(out, string(record)) {
+			t.Errorf("%s prompt omitted the first-turn record:\n%s", name, out)
 		}
 	}
 
@@ -188,5 +188,54 @@ func TestFreshOpeningGuidanceGating(t *testing.T) {
 	inPlaceIssue := BuildPrompt(Task{IssueID: "i1", Repos: repos}, "antigravity", WithInPlaceLocalDirectory())
 	if strings.Contains(inPlaceIssue, sharedHeading) {
 		t.Errorf("WithInPlaceLocalDirectory unexpectedly injected %q:\n%s", sharedHeading, inPlaceIssue)
+	}
+}
+
+func TestStartPackFreshFallbackRestoresReads(t *testing.T) {
+	task := Task{IssueID: "i", TriggerCommentID: "c", PriorSessionID: "prior", FirstTurnIssue: json.RawMessage(`{"issue":{"id":"i"},"comments":[]}`)}
+	got := BuildPrompt(task, "codex", WithFreshFallbackContext())
+	if !strings.Contains(got, "multica issue comment list") || strings.Contains(got, "Do not repeat issue") {
+		t.Fatalf("fallback waived cold reads: %s", got)
+	}
+}
+
+func TestStartPackDeltaWithoutConversationRestoresReads(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		task := Task{IssueID: "i", PriorSessionResumeUnavailable: unavailable, FirstTurnIssue: json.RawMessage(`{"issue":{"id":"i"},"comments_since":"2026-12-26T00:00:00Z"}`)}
+		got := BuildPrompt(task, "codex")
+		if !strings.Contains(got, "multica issue comment list i") || strings.Contains(got, "Do not repeat issue") {
+			t.Fatalf("lost conversation reused delta: %s", got)
+		}
+	}
+}
+
+// These bodies were captured from main before the start-pack rollout.
+func TestStartPackLegacyPromptParity(t *testing.T) {
+	cases := map[string]Task{
+		"assignment":    {IssueID: "issue-1"},
+		"legacy_record": {IssueID: "issue-1", FirstTurnIssue: json.RawMessage(`{"id":"issue-1","title":"Legacy"}`)},
+		"wakeup":        {IssueID: "issue-1", WakeupID: "w1", HandoffNote: "check CI"},
+		"comment":       {IssueID: "issue-1", TriggerCommentID: "c1", TriggerCommentContent: "please look"},
+	}
+	got := map[string]string{}
+	for name, task := range cases {
+		got[name] = buildPromptBodyWithOptions(task, "claude", promptOpts{})
+		if name == "comment" {
+			got[name] = buildCommentPromptWithOptions(task, "claude", promptOpts{})
+		}
+	}
+	raw, _ := json.MarshalIndent(got, "", "  ")
+	path := "testdata/start_pack_legacy_prompts.json"
+	if os.Getenv("UPDATE_START_PACK_GOLDEN") == "1" {
+		if err := os.WriteFile(path, raw, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != string(want) {
+		t.Fatal("default-off prompt differs from main")
 	}
 }

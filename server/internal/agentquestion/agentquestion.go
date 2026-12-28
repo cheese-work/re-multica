@@ -20,6 +20,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 )
 
@@ -76,8 +77,14 @@ type Question struct {
 // related questions answered together, and the agent's optional text shown
 // above them.
 type Payload struct {
-	Text      string     `json:"text,omitempty"`
-	Questions []Question `json:"questions"`
+	// ClosedByIssue is server provenance; Normalize drops client-supplied values.
+	ReviewCandidate bool   `json:"review_candidate"` // Recomputed by Normalize for the log-only audit.
+	ClosedByIssue   bool   `json:"closed_by_issue,omitempty"`
+	HoldsStep       string `json:"holds_step,omitempty"`
+	// DecisionKind declares the transition route; it is never evidence.
+	DecisionKind transitiongate.DecisionKind `json:"decision_kind,omitempty"`
+	Text         string                      `json:"text,omitempty"`
+	Questions    []Question                  `json:"questions"`
 	// PriorStatus is the issue status the card moved the issue out of into
 	// cheese_decision. Only the server sets it, after Normalize, which drops
 	// it from anything an agent sends (RC-345).
@@ -89,6 +96,8 @@ type Payload struct {
 
 	// Gate names the decision this card asks for that only a person can make.
 	Gate string `json:"gate,omitempty"`
+	// Scope, when set, keeps the member's answer for one repository file.
+	Scope *Scope `json:"scope,omitempty"`
 }
 
 // Answer is a member's answer to one question.
@@ -129,10 +138,22 @@ func Normalize(p Payload) (Payload, error) {
 	if len(p.Questions) > MaxQuestions {
 		return Payload{}, fmt.Errorf("questions: at most %d questions per card; ask the rest after these are answered", MaxQuestions)
 	}
-	out := Payload{Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
+	kind, err := transitiongate.ParseDecisionKind(string(p.DecisionKind))
+	if err != nil {
+		return Payload{}, err
+	}
+	out := Payload{HoldsStep: strings.TrimSpace(p.HoldsStep), DecisionKind: kind, Text: strings.TrimSpace(p.Text), Questions: make([]Question, 0, len(p.Questions))}
+	if err := checkText("holds_step", out.HoldsStep, 0, MaxTitleRunes); err != nil {
+		return Payload{}, err
+	}
 	if err := out.setGate(p.Gate); err != nil {
 		return Payload{}, err
 	}
+	scope, err := normalizeScope(p.Scope)
+	if err != nil {
+		return Payload{}, err
+	}
+	out.Scope = scope
 	if !utf8.ValidString(out.Text) {
 		return Payload{}, errors.New("text is not valid UTF-8")
 	}
@@ -189,6 +210,7 @@ func Normalize(p Payload) (Payload, error) {
 			}
 			if o.Recommended {
 				recommended++
+				out.ReviewCandidate = out.ReviewCandidate || (out.Gate == "" && out.DecisionKind == "")
 			}
 			opts = append(opts, o)
 		}

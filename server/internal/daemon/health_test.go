@@ -1439,3 +1439,16 @@ func TestHealthHandlerTaskSummaries(t *testing.T) {
 		t.Errorf("newest recent task = %q, want %q", recent[0].TaskID, fmt.Sprintf("task-extra-%d", maxRecentHealthTasks+1))
 	}
 }
+
+func TestHealthHandlerReportsMemoryPause(t *testing.T) {
+	t.Parallel()
+	d := &Daemon{workspaces: map[string]*workspaceState{}, logger: slog.Default()}
+	for state, paused := range map[int32]bool{memoryGatePaused: true, memoryGateOpen: false} {
+		d.memoryGate.Store(state)
+		rec := httptest.NewRecorder()
+		d.healthHandler(time.Now()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+		if got := strings.Contains(rec.Body.String(), "memory on this machine is low"); got != paused {
+			t.Errorf("state %d: memory reason reported = %v, want %v", state, got, paused)
+		}
+	}
+}

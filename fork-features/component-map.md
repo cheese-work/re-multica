@@ -1,8 +1,8 @@
 ### component-map · Draw, check and walk component maps kept in the knowledge base
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #165
 - **Gap:** The knowledge base renders Mermaid, but nothing ties a drawn diagram to a list of components. Ids collide, edges point to parts that no longer exist, and a hand-drawn box keeps its old state.
 - **Reproduce:** At the pin the script does not exist, and `scripts/component-map.test.mjs` fails.
 - **Scope:** `packages/core/docs/component-map.ts` is the one reader of the two tables. `scripts/component-map.mjs` and its test use it to generate the Mermaid block and report duplicate ids, edges to missing components and a diagram that differs from its tables; a document whose code fences or tables do not parse in full is reported and never rewritten; with `--docs` it works on the workspace knowledge base through the CLI. `packages/views/component-map/` shows a map doc as a map (boxes, panel, keyboard, narrow-screen list); `packages/views/docs/components/doc-page.tsx` only mounts it with the `Map | Text` switch. Other docs open as before. No server or database change.

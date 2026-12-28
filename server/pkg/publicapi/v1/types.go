@@ -57,6 +57,9 @@ type Issue struct {
 	LastActivityAt *string        `json:"last_activity_at"`
 	Metadata       map[string]any `json:"metadata"`
 	Properties     map[string]any `json:"properties"`
+
+	URL             string `json:"url"`
+	ActiveTaskCount int32  `json:"active_task_count,omitempty"`
 }
 
 type PatchIssueRequest struct {
@@ -87,6 +90,17 @@ type CreateCommentRequest struct {
 	ParentID *string `json:"parent_id,omitempty"`
 }
 
+// RepositoryTokenRequest names the repositories one GitHub token must read.
+type RepositoryTokenRequest struct {
+	Owner        string   `json:"owner"`
+	Repositories []string `json:"repositories"`
+}
+
+type RepositoryTokenResponse struct {
+	Token     string `json:"token"`
+	ExpiresAt string `json:"expires_at"`
+}
+
 type StorageKey struct {
 	Key       string `json:"key"`
 	SizeBytes int64  `json:"size_bytes"`
@@ -103,4 +117,10 @@ type StorageValueResponse struct {
 
 type PutStorageValueRequest struct {
 	Value string `json:"value"`
+}
+
+type IssueListResponse struct {
+	Issues     []Issue `json:"issues"`
+	NextCursor string  `json:"next_cursor,omitempty"`
+	Total      int64   `json:"total"`
 }

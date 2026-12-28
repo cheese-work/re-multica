@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/events"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -25,6 +26,16 @@ func (h *Handler) resolvePreferenceScope(
 	wsUUID pgtype.UUID, userID string, scopeType, rawScopeID string,
 ) (pgtype.UUID, bool) {
 	switch scopeType {
+	case sidebarProjects:
+		if !h.requireProjectWorkbenchEnabled(w, r) {
+			return pgtype.UUID{}, false
+		}
+		member, err := h.getWorkspaceMember(r.Context(), userID, uuidToString(wsUUID))
+		if err != nil || !capability.Can(member.Role, capability.ViewManageOwn, capability.Resource{Visible: true, Listed: true, Owned: true}) {
+			writeError(w, http.StatusForbidden, "members only")
+			return pgtype.UUID{}, false
+		}
+		return parseUUID(userID), true
 	case "workspace":
 		return wsUUID, true
 	case "my", "sidebar", "sidebar_projects", "projects_page", "v1_sidebar":
@@ -61,6 +72,15 @@ type IssueViewPreferenceResponse struct {
 	UpdatedAt string          `json:"updated_at"`
 }
 
+func issueViewPreferenceToResponse(pref db.IssueViewPreference) IssueViewPreferenceResponse {
+	return IssueViewPreferenceResponse{
+		ScopeType: pref.ScopeType,
+		ScopeID:   uuidToPtr(pref.ScopeID),
+		Prefs:     json.RawMessage(pref.Prefs),
+		UpdatedAt: timestampToString(pref.UpdatedAt),
+	}
+}
+
 func (h *Handler) GetIssueViewPreference(w http.ResponseWriter, r *http.Request) {
 	userID, ok := requireUserID(w, r)
 	if !ok {
@@ -82,6 +102,13 @@ func (h *Handler) GetIssueViewPreference(w http.ResponseWriter, r *http.Request)
 		ScopeType:   scopeType,
 		ScopeID:     scopeID,
 	})
+	if scopeType == sidebarProjects && errors.Is(err, pgx.ErrNoRows) {
+		pref, err = h.writeSidebar(r.Context(), wsUUID, scopeID, nil)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to initialize project sidebar")
+			return
+		}
+	}
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// No row yet — an empty document, not an error.
@@ -95,18 +122,17 @@ func (h *Handler) GetIssueViewPreference(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "failed to load preference")
 		return
 	}
-	writeJSON(w, http.StatusOK, IssueViewPreferenceResponse{
-		ScopeType: pref.ScopeType,
-		ScopeID:   uuidToPtr(pref.ScopeID),
-		Prefs:     json.RawMessage(pref.Prefs),
-		UpdatedAt: timestampToString(pref.UpdatedAt),
-	})
+	writeJSON(w, http.StatusOK, issueViewPreferenceToResponse(pref))
 }
 
 type PutIssueViewPreferenceRequest struct {
 	ScopeType string          `json:"scope_type"`
 	ScopeID   *string         `json:"scope_id"`
 	Prefs     json.RawMessage `json:"prefs"`
+	// ChangedKeys names the top-level keys this write changed; the rest of the
+	// saved document stays. Absent (older clients), Prefs replaces all of it.
+	// The project list merges by its own rule and ignores it.
+	ChangedKeys []string `json:"changed_keys"`
 }
 
 func (h *Handler) PutIssueViewPreference(w http.ResponseWriter, r *http.Request) {
@@ -140,17 +166,29 @@ func (h *Handler) PutIssueViewPreference(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	pref, err := h.Queries.UpsertIssueViewPreference(r.Context(), db.UpsertIssueViewPreferenceParams{
-		WorkspaceID: wsUUID,
-		UserID:      parseUUID(userID),
-		ScopeType:   req.ScopeType,
-		ScopeID:     scopeID,
-		Prefs:       req.Prefs,
-	})
+	var pref db.IssueViewPreference
+	var err error
+	if req.ScopeType == sidebarProjects {
+		pref, err = h.writeSidebar(r.Context(), wsUUID, scopeID, req.Prefs)
+	} else {
+		pref, err = h.Queries.UpsertIssueViewPreference(r.Context(), db.UpsertIssueViewPreferenceParams{
+			WorkspaceID: wsUUID,
+			UserID:      parseUUID(userID),
+			ScopeType:   req.ScopeType,
+			ScopeID:     scopeID,
+			Prefs:       req.Prefs,
+			ChangedKeys: req.ChangedKeys,
+		})
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to save preference")
 		return
 	}
+	h.publishPreference(wsUUID, userID, pref.ScopeType, pref.ScopeID)
+	writeJSON(w, http.StatusOK, issueViewPreferenceToResponse(pref))
+}
+
+func (h *Handler) publishPreference(wsUUID pgtype.UUID, userID, scope string, id pgtype.UUID) {
 	h.Bus.Publish(events.Event{
 		Type:                protocol.EventIssueViewPreferenceChanged,
 		WorkspaceID:         uuidToString(wsUUID),
@@ -158,14 +196,8 @@ func (h *Handler) PutIssueViewPreference(w http.ResponseWriter, r *http.Request)
 		ActorID:             userID,
 		MemberPrivateUserID: userID,
 		Payload: map[string]any{
-			"scope_type": pref.ScopeType,
-			"scope_id":   uuidToPtr(pref.ScopeID),
+			"scope_type": scope,
+			"scope_id":   uuidToPtr(id),
 		},
-	})
-	writeJSON(w, http.StatusOK, IssueViewPreferenceResponse{
-		ScopeType: pref.ScopeType,
-		ScopeID:   uuidToPtr(pref.ScopeID),
-		Prefs:     json.RawMessage(pref.Prefs),
-		UpdatedAt: timestampToString(pref.UpdatedAt),
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -53,6 +54,10 @@ func normalizeCommentQuestion(w http.ResponseWriter, in *agentquestion.Payload, 
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid question: "+err.Error())
 		return agentquestion.Payload{}, nil, false
+	}
+	// Tell the member on the card that the answer outlives this run.
+	if s := question.Scope; s != nil {
+		question.Text = strings.TrimSpace(question.Text + "\n\n_Your answer is kept for `" + s.Path + "` until the file changes._")
 	}
 	encoded, err := json.Marshal(question)
 	if err != nil {
@@ -248,6 +253,18 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return written{}, err
 		}
+		if payload.Scope != nil && (len(answers) > 0 || note != "") {
+			if err := q.CreateConfirmedAnswer(r.Context(), db.CreateConfirmedAnswerParams{
+				WorkspaceID:     issue.WorkspaceID,
+				ScopeRepo:       payload.Scope.Repo,
+				ScopePath:       payload.Scope.Path,
+				AnchorBlobSha:   payload.Scope.BlobSHA,
+				SourceCommentID: answerID,
+				Content:         scannedAnswer.Content,
+			}); err != nil {
+				return written{}, err
+			}
+		}
 		current, moved, err := restoreIssueAfterAnswer(r.Context(), q, issue, marked, true)
 		if err != nil {
 			return written{}, err
@@ -338,7 +355,7 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if started {
-		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID)
+		h.archiveActorInboxOnAgentTrigger(ctx, workspaceID, uuidToString(issue.ID), actorType, actorID, answer.CreatedAt)
 	}
 	// Retire this question's own agent_question reminders before returning 201
 	// so an immediate primary inbox read (`?fresh=1`) never sees the answered
@@ -387,7 +404,13 @@ func (h *Handler) AnswerCommentQuestion(w http.ResponseWriter, r *http.Request) 
 // questionDismissed reports a question a member closed without answering
 // (MUL-11760): closed like an answered one, but with no answer comment.
 func questionDismissed(c db.Comment) bool {
-	return c.Question != nil && c.QuestionAnsweredAt.Valid && !c.QuestionAnswerCommentID.Valid
+	return c.Question != nil && c.QuestionAnsweredAt.Valid && !c.QuestionAnswerCommentID.Valid && !questionClosedByIssue(c)
+}
+
+// questionClosedByIssue never represents a human answer or dismissal.
+func questionClosedByIssue(c db.Comment) bool {
+	var p agentquestion.Payload
+	return c.QuestionAnsweredAt.Valid && !c.QuestionAnswerCommentID.Valid && json.Unmarshal(c.Question, &p) == nil && p.ClosedByIssue
 }
 
 // DismissCommentQuestion closes an open agent question without answering it

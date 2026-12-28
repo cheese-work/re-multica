@@ -309,6 +309,21 @@ func (h *Handler) runWithIssueStatusGuard(ctx context.Context, workspaceID pgtyp
 	return tx.Commit(ctx)
 }
 
+// syncQueuedIssueTaskPriority moves the issue's waiting runs to its new
+// priority, so raising an issue also moves its queued runs up the claim order
+// (GH #11621). It runs after the issue write commits and is best effort: the
+// edit itself has already succeeded.
+func (h *Handler) syncQueuedIssueTaskPriority(ctx context.Context, issue db.Issue) {
+	n, err := h.Queries.SyncQueuedIssueTaskPriority(ctx, issue.ID)
+	if err != nil {
+		slog.Warn("sync queued run priority failed", "issue_id", uuidToString(issue.ID), "error", err)
+		return
+	}
+	if n > 0 {
+		slog.Info("queued runs follow issue priority", "issue_id", uuidToString(issue.ID), "priority", issue.Priority, "runs", n)
+	}
+}
+
 // updateIssueWithStatusGuard writes params under the status-archive guard,
 // leaving fields rawFields does not name as the locked row has them. It returns
 // the written issue and the row it replaced.
@@ -705,15 +720,16 @@ type SearchIssueResponse struct {
 // earliest occurring individual term and centers the snippet around it.
 func extractSnippet(content, query string) string {
 	runes := []rune(content)
-	lowerRunes := []rune(strings.ToLower(content))
-	queryRunes := []rune(strings.ToLower(query))
+	needle := foldText(query) // rows match across diacritics
+	lowerRunes := []rune(foldText(content))
+	queryRunes := []rune(needle)
 
 	idx := findRuneSubstring(lowerRunes, queryRunes)
 
 	// If phrase not found, try individual terms for multi-word queries.
 	matchLen := len(queryRunes)
 	if idx < 0 {
-		terms := strings.Fields(strings.ToLower(query))
+		terms := strings.Fields(needle)
 		if len(terms) > 1 {
 			earliest := -1
 			earliestLen := 0
@@ -781,13 +797,13 @@ func descriptionContains(desc pgtype.Text, phrase string, terms []string) bool {
 	if !desc.Valid || desc.String == "" {
 		return false
 	}
-	lower := strings.ToLower(desc.String)
-	if strings.Contains(lower, strings.ToLower(phrase)) {
+	lower := foldText(desc.String)
+	if strings.Contains(lower, foldText(phrase)) {
 		return true
 	}
 	if len(terms) > 1 {
 		for _, t := range terms {
-			if !strings.Contains(lower, strings.ToLower(t)) {
+			if !strings.Contains(lower, foldText(t)) {
 				return false
 			}
 		}
@@ -801,7 +817,7 @@ func escapeLike(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `%`, `\%`)
 	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
+	return escapeFolded.Replace(s)
 }
 
 // splitSearchTerms splits a query into individual search terms, filtering empty strings.
@@ -881,10 +897,20 @@ type searchResult struct {
 
 // buildSearchQuery builds a two-stage, workspace-scoped candidate pipeline for issue search.
 // Search patterns are lowercased and escaped in Go so every flag uses the same
-// case-insensitive LIKE semantics as the legacy query. The pipeline deliberately
-// trades the title, description, and comment content GIN fast paths for one
-// predictable pass over each relation within the selected workspace.
+// case-insensitive LIKE semantics as the legacy query. Sparse comment matches
+// use the normalized index; broad matches retain the workspace scan.
 func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
+	return buildIssueSearchQuery(false, phrase, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
+}
+
+// buildSearchQueryWithoutComments is buildSearchQuery minus the comment scan,
+// its dominant cost. Number, title, and description matching and ranking are
+// the same; an issue that matches only through a comment is missing.
+func buildSearchQueryWithoutComments(phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
+	return buildIssueSearchQuery(true, phrase, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectID, hiddenProjectIDs...)
+}
+
+func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, queryNum int, hasNum bool, includeClosed bool, terminalStatusKeys []string, projectID pgtype.UUID, hiddenProjectIDs ...pgtype.UUID) (string, []any) {
 	// Lowercase in Go so SQL only needs LOWER() on the column side.
 	phrase = strings.ToLower(phrase)
 	for i, term := range terms {
@@ -945,6 +971,7 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		loweredIssueTitle       = "lowered_issue_title.lowered"
 		loweredIssueDescription = "lowered_issue_description.lowered"
 	)
+	const foldedIssueTitle, foldedIssueDescription = "lowered_issue_title.folded", "lowered_issue_description.folded"
 	titlePhrasePredicate := fmt.Sprintf("%s LIKE %s", loweredIssueTitle, phraseContainsParam)
 	titleTermPredicates := make([]string, 0, len(termContainsParams))
 	for _, termParam := range termContainsParams {
@@ -961,20 +988,30 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		"i.status",
 		"COALESCE(i.last_activity_at, i.updated_at) AS activity_at",
 		fmt.Sprintf("%s = %s AS title_exact", loweredIssueTitle, phraseParam),
-		fmt.Sprintf("%s LIKE %s AS title_starts_with", loweredIssueTitle, phraseStartsWithParam),
-		fmt.Sprintf("%s AS title_phrase", titlePhrasePredicate),
-		fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_phrase", loweredIssueDescription, phraseContainsParam),
+		fmt.Sprintf("%s LIKE %s AS title_starts_with", foldedIssueTitle, foldParam(phraseStartsWithParam)),
+		fmt.Sprintf("%s LIKE %s AS title_phrase", foldedIssueTitle, foldParam(phraseContainsParam)),
+		fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_phrase", foldedIssueDescription, foldParam(phraseContainsParam)),
 	}
 	if hasNum {
 		issueFlagColumns = append(issueFlagColumns, fmt.Sprintf("i.number = %s AS number_exact", numParam))
 	}
 	for index, termParam := range termContainsParams {
 		issueFlagColumns = append(issueFlagColumns,
-			fmt.Sprintf("%s AS title_term_%d", titleTermPredicates[index], index),
-			fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_term_%d", loweredIssueDescription, termParam, index),
+			fmt.Sprintf("%s LIKE %s AS title_term_%d", foldedIssueTitle, foldParam(termParam), index),
+			fmt.Sprintf("COALESCE(%s LIKE %s, FALSE) AS description_term_%d", foldedIssueDescription, foldParam(termParam), index),
 		)
 	}
 
+	// Unfolded matches, for ranking. A phrase match implies all terms.
+	exactParams := termContainsParams
+	if len(exactParams) < 2 {
+		exactParams = []string{phraseContainsParam}
+	}
+	for index, param := range exactParams {
+		issueFlagColumns = append(issueFlagColumns, fmt.Sprintf(
+			"(%s LIKE %s OR COALESCE(%s LIKE %s, FALSE)) AS exact_%d",
+			loweredIssueTitle, param, loweredIssueDescription, param, index))
+	}
 	issueWhere := "i.workspace_id = " + wsParam
 	if projectParam != "" {
 		issueWhere += " AND i.project_id = " + projectParam
@@ -1001,25 +1038,23 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		SELECT %s
 		FROM issue i
 		CROSS JOIN LATERAL (
-			SELECT LOWER(i.title) AS lowered
+			SELECT lowered, %s AS folded
+			FROM (SELECT LOWER(i.title) AS lowered OFFSET 0) title_text
 			OFFSET 0
 		) lowered_issue_title
 		LEFT JOIN LATERAL (
-			SELECT LOWER(COALESCE(i.description, '')) AS lowered
+			SELECT lowered, %s AS folded
+			FROM (SELECT LOWER(COALESCE(i.description, '')) AS lowered OFFSET 0) description_text
 			WHERE NOT %s
 			OFFSET 0
 		) lowered_issue_description ON TRUE
 		WHERE %s
-	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), titleMatchExpr, issueWhere)
+	)`, strings.Join(issueFlagColumns, ",\n\t\t\t"), foldSQL("lowered"),
+		foldSQL("lowered"), titleMatchExpr, issueWhere)
 
-	// Comments are also scanned once, workspace-first. This intentionally avoids
-	// the legacy planner choice between global content GIN postings and repeated
-	// correlated/hashed subplans (MUL-4059); idx_comment_workspace bounds the
-	// candidate scan instead. Aggregation retains only per-issue flags plus the
-	// latest matching comment ID, and content is fetched by primary key after the
-	// final page is known. Per-term BOOL_OR flags keep the legacy eligibility rule
-	// where terms may be spread across comments, while comment_all_terms keeps
-	// ranking/snippet tied to one comment.
+	// Aggregate comments once, keeping per-term eligibility across comments
+	// and the latest same-comment snippet. A bounded probe below chooses the
+	// normalized index for sparse matches and the workspace scan for broad ones.
 	//
 	// Each comment row is reduced to its LIKE flags inside comment_rows, so only
 	// issue_id, id, created_at, and booleans reach the aggregation, and rows
@@ -1031,11 +1066,12 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// with no matching row was never a candidate, so filtering first is
 	// equivalent.
 	const loweredCommentContent = "lowered_comment.lowered"
+	const foldedCommentContent = "lowered_comment.folded"
 	commentRowColumns := []string{
 		"c.issue_id",
 		"c.id",
 		"c.created_at",
-		fmt.Sprintf("%s LIKE %s AS phrase", loweredCommentContent, phraseContainsParam),
+		fmt.Sprintf("%s LIKE %s AS phrase", foldedCommentContent, foldParam(phraseContainsParam)),
 	}
 	commentFlagColumns := []string{
 		"comment_rows.issue_id",
@@ -1045,12 +1081,18 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	for index, termParam := range termContainsParams {
 		column := fmt.Sprintf("term_%d", index)
 		commentRowColumns = append(commentRowColumns,
-			fmt.Sprintf("%s LIKE %s AS %s", loweredCommentContent, termParam, column),
+			fmt.Sprintf("%s LIKE %s AS %s", foldedCommentContent, foldParam(termParam), column),
 		)
 		commentFlagColumns = append(commentFlagColumns,
 			fmt.Sprintf("BOOL_OR(comment_rows.%s) AS comment_%s", column, column),
 		)
 		commentTerms = append(commentTerms, "comment_rows."+column)
+	}
+	for index, param := range exactParams {
+		commentRowColumns = append(commentRowColumns,
+			fmt.Sprintf("%s LIKE %s AS exact_%d", loweredCommentContent, param, index))
+		commentFlagColumns = append(commentFlagColumns,
+			fmt.Sprintf("BOOL_OR(comment_rows.exact_%[1]d) AS comment_exact_%[1]d", index))
 	}
 	commentRowMatch := strings.Join(append([]string{"comment_rows.phrase"}, commentTerms...), " OR ")
 
@@ -1083,6 +1125,41 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		)
 	}
 
+	// A small probe chooses the cheaper plan; it never bounds search results.
+	// Sparse matches use GIN; broad matches keep the existing workspace scan
+	// so normalization is not repeated for every matching long body.
+	commentInput := "comment c"
+	commentProbe := ""
+	if indexableSearchTerms(phrase, terms) {
+		patterns := append([]string{phraseContainsParam}, termContainsParams...)
+		predicates := make([]string, 0, len(patterns))
+		for _, pattern := range patterns {
+			predicates = append(predicates, indexedFoldSQL("LOWER(c.content)")+" LIKE "+indexedFoldSQL(pattern))
+		}
+		predicate := "(" + strings.Join(predicates, " OR ") + ")"
+		commentProbe = fmt.Sprintf(`comment_probe AS MATERIALIZED (SELECT 1 FROM comment c WHERE %s AND %s LIMIT 64),`, commentWhere, predicate)
+		commentInput = fmt.Sprintf(`(
+      SELECT c.* FROM comment c WHERE %s AND %s AND (SELECT count(*) FROM comment_probe)<64
+      UNION ALL
+      SELECT c.* FROM comment c WHERE %s AND (SELECT count(*) FROM comment_probe)=64
+     ) c`, commentWhere, predicate, commentWhere)
+	} else if !hasNum && len(termContainsParams) > 1 {
+		// A match must contain each term somewhere on the issue. If one term
+		// has a usable trigram, first find its issues across title/description
+		// and comments, then keep ALL comments on those issues for short terms.
+		for n, term := range terms {
+			if !indexableSearchTerms(term, nil) {
+				continue
+			}
+			commentProbe = fmt.Sprintf(`short_term_issues AS MATERIALIZED (
+       SELECT im.issue_id FROM issue_matches im WHERE im.title_term_%d OR im.description_term_%d
+       UNION SELECT c.issue_id FROM comment c WHERE %s AND %s LIKE %s
+      ),`, n, n, commentWhere, indexedFoldSQL("LOWER(c.content)"), indexedFoldSQL(termContainsParams[n]))
+			commentWhere += " AND c.issue_id IN (SELECT issue_id FROM short_term_issues)"
+			break
+		}
+	}
+
 	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes
 	// LOWER(c.content) for every flag. OFFSET 0 is the intentional planner fence
 	// that keeps the long comment body lowercased once per row. Future indexable
@@ -1092,13 +1169,14 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 	// its flags back into expressions over the lowered body and put that body
 	// into the sort again; it also keeps the row filter on the computed flags
 	// instead of pushing it down as repeated LIKE predicates.
-	commentMatchesCTE := fmt.Sprintf(`comment_matches AS MATERIALIZED (
+	commentMatchesCTE := fmt.Sprintf(`%s comment_matches AS MATERIALIZED (
 		SELECT %s
 		FROM (
 			SELECT %s
-			FROM comment c
+			FROM %s
 			CROSS JOIN LATERAL (
-				SELECT LOWER(c.content) AS lowered
+				SELECT lowered, %s AS folded
+				FROM (SELECT LOWER(c.content) AS lowered OFFSET 0) comment_text
 				OFFSET 0
 			) lowered_comment
 			WHERE %s
@@ -1107,19 +1185,39 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		WHERE %s
 		GROUP BY comment_rows.issue_id
 	)`,
+		commentProbe,
 		strings.Join(commentFlagColumns, ",\n\t\t\t"),
 		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
+		commentInput,
+		foldSQL("lowered"),
 		commentWhere,
 		commentRowMatch,
 	)
-	// A digits-only query never scans comments. The empty stand-in carries the
-	// columns stage two reads (a digits-only query is always a single term), so
-	// number, title, and description matching and ranking stay unchanged.
-	if isDigitsOnly(phrase) {
-		commentMatchesCTE = `comment_matches AS (
-		SELECT NULL::uuid AS issue_id, FALSE AS comment_phrase, NULL::uuid AS snippet_comment_id
+	matchedCommentContent := "COALESCE(c.content, '')"
+	matchedCommentJoin := fmt.Sprintf("LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = %s", wsParam)
+	// A digits-only query never reads comments, and neither does the pass that
+	// follows a full search that timed out. The empty stand-in carries every
+	// column stage two reads, so number, title, and description matching and
+	// ranking stay unchanged. The snippet join goes too: no plan can then fall
+	// back to the slow table.
+	if skipComments || isDigitsOnly(phrase) {
+		matchedCommentContent = "''::text"
+		matchedCommentJoin = ""
+		standInColumns := []string{
+			"NULL::uuid AS issue_id",
+			"FALSE AS comment_phrase",
+			"NULL::uuid AS snippet_comment_id",
+		}
+		if len(termContainsParams) > 1 {
+			for index := range termContainsParams {
+				standInColumns = append(standInColumns, fmt.Sprintf("FALSE AS comment_term_%d", index))
+			}
+			standInColumns = append(standInColumns, "FALSE AS comment_all_terms")
+		}
+		commentMatchesCTE = fmt.Sprintf(`comment_matches AS (
+		SELECT %s
 		WHERE FALSE
-	)`
+	)`, strings.Join(standInColumns, ", "))
 	}
 
 	// Stage two combines the two narrow sources, applies the legacy eligibility
@@ -1244,8 +1342,16 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		}
 		matchSourceParts = append(matchSourceParts, "WHEN ("+strings.Join(descriptionTerms, " AND ")+") THEN 'description'")
 	}
-	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE 'comment' END"
+	// Without comments, only two kinds of match get past the rules above: an
+	// issue number, labelled like an identifier lookup, and terms split between
+	// the title and the description, where the title holds at least one of them.
+	fallbackSource := "comment"
+	if skipComments {
+		fallbackSource = "title"
+	}
+	matchSourceExpr := "CASE " + strings.Join(matchSourceParts, " ") + " ELSE '" + fallbackSource + "' END"
 
+	directRankExpr = rankExactSpelling(directRankExpr, len(exactParams), !skipComments && !isDigitsOnly(phrase))
 	rankedCandidatesCTE := fmt.Sprintf(`ranked_candidates AS (
 		SELECT im.issue_id, im.activity_at, cm.snippet_comment_id,
 			%s AS cancelled_rank,
@@ -1275,26 +1381,27 @@ func buildSearchQuery(phrase string, terms []string, queryNum int, hasNum bool, 
 		i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id,
 		i.revision, i.duplicate_of_issue_id,
 		pc.match_source,
-		COALESCE(c.content, '') AS matched_comment_content
+		%s AS matched_comment_content
 	FROM page_candidates pc
 	JOIN issue i ON i.id = pc.issue_id AND i.workspace_id = %s
-	LEFT JOIN comment c ON c.id = pc.snippet_comment_id AND c.workspace_id = %s
+	%s
 	ORDER BY pc.cancelled_rank, pc.direct_rank, pc.search_score DESC, pc.activity_at DESC, pc.issue_id ASC`,
 		issueMatchesCTE,
 		commentMatchesCTE,
 		rankedCandidatesCTE,
 		pageCandidatesCTE,
+		matchedCommentContent,
 		wsParam,
-		wsParam,
+		matchedCommentJoin,
 	)
 
 	return query, args
 }
 
 // readIssueSearchResults runs one issue search statement on starter.
-func readIssueSearchResults(ctx context.Context, starter txStarter, sqlQuery string, args []any) ([]searchResult, error) {
+func readIssueSearchResults(ctx context.Context, starter txStarter, timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
 	var results []searchResult
-	err := runSearchQuery(ctx, starter, sqlQuery, args, func(rows pgx.Rows) error {
+	err := runSearchQueryWithTimeout(ctx, starter, timeout, sqlQuery, args, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var sr searchResult
 			if err := rows.Scan(
@@ -1362,10 +1469,6 @@ func (h *Handler) searchIssueByIdentifier(ctx context.Context, workspaceID pgtyp
 }
 
 func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
-	r = h.withListBlockerViewer(r)
-	ctx := r.Context()
-	workspaceID := h.resolveWorkspaceID(r)
-
 	q := r.URL.Query().Get("q")
 	if q == "" {
 		writeError(w, http.StatusBadRequest, "q parameter is required")
@@ -1390,6 +1493,46 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 
 	includeClosed := r.URL.Query().Get("include_closed") == "true"
 
+	// Only a caller that can say "comments were not fully searched" asks for
+	// partial results; the rest keep the 503. A later page would mix two result
+	// sets and repeat or skip rows, and a digits-only query has no comment scan
+	// to drop.
+	allowPartial := r.URL.Query().Get("allow_partial") == "true" && offset == 0 && !isDigitsOnly(q)
+	if allowPartial {
+		// The deadline covers the whole request, including the lookups before and
+		// after the search. Set it before withListBlockerViewer, which keeps this
+		// request for the project access lookup behind blocked_by.
+		deadlineCtx, cancel := context.WithTimeout(r.Context(), issueSearchPartialDeadline)
+		defer cancel()
+		r = r.WithContext(deadlineCtx)
+	}
+	r = h.withListBlockerViewer(r)
+	ctx := r.Context()
+	workspaceID := h.resolveWorkspaceID(r)
+
+	commentsIncomplete := false
+	deadlinePassed := func() bool {
+		return allowPartial && errors.Is(ctx.Err(), context.DeadlineExceeded)
+	}
+	writeTimeout := func() {
+		switch {
+		case commentsIncomplete:
+			slog.Warn("search issues timed out without comments",
+				"workspace_id", workspaceID,
+				"deadline", issueSearchPartialDeadline)
+		case allowPartial:
+			slog.Warn("search issues timed out",
+				"workspace_id", workspaceID,
+				"deadline", issueSearchPartialDeadline)
+		default:
+			slog.Warn("search issues timed out",
+				"workspace_id", workspaceID,
+				"query", q,
+				"timeout", searchStatementTimeout)
+		}
+		writeError(w, http.StatusServiceUnavailable, "search timed out; please refine your query or try again")
+	}
+
 	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace_id")
 	if !ok {
 		return
@@ -1413,6 +1556,10 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 			if writeQueryCancellation(w, r, err) {
 				return
 			}
+			if deadlinePassed() {
+				writeTimeout()
+				return
+			}
 			slog.Warn("expand terminal status categories failed", append(logger.RequestAttrs(r), "error", err)...)
 			writeError(w, http.StatusInternalServerError, "failed to resolve status categories")
 			return
@@ -1420,17 +1567,17 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		terminalStatusKeys = resolvedKeys
 	}
 
-	hidden, ok := h.requestHiddenProjects(w, r, uuidToString(wsUUID))
-	if !ok {
+	hidden, err := h.hiddenProjects(r, uuidToString(wsUUID))
+	if err != nil {
+		if deadlinePassed() {
+			writeTimeout()
+			return
+		}
+		writeProjectAccessError(w, r, uuidToString(wsUUID), err)
 		return
 	}
 	prefix := h.getIssuePrefix(ctx, wsUUID)
-	var results []searchResult
-	var err error
-	if number, ok := parseWorkspaceIdentifier(q, prefix); ok {
-		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
-	} else {
-		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+	runTextSearch := func(timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
 		// Fill placeholder args: $4 = workspace_id, last two = limit, offset
 		args[3] = wsUUID
 		args[len(args)-2] = limit
@@ -1438,10 +1585,22 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 
 		// Matches may briefly lag a commit. Access was resolved on primary above and
 		// is bound into the query.
-		results, err = dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
+		return dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
-				return readIssueSearchResults(ctx, starter, sqlQuery, args)
+				return readIssueSearchResults(ctx, starter, timeout, sqlQuery, args)
 			})
+	}
+	var results []searchResult
+	if number, ok := parseWorkspaceIdentifier(q, prefix); ok {
+		results, err = h.searchIssueByIdentifier(ctx, wsUUID, number, offset, includeClosed, terminalStatusKeys, projectFilter, hidden)
+	} else {
+		sqlQuery, args := buildSearchQuery(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+		results, err = runTextSearch(effectiveSearchStatementTimeout(), sqlQuery, args)
+		if allowPartial && isSearchStatementTimeout(err) && ctx.Err() == nil {
+			commentsIncomplete = true
+			sqlQuery, args = buildSearchQueryWithoutComments(q, terms, queryNum, hasNum, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
+			results, err = runTextSearch(issueSearchPartialTimeout, sqlQuery, args)
+		}
 	}
 	if err != nil {
 		if writeQueryCancellation(w, r, err) {
@@ -1452,12 +1611,8 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// specific query") from a generic 500. This is the fail-fast
 		// path when GIN search indexes are absent or the database is
 		// overloaded; see runSearchQuery header for context.
-		if isSearchStatementTimeout(err) {
-			slog.Warn("search issues timed out",
-				"workspace_id", workspaceID,
-				"query", q,
-				"timeout", searchStatementTimeout)
-			writeError(w, http.StatusServiceUnavailable, "search timed out; please refine your query or try again")
+		if isSearchStatementTimeout(err) || deadlinePassed() {
+			writeTimeout()
 			return
 		}
 		slog.Warn("search issues failed", "error", err, "workspace_id", workspaceID, "query", q)
@@ -1467,6 +1622,8 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
+
+	results = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
 
 	var originals []pgtype.UUID
 	var blockerPageIDs []pgtype.UUID
@@ -1504,9 +1661,21 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if writeQueryCancellation(w, r, ctx.Err()) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"issues": resp,
-	})
+	// The lookups that fill in each issue leave out what they cannot read, so a
+	// response past the deadline would be missing fields without saying so.
+	if deadlinePassed() {
+		writeTimeout()
+		return
+	}
+	payload := map[string]any{"issues": resp}
+	if commentsIncomplete {
+		slog.Warn("search issues returned partial results",
+			"workspace_id", workspaceID,
+			"full_timeout", searchStatementTimeout,
+			"results", len(results))
+		payload["comments_incomplete"] = true
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // QueryIssues is the POST twin of ListIssues for filter sets too large for a
@@ -3438,6 +3607,9 @@ type CreateIssueRequest struct {
 	// is left blank (MUL-11737). Omitting it preserves the historical 400
 	// "title is required" contract for existing API/CLI/MCP callers.
 	AutoTitle bool `json:"auto_title,omitempty"`
+
+	// Distinguish an omitted project from an intentional JSON null.
+	projectSpecified bool
 }
 
 // CreateIssueResponse echoes the atomic PR setting without expanding issue reads.
@@ -3460,6 +3632,11 @@ func (r *CreateIssueRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = CreateIssueRequest(decoded)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, r.projectSpecified = fields["project_id"]
 	return nil
 }
 
@@ -3607,7 +3784,7 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Title = ""
 	}
-	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
+	if r = h.withDecisionKind(w, r, req.DecisionKind); r == nil {
 		return
 	}
 
@@ -3620,6 +3797,13 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 	// Get creator from context (set by auth middleware)
 	creatorID, ok := requireUserID(w, r)
 	if !ok {
+		return
+	}
+	creatorType, actualCreatorID := h.resolveActor(r, creatorID, workspaceID)
+	quickCreate := req.OriginType != nil && *req.OriginType == "quick_create"
+	if (actsAsAgent(r, creatorType) || middleware.IsPersonalAccessToken(r.Context())) &&
+		!req.projectSpecified && (req.ParentIssueID == nil || strings.TrimSpace(*req.ParentIssueID) == "") && !quickCreate {
+		writeError(w, http.StatusBadRequest, "agent and token issue creation requires project_id or parent_issue_id; use multica project list, or multica project create --title <name> --repo <url>; send project_id: null for no project on purpose")
 		return
 	}
 
@@ -3801,9 +3985,6 @@ func (h *Handler) CreateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		dueDate = d
 	}
-
-	// Determine creator identity: agent (via X-Agent-ID header) or member.
-	creatorType, actualCreatorID := h.resolveActor(r, creatorID, workspaceID)
 
 	// Optional origin stamping (quick-create / autopilot). Only the
 	// allowed origin types are accepted; anything else is rejected so a
@@ -4436,7 +4617,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
-	if r = withDecisionKind(w, r, req.DecisionKind); r == nil {
+	if r = h.withDecisionKind(w, r, req.DecisionKind); r == nil {
 		return
 	}
 
@@ -4816,6 +4997,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 	statusChanged := (req.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 	priorityChanged := req.Priority != nil && prevIssue.Priority != issue.Priority
+	if priorityChanged {
+		h.syncQueuedIssueTaskPriority(r.Context(), issue)
+	}
 	// project_changed gates the client's per-project issue-list refetch the way
 	// status/assignee flags gate theirs. Without it the client must diff
 	// project_id against its own cache, which breaks once an optimistic local
@@ -4942,7 +5126,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		h.followHandoffStep(r.Context(), prevIssue, issue)
 	}
 	if issueRunTriggeredAgent(resp.RunOutcome) {
-		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID)
+		h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, uuidToString(issue.ID), actorType, actorID, issue.UpdatedAt)
 	}
 
 	// Sub-issue rules on the parent (the child_done system rule and sub-issue
@@ -5424,7 +5608,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
-	if r = withDecisionKind(w, r, req.Updates.DecisionKind); r == nil {
+	if r = h.withDecisionKind(w, r, req.Updates.DecisionKind); r == nil {
 		return
 	}
 
@@ -5866,6 +6050,9 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				(prevIssue.AssigneeType.String != issue.AssigneeType.String || uuidToString(prevIssue.AssigneeID) != uuidToString(issue.AssigneeID))
 			statusChanged := (req.Updates.Status != nil || params.Status.Valid) && prevIssue.Status != issue.Status
 			priorityChanged := req.Updates.Priority != nil && prevIssue.Priority != issue.Priority
+			if priorityChanged {
+				h.syncQueuedIssueTaskPriority(r.Context(), issue)
+			}
 			_, batchProjectFieldTouched := rawUpdates["project_id"]
 			projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
 			descriptionChanged := req.Updates.Description != nil && textToPtr(prevIssue.Description) != resp.Description
@@ -5946,7 +6133,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 				h.followHandoffStep(r.Context(), prevIssue, issue)
 			}
 			if issueRunTriggeredAgent(runOutcome) {
-				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID)
+				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
 			}
 
 			// No status change — not even → cancelled — cancels active tasks here,

@@ -64,8 +64,8 @@ func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
 	bus := events.New()
 	registerActivityListeners(bus, db.New(testPool))
 	var (
-		eventsMu     sync.Mutex
-		updatedEvts  []map[string]any
+		eventsMu    sync.Mutex
+		updatedEvts []map[string]any
 	)
 	bus.Subscribe(protocol.EventIssueUpdated, func(e events.Event) {
 		if payload, ok := e.Payload.(map[string]any); ok {
@@ -140,6 +140,7 @@ func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
 
 	// 2. Owner assigns an issue using discovered user_id, then filters by it, then unassigns with only assignee_id="".
 	created, failed := call(ownerWrite, "create_issue", map[string]any{
+		"project_id":    nil, // Explicit no-project placement for the assignment fixture.
 		"title":         "Human-assigned MCP task",
 		"status":        "backlog",
 		"assignee_type": "member",
@@ -208,6 +209,7 @@ func TestPublicMCPListMembersAssignmentAndVisibility(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			createdAgentIssue, failed := call(ownerWrite, "create_issue", map[string]any{
+				"project_id":    nil, // Explicit no-project placement for the assignment fixture.
 				"title":         "Agent task to unassign: " + tc.name,
 				"status":        "todo",
 				"assignee_type": "agent",

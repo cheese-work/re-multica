@@ -1729,3 +1729,23 @@ func TestListWorkspacesTaskCredentialSeesOnlyBoundWorkspace(t *testing.T) {
 		t.Fatalf("task credential list = %v, want only bound workspace %s", ids(agent), bound.workspaceID)
 	}
 }
+
+func TestUpdateWorkspaceRuntimeCapacityObservation(t *testing.T) {
+	wsID := dbfx.Insert(t, "workspace", testutil.Cols{
+		"name":     "Capacity observation settings",
+		"slug":     "capacity-observation-" + randomID(),
+		"settings": `{"runtime_fallback_enabled":true}`,
+	})
+	dbfx.Exec(t, "INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')", wsID, testUserID)
+	for _, enabled := range []bool{true, false} {
+		req := newRequest("PATCH", "/api/workspaces/"+wsID, map[string]any{"runtime_capacity_spill_observe": enabled})
+		res := testutil.Call(t, testHandler.UpdateWorkspace, withURLParam(req, "id", wsID)).Want(http.StatusOK)
+		var got struct {
+			Settings map[string]any `json:"settings"`
+		}
+		res.JSON(&got)
+		if got.Settings["runtime_capacity_spill_observe"] != enabled || got.Settings["runtime_fallback_enabled"] != true {
+			t.Fatalf("want observation=%t and existing fallback on, got %v", enabled, got.Settings)
+		}
+	}
+}

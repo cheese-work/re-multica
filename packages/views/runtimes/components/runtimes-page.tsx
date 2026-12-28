@@ -31,6 +31,7 @@ import {
   useWorkspacePaths,
 } from "@multica/core/paths";
 import { agentTaskSnapshotOptions } from "@multica/core/agents";
+import { agentsBackedUpBy } from "@multica/core/agents/runtime-order";
 import { chatSessionsOptions } from "@multica/core/chat/queries";
 import { runtimeProfileListOptions } from "@multica/core/runtimes";
 import { runtimeListWithSlotsOptions } from "@multica/core/runtimes/queries";
@@ -133,7 +134,7 @@ const COMING_SOON_SERVICES = [
 ];
 
 type RuntimeRow =
-  | { kind: "machine"; id: string; machine: RuntimeMachine; agentCount: number }
+  | { kind: "machine"; id: string; machine: RuntimeMachine; agentCount: number; backupCount: number }
   | { kind: "qoder"; id: string; connection: QoderConnection; agentCount: number }
   | { kind: "coming-soon"; id: string; provider: string; name: string; vendor: string }
   | {
@@ -382,7 +383,16 @@ export function RuntimesPage({
         className: "tabular-nums",
         cell: (row) =>
           row.kind === "machine" || (row.kind === "qoder" && row.connection.configured)
-            ? row.agentCount
+            ? (
+              <>
+                {row.agentCount}
+                {row.kind === "machine" && row.backupCount > 0 && (
+                  <span className="pl-1 text-caption text-muted-foreground" title={t(($) => $.list.backup_count, { count: row.backupCount })}>
+                    +{row.backupCount}
+                  </span>
+                )}
+              </>
+            )
             : row.kind === "qoder"
               ? <CollectionEmptyValue />
               : null,
@@ -423,6 +433,11 @@ export function RuntimesPage({
     kind: "machine",
     id: machine.id,
     machine,
+    // Agents that run elsewhere and keep a runtime of this machine as backup.
+    backupCount: new Set(machine.runtimes
+      .flatMap((runtime) => agentsBackedUpBy(agents, runtime.id))
+      .filter((agent) => !machine.runtimes.some((runtime) => runtime.id === agent.runtime_id))
+      .map((agent) => agent.id)).size,
     agentCount: machine.runtimes.reduce(
       (sum, runtime) => sum + (agentCountByRuntime.get(runtime.id) ?? 0),
       0,

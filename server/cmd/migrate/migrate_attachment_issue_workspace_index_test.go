@@ -37,6 +37,7 @@ func TestAttachmentIssueWorkspaceIndexMigrationsAndPlans(t *testing.T) {
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			workspace_id UUID NOT NULL,
 			issue_id UUID,
+			doc_id UUID,
 			comment_id UUID,
 			source_context_id UUID,
 			uploader_type TEXT NOT NULL DEFAULT 'member',
