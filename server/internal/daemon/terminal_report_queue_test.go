@@ -344,6 +344,11 @@ func TestTerminalReportPermanentRejectionQuarantinesOriginalAndStopsReplay(t *te
 	if record.PermanentRejectionCount != terminalReportPermanentRejectionLimit || record.QuarantinedAt == nil {
 		t.Fatalf("quarantine metadata = %+v", record)
 	}
+	if !d.trySetClaimBarrier() {
+		t.Fatal("a quarantined report must not block the claim barrier")
+	}
+	d.releaseClaimBarrier()
+
 	// failed/ is not part of list(), so another replay pass cannot hot-loop it.
 	if pending, delivered := d.replayPendingTerminalReports(context.Background()); pending != 0 || delivered != 0 {
 		t.Fatalf("post-quarantine replay = pending:%d delivered:%d, want 0/0", pending, delivered)

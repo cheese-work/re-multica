@@ -6059,7 +6059,8 @@ const (
 // tryBeginServerUpdate atomically claims update ownership, pauses new claims,
 // and lets any claim already in flight finish its handoff. An empty claim can
 // therefore never starve an update; a claim that returns work increments
-// activeTasks before exitClaim, so the final check still defers safely.
+// activeTasks before exitClaim. The final check also catches a lost reply
+// or a terminal report still awaiting delivery.
 func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireResult {
 	if !d.updating.CompareAndSwap(false, true) {
 		return serverUpdateAlreadyRunning
@@ -6079,7 +6080,7 @@ func (d *Daemon) tryBeginServerUpdate(ctx context.Context) serverUpdateAcquireRe
 	for {
 		d.claimMu.Lock()
 		if d.claimsInFlight == 0 {
-			if d.activeTasks.Load() == 0 {
+			if d.workSettledLocked() {
 				d.claimMu.Unlock()
 				return serverUpdateAcquired
 			}
@@ -6223,9 +6224,37 @@ func (d *Daemon) exitClaim() {
 	d.claimsInFlight--
 }
 
-// trySetClaimBarrier atomically pauses new ClaimTask calls if the daemon is
-// fully idle (no claims in flight, no tasks running). Returns true if the
-// caller now holds the barrier and must release it with releaseClaimBarrier
+// workSettledLocked requires claimMu to be held so a new claim cannot slip
+// in between checking for unsettled work and acquiring the barrier.
+func (d *Daemon) workSettledLocked() bool {
+	if d.claimsInFlight > 0 || d.activeTasks.Load() > 0 {
+		return false
+	}
+	d.claimRecoveryMu.Lock() // order: claimMu, then claimRecoveryMu
+	recoveryPending := d.claimRecoveryPending
+	d.claimRecoveryMu.Unlock()
+	if recoveryPending {
+		return false
+	}
+
+	store := d.terminalReports
+	if store == nil {
+		return true
+	}
+	// Health stats can return a cached sample while the queue is locked.
+	// Defer until a fresh scan can confirm the queue is empty. Reports
+	// quarantined under failed/ are outside the replay queue.
+	if !store.mu.TryLock() {
+		return false
+	}
+	defer store.mu.Unlock()
+	pending, _, err := terminalReportDirectoryStats(store.dir)
+	return err == nil && pending == 0
+}
+
+// trySetClaimBarrier atomically pauses new ClaimTask calls if the daemon has
+// no unsettled work. Returns true if the caller now holds the barrier and
+// must release it with releaseClaimBarrier
 // on every non-restart exit path; false if the daemon is busy and the caller
 // should defer to the next tick. Used by tryAutoUpdate to close the race
 // where a task slips in between the cheap pre-fetch idle check and the
@@ -6237,7 +6266,7 @@ func (d *Daemon) trySetClaimBarrier() bool {
 	// double-acquires: two holders both believe they own it, and whichever
 	// finishes first releases it out from under the other. tryBeginServerUpdate
 	// makes the same check for the same reason.
-	if d.pauseClaims || d.claimsInFlight > 0 || d.activeTasks.Load() > 0 {
+	if d.pauseClaims || !d.workSettledLocked() {
 		return false
 	}
 	d.pauseClaims = true

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -582,5 +585,107 @@ func TestTrySetClaimBarrier_RefusesWhenAlreadyHeld(t *testing.T) {
 	d.releaseClaimBarrier()
 	if !d.trySetClaimBarrier() {
 		t.Fatal("acquisition should succeed again after release")
+	}
+}
+func TestTrySelfReload_WaitsForUnsettledWork(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*testing.T, *Daemon) func()
+	}{
+		{
+			name: "lost claim reply",
+			setup: func(t *testing.T, d *Daemon) func() {
+				rec := &claimBodyRecorder{}
+				rec.failN.Store(1)
+				api := httptest.NewServer(http.HandlerFunc(rec.handler))
+				t.Cleanup(api.Close)
+				d.client = NewClient(api.URL)
+				claim := func() error {
+					if !d.tryEnterClaim() {
+						t.Fatal("claiming must stay enabled for recovery")
+					}
+					defer d.exitClaim()
+					_, _, err := d.ClaimTasksWSFirst(t.Context(), "daemon-x", []string{"rt1"}, 1)
+					return err
+				}
+				if err := claim(); err == nil {
+					t.Fatal("expected uncertain claim outcome")
+				}
+				return func() {
+					if err := claim(); err != nil {
+						t.Fatalf("recover claim: %v", err)
+					}
+					if _, ok := heldTaskIDsOf(t, rec.body(t, 1)); !ok {
+						t.Fatal("recovery claim did not send the held list")
+					}
+				}
+			},
+		},
+		{
+			name: "pending terminal report",
+			setup: func(t *testing.T, d *Daemon) func() {
+				if err := d.terminalReports.enqueue(terminalTaskReport{
+					kind: terminalTaskReportComplete, taskID: "finished", output: "done",
+				}); err != nil {
+					t.Fatal(err)
+				}
+				d.terminalReportSend = func(context.Context, terminalTaskReport, []time.Duration) error { return nil }
+				return func() {
+					if pending, delivered := d.replayPendingTerminalReports(t.Context()); pending != 0 || delivered != 1 {
+						t.Fatalf("replay: pending=%d, delivered=%d", pending, delivered)
+					}
+				}
+			},
+		},
+		{
+			name: "unreadable terminal queue",
+			setup: func(t *testing.T, d *Daemon) func() {
+				dir := d.terminalReports.dir
+				if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dir, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return func() {
+					if err := os.Remove(dir); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+		},
+		{
+			name: "terminal queue locked with a stale empty sample",
+			setup: func(t *testing.T, d *Daemon) func() {
+				if _, err := d.terminalReports.stats(); err != nil {
+					t.Fatal(err)
+				}
+				d.terminalReports.mu.Lock()
+				return d.terminalReports.mu.Unlock
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d, restartCalls := newSelfReloadTestDaemon(t, "0.3.7")
+			stubSelfVersion(t, "0.3.8", nil)
+			d.terminalReports = newTerminalReportStore(Config{WorkspacesRoot: t.TempDir()})
+			settle := tc.setup(t, d)
+
+			d.trySelfReload(t.Context())
+			if restartCalls.Load() != 0 || d.RestartBinary() != "" {
+				t.Fatal("reload scheduled a restart with unsettled work")
+			}
+			if !d.tryEnterClaim() || d.updating.Load() {
+				t.Fatal("deferred reload did not restore normal claiming")
+			}
+			d.exitClaim()
+
+			settle()
+			d.trySelfReload(t.Context())
+			if restartCalls.Load() != 1 || !claimsPaused(t, d) {
+				t.Fatal("reload did not restart with the claim barrier after work settled")
+			}
+		})
 	}
 }
