@@ -689,3 +689,62 @@ func TestTrySelfReload_WaitsForUnsettledWork(t *testing.T) {
 		})
 	}
 }
+
+func TestTrySelfReload_RecoversPastInvalidTerminalQueueEntries(t *testing.T) {
+	for _, name := range []string{"corrupt.json", ".partial.tmp", "stray.txt"} {
+		t.Run(name, func(t *testing.T) {
+			d, restarts := newSelfReloadTestDaemon(t, "0.3.7")
+			stubSelfVersion(t, "0.3.8", nil)
+			d.terminalReports = newTerminalReportStore(Config{WorkspacesRoot: t.TempDir()})
+			report := terminalTaskReport{kind: terminalTaskReportComplete, taskID: "finished"}
+			if err := d.terminalReports.enqueue(report); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(d.terminalReports.dir, name), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rec := &claimBodyRecorder{}
+			rec.failN.Store(1)
+			api := httptest.NewServer(http.HandlerFunc(rec.handler))
+			t.Cleanup(api.Close)
+			d.client = NewClient(api.URL)
+			claim := func() error {
+				if !d.tryEnterClaim() {
+					t.Fatal("claiming must stay enabled for recovery")
+				}
+				defer d.exitClaim()
+				_, _, err := d.ClaimTasksWSFirst(t.Context(), "daemon-x", []string{"rt1"}, 1)
+				return err
+			}
+			if err := claim(); err == nil {
+				t.Fatal("expected uncertain claim outcome")
+			}
+			d.trySelfReload(t.Context())
+			if restarts.Load() != 0 {
+				t.Fatal("restarted before claim recovery")
+			}
+			if err := claim(); err != nil {
+				t.Fatalf("recover claim: %v", err)
+			}
+			held, ok := heldTaskIDsOf(t, rec.body(t, 1))
+			if !ok || len(held) != 1 || held[0] != report.taskID {
+				t.Fatalf("recovery held list = %v, present = %v, want [%s]", held, ok, report.taskID)
+			}
+			d.trySelfReload(t.Context())
+			if restarts.Load() != 0 {
+				t.Fatal("restarted before the valid report was delivered")
+			}
+			d.terminalReportSend = func(context.Context, terminalTaskReport, []time.Duration) error { return nil }
+			if _, delivered := d.replayPendingTerminalReports(t.Context()); delivered != 1 {
+				t.Fatalf("replay delivered %d reports, want 1", delivered)
+			}
+			if got, err := os.ReadFile(filepath.Join(d.terminalReports.dir, name)); err != nil || string(got) != "{" {
+				t.Fatalf("queue entry changed during recovery or replay: %v", err)
+			}
+			d.trySelfReload(t.Context())
+			if restarts.Load() != 1 {
+				t.Fatal("reload did not restart after claim recovery and report replay")
+			}
+		})
+	}
+}

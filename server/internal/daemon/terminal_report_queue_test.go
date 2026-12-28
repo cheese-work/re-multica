@@ -112,6 +112,10 @@ func TestTerminalReportStoreRecoversFlushedTempFileAfterCrash(t *testing.T) {
 		t.Fatalf("close interrupted temp: %v", err)
 	}
 
+	if store.settled() {
+		t.Fatal("a recoverable temporary report must defer updates")
+	}
+
 	items, err := store.list()
 	if err != nil {
 		t.Fatalf("recover interrupted report: %v", err)
@@ -474,6 +478,10 @@ func TestTerminalReportFutureVersionIsRetainedAcrossDowngrade(t *testing.T) {
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatalf("write future report: %v", err)
 	}
+	if store.settled() {
+		t.Fatal("updates must defer while a report may still be valid under a newer version")
+	}
+
 	for pass := 1; pass <= 2; pass++ {
 		items, listErr := store.list()
 		if listErr == nil || !strings.Contains(listErr.Error(), "unsupported terminal report version") {

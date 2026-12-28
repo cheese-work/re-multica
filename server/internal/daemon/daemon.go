@@ -6237,19 +6237,7 @@ func (d *Daemon) workSettledLocked() bool {
 		return false
 	}
 
-	store := d.terminalReports
-	if store == nil {
-		return true
-	}
-	// Health stats can return a cached sample while the queue is locked.
-	// Defer until a fresh scan can confirm the queue is empty. Reports
-	// quarantined under failed/ are outside the replay queue.
-	if !store.mu.TryLock() {
-		return false
-	}
-	defer store.mu.Unlock()
-	pending, _, err := terminalReportDirectoryStats(store.dir)
-	return err == nil && pending == 0
+	return d.terminalReports == nil || d.terminalReports.settled()
 }
 
 // trySetClaimBarrier atomically pauses new ClaimTask calls if the daemon has
