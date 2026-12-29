@@ -883,11 +883,12 @@ func (h *Handler) handleGitHubUserIdentityCallback(w http.ResponseWriter, r *htt
 }
 
 type daemonGitHubRepoTokenRequest struct {
-	Purpose   string   `json:"purpose,omitempty"`
-	ReadGrant bool     `json:"read_grant,omitempty"`
-	TaskID    string   `json:"task_id,omitempty"`
-	RepoURL   string   `json:"repo_url,omitempty"`
-	RepoURLs  []string `json:"repo_urls,omitempty"`
+	Purpose  string   `json:"purpose,omitempty"`
+	TaskID   string   `json:"task_id,omitempty"`
+	RepoURL  string   `json:"repo_url,omitempty"`
+	RepoURLs []string `json:"repo_urls,omitempty"`
+
+	ReadGrant bool `json:"read_grant,omitempty"`
 }
 
 type daemonGitHubRepoTokenResponse struct {
@@ -1272,13 +1273,13 @@ func (h *Handler) IssueDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Cache-Control", "no-store")
 	botLogin, botEmail := githubBotIdentity(r.Context())
 	resp := daemonGitHubRepoTokenResponse{
-		Managed:   true,
-		ReadGrant: policy.Enabled,
-		Token:     grant.Token,
-		BotLogin:  botLogin,
-		BotEmail:  botEmail,
-		Owner:     commonOwner,
+		Managed:  true,
+		Token:    grant.Token,
+		BotLogin: botLogin,
+		BotEmail: botEmail,
+		Owner:    commonOwner,
 	}
+	resp.ReadGrant = policy.Enabled
 	if len(repos) == 1 {
 		resp.Repo = repos[0]
 	}

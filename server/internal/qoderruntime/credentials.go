@@ -44,6 +44,11 @@ var ErrGitHubAppPermissions = errors.New("workspace GitHub App has not granted r
 // follow-ups reuse an idle session while the pre-run re-resolution still
 // blocks a revoked installation.
 func (b *Bridge) sessionResources(ctx context.Context, resources []map[string]any) ([]map[string]any, string, bool, error) {
+	if authorize := b.cfg.AuthorizeRepositoryCredentials; len(resources) > 0 && authorize != nil {
+		if err := authorize(ctx); err != nil {
+			return nil, "", false, err
+		}
+	}
 	out := make([]map[string]any, 0, len(resources))
 	entries := make([]fingerprintEntry, 0, len(resources))
 	rotating := false
