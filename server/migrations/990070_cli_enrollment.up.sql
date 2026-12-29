@@ -1,3 +1,4 @@
+-- old-version-safe: Creates only cli_enrollment, which previous servers do not use. Existing tables and rows are untouched.
 CREATE TABLE cli_enrollment (
     id UUID NOT NULL DEFAULT gen_random_uuid(),
     workspace_id UUID NOT NULL,
