@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/realtime"
@@ -79,4 +80,61 @@ func TestRepoAddProposalUsesTaskSourceWithoutWritingRepos(t *testing.T) {
 	if !bytes.Equal(before, repos()) {
 		t.Fatal("proposal creation changed the repository registry")
 	}
+}
+
+func TestRepoAddProposalRetriesAfterChatGuidance(t *testing.T) {
+	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "repo-preview-test")
+	f := dbfx.New(testPool, testWorkspaceID, testUserID)
+	runtime := f.Runtime(t, "Repo proposal chat runtime")
+	agent := f.Agent(t, "Repo proposal chat requester", runtime)
+	chat := f.ChatSession(t, agent)
+	task := uuid.NewString()
+	f.Task(t, agent, dbfx.Cols{
+		"id": task, "status": "running", "runtime_id": runtime, "chat_session_id": chat,
+		"chat_input_task_id": task, "originator_user_id": testUserID, "accountable_user_id": testUserID,
+	})
+	initial := f.Insert(t, "chat_message", dbfx.Cols{
+		"chat_session_id": chat, "task_id": task, "role": "user", "content": "Register the repository",
+	})
+	f.Cleanup(t, "DELETE FROM agent_config_proposal WHERE task_id = $1", task)
+	token := mintAgentTaskToken(t, agent, task, testUserID)
+	router := NewRouter(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil)
+	call := func(input map[string]string) *dbfx.Response {
+		t.Helper()
+		req := dbfx.JSONRequest(http.MethodPost, "/api/workspaces/"+testWorkspaceID+"/repo-add-proposals", input)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Workspace-ID", testWorkspaceID)
+		return dbfx.Call(t, router.ServeHTTP, req)
+	}
+	implicit := map[string]string{"url": "https://github.com/example/chat-implicit", "reason": "Needed for the chat run"}
+	explicit := map[string]string{"url": "https://github.com/example/chat-explicit", "reason": "Also needed", "request_key": "repo-chat"}
+	first := call(implicit).Want(http.StatusCreated).Body.Bytes()
+	second := call(explicit).Want(http.StatusCreated).Body.Bytes()
+	guidance := f.Insert(t, "chat_message", dbfx.Cols{
+		"chat_session_id": chat, "task_id": task, "role": "user", "content": "Additional guidance",
+		"created_at": dbfx.Raw("now() + interval '1 minute'"),
+	})
+	f.InsertNoID(t, "chat_task_supplement", dbfx.Cols{
+		"chat_session_id": chat, "task_id": task, "message_id": guidance,
+		"workspace_id": testWorkspaceID, "author_id": testUserID, "status": "delivered",
+	}, "message_id = $1", guidance)
+	for _, retry := range []struct {
+		input map[string]string
+		saved []byte
+	}{{implicit, first}, {explicit, second}} {
+		if again := call(retry.input).Want(http.StatusOK).Body.Bytes(); !bytes.Equal(again, retry.saved) {
+			t.Fatalf("retry returned %s, want %s", again, retry.saved)
+		}
+	}
+	newInput := map[string]string{"url": "https://github.com/example/chat-followup", "reason": "Needed after guidance"}
+	var fresh struct {
+		SourceID string `json:"source_id"`
+	}
+	if err := json.Unmarshal(call(newInput).Want(http.StatusCreated).Body.Bytes(), &fresh); err != nil || fresh.SourceID != guidance {
+		t.Fatalf("fresh proposal bound to %q, want %q (decode error %v)", fresh.SourceID, guidance, err)
+	}
+	if _, err := testPool.Exec(t.Context(), "UPDATE chat_message SET task_id = gen_random_uuid() WHERE id = $1", initial); err != nil {
+		t.Fatal(err)
+	}
+	call(implicit).Want(http.StatusConflict)
 }
