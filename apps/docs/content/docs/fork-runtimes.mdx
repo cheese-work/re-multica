@@ -9,7 +9,7 @@ If a provider fails 3 times within 5 minutes (rate limit, server error, broken c
 
 ## Machine task limit [#machine-task-limit]
 
-To change the machine-wide cap without a restart, run `multica daemon concurrency <N>` on that machine, or `multica runtime daemon-concurrency <runtime-id> <N>` from anywhere. A flag or environment variable still wins at the next start. In the web app, the Runtimes list shows each machine's running tasks against this cap, and only the runtime owner (not workspace admins) can change it on the runtime's page under **Concurrency**.
+To change the machine-wide cap without a restart, run `multica daemon concurrency <N>` on that machine, or `multica runtime daemon-concurrency <runtime-id> <N>` from anywhere. A flag or environment variable still wins at the next start. In the web app, the Runtimes list shows each machine's running tasks against this cap, and only the runtime owner (not workspace admins) can change it in the properties pane on the machine page under **Daemon concurrency**.
 
 ## Pause and drain a machine [#pause-and-drain]
 

@@ -77,6 +77,51 @@ func TestDetectorReportsServersInTaskDirectories(t *testing.T) {
 	}
 }
 
+func TestDetectorDoesNotProbeAndroidToolPorts(t *testing.T) {
+	const webPort = 5173
+	listeners := []Listener{
+		{PID: 10, Port: 5037, Command: "adb", Cwd: "/ws/task-a/workdir"},
+		{PID: 11, Port: 5555, Command: "Emulator64", Cwd: "/ws/task-a/workdir"},
+		{PID: 12, Port: 8554, Command: "qemu-system-x86", Cwd: "/outside-task"},
+		{PID: 13, Port: 8554, Command: "node", Cwd: "/ws/task-a/workdir"},
+		{PID: 14, Port: webPort, Command: "node", Cwd: "/ws/task-a/workdir"},
+	}
+	procs := map[int]Process{11: {Unsettled: true}}
+	d := fakeDetector(&listeners, procs, func(port int) bool {
+		t.Errorf("unexpected CDP probe on port %d", port)
+		return false
+	})
+	d.webScheme = func(_ context.Context, port int) string {
+		if port != webPort {
+			t.Errorf("unexpected web probe on port %d", port)
+			return ""
+		}
+		return "http"
+	}
+
+	for scan := 0; scan < 2; scan++ {
+		envs, err := d.Detect(t.Context(), resolveTaskA, notOwned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scan == 0 {
+			continue
+		}
+		if len(envs) != 4 {
+			t.Fatalf("detected = %+v, want the four task listeners", envs)
+		}
+		for _, env := range envs {
+			wantURL := ""
+			if env.Port == webPort {
+				wantURL = "http://localhost:5173"
+			}
+			if env.URL != wantURL {
+				t.Errorf("port %d URL = %q, want %q", env.Port, env.URL, wantURL)
+			}
+		}
+	}
+}
+
 func TestDetectorLeavesOutADeclaredEnvironmentsServersAndKeepsItsApp(t *testing.T) {
 	listeners := []Listener{
 		{PID: 10, Port: 9724, Command: "Electron", Cwd: "/ws/task-a/workdir/apps/desktop"},
