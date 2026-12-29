@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/multica-ai/multica/server/pkg/db/generated"
 	"net/http"
 	"net/url"
 	"strconv"
