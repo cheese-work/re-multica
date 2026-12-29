@@ -25,6 +25,20 @@ import (
 
 var ErrWakeupInput = errors.New("invalid wakeup")
 var ErrWakeupConflict = errors.New("wakeup changed; refresh and retry")
+
+var errProviderPolicyReplay = errors.New("the provider policy blocked this run. Contact your workspace administrator with the run ID")
+
+// A rule watching another run's terminal state is an independent notification.
+func issueWakeupPolicyRefusal(ctx context.Context, q *db.Queries, w db.IssueWakeup) (bool, error) {
+	if w.SystemRule.Valid {
+		return false, nil
+	}
+	return q.IssueWakeupHasCyberRefusal(ctx, db.IssueWakeupHasCyberRefusalParams{
+		WakeupID: util.UUIDToString(w.ID), Revision: w.Revision,
+		AgentID: w.AgentID, LastTask: w.LastTaskID, SourceTask: w.SourceTaskID,
+	})
+}
+
 var ErrWakeupForbidden = errors.New("wakeup permission denied")
 
 // ErrWakeupAgentNotInvocable is the ErrWakeupForbidden case where the rule's
@@ -1156,11 +1170,19 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		return tx.Commit(ctx)
 	}
 	authErr := s.authorizeRun(ctx, q, issue, w.CreatedBy, agent)
-	if w.DisabledAt.Valid || !active || authErr != nil {
+	policyRefused, err := issueWakeupPolicyRefusal(ctx, q, w)
+	if err != nil {
+		return err
+	}
+	if policyRefused || w.DisabledAt.Valid || !active || authErr != nil {
 		if authErr != nil && !errors.Is(authErr, ErrWakeupForbidden) {
 			return authErr
 		}
-		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, "Wakeup disabled: issue closed or permission unavailable")
+		message := "Wakeup disabled: issue closed or permission unavailable"
+		if policyRefused {
+			message = errProviderPolicyReplay.Error()
+		}
+		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, message)
 		if err != nil {
 			return err
 		}
@@ -1784,6 +1806,11 @@ func (s *IssueWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQu
 		return err
 	}
 	if w.DisabledAt.Valid || w.Revision != source.Revision || w.IssueID != task.IssueID || w.AgentID != task.AgentID || w.CreatedBy != task.OriginatorUserID {
+		return ErrWakeupForbidden
+	}
+	if refused, err := issueWakeupPolicyRefusal(ctx, s.Tasks.Queries, w); err != nil {
+		return err
+	} else if refused {
 		return ErrWakeupForbidden
 	}
 	agent, err := s.Tasks.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: w.AgentID, WorkspaceID: w.WorkspaceID})

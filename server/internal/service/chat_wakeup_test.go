@@ -1175,3 +1175,32 @@ func TestChatWakeupTurnInput_FeatureFlagIsolation(t *testing.T) {
 		t.Fatalf("V1 check prompt missing silent hint:\n%s", v1CheckPrompt)
 	}
 }
+
+func TestChatWakeupCyberPolicyStopsRepeat(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	w, task := f.startCheck(t)
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', failure_reason = 'agent_error.unknown', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", task.ID)
+	for range 2 {
+		f.at(f.clock.Add(11 * time.Minute))
+		got := f.process(t, w.ID)
+		if got.Status != "failed" || got.LastTaskID != task.ID {
+			t.Fatalf("refused wakeup produced another turn or stayed active: status=%s last=%v", got.Status, got.LastTaskID)
+		}
+	}
+	unrelated, otherTask := f.startCheck(t)
+	if unrelated.Status != "active" || otherTask.ID == task.ID {
+		t.Fatalf("independent wakeup did not run: status=%s", unrelated.Status)
+	}
+}
+
+func TestChatWakeupCyberPolicyRejectsRetry(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	w, task := f.startCheck(t)
+	if _, err := f.svc.Finish(t.Context(), task, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", task.ID)
+	if _, err := f.svc.Retry(t.Context(), f.source.ChatSessionID, w.ID); err == nil || !strings.Contains(err.Error(), "provider policy") {
+		t.Fatalf("retry error = %v, want provider policy refusal", err)
+	}
+}

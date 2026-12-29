@@ -3652,6 +3652,19 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 	}
+	sourceID := task.RetryOfTaskID
+	if !sourceID.Valid {
+		sourceID = task.RerunOfTaskID
+	}
+	if sourceID.Valid {
+		source, err := h.Queries.GetAgentTask(r.Context(), sourceID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "retry source", uuidToString(sourceID))
+		}
+		if source.Status == "failed" && taskfailure.ProviderCyberRefusal(source.Error.String) {
+			return resp, nil, nil, 0, 0, h.failClaimedTaskBeforeLaunch(r.Context(), task, "code: cyber_policy (source run "+uuidToString(sourceID)+")", taskfailure.ReasonAgentProviderContentFilter, "provider_content_filter", http.StatusConflict, "provider policy blocked the source run")
+		}
+	}
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).CheckClaim(r.Context(), *task); err != nil {
 		if !errors.Is(err, service.ErrWakeupForbidden) {
 			return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "wakeup", resp.WakeupID)
@@ -4692,7 +4705,20 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			// Agent on the same runtime from inheriting the outgoing Lead's
 			// CLI provider session (MUL-11612).
 			if cs.SessionID.Valid && cs.AgentID == task.AgentID && cs.RuntimeID.Valid && cs.RuntimeID == task.RuntimeID {
-				resp.PriorSessionID = cs.SessionID.String
+				// An old server may have pinned a session after a cyber-policy failure.
+				var diagnostic pgtype.Text
+				err := h.DB.QueryRow(r.Context(), `SELECT error FROM agent_task_queue
+					WHERE chat_session_id=$1 AND session_id=$2 AND agent_id=$3 AND runtime_id=$4
+					  AND completed_at IS NOT NULL AND status IN ('failed', 'completed', 'cancelled')
+					ORDER BY completed_at DESC LIMIT 1`, cs.ID, cs.SessionID, task.AgentID, task.RuntimeID).Scan(&diagnostic)
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return resp, nil, nil, 0, 0, h.rejectClaimSourceLoad(r.Context(), task, err, "chat session outcome", uuidToString(cs.ID))
+				}
+				if taskfailure.ProviderCyberRefusal(diagnostic.String) {
+					resp.PriorSessionResumeUnavailable = true
+				} else {
+					resp.PriorSessionID = cs.SessionID.String
+				}
 			}
 			if cs.WorkDir.Valid && cs.AgentID == task.AgentID {
 				resp.PriorWorkDir = cs.WorkDir.String

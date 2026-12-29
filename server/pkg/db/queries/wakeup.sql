@@ -579,3 +579,12 @@ SELECT count(*) FROM agent_task_queue WHERE id=ANY(@ids::uuid[]) AND agent_id= @
 -- from the rule instead.
 UPDATE issue_wakeup SET parent_comment_id=NULL
 WHERE workspace_id= @workspace_id AND parent_comment_id=ANY(@comment_ids::uuid[]);
+
+
+-- name: IssueWakeupHasCyberRefusal :one
+SELECT EXISTS (SELECT 1 FROM agent_task_queue
+WHERE status = 'failed' AND agent_id = @agent_id
+  AND (id IN (sqlc.narg(last_task)::uuid, sqlc.narg(source_task)::uuid)
+       OR (context->>'wakeup_id' = @wakeup_id::text AND context->>'wakeup_revision' = (@revision::bigint)::text))
+  AND (error ILIKE '%this content was flagged for possible cybersecurity risk%'
+       OR error ~* $cyber$(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"cyber_policy"|'cyber_policy'|cyber_policy(?:$|[\s"')},;\]]))$cyber$));
