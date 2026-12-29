@@ -46,6 +46,11 @@ test("database packages are reported and slow ones run only their changed tests"
   assert.ok(run.test(declared));
 });
 
+test("author preflight checks PR feature coverage with planned title and body", () => {
+  const { checks } = selectChecks(root, ["server/example.go"], "base", true, { title: "feat: example", body: "" });
+  assert.ok(checks.find(check => check.name === "Fork entries").args.includes("--pr-env"));
+});
+
 test("database URL helper callers stay out of database-free checks", () => {
   const { checks, skipped } = selectChecks(root, [
     "server/internal/querycancel/querycancel_test.go",

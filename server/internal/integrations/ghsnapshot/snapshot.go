@@ -25,6 +25,7 @@ type CheckContext struct {
 	Conclusion      string
 	DetailsURL      string
 	IsStatusContext bool
+	AppID           int64
 }
 
 // PRSnapshot is the atomic unit written per fetch. It mirrors exactly what the
@@ -143,6 +144,7 @@ type restCheckRun struct {
 	} `json:"check_suite"`
 	App struct {
 		Slug string `json:"slug"`
+		ID   int64  `json:"id"`
 	} `json:"app"`
 }
 
@@ -215,7 +217,7 @@ func FetchPRSnapshot(ctx context.Context, c *Client, installationID int64, owner
 			// refresh queue and the persisted running-check counts.
 			status, conclusion = "queued", ""
 		}
-		snap.Contexts = append(snap.Contexts, CheckContext{Name: run.Name, Status: status, Conclusion: conclusion, DetailsURL: run.DetailsURL})
+		snap.Contexts = append(snap.Contexts, CheckContext{Name: run.Name, Status: status, Conclusion: conclusion, DetailsURL: run.DetailsURL, AppID: run.App.ID})
 	}
 	seenStatuses := make(map[string]struct{}, len(statuses))
 	for _, entry := range statuses {
