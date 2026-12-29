@@ -41,7 +41,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/agent"
+	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -968,7 +968,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 						DaemonID:    strToText(req.DaemonID),
 						Name:        name,
 						RuntimeMode: "local",
-						Provider:    agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
+						Provider:    agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 						Status:      status,
 						DeviceInfo:  deviceInfo,
 						Metadata:    metadata,
@@ -1011,7 +1011,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to register runtime")
 				return
 			}
-			provider = agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
+			provider = agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
 			inserted = prow.Inserted
 			registered = db.AgentRuntime{
 				ID:             prow.ID,
@@ -1208,7 +1208,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					DaemonID:        strToText(req.DaemonID),
 					Name:            name,
 					RuntimeMode:     "local",
-					Provider:        agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
+					Provider:        agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 					Status:          "offline",
 					DeviceInfo:      strings.TrimSpace(req.DeviceName),
 					Metadata:        metadata,
@@ -3788,7 +3788,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// ever shown to humans.
 	legacySkillRedirects := !requestHasClientCapability(r, protocol.DaemonCapabilityPlatformSkillV1)
 	// A sealed setting that cannot be opened never launches: running without
-	// its credentials (or its MCP servers) would act as a different,
+	// its credentials (or its workspace MCP servers) would act as a different,
 	// misconfigured agent. A key this replica has not loaded yet (another
 	// replica already sealed with a newer key) is transient, so the claim is
 	// returned to the queue; any other failure is a key problem retrying
@@ -3816,44 +3816,41 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
-	var mcpConfig json.RawMessage
-	var mcpErr error
-	if !isQuickCreateClaim {
-		mcpConfig, mcpErr = h.agentMcpConfig(agent)
-	}
-	if err := errors.Join(envErr, argsErr, mcpErr); err != nil {
+	if err := errors.Join(envErr, argsErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
-	// Fold in the workspace MCP servers this agent has been explicitly
-	// given (GH #6062). Skipped on quick-create (MUL-11485): filing an issue
-	// only runs `multica issue create` and never calls external MCP tools.
+	for key := range customEnv {
+		if isMcpConfigEnv(key) {
+			delete(customEnv, key)
+		}
+	}
+	var mcpConfig json.RawMessage
+	// Quick-create only runs the issue creation command.
 	if !isQuickCreateClaim {
-		if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
-			slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
+		bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID)
+		if err != nil {
+			slog.Warn("daemon claim: load workspace MCP bindings failed",
 				"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-		} else if len(bound) > 0 {
-			bindings := make([]WorkspaceMcpBinding, 0, len(bound))
-			for _, server := range bound {
-				// A sealed entry that cannot be opened is a key problem, not a
-				// broken entry: fail like the agent's own settings rather than
-				// launch without a server the agent was given.
-				config, err := h.boundMcpServerConfig(agent.ID, server)
-				if err != nil {
-					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
-				}
-				bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
+		}
+		servers := make(map[string]json.RawMessage, len(bound))
+		for _, server := range bound {
+			config, err := h.boundMcpServerConfig(agent.ID, server)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 			}
-			if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
-				slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
+			if server.Name != "" && hasManagedJSON(config) {
+				servers[server.Name] = config
+			}
+		}
+		if len(servers) > 0 {
+			mcpConfig, err = json.Marshal(map[string]any{"mcpServers": servers})
+			if err != nil {
+				slog.Warn("daemon claim: encode workspace MCP bindings failed",
 					"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-			} else {
-				mcpConfig = resolved
 			}
 		}
 	}
-	// Layer the per-task overlay (set at enqueue from the initiator
-	// user's active integrations — currently Composio) on top of the
-	// agent's saved mcp_config. Skipped on quick-create (MUL-11485).
+	// Connected Apps supplies its own task-scoped gateway configuration.
 	var overlay json.RawMessage
 	var mcpConfigWithoutApps json.RawMessage
 	appsOverlayMerged := false
@@ -3886,7 +3883,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
-			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; falling back to agent mcp_config", "task_id", uuidToString(task.ID), "error", err)
+			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; keeping workspace MCP bindings", "task_id", uuidToString(task.ID), "error", err)
 		} else {
 			mcpConfigWithoutApps, appsOverlayMerged = mcpConfig, true
 			mcpConfig = merged
@@ -3911,7 +3908,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		Name:                  agent.Name,
 		Instructions:          agentInstructions,
 		CustomEnv:             customEnv,
-		CustomArgs:            customArgs,
+		CustomArgs:            agentpkg.WithoutMcpConfigOverrides(customArgs),
 		McpConfig:             mcpConfig,
 		AppsOverlayMerged:     appsOverlayMerged,
 		McpConfigWithoutApps:  mcpConfigWithoutApps,

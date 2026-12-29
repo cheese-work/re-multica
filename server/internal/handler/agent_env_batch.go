@@ -162,6 +162,9 @@ func validateBatchAgentEnvRequest(req *BatchUpdateAgentEnvRequest) error {
 	if len(req.Set)+len(req.Unset) > batchAgentEnvMaxKeys {
 		return fmt.Errorf("at most %d keys per request", batchAgentEnvMaxKeys)
 	}
+	if err := validateAgentMcpEnv(req.Set); err != nil {
+		return err
+	}
 	for k, v := range req.Set {
 		if !envKeyPattern.MatchString(k) {
 			return fmt.Errorf("invalid variable name %q", k)

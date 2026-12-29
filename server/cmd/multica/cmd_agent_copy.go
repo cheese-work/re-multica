@@ -78,6 +78,10 @@ func registerAgentCopyFlags(cmd *cobra.Command) {
 	cmd.Flags().String("mcp-config", "", "Set mcp_config on the copy as a JSON object (never copied from the source). Prefer --mcp-config-stdin/--mcp-config-file for secrets.")
 	cmd.Flags().Bool("mcp-config-stdin", false, "Read --mcp-config from stdin. Mutually exclusive with --mcp-config and --mcp-config-file.")
 	cmd.Flags().String("mcp-config-file", "", "Read --mcp-config from a file path (suggested mode: 0600). Mutually exclusive with --mcp-config and --mcp-config-stdin.")
+	// Preserve the flags for scripts that still target older servers.
+	for _, flag := range []string{"mcp-config", "mcp-config-stdin", "mcp-config-file"} {
+		cmd.Flags().Lookup(flag).Hidden = true
+	}
 	cmd.Flags().String("runtime-config", "", "Set runtime_config on the copy as a JSON string (never copied from the source).")
 	cmd.Flags().Bool("allow-role-variant", false, "Allow a \"<name> (<suffix>)\" copy beside an active \"<name>\" (only when a person ordered it)")
 	cmd.Flags().String("output", "json", "Output format: table or json")
