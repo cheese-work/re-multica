@@ -333,6 +333,16 @@ func TestFormatErrorPlainError(t *testing.T) {
 	}
 }
 
+func TestTransitionGateRefusalShowsHintWithoutDebug(t *testing.T) {
+	err := &HTTPError{
+		StatusCode: 422,
+		Body:       `{"error":"transition_evidence_gate refused the move","code":"merge_not_deployed","hint":"deploy the merge to live, then retry"}`,
+	}
+	if got := FormatError(err, false); !strings.Contains(got, "deploy the merge to live, then retry") {
+		t.Fatalf("missing refusal hint in %q", got)
+	}
+}
+
 func TestExitCodeFor(t *testing.T) {
 	cases := []struct {
 		name string

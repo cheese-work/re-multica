@@ -351,8 +351,6 @@ export function AgentAdvancedSettings({
                       runtime={runtime}
                       currentUserId={currentUserId}
                       canEdit={canEdit}
-                      onSave={save}
-                      onDirtyChange={setDirty}
                     />
                   )}
                   {active.id === "composio_mcp" && <AgentAppsTab agent={agent} />}

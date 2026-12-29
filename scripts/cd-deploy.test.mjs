@@ -945,6 +945,30 @@ test("reviewed trigger plans, deploys and rolls back on slots through the real g
   assert.equal(bad.read().state, "suspended");
 });
 
+test("scheduled deploy plans the CLI enrollment migrations only with a reviewed marker", async () => {
+  const e = e5();
+  const table = "server/migrations/990070_cli_enrollment.up.sql";
+  const index = "server/migrations/990071_cli_enrollment_expiry_idx.up.sql";
+  const sql = readFileSync(repoFile(table), "utf8");
+  const commit = (content, msg) => {
+    writeFileSync(join(e.h.dir, table), content);
+    writeFileSync(join(e.h.dir, index), readFileSync(repoFile(index)));
+    git(e.h.dir, "add", table, index);
+    git(e.h.dir, "commit", "-qm", msg);
+    return git(e.h.dir, "rev-parse", "HEAD");
+  };
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  const plan = sha => e.go({ sha, slot: true, automatic: true, plan: true, dryRun: true });
+
+  assert.equal(await plan(commit(sql.replace(/^-- old-version-safe:[^\n]*\n/, ""), "unmarked enrollment")), "approval");
+  assert.match(e.logs.at(-1), /destructive or unknown migrations: server\/migrations\/990070_cli_enrollment\.up\.sql\./);
+  git(e.h.dir, "checkout", "-q", e.h.live);
+  assert.equal(await plan(commit(sql, "reviewed enrollment")), "planned");
+  const result = JSON.parse(e.logs.at(-1));
+  assert.deepEqual(result.migrations, [table, index]);
+  assert.equal(result.rollback, "by digest");
+});
+
 test("migration notice names an added trigger without failing; a reviewed trigger clears it", () => {
   const h = history();
   const notice = () => execFileSync(process.execPath, [repoFile("scripts/cd-deploy.mjs"), "migrations", h.plain], { cwd: h.dir, encoding: "utf8" });

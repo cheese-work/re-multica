@@ -694,6 +694,8 @@ import {
   RuntimeModelListRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
+  SkillWriteReceiptSchema,
+  type SkillWriteReceipt,
   EMPTY_SKILL,
   SkillSummaryListSchema,
   EMPTY_SKILL_SUMMARY_LIST,
@@ -1012,6 +1014,13 @@ function requireSkill(raw: unknown, endpoint: string): Skill {
   return skill;
 }
 
+function parseSkillWrite(raw: unknown, endpoint: string, fallback?: Skill): Skill | SkillWriteReceipt {
+  const receipt = SkillWriteReceiptSchema.safeParse(raw);
+  if (receipt.success) return receipt.data;
+  if (fallback) return parseWithFallback(raw, SkillSchema, fallback, { endpoint });
+  return requireSkill(raw, endpoint);
+}
+
 /**
  * Advertised in X-Client-Capabilities so the server knows this client can
  * recover a cancelled prompt from the durable draft-restore row (#5219).
@@ -1068,6 +1077,14 @@ type WorkspaceScope = string | { workspaceId: string };
  * is for a save that others wait behind; see `answerOrTimeout`.
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
+
+const ModelConnectionSchema = z.object({
+  can_manage: z.boolean().catch(false),
+  available: z.boolean().catch(false),
+  configured: z.boolean().catch(false),
+  enabled: z.boolean().catch(false),
+  runtime_id: z.string().catch(""),
+});
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -4408,6 +4425,31 @@ export class ApiClient {
     );
   }
 
+  async getModelConnection(workspaceId: string) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`));
+  }
+
+  async saveModelConnection(workspaceId: string, input: {
+    enabled: boolean;
+    runtime_id?: string;
+    credential?: string;
+  }) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }));
+  }
+
+  async testModelConnection(workspaceId: string): Promise<boolean> {
+    const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
+    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+  }
+
+  async getTaskModelSource(taskId: string): Promise<string> {
+    const raw = await this.fetch(`/api/tasks/${taskId}/model-source`);
+    return z.object({ source: z.string().catch("") }).parse(raw).source;
+  }
+
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
     const raw = await this.fetch<unknown>(`/api/tasks/${taskId}/usage`);
     return parseWithFallback<{ usage: TaskUsage[] }>(
@@ -5293,19 +5335,20 @@ export class ApiClient {
     return requireSkill(raw, "GET /api/skills/:id");
   }
 
-  async createSkill(data: CreateSkillRequest): Promise<Skill> {
-    return this.fetch("/api/skills", {
+  async createSkill(data: CreateSkillRequest): Promise<Skill | SkillWriteReceipt> {
+    const raw = await this.fetch<unknown>("/api/skills", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseSkillWrite(raw, "POST /api/skills");
   }
 
-  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill> {
+  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
-    return requireSkill(raw, "PUT /api/skills/:id");
+    return parseSkillWrite(raw, "PUT /api/skills/:id");
   }
 
   async deleteSkill(id: string): Promise<void> {
@@ -5355,13 +5398,11 @@ export class ApiClient {
   // Re-downloads the skill from its stored config.origin source, replacing
   // name/description/content/files in place while preserving the skill id and
   // its agent bindings.
-  async refreshSkill(id: string): Promise<Skill> {
+  async refreshSkill(id: string): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}/refresh`, {
       method: "POST",
     });
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/refresh",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/refresh", EMPTY_SKILL);
   }
 
   // Content history, newest first. Metadata only; fetch one version for its
@@ -5387,14 +5428,12 @@ export class ApiClient {
 
   // Writes the version's snapshot back to the skill. The server records the
   // result as a new latest version.
-  async restoreSkillVersion(skillId: string, version: number): Promise<Skill> {
+  async restoreSkillVersion(skillId: string, version: number): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(
       `/api/skills/${skillId}/versions/${version}/restore`,
       { method: "POST" },
     );
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/versions/:version/restore",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/versions/:version/restore", EMPTY_SKILL);
   }
 
   async setAgentSkills(agentId: string, data: SetAgentSkillsRequest): Promise<void> {

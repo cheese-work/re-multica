@@ -210,6 +210,10 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 			stats.bytesReclaimed += storeBytes
 		}
 
+		if count, bytes := d.sweepManagedClaudeStores(ctx, false); count > 0 {
+			stats.claudeSessionsReclaimed += count
+			stats.bytesReclaimed += bytes
+		}
 		// Reclaim orphan Claude project transcript directories whose Multica
 		// task working directory under WorkspacesRoot has already been removed.
 		if claudeDir := resolveDefaultClaudeConfigDir(); claudeDir != "" && d.cfg.GCClaudeSessionTTL > 0 {

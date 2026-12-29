@@ -34,12 +34,10 @@ func addDocSkillActions(doc, comment, skill *cobra.Command) {
 
 	version := &cobra.Command{Use: "version", Short: "See and restore earlier versions of a skill"}
 	skill.AddCommand(version)
-	addAction(version, "list <skill-id>", "List a skill's versions", 1, getAction("/api/skills/%s/versions"))
-	addAction(version, "get <skill-id> <version>", "Show one version of a skill", 2, getAction("/api/skills/%s/versions/%s"))
+	addAction(version, "list <skill-id>", "List a skill's versions", 1, requestAction(http.MethodGet, "/api/skills/%s/versions", ""))
+	addAction(version, "get <skill-id> <version>", "Show one version of a skill", 2, requestAction(http.MethodGet, "/api/skills/%s/versions/%s", ""))
 	addAction(version, "restore <skill-id> <version>", "Make an earlier version current", 2,
-		func(cmd *cobra.Command, args []string) error {
-			return oneRequest(cmd, http.MethodPost, apiPath("/api/skills/%s/versions/%s/restore", args...), nil, "Version restored.")
-		})
+		requestAction(http.MethodPost, "/api/skills/%s/versions/%s/restore", "Version restored."))
 }
 
 func docAction(cmd *cobra.Command, ref string, run func(s apiRun, docID string) error) error {

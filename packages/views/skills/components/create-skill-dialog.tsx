@@ -95,9 +95,13 @@ function ManualForm({
         name: trimmed,
         description: description.trim(),
       });
-      seedAfterCreate(qc, wsId, skill);
       toast.success(t(($) => $.create.manual.toast_created));
-      onCreated(skill);
+      if ("name" in skill) {
+        seedAfterCreate(qc, wsId, skill);
+        onCreated(skill);
+      } else {
+        onCancel();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t(($) => $.create.manual.fallback_error));
       setLoading(false);

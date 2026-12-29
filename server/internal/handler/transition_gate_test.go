@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -156,8 +157,65 @@ func TestTransitionGateRefusesStaleCandidateAtomically(t *testing.T) {
 	})
 }
 
-// Acceptance must have a candidate: an issue with no linked pull request, or
-// only a self-hosted one without current passing statuses, is refused.
+// Acceptance ignores issues without any PR links, but validates linked work.
+func TestTransitionGateAcceptanceWithoutPullRequests(t *testing.T) {
+	gateOn(t)
+	issue := dbfx.Issue(t, "no code delivery", testutil.Cols{"status": "in_progress"})
+	updateIssueForTest(t, issue, map[string]any{"status": "done"}).Want(http.StatusOK)
+}
+
+func TestTransitionGateAcceptanceRepositoryScope(t *testing.T) {
+	issue := dbfx.Issue(t, "scoped delivery", testutil.Cols{"status": "in_progress"})
+	linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+	setTransitionGateForTest(t, map[string]any{"enabled": true, "repository": "acme/other"})
+	updateIssueForTest(t, issue, map[string]any{"status": "done"}).Want(http.StatusOK)
+	updateIssueForTest(t, issue, map[string]any{"status": "in_progress"}).Want(http.StatusOK)
+
+	dbfx.Exec(t, `UPDATE github_pull_request SET repo_name = $2
+		WHERE id IN (SELECT pull_request_id FROM issue_pull_request WHERE issue_id = $1)`, issue, "OtHeR")
+	linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+	wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": "done"}), "pull_request_not_merged")
+	dbfx.Exec(t, `UPDATE github_pull_request SET state = 'merged', delivery_class = 'none'
+		WHERE repo_name = 'OtHeR' AND id IN (SELECT pull_request_id FROM issue_pull_request WHERE issue_id = $1)`, issue)
+	updateIssueForTest(t, issue, map[string]any{"status": "done"}).Want(http.StatusOK)
+	updateIssueForTest(t, issue, map[string]any{"status": "in_progress"}).Want(http.StatusOK)
+	dbfx.Exec(t, `UPDATE github_pull_request SET state = 'open'
+		WHERE repo_name = 'OtHeR' AND id IN (SELECT pull_request_id FROM issue_pull_request WHERE issue_id = $1)`, issue)
+	setTransitionGateForTest(t, map[string]any{"enabled": false, "repository": "acme/other"})
+	updateIssueForTest(t, issue, map[string]any{"status": "done"}).Want(http.StatusOK)
+}
+
+func TestTransitionGateScopedDecisionsKeepTheirKind(t *testing.T) {
+	seedTestCatalog(t)
+	createTestCustomStatus(t, "cheese_decision", "started")
+	setTransitionGateForTest(t, map[string]any{"enabled": true, "repository": "acme/scoped"})
+	issue := dbfx.Issue(t, "scoped decision", testutil.Cols{"status": "in_progress"})
+	wantGateRefusal(t, updateIssueForTest(t, issue, map[string]any{"status": "cheese_decision"}), "decision_kind_required")
+	preview := map[string]any{"status": "cheese_decision", "decision_kind": "gate2_preview"}
+	wantGateRefusal(t, updateIssueForTest(t, issue, preview), "candidate_missing")
+	linkCandidatePRForTest(t, issue, "open", "", "")
+	updateIssueForTest(t, issue, preview).Want(http.StatusOK)
+}
+
+func TestTransitionGateBulkAcceptanceUsesRepositoryScope(t *testing.T) {
+	project := createWorkflowTestProject(t, "Scoped bulk "+workflowTestSuffix())
+	issue := dbfx.Issue(t, "scoped bulk", testutil.Cols{"project_id": project, "status": "in_progress"})
+	linkCandidatePRForTest(t, issue, "open", gateTestHead, "SUCCESS")
+	setTransitionGateForTest(t, map[string]any{"enabled": true, "repository": "acme/bulk"})
+	check := func() error {
+		return transitiongate.CheckBulk(t.Context(), testHandler.Queries, parseUUID(testWorkspaceID),
+			[]pgtype.UUID{parseUUID(project)}, "in_progress", "done")
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	dbfx.Exec(t, `UPDATE github_pull_request SET repo_name = 'bulk'
+		WHERE id IN (SELECT pull_request_id FROM issue_pull_request WHERE issue_id = $1)`, issue)
+	if err := check(); err == nil {
+		t.Fatal("bulk acceptance allowed a scoped issue")
+	}
+}
+
 func TestTransitionGateAcceptanceNeedsACandidate(t *testing.T) {
 	seedTestCatalog(t)
 	createTestCustomStatus(t, "pilot_accept", "started")
@@ -167,7 +225,6 @@ func TestTransitionGateAcceptanceNeedsACandidate(t *testing.T) {
 		name, code string
 		link       func(t *testing.T, issue string)
 	}{
-		{"no linked pull request", "candidate_missing", func(*testing.T, string) {}},
 		{"only a closed pull request", "candidate_missing", func(t *testing.T, i string) { linkCandidatePRForTest(t, i, "closed", gateTestHead, "SUCCESS") }},
 		{"self-hosted without statuses", "candidate_unknown", func(t *testing.T, i string) { linkVCSCandidateForTest(t, i, gateTestHead) }},
 		{"self-hosted statuses on an old head", "candidate_unknown", func(t *testing.T, i string) { linkVCSCandidateForTest(t, i, otherSHA, "passed") }},
@@ -295,8 +352,45 @@ func TestTransitionGateSettingIsValidated(t *testing.T) {
 	}
 	patch(map[string]any{"enable": true}).Want(http.StatusBadRequest)
 	patch("on").Want(http.StatusBadRequest)
+	patch(map[string]any{"enabled": true, "repository": "all"}).Want(http.StatusBadRequest)
+	patch(map[string]any{"enabled": true, "repository": "acme/work"}).Want(http.StatusOK)
 	patch(map[string]any{"enabled": true, "acceptance_statuses": []string{"done"}}).Want(http.StatusOK)
 	patch(map[string]any{"enabled": false}).Want(http.StatusOK)
+}
+
+func TestTransitionGateSwitchPreservesWorkspaceSettings(t *testing.T) {
+	setTransitionGateForTest(t, map[string]any{"enabled": false, "acceptance_statuses": []string{"done"}})
+	dbfx.Exec(t, `UPDATE workspace SET settings = settings || '{"runtime_capacity_spill_observe":true}' WHERE id = $1`, testWorkspaceID)
+	update := func(gate map[string]any) *testutil.Response {
+		req := newRequest(http.MethodPatch, "/api/workspaces/"+testWorkspaceID, map[string]any{"transition_evidence_gate": gate})
+		return testutil.Call(t, testHandler.UpdateWorkspace, withURLParam(req, "id", testWorkspaceID))
+	}
+	update(map[string]any{"enabled": true}).Want(http.StatusBadRequest)
+	for _, enabled := range []bool{true, true, false} {
+		gate := map[string]any{"enabled": enabled}
+		if enabled {
+			gate["repository"] = "acme/work"
+		}
+		resp := update(gate).Want(http.StatusOK)
+		var ws struct {
+			Settings struct {
+				Observe bool `json:"runtime_capacity_spill_observe"`
+				Gate    struct {
+					Enabled    bool     `json:"enabled"`
+					Repository string   `json:"repository"`
+					Statuses   []string `json:"acceptance_statuses"`
+				} `json:"transition_evidence_gate"`
+			}
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &ws); err != nil {
+			t.Fatal(err)
+		}
+		saved := ws.Settings.Gate
+		if saved.Enabled != enabled || saved.Repository != "acme/work" || len(saved.Statuses) != 1 ||
+			saved.Statuses[0] != "done" || !ws.Settings.Observe {
+			t.Fatalf("saved settings after enabled=%t: %+v", enabled, ws.Settings)
+		}
+	}
 }
 
 // A gated in_review must skip the Qoder status move, not roll back the run.

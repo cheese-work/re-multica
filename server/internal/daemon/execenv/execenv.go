@@ -1620,7 +1620,7 @@ const envRootLockFile = ".task_lock"
 // of an execution that was still running (#7326 follow-up):
 //
 //   - The server re-delivers a task row whose prepare lease expired
-//     (ReclaimStaleDispatchedTaskForRuntime) using the same task id.
+//     (ReclaimDispatchedTasks) using the same task id.
 //   - A failing lease renewal only logs; it does not cancel the Prepare that
 //     is still in flight.
 //   - So two Prepare calls for one task id could overlap, and "owner == mine"
