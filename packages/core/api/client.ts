@@ -40,7 +40,7 @@ import type {
   UpdateDocRequest,
   CreateDocFolderRequest,
 } from "../types/doc";
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 import { AgentRuntimeSchema, EMPTY_RUNTIME } from "../runtimes/schema";
 import { DaemonMirrorSummarySchema, type DaemonMirrorSummary } from "../runtimes/mirror";
 import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, IssueWaitingSummaryRow, PausedWakeup, SystemWakeup, SystemWakeupInput, WakeupRun, WorkspaceSystemWakeup } from "../types/issue-wakeup";
@@ -677,6 +677,8 @@ import {
   IssueEnvironmentCommandSchema,
   EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
   IssuePullRequestSummariesResponseSchema,
+  WorkspacePullRequestsSchema,
+  type WorkspacePullRequest,
   ResourceLabelsResponseSchema,
   EMPTY_LABEL,
   EMPTY_LIST_LABELS_RESPONSE,
@@ -690,8 +692,11 @@ import {
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
+  RuntimeLocalSkillImportRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
   SkillSchema,
+  SkillWriteReceiptSchema,
+  type SkillWriteReceipt,
   EMPTY_SKILL,
   SkillSummaryListSchema,
   EMPTY_SKILL_SUMMARY_LIST,
@@ -981,7 +986,7 @@ function remapSkillImportError(err: unknown): unknown {
   return new ApiError(message, err.status, err.statusText, err.body);
 }
 
-function skillFromImportResult(raw: unknown, endpoint: string): Skill {
+function skillFromImportResult(raw: unknown, endpoint: string): Skill | SkillWriteReceipt {
   const result = parseWithFallback(
     raw,
     SkillImportResultSchema,
@@ -990,12 +995,9 @@ function skillFromImportResult(raw: unknown, endpoint: string): Skill {
   );
   if (
     (result.status === "created" || result.status === "updated") &&
-    result.skill
+    result.skill?.id
   ) {
-    const skill = parseWithFallback(result.skill, SkillSchema, EMPTY_SKILL, {
-      endpoint,
-    });
-    if (skill.id) return skill;
+    return result.skill;
   }
   throw new Error(result.reason || "Import failed");
 }
@@ -1008,6 +1010,13 @@ function requireSkill(raw: unknown, endpoint: string): Skill {
   const skill = parseWithFallback<Skill | null>(raw, SkillSchema, null, { endpoint });
   if (!skill) throw new Error(`${endpoint} returned a malformed skill`);
   return skill;
+}
+
+function parseSkillWrite(raw: unknown, endpoint: string, fallback?: Skill): Skill | SkillWriteReceipt {
+  const receipt = SkillWriteReceiptSchema.safeParse(raw);
+  if (receipt.success) return receipt.data;
+  if (fallback) return parseWithFallback(raw, SkillSchema, fallback, { endpoint });
+  return requireSkill(raw, endpoint);
 }
 
 /**
@@ -1066,6 +1075,14 @@ type WorkspaceScope = string | { workspaceId: string };
  * is for a save that others wait behind; see `answerOrTimeout`.
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
+
+const ModelConnectionSchema = z.object({
+  can_manage: z.boolean().catch(false),
+  available: z.boolean().catch(false),
+  configured: z.boolean().catch(false),
+  enabled: z.boolean().catch(false),
+  runtime_id: z.string().catch(""),
+});
 
 function workspaceHeader(
   scope?: WorkspaceScope,
@@ -1578,7 +1595,7 @@ export class ApiClient {
       requestId: rid,
       method,
       path,
-      body: typeof init?.body === "string" ? init.body : null,
+      body: path !== "/api/me/browser-push" && typeof init?.body === "string" ? init.body : null,
     });
 
     const { readOnly: _readOnly, failUnanswered, ...requestInit } = init ?? {};
@@ -4279,7 +4296,7 @@ export class ApiClient {
     runtimeId: string,
     data: CreateRuntimeLocalSkillImportRequest,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import`, {
+    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import?supports_receipt=true`, {
       method: "POST",
       body: JSON.stringify(data),
     });
@@ -4289,7 +4306,23 @@ export class ApiClient {
     runtimeId: string,
     requestId: string,
   ): Promise<RuntimeLocalSkillImportRequest> {
-    return this.fetch(`/api/runtimes/${runtimeId}/local-skills/import/${requestId}`);
+    const raw: unknown = await this.fetch(
+      `/api/runtimes/${runtimeId}/local-skills/import/${requestId}?supports_receipt=true`,
+    );
+    return parseWithFallback<RuntimeLocalSkillImportRequest>(
+      raw,
+      RuntimeLocalSkillImportRequestSchema,
+      {
+        id: requestId,
+        runtime_id: runtimeId,
+        skill_key: "",
+        status: "failed",
+        error: "Malformed runtime local skill import response",
+        created_at: "",
+        updated_at: "",
+      },
+      { endpoint: "GET /api/runtimes/{id}/local-skills/import/{requestId}" },
+    );
   }
 
   async listAgentTasksPage(
@@ -4393,6 +4426,31 @@ export class ApiClient {
       { receipt: null },
       { endpoint: "GET /api/tasks/:id/context-receipt" },
     );
+  }
+
+  async getModelConnection(workspaceId: string) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`));
+  }
+
+  async saveModelConnection(workspaceId: string, input: {
+    enabled: boolean;
+    runtime_id?: string;
+    credential?: string;
+  }) {
+    return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }));
+  }
+
+  async testModelConnection(workspaceId: string): Promise<boolean> {
+    const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
+    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+  }
+
+  async getTaskModelSource(taskId: string): Promise<string> {
+    const raw = await this.fetch(`/api/tasks/${taskId}/model-source`);
+    return z.object({ source: z.string().catch("") }).parse(raw).source;
   }
 
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {
@@ -4680,6 +4738,24 @@ export class ApiClient {
 
   async archiveCompletedInbox(): Promise<{ count: number }> {
     return this.fetch("/api/inbox/archive-completed", { method: "POST" });
+  }
+
+  async browserPush(request: {
+    action: "check" | "subscribe" | "unsubscribe" | "focus" | "blur";
+    user_id: string;
+    subscription?: PushSubscriptionJSON;
+    application_key?: string;
+    tab?: string;
+    classic?: boolean;
+  }) {
+    const raw = await this.fetch<unknown>("/api/me/browser-push", {
+      method: "POST",
+      body: JSON.stringify(request),
+    });
+    return parseWithFallback(
+      raw, z.object({ public_key: z.string(), active: z.boolean() }),
+      { public_key: "", active: false }, { endpoint: "POST /api/me/browser-push" },
+    );
   }
 
   // Notification preferences
@@ -5262,30 +5338,32 @@ export class ApiClient {
     return requireSkill(raw, "GET /api/skills/:id");
   }
 
-  async createSkill(data: CreateSkillRequest): Promise<Skill> {
-    return this.fetch("/api/skills", {
+  async createSkill(data: CreateSkillRequest): Promise<Skill | SkillWriteReceipt> {
+    const raw = await this.fetch<unknown>("/api/skills", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseSkillWrite(raw, "POST /api/skills");
   }
 
-  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill> {
+  async updateSkill(id: string, data: UpdateSkillRequest): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}`, {
       method: "PUT",
       body: JSON.stringify(data),
     });
-    return requireSkill(raw, "PUT /api/skills/:id");
+    return parseSkillWrite(raw, "PUT /api/skills/:id");
   }
 
   async deleteSkill(id: string): Promise<void> {
     await this.fetch(`/api/skills/${id}`, { method: "DELETE" });
   }
 
-  async importSkill(data: { url: string }): Promise<Skill> {
-    return this.fetch("/api/skills/import", {
+  async importSkill(data: { url: string }): Promise<Skill | SkillWriteReceipt> {
+    const raw = await this.fetch<unknown>("/api/skills/import", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    return parseSkillWrite(raw, "POST /api/skills/import");
   }
 
   /**
@@ -5293,14 +5371,14 @@ export class ApiClient {
    * `this.fetch`: the browser has to set the multipart boundary itself.
    *
    * The archive path always returns a structured `{ status, skill, reason }`
-   * body. Created/updated responses yield the skill; anything else throws
-   * with the server's reason (or `error`) so the dialog can show it.
+   * body. Created/updated responses yield the skill or a write receipt.
+   * Other statuses throw with the server's reason (or `error`).
    */
   async importSkillArchive(
     file: File,
     onConflict?: "fail" | "overwrite" | "rename" | "skip",
     options?: { workspaceSlug: string },
-  ): Promise<Skill> {
+  ): Promise<Skill | SkillWriteReceipt> {
     const formData = new FormData();
     formData.append("file", file, file.name || "skill.zip");
     if (onConflict) formData.append("on_conflict", onConflict);
@@ -5324,13 +5402,11 @@ export class ApiClient {
   // Re-downloads the skill from its stored config.origin source, replacing
   // name/description/content/files in place while preserving the skill id and
   // its agent bindings.
-  async refreshSkill(id: string): Promise<Skill> {
+  async refreshSkill(id: string): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(`/api/skills/${id}/refresh`, {
       method: "POST",
     });
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/refresh",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/refresh", EMPTY_SKILL);
   }
 
   // Content history, newest first. Metadata only; fetch one version for its
@@ -5356,14 +5432,12 @@ export class ApiClient {
 
   // Writes the version's snapshot back to the skill. The server records the
   // result as a new latest version.
-  async restoreSkillVersion(skillId: string, version: number): Promise<Skill> {
+  async restoreSkillVersion(skillId: string, version: number): Promise<Skill | SkillWriteReceipt> {
     const raw = await this.fetch<unknown>(
       `/api/skills/${skillId}/versions/${version}/restore`,
       { method: "POST" },
     );
-    return parseWithFallback(raw, SkillSchema, EMPTY_SKILL, {
-      endpoint: "POST /api/skills/:id/versions/:version/restore",
-    });
+    return parseSkillWrite(raw, "POST /api/skills/:id/versions/:version/restore", EMPTY_SKILL);
   }
 
   async setAgentSkills(agentId: string, data: SetAgentSkillsRequest): Promise<void> {
@@ -6282,8 +6356,11 @@ export class ApiClient {
 
   // Workspace workflows (MUL-7420). Any workspace member may read and create
   // workflows; only the workflow owner and workspace admins may edit or delete.
-  async listIssueWorkflows(): Promise<ListIssueWorkflowsResponse> {
-    const raw = await this.fetch<unknown>(`/api/issue-workflows`);
+  async listIssueWorkflows(options: { workspaceId: string; signal?: AbortSignal }): Promise<ListIssueWorkflowsResponse> {
+    const raw = await this.fetch<unknown>(`/api/issue-workflows`, {
+      headers: workspaceHeader({ workspaceId: options.workspaceId }),
+      signal: options.signal,
+    });
     return parseWithFallback(raw, ListIssueWorkflowsResponseSchema, EMPTY_LIST_ISSUE_WORKFLOWS_RESPONSE, {
       endpoint: "GET /api/issue-workflows",
     });
@@ -7230,6 +7307,12 @@ export class ApiClient {
       EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
       { endpoint: "GET /api/issues/pull-requests" },
     );
+  }
+
+  async listWorkspacePullRequests(workspaceId: string, signal?: AbortSignal) {
+    const path = "/api/issues/pull-requests?details=true";
+    const raw = await this.fetch<unknown>(path, { headers: workspaceHeader({ workspaceId }), signal });
+    return parseWithFallback<{ pull_requests: WorkspacePullRequest[] }>(raw, WorkspacePullRequestsSchema, { pull_requests: [] }, { endpoint: "GET " + path });
   }
 
   /** Link a PR the workspace already mirrors, by pasted URL or by id (undo). */

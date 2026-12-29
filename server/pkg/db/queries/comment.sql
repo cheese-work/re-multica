@@ -645,11 +645,24 @@ WITH touched_issue AS (
         revision = revision + 1,
         last_activity_at = GREATEST(COALESCE(last_activity_at, updated_at), now())
     WHERE issue.id = sqlc.arg(issue_id) AND issue.workspace_id = sqlc.arg(workspace_id)
-    RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at
-), inserted_comment AS (
-    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, reply_actions, id)
-    SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type), sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id), sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[], sqlc.narg(question)::jsonb, sqlc.narg(question_answer)::jsonb, sqlc.narg(reply_actions)::jsonb, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid())
+    RETURNING issue.id, issue.workspace_id, issue.revision, issue.updated_at, issue.last_activity_at, issue.status
+), question_state AS (
+    SELECT ti.id, ti.workspace_id,
+           CASE WHEN sqlc.narg(question)::jsonb IS NOT NULL
+                THEN issue_effective_status(ti.workspace_id, ti.status) IN ('done', 'cancelled')
+                ELSE false END AS closed_by_issue
     FROM touched_issue ti
+), inserted_comment AS (
+    INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id, source_task_id, quick_action_id, via_plugin_id, actor_source, actor_source_label, suppressed_agent_ids, question, question_answer, reply_actions, id, question_answered_at)
+    SELECT ti.id, ti.workspace_id, sqlc.arg(author_type), sqlc.arg(author_id), sqlc.arg(content), sqlc.arg(type),
+           sqlc.narg(parent_id), sqlc.narg(source_task_id), sqlc.narg(quick_action_id), sqlc.narg(via_plugin_id),
+           sqlc.narg(actor_source), sqlc.narg(actor_source_label), sqlc.narg(suppressed_agent_ids)::uuid[],
+           CASE WHEN ti.closed_by_issue THEN sqlc.narg(question)::jsonb || '{"closed_by_issue":true}'::jsonb
+                ELSE sqlc.narg(question)::jsonb END,
+           sqlc.narg(question_answer)::jsonb, sqlc.narg(reply_actions)::jsonb,
+           COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
+           CASE WHEN ti.closed_by_issue THEN now() END
+    FROM question_state ti
     WHERE sqlc.narg(parent_id)::uuid IS NULL OR EXISTS (
         SELECT 1 FROM comment parent
         WHERE parent.id = sqlc.narg(parent_id) AND parent.workspace_id = ti.workspace_id
@@ -880,18 +893,26 @@ RETURNING *;
 SELECT * FROM dismiss_comment_question(@id::uuid, @workspace_id::uuid);
 
 -- name: ReopenCommentQuestion :many
--- Opens an agent question again after its accepted answer was deleted: the
--- answer's follow-up run is cancelled with it, so the question must take a
--- new answer instead of staying closed with nothing acting on it.
+-- Clears a deleted answer under the issue lock held by the delete transaction.
+-- A terminal issue keeps the card system-closed so reopening the issue can
+-- restore it through the ordinary issue-question lifecycle.
+WITH owner AS (
+    SELECT issue_effective_status(workspace_id, status) IN ('done', 'cancelled') AS closed
+    FROM issue
+    WHERE id = @issue_id AND workspace_id = @workspace_id
+)
 UPDATE comment
-SET question_answered_at = NULL,
+SET question_answered_at = CASE WHEN owner.closed THEN now() END,
     question_answer_comment_id = NULL,
+    question = CASE WHEN owner.closed THEN question || '{"closed_by_issue":true}'::jsonb ELSE question END,
     revision = revision + 1,
     updated_at = now()
-WHERE workspace_id = @workspace_id
+FROM owner
+WHERE comment.issue_id = @issue_id
+  AND comment.workspace_id = @workspace_id
   AND question_answer_comment_id = @answer_comment_id
   AND deleted_at IS NULL
-RETURNING *;
+RETURNING comment.*;
 
 -- name: SetCommentQuestionReleasedStatus :exec
 -- Records on every question of an issue the status it was given when it

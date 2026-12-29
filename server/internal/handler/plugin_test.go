@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util/secretbox"
@@ -767,7 +768,7 @@ func TestPluginRoutesRequireWorkspaceAdmin(t *testing.T) {
 	router := chi.NewRouter()
 	router.Route("/api/workspaces/{id}", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.RequireWorkspaceRoleFromURL(testHandler.Queries, "id", "owner", "admin"))
+			r.Use(middleware.RequireWorkspaceCapabilityFromURL(testHandler.Queries, "id", capability.WorkspaceUpdate))
 			r.Post("/plugins/preview", testHandler.PreviewPlugin)
 			r.Post("/plugins", testHandler.InstallPlugin)
 			r.Put("/plugins/{installationId}/config", testHandler.ConfigurePlugin)

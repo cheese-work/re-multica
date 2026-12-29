@@ -621,6 +621,28 @@ export const IssuePullRequestSummariesResponseSchema = z.object({
   pull_requests: lenientArray(IssuePullRequestSummarySchema),
 }).loose();
 
+const workspacePullRequestSchema = IssuePullRequestSummarySchema.extend({
+  issue_identifier: z.string(),
+  project_id: z.string(),
+  project_name: z.string(),
+  author_login: z.string().nullish(),
+  author_avatar_url: z.string().nullish(),
+  branch: z.string().nullish(),
+  pr_created_at: z.string(),
+  pr_updated_at: z.string(),
+  queue_state: z.enum(["queued", "dequeued"]).nullable().catch(null),
+  dequeue_reason: z.string().nullish(),
+  review_decision: z.enum(["approved", "changes_requested", "review_required"]).nullable().catch(null),
+  checks_rollup: z.enum(["success", "failure", "error", "pending", "expected"]).nullable().catch(null),
+  snapshot_available: z.boolean().optional(),
+  snapshot_stale: z.boolean().optional(),
+});
+
+export type WorkspacePullRequest = z.infer<typeof workspacePullRequestSchema>;
+export const WorkspacePullRequestsSchema = z.object({
+  pull_requests: lenientArray(workspacePullRequestSchema),
+});
+
 export const EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE: IssuePullRequestSummariesResponse = {
   pull_requests: [],
 };
@@ -3575,6 +3597,8 @@ export const EMPTY_SQUAD_BRIEFS = { handoff_mode: "leader" as const, briefs: [] 
 //     so a future server-side rename of `status` must not knock this branch
 //     out. `.loose()` lets the field pass through unchanged for any other
 //     consumer.
+//   - The assignee only tells callers whose issue matched, so a missing or
+//     malformed one reads as unassigned rather than failing the body.
 
 export const DuplicateIssueErrorBodySchema = z.object({
   code: z.literal("active_duplicate_issue"),
@@ -3583,6 +3607,8 @@ export const DuplicateIssueErrorBodySchema = z.object({
     id: z.string(),
     identifier: z.string(),
     title: z.string(),
+    assignee_type: z.string().nullable().default(null).catch(null),
+    assignee_id: z.string().nullable().default(null).catch(null),
   }).loose(),
 }).loose();
 
@@ -3604,6 +3630,8 @@ export interface DuplicateIssueErrorBody {
     id: string;
     identifier: string;
     title: string;
+    assignee_type: string | null;
+    assignee_id: string | null;
   };
 }
 
@@ -5763,6 +5791,33 @@ export const SkillSchema = SkillSummarySchema.extend({
   files: z.array(SkillFileSchema).optional().default([]),
 }).loose();
 
+export const SkillWriteReceiptSchema = z.strictObject({
+  id: z.string().min(1),
+  revision: z.number().int().positive(),
+});
+export type SkillWriteReceipt = z.infer<typeof SkillWriteReceiptSchema>;
+
+export const RuntimeLocalSkillImportRequestSchema = z.object({
+  id: z.string().min(1),
+  runtime_id: z.string(),
+  skill_key: z.string(),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  action: z.literal("overwrite").optional().catch(undefined),
+  target_skill_id: z.string().optional(),
+  supports_conflict: z.boolean().optional(),
+  status: z.enum(["pending", "running", "completed", "conflict", "failed", "timeout"]).catch("failed"),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
+  conflict: z.object({
+    existing_skill_id: z.string().min(1),
+    existing_created_by: z.string().optional(),
+    can_overwrite: z.boolean(),
+  }).optional(),
+  error: z.string().optional(),
+  created_at: z.string().default(""),
+  updated_at: z.string().default(""),
+});
+
 export const EMPTY_SKILL: Skill = {
   ...EMPTY_SKILL_SUMMARY,
   content: "",
@@ -5842,7 +5897,7 @@ export const SkillImportExistingSkillSchema = z.object({
 export const SkillImportResultSchema = z.object({
   status: z.string().default("failed"),
   reason: z.string().optional().default(""),
-  skill: SkillSchema.optional(),
+  skill: z.union([SkillWriteReceiptSchema, SkillSchema]).optional(),
   existing_skill: SkillImportExistingSkillSchema.optional(),
 }).loose();
 

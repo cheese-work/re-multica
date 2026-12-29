@@ -2710,7 +2710,7 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	h.recordSquadHandoffs(ctx, issue, comment, handoffPlan, enqueued)
 	if commentResultsTriggeredAgent(enqueued) {
 		// An edit triggers again, so it is the edit that counts.
-		h.archiveActorInboxOnAgentTrigger(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
+		h.archiveActorInboxOnAgentComment(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
 	}
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
 	// Blocked mentions have their own diagnostic. Suppression, a question card,
@@ -3348,7 +3348,7 @@ func (h *Handler) enqueueSingleCommentTrigger(ctx context.Context, issue db.Issu
 	origin := service.OriginNamed
 	switch trigger.Source {
 	case commentTriggerSourceIssueAssignee:
-		origin = service.OriginDerived
+		origin = service.OriginCommentAssignee
 	case commentTriggerSourceMentionSquadLeader, commentTriggerSourceMentionAgent, commentTriggerSourceThreadParent, commentTriggerSourceConversation:
 	default:
 		return errors.New("unsupported comment trigger source")
@@ -4786,7 +4786,7 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	if hasIssue {
 		h.retriggerCancelledTaskSurvivors(opCtx, issue, deleted.CancelledTasks, comment.ID)
 	}
-	h.announceReopenedQuestions(r, deleted, actorType, actorID)
+	h.announceAnswerRemoval(r, deleted, actorType, actorID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -4807,9 +4807,9 @@ type commentDeletion struct {
 	// the delete touched it, broadcast with IssueRevision.
 	IssueUpdatedAt      pgtype.Timestamptz
 	IssueLastActivityAt pgtype.Timestamptz
-	// ReopenedQuestions holds the agent question the deleted comment had
-	// answered, opened again in the same transaction.
-	ReopenedQuestions []db.Comment
+	// QuestionsAfterAnswerRemoval holds questions changed in the delete transaction.
+	QuestionsAfterAnswerRemoval []db.Comment
+	ClosedReminderRecipients    []pgtype.UUID
 	// RestoredReminders are the reopened questions' "Waiting for your answer"
 	// inbox items, brought back in the same transaction.
 	RestoredReminders []restoredQuestionReminder
@@ -5066,22 +5066,36 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 		}
 	}
 
-	// Deleting an agent question's accepted answer opens the question again,
-	// in this transaction: the answer's run is cancelled with it, and a
-	// question left closed would have nothing acting on it (MUL-7067).
+	// Removing the accepted answer cancels its run and updates the question
+	// under the issue lock. A terminal issue keeps the question system-closed.
 	if target.QuestionAnswer != nil {
-		reopened, err := qtx.ReopenCommentQuestion(ctx, db.ReopenCommentQuestionParams{
+		questions, err := qtx.ReopenCommentQuestion(ctx, db.ReopenCommentQuestionParams{
 			WorkspaceID:     target.WorkspaceID,
 			AnswerCommentID: target.ID,
+			IssueID:         target.IssueID,
 		})
 		if err != nil {
 			return out, err
 		}
-		out.ReopenedQuestions = reopened
+		out.QuestionsAfterAnswerRemoval = questions
 		// The reminder comes back in the same commit, under the question
 		// row's lock, so a dismissal that follows this delete retires it
 		// again instead of being undone by a late restore (MUL-11760).
-		for _, question := range reopened {
+		for _, question := range questions {
+			if question.QuestionAnsweredAt.Valid {
+				recipients, err := qtx.FollowUpQuestionAfterAnswerRemovalOnClosedIssue(ctx, db.FollowUpQuestionAfterAnswerRemovalOnClosedIssueParams{
+					WorkspaceID:     question.WorkspaceID,
+					IssueID:         question.IssueID,
+					CommentID:       uuidToString(question.ID),
+					AnswerCommentID: uuidToString(target.ID),
+					Unannounced:     opts.unannouncedAnswer,
+				})
+				if err != nil {
+					return out, err
+				}
+				out.ClosedReminderRecipients = append(out.ClosedReminderRecipients, recipients...)
+				continue
+			}
 			if opts.unannouncedAnswer {
 				items, err := qtx.RestoreQuestionCardsClosedByAnswer(ctx, db.RestoreQuestionCardsClosedByAnswerParams{
 					WorkspaceID:     question.WorkspaceID,
@@ -5144,7 +5158,10 @@ func (h *Handler) deleteCommentWith(ctx context.Context, commentID, workspaceID 
 	// A reopened question waits on a person again (RC-424). A withdrawn answer
 	// has its own guard, which also compares the revision.
 	if !opts.unannouncedAnswer {
-		for _, question := range out.ReopenedQuestions {
+		for _, question := range out.QuestionsAfterAnswerRemoval {
+			if question.QuestionAnsweredAt.Valid {
+				continue
+			}
 			again, from, err := reparkForReopenedQuestion(ctx, qtx, question)
 			if err != nil {
 				return out, err

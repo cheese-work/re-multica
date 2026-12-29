@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -59,13 +60,20 @@ type environmentService struct {
 	wake           chan struct{}
 	publicHost     string           // replaces localhost in reported URLs
 	bridge         *localenv.Bridge // forwards owned loopback-only servers from the tailnet
+	bridgeTLS      *environmentBridgeTLS
+
+	// trashPath is where a released worktree is moved to be deleted; see
+	// execenv.LocalWorktree.TrashPath.
+	trashPath func(string) (string, error)
+	// releasing is set while releaseWorktrees has work in flight.
+	releasing atomic.Bool
 
 	mu sync.Mutex
 	// tasks maps the env root of each running task to its identity, so a
 	// server started inside it is attributed before .gc_meta.json exists.
 	tasks    map[string]localenv.Task
 	detected []localenv.Environment
-	owned    map[localenv.Owned]bool // from the last detection
+	owned    map[localenv.Owned][]localenv.Listener // from the last detection
 	// sticky keeps a detected server on the task that first reported it when
 	// a later task reuses the same directory.
 	sticky map[string]string
@@ -94,10 +102,11 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 		root = resolved
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
-	publicHost, bridge := environmentPublicAccess(cfg, logger)
+	publicHost, bridge, bridgeTLS := environmentPublicAccess(cfg, logger)
 	return &environmentService{
 		publicHost:     publicHost,
 		bridge:         bridge,
+		bridgeTLS:      bridgeTLS,
 		manager:        localenv.NewManager(stateDir, logger),
 		detector:       localenv.NewDetector(ignoreCommands),
 		client:         client,
@@ -120,10 +129,10 @@ var tailscaleStatus = func(ctx context.Context) ([]byte, error) {
 
 // environmentPublicAccess picks the host reported URLs use (MULTICA_ENV_PUBLIC_HOST wins). Only
 // MULTICA_ENV_TAILSCALE=true bridges, on the address Tailscale reports and this machine holds.
-func environmentPublicAccess(cfg Config, logger *slog.Logger) (string, *localenv.Bridge) {
+func environmentPublicAccess(cfg Config, logger *slog.Logger) (string, *localenv.Bridge, *environmentBridgeTLS) {
 	host := cfg.EnvPublicHost
 	if !cfg.EnvTailscale {
-		return host, nil
+		return host, nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	out, err := tailscaleStatus(ctx)
@@ -132,13 +141,17 @@ func environmentPublicAccess(cfg Config, logger *slog.Logger) (string, *localenv
 	bridge, berr := localenv.NewBridge(ip)
 	if err = errors.Join(err, perr, berr); err != nil || !localAddress(ip) {
 		logger.Warn("environments: no tailnet bridge: Tailscale is unavailable or its address is not on this machine", "address", ip, "error", err)
-		return host, nil
+		return host, nil, nil
 	}
 	if host == "" {
 		host = tsHost
 	}
 	logger.Info("environments: bridging loopback-only servers onto the tailnet", "address", ip.String(), "host", host)
-	return host, bridge
+	var bridgeTLS *environmentBridgeTLS
+	if host == tsHost {
+		bridgeTLS = &environmentBridgeTLS{host: tsHost}
+	}
+	return host, bridge, bridgeTLS
 }
 
 // localAddress reports whether ip is assigned to an interface here; tests replace it.
@@ -147,12 +160,13 @@ var localAddress = func(ip net.IP) bool {
 	return slices.ContainsFunc(addrs, func(a net.Addr) bool { n, ok := a.(*net.IPNet); return ok && n.IP.Equal(ip) })
 }
 
-// bridgePorts lists the loopback ports of running environments that their own
-// processes listen on, so a URL naming another server here is never bridged.
-func bridgePorts(envs []localenv.Environment, owned map[localenv.Owned]bool) (out []int) {
+// bridgeTargets pairs each running loopback preview with its last observed listeners.
+func bridgeTargets(envs []localenv.Environment, owned map[localenv.Owned][]localenv.Listener) (out []localenv.BridgeTarget) {
 	for _, env := range envs {
-		if port := localenv.LoopbackPort(env.URL); port > 0 && env.State == localenv.StateRunning && owned[localenv.Owned{Key: env.Key, Port: port}] {
-			out = append(out, port)
+		port := localenv.LoopbackPort(env.URL)
+		listeners := owned[localenv.Owned{Key: env.Key, Port: port}]
+		if port > 0 && env.State == localenv.StateRunning && len(listeners) > 0 {
+			out = append(out, localenv.BridgeTarget{URL: env.URL, Listeners: listeners})
 		}
 	}
 	return out
@@ -221,6 +235,49 @@ func (s *environmentService) servesFrom(dir string) bool {
 		}
 	}
 	return false
+}
+
+// reserveRemoval is execenv.LocalWorktree.ReserveRemoval. Only declared
+// environments keep a worktree: a detected server is stopped with its run.
+func (s *environmentService) reserveRemoval(worktreePath string) (release func(), ok bool) {
+	if s == nil {
+		return func() {}, true
+	}
+	return s.manager.ReserveRemoval(worktreePath)
+}
+
+// releaseWorktrees removes the worktrees Finalize kept for an environment once
+// the last environment in them has ended. It works in the background, because
+// it waits for the repository's git lock. A removal that fails is tried again
+// for as long as the ended environment stays in the snapshot; after that the
+// worktree goes with its task directory, when GC removes that.
+func (s *environmentService) releaseWorktrees() {
+	worktrees := make(map[string]bool) // whether every environment in it has ended
+	for _, env := range s.manager.Snapshot() {
+		root, _, ok := resolveWorktreePriorEnvRoot(s.workspacesRoot, env.Dir)
+		if !ok {
+			continue
+		}
+		path := filepath.Join(root, execenv.LocalWorktreeDirName)
+		othersEnded, seen := worktrees[path]
+		ended := env.State == localenv.StateExited || env.State == localenv.StateStopped
+		worktrees[path] = ended && (othersEnded || !seen)
+	}
+	maps.DeleteFunc(worktrees, func(path string, ended bool) bool {
+		_, err := os.Lstat(path)
+		return !ended || err != nil
+	})
+	if len(worktrees) == 0 || !s.releasing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.releasing.Store(false)
+		for path := range worktrees {
+			if err := execenv.ReleaseRetainedWorktree(path, s.reserveRemoval, s.trashPath, s.logger); err != nil {
+				s.logger.Warn("environments: could not remove the worktree of an ended environment", "path", path, "error", err)
+			}
+		}
+	}()
 }
 
 // hasActive reports whether any supervised or detected local environment is
@@ -308,6 +365,7 @@ func (s *environmentService) run(ctx context.Context) {
 	defer ticker.Stop()
 	for tick := 0; ; tick++ {
 		s.manager.Tick()
+		s.releaseWorktrees()
 		if tick%environmentDetectEvery == 0 {
 			s.initialized.Store(s.detect(ctx) && loadErr == nil)
 		}
@@ -411,15 +469,28 @@ func (s *environmentService) report(ctx context.Context, now time.Time) {
 	owned := s.owned
 	s.mu.Unlock()
 	if s.publicHost != "" {
-		var all []localenv.Environment
+		if s.bridge != nil {
+			var targets []localenv.BridgeTarget
+			for _, envs := range groups {
+				targets = append(targets, bridgeTargets(envs, owned)...)
+			}
+			if s.bridgeTLS != nil && slices.ContainsFunc(targets, func(target localenv.BridgeTarget) bool {
+				return strings.HasPrefix(target.URL, "http://")
+			}) {
+				s.bridgeTLS.refresh(ctx, now, s.bridge, s.logger)
+			}
+			s.bridge.Sync(targets)
+		}
 		for _, envs := range groups {
 			for i := range envs {
-				all = append(all, envs[i])
-				envs[i].URL = localenv.RewriteURL(envs[i].URL, s.publicHost)
+				env := &envs[i]
+				key := localenv.Owned{Key: env.Key, Port: localenv.LoopbackPort(env.URL)}
+				if s.bridge != nil && env.State == localenv.StateRunning && len(owned[key]) > 0 {
+					env.URL = s.bridge.PublicURL(env.URL, s.publicHost)
+				} else {
+					env.URL = localenv.RewriteURL(env.URL, s.publicHost)
+				}
 			}
-		}
-		if s.bridge != nil {
-			s.bridge.Sync(bridgePorts(all, owned))
 		}
 	}
 	for taskID := range s.reported {

@@ -427,12 +427,22 @@ func runSkillCreate(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("create skill: %w", err)
 	}
 
+	return printSkillWriteResult(cmd, result, "Skill created", "name")
+}
+
+func printSkillWriteResult(cmd *cobra.Command, result map[string]any, label, detailKey string) error {
 	output, _ := cmd.Flags().GetString("output")
 	if output == "json" {
 		return cli.PrintJSON(os.Stdout, result)
 	}
 
-	fmt.Printf("Skill created: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
+	id := strVal(result, "id")
+	detail := strVal(result, detailKey)
+	if detail == "" {
+		fmt.Printf("%s: %s\n", label, id)
+		return nil
+	}
+	fmt.Printf("%s: %s (%s)\n", label, detail, id)
 	return nil
 }
 
@@ -489,13 +499,7 @@ func runSkillUpdate(cmd *cobra.Command, args []string) error {
 		return skillWriteError("update skill", base, err)
 	}
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
-	}
-
-	fmt.Printf("Skill updated: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
-	return nil
+	return printSkillWriteResult(cmd, result, "Skill updated", "name")
 }
 
 // addSkillVisibilityFlags copies --visibility and --visible-to into a create
@@ -577,13 +581,7 @@ func runSkillRefresh(cmd *cobra.Command, args []string) error {
 		return withSkillSourceMessage("Skill refresh failed: ", fmt.Errorf("refresh skill: %w", err))
 	}
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
-	}
-
-	fmt.Printf("Skill updated from source: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
-	return nil
+	return printSkillWriteResult(cmd, result, "Skill updated from source", "name")
 }
 
 func packSkillDirToZip(dirPath string) ([]byte, string, error) {
@@ -834,7 +832,7 @@ func printSkillImportResult(cmd *cobra.Command, result map[string]any) error {
 
 	status := strVal(result, "status")
 	if status == "" {
-		fmt.Printf("Skill imported: %s (%s)\n", strVal(result, "name"), strVal(result, "id"))
+		printSkillImportTarget("Skill imported", result)
 		return nil
 	}
 
@@ -843,13 +841,13 @@ func printSkillImportResult(cmd *cobra.Command, result map[string]any) error {
 	reason := strVal(result, "reason")
 	switch status {
 	case "created":
-		fmt.Printf("Skill imported: %s (%s)\n", strVal(skill, "name"), strVal(skill, "id"))
+		printSkillImportTarget("Skill imported", skill)
 	case "updated":
-		fmt.Printf("Skill updated: %s (%s)\n", strVal(skill, "name"), strVal(skill, "id"))
+		printSkillImportTarget("Skill updated", skill)
 	case "skipped":
-		fmt.Printf("Skill skipped: %s (%s)\n", strVal(existing, "name"), strVal(existing, "id"))
+		printSkillImportTarget("Skill skipped", existing)
 	case "conflict":
-		fmt.Printf("Skill import conflict: %s (%s)\n", strVal(existing, "name"), strVal(existing, "id"))
+		printSkillImportTarget("Skill import conflict", existing)
 	case "failed":
 		fmt.Printf("Skill import failed: %s\n", reason)
 	default:
@@ -859,6 +857,18 @@ func printSkillImportResult(cmd *cobra.Command, result map[string]any) error {
 		fmt.Printf("Reason: %s\n", reason)
 	}
 	return nil
+}
+
+func printSkillImportTarget(message string, skill map[string]any) {
+	name, id := strVal(skill, "name"), strVal(skill, "id")
+	switch {
+	case name != "":
+		fmt.Printf("%s: %s (%s)\n", message, name, id)
+	case id != "":
+		fmt.Printf("%s: %s\n", message, id)
+	default:
+		fmt.Println(message)
+	}
 }
 
 func nestedMap(m map[string]any, key string) map[string]any {
@@ -990,13 +1000,7 @@ func runSkillFilesUpsert(cmd *cobra.Command, args []string) error {
 		return skillWriteError("upsert skill file", base, err)
 	}
 
-	output, _ := cmd.Flags().GetString("output")
-	if output == "json" {
-		return cli.PrintJSON(os.Stdout, result)
-	}
-
-	fmt.Printf("Skill file upserted: %s (%s)\n", strVal(result, "path"), strVal(result, "id"))
-	return nil
+	return printSkillWriteResult(cmd, result, "Skill file upserted", "path")
 }
 
 func runSkillFilesDelete(cmd *cobra.Command, args []string) error {

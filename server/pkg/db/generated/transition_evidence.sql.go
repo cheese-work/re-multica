@@ -17,6 +17,8 @@ WITH due AS (
     JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged'
         AND pr.delivery_class IS NULL AND pr.installation_id <> 0
     WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
+        AND COALESCE(NULLIF(lower(w.settings -> 'transition_evidence_gate' ->> 'repository'), ''),
+            lower(pr.repo_owner || '/' || pr.repo_name)) = lower(pr.repo_owner || '/' || pr.repo_name)
         AND (pr.delivery_class_attempted_at IS NULL OR pr.delivery_class_attempted_at < now() - interval '1 hour')
         AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
             WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
@@ -26,7 +28,7 @@ WITH due AS (
 )
 UPDATE github_pull_request pr SET delivery_class_attempted_at = now()
 FROM due WHERE pr.id = due.id
-RETURNING pr.id, pr.workspace_id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.author_login, pr.author_avatar_url, pr.merged_at, pr.closed_at, pr.pr_created_at, pr.pr_updated_at, pr.created_at, pr.updated_at, pr.head_sha, pr.mergeable_state, pr.additions, pr.deletions, pr.changed_files, pr.api_mergeable, pr.api_merge_state_status, pr.checks_rollup_state, pr.snapshot_head_sha, pr.snapshot_fetched_at, pr.deployments, pr.delivery_class, pr.delivery_class_attempted_at
+RETURNING pr.id, pr.workspace_id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url, pr.branch, pr.author_login, pr.author_avatar_url, pr.merged_at, pr.closed_at, pr.pr_created_at, pr.pr_updated_at, pr.created_at, pr.updated_at, pr.head_sha, pr.mergeable_state, pr.additions, pr.deletions, pr.changed_files, pr.api_mergeable, pr.api_merge_state_status, pr.checks_rollup_state, pr.snapshot_head_sha, pr.snapshot_fetched_at, pr.deployments, pr.delivery_class, pr.delivery_class_attempted_at, pr.queue_state, pr.dequeue_reason, pr.review_decision
 `
 
 // The sweep's next batch to classify: merged pull requests with no class on open
@@ -73,6 +75,9 @@ func (q *Queries) ClaimUnclassifiedPullRequests(ctx context.Context) ([]GithubPu
 			&i.Deployments,
 			&i.DeliveryClass,
 			&i.DeliveryClassAttemptedAt,
+			&i.QueueState,
+			&i.DequeueReason,
+			&i.ReviewDecision,
 		); err != nil {
 			return nil, err
 		}
@@ -84,8 +89,38 @@ func (q *Queries) ClaimUnclassifiedPullRequests(ctx context.Context) ([]GithubPu
 	return items, nil
 }
 
+const hasScopedAcceptanceRemap = `-- name: HasScopedAcceptanceRemap :one
+SELECT EXISTS (
+    SELECT 1 FROM issue i
+    JOIN issue_pull_request ipr ON ipr.issue_id = i.id
+    JOIN github_pull_request pr ON pr.id = ipr.pull_request_id
+    WHERE i.workspace_id = $1 AND i.project_id = ANY($2::uuid[])
+        AND i.status = $3
+        AND lower(pr.repo_owner || '/' || pr.repo_name) = lower($4::text)
+)
+`
+
+type HasScopedAcceptanceRemapParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	ProjectIds  []pgtype.UUID `json:"project_ids"`
+	FromStatus  string        `json:"from_status"`
+	Repository  string        `json:"repository"`
+}
+
+func (q *Queries) HasScopedAcceptanceRemap(ctx context.Context, arg HasScopedAcceptanceRemapParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasScopedAcceptanceRemap,
+		arg.WorkspaceID,
+		arg.ProjectIds,
+		arg.FromStatus,
+		arg.Repository,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listAcceptancePullRequests = `-- name: ListAcceptancePullRequests :many
-SELECT pr.html_url, pr.state,
+SELECT pr.html_url, pr.state, pr.repo_owner, pr.repo_name,
     COALESCE(pr.delivery_class, '')::text AS delivery_class,
     COALESCE(st.sha, '')::text AS live_sha,
     COALESCE(pr.deployments -> 'live' ->> 'sha', '')::text AS checked_sha,
@@ -101,6 +136,8 @@ ORDER BY pr.pr_created_at DESC, pr.id
 type ListAcceptancePullRequestsRow struct {
 	HtmlUrl       string `json:"html_url"`
 	State         string `json:"state"`
+	RepoOwner     string `json:"repo_owner"`
+	RepoName      string `json:"repo_name"`
 	DeliveryClass string `json:"delivery_class"`
 	LiveSha       string `json:"live_sha"`
 	CheckedSha    string `json:"checked_sha"`
@@ -122,68 +159,12 @@ func (q *Queries) ListAcceptancePullRequests(ctx context.Context, issueID pgtype
 		if err := rows.Scan(
 			&i.HtmlUrl,
 			&i.State,
+			&i.RepoOwner,
+			&i.RepoName,
 			&i.DeliveryClass,
 			&i.LiveSha,
 			&i.CheckedSha,
 			&i.Included,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listStaleAcceptanceDeploymentChecks = `-- name: ListStaleAcceptanceDeploymentChecks :many
-SELECT pr.id, pr.installation_id, pr.repo_owner, pr.repo_name, pr.pr_number, st.environment, st.sha,
-    COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz)::timestamptz AS checked_at
-FROM workspace w
-JOIN github_pull_request pr ON pr.workspace_id = w.id AND pr.state = 'merged' AND pr.delivery_class IN ('pipeline', 'live')
-JOIN github_deployment_state st ON st.workspace_id = pr.workspace_id AND st.repo_owner = lower(pr.repo_owner)
-    AND st.repo_name = lower(pr.repo_name) AND st.environment = 'live'
-WHERE w.settings -> 'transition_evidence_gate' -> 'enabled' = 'true'::jsonb
-    AND EXISTS (SELECT 1 FROM issue_pull_request ipr JOIN issue i ON i.id = ipr.issue_id
-        WHERE ipr.pull_request_id = pr.id AND i.status NOT IN ('done', 'cancelled'))
-    AND (pr.deployments -> st.environment ->> 'sha') IS DISTINCT FROM st.sha
-    AND COALESCE((pr.deployments -> st.environment ->> 'checked_at')::timestamptz, '-infinity'::timestamptz) < $1::timestamptz
-ORDER BY checked_at
-LIMIT 50
-`
-
-type ListStaleAcceptanceDeploymentChecksRow struct {
-	ID             pgtype.UUID        `json:"id"`
-	InstallationID int64              `json:"installation_id"`
-	RepoOwner      string             `json:"repo_owner"`
-	RepoName       string             `json:"repo_name"`
-	PrNumber       int32              `json:"pr_number"`
-	Environment    string             `json:"environment"`
-	Sha            string             `json:"sha"`
-	CheckedAt      pgtype.Timestamptz `json:"checked_at"`
-}
-
-// ListStaleDeploymentChecks for the gate: merged pipeline and live pull requests
-// of open issues in gated workspaces, whether or not anything waits on them.
-func (q *Queries) ListStaleAcceptanceDeploymentChecks(ctx context.Context, sweepStartedAt pgtype.Timestamptz) ([]ListStaleAcceptanceDeploymentChecksRow, error) {
-	rows, err := q.db.Query(ctx, listStaleAcceptanceDeploymentChecks, sweepStartedAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListStaleAcceptanceDeploymentChecksRow{}
-	for rows.Next() {
-		var i ListStaleAcceptanceDeploymentChecksRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.InstallationID,
-			&i.RepoOwner,
-			&i.RepoName,
-			&i.PrNumber,
-			&i.Environment,
-			&i.Sha,
-			&i.CheckedAt,
 		); err != nil {
 			return nil, err
 		}

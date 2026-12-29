@@ -46,6 +46,93 @@ func insertTestPAT(t *testing.T, expiresAt time.Time) (string, string) {
 	return raw, patID
 }
 
+func TestUpdatePersonalAccessTokenLastUsed_OncePerMinute(t *testing.T) {
+	for _, initial := range []string{"null", "older than one minute"} {
+		t.Run(initial, func(t *testing.T) {
+			ctx := t.Context()
+			_, tokenID := insertTestPAT(t, time.Time{})
+			id := parseUUID(tokenID)
+			if initial != "null" {
+				dbfx.Exec(t, "UPDATE personal_access_token SET last_used_at = now() - interval '2 minutes' WHERE id = $1", id)
+			}
+
+			readLastUsed := func() pgtype.Timestamptz {
+				t.Helper()
+				var lastUsed pgtype.Timestamptz
+				dbfx.QueryRow(t, "SELECT last_used_at FROM personal_access_token WHERE id = $1", id).Scan(&lastUsed)
+				return lastUsed
+			}
+
+			before := readLastUsed()
+			queries := testHandler.Queries
+			if err := queries.UpdatePersonalAccessTokenLastUsed(ctx, id); err != nil {
+				t.Fatalf("first touch: %v", err)
+			}
+			first := readLastUsed()
+			if !first.Valid || (before.Valid && !first.Time.After(before.Time)) {
+				t.Fatalf("first touch did not advance last_used_at: before=%v after=%v", before, first)
+			}
+
+			if err := queries.UpdatePersonalAccessTokenLastUsed(ctx, id); err != nil {
+				t.Fatalf("second touch: %v", err)
+			}
+			second := readLastUsed()
+			if !second.Valid || !second.Time.Equal(first.Time) {
+				t.Fatalf("second touch changed fresh last_used_at from %v to %v", first, second)
+			}
+		})
+	}
+}
+
+func TestUpdatePersonalAccessTokenLastUsed_FreshTokenSkipsRowLock(t *testing.T) {
+	ctx := t.Context()
+	_, tokenID := insertTestPAT(t, time.Time{})
+	id := parseUUID(tokenID)
+	queries := testHandler.Queries
+	if err := queries.UpdatePersonalAccessTokenLastUsed(ctx, id); err != nil {
+		t.Fatalf("make last_used_at fresh: %v", err)
+	}
+
+	holder, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin lock holder: %v", err)
+	}
+	defer holder.Rollback(context.Background())
+	var lockedID pgtype.UUID
+	if err := holder.QueryRow(ctx, "SELECT id FROM personal_access_token WHERE id = $1 FOR UPDATE", id).Scan(&lockedID); err != nil {
+		t.Fatalf("lock fresh token: %v", err)
+	}
+
+	touch := func() error {
+		tx, err := testPool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(context.Background())
+		// A lock wait fails inside PostgreSQL while the holder still has the row.
+		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '1s'"); err != nil {
+			return err
+		}
+		return queries.WithTx(tx).UpdatePersonalAccessTokenLastUsed(ctx, id)
+	}
+
+	const callers = 3
+	start := make(chan struct{})
+	results := make(chan error, callers)
+	for range callers {
+		go func() {
+			<-start
+			results <- touch()
+		}()
+	}
+	close(start)
+	for range callers {
+		if err := <-results; err != nil {
+			t.Errorf("touch while fresh row is locked: %v", err)
+		}
+	}
+}
+
 // newRenewRequest builds a POST /api/tokens/current/renew request with both
 // the X-User-ID and Authorization headers set, so the handler can resolve
 // the PAT row in addition to the caller's user.

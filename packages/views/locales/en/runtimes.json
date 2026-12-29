@@ -1,4 +1,17 @@
 {
+  "sandbox": {
+    "on": "Sandbox on",
+    "off": "Sandbox off",
+    "inside": "In sandbox",
+    "outside": "Outside sandbox",
+    "maintenance_machine": "Sandbox off · Host maintenance",
+    "maintenance": "Host maintenance, outside sandbox",
+    "unknown": "Sandbox unknown",
+    "mixed": "Mixed sandbox states",
+    "mixed_compact": "Mixed",
+    "maintenance_compact": "Maintenance · off",
+    "recovery": "Pause new runs and set sandbox = \"on\" in rc-run.toml on this machine."
+  },
   "page": {
     "title": "Runtimes",
     "scope_mine": "Mine",
@@ -240,14 +253,15 @@
     "diagnostics_cli": "CLI",
     "diagnostics_visibility": "Visibility",
     "concurrency_title": "Concurrency",
+    "runtime_concurrency_label": "Runtime concurrency",
     "concurrency_none": "No limit",
     "concurrency_hint": "Max runs at once across all agents on this runtime ({{min}}–{{max}}). Leave empty for no limit.",
     "toast_concurrency_failed": "Failed to update concurrency limit",
-    "daemon_limit_title": "Machine limit",
+    "daemon_limit_title": "Daemon concurrency",
     "daemon_slots_usage": "{{active}} / {{max}} tasks running on this machine",
     "daemon_limit_hint": "Shared by every runtime on this machine ({{min}}–{{max}}).",
     "daemon_limit_pending": "Waiting for the daemon to apply {{value}}.",
-    "daemon_cap_warning": "Runtime cap {{cap}} is higher than the machine limit {{max}}, so at most {{max}} run at once.",
+    "daemon_cap_warning": "Runtime concurrency ({{cap}}) exceeds daemon concurrency ({{max}}), so at most {{max}} tasks can run at once.",
     "visibility_label": {
       "private": "Private",
       "public": "Public",

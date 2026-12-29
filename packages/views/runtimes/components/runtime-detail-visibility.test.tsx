@@ -427,17 +427,18 @@ describe("RuntimeDetail visibility section", () => {
     expect(await openDeleteItem()).toBeInTheDocument();
   });
 
-  // RC-349: the daemon limit is the machine's, so only its owner changes it.
-  it.each([
-    { owner_id: "user-me", role: "member", editable: true },
-    { owner_id: "someone-else", role: "admin", editable: false },
-    { owner_id: "someone-else", role: "owner", editable: false },
-  ])("daemon limit is editable=$editable for a workspace $role when $owner_id owns the machine", ({ owner_id, role, editable }) => {
-    mockQueryData.members = [{ user_id: "user-me", role }];
-    renderDetail(makeRuntime({ owner_id, daemon_slots: { active: 3, max: 20, pending_max: 0 } }));
+  it("edits only runtime concurrency and shows a warning when the cap exceeds the daemon's", () => {
+    renderDetail(makeRuntime({
+      max_concurrent_tasks: 25,
+      daemon_slots: { active: 3, max: 20, pending_max: 0 },
+    }));
 
-    expect(screen.getByText("3 / 20 tasks running on this machine")).toBeInTheDocument();
-    expect(screen.queryByRole("spinbutton", { name: "Machine limit" }) !== null).toBe(editable);
+    expect(screen.getByRole("spinbutton", { name: "Runtime concurrency" })).toHaveValue(25);
+    expect(screen.queryByRole("spinbutton", { name: "Daemon concurrency" })).not.toBeInTheDocument();
+    expect(screen.queryByText("3 / 20 tasks running on this machine")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Runtime concurrency (25) exceeds daemon concurrency (20), so at most 20 tasks can run at once.",
+    );
   });
 
   it("shows usage to a workspace admin viewing another member's public runtime", () => {

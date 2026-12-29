@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,20 +18,26 @@ import (
 type slowScoringStarter struct {
 	txStarter
 	column string
+	fault  error
 }
 
 func (s slowScoringStarter) Begin(ctx context.Context) (pgx.Tx, error) {
 	tx, err := s.txStarter.Begin(ctx)
-	return slowScoringTx{Tx: tx, column: s.column}, err
+	return slowScoringTx{Tx: tx, column: s.column, fault: s.fault}, err
 }
 
 type slowScoringTx struct {
 	pgx.Tx
 	column string
+	fault  error
 }
 
 func (tx slowScoringTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "word_similarity") && (strings.Contains(sql, "LOWER(COALESCE("+tx.column) || strings.Contains(sql, "LOWER("+tx.column+")")) {
+	scoresColumn := strings.Contains(sql, "LOWER(COALESCE("+tx.column+",") || strings.Contains(sql, ", "+tx.column+")")
+	if strings.Contains(sql, "word_similarity") && scoresColumn {
+		if tx.fault != nil {
+			return nil, tx.fault
+		}
 		return tx.Tx.Query(ctx, cancellationSleepQuery)
 	}
 	return tx.Tx.Query(ctx, sql, args...)
@@ -40,8 +47,8 @@ func TestSearchTypoFallbackKeepsHitsWhenBodiesTimeOut(t *testing.T) {
 	title := dbfx.Issue(t, "Khuyến mãi mùa hè")
 	desc := dbfx.Issue(t, "plain holder five", testutil.Cols{"description": "khuyến mãi mùa hè"})
 	for column, want := range map[string][]string{
-		"i.description": {title},
-		"c.content":     {title, desc},
+		"i.description":    {title},
+		"f.folded_content": {title, desc},
 	} {
 		h := *testHandler
 		h.TxStarter = slowScoringStarter{txStarter: testPool, column: column}
@@ -130,7 +137,7 @@ func TestSearchIssuesReportsIncompleteFuzzyComments(t *testing.T) {
 	}
 
 	h := *testHandler
-	h.TxStarter = slowScoringStarter{txStarter: testPool, column: "c.content"}
+	h.TxStarter = slowScoringStarter{txStarter: testPool, column: "f.folded_content"}
 	var partial partialSearchResponse
 	testutil.Call(t, h.SearchIssues, req()).Want(http.StatusOK).JSON(&partial)
 	if len(partial.Issues) != 0 || partial.CommentsIncomplete == nil || !*partial.CommentsIncomplete {
@@ -139,4 +146,20 @@ func TestSearchIssuesReportsIncompleteFuzzyComments(t *testing.T) {
 
 	params.Del("allow_partial")
 	testutil.Call(t, h.SearchIssues, req()).Want(http.StatusServiceUnavailable)
+}
+
+func TestSearchIssuesReportsNonTimeoutFuzzyFailure(t *testing.T) {
+	query := "quatrz jasper"
+	id := dbfx.Issue(t, "quartz jasper")
+	h := *testHandler
+	h.TxStarter = slowScoringStarter{txStarter: testPool, column: "f.folded_content", fault: errors.New("injected fuzzy comment failure")}
+	params := url.Values{"q": {query}, "allow_partial": {"true"}}
+	req := func() *http.Request { return newRequest(http.MethodGet, searchIssuesPath(params), nil) }
+	var partial partialSearchResponse
+	testutil.Call(t, h.SearchIssues, req()).Want(http.StatusOK).JSON(&partial)
+	if got := partial.ids(); !slices.Equal(got, []string{id}) || partial.CommentsIncomplete == nil || !*partial.CommentsIncomplete {
+		t.Fatalf("fuzzy failure response = %+v, want earlier title hit and comments_incomplete=true", partial)
+	}
+	params.Del("allow_partial")
+	testutil.Call(t, h.SearchIssues, req()).Want(http.StatusInternalServerError)
 }

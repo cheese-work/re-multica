@@ -118,7 +118,7 @@ func (q *Queries) DeletePendingGitHubInstallation(ctx context.Context, installat
 }
 
 const findGitHubPullRequestByURL = `-- name: FindGitHubPullRequestByURL :one
-SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at FROM github_pull_request
+SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision FROM github_pull_request
 WHERE workspace_id = $1
   AND lower(rtrim(html_url, '/')) = lower($2::text)
 ORDER BY pr_updated_at DESC
@@ -167,6 +167,9 @@ func (q *Queries) FindGitHubPullRequestByURL(ctx context.Context, arg FindGitHub
 		&i.Deployments,
 		&i.DeliveryClass,
 		&i.DeliveryClassAttemptedAt,
+		&i.QueueState,
+		&i.DequeueReason,
+		&i.ReviewDecision,
 	)
 	return i, err
 }
@@ -194,7 +197,7 @@ func (q *Queries) GetGitHubInstallationByID(ctx context.Context, id pgtype.UUID)
 }
 
 const getGitHubPullRequest = `-- name: GetGitHubPullRequest :one
-SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at FROM github_pull_request
+SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision FROM github_pull_request
 WHERE workspace_id = $1 AND repo_owner = $2 AND repo_name = $3 AND pr_number = $4
 `
 
@@ -245,12 +248,15 @@ func (q *Queries) GetGitHubPullRequest(ctx context.Context, arg GetGitHubPullReq
 		&i.Deployments,
 		&i.DeliveryClass,
 		&i.DeliveryClassAttemptedAt,
+		&i.QueueState,
+		&i.DequeueReason,
+		&i.ReviewDecision,
 	)
 	return i, err
 }
 
 const getGitHubPullRequestInWorkspace = `-- name: GetGitHubPullRequestInWorkspace :one
-SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at FROM github_pull_request
+SELECT id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision FROM github_pull_request
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -294,6 +300,9 @@ func (q *Queries) GetGitHubPullRequestInWorkspace(ctx context.Context, arg GetGi
 		&i.Deployments,
 		&i.DeliveryClass,
 		&i.DeliveryClassAttemptedAt,
+		&i.QueueState,
+		&i.DequeueReason,
+		&i.ReviewDecision,
 	)
 	return i, err
 }
@@ -611,6 +620,33 @@ func (q *Queries) ListGitHubInstallationsWithConnectedBy(ctx context.Context, wo
 	return items, nil
 }
 
+const listGitHubPullRequestLinkerIDs = `-- name: ListGitHubPullRequestLinkerIDs :many
+SELECT DISTINCT linked_by_id::uuid AS linker_id FROM issue_pull_request
+WHERE pull_request_id = $1 AND linked_by_id IS NOT NULL
+`
+
+// Everyone whose daemons ListLocalSyncedOpenGitHubPRsForOwner lists this PR for
+// while it is an open local PR.
+func (q *Queries) ListGitHubPullRequestLinkerIDs(ctx context.Context, pullRequestID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listGitHubPullRequestLinkerIDs, pullRequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var linker_id pgtype.UUID
+		if err := rows.Scan(&linker_id); err != nil {
+			return nil, err
+		}
+		items = append(items, linker_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueIDsForPullRequest = `-- name: ListIssueIDsForPullRequest :many
 SELECT issue_id FROM issue_pull_request
 WHERE pull_request_id = $1
@@ -640,10 +676,15 @@ const listIssuePullRequestSummaries = `-- name: ListIssuePullRequestSummaries :m
 SELECT
     ipr.issue_id,
     pr.id, 'github'::text AS provider, pr.repo_owner, pr.repo_name,
-    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at
+    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at,
+    i.number AS issue_number, i.project_id, COALESCE(p.title, '')::text AS project_name,
+    pr.author_login, pr.author_avatar_url, pr.branch, pr.pr_updated_at,
+    pr.queue_state, pr.dequeue_reason, pr.review_decision, pr.checks_rollup_state,
+    pr.installation_id, pr.snapshot_fetched_at, pr.head_sha, pr.snapshot_head_sha
 FROM github_pull_request pr
 JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
 JOIN issue i ON i.id = ipr.issue_id
+LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
 WHERE pr.workspace_id = $1
   AND i.workspace_id = $1
   AND ($2::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])))
@@ -651,10 +692,15 @@ UNION ALL
 SELECT
     ipr.issue_id,
     pr.id, pr.provider, pr.repo_owner, pr.repo_name,
-    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at
+    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at,
+    i.number, i.project_id, COALESCE(p.title, '')::text,
+    pr.author_login, pr.author_avatar_url, pr.branch, pr.pr_updated_at,
+    NULL::text, NULL::text, NULL::text, NULL::text,
+    0::bigint, NULL::timestamptz, '', ''
 FROM vcs_pull_request pr
 JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
 JOIN issue i ON i.id = ipr.issue_id
+LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
 WHERE pr.workspace_id = $1
   AND i.workspace_id = $1
   AND ($2::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])))
@@ -667,22 +713,36 @@ type ListIssuePullRequestSummariesParams struct {
 }
 
 type ListIssuePullRequestSummariesRow struct {
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	ID          pgtype.UUID        `json:"id"`
-	Provider    string             `json:"provider"`
-	RepoOwner   string             `json:"repo_owner"`
-	RepoName    string             `json:"repo_name"`
-	PrNumber    int32              `json:"pr_number"`
-	Title       string             `json:"title"`
-	State       string             `json:"state"`
-	HtmlUrl     string             `json:"html_url"`
-	PrCreatedAt pgtype.Timestamptz `json:"pr_created_at"`
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	ID                pgtype.UUID        `json:"id"`
+	Provider          string             `json:"provider"`
+	RepoOwner         string             `json:"repo_owner"`
+	RepoName          string             `json:"repo_name"`
+	PrNumber          int32              `json:"pr_number"`
+	Title             string             `json:"title"`
+	State             string             `json:"state"`
+	HtmlUrl           string             `json:"html_url"`
+	PrCreatedAt       pgtype.Timestamptz `json:"pr_created_at"`
+	IssueNumber       int32              `json:"issue_number"`
+	ProjectID         pgtype.UUID        `json:"project_id"`
+	ProjectName       string             `json:"project_name"`
+	AuthorLogin       pgtype.Text        `json:"author_login"`
+	AuthorAvatarUrl   pgtype.Text        `json:"author_avatar_url"`
+	Branch            pgtype.Text        `json:"branch"`
+	PrUpdatedAt       pgtype.Timestamptz `json:"pr_updated_at"`
+	QueueState        pgtype.Text        `json:"queue_state"`
+	DequeueReason     pgtype.Text        `json:"dequeue_reason"`
+	ReviewDecision    pgtype.Text        `json:"review_decision"`
+	ChecksRollupState pgtype.Text        `json:"checks_rollup_state"`
+	InstallationID    int64              `json:"installation_id"`
+	SnapshotFetchedAt pgtype.Timestamptz `json:"snapshot_fetched_at"`
+	HeadSha           string             `json:"head_sha"`
+	SnapshotHeadSha   string             `json:"snapshot_head_sha"`
 }
 
 // Every issue -> PR link in the workspace, GitHub and self-hosted providers
-// together, newest first. Carries only what an issue card or row needs to
-// render a PR chip (no CI/merge snapshot). Backs the workspace wide "Pull
-// requests" display option on board / list / table views. Links on issues in
+// together, newest first. Backs the workspace PR page and the PR chips
+// on board / list / table views. Links on issues in
 // private projects the caller cannot see are left out, as in the issue lists.
 func (q *Queries) ListIssuePullRequestSummaries(ctx context.Context, arg ListIssuePullRequestSummariesParams) ([]ListIssuePullRequestSummariesRow, error) {
 	rows, err := q.db.Query(ctx, listIssuePullRequestSummaries, arg.WorkspaceID, arg.HiddenProjectIds)
@@ -704,6 +764,21 @@ func (q *Queries) ListIssuePullRequestSummaries(ctx context.Context, arg ListIss
 			&i.State,
 			&i.HtmlUrl,
 			&i.PrCreatedAt,
+			&i.IssueNumber,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.AuthorLogin,
+			&i.AuthorAvatarUrl,
+			&i.Branch,
+			&i.PrUpdatedAt,
+			&i.QueueState,
+			&i.DequeueReason,
+			&i.ReviewDecision,
+			&i.ChecksRollupState,
+			&i.InstallationID,
+			&i.SnapshotFetchedAt,
+			&i.HeadSha,
+			&i.SnapshotHeadSha,
 		); err != nil {
 			return nil, err
 		}
@@ -1060,14 +1135,14 @@ INSERT INTO github_pull_request (
     title, state, html_url, branch, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
-    additions, deletions, changed_files
+    additions, deletions, changed_files, queue_state, dequeue_reason
 )
 SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, $15, $16, $17,
     $18, $19, $9, $10,
     $11, $20,
-    $12, $13, $14
+    $12, $13, $14, $21, $22
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     installation_id = EXCLUDED.installation_id,
@@ -1082,9 +1157,18 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     pr_updated_at = EXCLUDED.pr_updated_at,
     head_sha = EXCLUDED.head_sha,
     mergeable_state = CASE
-        WHEN COALESCE($21::boolean, FALSE) THEN NULL
+        WHEN COALESCE($23::boolean, FALSE) THEN NULL
         WHEN EXCLUDED.mergeable_state IS NOT NULL THEN EXCLUDED.mergeable_state
         ELSE github_pull_request.mergeable_state
+    END,
+    queue_state = CASE
+        WHEN EXCLUDED.state IN ('closed', 'merged') THEN NULL
+        ELSE COALESCE(EXCLUDED.queue_state, github_pull_request.queue_state)
+    END,
+    dequeue_reason = CASE
+        WHEN EXCLUDED.state IN ('closed', 'merged') THEN NULL
+        WHEN EXCLUDED.queue_state IS NOT NULL THEN EXCLUDED.dequeue_reason
+        ELSE github_pull_request.dequeue_reason
     END,
     additions     = EXCLUDED.additions,
     deletions     = EXCLUDED.deletions,
@@ -1096,7 +1180,7 @@ WHERE EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
        AND (github_pull_request.state <> 'merged' OR EXCLUDED.state = 'merged')
    )
    OR (github_pull_request.installation_id = 0 AND EXCLUDED.installation_id > 0)
-RETURNING id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at
+RETURNING id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision
 `
 
 type UpsertGitHubPullRequestParams struct {
@@ -1120,6 +1204,8 @@ type UpsertGitHubPullRequestParams struct {
 	MergedAt            pgtype.Timestamptz `json:"merged_at"`
 	ClosedAt            pgtype.Timestamptz `json:"closed_at"`
 	MergeableState      pgtype.Text        `json:"mergeable_state"`
+	QueueState          pgtype.Text        `json:"queue_state"`
+	DequeueReason       pgtype.Text        `json:"dequeue_reason"`
 	ClearMergeableState pgtype.Bool        `json:"clear_mergeable_state"`
 }
 
@@ -1164,6 +1250,8 @@ func (q *Queries) UpsertGitHubPullRequest(ctx context.Context, arg UpsertGitHubP
 		arg.MergedAt,
 		arg.ClosedAt,
 		arg.MergeableState,
+		arg.QueueState,
+		arg.DequeueReason,
 		arg.ClearMergeableState,
 	)
 	var i GithubPullRequest
@@ -1199,6 +1287,9 @@ func (q *Queries) UpsertGitHubPullRequest(ctx context.Context, arg UpsertGitHubP
 		&i.Deployments,
 		&i.DeliveryClass,
 		&i.DeliveryClassAttemptedAt,
+		&i.QueueState,
+		&i.DequeueReason,
+		&i.ReviewDecision,
 	)
 	return i, err
 }
@@ -1234,7 +1325,9 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
-  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
+       OR (EXCLUDED.pr_updated_at = github_pull_request.pr_updated_at
+           AND (github_pull_request.state <> 'merged' OR EXCLUDED.state = 'merged')))
   AND (
       EXISTS (
           SELECT 1 FROM issue_pull_request ipr
@@ -1246,7 +1339,7 @@ WHERE github_pull_request.installation_id = 0
           WHERE ipr.pull_request_id = github_pull_request.id
       )
   )
-RETURNING id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at
+RETURNING id, workspace_id, installation_id, repo_owner, repo_name, pr_number, title, state, html_url, branch, author_login, author_avatar_url, merged_at, closed_at, pr_created_at, pr_updated_at, created_at, updated_at, head_sha, mergeable_state, additions, deletions, changed_files, api_mergeable, api_merge_state_status, checks_rollup_state, snapshot_head_sha, snapshot_fetched_at, deployments, delivery_class, delivery_class_attempted_at, queue_state, dequeue_reason, review_decision
 `
 
 type UpsertLocalGitHubPullRequestParams struct {
@@ -1276,7 +1369,9 @@ type UpsertLocalGitHubPullRequestParams struct {
 // conflict with an already-linked local PR requires the calling daemon owner
 // to have linked/synced that PR themselves so one member cannot mutate or
 // merge-close another member's local PR. Returns no row when unauthorized,
-// App-managed, or older than the stored update.
+// App-managed, or older than the stored update. On equal timestamps, a delayed
+// pre-merge payload cannot undo a merged row, while edits of the merged PR are
+// still accepted — matching UpsertGitHubPullRequest.
 func (q *Queries) UpsertLocalGitHubPullRequest(ctx context.Context, arg UpsertLocalGitHubPullRequestParams) (GithubPullRequest, error) {
 	row := q.db.QueryRow(ctx, upsertLocalGitHubPullRequest,
 		arg.WorkspaceID,
@@ -1332,6 +1427,9 @@ func (q *Queries) UpsertLocalGitHubPullRequest(ctx context.Context, arg UpsertLo
 		&i.Deployments,
 		&i.DeliveryClass,
 		&i.DeliveryClassAttemptedAt,
+		&i.QueueState,
+		&i.DequeueReason,
+		&i.ReviewDecision,
 	)
 	return i, err
 }

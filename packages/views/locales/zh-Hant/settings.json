@@ -1,4 +1,32 @@
 {
+  "model_connections": {
+    "key_saved": "已儲存金鑰。",
+    "key_replacement": "更換金鑰後，執行中的任務將無法存取模型。",
+    "save_before_test": "請儲存變更後再測試。",
+    "saved": "連線已儲存。",
+    "runtime_changed_off": "執行環境已儲存。Multica 已停用，請重新啟用連線。",
+    "disable_impact": "執行中的任務將無法存取 Multica 模型連線。",
+    "keep_enabled": "維持啟用",
+    "confirm_disable": "確認停用",
+    "title": "模型連線",
+    "loading": "正在載入模型連線...",
+    "load_failed": "無法載入模型連線設定。",
+    "enabled": "Multica 是所選 Claude 執行環境的預設來源。",
+    "disabled": "Claude 使用執行環境中的憑證。",
+    "unavailable": "此伺服器不支援模型連線。",
+    "runtime": "Claude 執行環境",
+    "choose_runtime": "選擇已註冊的執行環境",
+    "key": "Sub2API 金鑰",
+    "save": "儲存",
+    "enable": "設為預設",
+    "test": "測試",
+    "disable": "停用",
+    "save_failed": "無法儲存。請檢查金鑰和執行環境的註冊狀態。",
+    "testing": "正在測試已儲存的金鑰...",
+    "test_failed": "無法存取已設定的 Claude 模型。",
+    "test_passed": "此連線可以存取已設定的 Claude 模型。",
+    "run_source": "模型來源：Multica"
+  },
   "issue_statuses": {
     "title": "任務狀態",
     "loading": "正在載入狀態…",
@@ -1260,6 +1288,10 @@
         "label": "新任務",
         "description": "你訂閱的專案中有新任務建立時"
       },
+      "agent_handoffs": {
+        "label": "AI 代理交接",
+        "description": "AI 代理將任務分配給其他 AI 代理或小隊時"
+      },
       "agent_activity": {
         "label": "AI 代理活動",
         "description": "AI 代理執行失敗，或 AI 代理請求的應用操作被攔截、過期時"
@@ -1274,11 +1306,19 @@
     },
     "browser": {
       "label": "瀏覽器通知",
-      "hint": "允許此瀏覽器為收件匣通知和聊天回覆顯示橫幅。",
       "enable": "啟用",
-      "granted": "當前瀏覽器可以彈出通知橫幅。",
       "denied": "已被瀏覽器攔截。請在瀏覽器設定中為本站點開啟通知權限。",
-      "enabled_badge": "已啟用"
+      "insecure": "請透過 HTTPS 開啟本站以啟用通知。",
+      "install": "在分享選單中選擇\"加入主畫面\"，再從主畫面開啟 Multica 啟用通知。",
+      "unsupported": "此瀏覽器不支援通知，請換用其他瀏覽器。",
+      "permission": "允許在網頁保持連線時接收提醒。",
+      "online": "僅在網頁保持連線時提醒。此網站或瀏覽器暫不支援背景推播。",
+      "available": "啟用背景推播，關閉網頁後也能收到提醒。",
+      "active": "已啟用背景推播。關閉網頁後也能收到提醒。",
+      "failed": "無法更新推播設定，請檢查網路後重試。",
+      "start": "啟用推播",
+      "stop": "關閉推播",
+      "retry": "重試"
     }
   },
   "tokens": {

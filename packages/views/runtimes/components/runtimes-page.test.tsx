@@ -203,7 +203,7 @@ describe("RuntimesPage", () => {
       ],
     });
     expect(screen.getByText("2 / 10")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /Runtime cap 16/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Runtime concurrency \(16\) exceeds daemon concurrency \(10\)/ })).toBeInTheDocument();
   });
 
   it("leaves daemon:register to realtime sync", () => {

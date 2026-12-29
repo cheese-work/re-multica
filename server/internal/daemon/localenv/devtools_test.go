@@ -79,7 +79,7 @@ func TestDetectorLinksMetroDevServer(t *testing.T) {
 
 	d.Detect(context.Background(), resolveTaskA, notOwned)
 	envs, err := d.Detect(context.Background(), resolveTaskA, notOwned)
-	if err != nil || len(envs) != 1 || envs[0].URL != fmt.Sprintf("http://localhost:%d", port) || !d.OwnedPorts()[Owned{envs[0].Key, port}] {
+	if err != nil || len(envs) != 1 || envs[0].URL != fmt.Sprintf("http://localhost:%d", port) || len(d.OwnedPorts()[Owned{envs[0].Key, port}]) == 0 {
 		t.Fatalf("detected = %+v, %v; want Metro linked", envs, err)
 	}
 }

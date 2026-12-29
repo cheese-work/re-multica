@@ -1075,7 +1075,7 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 	// with no matching row was never a candidate, so filtering first is
 	// equivalent.
 	const loweredCommentContent = "lowered_comment.lowered"
-	const foldedCommentContent = "lowered_comment.folded"
+	const foldedCommentContent = "c.folded_content"
 	commentRowColumns := []string{
 		"c.issue_id",
 		"c.id",
@@ -1134,59 +1134,19 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		)
 	}
 
-	// A small probe chooses the cheaper plan; it never bounds search results.
-	// Sparse matches use GIN; broad matches keep the existing workspace scan
-	// so normalization is not repeated for every matching long body.
-	commentInput := "comment c"
-	commentProbe := ""
-	if indexableSearchTerms(phrase, terms) {
-		patterns := append([]string{phraseContainsParam}, termContainsParams...)
-		predicates := make([]string, 0, len(patterns))
-		for _, pattern := range patterns {
-			predicates = append(predicates, indexedFoldSQL("LOWER(c.content)")+" LIKE "+indexedFoldSQL(pattern))
-		}
-		predicate := "(" + strings.Join(predicates, " OR ") + ")"
-		commentProbe = fmt.Sprintf(`comment_probe AS MATERIALIZED (SELECT 1 FROM comment c WHERE %s AND %s LIMIT 64),`, commentWhere, predicate)
-		commentInput = fmt.Sprintf(`(
-      SELECT c.* FROM comment c WHERE %s AND %s AND (SELECT count(*) FROM comment_probe)<64
-      UNION ALL
-      SELECT c.* FROM comment c WHERE %s AND (SELECT count(*) FROM comment_probe)=64
-     ) c`, commentWhere, predicate, commentWhere)
-	} else if !hasNum && len(termContainsParams) > 1 {
-		// A match must contain each term somewhere on the issue. If one term
-		// has a usable trigram, first find its issues across title/description
-		// and comments, then keep ALL comments on those issues for short terms.
-		for n, term := range terms {
-			if !indexableSearchTerms(term, nil) {
-				continue
-			}
-			commentProbe = fmt.Sprintf(`short_term_issues AS MATERIALIZED (
-       SELECT im.issue_id FROM issue_matches im WHERE im.title_term_%d OR im.description_term_%d
-       UNION SELECT c.issue_id FROM comment c WHERE %s AND %s LIKE %s
-      ),`, n, n, commentWhere, indexedFoldSQL("LOWER(c.content)"), indexedFoldSQL(termContainsParams[n]))
-			commentWhere += " AND c.issue_id IN (SELECT issue_id FROM short_term_issues)"
-			break
-		}
-	}
+	commentProbe, commentInput, commentWhere := buildCommentSearchInput(
+		phrase, terms, hasNum, phraseContainsParam, termContainsParams, commentWhere,
+	)
 
-	// PostgreSQL otherwise inlines this scalar LATERAL subquery and recomputes
-	// LOWER(c.content) for every flag. OFFSET 0 is the intentional planner fence
-	// that keeps the long comment body lowercased once per row. Future indexable
-	// text predicates must stay outside this projection-only fence so an index on
-	// LOWER(c.content) can still match them. The second OFFSET 0 keeps
-	// comment_rows from being flattened into the aggregation, which would turn
-	// its flags back into expressions over the lowered body and put that body
-	// into the sort again; it also keeps the row filter on the computed flags
-	// instead of pushing it down as repeated LIKE predicates.
+	// Keep the raw lowercasing for the exact-spelling rank. The fences keep
+	// PostgreSQL from repeating the lowercasing and LIKE flags per row.
 	commentMatchesCTE := fmt.Sprintf(`%s comment_matches AS MATERIALIZED (
 		SELECT %s
 		FROM (
 			SELECT %s
 			FROM %s
 			CROSS JOIN LATERAL (
-				SELECT lowered, %s AS folded
-				FROM (SELECT LOWER(c.content) AS lowered OFFSET 0) comment_text
-				OFFSET 0
+				SELECT LOWER(c.content) AS lowered OFFSET 0
 			) lowered_comment
 			WHERE %s
 			OFFSET 0
@@ -1198,7 +1158,6 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 		strings.Join(commentFlagColumns, ",\n\t\t\t"),
 		strings.Join(commentRowColumns, ",\n\t\t\t\t"),
 		commentInput,
-		foldSQL("lowered"),
 		commentWhere,
 		commentRowMatch,
 	)
@@ -1408,9 +1367,9 @@ func buildIssueSearchQuery(skipComments bool, phrase string, terms []string, que
 }
 
 // readIssueSearchResults runs one issue search statement on starter.
-func readIssueSearchResults(ctx context.Context, starter txStarter, timeout time.Duration, sqlQuery string, args []any) ([]searchResult, error) {
+func readIssueSearchResults(ctx context.Context, starter txStarter, timeout time.Duration, sqlQuery string, args []any, parallelCommentScan bool) ([]searchResult, error) {
 	var results []searchResult
-	err := runSearchQueryWithTimeout(ctx, starter, timeout, sqlQuery, args, func(rows pgx.Rows) error {
+	err := runSearchQueryWithTimeout(ctx, starter, timeout, sqlQuery, args, parallelCommentScan, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var sr searchResult
 			if err := rows.Scan(
@@ -1596,7 +1555,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 		// is bound into the query.
 		return dbreader.ReadTx(ctx, h.ReadSelector, dbreader.BusinessIssueSearch, dbreader.EventualConsistency, h.TxStarter,
 			func(ctx context.Context, starter dbreader.TxStarter) ([]searchResult, error) {
-				return readIssueSearchResults(ctx, starter, timeout, sqlQuery, args)
+				return readIssueSearchResults(ctx, starter, timeout, sqlQuery, args, false)
 			})
 	}
 	var results []searchResult
@@ -1615,7 +1574,7 @@ func (h *Handler) SearchIssues(w http.ResponseWriter, r *http.Request) {
 	if err == nil && ctx.Err() == nil {
 		results, err = h.withTypoFallback(ctx, results, q, offset, limit, wsUUID, includeClosed, terminalStatusKeys, projectFilter, hidden.Param()...)
 		fuzzyTimedOut = isSearchStatementTimeout(err) || errors.Is(err, context.DeadlineExceeded)
-		if fuzzyTimedOut && allowPartial && ctx.Err() == nil {
+		if err != nil && allowPartial && ctx.Err() == nil {
 			// A failed fuzzy source also prevents the later comment search.
 			commentsIncomplete = true
 			err = nil

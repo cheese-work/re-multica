@@ -1,4 +1,17 @@
 {
+  "sandbox": {
+    "on": "Sandbox ativado",
+    "off": "Sandbox desativado",
+    "inside": "Dentro do sandbox",
+    "outside": "Fora do sandbox",
+    "maintenance_machine": "Sandbox desativado · Manutenção da máquina",
+    "maintenance": "Manutenção da máquina, fora do sandbox",
+    "unknown": "Estado do sandbox desconhecido",
+    "mixed": "Estados do sandbox diferentes",
+    "mixed_compact": "Misto",
+    "maintenance_compact": "Manutenção · desativado",
+    "recovery": "Pause as novas execuções e defina sandbox = \"on\" no arquivo rc-run.toml desta máquina."
+  },
   "page": {
     "title": "Runtimes",
     "scope_mine": "Meus",
@@ -240,14 +253,15 @@
     "diagnostics_cli": "CLI",
     "diagnostics_visibility": "Visibilidade",
     "concurrency_title": "Concorrência",
+    "runtime_concurrency_label": "Concorrência do runtime",
     "concurrency_none": "Sem limite",
     "concurrency_hint": "Máximo de execuções simultâneas entre todos os agentes neste runtime ({{min}}–{{max}}). Deixe em branco para sem limite.",
     "toast_concurrency_failed": "Falha ao atualizar o limite de concorrência",
-    "daemon_limit_title": "Limite da máquina",
+    "daemon_limit_title": "Concorrência do daemon",
     "daemon_slots_usage": "{{active}} / {{max}} tarefas em execução nesta máquina",
     "daemon_limit_hint": "Compartilhado por todos os runtimes desta máquina ({{min}}–{{max}}).",
     "daemon_limit_pending": "Aguardando o daemon aplicar {{value}}.",
-    "daemon_cap_warning": "O limite do runtime ({{cap}}) é maior que o da máquina ({{max}}), então no máximo {{max}} rodam ao mesmo tempo.",
+    "daemon_cap_warning": "A concorrência do runtime ({{cap}}) é maior que a do daemon ({{max}}), então no máximo {{max}} tarefas rodam ao mesmo tempo.",
     "visibility_label": {
       "private": "Privado",
       "public": "Público",

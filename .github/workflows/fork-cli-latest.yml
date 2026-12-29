@@ -1,0 +1,30 @@
+name: Restore fork CLI Latest
+
+on:
+  release:
+    types: [published, edited, deleted, unpublished]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  restore:
+    if: github.repository == 'cheese-work/re-multica'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Serialize with the CLI publisher so recovery cannot undo a publish.
+    concurrency:
+      group: publish-fork-cli
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Keep GitHub Latest usable by published CLI versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: bash scripts/restore-fork-cli-latest.sh

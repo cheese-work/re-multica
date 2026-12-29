@@ -150,6 +150,7 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
     case "agent_completed":
     case "autopilot_paused":
     case "agent_cache_alarm":
+    case "read_volume_alert":
     case "blockers_done":
     case "project_owner_joined":
     case "app_action_requested":

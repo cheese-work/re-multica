@@ -81,7 +81,16 @@ func TestPublicForkReleaseUpdate(t *testing.T) {
 	serveRelease := func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(metadata)
 	}
-	mux.HandleFunc(path+"latest", serveRelease)
+	mux.HandleFunc(path+"latest", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(GitHubRelease{TagName: "deploy-123"})
+	})
+	mux.HandleFunc(strings.TrimSuffix(path, "/"), func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]GitHubRelease{
+			{TagName: "deploy-123"},
+			{TagName: "v0.17.4-20261228-1600", Assets: metadata.Assets[:1]},
+			metadata,
+		})
+	})
 	mux.HandleFunc(path+"tags/"+tag, serveRelease)
 	mux.HandleFunc("/checksums", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(sha256Hex(archive) + "  " + asset + "\n"))

@@ -169,6 +169,7 @@ vi.mock("@multica/core/paths", () => ({
     issueDetail: (ref: string) => `/acme/issues/${ref}`,
     myIssues: () => "/acme/my-issues",
     views: () => "/acme/views",
+    pullRequests: () => "/acme/pull-requests",
     docs: () => "/acme/docs",
     autopilots: () => "/acme/autopilots",
     settings: () => "/acme/settings",
@@ -1880,13 +1881,14 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
         created_at: "2026-12-23T10:05:00Z",
       },
     ];
+    const waitingUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     navState.waitingSummaries = [
       makeWaiting("iss-pr-wait"),
       makeWaiting("iss-at-wait", {
         kind: "at",
         condition: null,
-        next_fire_at: "2099-12-23T18:30:00Z",
-        waiting_until: "2099-12-23T18:30:00Z",
+        next_fire_at: waitingUntil,
+        waiting_until: waitingUntil,
       }),
       makeWaiting("iss-mention-wait"),
       makeWaiting("iss-other-wait"),
@@ -1937,8 +1939,8 @@ describe("V1Sidebar (Plan 1: dynamic/static separation + independent Issues sect
       makeWaiting("iss-at-wait", {
         kind: "at",
         condition: null,
-        next_fire_at: "2099-12-23T18:30:00Z",
-        waiting_until: "2099-12-23T18:30:00Z",
+        next_fire_at: waitingUntil,
+        waiting_until: waitingUntil,
       }),
     ];
 

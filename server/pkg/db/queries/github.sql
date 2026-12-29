@@ -111,14 +111,14 @@ INSERT INTO github_pull_request (
     title, state, html_url, branch, author_login, author_avatar_url,
     merged_at, closed_at, pr_created_at, pr_updated_at,
     head_sha, mergeable_state,
-    additions, deletions, changed_files
+    additions, deletions, changed_files, queue_state, dequeue_reason
 )
 SELECT
     $1, $2, $3, $4, $5,
     $6, $7, $8, sqlc.narg('branch'), sqlc.narg('author_login'), sqlc.narg('author_avatar_url'),
     sqlc.narg('merged_at'), sqlc.narg('closed_at'), $9, $10,
     $11, sqlc.narg('mergeable_state'),
-    $12, $13, $14
+    $12, $13, $14, sqlc.narg('queue_state'), sqlc.narg('dequeue_reason')
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
 ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     installation_id = EXCLUDED.installation_id,
@@ -136,6 +136,15 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
         WHEN COALESCE(sqlc.narg('clear_mergeable_state')::boolean, FALSE) THEN NULL
         WHEN EXCLUDED.mergeable_state IS NOT NULL THEN EXCLUDED.mergeable_state
         ELSE github_pull_request.mergeable_state
+    END,
+    queue_state = CASE
+        WHEN EXCLUDED.state IN ('closed', 'merged') THEN NULL
+        ELSE COALESCE(EXCLUDED.queue_state, github_pull_request.queue_state)
+    END,
+    dequeue_reason = CASE
+        WHEN EXCLUDED.state IN ('closed', 'merged') THEN NULL
+        WHEN EXCLUDED.queue_state IS NOT NULL THEN EXCLUDED.dequeue_reason
+        ELSE github_pull_request.dequeue_reason
     END,
     additions     = EXCLUDED.additions,
     deletions     = EXCLUDED.deletions,
@@ -155,7 +164,9 @@ RETURNING *;
 -- conflict with an already-linked local PR requires the calling daemon owner
 -- to have linked/synced that PR themselves so one member cannot mutate or
 -- merge-close another member's local PR. Returns no row when unauthorized,
--- App-managed, or older than the stored update.
+-- App-managed, or older than the stored update. On equal timestamps, a delayed
+-- pre-merge payload cannot undo a merged row, while edits of the merged PR are
+-- still accepted — matching UpsertGitHubPullRequest.
 INSERT INTO github_pull_request (
     workspace_id, installation_id, repo_owner, repo_name, pr_number,
     title, state, html_url, branch, author_login, author_avatar_url,
@@ -186,7 +197,9 @@ ON CONFLICT (workspace_id, repo_owner, repo_name, pr_number) DO UPDATE SET
     changed_files = EXCLUDED.changed_files,
     updated_at = now()
 WHERE github_pull_request.installation_id = 0
-  AND EXCLUDED.pr_updated_at >= github_pull_request.pr_updated_at
+  AND (EXCLUDED.pr_updated_at > github_pull_request.pr_updated_at
+       OR (EXCLUDED.pr_updated_at = github_pull_request.pr_updated_at
+           AND (github_pull_request.state <> 'merged' OR EXCLUDED.state = 'merged')))
   AND (
       EXISTS (
           SELECT 1 FROM issue_pull_request ipr
@@ -266,17 +279,21 @@ ORDER BY pr.pr_created_at DESC;
 
 -- name: ListIssuePullRequestSummaries :many
 -- Every issue -> PR link in the workspace, GitHub and self-hosted providers
--- together, newest first. Carries only what an issue card or row needs to
--- render a PR chip (no CI/merge snapshot). Backs the workspace wide "Pull
--- requests" display option on board / list / table views. Links on issues in
+-- together, newest first. Backs the workspace PR page and the PR chips
+-- on board / list / table views. Links on issues in
 -- private projects the caller cannot see are left out, as in the issue lists.
 SELECT
     ipr.issue_id,
     pr.id, 'github'::text AS provider, pr.repo_owner, pr.repo_name,
-    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at
+    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at,
+    i.number AS issue_number, i.project_id, COALESCE(p.title, '')::text AS project_name,
+    pr.author_login, pr.author_avatar_url, pr.branch, pr.pr_updated_at,
+    pr.queue_state, pr.dequeue_reason, pr.review_decision, pr.checks_rollup_state,
+    pr.installation_id, pr.snapshot_fetched_at, pr.head_sha, pr.snapshot_head_sha
 FROM github_pull_request pr
 JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
 JOIN issue i ON i.id = ipr.issue_id
+LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
 WHERE pr.workspace_id = sqlc.arg('workspace_id')
   AND i.workspace_id = sqlc.arg('workspace_id')
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
@@ -284,10 +301,15 @@ UNION ALL
 SELECT
     ipr.issue_id,
     pr.id, pr.provider, pr.repo_owner, pr.repo_name,
-    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at
+    pr.pr_number, pr.title, pr.state, pr.html_url, pr.pr_created_at,
+    i.number, i.project_id, COALESCE(p.title, '')::text,
+    pr.author_login, pr.author_avatar_url, pr.branch, pr.pr_updated_at,
+    NULL::text, NULL::text, NULL::text, NULL::text,
+    0::bigint, NULL::timestamptz, '', ''
 FROM vcs_pull_request pr
 JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
 JOIN issue i ON i.id = ipr.issue_id
+LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
 WHERE pr.workspace_id = sqlc.arg('workspace_id')
   AND i.workspace_id = sqlc.arg('workspace_id')
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
@@ -450,6 +472,12 @@ ORDER BY (
 ) DESC,
 repo_owner, repo_name, pr_number
 LIMIT sqlc.arg('max_rows');
+
+-- name: ListGitHubPullRequestLinkerIDs :many
+-- Everyone whose daemons ListLocalSyncedOpenGitHubPRsForOwner lists this PR for
+-- while it is an open local PR.
+SELECT DISTINCT linked_by_id::uuid AS linker_id FROM issue_pull_request
+WHERE pull_request_id = $1 AND linked_by_id IS NOT NULL;
 
 -- name: WorkspaceHasLocalGitHubPRSyncSource :one
 -- Reports whether a workspace without a GitHub App or VCS integration has an

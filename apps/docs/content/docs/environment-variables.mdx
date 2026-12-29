@@ -186,7 +186,7 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 
 | Variable | Default | Description |
 |---|---|---|
-| `REDIS_URL` | empty | The one connection URL used by all Redis-backed features, including shared rate limiting, realtime events, channel WebSocket leases, and token caches |
+| `REDIS_URL` | empty | The default connection URL for Redis-backed features, including shared rate limiting, realtime events, channel WebSocket leases, and token caches |
 | `REDIS_CLUSTER_MODE` | `false` | Forces the Redis Cluster client, including for a single configuration endpoint; cluster mode requires database 0 and `REALTIME_RELAY_MODE=sharded` |
 | `REDIS_DISABLE_CLIENT_NAME` | `false` | Set `true` when a managed Redis blocks `CLIENT SETNAME` |
 | `MULTICA_BACKEND_REPLICAS` | `1` | Number of backend processes that serve this deployment. Above `1`, the backend refuses to start without a valid `REDIS_URL`, because each process would otherwise deliver realtime events only to its own clients. The Helm chart sets it from `backend.replicas`; set it yourself when you run several backends another way |
@@ -196,7 +196,8 @@ Use `ATTACHMENT_DOWNLOAD_MODE=proxy` when the endpoint — an internal MinIO, fo
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Workspace invitations each inviter may create per 10-minute sliding window; `0` disables this gate |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Workspace invitations all admins may create per workspace per 24-hour sliding window; `0` disables this gate |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations one normalized recipient email may receive across workspaces per 24-hour sliding window; `0` disables this gate |
-| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | API requests per hour each person's personal access tokens may make in each workspace, and again outside any workspace; `0` is unlimited. Needs `REDIS_URL`. See [Rate limits](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_REDIS_URL` | empty | Optional standalone Redis URL for REST rate limits only. An empty or invalid value falls back to `REDIS_URL`. |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | API requests per hour each person's personal access tokens may make in each workspace, and again outside any workspace; `0` is unlimited. Requires Redis. See [Rate limits](/auth-tokens#rate-limits) |
 | `RATE_LIMIT_API_PAT_UNIT_BYTES` | `65536` | Uncompressed response bytes per allowance unit for personal access tokens (`0` counts every response as `1`) |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` | `30` (when PAT limits apply, else `0`) | Large (`RATE_LIMIT_API_PAT_HEAVY_COMMENT_BYTES` or more) `GET /api/issues/{id}/comments` responses per hour for one person's personal access tokens on one issue; `0` disables |
 | `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_BURST` | `5` | Burst size for `RATE_LIMIT_API_PAT_HEAVY_COMMENTS_PER_HOUR` |
@@ -213,7 +214,9 @@ Deployments behind a reverse proxy must list their real proxy ranges. Do not bla
 
 Without `REDIS_URL`, auth rate limits fall back to a bounded in-memory per-IP limiter (single-node, with IPv6 aggregated by `/64`), and invitation limits also run in process-local memory. With `REDIS_URL` configured, both become shared across replicas; if configured Redis is unavailable, auth routes and invitation creation both fail closed with a retryable `503` instead of allowing unthrottled requests.
 
-The hourly `RATE_LIMIT_API_*` limits require `REDIS_URL`. If Redis is unset, the API limiter is disabled. If a Redis check fails or times out, the limiter lets that request through without counting it.
+The hourly `RATE_LIMIT_API_*` limits use `RATE_LIMIT_API_REDIS_URL` or fall back to `REDIS_URL`. The limiter needs a Redis connection. If a Redis check fails or times out, the limiter lets that request through without counting it.
+
+With Redis available, explicitly setting `RATE_LIMIT_API_ACTION` to `observe` or `enforce` also enables the server warning `security: anomalous read volume`. It counts response bytes across authenticated REST reads (including index pages and squad exports) and MCP backend reads, grouped by user or agent owner. The warning reports the user ID, triggering credential type, byte count, and rolling baseline. A five-minute window triggers one warning at 200 MiB, regardless of response count or baseline. With a baseline, at least 12 responses and 16 MiB also trigger a warning when the volume exceeds eight times the baseline. Only completed windows without a warning train the baseline. Requests continue even when Redis is unavailable or a warning fires.
 
 ## Live doc co-editing [#live-doc-co-editing]
 
@@ -318,7 +321,7 @@ The variables below are read on the computer that runs your agents, not in the A
 | `MULTICA_AGENT_PROCESS_CLEANUP` | `run` | Linux and macOS. `run` stops every process a run started when it ends; `group` stops only the runtime's process group, as earlier versions did. See [Processes a run starts](/daemon-runtimes#run-processes) |
 | `MULTICA_OPENCODE_IDLE_WATCHDOG` | `10m` | OpenCode-specific silence threshold |
 | `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` | larger of idle and tool budgets, or `10m` when the daemon watchdog is off | Codex semantic-silence threshold. Codex's timer cannot see whether a tool is running. When `MULTICA_AGENT_IDLE_WATCHDOG` is `0`, Codex keeps its own `10m` default unless this variable is set. During a Codex `clock.sleep` (capped at `12h`) it waits until the announced end plus up to `1m`, and at least this threshold from the sleep's start. |
-| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Explicit override for the Codex first-turn no-progress ceiling; `0` keeps the default. The effective first-turn wait stays bounded by `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` and the overall execution timeout — set `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` strictly above this value (with some margin), or the wait is truncated to it and the model-catalog startup retry is skipped. Equal values are not enough: the semantic timer is armed first, so at equal durations the retry can still be lost |
+| `MULTICA_CODEX_FIRST_TURN_TIMEOUT` | `0` | Explicit override for the Codex first-turn no-progress ceiling; `0` keeps the default: a silent first turn is checked every `60s` and ends if Codex could not load its model catalog, never started the turn, or has stayed offline for `60s`; otherwise it keeps waiting, including through numbered Codex retries such as `Reconnecting... 2/5`. The whole wait for the first output ends after `6m`. A positive value is a fixed limit. The effective first-turn wait stays bounded by `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` and the overall execution timeout — set `MULTICA_CODEX_SEMANTIC_INACTIVITY_TIMEOUT` strictly above this value (with some margin), or the wait is truncated to it and the model-catalog startup retry is skipped. Equal values are not enough: the semantic timer is armed first, so at equal durations the retry can still be lost |
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s`; `thread/start`, `thread/resume`: `60s` | Codex app-server startup handshake ceilings. An explicit value overrides both budgets globally |
 | `MULTICA_CODEX_MEMORY` | off | Set to `1`, `true`, `yes`, or `on` to keep Codex native memory in daemon-managed Codex runs; it is turned off per run by default. See [Codex native memory and subagents](/daemon-runtimes#codex-memory) |
 | `MULTICA_CODEX_MULTI_AGENT` | off | Same values; keeps Codex native subagents. The run counts as finished when the parent thread finishes, so results subagents have not handed back are lost |

@@ -20,7 +20,11 @@ import (
 	"github.com/google/uuid"
 )
 
-const claudeConnectionTestModel = "claude-haiku-4-5-20251001"
+const (
+	claudeConnectionTestModel         = "claude-haiku-4-5-20251001"
+	claudeConnectionTestToken         = "multica-fixture-token"
+	claudeConnectionTestAuthorization = "Bearer " + claudeConnectionTestToken
+)
 
 // This probe checks the Claude CLI's file and request contract against loopback
 // endpoints with a dummy token. It does not require a logged-in CLI or a daemon.
@@ -77,7 +81,7 @@ func TestClaudeModelConnectionCLIContract(t *testing.T) {
 			"PATH=" + os.Getenv("PATH"),
 			"CLAUDE_CONFIG_DIR=" + config,
 			"ANTHROPIC_BASE_URL=" + proxy.URL,
-			"ANTHROPIC_AUTH_TOKEN=multica-fixture-token",
+			"ANTHROPIC_AUTH_TOKEN=" + claudeConnectionTestToken,
 			"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 			"DISABLE_AUTOUPDATER=1",
 			"HTTPS_PROXY=" + proxy.URL,
@@ -87,6 +91,42 @@ func TestClaudeModelConnectionCLIContract(t *testing.T) {
 		}
 		return cmd.CombinedOutput()
 	}
+
+	t.Run("proxy refuses missing or incorrect credentials", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			bearer string
+			apiKey bool
+		}{
+			{name: "missing bearer"},
+			{name: "wrong bearer", bearer: "Bearer wrong-fixture-token"},
+			{name: "bearer and API key", bearer: claudeConnectionTestAuthorization, apiKey: true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				endpoint := newClaudeConnectionFixture(t)
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL+"/v1/messages", strings.NewReader("{}"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.bearer != "" {
+					req.Header.Set("Authorization", tc.bearer)
+				}
+				if tc.apiKey {
+					req.Header.Set("x-api-key", "unused-fixture-key")
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode != http.StatusUnauthorized {
+					t.Errorf("credential check returned %d, want %d", resp.StatusCode, http.StatusUnauthorized)
+				}
+				endpoint.assertNoRequest(t)
+			})
+		}
+	})
 
 	t.Run("default sources load repo settings", func(t *testing.T) {
 		if output, err := run(t.TempDir(), "RC422_CONTROL"); err != nil {
@@ -165,6 +205,12 @@ func newClaudeConnectionFixture(t *testing.T) claudeConnectionFixture {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" {
 			http.NotFound(w, r)
+			return
+		}
+		authorization := r.Header.Values("Authorization")
+		if len(authorization) != 1 || authorization[0] != claudeConnectionTestAuthorization ||
+			len(r.Header.Values("x-api-key")) != 0 {
+			http.Error(w, "fixture requires its bearer token and no x-api-key", http.StatusUnauthorized)
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))

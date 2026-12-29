@@ -60,6 +60,32 @@ func TestNormalizeServerBaseURL(t *testing.T) {
 	}
 }
 
+func TestNormalizeServerBaseURLSendsCloudWebsiteToAPI(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"https://multica.ai":     "https://api.multica.ai",
+		"https://multica.ai/":    "https://api.multica.ai",
+		"https://Multica.AI":     "https://api.multica.ai",
+		"http://multica.ai":      "https://api.multica.ai",
+		"wss://multica.ai/ws":    "https://api.multica.ai",
+		"https://www.multica.ai": "https://api.multica.ai",
+		"https://app.multica.ai": "https://api.multica.ai",
+		"https://api.multica.ai": "https://api.multica.ai",
+		// Every other deployment keeps the address it was given.
+		"https://staging.multica.ai":     "https://staging.multica.ai",
+		"https://api-preview.multica.ai": "https://api-preview.multica.ai",
+		"https://multica.example.com":    "https://multica.example.com",
+		"https://multica.ai.example.com": "https://multica.ai.example.com",
+		"https://example.com/multica.ai": "https://example.com/multica.ai",
+	} {
+		got, err := NormalizeServerBaseURL(in)
+		if err != nil || got != want {
+			t.Errorf("NormalizeServerBaseURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
 func TestTriggerRestart_BrewLinuxCellarDeleted(t *testing.T) {
 	originalIsBrewInstall := isBrewInstall
 	originalGetBrewPrefix := getBrewPrefix
@@ -6814,7 +6840,10 @@ func TestHandleTask_AcksCancelAfterPollCancelled(t *testing.T) {
 		Agent:     &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, newTestTaskSlot(0))
+	d.updateGate = newUpdateGate(t.TempDir())
+	d.holdTask(task.ID)
+	d.handleTask(t.Context(), task, newTestTaskSlot(0))
+	d.releaseHeldTask(task.ID)
 
 	mu.Lock()
 	order := make([]string, len(callOrder))
@@ -6839,6 +6868,12 @@ func TestHandleTask_AcksCancelAfterPollCancelled(t *testing.T) {
 	if ackIdx < pollStatusIdx {
 		t.Fatalf("cancel-ack before the poll observed the cancellation (order: %v)", order)
 	}
+	d.claimMu.Lock()
+	settled := d.workSettledLocked()
+	d.claimMu.Unlock()
+	if !settled {
+		t.Fatal("accepted poll cancel-ack left work unsettled for the managed claim barrier")
+	}
 }
 
 // TestHandleTask_AcksCancelOnPostRunStatusCheck verifies cancel-ack is also
@@ -6846,14 +6881,23 @@ func TestHandleTask_AcksCancelAfterPollCancelled(t *testing.T) {
 // status check (the run finished before the poll noticed).
 func TestHandleTask_AcksCancelOnPostRunStatusCheck(t *testing.T) {
 	t.Parallel()
+	t.Run("accepted", func(t *testing.T) {
+		testManagedPostRunCancelAck(t, http.StatusOK, true)
+	})
+	t.Run("rejected", func(t *testing.T) {
+		testManagedPostRunCancelAck(t, http.StatusForbidden, false)
+	})
+}
 
+func testManagedPostRunCancelAck(t *testing.T, ackStatus int, wantSettled bool) {
+	t.Helper()
 	var ackCalls atomic.Int64
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/cancel-ack"):
 			ackCalls.Add(1)
-			w.WriteHeader(http.StatusOK)
+			w.WriteHeader(ackStatus)
 		case strings.HasSuffix(r.URL.Path, "/status"):
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
@@ -6883,10 +6927,19 @@ func TestHandleTask_AcksCancelOnPostRunStatusCheck(t *testing.T) {
 		Agent:     &AgentData{Name: "test-agent"},
 	}
 
-	d.handleTask(context.Background(), task, newTestTaskSlot(0))
+	d.updateGate = newUpdateGate(t.TempDir())
+	d.holdTask(task.ID)
+	d.handleTask(t.Context(), task, newTestTaskSlot(0))
+	d.releaseHeldTask(task.ID)
 
 	if got := ackCalls.Load(); got != 1 {
 		t.Fatalf("cancel-ack calls = %d, want 1", got)
+	}
+	d.claimMu.Lock()
+	settled := d.workSettledLocked()
+	d.claimMu.Unlock()
+	if settled != wantSettled {
+		t.Fatalf("work settled after cancel-ack HTTP %d = %v, want %v", ackStatus, settled, wantSettled)
 	}
 }
 

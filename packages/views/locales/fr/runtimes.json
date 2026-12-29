@@ -1,4 +1,17 @@
 {
+  "sandbox": {
+    "on": "Bac à sable activé",
+    "off": "Bac à sable désactivé",
+    "inside": "Dans le bac à sable",
+    "outside": "Hors du bac à sable",
+    "maintenance_machine": "Bac à sable désactivé · Maintenance de l’hôte",
+    "maintenance": "Maintenance de l’hôte, hors du bac à sable",
+    "unknown": "État du bac à sable inconnu",
+    "mixed": "États du bac à sable différents",
+    "mixed_compact": "Mixte",
+    "maintenance_compact": "Maintenance · désactivé",
+    "recovery": "Mettez en pause les nouvelles exécutions et définissez sandbox = \"on\" dans le fichier rc-run.toml de cette machine."
+  },
   "page": {
     "title": "Runtimes",
     "scope_mine": "Les miens",
@@ -240,14 +253,15 @@
     "diagnostics_cli": "CLI",
     "diagnostics_visibility": "Visibilité",
     "concurrency_title": "Concurrence",
+    "runtime_concurrency_label": "Concurrence du runtime",
     "concurrency_none": "Aucune limite",
     "concurrency_hint": "Nombre maximal d'exécutions simultanées pour tous les agents de ce runtime ({{min}}–{{max}}). Laissez vide pour ne pas limiter.",
     "toast_concurrency_failed": "Échec de la mise à jour de la limite de concurrence",
-    "daemon_limit_title": "Limite de la machine",
+    "daemon_limit_title": "Concurrence du daemon",
     "daemon_slots_usage": "{{active}} / {{max}} tâches en cours sur cette machine",
     "daemon_limit_hint": "Partagée par tous les runtimes de cette machine ({{min}}–{{max}}).",
     "daemon_limit_pending": "En attente de l'application de {{value}} par le daemon.",
-    "daemon_cap_warning": "La limite du runtime ({{cap}}) dépasse celle de la machine ({{max}}) : au plus {{max}} exécutions simultanées.",
+    "daemon_cap_warning": "La concurrence du runtime ({{cap}}) dépasse celle du daemon ({{max}}) : au plus {{max}} tâches peuvent s’exécuter simultanément.",
     "visibility_label": {
       "private": "Privé",
       "public": "Public",

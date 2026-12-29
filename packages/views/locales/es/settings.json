@@ -1,4 +1,32 @@
 {
+  "model_connections": {
+    "key_saved": "Hay una clave guardada.",
+    "key_replacement": "Si sustituyes la clave, las tareas en ejecución perderán el acceso al modelo.",
+    "save_before_test": "Guarda los cambios para hacer la prueba.",
+    "saved": "Conexión guardada.",
+    "runtime_changed_off": "Entorno guardado. Multica estará desactivado hasta que vuelvas a activar la conexión.",
+    "disable_impact": "Las tareas en ejecución perderán el acceso a la conexión de modelos de Multica.",
+    "keep_enabled": "Mantener activa",
+    "confirm_disable": "Confirmar desactivación",
+    "title": "Conexiones de modelos",
+    "loading": "Cargando la conexión del modelo...",
+    "load_failed": "No se pudo cargar la configuración de la conexión del modelo.",
+    "enabled": "Multica es la fuente predeterminada en el entorno de Claude seleccionado.",
+    "disabled": "Claude usa las credenciales del entorno de ejecución.",
+    "unavailable": "Las conexiones de modelos no están disponibles en este servidor.",
+    "runtime": "Entorno de Claude",
+    "choose_runtime": "Elige un entorno registrado",
+    "key": "Clave de Sub2API",
+    "save": "Guardar",
+    "enable": "Usar de forma predeterminada",
+    "test": "Probar",
+    "disable": "Desactivar",
+    "save_failed": "No se pudo guardar. Comprueba la clave y el registro del entorno.",
+    "testing": "Probando la clave guardada...",
+    "test_failed": "No se pudo acceder al modelo de Claude configurado.",
+    "test_passed": "La conexión tiene acceso al modelo de Claude configurado.",
+    "run_source": "Fuente del modelo: Multica"
+  },
   "issue_statuses": {
     "title": "Estados de tarea",
     "loading": "Cargando estados…",
@@ -1270,6 +1298,10 @@
         "label": "Tareas nuevas",
         "description": "Cuando se crea una tarea en un proyecto al que estás suscrito"
       },
+      "agent_handoffs": {
+        "label": "Traspasos entre agentes",
+        "description": "Cuando un agente asigna una tarea a otro agente o a un equipo"
+      },
       "agent_activity": {
         "label": "Actividad de agentes",
         "description": "Cuando falla una ejecución de agente, o una acción de app que pidió un agente se bloquea o caduca"
@@ -1284,11 +1316,19 @@
     },
     "browser": {
       "label": "Notificaciones del navegador",
-      "hint": "Permite que este navegador muestre avisos para las notificaciones de la bandeja de entrada y las respuestas del chat.",
       "enable": "Activar",
-      "granted": "Este navegador puede mostrar avisos de notificación.",
       "denied": "Bloqueado por tu navegador. Activa las notificaciones para este sitio en la configuración del navegador.",
-      "enabled_badge": "Activado"
+      "insecure": "Abre este sitio con HTTPS para activar las notificaciones.",
+      "install": "En el menú Compartir, elige «Añadir a pantalla de inicio» y abre Multica desde allí para activar las notificaciones.",
+      "unsupported": "Prueba con otro navegador que admita notificaciones.",
+      "permission": "Recibe avisos mientras la página esté conectada.",
+      "online": "Solo con la página conectada. Este sitio o navegador no admite notificaciones push.",
+      "available": "Recibe avisos incluso con la página cerrada.",
+      "active": "Notificaciones push activadas. Puedes cerrar la página.",
+      "failed": "No se pudieron actualizar los ajustes. Comprueba tu conexión e inténtalo de nuevo.",
+      "start": "Activar push",
+      "stop": "Desactivar push",
+      "retry": "Reintentar"
     }
   },
   "tokens": {

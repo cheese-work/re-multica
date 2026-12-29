@@ -23,6 +23,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentsecret"
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/daemonmirror"
 	"github.com/multica-ai/multica/server/internal/daemonws"
@@ -35,11 +36,12 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/modelconnection"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
-	"github.com/multica-ai/multica/server/pkg/agent"
+	agentpkg "github.com/multica-ai/multica/server/pkg/agent"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
@@ -424,8 +426,9 @@ func (h *Handler) verifyDaemonWorkspaceAccess(r *http.Request, workspaceID strin
 // Daemon Registration & Heartbeat
 
 type DaemonRegisterRequest struct {
-	WorkspaceID string `json:"workspace_id"`
-	DaemonID    string `json:"daemon_id"`
+	Sandboxes   map[string]*protocol.SandboxReport `json:"sandboxes,omitempty"`
+	WorkspaceID string                             `json:"workspace_id"`
+	DaemonID    string                             `json:"daemon_id"`
 	// LegacyDaemonIDs lists prior hostname-derived daemon_ids this machine
 	// may have registered under before switching to a persistent UUID. The
 	// handler merges any matching runtime rows into the new row so agents
@@ -792,7 +795,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if !roleAllowed(member.Role, "owner", "admin") {
+			if !capability.Can(member.Role, capability.RuntimeManageAny, capability.Resource{Visible: true, Listed: true}) {
 				writeError(w, http.StatusForbidden, "workspace administrator required")
 				return
 			}
@@ -937,6 +940,9 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 			metaMap["update_source"] = source
 		}
 		req.addHostMetadata(metaMap)
+		if report := req.Sandboxes[runtime.Type]; runtime.ProfileID == "" && validSandboxReport(report, time.Now()) {
+			metaMap["sandbox"] = report
+		}
 		metadata, _ := json.Marshal(metaMap)
 
 		var registered db.AgentRuntime
@@ -962,7 +968,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 						DaemonID:    strToText(req.DaemonID),
 						Name:        name,
 						RuntimeMode: "local",
-						Provider:    agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
+						Provider:    agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 						Status:      status,
 						DeviceInfo:  deviceInfo,
 						Metadata:    metadata,
@@ -1005,7 +1011,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "failed to register runtime")
 				return
 			}
-			provider = agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
+			provider = agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily)
 			inserted = prow.Inserted
 			registered = db.AgentRuntime{
 				ID:             prow.ID,
@@ -1202,7 +1208,7 @@ func (h *Handler) DaemonRegister(w http.ResponseWriter, r *http.Request) {
 					DaemonID:        strToText(req.DaemonID),
 					Name:            name,
 					RuntimeMode:     "local",
-					Provider:        agent.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
+					Provider:        agentpkg.ProfileRuntimeType(profile.RuntimeType, profile.ProtocolFamily),
 					Status:          "offline",
 					DeviceInfo:      strings.TrimSpace(req.DeviceName),
 					Metadata:        metadata,
@@ -1492,13 +1498,10 @@ func (h *Handler) GetDaemonWorkspaceRepos(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, workspaceReposResponse(workspaceID, ws.Repos, ws.Settings, h.cfg.GitExtraCACerts))
 }
 
-// daemonCredentialSeesWorkspaceConfig reports whether a daemon request may
-// read the workspace's repositories and settings. They configure the
-// workspace, which a guest is not shown (MUL-9420), so the person the
-// credential acts for (a PAT or JWT user, or the owner a daemon token is bound
-// to) must hold a non-guest role now. The membership cache cannot answer this:
-// it holds no role. Qoder-managed and pre-owner daemon tokens act for no
-// person and keep their access.
+// daemonCredentialSeesWorkspaceConfig checks current membership for a user
+// credential or owner-bound daemon token. The cache only tracks membership.
+// Qoder-managed and legacy tokens have no bound owner and keep their
+// workspace-scoped access.
 func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspaceID string) bool {
 	userID := requestUserID(r)
 	if middleware.DaemonWorkspaceIDFromContext(r.Context()) != "" {
@@ -1508,7 +1511,7 @@ func (h *Handler) daemonCredentialSeesWorkspaceConfig(r *http.Request, workspace
 		}
 	}
 	member, err := h.getWorkspaceMember(r.Context(), userID, workspaceID)
-	return err == nil && !projectaccess.IsGuestRole(member.Role)
+	return err == nil && capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true})
 }
 
 // setRuntimeOffline flips a runtime offline, recording the daemon's reason when
@@ -1616,6 +1619,7 @@ func (h *Handler) DaemonDeregister(w http.ResponseWriter, r *http.Request) {
 // not acknowledged (MUL-11328). Reason says why the daemon used HTTP; it is
 // only counted, and daemons that predate it omit it.
 type DaemonHeartbeatRequest struct {
+	Sandboxes     map[string]*protocol.SandboxReport     `json:"sandboxes,omitempty"`
 	ProviderHolds map[string]protocol.ProviderHoldReport `json:"provider_holds,omitempty"`
 	protocol.DaemonHeartbeatRequestPayload
 	RuntimeIDs []string `json:"runtime_ids"`
@@ -1958,6 +1962,7 @@ func (h *Handler) daemonHeartbeatBatch(w http.ResponseWriter, r *http.Request, r
 		if report, ok := req.ProviderHolds[entry.sentID]; ok {
 			payload.ProviderHold = &report
 		}
+		payload.Sandbox = req.Sandboxes[entry.sentID]
 		payload.RuntimeID = entry.canonicalID
 		ack, _, err := h.processHeartbeat(ctx, entry.canonicalID, payload, round)
 		if err != nil || ack == nil {
@@ -2041,6 +2046,11 @@ func (h *Handler) HandleDaemonWSHeartbeat(ctx context.Context, identity daemonws
 	ack, _, err := h.processHeartbeat(ctx, runtimeID, req, redisRound)
 	if err == nil && ack != nil {
 		ack.PendingRestart, ack.PendingMaxConcurrentTasks = h.Restarts.heartbeat(ctx, beat, runtimeID, redisRound)
+		// The hint is delivered by connection user, which an owner-bound daemon
+		// token does not set. An ownerless token's list is always empty.
+		if identity.UserID != "" || identity.DaemonTokenOwnerID == "" {
+			ack.ServerCapabilities = append(ack.ServerCapabilities, protocol.DaemonCapabilityLocalPRHintV1)
+		}
 	}
 	return ack, err
 }
@@ -2072,7 +2082,7 @@ func (h *Handler) daemonConnectionPrincipalIsMember(ctx context.Context, identit
 	if err != nil {
 		return false, err
 	}
-	if projectaccess.IsGuestRole(member.Role) {
+	if !capability.Can(member.Role, capability.RuntimeRead, capability.Resource{Visible: true, Listed: true}) {
 		return false, nil
 	}
 	h.cacheMembership(ctx, member)
@@ -2234,6 +2244,9 @@ func (h *Handler) processHeartbeat(ctx context.Context, runtimeID string, req pr
 	var m heartbeatMetrics
 
 	// All transports reach here only after runtime authorization.
+	if err := h.saveSandboxReport(ctx, runtimeID, req.Sandbox); err != nil {
+		slog.Warn("record runtime sandbox report", "runtime_id", runtimeID, "error", err)
+	}
 	if req.ProviderHold != nil {
 		var since pgtype.Timestamptz
 		if at := req.ProviderHold.Since; at != nil && !at.IsZero() {
@@ -3078,7 +3091,7 @@ func (h *Handler) finalizeClaimDelivery(
 		if aerr != nil {
 			return fmt.Errorf("re-read agent for delivery authorization: %w", aerr)
 		}
-		if agent.RuntimeID != task.RuntimeID {
+		if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
 			return &service.ClaimDeliveryAuthzError{
 				Reason: "error_agent_runtime_changed",
 				Detail: "agent runtime changed before delivery",
@@ -3135,6 +3148,12 @@ func (h *Handler) finalizeClaimDelivery(
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
+		if response != nil && response.observeDifficulty != nil {
+			if observeErr := response.observeDifficulty(ctx, response); observeErr != nil {
+				slog.Warn("observe difficulty routing", "task_id", uuidToString(task.ID), "error", observeErr)
+			}
+			response.observeDifficulty = nil
+		}
 		return receipt, nil, nil
 	}
 	var authzErr *service.ClaimDeliveryAuthzError
@@ -3156,6 +3175,10 @@ func (h *Handler) finalizeClaimDelivery(
 		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
 			"This agent's runtime cannot apply the run preset reserved for this task. Update the Multica CLI on that machine, then rerun it.",
 			taskfailure.ReasonAgentRuntimeVersionUnsupported, authzErr.Reason, http.StatusConflict, "daemon does not support run presets"), nil
+	case "error_pilot_route_ineligible":
+		return nil, h.failClaimedTaskBeforeLaunch(ctx, task,
+			"The runtime reservation or task pin changed before delivery.",
+			taskfailure.ReasonInvalidTaskIdentity, authzErr.Reason, http.StatusConflict, authzErr.Detail), nil
 	case "error_agent_runtime_changed":
 		failure := h.failClaimedTaskBeforeLaunch(
 			ctx, task,
@@ -3724,7 +3747,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// changing task state, but Agent mutations do not stay locked through HTTP
 	// response assembly. Recheck the freshly loaded Agent here so a rebind or
 	// owner change that committed after the claim cannot reach the daemon.
-	if agent.RuntimeID != task.RuntimeID {
+	if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
 		slog.Warn("daemon claim: agent runtime changed before delivery; refusing dispatch",
 			"task_id", uuidToString(task.ID),
 			"agent_id", uuidToString(task.AgentID),
@@ -3765,7 +3788,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// ever shown to humans.
 	legacySkillRedirects := !requestHasClientCapability(r, protocol.DaemonCapabilityPlatformSkillV1)
 	// A sealed setting that cannot be opened never launches: running without
-	// its credentials (or its MCP servers) would act as a different,
+	// its credentials (or its workspace MCP servers) would act as a different,
 	// misconfigured agent. A key this replica has not loaded yet (another
 	// replica already sealed with a newer key) is transient, so the claim is
 	// returned to the queue; any other failure is a key problem retrying
@@ -3793,44 +3816,41 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	}
 	customEnv, envErr := h.agentCustomEnv(agent)
 	customArgs, argsErr := h.agentCustomArgs(agent)
-	var mcpConfig json.RawMessage
-	var mcpErr error
-	if !isQuickCreateClaim {
-		mcpConfig, mcpErr = h.agentMcpConfig(agent)
-	}
-	if err := errors.Join(envErr, argsErr, mcpErr); err != nil {
+	if err := errors.Join(envErr, argsErr); err != nil {
 		return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 	}
-	// Fold in the workspace MCP servers this agent has been explicitly
-	// given (GH #6062). Skipped on quick-create (MUL-11485): filing an issue
-	// only runs `multica issue create` and never calls external MCP tools.
+	for key := range customEnv {
+		if isMcpConfigEnv(key) {
+			delete(customEnv, key)
+		}
+	}
+	var mcpConfig json.RawMessage
+	// Quick-create only runs the issue creation command.
 	if !isQuickCreateClaim {
-		if bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID); err != nil {
-			slog.Warn("daemon claim: load agent mcp servers failed; using agent mcp_config",
+		bound, err := h.Queries.ListEnabledAgentMcpServers(r.Context(), agent.ID)
+		if err != nil {
+			slog.Warn("daemon claim: load workspace MCP bindings failed",
 				"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-		} else if len(bound) > 0 {
-			bindings := make([]WorkspaceMcpBinding, 0, len(bound))
-			for _, server := range bound {
-				// A sealed entry that cannot be opened is a key problem, not a
-				// broken entry: fail like the agent's own settings rather than
-				// launch without a server the agent was given.
-				config, err := h.boundMcpServerConfig(agent.ID, server)
-				if err != nil {
-					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
-				}
-				bindings = append(bindings, WorkspaceMcpBinding{Name: server.Name, Config: config})
+		}
+		servers := make(map[string]json.RawMessage, len(bound))
+		for _, server := range bound {
+			config, err := h.boundMcpServerConfig(agent.ID, server)
+			if err != nil {
+				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failSecretUnavailable(err)
 			}
-			if resolved, err := ResolveAgentMcpConfig(bindings, mcpConfig); err != nil {
-				slog.Warn("daemon claim: resolve agent mcp servers failed; falling back to agent mcp_config",
+			if server.Name != "" && hasManagedJSON(config) {
+				servers[server.Name] = config
+			}
+		}
+		if len(servers) > 0 {
+			mcpConfig, err = json.Marshal(map[string]any{"mcpServers": servers})
+			if err != nil {
+				slog.Warn("daemon claim: encode workspace MCP bindings failed",
 					"task_id", uuidToString(task.ID), "agent_id", uuidToString(agent.ID), "error", err)
-			} else {
-				mcpConfig = resolved
 			}
 		}
 	}
-	// Layer the per-task overlay (set at enqueue from the initiator
-	// user's active integrations — currently Composio) on top of the
-	// agent's saved mcp_config. Skipped on quick-create (MUL-11485).
+	// Connected Apps supplies its own task-scoped gateway configuration.
 	var overlay json.RawMessage
 	var mcpConfigWithoutApps json.RawMessage
 	appsOverlayMerged := false
@@ -3863,7 +3883,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 		if merged, err := mergeMCPOverlay(mcpConfig, overlay); err != nil {
-			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; falling back to agent mcp_config", "task_id", uuidToString(task.ID), "error", err)
+			slog.Warn("daemon claim: merge runtime_mcp_overlay failed; keeping workspace MCP bindings", "task_id", uuidToString(task.ID), "error", err)
 		} else {
 			mcpConfigWithoutApps, appsOverlayMerged = mcpConfig, true
 			mcpConfig = merged
@@ -3888,7 +3908,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		Name:                  agent.Name,
 		Instructions:          agentInstructions,
 		CustomEnv:             customEnv,
-		CustomArgs:            customArgs,
+		CustomArgs:            agentpkg.WithoutMcpConfigOverrides(customArgs),
 		McpConfig:             mcpConfig,
 		AppsOverlayMerged:     appsOverlayMerged,
 		McpConfigWithoutApps:  mcpConfigWithoutApps,
@@ -3897,6 +3917,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		ServiceTier:           agent.ServiceTier.String,
 		RuntimeConfig:         runtimeConfig,
 		DisabledRuntimeSkills: disabledRuntimeSkillsFor(agent.DisabledRuntimeSkills, runtimeID, runtime.Provider),
+	}
+	if task.PilotModel.Valid {
+		resp.Agent.Model = task.PilotModel.String
 	}
 	// Snapshot the agent's persistent OpenClaw model override for this claim.
 	// It applies to every claim until changed or cleared; later edits do not
@@ -4069,7 +4092,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		legacyRuntimeRules := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusRulesV1)
 		stepCommands := !requestHasClientCapability(r, protocol.DaemonCapabilityWorkflowStatusMapV1)
 		projectWorkflow := h.claimProjectWorkflow(r.Context(), issue, task, legacyRuntimeRules, stepCommands)
-		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); err != nil {
+		if denied, err := h.applyStepRunPreset(r.Context(), task, issue, agent, runtime, &resp); errors.Is(err, errStepPresetCatalogPending) {
+			// Stale reclaim gives discovery time and preserves the first delivery
+			// deadline if the runtime keeps failing to report a usable catalog.
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+				outcome:           "waiting_step_preset_catalog",
+				status:            http.StatusServiceUnavailable,
+				message:           err.Error(),
+				awaitStaleReclaim: true,
+			}
+		} else if err != nil {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.rejectClaimSourceLoad(r.Context(), task, err, "step run preset", task.WorkflowStep.String)
 		} else if denied != "" {
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(r.Context(), task,
@@ -4357,7 +4389,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 
 		// Resolve the prior agent session / workdir to resume when the
 		// agent's issue session policy allows it.
-		allowIssueResume := !agentStartsFreshIssueSessions(agent.RuntimeConfig)
+		allowIssueResume := !task.PilotRuntimeID.Valid && !agentStartsFreshIssueSessions(agent.RuntimeConfig)
 		if allowIssueResume && task.RerunOfTaskID.Valid && !service.IsFreshRerun(*task) {
 			// Manual retry: resume precisely from the source task the user
 			// clicked, NOT the most-recent (agent, issue) row — a parallel task
@@ -4540,6 +4572,10 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			}
 		}
 
+		resp.observeDifficulty = func(ctx context.Context, delivered *AgentTaskResponse) error {
+			return h.recordDifficultyRouting(ctx, task, issue, agent, runtime, delivered)
+		}
+
 		// A cold start on an issue nobody has commented on gets the issue
 		// record with the claim, in place of its opening reads (MUL-11514).
 		// Decided after the resume source, since only a run that resumes
@@ -4640,6 +4676,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		}
 		projectCtx.applyTo(&resp)
 		resp.IsProjectMainChat = cs.IsProjectMain
+		if cs.IsProjectMain && cs.CreatorID.Valid {
+			if owner, uerr := h.Queries.GetUser(r.Context(), cs.CreatorID); uerr == nil {
+				if lang := strings.TrimSpace(owner.Language.String); lang != "" {
+					tag, _ := service.ResolveSupportedUILocale(lang)
+					resp.ProjectChatMemberLocale = tag
+				}
+			}
+		}
 		forceFresh := task.ForceFreshSession || service.IsIsolatedProjectCheckinTask(*task)
 		if !forceFresh && !task.ChannelContextRevision.Valid {
 			// Resume chat sessions only when the stored pointer was produced
@@ -5831,6 +5875,15 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 			DispatchedAt: pgtype.Timestamptz{Time: generation, Valid: true},
 		}
 	}
+	selected, selectionErr := h.ModelConnections.Selected(r.Context(), parseUUID(workspaceID), startTask.RuntimeID)
+	if selectionErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "model connection selection unavailable")
+		return
+	}
+	if selected && (legacy || !slices.Contains(req.Capabilities, modelconnection.Capability)) {
+		writeError(w, http.StatusPreconditionFailed, "this runtime requires daemon support for model leases")
+		return
+	}
 	// Check the requested generation before a cleanup guard can mutate a claim.
 	waiting, waitErr := h.Queries.TaskWaitingForProcessCleanup(r.Context(), startTask.ID)
 	if waitErr != nil {
@@ -5915,6 +5968,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	resp := taskToResponse(*task, workspaceID)
 	// Also true for a replayed start: the first one published it.
 	resp.StartProgressPublished = true
+	resp.ModelConnection = selected
 	var result struct {
 		ProcessCleanupCapability string `json:"process_cleanup_capability"`
 	}
@@ -6175,6 +6229,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	// input is not silently dropped. Agent replays are restricted to explicit
 	// mentions and recorded worker inputs; see reconcileCommentsOnCompletion.
 	h.reconcileCommentsOnCompletion(r.Context(), task)
+	h.recheckCIReview(r.Context(), task.IssueID, true)
 	// Reconcile deliberate inputs first: their follow-up is already a next step.
 	if err := (&service.IssueWakeupService{Tasks: h.TaskService}).RecoverFinishedIssue(r.Context(), *task); err != nil {
 		slog.Warn("finished-issue recovery failed; stopped-issue check remains available", "error", err, "task_id", taskID)
@@ -6804,6 +6859,12 @@ func (h *Handler) ReportTaskUsage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !req.Snapshot && updated {
+		if err := h.recordDifficultyCost(r.Context(), task, req.Usage); err != nil {
+			slog.Warn("observe difficulty cost", "task_id", taskID, "error", err)
+		}
+	}
+
 	if updated {
 		// This invalidates the existing task and issue-usage queries without
 		// broadcasting token counts or changing task progress/status.
@@ -6923,7 +6984,6 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request, taskID, works
 		writeJSON(w, http.StatusOK, taskToResponse(*task, workspaceID))
 		return
 	}
-	h.TaskService.NotifyTaskFinished(*task)
 
 	// Best-effort revoke of the mat_ task token minted at claim. Same
 	// rationale as CompleteTask — eager deletion shrinks the post-

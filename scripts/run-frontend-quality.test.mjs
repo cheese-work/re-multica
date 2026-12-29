@@ -9,6 +9,7 @@ test("CHECKS covers every required frontend quality gate", () => {
   const commands = CHECKS.map((check) => [check.command, ...check.args].join(" "));
   for (const required of [
     "pnpm test:scripts",
+    "scripts/check-test-clock.mjs",
     "scripts/check-ui-wildcard-exports.mjs",
     "scripts/check-ui-radius-tokens.mjs",
     "scripts/check-ui-visual-tokens.mjs",

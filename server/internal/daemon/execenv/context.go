@@ -159,6 +159,17 @@ func writeWorkspacesRootMarkerAtomic(path string, data []byte) error {
 // state for local_directory tasks. Callers that don't need cleanup —
 // cloud-mode tasks whose envRoot is wiped wholesale by the GC loop — may
 // pass nil to skip the bookkeeping entirely.
+// InstallManagedClaudeSkills renders assigned workspace skills in the clean
+// user config directory used for managed Claude.
+func InstallManagedClaudeSkills(config string, ctx TaskContextForEnv) ([]string, map[string]string, error) {
+	dirs := make(map[string]string)
+	if classifyTask(ctx) == kindQuickCreate || len(ctx.AgentSkills) == 0 {
+		return nil, dirs, nil
+	}
+	names, err := writeSkillFilesWithNamesTracked(filepath.Join(config, "skills"), ctx.AgentSkills, nil, dirs)
+	return names, dirs, err
+}
+
 func writeContextFiles(workDir, provider string, ctx TaskContextForEnv, manifest *sidecarManifest) ([]string, error) {
 	return writeContextFilesTracked(workDir, provider, ctx, manifest, nil)
 }

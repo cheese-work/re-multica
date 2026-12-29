@@ -29,23 +29,45 @@ func roleLines(data string) map[string]int {
 		line = strings.TrimSpace(line)
 		// JSX accessibility roles are unrelated to workspace authorization.
 		// Remove only literal attributes; expressions still get scanned.
-		line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
-			value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
-			if value == "owner" || value == "admin" || value == "member" || value == "guest" {
-				return attribute
-			}
-			return ""
-		})
+		if strings.Contains(line, "role") && strings.ContainsAny(line, "\"'") {
+			line = literalRoleAttribute.ReplaceAllStringFunc(line, func(attribute string) string {
+				value := literalRoleAttribute.FindStringSubmatch(attribute)[1]
+				if value == "owner" || value == "admin" || value == "member" || value == "guest" {
+					return attribute
+				}
+				return ""
+			})
+		}
+		// The push query returns only the membership value. Its consumer uses capability.Can.
+		if line == "m.role AS membership" {
+			continue
+		}
 		original := line
-		line = memberActorComparison.ReplaceAllString(line, "")
-		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
-		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !roleSource.MatchString(line) {
+		// Both forms of the provenance comparison require a quoted member
+		// literal. The capability expression starts with this exact call.
+		if strings.Contains(strings.ToLower(line), "member") && strings.ContainsAny(line, "\"'") {
+			line = memberActorComparison.ReplaceAllString(line, "")
+		}
+		if strings.Contains(line, "capability.Can(") {
+			line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
+		}
+		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "--") || strings.HasPrefix(line, "*") || !hasRoleSource(line) {
 			continue
 		}
 		sum := sha256.Sum256([]byte(strings.Join(strings.Fields(original), " ")))
 		out[hex.EncodeToString(sum[:])]++
 	}
 	return out
+}
+
+// Each roleSource alternative contains one of these ASCII fragments.
+// Use "gue" so the prefilter also accepts the Unicode fold of s in guest.
+func hasRoleSource(line string) bool {
+	lower := strings.ToLower(line)
+	return (strings.Contains(lower, "role") ||
+		strings.Contains(lower, "owner") || strings.Contains(lower, "admin") ||
+		strings.Contains(lower, "member") || strings.Contains(lower, "gue")) &&
+		roleSource.MatchString(line)
 }
 
 // Baseline maintenance after merging current main:
@@ -99,17 +121,31 @@ func TestRoleBaseline(t *testing.T) {
 	}
 }
 
-// Squad member roles are free-text roster labels, separate from workspace membership roles.
-// Exempt only the exact projection and insert lines that carry them through inert setup.
-var setupRosterLabelLines = map[string]string{
+// These exact lines carry role data without deciding access. Squad roster
+// labels are free text. The realtime membership query projects the role
+// for the capability check in Go.
+var roleDataLines = map[string]string{
+	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
+	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
+	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// Inbox queries apply capability.BuiltInGrantees to the current database
+	// snapshot. The bound sets come from Go's policy, including after demotion.
+	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
+AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+	// This is the inbox recipient discriminator, which is separate from its grants.
+	"server/cmd/server/read_volume_inbox.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
 
+// Anthropic's message field is input to protocol validation, independent of workspace authorization.
+const anthropicMessageField = `"messages": {"role", "content"},`
+
 func rolePolicyLines(path, data string) map[string]int {
 	lines := roleLines(data)
-	for hash, count := range roleLines(setupRosterLabelLines[path]) {
+	for hash, count := range roleLines(roleDataLines[path]) {
 		if lines[hash] <= count {
 			delete(lines, hash)
 		} else {
@@ -167,18 +203,29 @@ func roleSources(t *testing.T, root string) map[string]map[string]int {
 	return actual
 }
 
-func TestRoleScannerSetupRosterLabels(t *testing.T) {
-	for path, labels := range setupRosterLabelLines {
-		if len(rolePolicyLines(path, labels)) != 0 {
-			t.Errorf("roster labels flagged in %s", path)
+func TestRoleScannerRoleDataLines(t *testing.T) {
+	for path, data := range roleDataLines {
+		if len(rolePolicyLines(path, data)) != 0 {
+			t.Errorf("role data flagged in %s", path)
 		}
-		if len(rolePolicyLines("server/pkg/db/queries/other.sql", labels)) == 0 {
-			t.Errorf("roster label exception leaked outside %s", path)
+		if len(rolePolicyLines("server/pkg/db/queries/other.sql", data)) == 0 {
+			t.Errorf("role data exception leaked outside %s", path)
 		}
 		policy := "WHERE m.role = 'admin'"
-		if !reflect.DeepEqual(rolePolicyLines(path, labels+"\n"+policy), roleLines(policy)) {
-			t.Errorf("roster labels hid a role decision in %s", path)
+		if !reflect.DeepEqual(rolePolicyLines(path, data+"\n"+policy), roleLines(policy)) {
+			t.Errorf("role data hid a role decision in %s", path)
 		}
+	}
+}
+
+func TestAnthropicMessageFieldDoesNotMaskMembership(t *testing.T) {
+	path := "server/internal/modelconnection/proxy.go"
+	policy := `if m.Role == "admin" {}`
+	if !reflect.DeepEqual(rolePolicyLines(path, anthropicMessageField+"\n"+policy), roleLines(policy)) {
+		t.Fatal("Anthropic field exception masked a membership decision")
+	}
+	if len(rolePolicyLines("server/internal/modelconnection/other.go", anthropicMessageField)) != 1 {
+		t.Fatal("Anthropic field exception leaked to another file")
 	}
 }
 
@@ -231,7 +278,7 @@ func TestRoleScanner(t *testing.T) {
 	if len(roleLines(`<span role="status" hidden={myRole === "member"} />`)) == 0 {
 		t.Fatal("ARIA filtering hid a membership expression")
 	}
-	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`} {
+	for _, source := range []string{`if m.Role == "admin" {}`, "if (viewer.role\n === 'guest') {}", `roleAllowed(role, "owner", "admin")`, `WHERE m.role IN ('owner', 'admin')`, `case "owner":`, `myROLEName`, `外role部`, `IsWorkspaceAdmin(viewer)`, `case "gueſt":`} {
 		if len(roleLines(source)) == 0 {
 			t.Errorf("missed %s", source)
 		}

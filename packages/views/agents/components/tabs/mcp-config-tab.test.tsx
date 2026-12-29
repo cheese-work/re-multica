@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Agent, AgentRuntime } from "@multica/core/types";
@@ -118,21 +118,18 @@ function TestShell({ children }: { children: React.ReactNode }) {
 
 function renderTab(
   overrides: Partial<Agent> = {},
-  onSave = vi.fn().mockResolvedValue(undefined),
   runtime: AgentRuntime | null = null,
   currentUserId: string | null = "user-1",
 ) {
-  const result = render(
+  return render(
     <TestShell>
       <McpConfigTab
         agent={{ ...baseAgent, ...overrides }}
         runtime={runtime}
         currentUserId={currentUserId}
-        onSave={onSave}
       />
     </TestShell>,
   );
-  return { ...result, onSave };
 }
 
 const onlineRuntime: AgentRuntime = {
@@ -191,505 +188,10 @@ describe("McpConfigTab", () => {
     expect(screen.getByLabelText("Streamable HTTP")).toBeInTheDocument();
     expect(screen.getByText("STDIO")).toBeVisible();
     expect(screen.getByText("Streamable HTTP")).toBeVisible();
-    expect(screen.getByRole("heading", { name: /managed by multica/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /legacy mcp servers/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /inherited from runtime/i })).toBeInTheDocument();
-    expect(screen.queryByLabelText(/MCP config JSON editor/i)).not.toBeInTheDocument();
-  });
-
-  it("renames a managed server inline without changing its configuration", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab({
-      mcp_config: {
-        version: 1,
-        mcpServers: {
-          fetch: { command: "uvx", args: ["mcp-server-fetch"] },
-        },
-      },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /rename server fetch/i }),
-    );
-    const input = screen.getByRole("textbox", { name: "Rename server" });
-    await user.clear(input);
-    await user.type(input, "fetch-v2");
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        version: 1,
-        mcpServers: {
-          "fetch-v2": { command: "uvx", args: ["mcp-server-fetch"] },
-        },
-      },
-    });
-  });
-
-  it("preserves a refreshed server config when an inline rename is submitted", async () => {
-    const user = userEvent.setup();
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    const initialConfig = {
-      version: 1,
-      mcpServers: {
-        fetch: { command: "uvx", args: ["old"] },
-      },
-    };
-    const view = renderTab({ mcp_config: initialConfig }, onSave);
-
-    await user.click(
-      screen.getByRole("button", { name: /rename server fetch/i }),
-    );
-    const input = screen.getByRole("textbox", { name: "Rename server" });
-    await user.clear(input);
-    await user.type(input, "fetch-v2");
-
-    view.rerender(
-      <TestShell>
-        <McpConfigTab
-          agent={{
-            ...baseAgent,
-            mcp_config: {
-              version: 1,
-              mcpServers: {
-                fetch: { command: "uvx", args: ["new"] },
-              },
-            },
-          }}
-          runtime={null}
-          currentUserId="user-1"
-          onSave={onSave}
-        />
-      </TestShell>,
-    );
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        version: 1,
-        mcpServers: {
-          "fetch-v2": { command: "uvx", args: ["new"] },
-        },
-      },
-    });
-  });
-
-  it("rejects a managed rename when refreshed data removed the original server", async () => {
-    const user = userEvent.setup();
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    const otherContainer = { fetch: { command: "other-mcp-server" } };
-    const view = renderTab({
-      mcp_config: {
-        mcpServers: { fetch: { command: "uvx" } },
-        mcp: otherContainer,
-      },
-    }, onSave);
-
-    await user.click(screen.getByRole("button", { name: /rename server fetch/i }));
-    const input = screen.getByRole("textbox", { name: "Rename server" });
-    await user.clear(input);
-    await user.type(input, "fetch-v2");
-
-    // Removing the original entry reveals the same name in another supported
-    // container. The draft must not rename this different server or recreate
-    // the deleted entry from its stale snapshot.
-    view.rerender(
-      <TestShell>
-        <McpConfigTab
-          agent={{ ...baseAgent, mcp_config: { mcp: otherContainer } }}
-          runtime={null}
-          currentUserId="user-1"
-          onSave={onSave}
-        />
-      </TestShell>,
-    );
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not rename the MCP server");
-    expect(onSave).not.toHaveBeenCalled();
-    expect(input).toHaveValue("fetch-v2");
-    expect(input).not.toBeDisabled();
-  });
-
-  it("validates every managed rename branch and cancels a no-op", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab({
-      mcp_config: {
-        version: 1,
-        mcpServers: {
-          fetch: { command: "uvx" },
-          docs: { url: "https://example.test/mcp" },
-        },
-      },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /rename server fetch/i }),
-    );
-    const input = screen.getByRole("textbox", { name: "Rename server" });
-
-    await user.clear(input);
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-    expect(screen.getByText("Enter a server name.")).toBeInTheDocument();
-
-    await user.type(input, "bad name");
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-    expect(
-      screen.getByText("Use only letters, numbers, hyphens, and underscores."),
-    ).toBeInTheDocument();
-
-    await user.clear(input);
-    await user.type(input, "docs");
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-    expect(
-      screen.getByText("A server with this name already exists."),
-    ).toBeInTheDocument();
-    expect(onSave).not.toHaveBeenCalled();
-
-    await user.clear(input);
-    await user.type(input, "fetch");
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-    expect(screen.queryByRole("textbox", { name: "Rename server" })).toBeNull();
-    expect(onSave).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { reason: "an API error", error: new Error("Rename failed"), message: "Rename failed" },
-    { reason: "an empty error", error: new Error(""), message: "Could not rename the MCP server" },
-    { reason: "a non-Error rejection", error: null, message: "Could not rename the MCP server" },
-  ])("keeps a managed server rename open after $reason", async ({ error, message }) => {
-    const user = userEvent.setup();
-    const onSave = vi.fn().mockRejectedValueOnce(error);
-    renderTab(
-      {
-        mcp_config: {
-          version: 1,
-          mcpServers: {
-            fetch: { command: "uvx", args: ["mcp-server-fetch"] },
-          },
-        },
-      },
-      onSave,
-    );
-
-    await user.click(
-      screen.getByRole("button", { name: /rename server fetch/i }),
-    );
-    const input = screen.getByRole("textbox", { name: "Rename server" });
-    await user.clear(input);
-    await user.type(input, "fetch-v2");
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(message);
-    expect(input).toHaveValue("fetch-v2");
-    expect(input).not.toBeDisabled();
-  });
-
-  it("blocks competing managed actions while an inline rename is pending", async () => {
-    const user = userEvent.setup();
-    let finishRename!: () => void;
-    const onSave = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finishRename = resolve;
-        }),
-    );
-    renderTab(
-      {
-        mcp_config: {
-          version: 1,
-          mcpServers: {
-            fetch: { command: "uvx" },
-            docs: { url: "https://example.test/mcp" },
-          },
-        },
-      },
-      onSave,
-    );
-
-    await user.click(
-      screen.getByRole("button", { name: /rename server fetch/i }),
-    );
-    const input = screen.getByRole("textbox", { name: "Rename server" });
-    await user.clear(input);
-    await user.type(input, "fetch-v2");
-    await user.click(screen.getByRole("button", { name: "Save name" }));
-
-    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
-    expect(input).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Save name" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel rename" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Add MCP/i })).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: /rename server docs/i }),
-    ).toBeDisabled();
-
-    finishRename();
-    await waitFor(() =>
-      expect(screen.queryByRole("textbox", { name: "Rename server" })).toBeNull(),
-    );
-  });
-
-  it("adds one stdio server through the form and preserves historical top-level data", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab({ mcp_config: { version: 1 } });
-
-    await user.click(screen.getByRole("button", { name: /add mcp/i }));
-    await user.type(screen.getByLabelText("Server name"), "fetch");
-    await user.type(screen.getByLabelText("Command"), "uvx");
-    await user.click(screen.getByRole("button", { name: "Add" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        version: 1,
-        mcpServers: { fetch: { command: "uvx" } },
-      },
-    });
-  });
-
-  it("opens a new agent MCP dialog without displaying validation errors", async () => {
-    const user = userEvent.setup();
-    renderTab();
-
-    await user.click(screen.getByRole("button", { name: /add mcp/i }));
-
-    expect(screen.getByLabelText("Server name")).not.toHaveAttribute("aria-invalid");
-    expect(screen.getByLabelText("Command")).not.toHaveAttribute("aria-invalid");
-    expect(screen.queryByText("Enter a server name.")).toBeNull();
-    expect(screen.queryByText(/Enter the command used/)).toBeNull();
-  });
-
-  it("adds one HTTP server through JSON mode", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab();
-
-    await user.click(screen.getByRole("button", { name: /add mcp/i }));
-    await user.type(screen.getByLabelText("Server name"), "weather");
-    await user.click(screen.getByRole("tab", { name: "JSON" }));
-    fireEvent.change(screen.getByLabelText(/MCP server JSON configuration/i), {
-      target: {
-        value: JSON.stringify({
-          type: "http",
-          url: "https://example.invalid/mcp",
-        }),
-      },
-    });
-    await user.click(screen.getByRole("button", { name: "Add" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        mcpServers: {
-          weather: {
-            type: "http",
-            url: "https://example.invalid/mcp",
-          },
-        },
-      },
-    });
-  });
-
-  it("edits one historical server without replacing its siblings", async () => {
-    const user = userEvent.setup();
-    const existing = {
-      version: 1,
-      mcpServers: {
-        fetch: {
-          command: "uvx",
-          timeout: 30,
-          tools: { include: ["fetch_url"] },
-        },
-        docs: { url: "https://example.test/mcp" },
-      },
-    };
-    const { onSave } = renderTab({ mcp_config: existing });
-
-    await user.click(
-      screen.getByRole("button", { name: /edit configuration fetch/i }),
-    );
-    expect(screen.queryByLabelText("Server name")).not.toBeInTheDocument();
-    const command = screen.getByLabelText("Command");
-    await user.clear(command);
-    await user.type(command, "npx");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        version: 1,
-        mcpServers: {
-          fetch: {
-            timeout: 30,
-            tools: { include: ["fetch_url"] },
-            command: "npx",
-          },
-          docs: { url: "https://example.test/mcp" },
-        },
-      },
-    });
-  });
-
-  it("round-trips empty stdio arguments and environment values", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab({
-      mcp_config: {
-        mcpServers: {
-          fetch: {
-            command: "uvx",
-            args: [""],
-            env: { EMPTY_VALUE: "" },
-          },
-        },
-      },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /edit configuration fetch/i }),
-    );
-    expect(screen.getByLabelText("Startup arguments 1")).toHaveValue("");
-    expect(
-      screen.getByLabelText("Environment variables: Value 1"),
-    ).toHaveValue("");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        mcpServers: {
-          fetch: {
-            command: "uvx",
-            args: [""],
-            env: { EMPTY_VALUE: "" },
-          },
-        },
-      },
-    });
-  });
-
-  it("preserves leading, middle, and trailing empty stdio arguments", async () => {
-    const user = userEvent.setup();
-    const args = ["", "2222", "", "333", ""];
-    const { onSave } = renderTab({
-      mcp_config: {
-        mcpServers: {
-          fetch: { command: "uvx", args },
-        },
-      },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /edit configuration fetch/i }),
-    );
-    for (const [index, value] of args.entries()) {
-      expect(screen.getByLabelText(`Startup arguments ${index + 1}`)).toHaveValue(
-        value,
-      );
-    }
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        mcpServers: {
-          fetch: { command: "uvx", args },
-        },
-      },
-    });
-  });
-
-  it("saves leading, middle, and trailing empty rows added in the form", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab({
-      mcp_config: {
-        mcpServers: {
-          fetch: { command: "uvx" },
-        },
-      },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /edit configuration fetch/i }),
-    );
-    const addArgument = screen.getByRole("button", { name: "Add argument" });
-    for (let index = 0; index < 5; index += 1) {
-      await user.click(addArgument);
-    }
-    await user.type(screen.getByLabelText("Startup arguments 2"), "2222");
-    await user.type(screen.getByLabelText("Startup arguments 4"), "333");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        mcpServers: {
-          fetch: { command: "uvx", args: ["", "2222", "", "333", ""] },
-        },
-      },
-    });
-  });
-
-  it("round-trips empty HTTP header values", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab({
-      mcp_config: {
-        mcpServers: {
-          docs: {
-            type: "http",
-            url: "https://example.test/mcp",
-            headers: { "X-Empty": "" },
-          },
-        },
-      },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /edit configuration docs/i }),
-    );
-    expect(screen.getByLabelText("HTTP headers: Value 1")).toHaveValue("");
-    await user.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(onSave).toHaveBeenCalledWith({
-      mcp_config: {
-        mcpServers: {
-          docs: {
-            type: "http",
-            url: "https://example.test/mcp",
-            headers: { "X-Empty": "" },
-          },
-        },
-      },
-    });
-  });
-
-  it("deletes the last managed server only after confirmation", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab({
-      mcp_config: { mcpServers: { fetch: { command: "uvx" } } },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: /delete mcp server fetch/i }),
-    );
-    expect(screen.getByText(/runtime servers are not affected/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /delete server/i }));
-
-    expect(onSave).toHaveBeenCalledWith({ mcp_config: null });
-  });
-
-  it("blocks invalid single-server JSON", async () => {
-    const user = userEvent.setup();
-    const { onSave } = renderTab();
-
-    await user.click(screen.getByRole("button", { name: /add mcp/i }));
-    await user.type(screen.getByLabelText("Server name"), "broken");
-    await user.click(screen.getByRole("tab", { name: "JSON" }));
-    fireEvent.change(screen.getByLabelText(/MCP server JSON configuration/i), {
-      target: { value: "{not json" },
-    });
-
-    expect(screen.queryByText(/invalid json/i)).toBeNull();
-    const addButton = screen.getByRole("button", { name: "Add" });
-    expect(addButton).toBeEnabled();
-
-    await user.click(addButton);
-
-    expect(screen.getByText(/invalid json/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/MCP server JSON configuration/i)).toHaveFocus();
-    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByText(/to use these servers in runs/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /add mcp|rename server|edit configuration|delete mcp/i })).toBeNull();
   });
 
   it("lists inherited MCP servers discovered from the assigned runtime", async () => {
@@ -702,7 +204,7 @@ describe("McpConfigTab", () => {
       mcpSupported: true,
     });
 
-    renderTab({}, undefined, onlineRuntime);
+    renderTab({}, onlineRuntime);
 
     const row = (await screen.findByText("linear")).closest("li")!;
     expect(within(row).getByText("Streamable HTTP")).toBeVisible();
@@ -713,7 +215,7 @@ describe("McpConfigTab", () => {
       new ApiError("insufficient permissions", 403, "Forbidden"),
     );
 
-    renderTab({}, undefined, onlineRuntime);
+    renderTab({}, onlineRuntime);
 
     expect(
       await screen.findByText(
@@ -723,7 +225,7 @@ describe("McpConfigTab", () => {
   });
 
   it("does not discover MCP servers for another member's private runtime", async () => {
-    renderTab({}, undefined, { ...onlineRuntime, owner_id: "user-2" }, "admin-1");
+    renderTab({}, { ...onlineRuntime, owner_id: "user-2" }, "admin-1");
 
     expect(
       await screen.findByText(
@@ -738,7 +240,7 @@ describe("McpConfigTab", () => {
       new Error("daemon did not respond within 3 minutes"),
     );
 
-    renderTab({}, undefined, onlineRuntime);
+    renderTab({}, onlineRuntime);
 
     expect(
       await screen.findByText(
@@ -822,13 +324,14 @@ describe("McpConfigTab workspace servers", () => {
     await waitFor(() => expect(mockRemoveServer).toHaveBeenCalledWith("srv-1"));
   });
 
-  it("marks an assigned server the agent overrides by name", async () => {
+  it("keeps a same-named workspace assignment enabled", async () => {
     workspaceMcp.assigned = [wsServer({ name: "linear", enabled: true })];
     renderTab({
       mcp_config: { mcpServers: { linear: { url: "https://agent.example" } } },
     });
 
-    expect(await screen.findByText("Overridden")).toBeInTheDocument();
+    expect(await screen.findByRole("switch", { name: /enable linear/i })).toBeChecked();
+    expect(screen.queryByText("Overridden")).toBeNull();
   });
 
   // A member without edit rights can still read what the agent runs with —
@@ -849,7 +352,6 @@ describe("McpConfigTab workspace servers", () => {
           }}
           runtime={null}
           canEdit={false}
-          onSave={vi.fn()}
         />
       </TestShell>,
     );
@@ -875,7 +377,7 @@ describe("McpConfigTab workspace servers", () => {
 });
 
 // The runtime section's Overridden badge has to reflect the REAL precedence:
-// runtime < (assigned workspace servers + the agent's own).
+// Enabled workspace assignments take precedence in supported runtimes.
 describe("McpConfigTab effective set", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -889,7 +391,7 @@ describe("McpConfigTab effective set", () => {
       mcpSupported: true,
       mcpServers: [{ name: "fetch", transport: "stdio", enabled: true, source: "runtime" }],
     });
-    renderTab({ mcp_config: null }, vi.fn(), onlineRuntime);
+    renderTab({ mcp_config: null }, onlineRuntime);
 
     expect(
       await screen.findByText("Overridden by Multica"),
@@ -903,7 +405,7 @@ describe("McpConfigTab effective set", () => {
       mcpSupported: true,
       mcpServers: [{ name: "fetch", transport: "stdio", enabled: true, source: "runtime" }],
     });
-    renderTab({ mcp_config: null }, vi.fn(), onlineRuntime);
+    renderTab({ mcp_config: null }, onlineRuntime);
 
     // "fetch" renders twice — once as the (disabled) assignment, once as the
     // runtime's own server — which is exactly the state under test.
@@ -911,16 +413,16 @@ describe("McpConfigTab effective set", () => {
     expect(screen.queryByText("Overridden by Multica")).toBeNull();
   });
 
-  // Antigravity keeps its own server on a name clash and the daemon fails
-  // the run, so the badge must not promise that Multica's server wins.
+  // Antigravity keeps its own server on a name clash, so the badge must not
+  // promise that Multica's server wins.
   it("marks a same-named Antigravity runtime server as a conflict", async () => {
     mockRuntimeCapabilities.mockResolvedValue({
       mcpSupported: true,
       mcpServers: [{ name: "fetch", transport: "stdio", enabled: true, source: "User config" }],
     });
+    workspaceMcp.assigned = [wsServer({ name: "fetch", enabled: true })];
     renderTab(
-      { mcp_config: { mcpServers: { fetch: { command: "uvx" } } } },
-      vi.fn(),
+      {},
       { ...onlineRuntime, provider: "antigravity" },
     );
 
@@ -931,47 +433,4 @@ describe("McpConfigTab effective set", () => {
     ).toBeInTheDocument();
   });
 
-  // Same transport hazard as before, reached through the SAVED config: the
-  // form emits `type: "http"`, so neither entry may be editable through it.
-  // `websocket` is the one that catches using mcpTransport() for this.
-  it.each([
-    ["sse", { type: "sse", url: "https://sse.example" }],
-    ["websocket", { type: "websocket", url: "wss://example.test" }],
-  ])("edits an agent's %s server through JSON, not the form", async (_label, entry) => {
-    const user = userEvent.setup();
-    renderTab({ mcp_config: { mcpServers: { streamy: entry } } });
-
-    await user.click(
-      screen.getByRole("button", { name: /edit configuration streamy/i }),
-    );
-
-    expect(screen.getByRole("tab", { name: "JSON" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-  });
-
-  // The common shapes must stay on the form — this guard is about entries the
-  // form would CHANGE, not a general retreat to the JSON editor.
-  it.each([
-    ["stdio", { command: "uvx" }],
-    ["typed http", { type: "http", url: "https://mcp.example" }],
-    ["untyped url", { url: "https://mcp.example" }],
-  ])("keeps editing a %s server on the form", async (_label, entry) => {
-    const user = userEvent.setup();
-    renderTab({ mcp_config: { mcpServers: { normal: entry } } });
-
-    await user.click(
-      screen.getByRole("button", { name: /edit configuration normal/i }),
-    );
-
-    expect(screen.getByRole("tab", { name: "Visual editor" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  });
 });

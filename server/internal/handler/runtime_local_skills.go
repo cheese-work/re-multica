@@ -691,6 +691,13 @@ func (h *Handler) InitiateImportLocalSkill(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Older clients treat the receipt as a full skill. Reject before enqueueing
+	// when that client could not consume the result.
+	if r.URL.Query().Get("supports_receipt") != "true" && !h.canReadSkillSetup(r, parseUUID(rt.workspaceID)) {
+		writeError(w, http.StatusForbidden, "update the client to import skills without skill read access")
+		return
+	}
+
 	importReq, err := h.LocalSkillImportStore.Create(r.Context(), LocalSkillImportRequestInput{
 		RuntimeID:     rt.runtimeID,
 		CreatorID:     creatorID,
@@ -728,6 +735,28 @@ func (h *Handler) GetLocalSkillImportRequest(w http.ResponseWriter, r *http.Requ
 	}
 	if req == nil || req.RuntimeID != rt.runtimeID {
 		writeError(w, http.StatusNotFound, "request not found")
+		return
+	}
+
+	if (req.Skill != nil || req.Conflict != nil) && !h.canReadSkillSetup(r, parseUUID(rt.workspaceID)) {
+		if req.Skill != nil && r.URL.Query().Get("supports_receipt") != "true" {
+			writeError(w, http.StatusForbidden, "import completed; update the client to read its receipt")
+			return
+		}
+		view := *req
+		if view.Conflict != nil {
+			view.Conflict = nil
+			view.Status = RuntimeLocalSkillFailed
+			view.Error = "a skill with this name already exists"
+		}
+		var skill map[string]any
+		if req.Skill != nil {
+			skill = skillWriteReceipt(*req.Skill)
+		}
+		writeJSON(w, http.StatusOK, struct {
+			RuntimeLocalSkillImportRequest
+			Skill map[string]any `json:"skill,omitempty"`
+		}{view, skill})
 		return
 	}
 
