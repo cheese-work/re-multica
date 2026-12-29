@@ -27,7 +27,7 @@ export function createIssueReferenceResolver(targets: readonly { keys: string[];
   };
 }
 
-const prefixPattern = /(?<![\p{L}\p{N}_.\/-])[a-f\d]{8,64}(?![\p{L}\p{N}_\/-]|\.[\p{L}\p{N}])/giu;
+const prefixPattern = /(?<![\p{L}\p{N}_./-])[a-f\d]{8,64}(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}])/giu;
 const inlinePrefix = /^[a-f\d]{8,64}$/i;
 const blocked = new Set(["a", "pre", "math", "button", "textarea"]);
 
