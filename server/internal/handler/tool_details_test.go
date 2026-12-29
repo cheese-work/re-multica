@@ -251,6 +251,10 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 		r := httptest.NewRequest(http.MethodGet, "/api/tasks/"+sourceTask+"/messages", nil)
 		r.Header.Set("Authorization", "Bearer "+credential)
 		r.Header.Set("X-Workspace-ID", testWorkspaceID)
+		// Auth must ignore caller-supplied actor identity for every credential.
+		r.Header.Set("X-Agent-ID", readerID)
+		r.Header.Set("X-Task-ID", readerTask)
+		r.Header.Set("X-Actor-Source", "task_token")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {
@@ -304,15 +308,20 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 		t.Errorf("enabled flag missing from response, err = %v", err)
 	}
 	t.Run("allowed originator", func(t *testing.T) { read(t, token, true) })
-	t.Run("personal token has no delegated access", func(t *testing.T) {
-		pat := "mul_tool_details_" + readerTask
-		if _, err := testHandler.Queries.CreatePersonalAccessToken(t.Context(), db.CreatePersonalAccessTokenParams{
-			UserID: parseUUID(testUserID), Name: "tool details test", TokenHash: auth.HashToken(pat),
-			TokenPrefix: "mul_tool_details", Scopes: []string{},
-		}); err != nil {
-			t.Fatal(err)
+	t.Run("personal tokens cannot borrow agent access", func(t *testing.T) {
+		for _, tc := range []struct {
+			user string
+			full bool
+		}{{member, false}, {testUserID, true}} {
+			pat := "mul_tool_details_" + tc.user + readerTask
+			if _, err := testHandler.Queries.CreatePersonalAccessToken(t.Context(), db.CreatePersonalAccessTokenParams{
+				UserID: parseUUID(tc.user), Name: "tool details test", TokenHash: auth.HashToken(pat),
+				TokenPrefix: "mul_tool_details", Scopes: []string{},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			read(t, pat, tc.full)
 		}
-		read(t, pat, false)
 	})
 	people(member, member)
 	t.Run("originator outside audience", func(t *testing.T) { read(t, token, false) })

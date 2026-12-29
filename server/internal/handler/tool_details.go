@@ -102,7 +102,7 @@ func (h *Handler) toolDetailsReader(r *http.Request, task db.AgentTaskQueue, aud
 			"source_task_id", uuidToString(task.ID))
 		return reader
 	}
-	if _, isPAT := middleware.PersonalAccessTokenFromContext(ctx); isPAT || isMachineCredentialActor(r) {
+	if isMachineCredentialActor(r) {
 		return ""
 	}
 	userID := requestUserID(r)
