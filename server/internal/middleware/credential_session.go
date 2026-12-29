@@ -1,6 +1,10 @@
 package middleware
 
-import "context"
+import (
+	"context"
+
+	"github.com/multica-ai/multica/server/internal/auth"
+)
 
 type loginSessionContextKey struct{}
 
@@ -16,4 +20,17 @@ func WithLoginSession(ctx context.Context) context.Context {
 func IsLoginSession(ctx context.Context) bool {
 	v, _ := ctx.Value(loginSessionContextKey{}).(bool)
 	return v
+}
+
+// IsPrimaryLoginSession requires the issuance channel stamped after sign-in.
+// Legacy handoff and code-exchange JWTs do not attest how their issuer signed in.
+func IsPrimaryLoginSession(ctx context.Context) bool {
+	if !IsLoginSession(ctx) {
+		return false
+	}
+	principal, ok := PrincipalFromContext(ctx)
+	if !ok || (principal.CredentialType != CredentialSessionCookie && principal.CredentialType != CredentialSessionBearer) {
+		return false
+	}
+	return principal.Client == auth.SessionClientLogin || principal.Client == auth.SessionClientLoginToken
 }
