@@ -1230,6 +1230,7 @@
     "unrecorded_other": "{{count}} sem uso registrado"
   },
   "run_timeline": {
+    "capacity_spill": "{{from}} estava sem capacidade. A execução foi movida para {{to}}.",
     "link": "Ver linha do tempo",
     "open_issue": "Abrir {{issue}}",
     "this_run": "Esta execução",

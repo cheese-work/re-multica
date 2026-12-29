@@ -3047,7 +3047,7 @@ func claimPollHintDelay(now, fireAt time.Time) time.Duration {
 //     blocks until this gate commits — closing the TOCTOU window between the
 //     claim-time runtime read and daemon delivery (PUCK-89 blocker 1);
 //   - the private-runtime owner fence re-runs against the locked row;
-//   - agent.runtime_id still equals the claimed task's runtime (rebind fence);
+//   - the claim follows the agent binding, a pilot pin or an authorized capacity spill;
 //   - agent ownership still satisfies the private-runtime binding.
 //   - response requesting-user identity is refreshed from that same owner;
 //
@@ -3091,10 +3091,21 @@ func (h *Handler) finalizeClaimDelivery(
 		if aerr != nil {
 			return fmt.Errorf("re-read agent for delivery authorization: %w", aerr)
 		}
-		if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
+		if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid && !task.CapacitySpilledAt.Valid {
 			return &service.ClaimDeliveryAuthzError{
 				Reason: "error_agent_runtime_changed",
 				Detail: "agent runtime changed before delivery",
+			}
+		}
+		if task.CapacitySpilledAt.Valid {
+			authorizer, err := qtx.GetCapacitySpillAuthorizer(ctx, db.GetCapacitySpillAuthorizerParams{
+				AgentID: agent.ID, RuntimeID: locked.ID, WorkspaceID: agent.WorkspaceID,
+			})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if !authorizer.Valid || !service.RuntimeAllowsUser(locked, authorizer) || !service.RuntimeAllowsUser(locked, agent.OwnerID) {
+				return &service.ClaimDeliveryAuthzError{Reason: "error_runtime_access_denied", Detail: "capacity spill runtime is no longer authorized"}
 			}
 		}
 		if locked.Visibility == "private" && locked.OwnerID.Valid && !service.RuntimeAllowsUser(locked, agent.OwnerID) {
@@ -3747,7 +3758,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 	// changing task state, but Agent mutations do not stay locked through HTTP
 	// response assembly. Recheck the freshly loaded Agent here so a rebind or
 	// owner change that committed after the claim cannot reach the daemon.
-	if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid {
+	if agent.RuntimeID != task.RuntimeID && !task.PilotRuntimeID.Valid && !task.CapacitySpilledAt.Valid {
 		slog.Warn("daemon claim: agent runtime changed before delivery; refusing dispatch",
 			"task_id", uuidToString(task.ID),
 			"agent_id", uuidToString(task.AgentID),
@@ -3778,6 +3789,27 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			taskfailure.ReasonRuntimeAccessDenied,
 			"error_runtime_access_denied", http.StatusForbidden, "private runtime does not permit task agent",
 		)
+	}
+	if task.CapacitySpilledAt.Valid && agent.RuntimeID != runtime.ID {
+		settings, err := h.Queries.ListRuntimeOrderSettings(r.Context(), agent.ID)
+		if err != nil {
+			// No claim response was delivered. Leave reclaim to retry this generation.
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
+				outcome: "error_load_runtime_order", status: http.StatusInternalServerError, message: "failed to load runtime order",
+			}
+		}
+		for _, entry := range settings {
+			if entry.RuntimeID == runtime.ID {
+				agent = agentOnRuntimeOrderEntry(agent, entry)
+				break
+			}
+		}
+		if agent.RuntimeID != runtime.ID {
+			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, h.failClaimedTaskBeforeLaunch(
+				r.Context(), task, "The capacity spill runtime is no longer in this agent's order.",
+				taskfailure.ReasonRuntimeAccessDenied, "error_runtime_access_denied", http.StatusForbidden, "capacity spill runtime was removed",
+			)
+		}
 	}
 	useSkillRefs := requestHasClientCapability(r, protocol.DaemonCapabilitySkillBundlesV1)
 	// A daemon older than the multica-platform merge assembles a brief that

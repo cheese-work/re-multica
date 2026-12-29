@@ -113,6 +113,14 @@ describe("AgentRunTimeline", () => {
     expect(screen.getByText("Open ORC-118")).toHaveAttribute("href", "/ws/issues/ORC-118");
   });
 
+  it("shows why the selected run moved to another machine", async () => {
+    api.listTasksByIssue.mockResolvedValue([run(SECOND, {
+      runtime_id: "rt-maple", capacity_spill_from_runtime_id: "rt-cedar",
+    })]);
+    renderTimeline();
+    expect(await screen.findByText("cedar-02 was full. Run moved to maple-01.")).toBeInTheDocument();
+  });
+
   it("folds the unused rows on a phone and puts the note in the page", async () => {
     mobile.current = true;
     renderTimeline();
