@@ -156,9 +156,9 @@ func (s *IssueWakeupService) wakeStoppedIssue(ctx context.Context, listed db.Lis
 		return stoppedUnreachable, nil
 	}
 	if target.Type == "squad" {
-		_, err = s.Tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, target.Agent.ID, target.SquadID, note, pgtype.UUID{})
+		_, err = s.Tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, issue, target.Agent.ID, target.SquadID, note, RunActor{})
 	} else {
-		_, err = s.Tasks.EnqueueTaskForIssueWithHandoff(ctx, issue, note, pgtype.UUID{})
+		_, err = s.Tasks.EnqueueTaskForIssueWithHandoff(ctx, issue, note, RunActor{})
 	}
 	if _, declined := AdmissionReason(err); declined {
 		return stoppedHeld, nil

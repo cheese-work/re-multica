@@ -518,7 +518,7 @@ func buildPromptBody(task Task, provider string) string {
 }
 
 func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) string {
-	if !usableFirstTurnPack(task, opts) {
+	if !usableFirstTurnPack(task) {
 		task.FirstTurnIssue = nil
 	}
 	if task.WakeupID != "" {
@@ -689,7 +689,7 @@ func buildCommentPrompt(task Task, provider string) string {
 }
 
 func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) string {
-	if !usableFirstTurnPack(task, opts) {
+	if !usableFirstTurnPack(task) {
 		task.FirstTurnIssue = nil
 	}
 	var b strings.Builder
@@ -1389,15 +1389,12 @@ func firstTurnPackPrompt(task Task) string {
 }
 
 // A delta is only complete together with the adopted provider conversation.
-func usableFirstTurnPack(task Task, opts promptOpts) bool {
+func usableFirstTurnPack(task Task) bool {
 	if len(task.FirstTurnIssue) == 0 {
 		return false
 	}
 	if !isExpandedFirstTurnPack(task) {
 		return true
-	}
-	if opts.forFreshFallback {
-		return false
 	}
 	var p struct {
 		CommentsSince string `json:"comments_since"`

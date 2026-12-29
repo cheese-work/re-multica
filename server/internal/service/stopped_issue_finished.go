@@ -87,9 +87,9 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	note := fmt.Sprintf("%s run %s finished with no next step. Continue using the current workflow, or record the durable wait that prevents progress.", stoppedIssueNotePrefix, util.UUIDToString(task.ID))
 	var next db.AgentTaskQueue
 	if target.Type == "squad" {
-		next, err = tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, current, target.Agent.ID, target.SquadID, note, pgtype.UUID{})
+		next, err = tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, current, target.Agent.ID, target.SquadID, note, RunActor{})
 	} else {
-		next, err = tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, pgtype.UUID{})
+		next, err = tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, RunActor{})
 	}
 	if _, declined := AdmissionReason(err); declined {
 		return nil

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestParsePublicHost(t *testing.T) {
+func TestParsePublicHostURLForms(t *testing.T) {
 	for value, want := range map[string]string{
 		"":               "",
 		" devbox.lan ":   "devbox.lan",
