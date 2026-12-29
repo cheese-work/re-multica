@@ -971,7 +971,7 @@ describe("InboxSection", () => {
   });
 
   it("puts the snoozed issues in a tab of their own, with their count, each opening on the Inbox page without inline hover buttons", async () => {
-    const until = "2099-01-01T09:00:00Z";
+    const until = tomorrow();
     renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
       { issue_id: "issue-z", issue_identifier: "MUL-26", item_id: "z1", snoozed_until: until, snoozed_at: "2026-11-10T09:00:00Z", updates: 0 },
     ]);

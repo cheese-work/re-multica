@@ -490,6 +490,7 @@ func TestPiExecuteRPCStopsSupplementsBeforeResult(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		session, err := backend.Execute(ctx, "initial", ExecOptions{
 			Cwd:                  t.TempDir(),
+			ResumeSessionID:      filepath.Join(t.TempDir(), "pi.jsonl"),
 			EnableTaskSupplement: true,
 			// Include an MCP server so deferred temp-extension cleanup runs
 			// between Result publication and the deferred supplements.stop().
@@ -556,6 +557,7 @@ func TestPiExecuteRPCStopsSupplementsAtStdoutEOF(t *testing.T) {
 
 	session, err := backend.Execute(ctx, "initial", ExecOptions{
 		Cwd:                  t.TempDir(),
+		ResumeSessionID:      filepath.Join(t.TempDir(), "pi.jsonl"),
 		EnableTaskSupplement: true,
 	})
 	if err != nil {

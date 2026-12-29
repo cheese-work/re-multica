@@ -576,7 +576,7 @@ func TestBuildSearchQuery_ProjectFilter(t *testing.T) {
 	}
 	// The probe, broad scan and final projection retain scope. The sparse
 	// scan uses the probe IDs.
-	if count := strings.Count(unfilteredQuery, "EXISTS (SELECT 1 FROM issue i"); count != 3 {
+	if count := strings.Count(unfilteredQuery, "c.issue_id = ANY(ARRAY(SELECT i.id FROM issue i WHERE"); count != 3 {
 		t.Fatalf("unfiltered open-only query should retain terminal-status predicates in all three scoped comment stages, got %d:\n%s", count, unfilteredQuery)
 	}
 

@@ -32,7 +32,7 @@ func TestBuildSearchQuery_FilteredCommentsScannedOnce(t *testing.T) {
 		}
 	})
 	config := testPool.Config().ConnConfig.Copy()
-	config.RuntimeParams["search_path"] = schema
+	config.RuntimeParams["search_path"] = schema + ",public"
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +58,7 @@ func TestBuildSearchQuery_FilteredCommentsScannedOnce(t *testing.T) {
 	for _, statement := range []string{
 		`CREATE TABLE issue (LIKE public.issue INCLUDING DEFAULTS) WITH (autovacuum_enabled = false)`,
 		`CREATE TABLE comment (LIKE public.comment INCLUDING DEFAULTS) WITH (autovacuum_enabled = false)`,
+		`CREATE TABLE comment_search_body (LIKE public.comment_search_body INCLUDING INDEXES)`,
 		`CREATE TABLE issue_status (LIKE public.issue_status INCLUDING DEFAULTS)`,
 		`CREATE UNIQUE INDEX issue_pkey ON issue (id)`,
 		`CREATE INDEX idx_issue_project_status ON issue (project_id, workspace_id, status)`,
@@ -69,7 +70,9 @@ func TestBuildSearchQuery_FilteredCommentsScannedOnce(t *testing.T) {
 		`ANALYZE issue`,
 		insertIssues + `FROM (VALUES ('main', 'target', 0, 100), ('main', 'secret', 1000, 1)) s(ws, project, base, size), generate_series(1, size) n`,
 		insertComments,
-		`ANALYZE comment, issue_status`,
+		`INSERT INTO comment_search_body (comment_id, issue_id, workspace_id, folded_content)
+		 SELECT id, issue_id, workspace_id, public.search_fold(lower(content)) FROM comment`,
+		`ANALYZE comment, comment_search_body, issue_status`,
 	} {
 		if _, err := conn.Exec(ctx, statement); err != nil {
 			t.Fatalf("fixture: %v\n%s", err, statement)
@@ -136,7 +139,9 @@ func TestBuildSearchQuery_FilteredCommentsScannedOnce(t *testing.T) {
 				t.Fatalf("plan has no comment_matches CTE:\n%s", raw)
 			}
 			if repeated := cte.find(func(n *searchPlanNode) bool {
-				return (n.RelationName == "comment" || n.IndexName == "idx_comment_workspace") && n.ActualLoops > 1
+				// Sparse candidates are hydrated by primary key after the probe.
+				return n.ActualLoops > 1 && (n.IndexName == "idx_comment_workspace" ||
+					n.RelationName == "comment" && n.IndexName != "comment_pkey")
 			}); repeated != nil {
 				t.Errorf("%s on comment ran %v times, want at most once:\n%s", repeated.NodeType, repeated.ActualLoops, raw)
 			}
