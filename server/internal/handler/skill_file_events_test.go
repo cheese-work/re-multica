@@ -19,9 +19,7 @@ import (
 )
 
 // A supporting-file write is a change to the skill: it must bump the skill's
-// updated_at and announce a slim skill:updated payload (omitting SKILL.md body
-// and supporting-file contents so clients refetch on demand without bloating
-// realtime broadcasts).
+// updated_at and announce skill:updated with only the ID so clients refetch.
 func TestSkillFileWritesPublishSkillUpdated(t *testing.T) {
 	skillID := insertHandlerTestSkill(t, "skill-file-events", "body")
 
@@ -29,11 +27,7 @@ func TestSkillFileWritesPublishSkillUpdated(t *testing.T) {
 	var updates []map[string]any
 	testHandler.Bus.Subscribe(protocol.EventSkillUpdated, func(e events.Event) {
 		payload, ok := e.Payload.(map[string]any)
-		if !ok {
-			return
-		}
-		skill, ok := payload["skill"].(SkillSummaryResponse)
-		if !ok || skill.ID != skillID {
+		if !ok || payload["skill_id"] != skillID {
 			return
 		}
 		mu.Lock()
@@ -84,12 +78,8 @@ func TestSkillFileWritesPublishSkillUpdated(t *testing.T) {
 	if got["skill_id"] != skillID {
 		t.Fatalf("upsert event skill_id = %v, want %s", got["skill_id"], skillID)
 	}
-	raw, err := json.Marshal(got)
-	if err != nil {
-		t.Fatalf("marshal upsert event: %v", err)
-	}
-	if strings.Contains(string(raw), `"content"`) || strings.Contains(string(raw), `"files"`) {
-		t.Fatalf("skill:updated payload should omit content and files, got %s", string(raw))
+	if len(got) != 1 {
+		t.Fatalf("upsert event fields = %d, want only skill_id", len(got))
 	}
 	afterUpsert := updatedAt()
 	if !afterUpsert.After(before) {
@@ -108,15 +98,15 @@ func TestSkillFileWritesPublishSkillUpdated(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("expected 2 skill:updated after delete, got %d", n)
 	}
-	if got["skill_id"] != skillID {
-		t.Fatalf("delete event skill_id = %v, want %s", got["skill_id"], skillID)
+	if got["skill_id"] != skillID || len(got) != 1 {
+		t.Fatal("delete event must only contain the skill ID")
 	}
 	if !updatedAt().After(afterUpsert) {
 		t.Fatal("delete did not bump skill.updated_at")
 	}
 }
 
-func TestSkillRealtimeEventsOmitContentAndFiles(t *testing.T) {
+func TestSkillRealtimeEventsOnlyContainID(t *testing.T) {
 	largeBody := strings.Repeat("skill-body-", 2048)
 	largeFile := strings.Repeat("supporting-file-", 2048)
 
@@ -169,18 +159,8 @@ func TestSkillRealtimeEventsOmitContentAndFiles(t *testing.T) {
 		if !ok || payload["skill_id"] != created.ID {
 			continue
 		}
-		if _, ok := payload["skill"].(SkillSummaryResponse); !ok {
-			t.Fatalf("%s event skill field has type %T, want SkillSummaryResponse", ev.Type, payload["skill"])
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			t.Fatalf("marshal %s event: %v", ev.Type, err)
-		}
-		if strings.Contains(string(raw), "skill-body-") || strings.Contains(string(raw), "supporting-file-") {
-			t.Fatalf("%s event leaked skill or file content (%d bytes)", ev.Type, len(raw))
-		}
-		if strings.Contains(string(raw), `"content"`) || strings.Contains(string(raw), `"files"`) {
-			t.Fatalf("%s event included content/files keys: %s", ev.Type, string(raw))
+		if len(payload) != 1 {
+			t.Fatalf("%s event fields = %d, want only skill_id", ev.Type, len(payload))
 		}
 		if ev.Type == protocol.EventSkillCreated {
 			sawCreated = true
