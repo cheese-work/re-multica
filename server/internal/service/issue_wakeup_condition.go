@@ -296,9 +296,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		// so a recompute does not read as resolved-then-conflicting again.
 		previous := prConditionKeys(w.ConditionState)
 		rows, err := tx.Query(ctx, `SELECT pr.pr_number,pr.state,COALESCE(pr.snapshot_head_sha,''),COALESCE(pr.checks_rollup_state,''),pr.head_sha,COALESCE(pr.api_mergeable,''),pr.id::text,
-				(SELECT COUNT(*) FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha),
-				EXISTS (SELECT 1 FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha
-					AND (cr.status <> 'completed' OR cr.conclusion IS NULL))
+				`+githubPRCheckStateSQL+`
 			FROM github_pull_request pr JOIN issue_pull_request ipr ON ipr.pull_request_id=pr.id WHERE ipr.issue_id=$1`, w.IssueID)
 		if err != nil {
 			return false, "", nil, err
@@ -331,8 +329,7 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					missingSnapshot = true
 					continue
 				}
-				// A failed rollup can still have checks in progress.
-				if !checksRunning && slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, checks) {
+				if pullRequestChecksFinished(checks, checksRunning) {
 					result := "@" + head + ":" + finishedChecksKey(checks, checkCount)
 					keys = append(keys, fmt.Sprintf("%d%s", number, result), "gh:"+id+result)
 					prs = append(prs, map[string]any{"number": number, "head_sha": head, "checks": strings.ToLower(checks)})
@@ -358,12 +355,8 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 		if err = rows.Err(); err != nil {
 			return false, "", nil, err
 		}
-		// Self-hosted VCS pull requests (Forgejo/Gitea/GitLab) live in their own
-		// tables. Roll up each PR's commit statuses for its current head sha,
-		// grouped by PR id like ListVCSPullRequestsByIssue: any failed status =
-		// FAILURE, all passed (at least one) = SUCCESS, pending or none = not
-		// finished. PR numbers and shas can repeat across connections and
-		// repositories, so both the rollup and the fingerprint key on the PR id.
+		// Roll up self-hosted VCS commit statuses on the current head by PR ID.
+		// A PR number or SHA can recur across connections and repositories.
 		vcsLinked := 0
 		vcsRows, err := tx.Query(ctx, `SELECT pr.id,pr.pr_number,pr.provider,pr.state,pr.head_sha,
 				COALESCE(SUM(CASE WHEN cs.state='failed' THEN 1 ELSE 0 END),0),
@@ -394,14 +387,11 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 					prs = append(prs, map[string]any{"number": number, "provider": provider, "state": state})
 				}
 			case "checks_finished":
-				checks := ""
-				switch {
-				case failed > 0:
+				checks := "SUCCESS"
+				if failed > 0 {
 					checks = "FAILURE"
-				case total > 0 && pending == 0:
-					checks = "SUCCESS"
 				}
-				if head != "" && checks != "" {
+				if head != "" && total > 0 && pullRequestChecksFinished(checks, pending > 0) {
 					keys = append(keys, fmt.Sprintf("vcs:%s@%s:%s", util.UUIDToString(id), head, finishedChecksKey(checks, total)))
 					prs = append(prs, map[string]any{"number": number, "provider": provider, "head_sha": head, "checks": strings.ToLower(checks)})
 				}
@@ -510,11 +500,16 @@ func (s *IssueWakeupService) evaluateCondition(ctx context.Context, tx pgx.Tx, q
 	return false, "", nil, fmt.Errorf("unknown condition type %q", c.Type)
 }
 
-// finishedChecksKey identifies a finished checks result on one head. Checks
-// can join a head after its first ones finished (another app creates its runs
-// later), so SUCCESS before and after is told apart by how many checks passed.
-// SUCCESS means every check finished; FAILURE and ERROR do not wait for the
-// rest, so their count would include checks still running and is left out.
+const githubPRCheckStateSQL = `(SELECT COUNT(*) FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha),
+EXISTS (SELECT 1 FROM github_pull_request_check_run cr WHERE cr.pr_id=pr.id AND cr.head_sha=pr.snapshot_head_sha
+	AND (cr.status <> 'completed' OR cr.conclusion IS NULL))`
+
+func pullRequestChecksFinished(rollup string, running bool) bool {
+	return !running && slices.Contains([]string{"SUCCESS", "FAILURE", "ERROR"}, rollup)
+}
+
+// finishedChecksKey distinguishes completed successes by suite size. Failure
+// fingerprints stay stable on the same head to deduplicate a recorded failure.
 func finishedChecksKey(rollup string, checks int64) string {
 	if rollup == "SUCCESS" {
 		return fmt.Sprintf("%s:%d", rollup, checks)
