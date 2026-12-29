@@ -309,51 +309,56 @@ func (h *Handler) StartCLIEnrollment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// CLIEnrollmentReview inspects a pending request or records an explicit
-// decision. The router supplies the workspace and requires runtime management
-// permission there. The request is bound again to that workspace in SQL.
-func (h *Handler) CLIEnrollmentReview(decide bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := requirePrimarySessionMintingUser(w, r); !ok {
-			return
-		}
-		var req struct {
-			RequestID string `json:"request_id"`
-			MatchCode string `json:"match_code"`
-			Decision  string `json:"decision"`
-		}
-		if !decodeCLILoginRequest(w, r, &req) {
-			return
-		}
-		id, ok := parseUUIDOrBadRequest(w, req.RequestID, "request_id")
-		if !ok {
-			return
-		}
-		ctx := r.Context()
-		ws := parseUUID(middleware.WorkspaceIDFromContext(ctx))
-		w.Header().Set("Cache-Control", "no-store")
-		if !decide {
-			view, err := h.Queries.InspectCLIEnrollment(ctx, db.InspectCLIEnrollmentParams{ID: id, WorkspaceID: ws})
-			if err != nil {
-				writeCLIEnrollmentError(w, err, http.StatusNotFound)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]string{"host_label": view.HostLabel, "match_code": view.MatchCode})
-			return
-		}
-		if req.Decision != "approved" && req.Decision != "denied" {
-			writeError(w, http.StatusBadRequest, "decision must be approved or denied")
-			return
-		}
-		status, err := h.Queries.DecideCLIEnrollment(ctx, db.DecideCLIEnrollmentParams{
-			ID: id, WorkspaceID: ws, MatchCode: normalizeCLILoginCode(req.MatchCode), Status: req.Decision,
-		})
-		if err != nil {
-			writeCLIEnrollmentError(w, err, http.StatusConflict)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": status})
+func (h *Handler) InspectCLIEnrollment(w http.ResponseWriter, r *http.Request) {
+	h.reviewCLIEnrollment(w, r, false)
+}
+
+func (h *Handler) DecideCLIEnrollment(w http.ResponseWriter, r *http.Request) {
+	h.reviewCLIEnrollment(w, r, true)
+}
+
+// The router supplies the workspace and requires runtime management
+// permission. The request is bound again to that workspace in SQL.
+func (h *Handler) reviewCLIEnrollment(w http.ResponseWriter, r *http.Request, decide bool) {
+	if _, ok := requirePrimarySessionMintingUser(w, r); !ok {
+		return
 	}
+	var req struct {
+		RequestID string `json:"request_id"`
+		MatchCode string `json:"match_code"`
+		Decision  string `json:"decision"`
+	}
+	if !decodeCLILoginRequest(w, r, &req) {
+		return
+	}
+	id, ok := parseUUIDOrBadRequest(w, req.RequestID, "request_id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	ws := parseUUID(middleware.WorkspaceIDFromContext(ctx))
+	w.Header().Set("Cache-Control", "no-store")
+	if !decide {
+		view, err := h.Queries.InspectCLIEnrollment(ctx, db.InspectCLIEnrollmentParams{ID: id, WorkspaceID: ws})
+		if err != nil {
+			writeCLIEnrollmentError(w, err, http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"host_label": view.HostLabel, "match_code": view.MatchCode})
+		return
+	}
+	if req.Decision != "approved" && req.Decision != "denied" {
+		writeError(w, http.StatusBadRequest, "decision must be approved or denied")
+		return
+	}
+	status, err := h.Queries.DecideCLIEnrollment(ctx, db.DecideCLIEnrollmentParams{
+		ID: id, WorkspaceID: ws, MatchCode: normalizeCLILoginCode(req.MatchCode), Status: req.Decision,
+	})
+	if err != nil {
+		writeCLIEnrollmentError(w, err, http.StatusConflict)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": status})
 }
 
 func (h *Handler) PollCLIEnrollment(w http.ResponseWriter, r *http.Request) {

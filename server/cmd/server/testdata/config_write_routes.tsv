@@ -401,8 +401,8 @@ http	POST	/api/webhooks/stripe	protocol	HandleCloudBillingStripeWebhook
 http	POST	/api/webhooks/vcs/{connectionId}	protocol	HandleVCSWebhook
 http	POST	/api/wecom/binding/redeem	gated	RedeemWecomBindingToken
 http	POST	/api/workspaces/	gated	CreateWorkspace
-http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	CLIEnrollmentReview.13
-http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	CLIEnrollmentReview.12
+http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	DecideCLIEnrollment
+http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	InspectCLIEnrollment
 http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
 http	POST	/api/workspaces/{id}/dingtalk/install/byo	gated	RegisterDingTalkBYO
 http	POST	/api/workspaces/{id}/lark/install/begin	gated	BeginLarkInstall

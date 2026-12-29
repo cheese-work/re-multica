@@ -2195,8 +2195,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				if enrollmentEnabled {
 					enrollment := r.With(authVerifyRL, handler.RequireHumanActor,
 						middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.RuntimeManageAny))
-					nonConfigWrite(enrollment).Post("/cli-login-code/enrollment/inspect", h.CLIEnrollmentReview(false))
-					enrollment.Post("/cli-login-code/enrollment/decide", h.CLIEnrollmentReview(true))
+					nonConfigWrite(enrollment).Post("/cli-login-code/enrollment/inspect", h.InspectCLIEnrollment)
+					enrollment.Post("/cli-login-code/enrollment/decide", h.DecideCLIEnrollment)
 				}
 				// Member-level access
 				r.Group(func(r chi.Router) {
