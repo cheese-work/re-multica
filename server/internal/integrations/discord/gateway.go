@@ -110,11 +110,12 @@ func gorillaDial(ctx context.Context, url string) (*websocket.Conn, error) {
 
 // gatewayConn runs one installation's Gateway session.
 type gatewayConn struct {
-	botID  string
-	token  string
-	url    string
-	dial   wsDialer
-	logger *slog.Logger
+	botID        string
+	token        string
+	url          string
+	dial         wsDialer
+	logger       *slog.Logger
+	helloTimeout time.Duration
 	// onMessage receives every MESSAGE_CREATE dispatch.
 	onMessage func(ctx context.Context, m gatewayMessage) error
 }
@@ -129,12 +130,20 @@ func (g *gatewayConn) withDefaults() {
 	if g.logger == nil {
 		g.logger = slog.Default()
 	}
+	if g.helloTimeout == 0 {
+		g.helloTimeout = 30 * time.Second
+	}
 }
 
 // run opens the Gateway connection and services frames until ctx is cancelled
 // (returns nil), Discord asks for a reconnect (returns an error so the
 // supervisor backs off), or the socket breaks.
-func (g *gatewayConn) run(ctx context.Context) error {
+func (g *gatewayConn) run(ctx context.Context) (runErr error) {
+	defer func() {
+		if ctx.Err() != nil {
+			runErr = nil
+		}
+	}()
 	g.withDefaults()
 	conn, err := g.dial(ctx, g.url)
 	if err != nil {
@@ -153,8 +162,11 @@ func (g *gatewayConn) run(ctx context.Context) error {
 		return conn.WriteJSON(v)
 	}
 
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// Closing the socket wakes Gorilla reads and writes that cannot observe ctx.
+	stopClose := context.AfterFunc(runCtx, func() { _ = conn.Close() })
+	defer stopClose()
 
 	var seqMu sync.Mutex
 	var seq *int64
@@ -174,7 +186,7 @@ func (g *gatewayConn) run(ctx context.Context) error {
 	}
 
 	// Read HELLO before anything else: it carries the heartbeat cadence.
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(g.helloTimeout))
 	_, first, err := conn.ReadMessage()
 	if err != nil {
 		return fmt.Errorf("discord gateway: read hello: %w", err)
@@ -187,6 +199,8 @@ func (g *gatewayConn) run(ctx context.Context) error {
 	if err := json.Unmarshal(hello.D, &h); err != nil || h.HeartbeatInterval <= 0 {
 		return errors.New("discord gateway: HELLO has no heartbeat_interval")
 	}
+
+	heartbeatInterval := time.Duration(h.HeartbeatInterval) * time.Millisecond
 
 	if err := writeJSON(map[string]any{
 		"op": opIdentify,
@@ -209,7 +223,7 @@ func (g *gatewayConn) run(ctx context.Context) error {
 	defer close(hbDone)
 	var missedAcks int32
 	go func() {
-		ticker := time.NewTicker(time.Duration(h.HeartbeatInterval) * time.Millisecond)
+		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -220,24 +234,29 @@ func (g *gatewayConn) run(ctx context.Context) error {
 			case <-ticker.C:
 				if atomic.LoadInt32(&missedAcks) > gatewayMaxMissedAck {
 					g.logger.WarnContext(runCtx, "discord gateway: heartbeat unacknowledged; reconnecting", "bot_id", g.botID)
-					cancel()
+					cancel(errors.New("discord gateway: heartbeat unacknowledged"))
 					return
 				}
+				// Count before writing so a fast ACK can clear this heartbeat.
+				atomic.AddInt32(&missedAcks, 1)
 				if err := writeJSON(map[string]any{"op": opHeartbeat, "d": currentSeq()}); err != nil {
 					g.logger.WarnContext(runCtx, "discord gateway: heartbeat write failed", "bot_id", g.botID, "error", err)
-					cancel()
+					cancel(fmt.Errorf("discord gateway: heartbeat: %w", err))
 					return
 				}
-				atomic.AddInt32(&missedAcks, 1)
 			}
 		}
 	}()
 
+	// Refresh the deadline for every frame. Leave the heartbeat watchdog time
+	// to detect missed ACKs even when other frames keep arriving.
+	readTimeout := (gatewayMaxMissedAck + 3) * heartbeatInterval
 	for {
+		_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
-			if ctx.Err() != nil || runCtx.Err() != nil {
-				return nil
+			if cause := context.Cause(runCtx); cause != nil {
+				return cause
 			}
 			return fmt.Errorf("discord gateway: read: %w", err)
 		}
@@ -253,9 +272,9 @@ func (g *gatewayConn) run(ctx context.Context) error {
 				if err := json.Unmarshal(p.D, &m); err != nil {
 					continue
 				}
-				if err := g.onMessage(ctx, m); err != nil {
-					if ctx.Err() != nil {
-						return nil
+				if err := g.onMessage(runCtx, m); err != nil {
+					if cause := context.Cause(runCtx); cause != nil {
+						return cause
 					}
 					return err
 				}

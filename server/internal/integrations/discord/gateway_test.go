@@ -96,3 +96,136 @@ func TestGatewayIdentifyHeartbeatAndDispatch(t *testing.T) {
 		t.Fatal("MESSAGE_CREATE never reached onMessage")
 	}
 }
+
+func TestGatewayHeartbeatKeepsSessionAlive(t *testing.T) {
+	const heartbeatMillis = 80
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	received := make(chan struct{}, 1)
+	g := gatewayTestServer(t, func(conn *websocket.Conn) {
+		if err := conn.WriteJSON(map[string]any{"op": opHello, "d": gatewayHello{HeartbeatInterval: heartbeatMillis}}); err != nil {
+			return
+		}
+		var frame gatewayPayload
+		if err := conn.ReadJSON(&frame); err != nil || frame.Op != opIdentify {
+			return
+		}
+		// Wait well past both the initial HELLO and a single session read
+		// deadline. The only inbound traffic before dispatch is heartbeat ACKs.
+		for range 8 {
+			if err := conn.ReadJSON(&frame); err != nil || frame.Op != opHeartbeat {
+				return
+			}
+			if err := conn.WriteJSON(gatewayPayload{Op: opHeartbeatAck}); err != nil {
+				return
+			}
+		}
+		_ = conn.WriteJSON(gatewayPayload{Op: opDispatch, T: "MESSAGE_CREATE", D: json.RawMessage(`{"id":"after-hello-timeout"}`)})
+		// Keep reading until the client closes, so the server cannot cause
+		// a successful client exit when the test cancels.
+		for conn.ReadJSON(&frame) == nil {
+			if conn.WriteJSON(gatewayPayload{Op: opHeartbeatAck}) != nil {
+				return
+			}
+		}
+	})
+	g.helloTimeout = 300 * time.Millisecond
+	g.onMessage = func(_ context.Context, msg gatewayMessage) error {
+		if msg.ID == "after-hello-timeout" {
+			received <- struct{}{}
+		}
+		return nil
+	}
+	result := make(chan error, 1)
+	go func() { result <- g.run(ctx) }()
+	select {
+	case <-received:
+	case err := <-result:
+		t.Fatalf("ACKing gateway exited before late dispatch: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("ACKing gateway never delivered late dispatch")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("cancelled gateway returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not stop the ACKing gateway")
+	}
+}
+
+func TestGatewayCancelUnblocksHello(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	connected := make(chan struct{})
+	g := gatewayTestServer(t, func(conn *websocket.Conn) {
+		// Send no frames. Only closing the client socket unblocks both reads.
+		_, _, _ = conn.ReadMessage()
+	})
+	g.dial = func(ctx context.Context, url string) (*websocket.Conn, error) {
+		conn, err := gorillaDial(ctx, url)
+		if err == nil {
+			close(connected)
+		}
+		return conn, err
+	}
+	g.helloTimeout = 5 * time.Second
+	result := make(chan error, 1)
+	go func() { result <- g.run(ctx) }()
+	select {
+	case <-connected:
+	case <-time.After(3 * time.Second):
+		t.Fatal("gateway did not connect")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("cancelled HELLO returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not unblock the HELLO read")
+	}
+}
+
+func gatewayTestServer(t *testing.T, serve func(*websocket.Conn)) *gatewayConn {
+	t.Helper()
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade: %v", err)
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+		serve(conn)
+	}))
+	t.Cleanup(srv.Close)
+	return &gatewayConn{token: "tok", url: "ws" + strings.TrimPrefix(srv.URL, "http")}
+}
+
+func TestGatewayMissedACKClosesSocket(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	g := gatewayTestServer(t, func(conn *websocket.Conn) {
+		if err := conn.WriteJSON(map[string]any{"op": opHello, "d": gatewayHello{HeartbeatInterval: 50}}); err != nil {
+			return
+		}
+		var frame gatewayPayload
+		if err := conn.ReadJSON(&frame); err != nil || frame.Op != opIdentify {
+			return
+		}
+		for conn.ReadJSON(&frame) == nil {
+			// Other dispatches can renew the read deadline. They are not ACKs.
+			if conn.WriteJSON(gatewayPayload{Op: opDispatch, T: "READY"}) != nil {
+				return
+			}
+		}
+	})
+	if err := g.run(ctx); err == nil || !strings.Contains(err.Error(), "heartbeat unacknowledged") {
+		t.Fatalf("gateway returned %v, want missed heartbeat ACK", err)
+	}
+}
