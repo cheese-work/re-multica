@@ -72,10 +72,19 @@ UPDATE workspace SET
     name = COALESCE(sqlc.narg('name'), name),
     description = COALESCE(sqlc.narg('description'), description),
     context = COALESCE(sqlc.narg('context'), context),
-    settings = CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
-        THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
-        ELSE jsonb_set(COALESCE(sqlc.narg('settings')::jsonb, settings, '{}'::jsonb),
-                       '{runtime_capacity_spill_observe}', to_jsonb(sqlc.narg('runtime_capacity_spill_observe')::bool))
+    settings = CASE WHEN workspace.settings->'github_read_grants' IS NULL THEN
+        CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL
+            THEN COALESCE(sqlc.narg('settings')::jsonb, workspace.settings)
+            ELSE jsonb_set(COALESCE(sqlc.narg('settings')::jsonb, workspace.settings, '{}'::jsonb),
+                           '{runtime_capacity_spill_observe}', to_jsonb(sqlc.narg('runtime_capacity_spill_observe')::bool))
+        END
+    ELSE
+        -- Preserve the policy on the row even when settings are replaced concurrently.
+        (CASE WHEN jsonb_typeof(sqlc.narg('settings')::jsonb) = 'object' THEN sqlc.narg('settings')::jsonb
+              ELSE workspace.settings END)
+        || jsonb_build_object('github_read_grants', workspace.settings->'github_read_grants')
+        || CASE WHEN sqlc.narg('runtime_capacity_spill_observe')::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_observe', sqlc.narg('runtime_capacity_spill_observe')::bool) END
     END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
@@ -83,6 +92,15 @@ UPDATE workspace SET
     updated_at = now()
 WHERE id = $1
 RETURNING *;
+
+-- name: UpdateWorkspaceGitHubReadGrants :one
+UPDATE workspace AS w SET
+    settings = jsonb_set(CASE WHEN jsonb_typeof(w.settings) = 'object' THEN w.settings ELSE '{}'::jsonb END,
+                         '{github_read_grants}', @policy::jsonb),
+    updated_at = now()
+WHERE w.id = @workspace_id
+  AND COALESCE(w.settings->'github_read_grants'->'revision', '0'::jsonb) = to_jsonb(@base_revision::bigint)
+RETURNING settings;
 
 -- name: IncrementIssueCounter :one
 UPDATE workspace SET issue_counter = issue_counter + 1

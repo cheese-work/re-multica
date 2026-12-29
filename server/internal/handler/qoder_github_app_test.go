@@ -190,7 +190,7 @@ func TestManagedAgentRepositoryTokenRequestsOnlyGrantedOptionalPermissions(t *te
 					"repositories": []map[string]any{{"name": "app", "owner": map[string]any{"login": "acme"}}},
 				})
 			})
-			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, nil)
+			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, false, nil)
 			if err != nil || grant.Token != "ghs_granted" {
 				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", grant.Token, err)
 			}
@@ -251,7 +251,7 @@ func TestManagedAgentRepositoryTokenUnreadableInstallation(t *testing.T) {
 				})
 			})
 
-			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, nil)
+			grant, err := testHandler.issueWorkspaceRepositoriesToken(context.Background(), testWorkspaceID, "acme", []string{"app"}, false, nil)
 			if err != nil || grant.Token != tc.wantToken {
 				t.Fatalf("issueWorkspaceRepositoriesToken = (%q, %v)", grant.Token, err)
 			}

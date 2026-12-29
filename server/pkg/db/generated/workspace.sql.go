@@ -591,10 +591,19 @@ UPDATE workspace SET
     name = COALESCE($2, name),
     description = COALESCE($3, description),
     context = COALESCE($4, context),
-    settings = CASE WHEN $5::bool IS NULL
-        THEN COALESCE($6::jsonb, settings)
-        ELSE jsonb_set(COALESCE($6::jsonb, settings, '{}'::jsonb),
-                       '{runtime_capacity_spill_observe}', to_jsonb($5::bool))
+    settings = CASE WHEN workspace.settings->'github_read_grants' IS NULL THEN
+        CASE WHEN $5::bool IS NULL
+            THEN COALESCE($6::jsonb, workspace.settings)
+            ELSE jsonb_set(COALESCE($6::jsonb, workspace.settings, '{}'::jsonb),
+                           '{runtime_capacity_spill_observe}', to_jsonb($5::bool))
+        END
+    ELSE
+        -- Preserve the policy on the row even when settings are replaced concurrently.
+        (CASE WHEN jsonb_typeof($6::jsonb) = 'object' THEN $6::jsonb
+              ELSE workspace.settings END)
+        || jsonb_build_object('github_read_grants', workspace.settings->'github_read_grants')
+        || CASE WHEN $5::bool IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('runtime_capacity_spill_observe', $5::bool) END
     END,
     repos = COALESCE($7, repos),
     issue_prefix = COALESCE($8, issue_prefix),
@@ -646,4 +655,27 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		&i.DeletionPendingAt,
 	)
 	return i, err
+}
+
+const updateWorkspaceGitHubReadGrants = `-- name: UpdateWorkspaceGitHubReadGrants :one
+UPDATE workspace AS w SET
+    settings = jsonb_set(CASE WHEN jsonb_typeof(w.settings) = 'object' THEN w.settings ELSE '{}'::jsonb END,
+                         '{github_read_grants}', $1::jsonb),
+    updated_at = now()
+WHERE w.id = $2
+  AND COALESCE(w.settings->'github_read_grants'->'revision', '0'::jsonb) = to_jsonb($3::bigint)
+RETURNING settings
+`
+
+type UpdateWorkspaceGitHubReadGrantsParams struct {
+	Policy       []byte      `json:"policy"`
+	WorkspaceID  pgtype.UUID `json:"workspace_id"`
+	BaseRevision int64       `json:"base_revision"`
+}
+
+func (q *Queries) UpdateWorkspaceGitHubReadGrants(ctx context.Context, arg UpdateWorkspaceGitHubReadGrantsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, updateWorkspaceGitHubReadGrants, arg.Policy, arg.WorkspaceID, arg.BaseRevision)
+	var settings []byte
+	err := row.Scan(&settings)
+	return settings, err
 }
