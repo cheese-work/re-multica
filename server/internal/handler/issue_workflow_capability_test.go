@@ -242,3 +242,100 @@ func TestWorkflowBriefPreviewsRespectReadCapability(t *testing.T) {
 		}
 	})
 }
+
+func TestRestrictedWorkflowBoardEdits(t *testing.T) {
+	seedTestCatalog(t)
+	agentID := seededReadyAgentID(t)
+	const savedInstructions = "Review the change before moving it."
+	for _, tc := range []struct {
+		name                string
+		instructions        string
+		routeByInstructions bool
+		removeBlocked       bool
+		clearNext           bool
+		next, back          string
+		wantStatus          int
+		wantCode            string
+	}{
+		{name: "save next and return routes", instructions: savedInstructions, next: "done", back: "todo", wantStatus: http.StatusOK},
+		{name: "keep omitted routes on ordinary save", instructions: savedInstructions, wantStatus: http.StatusOK},
+		{name: "clear an explicitly empty route", instructions: savedInstructions, clearNext: true, wantStatus: http.StatusOK},
+		{name: "remove a column and clear its route", instructions: savedInstructions, removeBlocked: true, wantStatus: http.StatusOK},
+		{name: "keep a column referenced by instructions", instructions: "Review before {{status:blocked}}.", removeBlocked: true, wantStatus: http.StatusBadRequest, wantCode: "workflow_instruction_reference"},
+		{name: "keep instruction-managed routing", instructions: savedInstructions, routeByInstructions: true, next: "done", wantStatus: http.StatusForbidden, wantCode: "workflow_setup_required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := createTestWorkflow(t, "Board edits "+workflowTestSuffix(), "in_progress", "in_review")
+			workflowOwner := createTestUserAndMember(t, "member")
+			dbfx.Exec(t, "UPDATE issue_workflow SET owner_id = $1 WHERE id = $2", workflowOwner, wf.ID)
+			handoff := handToAgent(agentID, tc.instructions)
+			handoff["preset"] = "balanced"
+			if tc.routeByInstructions {
+				handoff["route_by_instructions"] = true
+			} else {
+				handoff["next_status_key"] = "blocked"
+				handoff["back_status_key"] = "in_progress"
+			}
+			setWorkflowHandoff(t, wf.ID, "in_review", handoff).Want(http.StatusOK)
+
+			path := "/api/issue-workflows/" + wf.ID
+			review := map[string]any{"status_key": "in_review", "handler": map[string]any{"type": "none"}}
+			if tc.next != "" || tc.clearNext {
+				review["next_status_key"] = tc.next
+			}
+			if tc.back != "" {
+				review["back_status_key"] = tc.back
+			}
+			steps := []map[string]any{{"status_key": "in_progress"}, review}
+			if !tc.removeBlocked {
+				steps = append(steps, map[string]any{"status_key": "blocked"})
+			}
+			req := withURLParam(workflowRequest(http.MethodPatch, path, map[string]any{"steps": steps}), "id", wf.ID)
+			req.Header.Set("X-User-ID", workflowOwner)
+			resp := testutil.Call(t, testHandler.UpdateIssueWorkflow, withoutWorkflowRead(t, req)).Want(tc.wantStatus)
+			if tc.wantCode != "" {
+				var failure struct{ Code, Error string }
+				resp.JSON(&failure)
+				if failure.Code != tc.wantCode || !strings.Contains(failure.Error, "workflow.read") ||
+					strings.Contains(failure.Error, "in_review") || strings.Contains(failure.Error, tc.instructions) {
+					t.Fatalf("expected permission guidance without private setup, got %+v", failure)
+				}
+			}
+
+			wantNext, wantBack := tc.next, tc.back
+			keepBlocked := !tc.removeBlocked || tc.wantStatus != http.StatusOK
+			if tc.routeByInstructions {
+				wantNext, wantBack = "", ""
+			} else {
+				if wantNext == "" && !tc.clearNext && keepBlocked {
+					wantNext = "blocked"
+				}
+				if wantBack == "" {
+					wantBack = "in_progress"
+				}
+			}
+			read := withURLParam(workflowRequest(http.MethodGet, path, nil), "id", wf.ID)
+			var saved IssueWorkflowResponse
+			testutil.Call(t, testHandler.GetIssueWorkflow, read).Want(http.StatusOK).JSON(&saved)
+			hasBlocked, hasReview := false, false
+			for _, step := range saved.Steps {
+				switch step.StatusKey {
+				case "blocked":
+					hasBlocked = true
+				case "in_review":
+					hasReview = true
+					if step.NextStatusKey != wantNext || step.BackStatusKey != wantBack {
+						t.Fatalf("saved next/return = %q/%q, want %q/%q", step.NextStatusKey, step.BackStatusKey, wantNext, wantBack)
+					}
+					if step.Handler.ID != agentID || step.Instructions != tc.instructions || step.Preset == nil ||
+						*step.Preset != "balanced" || (step.RouteByInstructions != nil && *step.RouteByInstructions) != tc.routeByInstructions {
+						t.Fatal("board edit changed the stored handoff setup")
+					}
+				}
+			}
+			if !hasReview || hasBlocked != keepBlocked {
+				t.Fatalf("unexpected board columns: review=%v blocked=%v", hasReview, hasBlocked)
+			}
+		})
+	}
+}
