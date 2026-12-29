@@ -120,7 +120,7 @@ const anthropicMessageField = `"messages": {"role", "content"},`
 
 func rolePolicyLines(path, data string) map[string]int {
 	lines := roleLines(data)
-	for hash, count := range roleLines(roleDataLines[path]) {
+	for hash, count := range roleLines(roleDataLines[path] + "\n" + jobRoleDataLines[path]) {
 		if lines[hash] <= count {
 			delete(lines, hash)
 		} else {

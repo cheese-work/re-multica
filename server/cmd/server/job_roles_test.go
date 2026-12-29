@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"reflect"
@@ -61,6 +62,22 @@ func TestJobRoleDirectoryThroughRouter(t *testing.T) {
 
 	agentID, _ := firstFixtureAgent(t)
 	wantJobRoleStatus(t, authRequestWithAgent(t, http.MethodPut, rolePath, body, agentID), http.StatusForbidden)
+	memberJWT, err := generateTestJWT(firstUser, "first-job-role@example.test", "First")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPut, testServer.URL+rolePath, bytes.NewBufferString(`{"name":"Unauthorized edit"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+memberJWT)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Workspace-ID", testWorkspaceID)
+	memberWrite, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJobRoleStatus(t, memberWrite, http.StatusForbidden)
 	for _, invalid := range []map[string]any{
 		{"name": "Invalid guest", "holder_ids": []string{guest}},
 		{"name": "Invalid non-member", "holder_ids": []string{agentID}},
