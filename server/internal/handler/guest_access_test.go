@@ -37,6 +37,8 @@ func TestGuestWorkspaceResponseOmitsConfiguration(t *testing.T) {
 	dbfx.Member(t, workspaceID, guest, "guest")
 	member := dbfx.User(t, "Shell member", "shell-member-"+suffix+"@multica.test")
 	dbfx.Member(t, workspaceID, member, "member")
+	admin := dbfx.User(t, "Shell admin", "shell-admin-"+suffix+"@multica.test")
+	dbfx.Member(t, workspaceID, admin, "admin")
 
 	get := func(userID string) WorkspaceResponse {
 		t.Helper()
@@ -76,7 +78,7 @@ func TestGuestWorkspaceResponseOmitsConfiguration(t *testing.T) {
 		}
 	}
 
-	for _, viewer := range []struct{ name, userID string }{{"owner", testUserID}, {"member", member}} {
+	for _, viewer := range []struct{ name, userID string }{{"owner", testUserID}, {"admin", admin}, {"member", member}} {
 		for name, ws := range map[string]WorkspaceResponse{"get": get(viewer.userID), "list": list(viewer.userID)} {
 			settings, _ := ws.Settings.(map[string]any)
 			if repos, _ := ws.Repos.([]any); ws.Context == nil || len(repos) != 1 || settings["internal_flag"] != "x" {

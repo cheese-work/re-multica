@@ -191,7 +191,7 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
 		CreateToken: capability.Can(role, capability.TokenCreate, visible),
 	}
-	if !projectaccess.IsGuestRole(role) {
+	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
 	}
 	settings := map[string]any{}
@@ -770,8 +770,8 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 	// A guest sees the members, itself, and only those guests it shares a
 	// project with: guests are often outside people who should not learn of
 	// each other. Nobody's projects are listed to a guest.
-	requester, _ := ctxMember(r.Context())
-	requesterIsGuest := projectaccess.IsGuestRole(requester.Role)
+	requester, hasRequester := ctxMember(r.Context())
+	requesterIsGuest := hasRequester && !capability.Can(requester.Role, capability.WorkspaceReadFull, capability.Resource{Visible: true, Listed: true})
 	includeGuests := clientRendersGuestRole(r)
 	// Everyone else sees a guest's grants only on projects they can see
 	// themselves: a private project's id is not shown outside its members,
@@ -1552,14 +1552,14 @@ func (h *Handler) DeleteWorkspace(w http.ResponseWriter, r *http.Request) {
 	workspaceID := workspaceIDFromURL(r, "id")
 
 	// Defense in depth: the route is already gated by the
-	// RequireWorkspaceRoleFromURL("owner") middleware, but we re-check here
+	// workspace.delete middleware, but we re-check here
 	// so that the handler is safe regardless of how it gets wired up
 	// (direct calls in tests, future router refactors, etc.).
 	requester, ok := h.workspaceMember(w, r, workspaceID)
 	if !ok {
 		return
 	}
-	if requester.Role != "owner" {
+	if !capability.Can(requester.Role, capability.WorkspaceDelete, capability.Resource{Visible: true}) {
 		writeError(w, http.StatusForbidden, "insufficient permissions")
 		return
 	}

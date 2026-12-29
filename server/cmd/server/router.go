@@ -588,6 +588,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		if notifier, ok := opts.DaemonWakeup.(handler.WorkspaceSetRefreshNotifier); ok {
 			h.DaemonWorkspaceRefresh = notifier
 		}
+		if notifier, ok := opts.DaemonWakeup.(handler.LocalPRsChangedNotifier); ok {
+			h.DaemonLocalPRs = notifier
+		}
 		if notifier, ok := opts.DaemonWakeup.(handler.DaemonPendingWorkNotifier); ok {
 			h.DaemonPendingWork = notifier
 		}
@@ -2089,21 +2092,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
+		r.With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
 		// A task token authenticates as its runtime owner whoever triggered
 		// the run. The profile is who the person is, so changing it needs that
 		// owner behind the run (RequireSelf) or a human credential; the other
 		// account records follow the person who started a run of their own
 		// agent (RequireTrigger).
 		r.With(h.RequireSelf).Patch("/api/me", h.UpdateMe)
-		// Web Push devices belong to the person across workspaces, so only their
-		// own sign-in reaches them: no token, which may be bound to one workspace.
-		r.Route("/api/push", func(r chi.Router) {
-			r.Use(handler.RequireLoginSession)
-			r.Get("/config", h.GetPushConfig)
-			r.Get("/subscriptions", h.ListPushSubscriptions)
-			r.Post("/subscriptions", h.UpsertPushSubscription)
-			r.Delete("/subscriptions", h.DeletePushSubscription)
-		})
 		r.With(handler.RequireHumanActor).Get("/api/me/github/connect", h.MyGitHubConnect)
 		r.With(handler.RequireHumanActor).Delete("/api/me/github", h.DisconnectMyGitHub)
 		r.With(h.RequireTrigger).Patch("/api/me/onboarding", h.PatchOnboarding)
@@ -2244,7 +2239,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				})
 				// Admin-level access
 				r.Group(func(r chi.Router) {
-					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.WorkspaceUpdate))
 					// Workspace settings, the shared MCP library and runtime
 					// profiles decide what every agent runs, so only a human
 					// changes them: a run of an admin's own agent may be
@@ -2313,13 +2308,13 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Delete("/plugins/{installationId}", h.UninstallPlugin)
 				})
 				// Owner-only access
-				r.With(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner")).Delete("/", h.DeleteWorkspace)
+				r.With(middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.WorkspaceDelete)).Delete("/", h.DeleteWorkspace)
 
 				// GitHub integration — connect / disconnect remain admin-only;
 				// the read-only list endpoint lives in the member-level group
 				// above so non-admins can see the workspace's connection state.
 				r.Group(func(r chi.Router) {
-					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.RepositoryManage))
 					// Connecting a code host hands the workspace its credentials
 					// and webhooks; only a human does that.
 					r.Use(handler.RequireHumanActor)
@@ -2383,7 +2378,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/wecom/installations", h.ListWecomInstallations)
 				})
 				r.Group(func(r chi.Router) {
-					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.ChannelManage))
 					r.Use(handler.RequireHumanActor)
 					r.Delete("/wecom/installations/{installationId}", h.RevokeWecomInstallation)
 					r.Post("/wecom/install/byo", h.RegisterWecomBYO)
@@ -2422,7 +2417,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/telegram/installations", h.ListTelegramInstallations)
 				})
 				r.Group(func(r chi.Router) {
-					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.ChannelManage))
 					r.Use(handler.RequireHumanActor)
 					r.Delete("/telegram/installations/{installationId}", h.RevokeTelegramInstallation)
 					r.Post("/telegram/install", h.RegisterTelegramBot)
@@ -2554,7 +2549,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/prices", h.GetCloudWorkspaceSubscriptionPrices)
 			})
 			r.Group(func(r chi.Router) {
-				r.Use(middleware.RequireWorkspaceRole(queries, "owner", "admin"))
+				r.Use(middleware.RequireWorkspaceCapability(queries, capability.BillingManage))
 				r.Post("/checkout-sessions", h.CreateCloudWorkspaceSubscriptionCheckout)
 				r.Post("/seats/purchase-preview", h.PreviewCloudWorkspaceSubscriptionSeatPurchase)
 				r.Post("/seats/purchases", h.PurchaseCloudWorkspaceSubscriptionSeats)

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/capability"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/seatcapacity"
@@ -745,7 +746,7 @@ func TestCreateInvitation_RouteRequiresAdminRole(t *testing.T) {
 	router := chi.NewRouter()
 	router.Route("/api/workspaces/{id}", func(r chi.Router) {
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.RequireWorkspaceRoleFromURL(testHandler.Queries, "id", "owner", "admin"))
+			r.Use(middleware.RequireWorkspaceCapabilityFromURL(testHandler.Queries, "id", capability.WorkspaceUpdate))
 			r.Post("/members", testHandler.CreateInvitation)
 		})
 	})

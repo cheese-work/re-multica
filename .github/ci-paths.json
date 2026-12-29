@@ -194,6 +194,7 @@
     "scripts/ci-scope.test.mjs"
   ],
   "installer": [
+    "packages/views/common/cli-install-command.tsx",
     "scripts/install.sh",
     "scripts/install.test.sh",
     "scripts/install.ps1",

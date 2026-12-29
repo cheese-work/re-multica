@@ -36,6 +36,10 @@ func roleLines(data string) map[string]int {
 			}
 			return ""
 		})
+		// The push query returns only the membership value. Its consumer uses capability.Can.
+		if line == "m.role AS membership" {
+			continue
+		}
 		original := line
 		line = memberActorComparison.ReplaceAllString(line, "")
 		line = capabilitySubject.ReplaceAllString(line, "capability.Can(")
@@ -103,6 +107,7 @@ func TestRoleBaseline(t *testing.T) {
 // labels are free text. The realtime membership query projects the role
 // for the capability check in Go.
 var roleDataLines = map[string]string{
+	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",

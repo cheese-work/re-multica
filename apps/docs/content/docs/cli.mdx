@@ -14,13 +14,7 @@ The Multica CLI both connects local runtimes and manages workspaces, issues, age
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
-```
-
-With Homebrew installed, you can also run:
-
-```bash
-brew install multica-ai/tap/multica
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 ```
 
 </Tab>
@@ -421,6 +415,7 @@ multica daemon logs --follow
 
 multica runtime list
 multica runtime rename <runtime-id> "Office Mac"
+multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
 ```
@@ -714,7 +709,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `history/restore <doc-id>` | List versions or show one; restore an earlier version as a new version | `history`: `--version`; `restore`: `--version`, `--base-revision` (both required) |
 | | `comment list/add <doc-id>` | Read a doc's discussions and reply in one. Starting, resolving, and deleting discussions are left to people. For a root comment on the whole doc, `QUOTE` shows `-` and `anchor_quote` is empty in JSON. | `list`: `--thread`, `--include-resolved`; `add`: `--parent` (required), `--content` / `--content-file` / `--content-stdin` |
 | | `folder list/create/update/move` | Manage doc folders; `update` renames | `list`: `--scope` (`workspace`, `private`, `all`); `create`: `--title`, `--parent`, `--visibility` (`workspace` or `private`); `update`: `--title`; `move`: `--parent` (folder ID or `root`), `--visibility` (`workspace` or `private`, human-only) |
-| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` |
+| `agent` | `list/get/create/update/archive/restore` | Manage agents | `--name`, `--runtime-id` (required for `create`), `--instructions` / `--instructions-file`, `--conversation-starters`, `--model`, `--thinking-level`, `--service-tier`, `--custom-env` / `--custom-env-file` / `--custom-env-stdin` (`create` only), `--custom-args`, `--mcp-config` / `--mcp-config-file` / `--mcp-config-stdin`, `--permission-mode`, `--visibility` (older form), `--max-concurrent-tasks` |
 | | `copy <agent-id>` | Copy into a new agent; the original is untouched | `--name` (defaults to the original name plus ` (copy)`), `--runtime-id` (copying to another runtime also requires `--model`), `--no-skills`; secret configuration such as `custom_env`, `mcp_config`, and `runtime_config` is not copied — re-provide it with the same flags as `create` |
 | | `tasks <id>` | View an agent's runs | |
 | | `avatar <id>` | Upload an avatar | |
@@ -763,7 +758,7 @@ Migration from CSV parsing: replace `--attachment a,b` with `--attachment a --at
 | | `gc` | Reclaim disk space from daemon workspaces and repo caches (unavailable inside a daemon-managed task) | `--dry-run`, `--artifacts-only`, `--max-bytes`, `--workspaces-root`, `--output` (`table` or `json`) |
 | | `concurrency <max-tasks>` | Change the running daemon's max concurrent tasks (1–100) without a restart and save it to the profile; running tasks are not stopped, a lower limit applies as they finish (unavailable inside a daemon-managed task) | — |
 | | `autostart enable/disable/status` | Register or remove start-at-login for the current profile | `status`: `--output` |
-| `runtime` | `list/usage/activity/update/rename/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs. Unavailable for instances of an existing custom profile. |
+| `runtime` | `list/usage/activity/update/rename/concurrency/delete` | View and manage runtimes | `usage`: `--days` (default 90, max 365); `update`: `--target-version` (required), `--wait`; `rename`: `--machine` (in the current workspace, applies the name to your own runtimes on the same machine; workspace owners and admins rename every runtime on it); `concurrency <runtime-id> <limit\|none>`: set (1–50) or clear (`none`) a runtime-wide concurrency cap across all agents bound to it; `delete`: `--cascade` unbinds agents, preserves their data, and cancels their runs (`--cascade` is unavailable for instances of an existing custom profile). |
 | | `daemon-concurrency <runtime-id> <max-tasks>` | Change the max concurrent tasks (1–100) of the daemon behind a runtime, on any machine, without a restart; the daemon saves it to its profile. It applies to every runtime on that machine. Only the runtime owner, signed in as a person, can do this (workspace admins cannot), and the daemon must be online | `--output` |
 | | `pause/resume/drain <runtime-id>` | Pause a runtime's whole machine (`--reason` adds a note), let it take runs again, or move its runs to backup machines before a shutdown. See [Pause and drain a machine](/fork-runtimes#pause-and-drain) | `--output` |
 | | `profile list/create/update/delete` | Manage custom runtime profiles | `create`: `--display-name`, `--command-name` (both required), `--runtime-type` (or the older `--protocol-family`), `--daemon-id`, `--description`, `--fixed-args` (JSON array); `update`: `--daemon-id`, `--enabled`, `--fixed-args` (`'[]'` clears) |

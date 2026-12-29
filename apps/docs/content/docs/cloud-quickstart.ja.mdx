@@ -32,7 +32,7 @@ Web（[multica.ai](https://multica.ai)）または [Multica Desktop](https://mul
 <Tab value="macOS / Linux">
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+multica_bin_dir="$(curl -fsSL https://raw.githubusercontent.com/cheese-work/re-multica/main/scripts/install.sh | bash -s -- --print-bin-dir)" && [ -n "$multica_bin_dir" ] && export PATH="$multica_bin_dir:$PATH"
 multica setup
 ```
 
@@ -48,6 +48,8 @@ multica setup
 </Tabs>
 
 `multica setup` はブラウザを開いてログインを完了し、その後デーモンをバックグラウンドで実行し続けます。デーモンがオンラインになると、通常 1 分以内にダイアログがこのコンピュータを検出します。
+
+インストール後にターミナルで `multica` が見つからない場合は、スクリプトが表示した `export PATH` コマンドを実行してから、もう一度 `multica setup` を実行します。
 
 接続先のコンピュータにブラウザがない場合は、2 つ目のコマンドを `multica setup --remote` に変更します。表示された URL を別の端末で開き、ログインを承認してから、ワンタイムコードを元のターミナルに貼り付けます。
 

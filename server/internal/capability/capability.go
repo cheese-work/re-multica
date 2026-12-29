@@ -199,6 +199,16 @@ var definitions = map[Capability]definition{
 	AuditRead:             {"OA", false},
 }
 
+var builtInRoles = [...]struct {
+	name string
+	key  rune
+}{
+	{"owner", 'O'},
+	{"admin", 'A'},
+	{"member", 'M'},
+	{"guest", 'G'},
+}
+
 // Can denies unknown roles, unknown actions and unresolved resources.
 // It is a role-level decision; existing actor, ownership and row-level checks
 // remain necessary at callers until those areas are migrated.
@@ -207,23 +217,21 @@ func Can(role string, action Capability, resource Resource) bool {
 	if !known || !resource.Visible || (d.listed && !resource.Listed) || (strings.HasSuffix(string(action), ".own") && !resource.Owned) {
 		return false
 	}
-	var key rune
-	switch role {
-	case "owner":
-		key = 'O'
-	case "admin":
-		key = 'A'
-	case "member":
-		key = 'M'
-	case "guest":
-		key = 'G'
-	default:
-		return false
-	}
-	for _, granted := range d.roles {
-		if granted == key {
-			return true
+	for _, builtIn := range builtInRoles {
+		if role == builtIn.name {
+			return strings.ContainsRune(d.roles, builtIn.key)
 		}
 	}
 	return false
+}
+
+// BuiltInGrantees lists roles for authorization refusal messages.
+func BuiltInGrantees(action Capability, resource Resource) []string {
+	var grantees []string
+	for _, builtIn := range builtInRoles {
+		if Can(builtIn.name, action, resource) {
+			grantees = append(grantees, builtIn.name)
+		}
+	}
+	return grantees
 }

@@ -1,9 +1,12 @@
 package localenv
 
 import (
-	"bufio"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"testing"
@@ -94,63 +97,76 @@ func TestNewBridgeBindsOnlyATailnetAddress(t *testing.T) {
 	b.Close()
 }
 
-// echoServer listens on addr and echoes each line back.
-func echoServer(t *testing.T, addr string) (net.Listener, int) {
+func bridgeTestServer(t *testing.T, addr string) (net.Listener, int) {
 	t.Helper()
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		t.Fatalf("listen %s: %v", addr, err)
 	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "ok")
+	})}
 	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() { defer c.Close(); io.Copy(c, c) }()
-		}
-	}()
+	t.Cleanup(func() { server.Close() })
+	go server.Serve(ln)
 	return ln, ln.Addr().(*net.TCPAddr).Port
 }
 
-// testBridge binds on 127.0.0.2, a second loopback address, standing in for
-// the tailnet address CI machines do not have.
+func bridgeTestTarget(t *testing.T, port int) BridgeTarget {
+	t.Helper()
+	listeners, err := listListeners(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := BridgeTarget{URL: fmt.Sprintf("http://localhost:%d", port)}
+	for _, l := range listeners {
+		if l.PID == os.Getpid() && l.Port == port {
+			target.Listeners = append(target.Listeners, l)
+		}
+	}
+	return target
+}
+
+// testBridge uses a second loopback address in place of a tailnet address.
 func testBridge(t *testing.T) *Bridge {
 	t.Helper()
-	probe, err := net.Listen("tcp", "127.0.0.2:0")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no listener ownership inspection on this platform")
+	}
+	ip := net.ParseIP("127.0.0.2")
+	if runtime.GOOS == "darwin" {
+		ip = net.IPv6loopback // Darwin does not route the entire IPv4 loopback block to lo0.
+	}
+	probe, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
 	if err != nil {
-		t.Skipf("no second loopback address here: %v", err)
+		t.Fatalf("bind bridge fixture on %s: %v", ip, err)
 	}
 	probe.Close()
-	b := newBridge(net.ParseIP("127.0.0.2"))
+	b := newBridge(ip)
 	t.Cleanup(b.Close)
 	return b
 }
 
 func roundTrip(addr string) error {
-	c, err := net.DialTimeout("tcp", addr, time.Second)
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	resp, err := client.Get("http://" + addr + "/asset.js")
 	if err != nil {
 		return err
 	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(2 * time.Second))
-	if _, err := c.Write([]byte("ping\n")); err != nil {
-		return err
-	}
-	_, err = bufio.NewReader(c).ReadString('\n')
+	defer resp.Body.Close()
+	_, err = io.ReadAll(resp.Body)
 	return err
 }
 
 func TestBridgeForwardsALoopbackServerAndClosesWhenItLeaves(t *testing.T) {
 	b := testBridge(t)
-	_, port := echoServer(t, "127.0.0.1:0")
-	bridged := net.JoinHostPort("127.0.0.2", strconv.Itoa(port))
+	_, port := bridgeTestServer(t, "127.0.0.1:0")
+	bridged := net.JoinHostPort(b.ip.String(), strconv.Itoa(port))
 
 	if err := roundTrip(bridged); err == nil {
 		t.Fatal("the tailnet address answered before any bridge")
 	}
-	b.Sync([]int{port})
+	b.Sync([]BridgeTarget{bridgeTestTarget(t, port)})
 	if got := b.ports(); len(got) != 1 || got[0] != port {
 		t.Fatalf("Ports = %v, want [%d]", got, port)
 	}
@@ -164,7 +180,7 @@ func TestBridgeForwardsALoopbackServerAndClosesWhenItLeaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer open.Close()
-	b.Sync([]int{port}) // unchanged set keeps the same forwarder
+	b.Sync([]BridgeTarget{bridgeTestTarget(t, port)}) // unchanged set keeps the same forwarder
 	if err := roundTrip(bridged); err != nil {
 		t.Fatalf("after an unchanged sync: %v", err)
 	}
@@ -183,19 +199,19 @@ func TestBridgeForwardsALoopbackServerAndClosesWhenItLeaves(t *testing.T) {
 
 func TestBridgeCloseStopsEveryForwarder(t *testing.T) {
 	b := testBridge(t)
-	_, p1 := echoServer(t, "127.0.0.1:0")
-	_, p2 := echoServer(t, "127.0.0.1:0")
-	b.Sync([]int{p1, p2})
+	_, p1 := bridgeTestServer(t, "127.0.0.1:0")
+	_, p2 := bridgeTestServer(t, "127.0.0.1:0")
+	b.Sync([]BridgeTarget{bridgeTestTarget(t, p1), bridgeTestTarget(t, p2)})
 	if len(b.ports()) != 2 {
 		t.Fatalf("Ports = %v, want two", b.ports())
 	}
 	b.Close()
 	for _, p := range []int{p1, p2} {
-		if err := roundTrip(net.JoinHostPort("127.0.0.2", strconv.Itoa(p))); err == nil {
+		if err := roundTrip(net.JoinHostPort(b.ip.String(), strconv.Itoa(p))); err == nil {
 			t.Errorf("port %d still bridged after Close", p)
 		}
 	}
-	b.Sync([]int{p1}) // a closed bridge opens nothing
+	b.Sync([]BridgeTarget{bridgeTestTarget(t, p1)}) // a closed bridge opens nothing
 	if len(b.ports()) != 0 {
 		t.Fatalf("closed bridge reopened %v", b.ports())
 	}
@@ -212,13 +228,13 @@ func TestBridgeSkipsPortsItShouldNotClaim(t *testing.T) {
 	}
 	idlePort := idle.Addr().(*net.TCPAddr).Port
 	idle.Close()
-	_, wildPort := echoServer(t, ":0")
+	_, wildPort := bridgeTestServer(t, ":0")
 
-	b.Sync([]int{idlePort, wildPort})
+	b.Sync([]BridgeTarget{bridgeTestTarget(t, idlePort), bridgeTestTarget(t, wildPort)})
 	if got := b.ports(); len(got) != 0 {
 		t.Fatalf("Ports = %v, want none", got)
 	}
-	if err := roundTrip(net.JoinHostPort("127.0.0.2", strconv.Itoa(wildPort))); err != nil {
+	if err := roundTrip(net.JoinHostPort(b.ip.String(), strconv.Itoa(wildPort))); err != nil {
 		t.Fatalf("the wildcard server itself stopped answering: %v", err)
 	}
 }
@@ -233,4 +249,42 @@ func (b *Bridge) ports() []int {
 	}
 	sort.Ints(out)
 	return out
+}
+
+func TestBridgeSkipsDebuggerAndNonHTTPListeners(t *testing.T) {
+	b := testBridge(t)
+	debug, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { debug.Close() })
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/version" {
+			io.WriteString(w, `{"Browser":"Chrome/1","Protocol-Version":"1.3"}`)
+		}
+	})}
+	go server.Serve(debug)
+	t.Cleanup(func() { server.Close() })
+
+	raw, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { raw.Close() })
+	go func() {
+		if conn, err := raw.Accept(); err == nil {
+			defer conn.Close()
+			conn.SetDeadline(time.Now().Add(2 * time.Second))
+			_, _ = conn.Read(make([]byte, 1024))
+			io.WriteString(conn, "non-HTTP fixture\n")
+		}
+	}()
+
+	b.Sync([]BridgeTarget{
+		bridgeTestTarget(t, debug.Addr().(*net.TCPAddr).Port),
+		bridgeTestTarget(t, raw.Addr().(*net.TCPAddr).Port),
+	})
+	if got := b.ports(); len(got) != 0 {
+		t.Fatalf("non-preview ports were bridged: %v", got)
+	}
 }
