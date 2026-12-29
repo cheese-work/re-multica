@@ -1,4 +1,4 @@
 {
-  "lines": 116,
+  "lines": 130,
   "repayment": "RC-660 / PR #484 corrects the Connected state for server-configured apps. Repay through upstream adoption of connector verification and removal of the equivalent fork implementation, or through equivalent production deletions. No removal is committed."
 }
