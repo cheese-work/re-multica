@@ -35,6 +35,10 @@ Confirm the install:
 multica version
 ```
 
+## Local agent configuration
+
+Install the `multica-agent-bootstrap` plugin from your configuration maintainer and put it on PATH. Run `multica bootstrap --check` to report drift, `multica bootstrap` to apply the configuration, or `multica bootstrap --undo` to restore the previous configuration. Add `--force` when applying to allow replacement of locally edited entries.
+
 ## First connection
 
 Pick the service you are connecting to:

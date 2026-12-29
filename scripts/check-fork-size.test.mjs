@@ -88,6 +88,29 @@ test("deleting production code produces a negative size", (t) => {
   assert.match(result.stdout, /PR size: -350/);
 });
 
+test("deleting upstream lines cannot fund a feature above the ceiling", (t) => {
+  const f = fixture(t);
+  f.put("server/registrations.go", 60); f.commit();
+  f.git("update-ref", "refs/remotes/upstream/main", "HEAD");
+  f.put("server/fork.go", 50); f.ceiling(45); f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+
+  f.put("server/registrations.go", 54);
+  f.put("server/feature.go", 5);
+  f.commit();
+  const upstreamRemoval = f.check([], "", "feat: register a feature");
+  assert.equal(upstreamRemoval.status, 1, upstreamRemoval.stdout);
+  assert.match(upstreamRemoval.stderr, /upstream deletions/);
+  assert.match(upstreamRemoval.stdout, /PR size: 5 /);
+
+  f.put("server/registrations.go", 60);
+  f.put("server/fork.go", 45);
+  f.commit();
+  const forkRemoval = f.check([], "", "feat: register a feature");
+  assert.equal(forkRemoval.status, 0, forkRemoval.stderr);
+  assert.match(forkRemoval.stdout, /PR size: 0 /);
+});
+
 test("stacked PRs exclude their own base and report the full change against main", (t) => {
   const f = fixture(t); f.put("server/lower.go", 301); const base = f.commit();
   f.put("packages/core/top.ts", 300); f.ceiling(300); const head = f.commit();
