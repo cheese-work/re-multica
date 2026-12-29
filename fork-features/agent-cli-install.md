@@ -1,8 +1,8 @@
 ### agent-cli-install · Offer to install an agent CLI during Multica setup
 
-- **Status:** planned
+- **Status:** delivered
 - **Verdict:** public
-- **PR:** —
+- **PR:** #477
 - **Gap:** A machine without an agent CLI can install Multica but cannot start a local agent runtime.
 - **Reproduce:** On a machine without an agent CLI on PATH, paste the Add a machine installer command into a terminal. The upstream installer provides no agent CLI install step.
 - **Retire when:** Upstream offers to install an agent CLI while preserving the shell installer's bin-directory output and unattended operation.
