@@ -647,7 +647,7 @@ func (h *Handler) CreateSkill(w http.ResponseWriter, r *http.Request) {
 	admission.admitted(r.Context())
 	actorType, actorID := h.resolveActor(r, creatorID, workspaceID)
 	h.publishSkillChanged(protocol.EventSkillCreated, workspaceID, actorType, actorID, resp.SkillResponse)
-	writeJSON(w, http.StatusCreated, resp)
+	h.writeSkillMutationResponse(w, r, http.StatusCreated, resp)
 }
 
 // canManageSkill checks whether the current user can update or delete a skill.
@@ -909,7 +909,7 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 	wsID := h.resolveWorkspaceID(r)
 	actorType, actorID := h.resolveActor(r, requestUserID(r), wsID)
 	h.publishSkillChanged(protocol.EventSkillUpdated, wsID, actorType, actorID, resp.SkillResponse)
-	writeJSON(w, http.StatusOK, resp)
+	h.writeSkillMutationResponse(w, r, http.StatusOK, resp)
 }
 
 // skillAccessRequestMayAdd reports whether an update could add to
@@ -2946,7 +2946,12 @@ func (h *Handler) UpsertSkillFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.publishSkillFilesChanged(r, resp.SkillResponse)
-	writeJSON(w, http.StatusOK, skillFileToResponse(sf))
+	file := skillFileToResponse(sf)
+	if h.canReadSkillSetup(r, skill.WorkspaceID) {
+		writeJSON(w, http.StatusOK, file)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": file.ID, "skill_id": file.SkillID})
 }
 
 func (h *Handler) DeleteSkillFile(w http.ResponseWriter, r *http.Request) {

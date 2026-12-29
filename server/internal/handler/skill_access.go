@@ -379,6 +379,16 @@ func (h *Handler) canReadSkillSetup(r *http.Request, workspaceID pgtype.UUID) bo
 		capability.Can(member.Role, capability.SkillRead, capability.Resource{Visible: true, Listed: true})
 }
 
+// writeSkillMutationResponse acknowledges a successful write even when the
+// caller cannot read the resulting skill.
+func (h *Handler) writeSkillMutationResponse(w http.ResponseWriter, r *http.Request, status int, resp SkillWithFilesResponse) {
+	if h.canReadSkillSetup(r, parseUUID(resp.WorkspaceID)) {
+		writeJSON(w, status, resp)
+		return
+	}
+	writeJSON(w, status, map[string]any{"id": resp.ID, "revision": resp.Revision})
+}
+
 // RequireSkillRead uses the effective membership resolved by the workspace
 // middleware, including its cap for agent credentials.
 func RequireSkillRead(next http.Handler) http.Handler {
