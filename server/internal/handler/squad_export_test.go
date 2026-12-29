@@ -91,12 +91,14 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		UPDATE agent
 		SET description = $2,
 		    instructions = $3,
-		    custom_env = $4::jsonb
+		    custom_env = $4::jsonb,
+		    conversation_starters = $5::jsonb
 		WHERE id = $1
 	`, workerID,
 		"Principal Engineer",
 		"Coordinate with [@export-xeon](mention://agent/"+leaderID+") and [@Owner](mention://member/"+testUserID+").\nKeep user prose intact: token = os.environ[\"API_TOKEN\"]\n",
 		`{"SUPER_SECRET_KEY":"sk-live-do-not-leak"}`,
+		`[{"label":"Review the plan","prompt":"Summarize the plan before editing."}]`,
 	)
 
 	privateWorkerID := createHandlerTestAgent(t, "export-private-db", nil)
@@ -280,7 +282,9 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 	lambdaMD := files["export-test-squad/agents/export-lambda.md"]
 	if !strings.Contains(lambdaMD, "./skills/export-local-guardrails") ||
 		!strings.Contains(lambdaMD, "https://github.com/example/skills/tree/main/skills/demo") ||
-		!strings.Contains(lambdaMD, `token = os.environ["API_TOKEN"]`) {
+		!strings.Contains(lambdaMD, `token = os.environ["API_TOKEN"]`) ||
+		!strings.Contains(lambdaMD, "Review the plan") ||
+		!strings.Contains(lambdaMD, "Summarize the plan before editing.") {
 		t.Fatalf("unexpected lambda agent markdown:\n%s", lambdaMD)
 	}
 	bundledSkillMD, ok := files["export-test-squad/skills/export-local-guardrails/SKILL.md"]
@@ -318,14 +322,14 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 		t.Fatalf("excluded local skill must not appear in filtered export")
 	}
 
-	t.Run("skill read capability", func(t *testing.T) {
-		// Inject the effective skill role while the fixture owner can export
-		// the squad. This isolates the skill projection from the export gate.
+	t.Run("setup read capabilities", func(t *testing.T) {
+		// Inject the effective setup role while the fixture owner can
+		// export the squad. This isolates projection from the export gate.
 		request := func(method, path string, body any) *http.Request {
 			r := squadScopeReq("", method, path, body, map[string]string{"id": squad.ID})
 			r = withMemberEvalCtx(t, r, testUserID)
 			member, _ := ctxMember(r.Context())
-			member.Role = "test-no-skill-read"
+			member.Role = "test-no-setup-read"
 			return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
 		}
 
@@ -347,8 +351,19 @@ func TestSquadExport_ZeroSecretsAndPermissions(t *testing.T) {
 			t.Fatalf("archive status = %d, want 200", archive.Code)
 		}
 		files := readZipMap(t, archive.Body.Bytes())
-		if _, ok := files["export-test-squad/SQUAD.md"]; !ok {
-			t.Fatal("archive should retain the squad")
+		if !strings.Contains(files["export-test-squad/SQUAD.md"], "and hand off to @export-lambda") {
+			t.Fatal("archive should retain squad instructions")
+		}
+		leaderMD := files["export-test-squad/agents/export-xeon.md"]
+		if leaderMD == "" || strings.Contains(leaderMD, "Lead the squad.") {
+			t.Fatal("archive should retain the leader and omit its instructions")
+		}
+		workerMD := files["export-test-squad/agents/export-lambda.md"]
+		if !strings.Contains(workerMD, "Principal Engineer") ||
+			strings.Contains(workerMD, "Keep user prose intact") ||
+			strings.Contains(workerMD, "Review the plan") ||
+			strings.Contains(workerMD, "Summarize the plan before editing.") {
+			t.Fatal("archive should retain the worker role and omit its instructions and conversation starters")
 		}
 		for path, contents := range files {
 			if strings.Contains(path, "/skills/") || strings.Contains(contents, "skills/demo") {
