@@ -2029,10 +2029,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	}
 	var readVolume *middleware.ReadVolumeMonitor
 	// Explicitly enabling API observation or enforcement also enables the
-	// security read-volume log. The default configuration adds no Redis calls.
+	// security read-volume alert. The default configuration adds no Redis calls.
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("RATE_LIMIT_API_ACTION"))) {
 	case "observe", "enforce":
-		readVolume = middleware.NewReadVolumeMonitor(apiRateLimitRedis)
+		readVolume = middleware.NewReadVolumeMonitor(apiRateLimitRedis, notifyReadVolumeOwners(queries, bus))
 	}
 
 	mcpService := publicmcp.New(publicmcp.Config{

@@ -23,7 +23,7 @@ func captureReadVolumeLogs(t *testing.T) *bytes.Buffer {
 
 func TestReadVolumeAlertsOnceAcrossCredentials(t *testing.T) {
 	fixture := newAPIRateLimitFixture(t)
-	monitor := NewReadVolumeMonitor(fixture.rdb)
+	monitor := NewReadVolumeMonitor(fixture.rdb, nil)
 	now := time.Unix(600, 0)
 	monitor.now = func() time.Time { return now }
 	logs := captureReadVolumeLogs(t)
@@ -111,10 +111,31 @@ func TestReadVolumeAlertsOnceAcrossCredentials(t *testing.T) {
 	send(http.MethodGet, "/api/issues", fixture.alice, CredentialPAT, 1024, http.StatusOK)
 }
 
+func TestReadVolumeLogsWhenWorkspaceCounterFails(t *testing.T) {
+	fixture := newAPIRateLimitFixture(t)
+	monitor := NewReadVolumeMonitor(fixture.rdb, func(context.Context, ReadVolumeAlert) {
+		t.Error("workspace notice delivered without a workspace byte count")
+	})
+	monitor.now = func() time.Time { return time.Unix(600, 0) }
+	logs := captureReadVolumeLogs(t)
+	key := "mul:api:read-volume:" + fixture.alice
+	workspace := "workspace"
+	workspaceKey := "{" + key + "}:2:" + workspace
+	if err := fixture.rdb.LPush(t.Context(), workspaceKey, "wrong type").Err(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fixture.rdb.Del(context.Background(), workspaceKey, key).Err() })
+	ctx := context.WithValue(t.Context(), readVolumeWorkspaceKey{}, &workspace)
+	monitor.record(ctx, fixture.alice, CredentialPAT, readVolumeAbsoluteBytes)
+	if !strings.Contains(logs.String(), "security: anomalous read volume") {
+		t.Fatal("workspace counter failure suppressed the original warning")
+	}
+}
+
 func TestReadVolumeBackToBackWindowsDeduplicateAcrossMonitors(t *testing.T) {
 	rdb := newRedisTestClient(t)
 	now := time.Unix(600, 0)
-	first, second := NewReadVolumeMonitor(rdb), NewReadVolumeMonitor(rdb)
+	first, second := NewReadVolumeMonitor(rdb, nil), NewReadVolumeMonitor(rdb, nil)
 	first.now = func() time.Time { return now }
 	second.now = first.now
 
@@ -145,7 +166,7 @@ func TestReadVolumeAlertsWithoutBaselineAndExcludesSpikes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rdb := newRedisTestClient(t)
-			monitor := NewReadVolumeMonitor(rdb)
+			monitor := NewReadVolumeMonitor(rdb, nil)
 			now := time.Unix(600, 0)
 			monitor.now = func() time.Time { return now }
 			logs := captureReadVolumeLogs(t)
@@ -178,7 +199,7 @@ func TestReadVolumeAlertsWithoutBaselineAndExcludesSpikes(t *testing.T) {
 
 func TestReadVolumeAlertsAtAbsoluteThresholdBeforeMinimumReads(t *testing.T) {
 	rdb := newRedisTestClient(t)
-	monitor := NewReadVolumeMonitor(rdb)
+	monitor := NewReadVolumeMonitor(rdb, nil)
 	now := time.Unix(600, 0)
 	monitor.now = func() time.Time { return now }
 	logs := captureReadVolumeLogs(t)

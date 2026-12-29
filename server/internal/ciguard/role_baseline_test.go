@@ -129,6 +129,13 @@ var roleDataLines = map[string]string{
 	"server/internal/modelconnection/proxy.go":        anthropicMessageField,
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
+	// Inbox queries apply capability.BuiltInGrantees to the current database
+	// snapshot. The bound sets come from Go's policy, including after demotion.
+	"server/pkg/db/queries/inbox.sql": `AND ($4 <> 'read_volume_alert' OR role = ANY(sqlc.narg('security_alert_grants')::text[]))
+AND reader.role = ANY(sqlc.narg('security_reader_grants')::text[])
+AND (i.type <> 'read_volume_alert' OR m.role = ANY(sqlc.narg('security_alert_grants')::text[]))`,
+	// This is the inbox recipient discriminator, which is separate from its grants.
+	"server/cmd/server/read_volume_inbox.go": `RecipientType: "member",`,
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
 SELECT squads.id,'agent',(sqlc.arg(agent_map)::jsonb->>sm.member_id::text)::uuid,sm.role`,
 }
