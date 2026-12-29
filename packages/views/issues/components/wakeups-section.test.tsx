@@ -290,7 +290,9 @@ it("blocks re-enabling on terminal issues", () => {
 });
 it("requires a new future time for an expired one-shot", async ({ onTestFinished }) => {
   vi.setSystemTime(new Date(2026, 0, 1, 12));
-  onTestFinished(() => vi.useRealTimers());
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   wakeup.enabled = false;
   wakeup.disabled_at = "2020-01-01T00:00:00Z";
   wakeup.kind = "at";
