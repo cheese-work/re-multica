@@ -202,6 +202,8 @@ multica workspace mcp list
 multica agent mcp add <agent-id> <server-id>
 ```
 
+When you switch an agent to a different provider in settings, check whether the new provider supports the existing custom arguments. The confirmation lets you keep or clear them as part of the switch.
+
 ## Duplicating an agent
 
 Duplicating carries over most working configuration except the name, including instructions, conversation starters, skills, custom arguments, avatar, concurrency limit, and Access settings. The model, thinking level, and service tier come along too; if the original runtime is unavailable and the copy is forced onto another runtime, those three are cleared and must be re-selected.

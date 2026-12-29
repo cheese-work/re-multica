@@ -77,12 +77,13 @@ export function useExecutionControls({
   // them together so the new runtime resolves its own defaults instead of
   // inheriting incompatible tokens.
   const changeRuntime = useCallback(
-    (runtimeId: string) =>
+    (runtimeId: string, customArgs?: string[]) =>
       update({
         runtime_id: runtimeId,
         model: "",
         thinking_level: "",
         service_tier: "",
+        ...(customArgs !== undefined && { custom_args: customArgs }),
       }),
     [update],
   );

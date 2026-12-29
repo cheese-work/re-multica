@@ -200,6 +200,8 @@ multica workspace mcp list
 multica agent mcp add <agent-id> <server-id>
 ```
 
+Lorsque vous changez de fournisseur dans les paramètres d’un agent, vérifiez que le nouveau fournisseur accepte les arguments personnalisés existants. La confirmation vous permet de les conserver ou de les effacer lors du changement.
+
 ## Dupliquer un agent
 
 La duplication reprend l'essentiel de la configuration de travail, sauf le nom : instructions, amorces de conversation, skills, arguments personnalisés, avatar, limite de parallélisme et paramètres d'Accès. Le modèle, le niveau de réflexion et la vitesse (niveau de service) sont également repris ; si le runtime d'origine est indisponible et que la copie doit passer sur un autre runtime, ces trois valeurs sont effacées et doivent être choisies à nouveau.

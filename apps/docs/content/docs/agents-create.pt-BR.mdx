@@ -202,6 +202,8 @@ multica workspace mcp list
 multica agent mcp add <agent-id> <server-id>
 ```
 
+Ao trocar o provedor de um agente nas configurações, confira se o novo provedor aceita os argumentos personalizados existentes. A confirmação permite manter ou limpar esses argumentos durante a troca.
+
 ## Duplicando um agente
 
 A duplicação reaproveita quase toda a configuração de trabalho, exceto o nome — incluindo instruções, sugestões de conversa, skills, argumentos personalizados, avatar, limite de concorrência e configurações de Acesso. O modelo, o nível de raciocínio e o nível de serviço também são copiados; se o runtime original estiver indisponível e a cópia precisar usar outro runtime, esses três campos são limpos e precisam ser selecionados novamente.

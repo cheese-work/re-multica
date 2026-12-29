@@ -101,10 +101,17 @@ describe("RuntimeSettingsNote", () => {
 });
 
 describe("AgentRuntimePicker", () => {
-  const pick = async (current: RuntimeOrder) => {
+  const pick = async (
+    current: RuntimeOrder,
+    customArgs: string[] = [],
+    targetProvider = "claude",
+  ) => {
     api.getAgentRuntimeOrder.mockResolvedValue(current);
     const onChange = vi.fn();
-    show(<AgentRuntimePicker agent={agent} canEdit runtimes={runtimes} members={[]} currentUserId={null} onChange={onChange} />);
+    const choices = runtimes.map((runtime) =>
+      runtime.id === "rt-b" ? { ...runtime, provider: targetProvider } : runtime,
+    );
+    show(<AgentRuntimePicker agent={{ ...agent, custom_args: customArgs }} canEdit runtimes={choices} members={[]} currentUserId={null} onChange={onChange} />);
     const button = screen.getByRole("button", { name: "pick" });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
@@ -121,6 +128,33 @@ describe("AgentRuntimePicker", () => {
   it("changes at once when the agent has no order", async () => {
     const onChange = await pick(order({ entries: [] }));
     expect(onChange).toHaveBeenCalledWith("rt-b");
+  });
+
+  it.each([
+    ["Keep arguments", ["rt-b"]],
+    ["Clear arguments", ["rt-b", []]],
+    ["Cancel", null],
+  ] as const)("waits for %s when moving to a different provider with custom arguments", async (choice, args) => {
+    const onChange = await pick(order({ entries: [] }), ["--token", "****"], "codex");
+    expect(onChange).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("may not work");
+    expect(dialog).not.toHaveTextContent("****");
+    fireEvent.click(screen.getByRole("button", { name: choice }));
+    expect(onChange.mock.calls).toEqual(args ? [args] : []);
+  });
+
+  it("shows both effects when the change would also hold automatic moves", async () => {
+    await pick(order(), ["--verbose"], "codex");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("may not work");
+    expect(dialog).toHaveTextContent("Automatic moves stop");
+  });
+
+  it("keeps arguments on a same-provider move without a compatibility prompt", async () => {
+    const onChange = await pick(order({ entries: [] }), ["--verbose"]);
+    expect(onChange).toHaveBeenCalledWith("rt-b");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 });
 

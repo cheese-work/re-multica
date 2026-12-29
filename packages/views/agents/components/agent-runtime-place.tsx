@@ -191,22 +191,42 @@ export function RuntimeSettingsNote({ agent, canManage }: { agent: Agent; canMan
 
 /**
  * The runtime picker for an existing agent. Changing the runtime by hand holds
- * automatic moves, so an agent with an order asks first.
+ * automatic moves, and arguments from another provider may need to be cleared.
  */
 export function AgentRuntimePicker({
   agent,
   canEdit,
   onChange,
   ...props
-}: Omit<ComponentProps<typeof RuntimePicker>, "value"> & { agent: Agent }) {
+}: Omit<ComponentProps<typeof RuntimePicker>, "value" | "onChange"> & {
+  agent: Agent;
+  onChange: (runtimeId: string, customArgs?: string[]) => void | Promise<void>;
+}) {
   const { t } = useT("agents");
   const qc = useQueryClient();
   const { data: order, isLoading, isError } = useRuntimeOrder(agent, !!canEdit);
-  const [picked, setPicked] = useState<string | null>(null);
-  const apply = async (runtimeId: string) => {
-    setPicked(null);
-    await onChange(runtimeId);
+  const [picked, setPicked] = useState<{
+    from: string;
+    to: string;
+    holds: boolean;
+    warnAboutArgs: boolean;
+    open: boolean;
+  } | null>(null);
+  const open = !!picked?.open && picked.from === agent.runtime_id && !!canEdit;
+  const close = () => setPicked((current) => current && { ...current, open: false });
+  const apply = async (runtimeId: string, clearArgs = false) => {
+    try {
+      await (clearArgs ? onChange(runtimeId, []) : onChange(runtimeId));
+    } catch {
+      // The caller restores the saved values and shows the update error.
+      return;
+    }
     await qc.invalidateQueries({ queryKey: runtimeOrderOptions(agent.workspace_id, agent.id).queryKey });
+  };
+  const confirm = (clearArgs = false) => {
+    if (!open || !picked) return;
+    close();
+    void apply(picked.to, clearArgs);
   };
   // An order that failed to load may exist, so that asks too.
   const holds = order ? order.entries.length > 0 && !order.held : isError;
@@ -218,19 +238,39 @@ export function AgentRuntimePicker({
         canEdit={canEdit && !isLoading}
         onChange={(id) => {
           if (id === agent.runtime_id) return;
-          if (holds) setPicked(id);
-          else void apply(id);
+          const fromProvider = props.runtimes.find((runtime) => runtime.id === agent.runtime_id)?.provider;
+          const toProvider = props.runtimes.find((runtime) => runtime.id === id)?.provider;
+          const warnAboutArgs = !!agent.custom_args?.length && fromProvider !== toProvider;
+          if (holds || warnAboutArgs) {
+            setPicked({ from: agent.runtime_id, to: id, holds, warnAboutArgs, open: true });
+          } else {
+            void apply(id);
+          }
         }}
       />
-      <AlertDialog open={picked !== null} onOpenChange={(open) => !open && setPicked(null)}>
+      <AlertDialog open={open} onOpenChange={(next) => !next && close()}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t(($) => $.runtime_order.place.confirm_title)}</AlertDialogTitle>
-            <AlertDialogDescription>{t(($) => $.runtime_order.place.confirm_effect)}</AlertDialogDescription>
+            <AlertDialogDescription className="space-y-2">
+              {picked?.warnAboutArgs && (
+                <span className="block">{t(($) => $.runtime_order.place.args_warning)}</span>
+              )}
+              {picked?.holds && (
+                <span className="block">{t(($) => $.runtime_order.place.confirm_effect)}</span>
+              )}
+            </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="sm:flex-wrap">
             <AlertDialogCancel>{t(($) => $.inspector.cancel)}</AlertDialogCancel>
-            <Button onClick={() => picked && void apply(picked)}>{t(($) => $.runtime_order.place.confirm)}</Button>
+            {picked?.warnAboutArgs ? (
+              <>
+                <Button variant="outline" onClick={() => confirm()}>{t(($) => $.runtime_order.place.keep_args)}</Button>
+                <Button onClick={() => confirm(true)}>{t(($) => $.runtime_order.place.clear_args)}</Button>
+              </>
+            ) : (
+              <Button onClick={() => confirm()}>{t(($) => $.runtime_order.place.confirm)}</Button>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
