@@ -1841,6 +1841,11 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Public because the CLI has no credential yet; redeeming also needs the
 	// PKCE verifier only that CLI holds.
 	r.With(authVerifyRL).Post("/auth/cli-login", h.ExchangeCLILoginCode)
+	enrollmentEnabled := envBool("MULTICA_RUNTIME_ENROLLMENT_ENABLED", false)
+	if enrollmentEnabled {
+		r.With(authRL).Post("/auth/cli-login/enrollment/start", h.StartCLIEnrollment)
+		r.With(authRateLimiter(60, time.Minute)).Post("/auth/cli-login/enrollment/poll", h.PollCLIEnrollment)
+	}
 	r.Post("/auth/logout", h.Logout)
 
 	// Public API
@@ -2182,6 +2187,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Get("/", h.ListWorkspaces)
 			r.With(h.RequireSelf).Post("/", h.CreateWorkspace)
 			r.Route("/{id}", func(r chi.Router) {
+				if enrollmentEnabled {
+					enrollment := r.With(authVerifyRL, handler.RequireHumanActor,
+						middleware.RequireWorkspaceCapabilityFromURL(queries, "id", capability.RuntimeManageAny))
+					enrollment.Post("/cli-login-code/enrollment/inspect", h.CLIEnrollmentReview(false))
+					enrollment.Post("/cli-login-code/enrollment/decide", h.CLIEnrollmentReview(true))
+				}
 				// Member-level access
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
