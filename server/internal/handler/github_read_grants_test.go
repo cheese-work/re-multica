@@ -6,9 +6,13 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestGitHubReadGrantMint(t *testing.T) {
@@ -131,7 +135,39 @@ func TestGitHubReadGrantMint(t *testing.T) {
 		}
 		refuse(t, taskA, scoped(repoB), daemonID)
 		refuse(t, taskA, scoped(repoA), daemonID)
+		// Reclaim refreshes the delivery lease and preserves the earlier snapshot.
+		reclaimIssue := dbfx.Issue(t, "Reclaimed read grant issue", testutil.Cols{"project_id": projectA})
+		reclaimTask := dbfx.Task(t, agent, testutil.Cols{"issue_id": reclaimIssue, "runtime_id": runtime})
+		claimed, err := testHandler.Queries.ClaimAgentTask(t.Context(), db.ClaimAgentTaskParams{
+			AgentID: parseUUID(agent), RuntimeID: parseUUID(runtime), PrepareLeaseSecs: time.Minute.Seconds(),
+		})
+		if err != nil || claimed.ID != parseUUID(reclaimTask) || claimed.ClaimedProjectID != parseUUID(projectA) {
+			t.Fatalf("initial claim fixture failed: %v", err)
+		}
+		dbfx.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", reclaimIssue, projectB)
+		reclaimed, err := testHandler.Queries.ReclaimDispatchedTasks(t.Context(), db.ReclaimDispatchedTasksParams{
+			RuntimeIds: []pgtype.UUID{parseUUID(runtime)}, ExcludeTaskIds: []pgtype.UUID{}, RecoverNow: true,
+			DeliveryWindowSecs: time.Hour.Seconds(), PrepareLeaseSecs: time.Minute.Seconds(), MaxTasks: 1,
+		})
+		if err != nil || len(reclaimed) != 1 || reclaimed[0].ID != claimed.ID || reclaimed[0].ClaimedProjectID != claimed.ClaimedProjectID {
+			t.Fatalf("reclaim failed to keep the original project: %v", err)
+		}
+		if _, err := testHandler.Queries.StartAgentTaskWithSupplement(t.Context(), db.StartAgentTaskWithSupplementParams{TaskID: claimed.ID}); err != nil {
+			t.Fatal(err)
+		}
+		refuse(t, reclaimTask, scoped(repoB), daemonID)
 		dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE id=$1", taskA)
 		mint(t, run(t, issueA), repoB, "beta")
 	})
+	t.Run("excess provider permissions are revoked", func(t *testing.T) {
+		fake.permissions = map[string]string{"contents": "write", "metadata": "read"}
+		defer func() { fake.permissions = nil }()
+		w := request(taskB, scoped(repoB), daemonID)
+		var response daemonGitHubRepoTokenResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &response)
+		if w.Code != http.StatusBadGateway || response.Token != "" || fake.revoked == 0 {
+			t.Errorf("overbroad GitHub response: HTTP %d, want 502, revocation and no token", w.Code)
+		}
+	})
+
 }
