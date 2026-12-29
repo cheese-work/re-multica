@@ -107,6 +107,7 @@ func TestRoleBaseline(t *testing.T) {
 // labels are free text. The realtime membership query projects the role
 // for the capability check in Go.
 var roleDataLines = map[string]string{
+	"server/internal/middleware/workspace.go":         "message = cappedRoleMessage(member.Role, capability.BuiltInGrantees(*action, access))",
 	"server/pkg/db/queries/member.sql":                "SELECT m.user_id, m.workspace_id, m.role",
 	"server/internal/handler/workspace_setup_plan.go": "COALESCE(sm.role,'') FROM (",
 	"server/pkg/db/queries/workspace_setup.sql": `INSERT INTO squad_member(squad_id,member_type,member_id,role)
