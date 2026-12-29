@@ -53,75 +53,18 @@ func init() {
 	// silently skip this.
 	cobra.OnInitialize(applyPersistedTLSSettings)
 
-	// Core commands
-	issueCmd.GroupID = groupCore
-	inboxCmd.GroupID = groupCore
-	docCmd.GroupID = groupCore
-	issueStatusCatalogCmd.GroupID = groupCore
-	projectCmd.GroupID = groupCore
-	workflowCmd.GroupID = groupCore
-	labelCmd.GroupID = groupCore
-	propertyCmd.GroupID = groupCore
-	quickActionCmd.GroupID = groupCore
-	viewCmd.GroupID = groupCore
-	agentCmd.GroupID = groupCore
-	appCmd.GroupID = groupCore
-	autopilotCmd.GroupID = groupCore
-	workspaceCmd.GroupID = groupCore
-	repoCmd.GroupID = groupCore
-	skillCmd.GroupID = groupCore
-	squadCmd.GroupID = groupCore
-	chatCmd.GroupID = groupCore
-
-	// Runtime commands
-	daemonCmd.GroupID = groupRuntime
-	runtimeCmd.GroupID = groupRuntime
-	environmentCmd.GroupID = groupRuntime
-	mcpCmd.GroupID = groupRuntime
-
-	// Additional commands
-	authCmd.GroupID = groupAdditional
-	userCmd.GroupID = groupAdditional
-	loginCmd.GroupID = groupAdditional
-	setupCmd.GroupID = groupAdditional
-	attachmentCmd.GroupID = groupAdditional
-	configCmd.GroupID = groupAdditional
-	updateCmd.GroupID = groupAdditional
-	versionCmd.GroupID = groupAdditional
-	apiCmd.GroupID = groupAdditional
-
-	rootCmd.AddCommand(issueCmd)
-	rootCmd.AddCommand(inboxCmd)
-	rootCmd.AddCommand(docCmd)
-	rootCmd.AddCommand(issueStatusCatalogCmd)
-	rootCmd.AddCommand(projectCmd)
-	rootCmd.AddCommand(workflowCmd)
-	rootCmd.AddCommand(labelCmd)
-	rootCmd.AddCommand(propertyCmd)
-	rootCmd.AddCommand(quickActionCmd)
-	rootCmd.AddCommand(viewCmd)
-	rootCmd.AddCommand(agentCmd)
-	rootCmd.AddCommand(appCmd)
+	register := func(group string, commands ...*cobra.Command) {
+		for _, command := range commands {
+			command.GroupID = group
+		}
+		rootCmd.AddCommand(commands...)
+	}
+	register(groupCore, issueCmd, inboxCmd, docCmd, issueStatusCatalogCmd, projectCmd, workflowCmd, labelCmd,
+		propertyCmd, quickActionCmd, viewCmd, agentCmd, appCmd, autopilotCmd, workspaceCmd, repoCmd, skillCmd, squadCmd, chatCmd)
+	register(groupRuntime, daemonCmd, runtimeCmd, environmentCmd, mcpCmd)
+	register(groupAdditional, authCmd, userCmd, loginCmd, setupCmd, newBootstrapCommand(), attachmentCmd,
+		configCmd, updateCmd, versionCmd, apiCmd)
 	rootCmd.AddCommand(ghCmd)
-	rootCmd.AddCommand(autopilotCmd)
-	rootCmd.AddCommand(workspaceCmd)
-	rootCmd.AddCommand(repoCmd)
-	rootCmd.AddCommand(environmentCmd)
-	rootCmd.AddCommand(skillCmd)
-	rootCmd.AddCommand(squadCmd)
-	rootCmd.AddCommand(chatCmd)
-	rootCmd.AddCommand(daemonCmd)
-	rootCmd.AddCommand(runtimeCmd)
-	rootCmd.AddCommand(mcpCmd)
-	rootCmd.AddCommand(authCmd)
-	rootCmd.AddCommand(userCmd)
-	rootCmd.AddCommand(loginCmd)
-	rootCmd.AddCommand(setupCmd)
-	rootCmd.AddCommand(attachmentCmd)
-	rootCmd.AddCommand(configCmd)
-	rootCmd.AddCommand(updateCmd)
-	rootCmd.AddCommand(versionCmd)
-	rootCmd.AddCommand(apiCmd)
 
 	initHelp(rootCmd)
 }
