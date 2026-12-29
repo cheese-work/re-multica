@@ -1212,6 +1212,17 @@ var ErrProjectChannelInactive = errors.New("project channel is inactive")
 // its requester lost access to the agent, or to what the wakeup watched.
 var ErrChatWakeupClaimForbidden = errors.New("chat wakeup turn is no longer authorized")
 
+func chatWakeupTaskPolicyRefusal(ctx context.Context, q *db.Queries, sessionID, taskID pgtype.UUID) (bool, error) {
+	if !taskID.Valid {
+		return false, nil
+	}
+	outcome, err := q.GetChatWakeupTaskOutcome(ctx, db.GetChatWakeupTaskOutcomeParams{ChatSessionID: sessionID, TaskID: taskID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return outcome.Status == "failed" && taskfailure.ProviderCyberRefusal(outcome.Error.String), err
+}
+
 // CheckClaim re-applies session/project/Lead ownership, workspace rollout
 // gating, invocation authorization, and private-project scope checks when a
 // daemon claims a chat task. For project main chats, every turn type (human
@@ -1266,6 +1277,13 @@ func (s *ChatWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQue
 				return ErrChatWakeupClaimForbidden
 			}
 			return err
+		}
+		refused, err := chatWakeupTaskPolicyRefusal(ctx, q, w.ChatSessionID, w.SourceTaskID)
+		if err != nil {
+			return err
+		}
+		if refused {
+			return ErrProviderPolicyReplay
 		}
 		if w.Kind != "condition" {
 			return nil
@@ -1424,22 +1442,23 @@ func (s *ChatWakeupService) fire(ctx context.Context, d chatWakeupDecision) (db.
 		if current.UpdatedAt != w.UpdatedAt || (current.Status != "active" && !d.retry) {
 			return nil
 		}
-		if current.LastTaskID.Valid {
-			outcome, err := qtx.GetChatWakeupTaskOutcome(ctx, db.GetChatWakeupTaskOutcomeParams{ChatSessionID: current.ChatSessionID, TaskID: current.LastTaskID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		for _, taskID := range []pgtype.UUID{current.SourceTaskID, current.LastTaskID} {
+			refused, err := chatWakeupTaskPolicyRefusal(ctx, qtx, current.ChatSessionID, taskID)
+			if err != nil {
 				return err
 			}
-			if outcome.Status == "failed" && taskfailure.ProviderCyberRefusal(outcome.Error.String) {
-				if d.retry {
-					return chatWakeupInputError("%s", errProviderPolicyReplay)
-				}
-				fired, err = qtx.FailChatWakeup(ctx, db.FailChatWakeupParams{
-					ID: current.ID, UpdatedAt: current.UpdatedAt,
-					EndReason: pgtype.Text{String: "provider_content_filter", Valid: true},
-					LastError: pgtype.Text{String: errProviderPolicyReplay.Error(), Valid: true},
-				})
-				return err
+			if !refused {
+				continue
 			}
+			if d.retry {
+				return chatWakeupInputError("%s", ErrProviderPolicyReplay)
+			}
+			fired, err = qtx.FailChatWakeup(ctx, db.FailChatWakeupParams{
+				ID: current.ID, UpdatedAt: current.UpdatedAt,
+				EndReason: pgtype.Text{String: "provider_content_filter", Valid: true},
+				LastError: pgtype.Text{String: ErrProviderPolicyReplay.Error(), Valid: true},
+			})
+			return err
 		}
 		task, err = s.Tasks.enqueueChatWakeupTaskTx(ctx, qtx, current, content, prepared)
 		switch {

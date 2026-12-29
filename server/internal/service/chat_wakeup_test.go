@@ -1193,6 +1193,26 @@ func TestChatWakeupCyberPolicyStopsRepeat(t *testing.T) {
 	}
 }
 
+func TestChatWakeupCyberPolicyStopsBeforeFirstFire(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	w := f.create(t, ChatWakeupInput{AfterSeconds: 600})
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", f.source.ID)
+	f.at(f.clock.Add(11 * time.Minute))
+	got := f.process(t, w.ID)
+	if got.Status != "failed" || got.LastTaskID.Valid || got.EndReason.String != "provider_content_filter" {
+		t.Fatalf("wakeup from refused source: status=%s task=%v reason=%s", got.Status, got.LastTaskID, got.EndReason.String)
+	}
+}
+
+func TestChatWakeupCyberPolicyStopsQueuedTurn(t *testing.T) {
+	f := newChatWakeupFixture(t)
+	_, task := f.startCheck(t)
+	f.fx.Exec(t, "UPDATE agent_task_queue SET status = 'failed', error = 'code: cyber_policy', completed_at = now() WHERE id = $1", f.source.ID)
+	if err := f.svc.CheckClaim(t.Context(), task); !errors.Is(err, ErrProviderPolicyReplay) {
+		t.Fatalf("queued wakeup claim error = %v, want provider policy refusal", err)
+	}
+}
+
 func TestChatWakeupCyberPolicyRejectsRetry(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	w, task := f.startCheck(t)

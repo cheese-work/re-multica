@@ -7220,7 +7220,7 @@ func (s *TaskService) RerunIssue(ctx context.Context, issueID pgtype.UUID, sourc
 			return nil, ErrRerunSourceIsTriage
 		}
 		if sourceTask.Status == "failed" && taskfailure.ProviderCyberRefusal(sourceTask.Error.String) {
-			return nil, errProviderPolicyReplay
+			return nil, ErrProviderPolicyReplay
 		}
 		agentID = sourceTask.AgentID
 		isLeader = sourceTask.IsLeaderTask

@@ -26,7 +26,8 @@ import (
 var ErrWakeupInput = errors.New("invalid wakeup")
 var ErrWakeupConflict = errors.New("wakeup changed; refresh and retry")
 
-var errProviderPolicyReplay = errors.New("the provider policy blocked this run. Contact your workspace administrator with the run ID")
+// ErrProviderPolicyReplay identifies work sourced from a terminal provider refusal.
+var ErrProviderPolicyReplay = errors.New("the provider policy blocked this run. Contact your workspace administrator with the run ID")
 
 // A rule watching another run's terminal state is an independent notification.
 func issueWakeupPolicyRefusal(ctx context.Context, q *db.Queries, w db.IssueWakeup) (bool, error) {
@@ -1180,7 +1181,7 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 		}
 		message := "Wakeup disabled: issue closed or permission unavailable"
 		if policyRefused {
-			message = errProviderPolicyReplay.Error()
+			message = ErrProviderPolicyReplay.Error()
 		}
 		_, err = tx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=COALESCE(disabled_at,now()),last_error=$2 WHERE id=$1", w.ID, message)
 		if err != nil {
@@ -1811,7 +1812,7 @@ func (s *IssueWakeupService) CheckClaim(ctx context.Context, task db.AgentTaskQu
 	if refused, err := issueWakeupPolicyRefusal(ctx, s.Tasks.Queries, w); err != nil {
 		return err
 	} else if refused {
-		return ErrWakeupForbidden
+		return ErrProviderPolicyReplay
 	}
 	agent, err := s.Tasks.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: w.AgentID, WorkspaceID: w.WorkspaceID})
 	if errors.Is(err, pgx.ErrNoRows) {
