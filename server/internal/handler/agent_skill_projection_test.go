@@ -15,6 +15,9 @@ func TestAgentSkillProjectionWithoutSkillRead(t *testing.T) {
 	user := skillAccessMember(t, "projection")
 	runtime := createRuntimeLocalSkillTestRuntime(t, user)
 	agent := dbfx.Agent(t, "Skill projection agent", runtime, testutil.Cols{"owner_id": user})
+	task := dbfx.Task(t, agent, testutil.Cols{
+		"runtime_id": runtime, "status": "running", "originator_user_id": user, "accountable_user_id": user,
+	})
 	var skill SkillWithFilesResponse
 	createSkillAs(t, user, map[string]any{"content": "Skill projection fixture"}).Want(http.StatusCreated).JSON(&skill)
 	dbfx.InsertNoID(t, "agent_skill", testutil.Cols{"agent_id": agent, "skill_id": skill.ID}, "agent_id = $1", agent)
@@ -61,6 +64,13 @@ func TestAgentSkillProjectionWithoutSkillRead(t *testing.T) {
 		t.Run(endpoint.name, func(t *testing.T) {
 			for _, allowed := range []bool{true, false} {
 				req := memberRequest(endpoint.method, endpoint.path, endpoint.body, allowed)
+				if endpoint.name == "list" {
+					// The list resolves setup access through the task originator.
+					// Exercise the skill gate separately from setup redaction.
+					req.Header.Set("X-Actor-Source", "task_token")
+					req.Header.Set("X-Agent-ID", agent)
+					req.Header.Set("X-Task-ID", task)
+				}
 				resp := testutil.Call(t, endpoint.handler, req).Want(http.StatusOK)
 				checkBody(t, resp, allowed)
 				if endpoint.agentResponse && !strings.Contains(resp.Text(), agent) {
