@@ -14,24 +14,27 @@ import (
 const createAgentConfigProposal = `-- name: CreateAgentConfigProposal :one
 INSERT INTO agent_config_proposal (
     workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id,
-    request_key, input_digest, changes, reason, before_hash
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    request_key, input_digest, changes, reason, before_hash, operation, expires_at, approval_generation
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (workspace_id, task_id, request_key) DO NOTHING
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation
 `
 
 type CreateAgentConfigProposalParams struct {
-	WorkspaceID      pgtype.UUID `json:"workspace_id"`
-	TargetAgentID    pgtype.UUID `json:"target_agent_id"`
-	RequesterAgentID pgtype.UUID `json:"requester_agent_id"`
-	TaskID           pgtype.UUID `json:"task_id"`
-	SourceKind       string      `json:"source_kind"`
-	SourceID         pgtype.UUID `json:"source_id"`
-	RequestKey       string      `json:"request_key"`
-	InputDigest      string      `json:"input_digest"`
-	Changes          []byte      `json:"changes"`
-	Reason           string      `json:"reason"`
-	BeforeHash       string      `json:"before_hash"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	TargetAgentID      pgtype.UUID        `json:"target_agent_id"`
+	RequesterAgentID   pgtype.UUID        `json:"requester_agent_id"`
+	TaskID             pgtype.UUID        `json:"task_id"`
+	SourceKind         string             `json:"source_kind"`
+	SourceID           pgtype.UUID        `json:"source_id"`
+	RequestKey         string             `json:"request_key"`
+	InputDigest        string             `json:"input_digest"`
+	Changes            []byte             `json:"changes"`
+	Reason             string             `json:"reason"`
+	BeforeHash         string             `json:"before_hash"`
+	Operation          pgtype.Text        `json:"operation"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	ApprovalGeneration pgtype.Text        `json:"approval_generation"`
 }
 
 func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgentConfigProposalParams) (AgentConfigProposal, error) {
@@ -47,6 +50,9 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 		arg.Changes,
 		arg.Reason,
 		arg.BeforeHash,
+		arg.Operation,
+		arg.ExpiresAt,
+		arg.ApprovalGeneration,
 	)
 	var i AgentConfigProposal
 	err := row.Scan(
@@ -64,12 +70,15 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 		&i.BeforeHash,
 		&i.Status,
 		&i.CreatedAt,
+		&i.Operation,
+		&i.ExpiresAt,
+		&i.ApprovalGeneration,
 	)
 	return i, err
 }
 
 const getAgentConfigProposalByRequestKey = `-- name: GetAgentConfigProposalByRequestKey :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation FROM agent_config_proposal
 WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3
 `
 
@@ -97,6 +106,9 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 		&i.BeforeHash,
 		&i.Status,
 		&i.CreatedAt,
+		&i.Operation,
+		&i.ExpiresAt,
+		&i.ApprovalGeneration,
 	)
 	return i, err
 }

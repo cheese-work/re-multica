@@ -147,10 +147,14 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 			return row, 0, http.StatusInternalServerError, "failed to save proposal"
 		}
 	}
-	if _, kind, id, status, msg := h.agentConfigProposalSource(r, q, tx, p.WorkspaceID, p.SourceID); status != 0 {
+	task, kind, id, status, msg := h.agentConfigProposalSource(r, q, tx, p.WorkspaceID, p.SourceID)
+	if status != 0 {
 		return row, 0, status, msg
 	} else if kind != p.SourceKind || id != p.SourceID {
 		return row, 0, http.StatusConflict, "this run's source changed; propose again"
+	}
+	if p.Operation.String == workspaceRepoAddOperation && !canProposeWorkspaceRepo(ctx, q, p.WorkspaceID, task.OriginatorUserID) {
+		return row, 0, http.StatusForbidden, "the run originator cannot read workspace repositories"
 	}
 	code := http.StatusCreated
 	row, err = q.CreateAgentConfigProposal(ctx, p)
@@ -169,36 +173,12 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 // decodeAgentConfigProposal accepts one object of exact, unique, non-null, credential-free fields.
 func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, error) {
 	var req agentConfigProposalRequest
-	allowed := map[string]bool{"runtime_id": true, "model": true, "thinking_level": true, "service_tier": true, "custom_args": true, "reason": true, "request_key": true}
-	limited := &io.LimitedReader{R: body, N: 64<<10 + 1}
-	dec := json.NewDecoder(limited)
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return req, errors.New("request body must be a JSON object")
+	raw, err := decodeConfigProposalObject(body, "runtime_id", "model", "thinking_level", "service_tier", "custom_args", "reason", "request_key")
+	if err != nil {
+		return req, err
 	}
-	fields := map[string]json.RawMessage{}
-	for dec.More() {
-		tok, err := dec.Token()
-		key, _ := tok.(string)
-		var value json.RawMessage
-		if err != nil || dec.Decode(&value) != nil {
-			return req, errors.New("invalid request body")
-		}
-		switch {
-		case !allowed[key]:
-			return req, fmt.Errorf("unknown field %q", key)
-		case fields[key] != nil:
-			return req, fmt.Errorf("duplicate field %q", key)
-		case bytes.Equal(value, []byte("null")):
-			return req, fmt.Errorf("%s must not be null; omit it to keep the current value", key)
-		}
-		fields[key] = value
-	}
-	normalized, _ := json.Marshal(fields)
-	if _, err := dec.Token(); err != nil || json.Unmarshal(normalized, &req) != nil {
+	if err := json.Unmarshal(raw, &req); err != nil {
 		return req, errors.New("invalid request body")
-	}
-	if _, err := dec.Token(); err != io.EOF || limited.N == 0 {
-		return req, errors.New("request body must hold exactly one JSON object of at most 64 KiB")
 	}
 	c := req.proposedAgentConfig
 	req.Reason = strings.TrimSpace(req.Reason)
@@ -216,12 +196,50 @@ func decodeAgentConfigProposal(body io.Reader) (agentConfigProposalRequest, erro
 		if v == nil {
 			continue
 		}
-		if _, masked := agentsecret.MaskArgs(append(strings.Fields(*v), proposalWordBreak.Split(*v, -1)...)); masked ||
-			platformCredential.MatchString(*v) || strings.Contains(*v, agentsecret.ArgMask) {
+		if configProposalHasCredential(*v) {
 			return req, errors.New("proposals must not contain credentials")
 		}
 	}
 	return req, nil
+}
+
+func configProposalHasCredential(value string) bool {
+	_, masked := agentsecret.MaskArgs(append(strings.Fields(value), proposalWordBreak.Split(value, -1)...))
+	return masked || platformCredential.MatchString(value) || strings.Contains(value, agentsecret.ArgMask)
+}
+
+func decodeConfigProposalObject(body io.Reader, allowed ...string) ([]byte, error) {
+	limited := &io.LimitedReader{R: body, N: 64<<10 + 1}
+	dec := json.NewDecoder(limited)
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("request body must be a JSON object")
+	}
+	fields := map[string]json.RawMessage{}
+	for dec.More() {
+		tok, err := dec.Token()
+		key, _ := tok.(string)
+		var value json.RawMessage
+		if err != nil || dec.Decode(&value) != nil {
+			return nil, errors.New("invalid request body")
+		}
+		switch {
+		case !slices.Contains(allowed, key):
+			return nil, fmt.Errorf("unknown field %q", key)
+		case fields[key] != nil:
+			return nil, fmt.Errorf("duplicate field %q", key)
+		case bytes.Equal(value, []byte("null")):
+			return nil, fmt.Errorf("%s must not be null; omit it to keep the current value", key)
+		}
+		fields[key] = value
+	}
+	normalized, _ := json.Marshal(fields)
+	if _, err := dec.Token(); err != nil {
+		return nil, errors.New("invalid request body")
+	}
+	if _, err := dec.Token(); err != io.EOF || limited.N == 0 {
+		return nil, errors.New("request body must hold exactly one JSON object of at most 64 KiB")
+	}
+	return normalized, nil
 }
 
 // agentConfigProposalSource reads the active run and its source from server

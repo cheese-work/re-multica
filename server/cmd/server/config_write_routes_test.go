@@ -28,6 +28,12 @@ func TestConfigWriteRouteInventory(t *testing.T) {
 	t.Setenv("COLLAB_SECRET", "test-collaboration-secret")
 	t.Setenv("MULTICA_RUNTIME_ENROLLMENT_ENABLED", "true")
 	r, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	const fixture = "testdata/config_write_routes.tsv"
+	raw, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	var rows []string
 	for _, check := range []struct {
 		name   string
@@ -62,7 +68,13 @@ func TestConfigWriteRouteInventory(t *testing.T) {
 					return nil
 				}
 			}
-			rows = append(rows, strings.Join([]string{check.name, method, route, class, name}, "\t"))
+			row := strings.Join([]string{check.name, method, route, class, name}, "\t")
+			if class == "protocol" {
+				if _, reviewed := slices.BinarySearch(want, row); !reviewed {
+					return fmt.Errorf("classify this writer explicitly before updating the inventory: %s", row)
+				}
+			}
+			rows = append(rows, row)
 			return nil
 		})
 		if err != nil {
@@ -70,17 +82,12 @@ func TestConfigWriteRouteInventory(t *testing.T) {
 		}
 	}
 	slices.Sort(rows)
-	const fixture = "testdata/config_write_routes.tsv"
 	if *updateConfigWriteRoutes {
 		if err := os.WriteFile(fixture, []byte(strings.Join(rows, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		return
 	}
-	raw, err := os.ReadFile(fixture)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	for _, row := range rows {
 		if _, found := slices.BinarySearch(want, row); !found {
 			t.Errorf("write route needs classification: %s", row)
