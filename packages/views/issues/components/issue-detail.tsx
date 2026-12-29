@@ -87,6 +87,8 @@ import { useIsGuest } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
+import { attachmentDownloadPath } from "@multica/core/types/attachment-url";
+import { createIssueReferenceResolver } from "../../rich-content/issue-reference-links";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
 import { issueTimelineIndex, type IssueTimelineIndex } from "./issue-timeline-index";
@@ -122,7 +124,7 @@ import { LocalDirectoryHint } from "../../projects/components/local-directory-hi
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
-import { isOpenQuestion } from "./agent-question-card";
+import { IssueCommentReferenceContext, isOpenQuestion } from "./agent-question-card";
 import {
   OpenQuestionVisibilityProvider,
   useOffscreenOpenQuestion,
@@ -151,6 +153,7 @@ import {
 } from "../utils/process-timeline";
 import {
   issueTasksOptions,
+  issueTimelineTruncationKey,
   useIssueRealtimeFallbackPolling,
 } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
@@ -3367,6 +3370,26 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // The same list is the issue's complete file inventory: it labels each
   // comment file with its comment, independent of the bounded timeline.
   const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
+  const { data: commentsTruncated } = useQuery<boolean>({
+    queryKey: issueTimelineTruncationKey(id), enabled: false,
+  });
+  const referenceIssuePath = paths.issueDetail(issueRouteRef({ id, identifier: issue?.identifier }));
+  const referenceHref = useMemo(() => {
+    // Never claim uniqueness against a partial comment history.
+    if (isMobile || commentsTruncated !== false || !issueAttachments || timelineLoading || timelineError || (!guest && !commentTasks)) return undefined;
+    const jumpTarget = ({ id: targetId }: { id: string }) => ({
+      keys: [targetId],
+      href: `${referenceIssuePath}?comment=${encodeURIComponent(targetId)}`,
+    });
+    return createIssueReferenceResolver([
+      ...normalizedTimeline.filter((entry) => entry.type === "comment" && !isDeletedComment(entry)).map(jumpTarget),
+      ...(commentTasks ?? []).map(jumpTarget),
+      ...issueAttachments.map((file) => ({
+        keys: file.sha256 ? [file.id, file.sha256] : [file.id],
+        href: attachmentDownloadPath(file.id),
+      })),
+    ]);
+  }, [referenceIssuePath, isMobile, guest, issueAttachments, normalizedTimeline, timelineLoading, timelineError, commentTasks, commentsTruncated]);
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -5852,7 +5875,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onOpened={deliverableLink.onViewerOpened}
         onClosed={deliverableLink.onViewerClosed}
       >
-        <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
+        <AttachmentVersionsProvider files={deliverableFiles}>
+          <IssueCommentReferenceContext.Provider value={referenceHref}>{layout}</IssueCommentReferenceContext.Provider>
+        </AttachmentVersionsProvider>
         {outerPeekOpen && outerPeek && (
           <IssuePeekMentionPublisher
             issueId={id}

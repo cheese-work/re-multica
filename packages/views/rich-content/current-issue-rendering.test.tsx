@@ -71,6 +71,7 @@ vi.mock("mermaid", () => ({
 }));
 
 import { RichContent } from "./rich-content";
+import { createIssueReferenceResolver } from "./issue-reference-links";
 
 const APP_ORIGIN = "https://app.example";
 const CURRENT_ID = "11111111-1111-4111-8111-111111111111";
@@ -192,4 +193,34 @@ describe("RichContent current-issue rendering", () => {
       expect(chip).toHaveAttribute("data-current", "false");
     }
   });
+});
+
+it("links unique issue references in prose and inline code, skipping fenced code and links", () => {
+  const content = [
+    "See 11111111, `499f152f`, 22222222, deadbeef, and abcdef99.",
+    "",
+    "[11111111](/existing) https://example.com/11111111",
+    "",
+    "```text",
+    "11111111",
+    "```",
+  ].join("\n");
+  const referenceHref = createIssueReferenceResolver([
+    { keys: ["11111111-1111-4111-8111-111111111111"], href: "/acme/issues/MUL-7?comment=11111111-1111-4111-8111-111111111111" },
+    { keys: ["499f152f-0000", "499f152fabc"], href: "/api/attachments/499f152f-0000/download" },
+    { keys: ["22222222-0000"], href: "/acme/issues/MUL-7?comment=22222222-0000" },
+    { keys: ["22222222-1111"], href: "/acme/issues/MUL-7?comment=22222222-1111" },
+    { keys: ["abcdef99-0000"], href: "/acme/issues/MUL-7?comment=abcdef99-0000" },
+  ]);
+  const { container } = renderWithI18n(
+    <NavigationProvider value={adapter()}>
+      <RichContent content={content} referenceHref={referenceHref} />
+    </NavigationProvider>,
+  );
+  expect(Array.from(container.querySelectorAll("a[data-issue-reference]"), (link) => link.textContent))
+    .toEqual(["11111111", "499f152f", "abcdef99"]);
+  expect(screen.getByRole("link", { name: "499f152f" })).toHaveAttribute("href", "/api/attachments/499f152f-0000/download");
+  expect(container.querySelector("pre")).toHaveTextContent("11111111");
+  expect(container.querySelector('a[href="/existing"]')).toHaveTextContent("11111111");
+  expect(container.querySelector('a[href="https://example.com/11111111"]')).toBeInTheDocument();
 });

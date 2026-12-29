@@ -443,6 +443,7 @@ type Attachment struct {
 	Width           pgtype.Int4        `json:"width"`
 	Height          pgtype.Int4        `json:"height"`
 	DocID           pgtype.UUID        `json:"doc_id"`
+	Sha256          pgtype.Text        `json:"sha256"`
 }
 
 type AuthLoginChallenge struct {

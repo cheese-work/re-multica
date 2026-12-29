@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, CheckCircle2, ChevronRight, CircleSlash, CornerUpLeft, Loader2 } from "@multica/ui/icons";
@@ -26,6 +26,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import type { AgentQuestion, AgentQuestionAnswerItem, AgentQuestionItem, TimelineEntry } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ReadonlyContent } from "../../editor";
+import type { IssueReferenceHref } from "../../rich-content/issue-reference-links";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { useT } from "../../i18n";
 import { useRegisterOpenQuestionCard } from "../hooks/use-offscreen-open-question";
@@ -92,6 +93,13 @@ export function commentVisibleText(entry: TimelineEntry): string {
   return entry.content ?? "";
 }
 
+export const IssueCommentReferenceContext = createContext<IssueReferenceHref | undefined>(undefined);
+
+function CommentMarkdown({ content, attachments }: Pick<ComponentProps<typeof ReadonlyContent>, "content" | "attachments">) {
+  const referenceHref = useContext(IssueCommentReferenceContext);
+  return <ReadonlyContent content={content} attachments={attachments} referenceHref={referenceHref} />;
+}
+
 /**
  * A comment body: the question card for an agent question, the answer summary
  * for an answer, and the Markdown content for everything else.
@@ -100,7 +108,7 @@ export function CommentBodyContent({ issueId, entry }: { issueId: string; entry:
   const question = commentQuestion(entry);
   if (question) return <AgentQuestionBody issueId={issueId} entry={entry} question={question} />;
   if (entry.question_answer && !isDeletedComment(entry)) return <AgentQuestionAnswerBody issueId={issueId} entry={entry} />;
-  return <ReadonlyContent content={commentVisibleText(entry)} attachments={entry.attachments} />;
+  return <CommentMarkdown content={commentVisibleText(entry)} attachments={entry.attachments} />;
 }
 
 /**
@@ -129,7 +137,7 @@ export function AgentQuestionBody({ issueId, entry, question }: { issueId: strin
   return (
     <>
       {question.holds_step ? <p className="text-body text-muted-foreground wrap-anywhere">{t(($) => $.comment.question.holds_step, { step: question.holds_step })}</p> : null}
-      {(question.text || entry.attachments?.length) ? <ReadonlyContent content={question.text ?? ""} attachments={entry.attachments} /> : null}
+      {(question.text || entry.attachments?.length) ? <CommentMarkdown content={question.text ?? ""} attachments={entry.attachments} /> : null}
       {QUESTION_DETAIL_FIELDS.map((key) => question.details?.[key] && (
         <p key={key} className="text-body wrap-anywhere">
           <strong>{t(($) => $.comment.question[key])}</strong>{" "}{question.details[key]}
@@ -739,7 +747,7 @@ export function AgentQuestionAnswerBody({ issueId, entry }: { issueId: string; e
   const questionEntry = useTimelineEntry(issueId, entry.question_answer?.question_comment_id);
   const question = questionEntry ? questionEntry.question : undefined;
   if (!question?.questions?.length || !entry.question_answer) {
-    return <ReadonlyContent content={entry.content ?? ""} attachments={entry.attachments} />;
+    return <CommentMarkdown content={entry.content ?? ""} attachments={entry.attachments} />;
   }
   const asker = questionEntry!.actor_name || getActorName(questionEntry!.actor_type, questionEntry!.actor_id);
   const answers = entry.question_answer.answers;

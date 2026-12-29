@@ -82,6 +82,7 @@ import { preprocessMarkdown } from "../editor/utils/preprocess";
 import { highlightToHtml } from "../editor/utils/highlight-markdown";
 import { RICH_LINK_TARGET_ATTRIBUTE, RichLinkContext } from "./link-context";
 import { rehypeHeadingSlugs } from "./heading-slugs";
+import { rehypeIssueReferences, type IssueReferenceHref } from "./issue-reference-links";
 import { AttachmentDownloadProvider } from "../editor/attachment-download-context";
 import { useOpenAttachmentLink } from "../editor/use-open-attachment-link";
 import { Attachment as AttachmentRenderer } from "../editor/attachment";
@@ -376,9 +377,11 @@ function RichLink({ href, children, node }: { href?: string; children?: ReactNod
   // deployment routes in-app rather than out to the browser. Built first
   // because it is also what an unfurl falls back to when the entity behind the
   // URL cannot be resolved.
+  const reference = node?.properties.dataIssueReference === true;
   const plainLink = (
     <a
       href={href}
+      data-issue-reference={reference || undefined}
       onClick={(e) => {
         if (!href) {
           e.preventDefault();
@@ -800,6 +803,7 @@ function renderMarkdown(
   content: string,
   cdnDomain: string,
   streaming = false,
+  referenceHref?: IssueReferenceHref,
 ): RenderedMarkdown {
   const visibleContent = streaming
     ? trimTrailingPendingFenceOpener(content)
@@ -817,7 +821,9 @@ function renderMarkdown(
     element: ReactMarkdown({
       children: processed,
       remarkPlugins: REMARK_PLUGINS,
-      rehypePlugins: REHYPE_PLUGINS,
+      rehypePlugins: referenceHref
+        ? [...REHYPE_PLUGINS, [rehypeIssueReferences, referenceHref]]
+        : REHYPE_PLUGINS,
       urlTransform: markdownUrlTransform,
       components: COMPONENTS,
     }),
@@ -845,6 +851,7 @@ function cachedRenderMarkdown(content: string, cdnDomain: string): RenderedMarkd
 
 export interface RichContentProps {
   content: string;
+  referenceHref?: IssueReferenceHref;
   /**
    * Attachments associated with the surrounding entity (comment / issue body /
    * chat message). Inline `<img>` and file-card URLs matching one of these get
@@ -950,7 +957,7 @@ const MemoizedMarkdownBlock = memo(function MemoizedMarkdownBlock({
 });
 
 function MarkdownContent(props: RichContentProps) {
-  const { content, attachments, attachmentsLoading = false, phase = "settled" } = props;
+  const { content, attachments, attachmentsLoading = false, phase = "settled", referenceHref } = props;
   // Subscribed, not read once. The CDN config is fetched asynchronously after
   // auth, so content that renders first would otherwise keep its legacy CDN
   // links as plain anchors permanently — the preprocess step that turns them
@@ -978,10 +985,10 @@ function MarkdownContent(props: RichContentProps) {
     () =>
       useBlockMode
         ? null
-        : settled
+        : settled && (!referenceHref || !/[a-f\d]{8}/i.test(content))
           ? cachedRenderMarkdown(content, cdnDomain)
-          : renderMarkdown(content, cdnDomain, true),
-    [content, cdnDomain, settled, useBlockMode],
+          : renderMarkdown(content, cdnDomain, !settled, referenceHref),
+    [content, cdnDomain, settled, useBlockMode, referenceHref],
   );
   const tableSource = useMemo(
     () => (singlePass ? { source: content, rendered: singlePass.processed } : null),

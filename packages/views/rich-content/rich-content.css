@@ -102,3 +102,18 @@
     text-underline-offset: 2px;
   }
 }
+
+.rich-text-editor a[data-issue-reference] {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  padding-inline: 0.3em;
+  text-decoration: none;
+}
+
+.rich-text-editor a[data-issue-reference]:hover {
+  text-decoration: underline;
+}

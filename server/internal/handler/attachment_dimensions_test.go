@@ -3,6 +3,8 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"image"
 	"image/png"
 	"mime/multipart"
@@ -59,6 +61,10 @@ func TestUploadFileImageDimensions(t *testing.T) {
 			})
 			if err != nil {
 				t.Fatal(err)
+			}
+			wantHash := fmt.Sprintf("%x", sha256.Sum256(tc.data))
+			if response.SHA256 != wantHash || !stored.Sha256.Valid || stored.Sha256.String != wantHash {
+				t.Fatalf("SHA-256 mismatch: response %q, row %v, want %q", response.SHA256, stored.Sha256, wantHash)
 			}
 			if tc.image {
 				if response.Width == nil || *response.Width != 80 || response.Height == nil || *response.Height != 40 {
