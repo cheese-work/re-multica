@@ -1120,3 +1120,65 @@ test("RC-719 grants up to 300 lines each, once for #441 and once for the run-his
     assert.match(result.stderr, /already spent/);
   }
 });
+
+test("RC-971 grants up to 21 net production lines once, only to PR #393", (t) => {
+  const f = fixture(t);
+  f.put("server/existing.go", 110);
+  f.ceiling(100);
+  f.commit();
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const cwd = f.git("rev-parse", "--show-toplevel");
+  const path = "fork-features/size-exemptions/rc-971-simbox-guard.json";
+  const title = "feat(guards): refuse simbox on Linux task runs (RC-971) [squash]";
+  const approval = "01a2bd7b-c01a-731c-a46b-bc14c0aa12cb";
+  const receipt = (lines, fields = {}) => {
+    mkdirSync(join(cwd, "fork-features/size-exemptions"), { recursive: true });
+    writeFileSync(join(cwd, path), JSON.stringify({ lines, approval, repayment: "Upstream adoption", ...fields }));
+  };
+  const eventPath = join(cwd, ".git", "event.json");
+  const check = ({ prTitle = title, number = 393, ref = "main", description = "" } = {}) => {
+    writeFileSync(eventPath, JSON.stringify({ pull_request: { number, base: { ref } } }));
+    return f.check([], description, prTitle, { GITHUB_EVENT_PATH: eventPath });
+  };
+
+  f.put("server/guard.go", 21);
+  receipt(21);
+  const grant = f.commit();
+  const accepted = check();
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.match(accepted.stdout, /RC-971 one-time/);
+  assert.equal(f.workflowCheck("", title, { GITHUB_EVENT_PATH: eventPath }).status, 0, "main policy applies");
+  f.git("restore", "scripts/check-fork-size.mjs");
+  assert.equal(check({ number: 394 }).status, 1, "another PR");
+  assert.equal(check({ ref: "release" }).status, 1, "another base");
+  assert.equal(check({ prTitle: "feat(guards): another change (RC-972) [squash]" }).status, 1, "another issue");
+
+  // An unrelated fix with its own valid exemption must not spend the reserved receipt.
+  const fix = { prTitle: "fix: repair a real break", number: 394, description: "Fork size exemption: fix - a real break" };
+  const reserved = check(fix);
+  assert.equal(reserved.status, 1, "a fix exemption cannot carry the reserved receipt");
+  assert.match(reserved.stderr, /RC-971 grant is restricted/);
+  f.git("mv", path, "fork-features/size-exemptions/fix.json");
+  f.commit();
+  const own = check(fix);
+  assert.equal(own.status, 0, own.stderr);
+  f.git("checkout", "--detach", grant);
+
+  receipt(21, { approval: "unapproved" });
+  f.commit();
+  assert.equal(check().status, 1, "approval must match");
+  f.put("server/guard.go", 22);
+  receipt(22);
+  f.commit();
+  assert.equal(check().status, 1, "22 net lines exceed the grant");
+
+  f.git("checkout", "--detach", grant);
+  f.git("update-ref", "refs/remotes/origin/main", grant);
+  f.git("revert", "--no-edit", grant);
+  assert.equal(check().status, 0, "reverting repays the receipt");
+  f.git("update-ref", "refs/remotes/origin/main", "HEAD");
+  f.put("server/guard.go", 21);
+  receipt(21);
+  f.commit();
+  assert.equal(check().status, 1, "the grant stays spent after a revert");
+});
