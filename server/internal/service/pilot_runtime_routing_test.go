@@ -159,14 +159,12 @@ func TestPilotRuntimeRouting(t *testing.T) {
 	checkStamp("claim after switch", first)
 	f.Exec(t, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes',
 		prepare_lease_expires_at = NULL WHERE id = $1`, first.ID)
-	stale, err := q.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-		RuntimeID: uuid(mac), ClaimRecoverySecs: 90, DeliveryWindowSecs: 300, PrepareLeaseSecs: 30,
-	})
-	if err != nil || stale.ID != first.ID {
+	stale, err := svc.reclaimDispatchedTasks(ctx, []pgtype.UUID{uuid(mac)}, nil, 1, false)
+	if err != nil || len(stale) != 1 || stale[0].ID != first.ID {
 		t.Fatalf("single stale reclaim: %v", err)
 	}
-	checkStamp("single reclaim", stale)
-	first = stale
+	checkStamp("single reclaim", stale[0])
+	first = stale[0]
 	if tasks := poll(); len(tasks) != 0 {
 		t.Fatalf("duplicate claim: %d", len(tasks))
 	}
@@ -228,7 +226,7 @@ func TestPilotRuntimeRouting(t *testing.T) {
 	}
 	f.Exec(t, `UPDATE agent_task_queue SET dispatched_at = now() - interval '2 minutes',
 		prepare_lease_expires_at = NULL WHERE id = $1`, retry.ID)
-	staleBatch, err := q.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
+	staleBatch, err := q.ReclaimDispatchedTasks(ctx, db.ReclaimDispatchedTasksParams{
 		RuntimeIds: []pgtype.UUID{uuid(mac)}, ClaimRecoverySecs: 90, DeliveryWindowSecs: 300, PrepareLeaseSecs: 30, MaxTasks: 1,
 	})
 	if err != nil || len(staleBatch) != 0 {

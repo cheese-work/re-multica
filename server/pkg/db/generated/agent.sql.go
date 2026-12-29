@@ -11111,161 +11111,18 @@ func (q *Queries) RebindAgentBuilderRuntime(ctx context.Context, arg RebindAgent
 	return i, err
 }
 
-const reclaimStaleDispatchedTaskForRuntime = `-- name: ReclaimStaleDispatchedTaskForRuntime :one
-UPDATE agent_task_queue
-SET dispatched_at = now(),
-    prepare_lease_expires_at = now() + make_interval(secs => $2::double precision)
-WHERE id = (
-    SELECT atq.id FROM agent_task_queue atq
-    WHERE atq.runtime_id = $1
-      AND atq.status = 'dispatched'
-      AND atq.started_at IS NULL
-      AND atq.dispatched_at < now() - make_interval(secs => $3::double precision)
-      AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
-      AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => $4::double precision))
-      AND EXISTS (
-          -- Keep the dispatched-reclaim owner fence intentionally stricter
-          -- than the queued claim carve-out below.
-          SELECT 1
-          FROM agent a
-          JOIN agent_runtime r ON r.id = atq.runtime_id
-          WHERE a.id = atq.agent_id
-            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
-            AND pilot_route_allows(atq, r)
-            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
-            AND (
-                r.visibility = 'public'
-                OR (
-                    r.visibility = 'private'
-                    AND (
-                        r.owner_id IS NULL
-                        OR a.owner_id IS NULL
-                        OR r.owner_id = a.owner_id
-                        OR a.owner_id = ANY(r.shared_with)
-                    )
-                )
-            )
-            AND r.status = 'online'
-            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
-      )
-    ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT 1
-    FOR UPDATE SKIP LOCKED
-)
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model
-`
-
-type ReclaimStaleDispatchedTaskForRuntimeParams struct {
-	RuntimeID          pgtype.UUID `json:"runtime_id"`
-	PrepareLeaseSecs   float64     `json:"prepare_lease_secs"`
-	ClaimRecoverySecs  float64     `json:"claim_recovery_secs"`
-	DeliveryWindowSecs float64     `json:"delivery_window_secs"`
-}
-
-// Re-delivers a task whose previous claim likely succeeded server-side but
-// whose response never reached the daemon. The task is still in `dispatched`
-// with no `started_at`, so the daemon has not acknowledged it via StartTask.
-// Refresh dispatched_at: it is the claim-generation fence for the finalize /
-// requeue CAS. first_dispatched_at is left alone, and a task first dispatched
-// longer ago than the delivery window is no longer redelivered; the sweeper
-// fails it instead (FailUndeliveredDispatchedTasks), so a task whose responses
-// keep getting lost cannot bounce forever (GH #12028).
-func (q *Queries) ReclaimStaleDispatchedTaskForRuntime(ctx context.Context, arg ReclaimStaleDispatchedTaskForRuntimeParams) (AgentTaskQueue, error) {
-	row := q.db.QueryRow(ctx, reclaimStaleDispatchedTaskForRuntime,
-		arg.RuntimeID,
-		arg.PrepareLeaseSecs,
-		arg.ClaimRecoverySecs,
-		arg.DeliveryWindowSecs,
-	)
-	var i AgentTaskQueue
-	err := row.Scan(
-		&i.ID,
-		&i.AgentID,
-		&i.IssueID,
-		&i.Status,
-		&i.Priority,
-		&i.DispatchedAt,
-		&i.StartedAt,
-		&i.CompletedAt,
-		&i.Result,
-		&i.Error,
-		&i.CreatedAt,
-		&i.Context,
-		&i.RuntimeID,
-		&i.SessionID,
-		&i.WorkDir,
-		&i.TriggerCommentID,
-		&i.ChatSessionID,
-		&i.AutopilotRunID,
-		&i.Attempt,
-		&i.MaxAttempts,
-		&i.ParentTaskID,
-		&i.FailureReason,
-		&i.TriggerSummary,
-		&i.ForceFreshSession,
-		&i.IsLeaderTask,
-		&i.WaitReason,
-		&i.InitiatorUserID,
-		&i.HandoffNote,
-		&i.PrepareLeaseExpiresAt,
-		&i.SquadID,
-		&i.RuntimeMcpOverlay,
-		&i.EscalationForTaskID,
-		&i.FireAt,
-		&i.OriginatorUserID,
-		&i.RuntimeConnectedApps,
-		&i.CoalescedCommentIds,
-		&i.DeliveredCommentIds,
-		&i.ChatInputTaskID,
-		&i.ChatFinalizeDeferredAt,
-		&i.OriginatorSource,
-		&i.DelegatedFromTaskID,
-		&i.RetryOfTaskID,
-		&i.RerunOfTaskID,
-		&i.RuleVersionID,
-		&i.TriggerEvidenceKind,
-		&i.TriggerEvidenceRefID,
-		&i.AccountableUserID,
-		&i.SessionRolloutMissing,
-		&i.RetiredSessionID,
-		&i.QuickActionsDisabled,
-		&i.RegenerateQuickActionsFor,
-		&i.BranchName,
-		&i.DurableWorkDir,
-		&i.ChannelContextRevision,
-		&i.CommentThreadID,
-		&i.CancelledByType,
-		&i.CancelledByID,
-		&i.CancelledByName,
-		&i.IssueSnapshot,
-		&i.WorkflowStep,
-		&i.UsageSquadID,
-		&i.DocID,
-		&i.DocThreadID,
-		&i.DocCommentID,
-		&i.TranscriptPurgedAt,
-		&i.TranscriptPurgedBy,
-		&i.FirstDispatchedAt,
-		&i.NotBefore,
-		&i.PilotRuntimeID,
-		&i.PilotGeneration,
-		&i.PilotModel,
-	)
-	return i, err
-}
-
-const reclaimStaleDispatchedTasksForRuntimes = `-- name: ReclaimStaleDispatchedTasksForRuntimes :many
+const reclaimDispatchedTasks = `-- name: ReclaimDispatchedTasks :many
 WITH candidates AS MATERIALIZED (
     SELECT atq.id FROM agent_task_queue atq
     WHERE atq.runtime_id = ANY($2::uuid[])
       AND atq.status = 'dispatched'
       AND atq.started_at IS NULL
       AND NOT (atq.id = ANY(COALESCE($3::uuid[], '{}'::uuid[])))
-      AND atq.dispatched_at < now() - make_interval(secs => $4::double precision)
-      AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
+      AND CASE WHEN $4::boolean THEN $3::uuid[] IS NOT NULL
+               ELSE atq.dispatched_at < now() - make_interval(secs => $5::double precision)
+                    AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now()) END
       AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => $5::double precision))
+           OR atq.first_dispatched_at >= now() - make_interval(secs => $6::double precision))
       AND EXISTS (
           -- Keep the dispatched-reclaim owner fence intentionally stricter
           -- than the queued claim carve-out below.
@@ -11292,7 +11149,7 @@ WITH candidates AS MATERIALIZED (
             AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
       )
     ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT $6::int
+    LIMIT $7::int
     FOR UPDATE SKIP LOCKED
 )
 UPDATE agent_task_queue
@@ -11302,32 +11159,26 @@ WHERE id IN (SELECT id FROM candidates)
 RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model
 `
 
-type ReclaimStaleDispatchedTasksForRuntimesParams struct {
+type ReclaimDispatchedTasksParams struct {
 	PrepareLeaseSecs   float64       `json:"prepare_lease_secs"`
 	RuntimeIds         []pgtype.UUID `json:"runtime_ids"`
 	ExcludeTaskIds     []pgtype.UUID `json:"exclude_task_ids"`
+	RecoverNow         bool          `json:"recover_now"`
 	ClaimRecoverySecs  float64       `json:"claim_recovery_secs"`
 	DeliveryWindowSecs float64       `json:"delivery_window_secs"`
 	MaxTasks           int32         `json:"max_tasks"`
 }
 
-// Batch variant of ReclaimStaleDispatchedTaskForRuntime (MUL-4257): re-delivers
-// up to @max_tasks tasks across the whole runtime set in one round trip, so a
-// machine-level batch claim recovers lost-response dispatches for every runtime
-// it hosts without one query per runtime. Same eligibility as the singular
-// query (dispatched, never started, past the recovery window, expired/absent
-// prepare lease, inside the delivery window) and the same dispatched_at
-// refresh. @exclude_task_ids (NULL = none) skips tasks the requesting daemon
-// reported holding, so a recovery claim never hands one back through this
-// path after its lease lapsed; only the runtime filter
-// (= ANY) and the LIMIT (max_tasks instead of 1) differ.
-// MATERIALIZED pins the candidate set so nested-loop rescans cannot exceed
-// max_tasks.
-func (q *Queries) ReclaimStaleDispatchedTasksForRuntimes(ctx context.Context, arg ReclaimStaleDispatchedTasksForRuntimesParams) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, reclaimStaleDispatchedTasksForRuntimes,
+// Immediately redeliver only on the reporting daemon's own runtimes, with its
+// complete held-task list. Otherwise require the claim window and lease to expire.
+// Refresh the claim generation (dispatched_at), preserving the delivery deadline.
+// Materializing candidates enforces the limit even if the UPDATE rescans them.
+func (q *Queries) ReclaimDispatchedTasks(ctx context.Context, arg ReclaimDispatchedTasksParams) ([]AgentTaskQueue, error) {
+	rows, err := q.db.Query(ctx, reclaimDispatchedTasks,
 		arg.PrepareLeaseSecs,
 		arg.RuntimeIds,
 		arg.ExcludeTaskIds,
+		arg.RecoverNow,
 		arg.ClaimRecoverySecs,
 		arg.DeliveryWindowSecs,
 		arg.MaxTasks,
@@ -11442,167 +11293,6 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 // died — without us, the row would sit waiting forever.
 func (q *Queries) RecoverOrphanedTasksForRuntime(ctx context.Context, runtimeID pgtype.UUID) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, recoverOrphanedTasksForRuntime, runtimeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AgentTaskQueue{}
-	for rows.Next() {
-		var i AgentTaskQueue
-		if err := rows.Scan(
-			&i.ID,
-			&i.AgentID,
-			&i.IssueID,
-			&i.Status,
-			&i.Priority,
-			&i.DispatchedAt,
-			&i.StartedAt,
-			&i.CompletedAt,
-			&i.Result,
-			&i.Error,
-			&i.CreatedAt,
-			&i.Context,
-			&i.RuntimeID,
-			&i.SessionID,
-			&i.WorkDir,
-			&i.TriggerCommentID,
-			&i.ChatSessionID,
-			&i.AutopilotRunID,
-			&i.Attempt,
-			&i.MaxAttempts,
-			&i.ParentTaskID,
-			&i.FailureReason,
-			&i.TriggerSummary,
-			&i.ForceFreshSession,
-			&i.IsLeaderTask,
-			&i.WaitReason,
-			&i.InitiatorUserID,
-			&i.HandoffNote,
-			&i.PrepareLeaseExpiresAt,
-			&i.SquadID,
-			&i.RuntimeMcpOverlay,
-			&i.EscalationForTaskID,
-			&i.FireAt,
-			&i.OriginatorUserID,
-			&i.RuntimeConnectedApps,
-			&i.CoalescedCommentIds,
-			&i.DeliveredCommentIds,
-			&i.ChatInputTaskID,
-			&i.ChatFinalizeDeferredAt,
-			&i.OriginatorSource,
-			&i.DelegatedFromTaskID,
-			&i.RetryOfTaskID,
-			&i.RerunOfTaskID,
-			&i.RuleVersionID,
-			&i.TriggerEvidenceKind,
-			&i.TriggerEvidenceRefID,
-			&i.AccountableUserID,
-			&i.SessionRolloutMissing,
-			&i.RetiredSessionID,
-			&i.QuickActionsDisabled,
-			&i.RegenerateQuickActionsFor,
-			&i.BranchName,
-			&i.DurableWorkDir,
-			&i.ChannelContextRevision,
-			&i.CommentThreadID,
-			&i.CancelledByType,
-			&i.CancelledByID,
-			&i.CancelledByName,
-			&i.IssueSnapshot,
-			&i.WorkflowStep,
-			&i.UsageSquadID,
-			&i.DocID,
-			&i.DocThreadID,
-			&i.DocCommentID,
-			&i.TranscriptPurgedAt,
-			&i.TranscriptPurgedBy,
-			&i.FirstDispatchedAt,
-			&i.NotBefore,
-			&i.PilotRuntimeID,
-			&i.PilotGeneration,
-			&i.PilotModel,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const recoverUndeliveredDispatchedTasks = `-- name: RecoverUndeliveredDispatchedTasks :many
-WITH candidates AS MATERIALIZED (
-    SELECT atq.id FROM agent_task_queue atq
-    WHERE atq.runtime_id = ANY($2::uuid[])
-      AND atq.status = 'dispatched'
-      AND atq.started_at IS NULL
-      AND NOT (atq.id = ANY($3::uuid[]))
-      AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => $4::double precision))
-      AND EXISTS (
-          -- Same owner fence as the stale-dispatched reclaim.
-          SELECT 1
-          FROM agent a
-          JOIN agent_runtime r ON r.id = atq.runtime_id
-          WHERE a.id = atq.agent_id
-            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
-            AND pilot_route_allows(atq, r)
-            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
-            AND (
-                r.visibility = 'public'
-                OR (
-                    r.visibility = 'private'
-                    AND (
-                        r.owner_id IS NULL
-                        OR a.owner_id IS NULL
-                        OR r.owner_id = a.owner_id
-                        OR a.owner_id = ANY(r.shared_with)
-                    )
-                )
-            )
-            AND r.status = 'online'
-            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
-      )
-    ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT $5::int
-    FOR UPDATE SKIP LOCKED
-)
-UPDATE agent_task_queue
-SET dispatched_at = now(),
-    prepare_lease_expires_at = now() + make_interval(secs => $1::double precision)
-WHERE id IN (SELECT id FROM candidates)
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model
-`
-
-type RecoverUndeliveredDispatchedTasksParams struct {
-	PrepareLeaseSecs   float64       `json:"prepare_lease_secs"`
-	RuntimeIds         []pgtype.UUID `json:"runtime_ids"`
-	HeldTaskIds        []pgtype.UUID `json:"held_task_ids"`
-	DeliveryWindowSecs float64       `json:"delivery_window_secs"`
-	MaxTasks           int32         `json:"max_tasks"`
-}
-
-// Immediate counterpart of ReclaimStaleDispatchedTasksForRuntimes (GH #12028).
-// A daemon that may have lost a claim response (an uncertain WS claim, a failed
-// HTTP claim) sends the complete list of tasks it holds on its next claim.
-// Every dispatched, never-started task on its daemon-pinned runtimes that is
-// NOT in that list was committed to a response the daemon never processed, so
-// it is redelivered now instead of after the 90s recovery window. The caller
-// passes only runtimes whose daemon_id is this daemon, so no other process can
-// be holding these rows, which is why neither the recovery window nor the
-// prepare lease gates this query. The rest matches the stale reclaim: owner
-// fence, live runtime, delivery window, dispatched_at refresh (claim
-// generation fence), first_dispatched_at untouched.
-func (q *Queries) RecoverUndeliveredDispatchedTasks(ctx context.Context, arg RecoverUndeliveredDispatchedTasksParams) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, recoverUndeliveredDispatchedTasks,
-		arg.PrepareLeaseSecs,
-		arg.RuntimeIds,
-		arg.HeldTaskIds,
-		arg.DeliveryWindowSecs,
-		arg.MaxTasks,
-	)
 	if err != nil {
 		return nil, err
 	}

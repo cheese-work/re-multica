@@ -4593,19 +4593,15 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 	checkStarted := time.Now()
 	if due := s.ReclaimCheck.DueRuntimeIDs(ctx, []string{runtimeKey}, checkStarted); len(due) > 0 {
 		reclaimCheckAfter := time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
-		stale, err := s.Queries.ReclaimStaleDispatchedTaskForRuntime(ctx, db.ReclaimStaleDispatchedTaskForRuntimeParams{
-			RuntimeID:          runtimeID,
-			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
-			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
-			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-		})
-		if err == nil {
-			s.ReclaimCheck.MarkChecked(
-				ctx,
-				[]string{runtimeKey},
-				checkStarted,
-				time.Now().Add(ReclaimCheckRetryInterval),
-			)
+		tasks, err := s.reclaimDispatchedTasks(ctx, []pgtype.UUID{runtimeID}, nil, 1, false)
+		if err != nil {
+			outcome = "error_reclaim_dispatched"
+			s.recordClaimDecision(pgtype.UUID{}, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
+			return nil, fmt.Errorf("reclaim stale dispatched task: %w", err)
+		}
+		s.ReclaimCheck.MarkChecked(ctx, []string{runtimeKey}, checkStarted, time.Now().Add(ReclaimCheckRetryInterval))
+		if len(tasks) > 0 {
+			stale := tasks[0]
 			s.trackTaskForReclaim(stale, reclaimCheckAfter)
 			outcome = "reclaimed_dispatched"
 			s.recordClaimDecision(stale.AgentID, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
@@ -4617,17 +4613,6 @@ func (s *TaskService) ClaimTaskForRuntime(ctx context.Context, runtimeID pgtype.
 			)
 			return &stale, nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			outcome = "error_reclaim_dispatched"
-			s.recordClaimDecision(pgtype.UUID{}, runtimeID, outcome, claimScope{claimPath: claimPathRuntime}, claimDecisionDetail{})
-			return nil, fmt.Errorf("reclaim stale dispatched task: %w", err)
-		}
-		s.ReclaimCheck.MarkChecked(
-			ctx,
-			[]string{runtimeKey},
-			checkStarted,
-			time.Now().Add(ReclaimCheckRetryInterval),
-		)
 	}
 
 	// One round trip reads the cached verdict and samples the invalidation
@@ -4993,6 +4978,18 @@ func (s *TaskService) ClaimTasksForRuntimes(ctx context.Context, runtimeIDs []pg
 	return s.ClaimTasksForRuntimesWithRecovery(ctx, runtimeIDs, maxTasks, nil, forceRecheckRuntimeIDs...)
 }
 
+func (s *TaskService) reclaimDispatchedTasks(ctx context.Context, runtimes, heldTasks []pgtype.UUID, limit int, recoverNow bool) ([]db.AgentTaskQueue, error) {
+	return s.Queries.ReclaimDispatchedTasks(ctx, db.ReclaimDispatchedTasksParams{
+		RuntimeIds:         runtimes,
+		ExcludeTaskIds:     heldTasks,
+		MaxTasks:           int32(limit),
+		RecoverNow:         recoverNow,
+		ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
+		PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
+		DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
+	})
+}
+
 // UndeliveredClaimRecovery is a daemon's report that it may have lost a claim
 // response (GH #12028). HeldTaskIDs is every task the daemon holds; RuntimeIDs
 // is the subset of the claimed runtimes pinned to that daemon, so no other
@@ -5080,13 +5077,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	// tasks go through the same tracking as a stale reclaim below.
 	if recovery != nil && len(recovery.RuntimeIDs) > 0 {
 		recoverCheckAfter := time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
-		recovered, err := s.Queries.RecoverUndeliveredDispatchedTasks(ctx, db.RecoverUndeliveredDispatchedTasksParams{
-			RuntimeIds:         recovery.RuntimeIDs,
-			HeldTaskIds:        recovery.HeldTaskIDs,
-			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
-			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			MaxTasks:           int32(maxTasks),
-		})
+		recovered, err := s.reclaimDispatchedTasks(ctx, recovery.RuntimeIDs, heldTaskIDs, maxTasks, true)
 		if err != nil {
 			s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_reclaim_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 			return nil, nil, fmt.Errorf("recover undelivered dispatched tasks: %w", err)
@@ -5123,14 +5114,7 @@ func (s *TaskService) ClaimTasksForRuntimesWithRecovery(ctx context.Context, run
 	var reclaimCheckAfter time.Time
 	if len(dueKeys) > 0 {
 		reclaimCheckAfter = time.Now().Add(claimResponseRecoveryWindow + ReclaimCheckHintSafetyMargin)
-		reclaimed, err = s.Queries.ReclaimStaleDispatchedTasksForRuntimes(ctx, db.ReclaimStaleDispatchedTasksForRuntimesParams{
-			RuntimeIds:         uniqueIDs,
-			ExcludeTaskIds:     heldTaskIDs,
-			ClaimRecoverySecs:  claimResponseRecoveryWindow.Seconds(),
-			PrepareLeaseSecs:   prepareLeaseDuration.Seconds(),
-			DeliveryWindowSecs: DispatchDeliveryWindow.Seconds(),
-			MaxTasks:           int32(maxTasks - len(claimed)),
-		})
+		reclaimed, err = s.reclaimDispatchedTasks(ctx, uniqueIDs, heldTaskIDs, maxTasks-len(claimed), false)
 		if err != nil {
 			s.recordClaimDecision(pgtype.UUID{}, pgtype.UUID{}, "error_reclaim_dispatched", claimScope{claimPath: claimPathBatch}, claimDecisionDetail{})
 			if len(claimed) > 0 {

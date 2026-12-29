@@ -1551,138 +1551,25 @@ WHERE task.id = @task_id
   AND lock_task_owner_rows(task.agent_id, task.issue_id, COALESCE(task.pilot_runtime_id, enqueue_agent.runtime_id, task.runtime_id))
 RETURNING task.*;
 
--- name: ReclaimStaleDispatchedTaskForRuntime :one
--- Re-delivers a task whose previous claim likely succeeded server-side but
--- whose response never reached the daemon. The task is still in `dispatched`
--- with no `started_at`, so the daemon has not acknowledged it via StartTask.
--- Refresh dispatched_at: it is the claim-generation fence for the finalize /
--- requeue CAS. first_dispatched_at is left alone, and a task first dispatched
--- longer ago than the delivery window is no longer redelivered; the sweeper
--- fails it instead (FailUndeliveredDispatchedTasks), so a task whose responses
--- keep getting lost cannot bounce forever (GH #12028).
-UPDATE agent_task_queue
-SET dispatched_at = now(),
-    prepare_lease_expires_at = now() + make_interval(secs => @prepare_lease_secs::double precision)
-WHERE id = (
-    SELECT atq.id FROM agent_task_queue atq
-    WHERE atq.runtime_id = $1
-      AND atq.status = 'dispatched'
-      AND atq.started_at IS NULL
-      AND atq.dispatched_at < now() - make_interval(secs => @claim_recovery_secs::double precision)
-      AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
-      AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => @delivery_window_secs::double precision))
-      AND EXISTS (
-          -- Keep the dispatched-reclaim owner fence intentionally stricter
-          -- than the queued claim carve-out below.
-          SELECT 1
-          FROM agent a
-          JOIN agent_runtime r ON r.id = atq.runtime_id
-          WHERE a.id = atq.agent_id
-            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
-            AND pilot_route_allows(atq, r)
-            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
-            AND (
-                r.visibility = 'public'
-                OR (
-                    r.visibility = 'private'
-                    AND (
-                        r.owner_id IS NULL
-                        OR a.owner_id IS NULL
-                        OR r.owner_id = a.owner_id
-                        OR a.owner_id = ANY(r.shared_with)
-                    )
-                )
-            )
-            AND r.status = 'online'
-            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
-      )
-    ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT 1
-    FOR UPDATE SKIP LOCKED
-)
-RETURNING *;
-
--- name: ReclaimStaleDispatchedTasksForRuntimes :many
--- Batch variant of ReclaimStaleDispatchedTaskForRuntime (MUL-4257): re-delivers
--- up to @max_tasks tasks across the whole runtime set in one round trip, so a
--- machine-level batch claim recovers lost-response dispatches for every runtime
--- it hosts without one query per runtime. Same eligibility as the singular
--- query (dispatched, never started, past the recovery window, expired/absent
--- prepare lease, inside the delivery window) and the same dispatched_at
--- refresh. @exclude_task_ids (NULL = none) skips tasks the requesting daemon
--- reported holding, so a recovery claim never hands one back through this
--- path after its lease lapsed; only the runtime filter
--- (= ANY) and the LIMIT (max_tasks instead of 1) differ.
--- MATERIALIZED pins the candidate set so nested-loop rescans cannot exceed
--- max_tasks.
+-- name: ReclaimDispatchedTasks :many
+-- Immediately redeliver only on the reporting daemon's own runtimes, with its
+-- complete held-task list. Otherwise require the claim window and lease to expire.
+-- Refresh the claim generation (dispatched_at), preserving the delivery deadline.
+-- Materializing candidates enforces the limit even if the UPDATE rescans them.
 WITH candidates AS MATERIALIZED (
     SELECT atq.id FROM agent_task_queue atq
     WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
       AND atq.status = 'dispatched'
       AND atq.started_at IS NULL
       AND NOT (atq.id = ANY(COALESCE(@exclude_task_ids::uuid[], '{}'::uuid[])))
-      AND atq.dispatched_at < now() - make_interval(secs => @claim_recovery_secs::double precision)
-      AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now())
+      AND CASE WHEN @recover_now::boolean THEN @exclude_task_ids::uuid[] IS NOT NULL
+               ELSE atq.dispatched_at < now() - make_interval(secs => @claim_recovery_secs::double precision)
+                    AND (atq.prepare_lease_expires_at IS NULL OR atq.prepare_lease_expires_at < now()) END
       AND (atq.first_dispatched_at IS NULL
            OR atq.first_dispatched_at >= now() - make_interval(secs => @delivery_window_secs::double precision))
       AND EXISTS (
           -- Keep the dispatched-reclaim owner fence intentionally stricter
           -- than the queued claim carve-out below.
-          SELECT 1
-          FROM agent a
-          JOIN agent_runtime r ON r.id = atq.runtime_id
-          WHERE a.id = atq.agent_id
-            AND (a.runtime_id = atq.runtime_id OR atq.pilot_runtime_id IS NOT NULL)
-            AND pilot_route_allows(atq, r)
-            AND (atq.pilot_runtime_id IS NULL OR r.paused_at IS NULL)
-            AND (
-                r.visibility = 'public'
-                OR (
-                    r.visibility = 'private'
-                    AND (
-                        r.owner_id IS NULL
-                        OR a.owner_id IS NULL
-                        OR r.owner_id = a.owner_id
-                        OR a.owner_id = ANY(r.shared_with)
-                    )
-                )
-            )
-            AND r.status = 'online'
-            AND NOT runtime_prompt_cache_held(r.id, r.workspace_id, statement_timestamp())
-      )
-    ORDER BY atq.priority DESC, atq.dispatched_at ASC
-    LIMIT @max_tasks::int
-    FOR UPDATE SKIP LOCKED
-)
-UPDATE agent_task_queue
-SET dispatched_at = now(),
-    prepare_lease_expires_at = now() + make_interval(secs => @prepare_lease_secs::double precision)
-WHERE id IN (SELECT id FROM candidates)
-RETURNING *;
-
--- name: RecoverUndeliveredDispatchedTasks :many
--- Immediate counterpart of ReclaimStaleDispatchedTasksForRuntimes (GH #12028).
--- A daemon that may have lost a claim response (an uncertain WS claim, a failed
--- HTTP claim) sends the complete list of tasks it holds on its next claim.
--- Every dispatched, never-started task on its daemon-pinned runtimes that is
--- NOT in that list was committed to a response the daemon never processed, so
--- it is redelivered now instead of after the 90s recovery window. The caller
--- passes only runtimes whose daemon_id is this daemon, so no other process can
--- be holding these rows, which is why neither the recovery window nor the
--- prepare lease gates this query. The rest matches the stale reclaim: owner
--- fence, live runtime, delivery window, dispatched_at refresh (claim
--- generation fence), first_dispatched_at untouched.
-WITH candidates AS MATERIALIZED (
-    SELECT atq.id FROM agent_task_queue atq
-    WHERE atq.runtime_id = ANY(@runtime_ids::uuid[])
-      AND atq.status = 'dispatched'
-      AND atq.started_at IS NULL
-      AND NOT (atq.id = ANY(@held_task_ids::uuid[]))
-      AND (atq.first_dispatched_at IS NULL
-           OR atq.first_dispatched_at >= now() - make_interval(secs => @delivery_window_secs::double precision))
-      AND EXISTS (
-          -- Same owner fence as the stale-dispatched reclaim.
           SELECT 1
           FROM agent a
           JOIN agent_runtime r ON r.id = atq.runtime_id
