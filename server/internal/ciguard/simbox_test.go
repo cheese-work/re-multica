@@ -1,6 +1,10 @@
 package ciguard
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestCheckAppleSim(t *testing.T) {
 	refused := []string{
@@ -39,16 +43,69 @@ func TestCheckAppleSim(t *testing.T) {
 		"uv sync",
 	}
 	for _, command := range refused {
-		if CheckAppleSim(command, "linux") == "" {
+		if CheckAppleSim(command, "/work", "linux") == "" {
 			t.Errorf("linux: %q allowed", command)
 		}
-		if CheckAppleSim(command, "darwin") != "" {
+		if CheckAppleSim(command, "/work", "darwin") != "" {
 			t.Errorf("darwin: %q refused", command)
 		}
 	}
 	for _, command := range allowed {
-		if CheckAppleSim(command, "linux") != "" {
+		if CheckAppleSim(command, "/work", "linux") != "" {
 			t.Errorf("linux: %q refused", command)
+		}
+	}
+}
+
+func TestCheckAppleSimExistingCheckout(t *testing.T) {
+	root := t.TempDir()
+	for dir, name := range map[string]string{"checkout": "simbox", "checkout/docs": "", "other": "my-app"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if name == "" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(root, dir, "pyproject.toml"), []byte("[project]\nname = \""+name+"\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkout, other := filepath.Join(root, "checkout"), filepath.Join(root, "other")
+	for _, command := range []string{
+		"uv sync", "uv run pytest", "uv -q sync --frozen", "python3 -m uv run x.py",
+		"uv pip install .", "pip install -e .", "pip3 install '.[mcp]'", "timeout 60 uv sync", `bash -lc "uv sync"`,
+	} {
+		for _, call := range [][2]string{
+			{command, checkout},
+			{command, filepath.Join(checkout, "docs")},
+			{"cd " + checkout + " && " + command, other},
+		} {
+			if CheckAppleSim(call[0], call[1], "linux") == "" {
+				t.Errorf("linux %s: %q allowed", call[1], call[0])
+			}
+			if CheckAppleSim(call[0], call[1], "darwin") != "" {
+				t.Errorf("darwin %s: %q refused", call[1], call[0])
+			}
+		}
+		for _, dir := range []string{other, root, filepath.Join(root, "missing")} {
+			if CheckAppleSim(command, dir, "linux") != "" {
+				t.Errorf("linux %s: %q refused", dir, command)
+			}
+		}
+	}
+	for command, refused := range map[string]bool{
+		"uv --directory ../checkout sync":           true,
+		"uv sync --project=" + checkout:             true,
+		"uv run --directory " + checkout:            true,
+		"cd ../checkout\nuv sync":                   true,
+		"uv --directory " + other + " sync":         false,
+		"cd ../checkout && uv lock":                 false,
+		"cd ../checkout && uv tool run ruff":        false,
+		"cd ../checkout && pip install .x":          false,
+		"cd ../checkout && git commit -m 'uv sync'": false,
+	} {
+		if got := CheckAppleSim(command, other, "linux") != ""; got != refused {
+			t.Errorf("linux: %q refused=%v, want %v", command, got, refused)
 		}
 	}
 }

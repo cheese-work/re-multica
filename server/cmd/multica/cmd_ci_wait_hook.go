@@ -42,10 +42,8 @@ var ciWaitHookCmd = &cobra.Command{
 		if strings.TrimSpace(os.Getenv(cli.TaskConfigRootEnv)) == "" || json.NewDecoder(cmd.InOrStdin()).Decode(&in) != nil {
 			return nil
 		}
-		cwd := cmp.Or(in.ToolInput.Workdir, in.Cwd)
-		if cwd == "" {
-			cwd, _ = os.Getwd()
-		}
+		wd, _ := os.Getwd()
+		cwd := cmp.Or(in.ToolInput.Workdir, in.Cwd, wd)
 		var reason string
 		switch in.ToolName {
 		case "Read":
@@ -54,7 +52,7 @@ var ciWaitHookCmd = &cobra.Command{
 			reason = ciguard.CheckGradleFileRead(in.ToolInput.Path, cwd, in.ToolInput.Pattern, in.ToolInput.OutputMode, true)
 		case "Bash":
 			command := in.ToolInput.Command
-			reason = cmp.Or(ciguard.CheckAppleSim(command, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd), ciguard.CheckEnvDump(command),
+			reason = cmp.Or(ciguard.CheckAppleSim(command, cwd, runtime.GOOS), ciguard.CheckGradleBashRead(command, cwd), ciguard.CheckEnvDump(command),
 				ciguard.CheckSecrets(command, cwd), daemon.PollingCommand(command), ciguard.CheckWholeSuite(command))
 		}
 		if reason != "" {
