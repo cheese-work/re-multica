@@ -676,6 +676,8 @@
     "composio_switch_hint": "注意: このエージェントでは連携アプリが有効になっています。共有すると、アクセス権を持つメンバーがこのエージェント経由でそれらのアプリを利用できるようになります。",
     "trigger_members_count_other": "{{count}} 人",
     "run_logs_title": "実行ログ",
+    "read_restricted_tool_details_label": "制限されたツールの詳細を閲覧できる",
+    "read_restricted_tool_details_desc": "このエージェントは、自身の実行を開始した人またはその責任者にアクセス権がある場合、他の実行で非表示のツールの入出力を閲覧できます。",
     "restrict_tool_details_label": "ツールの詳細を制限",
     "restrict_tool_details_desc": "実行中のツールの入力と出力は、エージェントのオーナーとワークスペース管理者のみが閲覧できます。他のメンバーには、実行されたツールと所要時間のみが表示されます。"
   },

@@ -78,6 +78,8 @@ Everything other than running it is split like this:
 
 To let the team run an agent without exposing tool inputs and outputs in its run logs, turn on **Restrict tool details** under **Settings → Access → Run logs**. When enabled, the server strips tool inputs and outputs (`details_hidden: true`) for everyone except the agent owner and workspace `owner`s and `admin`s — including other members and agents or scripts using machine credentials. Everyone else still sees which tools ran, how long they took, and the agent's thinking and replies. Only a human member with permission to manage the agent can toggle this setting; agents and machine credentials cannot.
 
+Only signed-in workspace owners and admins can enable **May read restricted tool details** for a reader agent under **Settings → Access → Run logs**. It is off by default. An enabled agent can use `multica issue run-messages` when its run originator (or accountable user if there is no originator) is already allowed to see the source's tool details and the run is accessible to the agent. The server logs these reads. Turning the setting off takes effect on the next read.
+
 Configuration that may contain credentials, such as environment variables and MCP, has stricter read rules. See [Create and configure an agent](/agents-create#environment-variables-and-credentials).
 
 ## Online, offline, and workload status

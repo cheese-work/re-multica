@@ -5,8 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/auth"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -149,7 +155,7 @@ func updateToolDetails(t *testing.T, agentID, userID string, body any, headers m
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	req = req.WithContext(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{}))
+	req = req.WithContext(middleware.WithLoginSession(middleware.SetMemberContext(req.Context(), testWorkspaceID, db.Member{})))
 	rec := httptest.NewRecorder()
 	testHandler.UpdateAgent(rec, req)
 	return rec
@@ -215,4 +221,109 @@ func TestUpdateAgentToolDetailsVisibility(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
+	sourceTask, _ := restrictedTranscript(t, "restricted-source")
+	readerTask := seedBatchTask(t, "restricted-reader")
+	reader, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(readerTask))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerID := uuidToString(reader.AgentID)
+	token := "mat_tool_details_" + readerTask
+	if _, err := testHandler.Queries.CreateTaskToken(t.Context(), db.CreateTaskTokenParams{
+		TokenHash: auth.HashToken(token), TaskID: reader.ID, AgentID: reader.AgentID,
+		WorkspaceID: parseUUID(testWorkspaceID), UserID: parseUUID(testUserID),
+		ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testHandler.Queries.DeleteTaskTokensByTask(context.Background(), reader.ID) })
+
+	router := chi.NewRouter()
+	router.Use(middleware.Auth(testHandler.Queries, nil, nil))
+	router.Use(middleware.RequireWorkspaceMember(testHandler.Queries))
+	router.Get("/api/tasks/{taskId}/messages", testHandler.ListTaskMessagesByUser)
+	router.Put("/api/agents/{id}", testHandler.UpdateAgent)
+	read := func(t *testing.T, credential string, full bool) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/tasks/"+sourceTask+"/messages", nil)
+		r.Header.Set("Authorization", "Bearer "+credential)
+		r.Header.Set("X-Workspace-ID", testWorkspaceID)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("read = %d %s", w.Code, w.Body.String())
+		}
+		var messages []protocol.TaskMessagePayload
+		if err := json.Unmarshal(w.Body.Bytes(), &messages); err != nil || len(messages) != 3 {
+			t.Fatalf("messages = %d, err = %v", len(messages), err)
+		}
+		tool := messages[1]
+		if tool.DetailsHidden == full || (tool.Input["path"] == "/etc/hosts") != full ||
+			(tool.Output == "127.0.0.1 localhost") != full {
+			t.Errorf("full=%t, got tool %+v", full, tool)
+		}
+	}
+	people := func(originator, accountable any) {
+		dbfx.Exec(t, `UPDATE agent_task_queue SET originator_user_id = $2, accountable_user_id = $3 WHERE id = $1`,
+			readerTask, originator, accountable)
+	}
+	set := func(user string, enabled bool) *httptest.ResponseRecorder {
+		return updateToolDetails(t, readerID, user, map[string]bool{"may_read_restricted_tool_details": enabled}, nil)
+	}
+
+	people(testUserID, testUserID)
+	t.Run("default off", func(t *testing.T) { read(t, token, false) })
+	t.Run("agent cannot grant itself", func(t *testing.T) {
+		r := httptest.NewRequest(http.MethodPut, "/api/agents/"+readerID, strings.NewReader(`{"may_read_restricted_tool_details":true}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("agent update = %d %s, want 403", w.Code, w.Body.String())
+		}
+		read(t, token, false)
+	})
+	member := createTestUserAndMember(t, "member")
+	t.Run("agent owner without workspace admin role cannot grant", func(t *testing.T) {
+		dbfx.Exec(t, `UPDATE agent SET owner_id = $2 WHERE id = $1`, readerID, member)
+		t.Cleanup(func() { dbfx.Exec(t, `UPDATE agent SET owner_id = $2 WHERE id = $1`, readerID, testUserID) })
+		if w := set(member, true); w.Code != http.StatusForbidden {
+			t.Errorf("member update = %d %s, want 403", w.Code, w.Body.String())
+		}
+	})
+
+	w := set(testUserID, true)
+	if w.Code != http.StatusOK {
+		t.Fatalf("owner update = %d %s", w.Code, w.Body.String())
+	}
+	var response map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response["may_read_restricted_tool_details"] != true {
+		t.Errorf("enabled flag missing from response, err = %v", err)
+	}
+	t.Run("allowed originator", func(t *testing.T) { read(t, token, true) })
+	t.Run("personal token has no delegated access", func(t *testing.T) {
+		pat := "mul_tool_details_" + readerTask
+		if _, err := testHandler.Queries.CreatePersonalAccessToken(t.Context(), db.CreatePersonalAccessTokenParams{
+			UserID: parseUUID(testUserID), Name: "tool details test", TokenHash: auth.HashToken(pat),
+			TokenPrefix: "mul_tool_details", Scopes: []string{},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		read(t, pat, false)
+	})
+	people(member, member)
+	t.Run("originator outside audience", func(t *testing.T) { read(t, token, false) })
+	people(nil, testUserID)
+	t.Run("accountable fallback", func(t *testing.T) { read(t, token, true) })
+	people(nil, nil)
+	t.Run("no person", func(t *testing.T) { read(t, token, false) })
+	people(testUserID, testUserID)
+	admin := createTestUserAndMember(t, "admin")
+	if w := set(admin, false); w.Code != http.StatusOK {
+		t.Fatalf("admin update = %d %s", w.Code, w.Body.String())
+	}
+	t.Run("revoked on next read", func(t *testing.T) { read(t, token, false) })
 }

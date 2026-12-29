@@ -8089,7 +8089,7 @@ func (h *Handler) ListTaskMessagesByUser(w http.ResponseWriter, r *http.Request)
 	}
 	reader := ""
 	if audience.restricted {
-		reader = h.toolDetailsReader(r, middleware.WorkspaceIDFromContext(r.Context()))
+		reader = h.toolDetailsReader(r, task, audience)
 	}
 
 	issueID := uuidToString(task.IssueID)

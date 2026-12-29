@@ -257,6 +257,7 @@ UPDATE agent SET
     conversation_starters = COALESCE(sqlc.narg('conversation_starters'), conversation_starters),
     composio_toolkit_allowlist = COALESCE(sqlc.narg('composio_toolkit_allowlist')::text[], composio_toolkit_allowlist),
     tool_details_visibility = COALESCE(sqlc.narg('tool_details_visibility'), tool_details_visibility),
+    may_read_restricted_tool_details = COALESCE(sqlc.narg('may_read_restricted_tool_details'), may_read_restricted_tool_details),
     updated_at = now()
 WHERE id = $1
 RETURNING *;

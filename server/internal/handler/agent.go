@@ -28,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -160,6 +161,8 @@ type AgentResponse struct {
 	UpdatedAt             string                 `json:"updated_at"`
 	ArchivedAt            *string                `json:"archived_at"`
 	ArchivedBy            *string                `json:"archived_by"`
+
+	MayReadRestrictedToolDetails bool `json:"may_read_restricted_tool_details"`
 }
 
 // runtimeConfigGatewayTokenMask is the placeholder the API substitutes for
@@ -252,6 +255,8 @@ func (h *Handler) agentToResponse(a db.Agent) AgentResponse {
 		UpdatedAt:                timestampToString(a.UpdatedAt),
 		ArchivedAt:               timestampToPtr(a.ArchivedAt),
 		ArchivedBy:               uuidToPtr(a.ArchivedBy),
+
+		MayReadRestrictedToolDetails: a.MayReadRestrictedToolDetails,
 	}
 }
 
@@ -2137,7 +2142,8 @@ type UpdateAgentRequest struct {
 	// ToolDetailsVisibility is "everyone" or "restricted". Only a person may
 	// change it: it decides who reads the agent's tool calls, so neither the
 	// agent itself nor any other machine credential gets to widen that.
-	ToolDetailsVisibility *string `json:"tool_details_visibility"`
+	ToolDetailsVisibility        *string `json:"tool_details_visibility"`
+	MayReadRestrictedToolDetails *bool   `json:"may_read_restricted_tool_details"`
 }
 
 // workspaceAlwaysRedactSecrets reports whether the workspace has opted
@@ -2379,6 +2385,18 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params.ToolDetailsVisibility = pgtype.Text{String: *req.ToolDetailsVisibility, Valid: true}
+	}
+	if req.MayReadRestrictedToolDetails != nil {
+		workspaceID := uuidToString(existing.WorkspaceID)
+		actorType, _ := h.resolveActor(r, requestUserID(r), workspaceID)
+		if actorType != "member" || isMachineCredentialActor(r) || !middleware.IsLoginSession(r.Context()) {
+			writeError(w, http.StatusForbidden, humanActorOnlyMessage)
+			return
+		}
+		if _, ok := h.requireWorkspaceRole(w, r, workspaceID, "agent not found", "owner", "admin"); !ok {
+			return
+		}
+		params.MayReadRestrictedToolDetails = pgtype.Bool{Bool: *req.MayReadRestrictedToolDetails, Valid: true}
 	}
 	if req.Name != nil {
 		params.Name = pgtype.Text{String: *req.Name, Valid: true}

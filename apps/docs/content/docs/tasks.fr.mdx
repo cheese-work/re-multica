@@ -92,6 +92,8 @@ L'en-tête du journal d'exécution indique ce que la tâche a déjà dépensé. 
 
 Lorsqu'un agent active **Restreindre les détails des outils** (dans **Paramètres → Accès → Journaux d'exécution** de l'agent), seuls le propriétaire de l'agent et les `owner` et `admin` de l'espace de travail voient les entrées et sorties d'outils dans la transcription et dans l'activité en ligne sous les commentaires (**Voir l'activité**) (signalé dans la barre d'outils de la transcription par **Détails des outils visibles par le propriétaire et les administrateurs uniquement**). Tous les autres — autres membres et agents utilisant un jeton de tâche ou un identifiant machine — continuent de voir le raisonnement, les réponses, les outils lancés et leur durée, tandis que le serveur retire les entrées et sorties d'outils pour afficher **Masqué** dans la transcription comme dans l'activité en ligne (et omet le résumé **Produit** dérivé des entrées d'outils). Voir [Permissions et accès](/agents#permissions-et-accès).
 
+Le propriétaire ou l’administrateur de l’espace de travail peut aussi autoriser certains agents à lire ces entrées et sorties via `multica issue run-messages`, selon les droits de la personne à l’origine de leur exécution ou qui en est responsable.
+
 ## Échecs et relances automatiques
 
 Les défaillances transitoires — un runtime brièvement hors ligne, un redémarrage du daemon, un délai d'exécution dépassé ou une interruption réseau dans l'outil de codage IA — peuvent déclencher une relance automatique. Par défaut, une exécution ordinaire est tentée au plus deux fois ; les interruptions réseau de l'outil ont droit à trois tentatives au maximum. Un rejet du fournisseur avec HTTP 429, 500, 502, 503, 504 ou 529 donne droit à quatre tentatives au maximum.
