@@ -92,10 +92,10 @@ func (h *Handler) canReviewRepoAddSource(w http.ResponseWriter, r *http.Request,
 	task, err := h.Queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{ID: p.TaskID, WorkspaceID: p.WorkspaceID})
 	if err != nil || task.AgentID != p.RequesterAgentID || task.Status == "cancelled" ||
 		!canProposeWorkspaceRepo(ctx, h.Queries, p.WorkspaceID, task.OriginatorUserID) {
-		writeError(w, http.StatusNotFound, "proposal source not found")
+		writeError(w, http.StatusNotFound, "repository proposal not found")
 		return false
 	}
-	if !h.requireTaskVisible(w, r, uuidToString(p.WorkspaceID), task, http.StatusNotFound, "proposal source not found") {
+	if !h.requireTaskVisible(w, r, uuidToString(p.WorkspaceID), task, http.StatusNotFound, "repository proposal not found") {
 		return false
 	}
 	switch p.SourceKind {
@@ -111,6 +111,6 @@ func (h *Handler) canReviewRepoAddSource(w http.ResponseWriter, r *http.Request,
 			return true
 		}
 	}
-	writeError(w, http.StatusNotFound, "proposal source not found")
+	writeError(w, http.StatusNotFound, "repository proposal not found")
 	return false
 }
