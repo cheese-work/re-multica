@@ -611,27 +611,36 @@ test("RC-973 Discord grant requires the exact approval and stays spent after rev
   const path = join(f.git("rev-parse", "--show-toplevel"), "fork-features/size-exemptions/rc-973-discord-port.json");
   const approval = "01a2baed-2321-716e-85d2-5e0904c734ad";
   const title = "feat(discord): port Discord (RC-973) [squash]";
+  const event = join(dirname(path), "..", "..", ".git", "event.json");
+  const repo = { full_name: "cheese-work/re-multica" };
+  const check = (number = 398, body = "", prTitle = title) => {
+    writeFileSync(event, JSON.stringify({ pull_request: { number, base: { ref: "main", repo }, head: { repo } } }));
+    return f.check([], body, prTitle, { GITHUB_EVENT_PATH: event });
+  };
   const receipt = (lines, approvedBy = approval) => {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, JSON.stringify({ lines, approval: approvedBy, repayment: "Upstream adoption" }));
   };
   f.put("server/discord.go", 3701); receipt(3701); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "cap is 3700");
+  assert.equal(check().status, 1, "cap is 3700");
   f.put("server/discord.go", 3700); receipt(3700, "wrong"); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "approval must match");
+  assert.equal(check().status, 1, "approval must match");
   receipt(3699); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "receipt must cover the measured debt");
+  assert.equal(check().status, 1, "receipt must cover the measured debt");
   receipt(3700); f.commit();
-  assert.equal(f.check([], "", "feat(discord): port Discord (RC-974) [squash]").status, 1);
-  const accepted = f.check([], "", title);
+  assert.equal(check(398, "", "feat(discord): port Discord (RC-974) [squash]").status, 1);
+  const unrelated = check(399, "Fork size exemption: security - protect an unrelated credential", "fix: credential guard");
+  assert.equal(unrelated.status, 1, unrelated.stdout);
+  assert.match(unrelated.stderr, /restricted to Discord port PR #398/);
+  const accepted = check();
   assert.equal(accepted.status, 0, accepted.stderr);
-  assert.match(accepted.stdout, /RC-973 one-time/);
+  assert.match(accepted.stdout, /RC-973.*#398/);
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.git("rm", "server/discord.go", "fork-features/size-exemptions/rc-973-discord-port.json");
   f.commit();
   f.git("update-ref", "refs/remotes/origin/main", "HEAD");
   f.put("server/discord.go", 3700); receipt(3700); f.commit();
-  assert.equal(f.check([], "", title).status, 1, "the receipt remains spent after revert");
+  assert.equal(check().status, 1, "the receipt remains spent after revert");
 });
 
 test("RC-356 grants PR #354 at most 300 lines and stays spent after a revert", (t) => {

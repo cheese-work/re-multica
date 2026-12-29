@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { judge, load, measure, summarize, tracked } from "./cd-rehearse.mjs";
+import { judge, load, measure, startupTimeline, summarize, tracked } from "./cd-rehearse.mjs";
 
 const at = (start, ok = true, ms = 5) => ({ at: start, ms, ok });
 
@@ -47,6 +47,27 @@ test("a cutover passes only when the direct API failed, the proxy lost nothing a
   assert.match(judge({ "API GET": m(0) }).join(), /^control: API GET shows no gap/);
   assert.match(judge({ "Web page": m(0, { pauseMs: 4000 }) }).join(), /paused for 4000 ms/);
   assert.match(judge({ "Proxy: API GET": m(0, { requests: 0 }) }).join(), /0 of 0/);
+});
+
+test("startup diagnostics retain pre-HTTP milestones and omit log payloads", () => {
+  const report = startupTimeline([
+    "2026-12-29T08:31:24.000Z Running database migrations...",
+    "2026-12-29T08:31:29.000Z 08:31:29.000 WRN database unavailable before migrations; retrying error=lookup postgres: i/o timeout",
+    "2026-12-29T08:32:10.000Z Starting server...",
+    "2026-12-29T08:32:15.000Z 08:32:15.000 WRN database unavailable during server startup; retrying error=connection refused",
+    "2026-12-29T08:32:16.000Z 08:32:16.000 INF connected to database dsn=secret",
+    "2026-12-29T08:32:16.100Z 08:32:16.100 INF server starting port=8080",
+    "2026-12-29T08:32:16.200Z 08:32:16.200 INF http request path=/secret",
+    "2026-12-29T08:32:16.300Z 08:32:16.300 INF http request path=/database unavailable during server startup; retrying",
+  ].join("\n"));
+  assert.deepEqual(report, [
+    "2026-12-29T08:31:24.000Z migration started",
+    "2026-12-29T08:31:29.000Z migration database retry (lookup)",
+    "2026-12-29T08:32:10.000Z server process started",
+    "2026-12-29T08:32:15.000Z server database retry (connection refused)",
+    "2026-12-29T08:32:16.000Z database connected",
+    "2026-12-29T08:32:16.100Z HTTP server starting",
+  ]);
 });
 
 test("the load keeps sending while the cutover blocks this process, and counts refused connections", async () => {

@@ -42,7 +42,7 @@ func newAgent(t *testing.T) *agent {
 		"ProgramArguments":     []string{pinned, "daemon", "update-guard", "--journal", root, "--live", live, "--", live, "daemon", "start", "--foreground"},
 		"EnvironmentVariables": map[string]string{"MULTICA_DAEMON_UPDATE_JOURNAL": root},
 	}
-	a.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root, "update_work_settled": true}
+	a.health = map[string]any{"status": "running", "pid": 42, "active_task_count": 0, "update_ready": root, "update_drain": true}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(a.health)
 	}))
@@ -111,11 +111,6 @@ func TestLaunchdPreflightRefusesAnUnsafeInstallation(t *testing.T) {
 		if err := a.Preflight(context.Background()); err == nil || errors.Is(err, ErrNotIdle) {
 			t.Errorf("%s: %v", name, err)
 		}
-	}
-	a := newAgent(t)
-	a.health["active_task_count"] = 1
-	if err := a.Preflight(context.Background()); !errors.Is(err, ErrNotIdle) {
-		t.Errorf("task running: %v", err)
 	}
 }
 

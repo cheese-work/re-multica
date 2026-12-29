@@ -106,6 +106,7 @@
     "open_doc": "Open doc"
   },
   "types": {
+    "read_volume_alert": "Anomalous read volume",
     "issue_assigned": "Assigned",
     "issue_subscribed": "Subscribed",
     "issue_created": "New issue",

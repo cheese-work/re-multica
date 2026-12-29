@@ -45,6 +45,7 @@
     "buy_runs_web": "在网页端打开 Multica 加购执行次数。"
   },
   "type": {
+    "read_volume_alert": "读取量异常",
     "assigned": "已分配",
     "subscribed": "已订阅",
     "issue_created": "新任务",

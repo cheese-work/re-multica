@@ -183,27 +183,64 @@ func TestRuntimeLocalSkillImportPollWithoutSkillRead(t *testing.T) {
 	name := fmt.Sprintf("project-local-import-%d", time.Now().UnixNano())
 	skillID := createImportTargetSkill(t, name, testUserID, nil)
 	report := reportBundleBody(name, "description", "# Local Skill", map[string]string{"notes.md": "Notes"})
-	pollWithoutSkillRead := func(t *testing.T, requestID string) map[string]any {
+	withoutSkillRead := func(t *testing.T, r *http.Request) *http.Request {
 		t.Helper()
-		r := withURLParams(
-			newRequestAsUser(testUserID, http.MethodGet, "/api/runtimes/"+runtimeID+"/local-skills/import/"+requestID, nil),
-			"runtimeId", runtimeID, "requestId", requestID,
-		)
 		r = withMemberEvalCtx(t, r, testUserID)
 		member, _ := ctxMember(r.Context())
 		member.Role = "test-no-skill-read"
-		r = r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
+		return r.WithContext(middleware.SetMemberContext(r.Context(), testWorkspaceID, member))
+	}
+	importPath := "/api/runtimes/" + runtimeID + "/local-skills/import"
+	pollWithoutSkillRead := func(t *testing.T, requestID, query string, status int) map[string]any {
+		t.Helper()
+		r := withURLParams(
+			newRequestAsUser(testUserID, http.MethodGet, importPath+"/"+requestID+query, nil),
+			"runtimeId", runtimeID, "requestId", requestID,
+		)
 		var got map[string]any
-		testutil.Call(t, testHandler.GetLocalSkillImportRequest, r).Want(http.StatusOK).JSON(&got)
+		testutil.Call(t, testHandler.GetLocalSkillImportRequest, withoutSkillRead(t, r)).Want(status).JSON(&got)
 		return got
 	}
+
+	t.Run("legacy client cannot enqueue", func(t *testing.T) {
+		r := withURLParams(
+			newRequestAsUser(testUserID, http.MethodPost, importPath, map[string]any{"skill_key": "local"}),
+			"runtimeId", runtimeID,
+		)
+		var body map[string]any
+		testutil.Call(t, testHandler.InitiateImportLocalSkill, withoutSkillRead(t, r)).
+			Want(http.StatusForbidden).JSON(&body)
+		if body["error"] != "update the client to import skills without skill read access" {
+			t.Fatalf("expected an update message, got %v", body)
+		}
+		if req, err := testHandler.LocalSkillImportStore.PopPending(t.Context(), runtimeID); err != nil || req != nil {
+			t.Fatalf("legacy request queued work: %v, %v", req, err)
+		}
+	})
+
+	t.Run("receipt client can enqueue", func(t *testing.T) {
+		r := withURLParams(
+			newRequestAsUser(testUserID, http.MethodPost, importPath+"?supports_receipt=true", map[string]any{"skill_key": "local"}),
+			"runtimeId", runtimeID,
+		)
+		var body RuntimeLocalSkillImportRequest
+		testutil.Call(t, testHandler.InitiateImportLocalSkill, withoutSkillRead(t, r)).
+			Want(http.StatusOK).JSON(&body)
+		if body.ID == "" || body.Status != RuntimeLocalSkillPending {
+			t.Fatalf("expected a pending import, got %+v", body)
+		}
+	})
 
 	t.Run("overwrite success", func(t *testing.T) {
 		requestID := initiateLocalSkillImport(t, runtimeID, map[string]any{
 			"skill_key": "local", "action": "overwrite", "target_skill_id": skillID,
 		})
 		reportLocalSkillImport(t, runtimeID, requestID, report)
-		got := pollWithoutSkillRead(t, requestID)
+		legacy := pollWithoutSkillRead(t, requestID, "", http.StatusForbidden)
+		if legacy["skill"] != nil || legacy["error"] != "import completed; update the client to read its receipt" {
+			t.Fatalf("expected completion message without a skill, got %v", legacy)
+		}
+		got := pollWithoutSkillRead(t, requestID, "?supports_receipt=true", http.StatusOK)
 		skill, ok := got["skill"].(map[string]any)
 		revision, hasRevision := skill["revision"].(float64)
 		if got["status"] != "completed" || !ok || len(skill) != 2 || skill["id"] != skillID || !hasRevision || revision < 1 {
@@ -220,7 +257,7 @@ func TestRuntimeLocalSkillImportPollWithoutSkillRead(t *testing.T) {
 			"skill_key": "local", "supports_conflict": true,
 		})
 		reportLocalSkillImport(t, runtimeID, requestID, report)
-		got := pollWithoutSkillRead(t, requestID)
+		got := pollWithoutSkillRead(t, requestID, "", http.StatusOK)
 		if got["status"] != "failed" || got["conflict"] != nil || got["skill"] != nil || got["error"] != "a skill with this name already exists" {
 			t.Fatalf("expected generic conflict message, got %v", got)
 		}

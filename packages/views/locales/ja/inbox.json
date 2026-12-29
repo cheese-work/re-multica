@@ -103,6 +103,7 @@
     "open_doc": "ドキュメントを開く"
   },
   "types": {
+    "read_volume_alert": "異常な読み取り量",
     "issue_assigned": "割り当て済み",
     "issue_subscribed": "購読済み",
     "issue_created": "新しいタスク",

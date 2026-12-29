@@ -19,14 +19,18 @@ import (
 // process: the guard lives in one daemon-wide directory, so PATH and the guard
 // variables are identical across tasks, and `gh` resolves to that guard.
 func TestRunTaskGHGuardKeepsWarmPoolReuse(t *testing.T) {
-	checkRunTaskWarmProcess(t, false)
+	checkRunTaskWarmProcess(t, false, false)
 }
 
 func TestRunTaskSandboxReplacesWarmProcessWhenSpoolChanges(t *testing.T) {
-	checkRunTaskWarmProcess(t, true)
+	checkRunTaskWarmProcess(t, true, true)
 }
 
-func checkRunTaskWarmProcess(t *testing.T, sandboxLauncher bool) {
+func TestRunTaskSandboxReusesWarmProcessWithEmptySpool(t *testing.T) {
+	checkRunTaskWarmProcess(t, true, false)
+}
+
+func checkRunTaskWarmProcess(t *testing.T, sandboxLauncher, pruneSpool bool) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script agent fixture is POSIX-only")
@@ -60,9 +64,7 @@ while IFS= read -r line; do
   echo "$$" >> "`+captureDir+`/pids.log"
   spool=$(sed -n 's/.*"MULTICA_TOOL_OUTPUT_DIR":"\([^"]*\)".*/\1/p' "$MULTICA_TASK_ENV_FILE")
   printf '%s\n' "$spool" >> "`+captureDir+`/spool.log"
-  if [ "$(wc -l < "`+captureDir+`/spool.log")" -eq 2 ] && [ -n "$spool" ]; then
-    echo saved > "$spool/result"
-  fi
+
   command -v gh >> "`+captureDir+`/gh.log"
   printf '%s\n' "$MULTICA_GH_GUARD_DIR" >> "`+captureDir+`/guard.log"
   printf '%s\n' '{"type":"result","subtype":"success","session_id":"guard-sess-1","result":"ok"}'
@@ -111,6 +113,19 @@ done
 	if err != nil || res1.Status != "completed" {
 		t.Fatalf("turn 1 failed: %q %v", res1.Status, err)
 	}
+	if pruneSpool {
+		raw, err := os.ReadFile(filepath.Join(captureDir, "spool.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		spool := strings.TrimSpace(string(raw))
+		now := time.Now()
+		expired := now.Add(-toolOutputMaxAge - time.Hour)
+		if err := os.Chtimes(spool, expired, expired); err != nil {
+			t.Fatal(err)
+		}
+		pruneToolOutputs(workspacesRoot, toolOutputMaxBytes, now)
+	}
 	res2, err := d.runTask(t.Context(), makeTask("guard-2", res1.SessionID, res1.WorkDir), "claude", 0, logger)
 	if err != nil || res2.Status != "completed" {
 		t.Fatalf("turn 2 failed: %q %v", res2.Status, err)
@@ -134,11 +149,11 @@ done
 	pids := read("pids.log")
 	spools := read("spool.log")
 	if sandboxLauncher {
-		if len(spools) != 3 || spools[0] == "" || spools[1] == "" || spools[0] == spools[1] || spools[1] != spools[2] {
-			t.Fatalf("expected the spool path to change once, got %v", spools)
+		if len(spools) != 3 || spools[0] == "" || spools[1] == "" || spools[1] != spools[2] || (spools[0] != spools[1]) != pruneSpool {
+			t.Fatalf("expected spool path to change only after pruning (pruned=%v), got %v", pruneSpool, spools)
 		}
-		if len(pids) != 3 || pids[0] == pids[1] || pids[1] != pids[2] {
-			t.Fatalf("expected the sandboxed process to restart when the spool path changes and reuse it when the path stays the same, got pids=%v", pids)
+		if len(pids) != 3 || pids[1] != pids[2] || (pids[0] != pids[1]) != pruneSpool {
+			t.Fatalf("expected sandboxed process to restart only after pruning (pruned=%v), got pids=%v", pruneSpool, pids)
 		}
 	} else if len(pids) != 2 || pids[0] != pids[1] {
 		t.Fatalf("expected warm reuse of one process with the gh guard on, got pids=%v", pids)
