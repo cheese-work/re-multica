@@ -342,11 +342,26 @@ try {
     }
   }
 
+  // Owner-approved once for PR #393's simbox checkout guard; a reverted grant stays spent.
+  const simboxGrantPath = "fork-features/size-exemptions/rc-971-simbox-guard.json";
+  const simboxGrant = receipts.get(simboxGrantPath);
+  const rc971Receipt = simboxGrant && !originalReceipts.has(simboxGrantPath) && !mergedReceipts.has(simboxGrantPath)
+    && /^feat\(guards\): .+ \(RC-971\)(?: \[(?:squash|merge)\])?$/.test(process.env.PR_TITLE ?? "")
+    && simboxGrant.approval === "01a2bd7b-c01a-731c-a46b-bc14c0aa12cb"
+    && simboxGrant.lines === debtIncrease && addedDebt === simboxGrant.lines && size > 0 && size <= 21 && !changed
+    && git("log", "-1", "--full-history", "--format=%H", main, "--", simboxGrantPath) === "";
+  const simboxPR = rc971Receipt && process.env.GITHUB_EVENT_PATH
+    ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).pull_request
+    : null;
+  const rc971Once = simboxPR?.number === 393 && simboxPR.base?.ref === "main";
+
   const rc768Grant = workspaceSetupGrant(main, head, addedReceipts, size, debtIncrease);
   if (slice1Grant) {
     console.log("RC-422 one-time owner-approved model connections Slice 1 receipt (3,000-line maximum); independent review required.");
   } else if (sandboxGrant) {
     console.log("RC-719 one-time owner-approved receipt for this PR (300-line maximum); independent review required.");
+  } else if (rc971Once) {
+    console.log("RC-971 one-time owner-approved PR #393 receipt (21-line maximum); independent review required.");
   } else if (size > 300 || (size > 0 && projected > limit && !rc768Grant)) {
     const exemption = /^[ \t]*Fork size exemption:[ \t]*(fix|security) -[ \t]*(\S[^\r\n]*)$/m.exec(process.env.PR_BODY ?? "");
     const fixTitle = /^fix(?:\([^()\r\n]+\))?!?:[ \t]+\S/.test(process.env.PR_TITLE ?? "");
