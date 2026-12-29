@@ -84,7 +84,7 @@ export function AppDetailPage({ toolkitSlug }: { toolkitSlug: string }) {
       segments={[listSegment]}
       leaf={leaf}
       panel={
-        data ? <AppCapabilitiesCard slug={toolkitSlug} /> : undefined
+        data && !entry?.project_linkable ? <AppCapabilitiesCard slug={toolkitSlug} /> : undefined
       }
     >
       <div className={OBJECT_PAGE_BODY}>
