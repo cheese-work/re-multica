@@ -573,8 +573,52 @@ var launchPrefixBlockedArgs = map[string]map[string]blockedArgMode{
 	"zcode":       zcodeBlockedArgs,
 }
 
-// ValidateCustomArgs rejects arguments that the runtime always discards at launch.
+// WithoutMcpConfigOverrides removes flags that load MCP configuration or plugins.
+// Other config overrides and the original spelling of retained args are preserved.
+func WithoutMcpConfigOverrides(args []string) []string {
+	if len(args) == 0 {
+		return args
+	}
+	filtered := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := unshellQuoteArg(args[i])
+		flag, value, inline := strings.Cut(arg, "=")
+		switch flag {
+		case "--mcp-config", "--additional-mcp-config", "--plugin-dir", "--plugin-url":
+			if !inline && i+1 < len(args) && !strings.HasPrefix(unshellQuoteArg(args[i+1]), "-") {
+				i++
+			}
+			continue
+		}
+		nextValue := (flag == "-c" || flag == "--config") && !inline && i+1 < len(args)
+		switch {
+		case nextValue:
+			value = unshellQuoteArg(args[i+1])
+		case flag == "-c" || flag == "--config":
+			// Use the inline value, if present.
+		case strings.HasPrefix(arg, "-c"):
+			value = arg[len("-c"):]
+		default:
+			value = ""
+		}
+		key, _, assignment := strings.Cut(value, "=")
+		root, _, _ := strings.Cut(key, ".")
+		if assignment && strings.Trim(strings.TrimSpace(root), "'\"") == "mcp_servers" {
+			if nextValue {
+				i++
+			}
+			continue
+		}
+		filtered = append(filtered, args[i])
+	}
+	return filtered
+}
+
+// ValidateCustomArgs rejects launch arguments managed by Multica.
 func ValidateCustomArgs(agentType string, args []string) error {
+	if len(WithoutMcpConfigOverrides(args)) != len(args) {
+		return fmt.Errorf("custom_args cannot override MCP servers; assign servers from the workspace MCP library")
+	}
 	protocolFamily := agentType
 	if family, ok := RuntimeProtocolFamily(agentType); ok {
 		protocolFamily = family

@@ -804,6 +804,7 @@ func (d *Daemon) replayPendingTerminalReports(ctx context.Context) (pending, del
 				err := d.sendTerminalTaskReport(ctx, item.report, nil)
 				quarantined := false
 				if err == nil {
+					d.confirmTerminalReport(item.report.taskID)
 					err = d.terminalReports.acknowledge(item)
 				} else {
 					quarantined = d.handleTerminalReportDeliveryError(ctx, item, err)

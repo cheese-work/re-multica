@@ -1298,6 +1298,10 @@
         "label": "New issues",
         "description": "When an issue is created in a project you subscribe to"
       },
+      "agent_handoffs": {
+        "label": "Agent handoffs",
+        "description": "When an agent assigns an issue to another agent or a squad"
+      },
       "agent_activity": {
         "label": "Agent activity",
         "description": "When an agent run fails, or an app action an agent asked to run is blocked or expires"

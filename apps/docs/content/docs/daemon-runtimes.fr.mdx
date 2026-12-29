@@ -150,11 +150,11 @@ Claude Code est mis à jour à partir des événements de limite émis pendant l
 
 ## Configuration MCP locale [#local-mcp]
 
-Quand aucune configuration MCP n'est enregistrée sur un agent, Multica ne transmet aucun réglage MCP et l'outil lit comme d'habitude sa propre configuration sur cette machine.
+Quand Multica ne fournit aucune configuration MCP pour une exécution, Multica ne transmet aucun réglage MCP et l'outil lit comme d'habitude sa propre configuration sur cette machine.
 
-Dès qu'un agent a une configuration MCP (même vide), Multica génère une configuration dédiée pour chaque exécution et la remet à l'outil ; Claude Code, par exemple, ne charge alors que ce fichier, en mode strict. Pour que les serveurs déjà configurés sur la machine continuent de fonctionner, le daemon lit la configuration MCP de niveau utilisateur de l'outil sur la machine du runtime et la fusionne avec celle de l'agent. Pour deux serveurs du même nom, la première source dans cet ordre l'emporte :
+Lorsque Multica fournit des serveurs MCP pour une exécution, Multica génère une configuration dédiée pour chaque exécution et la remet à l'outil ; Claude Code, par exemple, ne charge alors que ce fichier, en mode strict. Pour que les serveurs déjà configurés sur la machine continuent de fonctionner, le daemon lit la configuration MCP de niveau utilisateur de l'outil sur la machine du runtime et la fusionne avec celle de l'agent. Pour deux serveurs du même nom, la première source dans cet ordre l'emporte :
 
-1. les serveurs gérés par Multica ou attribués depuis la bibliothèque MCP de l'espace de travail dans l'onglet **MCP** de l'agent ;
+1. les serveurs attribués depuis la bibliothèque MCP de l’espace de travail dans l’onglet **MCP** de l’agent ;
 2. le fichier de configuration de niveau utilisateur de l'outil ;
 3. Claude Code uniquement : les serveurs MCP fournis par les plugins Claude Code activés. Les plugins viennent de `enabledPlugins` dans `~/.claude/settings.json` (ou `$CLAUDE_CONFIG_DIR/settings.json`) ; dans chaque plugin, le daemon suit l'ordre de Claude Code : il lit d'abord le `.mcp.json` du plugin, puis chaque source déclarée par `mcpServers` dans le manifeste (un fichier MCP ou des définitions de serveurs en ligne), et une définition ultérieure d'un même nom remplace entièrement la précédente. `${CLAUDE_PLUGIN_ROOT}` est remplacé par le dossier d'installation du plugin ; les autres chemins relatifs restent tels quels.
 

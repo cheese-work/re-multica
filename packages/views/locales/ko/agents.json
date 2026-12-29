@@ -407,8 +407,8 @@
       "save_failed_toast": "사용자 지정 인자를 저장하지 못했습니다"
     },
     "mcp_config": {
-      "managed_title": "Multica에서 관리",
-      "managed_empty": "Multica에서 관리하는 MCP Server가 없습니다.",
+      "managed_title": "이전 MCP 서버",
+      "legacy_hint": "실행에서 이 서버를 사용하려면 워크스페이스 라이브러리에 추가하고 에이전트에 할당하세요.",
       "add_action": "MCP 추가",
       "agent_disabled_badge": "에이전트에서 꺼짐",
       "runtime_disabled_badge": "런타임에서 꺼짐",

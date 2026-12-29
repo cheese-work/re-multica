@@ -1288,6 +1288,10 @@
         "label": "새 태스크",
         "description": "구독 중인 프로젝트에 태스크가 생성될 때"
       },
+      "agent_handoffs": {
+        "label": "에이전트 인계",
+        "description": "에이전트가 다른 에이전트나 스쿼드에 태스크를 할당할 때"
+      },
       "agent_activity": {
         "label": "에이전트 활동",
         "description": "에이전트 실행이 실패하거나, 에이전트가 요청한 앱 작업이 차단되거나 만료될 때"

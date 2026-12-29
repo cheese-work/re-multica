@@ -49,6 +49,7 @@ export function RefreshSkillDialog({
   open,
   onOpenChange,
   onRefreshed,
+  onReceipt,
 }: {
   skill: SkillSummary;
   origin: OriginInfo | null;
@@ -57,6 +58,7 @@ export function RefreshSkillDialog({
   onOpenChange: (open: boolean) => void;
   /** Fired after caches are updated; the detail page adopts the version here. */
   onRefreshed?: (updated: Skill) => void;
+  onReceipt?: () => void;
 }) {
   const { t } = useT("skills");
   const qc = useQueryClient();
@@ -70,6 +72,13 @@ export function RefreshSkillDialog({
     setRefreshing(true);
     try {
       const updated = await api.refreshSkill(skill.id);
+      if (!("name" in updated)) {
+        toast.success(t(($) => $.detail.refresh.toast_success, { source }));
+        onOpenChange(false);
+        qc.removeQueries({ queryKey: skillDetailOptions(wsId, skill.id).queryKey });
+        onReceipt?.();
+        return;
+      }
       if (updated.id === skill.id) {
         qc.setQueryData(skillDetailOptions(wsId, skill.id).queryKey, updated);
       } else {

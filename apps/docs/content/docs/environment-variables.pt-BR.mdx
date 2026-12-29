@@ -216,6 +216,8 @@ Sem `REDIS_URL`, os limites de taxa de autenticação recaem para um limitador l
 
 Os limites de requisições por hora da API (`RATE_LIMIT_API_*`) usam `RATE_LIMIT_API_REDIS_URL`, com `REDIS_URL` como padrão. O limitador precisa de uma conexão Redis. Se a consulta ao Redis falhar ou exceder o tempo limite, o limitador deixa a requisição passar sem contabilizá-la.
 
+Com Redis disponível, definir explicitamente `RATE_LIMIT_API_ACTION` como `observe` ou `enforce` também ativa o aviso do servidor `security: anomalous read volume` para leituras REST e MCP autenticadas. O aviso registra o ID do usuário, o tipo de credencial que o acionou e o volume em bytes. Uma janela de cinco minutos dispara um aviso ao atingir 200 MiB, independentemente do número de respostas ou do volume de referência. O aviso não bloqueia requisições.
+
 ## Coedição em tempo real de documentos [#live-doc-co-editing]
 
 Os [documentos do espaço de trabalho](/workspace-docs) salvam sozinhos pela API. Execute o serviço opcional `collab` para permitir que várias pessoas editem um documento juntas em tempo real.

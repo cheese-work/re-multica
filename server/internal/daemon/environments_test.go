@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -420,32 +422,84 @@ func TestEnvironmentPublicAccessFromTailscale(t *testing.T) {
 	tailscaleStatus, localAddress = running, local
 
 	// Off: a numeric tailnet host only rewrites URLs; no bridge without the opt-in.
-	if host, bridge := environmentPublicAccess(Config{EnvPublicHost: "100.101.102.103"}, logger); host != "100.101.102.103" || bridge != nil {
+	if host, bridge, cert := environmentPublicAccess(Config{EnvPublicHost: "100.101.102.103"}, logger); host != "100.101.102.103" || bridge != nil || cert != nil {
 		t.Fatalf("tailscale off = %q, bridge %v; want the host and no bridge", host, bridge)
 	}
-	host, bridge := environmentPublicAccess(Config{EnvTailscale: true}, logger)
-	if host != "devbox.example.ts.net" || bridge == nil {
+	host, bridge, cert := environmentPublicAccess(Config{EnvTailscale: true}, logger)
+	if host != "devbox.example.ts.net" || bridge == nil || cert == nil || cert.host != host {
 		t.Fatalf("tailscale = %q, bridge %v; want its MagicDNS name and a bridge", host, bridge)
 	}
 	bridge.Close()
-	host, bridge = environmentPublicAccess(Config{EnvTailscale: true, EnvPublicHost: "env.example.com"}, logger)
-	if host != "env.example.com" || bridge == nil {
+	host, bridge, cert = environmentPublicAccess(Config{EnvTailscale: true, EnvPublicHost: "env.example.com"}, logger)
+	if host != "env.example.com" || bridge == nil || cert != nil {
 		t.Fatalf("running with override = %q, bridge %v; want the override and a bridge", host, bridge)
 	}
 	bridge.Close()
 
 	// The reported address is not on this machine: no bridge.
 	localAddress = func(net.IP) bool { return false }
-	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "" || bridge != nil {
+	if host, bridge, cert = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "" || bridge != nil || cert != nil {
 		t.Fatalf("address not local = %q, bridge %v; want off", host, bridge)
 	}
 	// Tailscale unavailable: no bridge, and no host unless one was given.
 	localAddress = local
 	tailscaleStatus = func(context.Context) ([]byte, error) { return nil, errors.New("not installed") }
-	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "" || bridge != nil {
+	if host, bridge, cert = environmentPublicAccess(Config{EnvTailscale: true}, logger); host != "" || bridge != nil || cert != nil {
 		t.Fatalf("tailscale down = %q, bridge %v; want off", host, bridge)
 	}
-	if host, bridge = environmentPublicAccess(Config{EnvTailscale: true, EnvPublicHost: "env.example.com"}, logger); host != "env.example.com" || bridge != nil {
+	if host, bridge, cert = environmentPublicAccess(Config{EnvTailscale: true, EnvPublicHost: "env.example.com"}, logger); host != "env.example.com" || bridge != nil || cert != nil {
 		t.Fatalf("tailscale down with override = %q, bridge %v", host, bridge)
+	}
+}
+
+func TestEnvironmentTailscaleCertificateRefresh(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	pair := server.TLS.Certificates[0]
+	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]})
+	bundle = append(bundle, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})...)
+
+	original := tailscaleCert
+	t.Cleanup(func() { tailscaleCert = original })
+	calls := 0
+	tailscaleCert = func(_ context.Context, _ string) ([]byte, error) {
+		calls++
+		if calls == 2 {
+			return bundle, nil
+		}
+		return nil, errors.New("certificate unavailable")
+	}
+
+	bridge, err := localenv.NewBridge(net.ParseIP("100.101.102.103"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bridge.Close)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	state := environmentBridgeTLS{host: "example.com"}
+	expires := server.Certificate().NotAfter
+	now := expires.Add(-30 * 24 * time.Hour)
+
+	state.refresh(t.Context(), now, bridge, logger)
+	state.refresh(t.Context(), now.Add(time.Minute), bridge, logger)
+	if calls != 1 || !state.expires.IsZero() {
+		t.Fatalf("unavailable certificate: calls = %d, expires = %v", calls, state.expires)
+	}
+	state.refresh(t.Context(), now.Add(5*time.Minute), bridge, logger)
+	state.refresh(t.Context(), now.Add(10*time.Minute), bridge, logger)
+	if calls != 2 || !state.expires.Equal(expires) {
+		t.Fatalf("valid certificate: calls = %d, expires = %v", calls, state.expires)
+	}
+	state.refresh(t.Context(), expires.Add(-time.Hour), bridge, logger)
+	if calls != 3 || !state.expires.Equal(expires) {
+		t.Fatalf("renewal failure while certificate is valid: calls = %d, expires = %v", calls, state.expires)
+	}
+	state.refresh(t.Context(), expires, bridge, logger)
+	if calls != 4 || !state.expires.IsZero() {
+		t.Fatalf("expired certificate: calls = %d, expires = %v", calls, state.expires)
 	}
 }

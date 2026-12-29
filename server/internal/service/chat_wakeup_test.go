@@ -953,8 +953,7 @@ func TestChatWakeupPRChecksFireWhenTheSuiteGrows(t *testing.T) {
 	}
 }
 
-// A check that joins a failed head is still running, not a new result.
-func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
+func TestChatWakeupPRChecksFinishOnAFailedHead(t *testing.T) {
 	f := newChatWakeupFixture(t)
 	f.svc.Tasks.PRSnapshotsEnabled = true
 	pr := f.fx.Insert(t, "github_pull_request", testutil.Cols{
@@ -966,15 +965,31 @@ func TestChatWakeupPRChecksIgnoreChecksJoiningAFailedHead(t *testing.T) {
 	})
 	f.fx.Cleanup(t, "DELETE FROM github_pull_request_check_run WHERE pr_id=$1", pr)
 	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
-		VALUES($1,'head',0,'lint','completed','failure')`, pr)
+		VALUES($1,'head',0,'lint','completed','failure'),($1,'head',1,'build','in_progress',NULL)`, pr)
 	cond, _ := json.Marshal(map[string]any{"type": "pull_request", "repo": "fixture/failed-suite", "number": 13, "event": "checks_finished"})
 	w := f.create(t, ChatWakeupInput{Condition: cond})
 
 	f.fx.Exec(t, `INSERT INTO github_pull_request_check_run(pr_id,head_sha,ordinal,name,status,conclusion)
-		VALUES($1,'head',1,'e2e','queued',NULL)`, pr)
+		VALUES($1,'head',2,'e2e','queued',NULL)`, pr)
 	f.dueNow(t, w.ID)
 	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
 		t.Fatalf("a check that joined a failed head fired before it finished: %+v", got)
+	}
+
+	f.fx.Exec(t, "UPDATE github_pull_request_check_run SET status='completed', conclusion='success' WHERE pr_id=$1 AND name='build'", pr)
+	f.dueNow(t, w.ID)
+	if got := f.process(t, w.ID); got.Status != "active" || got.LastTaskID.Valid {
+		t.Fatalf("the wakeup fired while e2e was still queued: status=%s", got.Status)
+	}
+	f.fx.Exec(t, "UPDATE github_pull_request_check_run SET status='completed', conclusion='success' WHERE pr_id=$1 AND name='e2e'", pr)
+	f.dueNow(t, w.ID)
+	fired := f.process(t, w.ID)
+	if fired.Status != "fired" || fired.EndReason.String != ChatWakeupReasonCondition {
+		t.Fatalf("last check finished: status=%s reason=%s, want fired by condition", fired.Status, fired.EndReason.String)
+	}
+	f.turn(t, fired)
+	if again := f.process(t, w.ID); again.LastTaskID != fired.LastTaskID {
+		t.Fatal("reprocessing the finished checks started another turn")
 	}
 }
 

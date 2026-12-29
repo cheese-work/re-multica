@@ -11,6 +11,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+const TypeReadVolumeAlert = "read_volume_alert"
+
 // Preference groups a member can mute. The keys are stored in
 // notification_preference.preferences and validated by the preferences API.
 const (
@@ -49,7 +51,8 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed": "",
+	"issue_subscribed":  "",
+	TypeReadVolumeAlert: "",
 	// Personal snooze reminder created when snoozing an issue that is not
 	// currently in the caller's inbox (MUL-11141). Always delivered; never muted.
 	"issue_snoozed":            "",
@@ -132,6 +135,20 @@ func WithLegacyDefaults(prefs map[string]string) map[string]string {
 		result[k] = v
 	}
 	return result
+}
+
+// AgentHandoffsPref mutes agent reassignments to agents or squads for subscribers.
+const AgentHandoffsPref = "agent_handoffs"
+
+func mutedAgentHandoff(prefs map[string]string, n db.CreateInboxItemParams) bool {
+	if prefs[AgentHandoffsPref] != "muted" || n.Type != "assignee_changed" || n.ActorType.String != "agent" {
+		return false
+	}
+	var details struct {
+		AssigneeType string `json:"new_assignee_type"`
+	}
+	return json.Unmarshal(n.Details, &details) == nil &&
+		(details.AssigneeType == "agent" || details.AssigneeType == "squad")
 }
 
 // SquadHandoffsPref controls whether intermediate agent/squad handoff rows

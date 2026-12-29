@@ -185,7 +185,7 @@ func NewAPIRateLimiter(cfg APIRateLimitConfig, deps APIRateLimitDeps) *APIRateLi
 		return nil
 	}
 	if deps.Redis == nil {
-		slog.Warn("api rate limit: configured but REDIS_URL is unset; requests are not limited")
+		slog.Warn("api rate limit: configured without usable RATE_LIMIT_API_REDIS_URL or REDIS_URL; requests are not limited")
 		return nil
 	}
 	return &APIRateLimiter{
