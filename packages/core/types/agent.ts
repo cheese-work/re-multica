@@ -1151,7 +1151,7 @@ export interface CreateSkillRequest {
 export interface SkillImportResult {
   status: "created" | "updated" | "conflict" | "skipped" | "failed";
   reason?: string;
-  skill?: Skill;
+  skill?: Skill | { id: string; revision: number };
   existing_skill?: {
     id: string;
     name: string;

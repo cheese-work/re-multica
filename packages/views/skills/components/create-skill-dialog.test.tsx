@@ -17,6 +17,7 @@ const TEST_RESOURCES = {
   en: { common: enCommon, skills: enSkills },
 };
 
+const mockImportSkill = vi.hoisted(() => vi.fn());
 const mockImportSkillArchive = vi.hoisted(() => vi.fn());
 const mockPrepareFromPicker = vi.hoisted(() => vi.fn());
 const mockListSkills = vi.hoisted(() => vi.fn());
@@ -32,6 +33,7 @@ vi.mock("@multica/core/api", async () => {
     ApiError,
     api: {
       listSkills: (...args: unknown[]) => mockListSkills(...args),
+      importSkill: (...args: unknown[]) => mockImportSkill(...args),
       importSkillArchive: (...args: unknown[]) =>
         mockImportSkillArchive(...args),
     },
@@ -593,6 +595,19 @@ describe("CreateSkillDialog local import", () => {
     fireEvent.change(folder, { target: { files: [] } });
     expect(screen.getByRole("button", { name: /^Import$/ })).toBeEnabled();
   });
+  it("closes a URL import after a receipt without seeding or opening a skill", async () => {
+    mockImportSkill.mockResolvedValueOnce({ id: "url-import", revision: 1 });
+    const { queryClient, onCreated, onClose } = renderDialog(vi.fn(), vi.fn(), "url");
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "https://skills.sh/fixtures/repo/review-helper" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(queryClient.getQueryData(skillDetailOptions("ws-1", "url-import").queryKey))
+      .toBeUndefined();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   it("acknowledges an archive receipt without seeding or opening a skill", async () => {
     mockImportSkillArchive.mockResolvedValueOnce({ id: "alpha", revision: 1 });
     const { queryClient, onCreated } = pickBatch(["alpha", "beta"]);
