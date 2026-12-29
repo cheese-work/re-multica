@@ -51,6 +51,10 @@ type SelectedSkill =
   | { kind: "runtime"; skill: RuntimeLocalSkillSummary }
   | null;
 
+function isSkillReadDenied(error: unknown) {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+}
+
 export function SkillsTab({
   agent,
   runtime,
@@ -88,9 +92,7 @@ export function SkillsTab({
   const selectedWorkspaceId = selected?.kind === "workspace" ? selected.id : "";
   const detailQuery = useQuery(skillDetailOptions(wsId, selectedWorkspaceId));
   // Hide denied content during a refetch and let a successful request reopen it.
-  const detailDenied = detailQuery.data === null ||
-    (detailQuery.error instanceof ApiError &&
-      (detailQuery.error.status === 403 || detailQuery.error.status === 404));
+  const detailDenied = detailQuery.data === null || isSkillReadDenied(detailQuery.error);
   const detailGone = !!selectedWorkspaceId &&
     (workspaceDenied || (detailDenied && !detailQuery.isFetching));
   useEffect(() => {
@@ -98,6 +100,17 @@ export function SkillsTab({
     if (workspaceDenied) setShowAdd(false);
     if (listDenied || workspaceQuery.isSuccess) setDeniedWorkspaceId(listDenied ? wsId : undefined);
   }, [detailGone, listDenied, workspaceDenied, workspaceQuery.isSuccess, wsId]);
+
+  const openWorkspaceSkill = (id: string) => {
+    const { queryKey } = skillDetailOptions(wsId, id);
+    const cached = qc.getQueryState(queryKey);
+    if (cached?.data === null || isSkillReadDenied(cached?.error)) {
+      // Keep denied content hidden even if the fresh read fails temporarily.
+      if (cached?.data !== null) qc.setQueryData(queryKey, null);
+      void qc.invalidateQueries({ queryKey, exact: true, refetchType: "none" });
+    }
+    setSelected({ kind: "workspace", id });
+  };
 
   const refreshAgent = async () => {
     await qc.invalidateQueries({ queryKey: workspaceKeys.agents(wsId) });
@@ -218,7 +231,7 @@ export function SkillsTab({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setSelected({ kind: "workspace", id: skill.id })}
+                      onClick={() => openWorkspaceSkill(skill.id)}
                       className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <span

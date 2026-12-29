@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Agent, AgentRuntime } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { createQueryClient } from "@multica/core/query-client";
 import { skillDetailOptions, skillListOptions } from "@multica/core/workspace/queries";
 import enCommon from "../../../locales/en/common.json";
 import enAgents from "../../../locales/en/agents.json";
@@ -124,12 +125,11 @@ function renderSkillsTab(
   runtime: AgentRuntime | null = null,
   currentUserId: string | null = "user-1",
 ) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
+  const queryClient = createQueryClient();
+  const defaults = queryClient.getDefaultOptions();
+  queryClient.setDefaultOptions({
+    ...defaults,
+    queries: { ...defaults.queries, retry: false },
   });
 
   const view = render(
@@ -261,8 +261,15 @@ describe("SkillsTab", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.queryByText("Review instructions")).toBeNull();
 
+    mockGetSkill.mockResolvedValue({
+      id: "skill-1",
+      name: "Review changes",
+      content: "Restored instructions",
+      files: [],
+    });
     await user.click(screen.getByText("Review changes"));
-    expect(await screen.findByText("Review instructions")).toBeInTheDocument();
+    expect(await screen.findByText("Restored instructions")).toBeInTheDocument();
+    expect(mockGetSkill).toHaveBeenCalledTimes(2);
   });
 
   it.each(["preview", "picker"])("hides workspace skills and closes the %s after list access is lost", async (dialog) => {
@@ -340,12 +347,17 @@ describe("SkillsTab", () => {
     await act(() => queryClient.invalidateQueries());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // Access restored: the cached 403 must not close the reopened dialog
-    // before its fresh request lands.
-    mockGetSkill.mockResolvedValue(body);
+    mockGetSkill.mockRejectedValue(new ApiError("slow down", 429, "Too Many Requests"));
     await user.click(screen.getByText("Review changes"));
-    expect(await screen.findByText("SECRET BODY")).toBeInTheDocument();
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await waitFor(() => expect(mockGetSkill).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText("SECRET BODY")).toBeNull();
+
+    mockGetSkill.mockResolvedValue({ ...body, content: "Restored instructions" });
+    await user.click(screen.getByText("Review changes"));
+    expect(await screen.findByText("Restored instructions")).toBeInTheDocument();
+    expect(mockGetSkill).toHaveBeenCalledTimes(4);
+    expect(screen.queryByText("SECRET BODY")).toBeNull();
   });
 
   it("keeps an open skill readable when a background refresh fails for another reason", async () => {
